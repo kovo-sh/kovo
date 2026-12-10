@@ -1,7 +1,7 @@
 /**
  * Universal Root Agent orchestration port (C47-MWPI W0-S5): the Turn-0 Root's control-tool semantics over the run's
- * ONE `SwarmBoard`, consumed by the worker loop at the W1 cutover. Host-owned facts only; the Root (an LLM) owns
- * every decision about what to spawn, message, or finish.
+ * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
+ * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
  *   - `spawn_worker({ mode, area, brief })`: `audit` (egress-denied code audit) or `verify` (live verification
  *     through the broker barrier) on a canonical path-prefix lease. When the topology grants no free sub-worker slot
@@ -9,9 +9,12 @@
  *     the call is refused with ONE raw `[host facts]` line, never an error.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
- *   - `finish_scan({ disposition, summary })`: the FIRST call while `proves_run === 0` with budget and time left gets
- *     ONE raw-fact reflection (never a loop or a cage); any later call with an explicit `TerminalDisposition` is
- *     accepted.
+ *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE raw-fact reflection (never a loop or a cage)
+ *     when `proves_run === 0` with budget and time left, or (`SAAS-EARLY-STOP-REFLECTION`) when `confirmed === 0`
+ *     with untouched surface (`tier0_open > 0` or uninspected source modules) and more than half of both the spend
+ *     budget and the run window left; any later call with an explicit `TerminalDisposition` is accepted at once.
+ *   - `hostFacts()`: the raw per-turn footer facts (children, proves, and the coverage counts `confirmed`,
+ *     `tier0_open`, `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  *
  * Canonical lease areas live here because the Root's `spawn_worker` area IS the lease: `SwarmBoard.leaseConflict`
@@ -26,7 +29,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-host-notice.ts'
+import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
   ROOT_FINISH_SCAN_PI_TOOL,
   ROOT_SPAWN_WORKER_PI_TOOL,
@@ -78,7 +81,7 @@ export interface RootWorkerSpec {
   readonly brief: string
 }
 
-/** Host capabilities behind the Root's control tools (bound by the worker loop at the W1 cutover). */
+/** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
 export interface RootOrchestrationHost {
   /** Start one sub-worker session; a throw releases its lease and propagates (never swallowed). */
   launch(spec: RootWorkerSpec): void
@@ -89,10 +92,28 @@ export interface RootOrchestrationHost {
   waitForWorkers(waitSec: number | undefined): Promise<string>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
   provesRun(): number
+  /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
+  confirmedCount(): number
+  /** Tier-0 coverage obligations still owed an attempt (`open` / `transient_error`). */
+  tier0OpenCount(): number
+  /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
+  sourceModulesProgress(): SourceModulesProgress
   spendUsd(): number
   elapsedSec(): number
   counter(name: string): void
 }
+
+/** Inspected vs seeded source modules (the white-box untouched-surface fact). */
+export interface SourceModulesProgress {
+  readonly inspected: number
+  readonly total: number
+}
+
+/**
+ * `SAAS-EARLY-STOP-REFLECTION (a)`: the `confirmed === 0` reflection needs MORE than this share of both the spend
+ * budget and the run window still left (owner-approved policy share, not a scan ceiling).
+ */
+const ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE = 0.5
 
 export interface RootOrchestratorOptions {
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
@@ -203,6 +224,18 @@ export class RootOrchestrator {
     }
   }
 
+  /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
+  hostFacts(): string {
+    const { host } = this.o
+    const { maxChildren } = this.topologyResolved
+    const modules = host.sourceModulesProgress()
+    return [
+      `active_children=${host.activeChildren()} max_children=${maxChildren} proves_run=${host.provesRun()}`,
+      `confirmed=${host.confirmedCount()} tier0_open=${host.tier0OpenCount()}`,
+      `source_modules=${modules.inspected}/${modules.total}`,
+    ].join(' ')
+  }
+
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
   narrationOnly(): RootNarrationOutcome {
     const { o } = this
@@ -295,25 +328,48 @@ export class RootOrchestrator {
     return { kind: 'finished', disposition: args.disposition, summary }
   }
 
-  /** ONE raw-fact reflection per run on a `proves_run === 0` finish with budget and time left; `null` = accept. */
+  /** More than `minLeftShare` of the spend budget is left (always `true` on an unbounded budget). */
+  private budgetLeft(spend: number, minLeftShare: number): boolean {
+    const budget = this.o.cfg.budgetUsd
+    return !(budget > 0) || spend < budget * (1 - minLeftShare)
+  }
+
+  /**
+   * Why the first `finish_scan` reflects once, or `null` (accept): `no_proves` on `proves_run === 0` with budget and
+   * time left; `no_confirmed` on `confirmed === 0` with untouched surface (`tier0_open > 0` or uninspected source
+   * modules) and more than `ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE` of both the budget and the run window left.
+   */
+  private reflectionReason(spend: number, secondsLeft: number | null): string | null {
+    const { host } = this.o
+    if (host.provesRun() === 0 && this.budgetLeft(spend, 0) && secondsLeft !== 0) return 'no_proves'
+    if (host.confirmedCount() !== 0) return null
+    const modules = host.sourceModulesProgress()
+    if (host.tier0OpenCount() === 0 && modules.inspected >= modules.total) return null
+    const share = ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE
+    if (!this.budgetLeft(spend, share)) return null
+    if (secondsLeft === null) return 'no_confirmed'
+    const windowSec = host.elapsedSec() + secondsLeft
+    return secondsLeft > windowSec * share ? 'no_confirmed' : null
+  }
+
+  /** ONE raw-fact reflection per run on the first `finish_scan` (`reflectionReason`); `null` = accept. */
   private reflection(): string | null {
     const { o } = this
-    if (this.reflections > 0 || o.host.provesRun() !== 0) return null
+    if (this.reflections > 0) return null
     const spend = o.host.spendUsd()
-    const budgetLeft = !(o.cfg.budgetUsd > 0) || spend < o.cfg.budgetUsd
     const secondsLeft =
       o.cfg.deadlineMs === undefined
         ? null
         : Math.max(0, Math.round((o.cfg.deadlineMs - o.now()) / 1000))
-    if (!budgetLeft || secondsLeft === 0) return null
+    const reason = this.reflectionReason(spend, secondsLeft)
+    if (reason === null) return null
     this.reflections += 1
     o.host.counter('root.finish.reflection')
+    o.host.counter(`root.finish.reflection.${reason}`)
     const facts = [
-      'proves_run=0',
       `spend=$${spend.toFixed(2)}/$${o.cfg.budgetUsd.toFixed(2)}`,
       `seconds_to_deadline=${secondsLeft ?? 'none'}`,
-      `active_children=${o.host.activeChildren()}`,
-      `max_children=${this.topologyResolved.maxChildren}`,
+      this.hostFacts(),
     ]
     return [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,

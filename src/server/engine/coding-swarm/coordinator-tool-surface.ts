@@ -1,7 +1,9 @@
 /**
- * The Coordinator's model-facing tool schemas (C43 W0): `spawn_worker`, `wait_for_workers`, `message_worker` and
- * `finish_scan`, in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. Each schema is a static
- * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Coordinator session served
+ * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
+ * (`mode` audit | verify), `wait_for_workers`, `message_worker` and `finish_scan` (explicit `TerminalDisposition`),
+ * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
+ * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
+ * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
  * through the seam LLM port sees its own tools instead of having them silently filtered out of the provider turn.
  *
  * Worker sessions request only `bash` and still receive exactly `[bash]` (byte-identical tool list, KV prefix
@@ -12,36 +14,46 @@
  * Everything here is run-constant text: no route catalog, no framework vocabulary, no host bucketing.
  */
 import type { Tool } from '@earendil-works/pi-ai'
+import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
 
-/** `spawn_worker`: launch one autonomous coding worker on a Coordinator-chosen area (refused, never thrown, when full). */
+/** Sub-worker modes: `audit` never reaches the target (egress denied); `verify` probes it through the broker. */
+export type RootWorkerMode = 'audit' | 'verify'
+
+export const ROOT_WORKER_MODES: readonly RootWorkerMode[] = ['audit', 'verify']
+
+/** Every `TerminalDisposition`, in schema order. */
+export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
+  'verified',
+  'inconclusive',
+  'budget',
+  'deadline',
+]
+
+/** `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free). */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one autonomous coding worker on an area you chose. It explores with rg/jq and kovo-run scripts and ' +
-    'proves defects with kovo-run --prove (only host kernel verdicts count). Areas of concurrent workers must be ' +
-    'distinct. Refused (never an error) when every adaptive worker slot is busy: call wait_for_workers, then spawn ' +
-    'again.',
+    'Launch one sub-worker on an area you chose. mode=audit reads and analyses source only (no target egress); ' +
+    'mode=verify probes the live target with kovo-run scripts and proves defects with kovo-run --prove (only host ' +
+    'kernel verdicts count). Areas are leases: an area overlapping a running worker area (path prefix) is refused. ' +
+    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
+      mode: { type: 'string', enum: [...ROOT_WORKER_MODES], description: 'audit or verify.' },
       area: {
         type: 'string',
-        description: 'Short unique label of the area (a source dir, route group or flow).',
+        description: 'Repo-relative path prefix or short label the worker owns (its lease).',
       },
-      goal: { type: 'string', description: 'What the worker should verify or rule out.' },
-      startingHints: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Concrete starting points: file paths, handlers, live paths, ids, flows.',
-      },
-      personaHint: {
+      brief: {
         type: 'string',
         description:
-          'Configured persona pair or role contrast; with zero accounts, compare an unauthenticated ' +
-          'control_arm against a variant_arm carrying an explicit identity header or cookie.',
+          'What the worker should verify or rule out, with concrete starting points and the persona pair or ' +
+          'role contrast; with zero accounts, compare an unauthenticated control_arm against a variant_arm ' +
+          'carrying an explicit identity header or cookie.',
       },
     },
-    required: ['area', 'goal'],
+    required: ['mode', 'area', 'brief'],
     additionalProperties: false,
   },
 }
@@ -84,18 +96,19 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
   },
 }
 
-/** `finish_scan`: end the scan once every high-value area is confirmed or verified (in-flight workers are awaited). */
+/** `finish_scan`: end the scan with an explicit terminal disposition (in-flight workers are awaited). */
 export const FINISH_SCAN_PI_TOOL: Tool = {
   name: 'finish_scan',
   description:
-    'End the scan once every high-value area is confirmed or verified secure. In-flight workers are awaited first, ' +
-    'never cut off.',
+    'End the scan with an explicit disposition: verified (high-value areas proven or ruled out), inconclusive, ' +
+    'budget or deadline. In-flight workers are awaited first, never cut off.',
   parameters: {
     type: 'object',
     properties: {
+      disposition: { type: 'string', enum: [...ROOT_TERMINAL_DISPOSITIONS] },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },
-    required: ['summary'],
+    required: ['disposition', 'summary'],
     additionalProperties: false,
   },
 }

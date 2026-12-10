@@ -132,7 +132,11 @@ test('the live driver puts Coordinator tools on the provider wire and counts und
   const spawn = (
     coordinator!.body as { tools: { name: string; parameters: unknown }[] }
   ).tools.find(x => x.name === 'spawn_worker')
-  assert.deepEqual((spawn!.parameters as { required: string[] }).required, ['area', 'goal'])
+  assert.deepEqual((spawn!.parameters as { required: string[] }).required, [
+    'mode',
+    'area',
+    'brief',
+  ])
   assert.equal(metrics.traceCounters?.[COORDINATOR_TURN_COUNTER], 1)
   assert.equal(metrics.traceCounters?.[UNDECLARED_TOOL_DROPPED_COUNTER], 1)
 })

@@ -15,7 +15,6 @@ import type {
   VerifyFindingArgs,
   VerifyFindingOutcome,
 } from '../src/server/engine/tools/verify-finding.ts'
-import { COORDINATOR_WORKFLOW_LINE } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -106,9 +105,4 @@ test('C46 single settlement: a host premise rejection is final (no verifyFinding
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_role_restriction_premise')
   assert.equal(out.hint, 'host hint')
-})
-
-test('Coordinator workflow doctrine steers source-only workers via message_worker (telemetry facts, no cap)', () => {
-  assert.match(COORDINATOR_WORKFLOW_LINE, /many sourceReads with liveProbes: 0, message_worker it/)
-  assert.match(COORDINATOR_WORKFLOW_LINE, /resolve live IDs and probe via kovo-run/)
 })

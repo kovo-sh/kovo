@@ -38,6 +38,9 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     waitForWorkers: async waitSec =>
       JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
     provesRun: () => provesRun,
+    confirmedCount: () => 0,
+    tier0OpenCount: () => 0,
+    sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
@@ -151,7 +154,7 @@ describe('RootOrchestrator control tools', () => {
     assert.equal(first.kind, 'output')
     assert.match(
       first.kind === 'output' ? first.text : '',
-      /^\[host facts\] finish_scan not applied yet .*proves_run=0 spend=\$0\.25\/\$2\.00 seconds_to_deadline=600/,
+      /^\[host facts\] finish_scan not applied yet .*: spend=\$0\.25\/\$2\.00 seconds_to_deadline=600 .*proves_run=0/,
     )
     assert.equal(root.disposition, null)
     const second = await root.dispatch(

@@ -1,26 +1,25 @@
 /**
- * Static-first worker KV prefix + Coordinator Script-API strip (BL-R5-HARNESS-SIGNOFF-2 -> a). Rung 1, hermetic, `$0`,
- * well under 5s: renders the real prompt builders and the real `wait_for_workers` schema.
+ * Static-first session KV prefix (BL-R5-HARNESS-SIGNOFF-2 -> a; C47-MWPI W1-S4 Universal Root Agent). Rung 1,
+ * hermetic, `$0`, well under 5s: renders the real prompt builders and the real `wait_for_workers` schema.
  *
  *   - two runs on different targets / origins / personas / oracles share a byte-identical >= 4 KB worker prefix that
  *     ends before the first per-run fact (cross-run KV-cache reuse);
  *   - a worker runtime missing any required fact fails closed (no silent script-less or origin-less prompt);
- *   - the Coordinator prompt embeds no Script API and is >= 4 KB smaller than its pre-strip size;
+ *   - the Root (which probes and proves directly) shares the Script API static head with its sub-workers, adds the
+ *     run-constant Root control-tool docs, and is byte-identical across runs before its per-run facts;
  *   - `wait_for_workers` exposes only `waitSec`.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildCoordinatorSystemPrompt } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
+  ROOT_CONTROL_TOOL_DOCS,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 
-/** Coordinator system prompt bytes before the Script API strip (SYSTEM_HEAD + catalog + Script API + brief channel). */
-const COORDINATOR_PROMPT_BYTES_BEFORE_STRIP = 15_393
 const KB4 = 4096
 
 function runtime(origin: string, persona: string, oracles: readonly string[], repo: boolean) {
@@ -54,10 +53,12 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
   const a = buildWorkerSystemPrompt(
     runtime(runA.origin, 'owner-a', ['bola', 'run_a_only_oracle'], true),
     runA.target,
+    'child',
   )
   const b = buildWorkerSystemPrompt(
     runtime(runB.origin, 'member-b', ['run_b_only_oracle'], false),
     runB.target,
+    'child',
   )
 
   test('two runs share a byte-identical >= 4 KB prefix before the first target / origin string', () => {
@@ -104,7 +105,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
     ]
     for (const [field, make] of drops) {
       assert.throws(
-        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target),
+        () => buildWorkerSystemPrompt(make() as WorkerPromptRuntime, runA.target, 'child'),
         new RegExp(`missing required worker facts: ${field.replace('.', '\\.')}$`),
         field,
       )
@@ -112,18 +113,37 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
   })
 })
 
-describe('Coordinator system prompt: no Script API (the Coordinator never writes scripts)', () => {
-  const prompt = buildCoordinatorSystemPrompt()
+describe('Root system prompt: the shared Script API head + run-constant Root control-tool docs', () => {
+  const rootA = buildWorkerSystemPrompt(
+    runtime('http://a.test', 'pa', ['bola'], true),
+    'http://a.test/',
+    'root',
+  )
+  const rootB = buildWorkerSystemPrompt(
+    runtime('https://b.test', 'pb', ['x'], false),
+    'https://b.test',
+    'root',
+  )
+  const child = buildWorkerSystemPrompt(
+    runtime('http://a.test', 'pa', ['bola'], true),
+    'http://a.test/',
+    'child',
+  )
 
-  test('embeds no Script API skeletons or verdict channel', () => {
-    assert.equal(prompt.includes(CODING_SWARM_PROOF_API_PREAMBLE), false)
-    assert.doesNotMatch(prompt, /Script API \(kovo\.\* verification scripts|Skeleton [A-D] - /)
-    assert.doesNotMatch(prompt, /Verdict channel|Briefing channel|Canonical proof-script oracles/)
-  })
-
-  test('is >= 4 KB smaller than before the strip', () => {
-    const bytes = Buffer.byteLength(prompt)
-    assert.ok(bytes <= COORDINATOR_PROMPT_BYTES_BEFORE_STRIP - KB4, `coordinator prompt ${bytes} B`)
+  test('byte-identical static head across runs; embeds the Script API and the Root control-tool docs', () => {
+    const head = staticHead(rootA)
+    assert.equal(staticHead(rootB), head)
+    assert.ok(head.includes(CODING_SWARM_PROOF_API_PREAMBLE), 'the Root probes and proves directly')
+    assert.ok(head.includes(ROOT_CONTROL_TOOL_DOCS))
+    assert.equal(
+      staticHead(child).includes(ROOT_CONTROL_TOOL_DOCS),
+      false,
+      'children get no control docs',
+    )
+    assert.match(
+      ROOT_CONTROL_TOOL_DOCS,
+      /confirmed .*tier0_open .*source_modules=<inspected>\/<total>/s,
+    )
   })
 })
 

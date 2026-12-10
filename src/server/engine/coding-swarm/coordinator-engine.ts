@@ -1,31 +1,31 @@
 /**
- * The permanent Bitter-Lesson Coordinator + Dynamic Workers engine (`coding-swarm-coordinator`, Council #43 W1,
- * `COUNCIL-43-PERMANENT-ARCH: a`, H1 + H2 + H3): the single production coding-swarm engine (C43 cutover).
+ * The production coding-swarm engine (`coding-swarm-coordinator`, Council #43 W1 `COUNCIL-43-PERMANENT-ARCH: a`;
+ * C47-MWPI W1-S4 fused Universal Root Agent cutover, `FUSE-SOLO-AND-COORDINATOR: a`).
  *
  * Mode parity: the shared deterministic floor (`runSwarmDeterministicFloor`) runs FIRST in both `--no-llm` and agentic
  * mode into the same run ledger; its kernel confirmations land on the board (cited, never re-proved). With a model
- * bound, the agentic swarm then runs on top (strictly additive):
+ * bound, the agentic phase then runs on top (strictly additive):
  *
- *   - H1: a 1-slot `AdaptiveWorkerConcurrency` start runs ONE warm Solo-Lead (`solo-lead.ts`, 0% coordinator tax) that
- *     transitions online to Coordinator + N workers the moment `tryRamp()` unlocks slot 2+; a wider start (F1) boots
- *     the same warm whole-target lead on slot 1 at t=0 AND the event-driven Coordinator (`coordinator-loop.ts`) over
- *     the host-owned `SwarmWorkerPool` (`swarm-worker-loop.ts`: FIFO spawn queue, untruncated briefs, warm-prefix
- *     steering, isolated outage recovery); the Coordinator's opening lists the lead as an active worker handle.
- *   - H2: `PassiveRunFactsLedger` observes every kernel request (floor + workers) and every board lifecycle /
+ *   - ONE Universal Root Agent boots at Turn 0: the shared worker loop (`worker-loop.ts`, role `root`,
+ *     `root-session.ts`) with direct `bash` / `kovo-run` / `kovo-board` AND the run-constant Root control tools over the
+ *     run's `RootOrchestrator` (`root-orchestration.ts`): `spawn_worker({ mode: audit | verify })` launches sub-workers
+ *     into the host-owned `SwarmWorkerPool` (`swarm-worker-loop.ts`) up to the budget/window-resolved
+ *     `max_children` (refused with raw host facts when full or 0; the schema stays offered), `wait_for_workers`,
+ *     `message_worker` (targeted board notes, delivered via each child's scoped board view) and `finish_scan`
+ *     (explicit `TerminalDisposition`; the first call on `proves_run === 0` gets ONE raw-fact reflection). A tool-less
+ *     Root turn is never terminal. Checkpoint resets (`coordinator.r<n>`) replace the old Coordinator handoff.
+ *   - H2: `PassiveRunFactsLedger` observes every kernel request (floor, Root, sub-workers) and every board lifecycle /
  *     confirmation event and emits the verified host fairness summary at stop; no coverage ledger, completion gate,
  *     route bucketing or invented turn caps (only the operator's own `cfg.maxTurns`, when set, is honored).
- *   - H3: Coordinator sessions are append-only; at >= 85% of the physical context window (or on a provider
- *     `context_overflow` 400) a fresh Coordinator session is booted from the handoff note + `SwarmBoard` summary +
- *     active worker handles while workers keep running.
- *   - C44 cutover: ONE `SwarmBoard` (leases, notes, lifecycle, confirmations) for floor, pool, workers and
- *     Coordinator; every worker opens with `buildWorkerSystemPrompt()`; the Coordinator's Turn-1 opening carries the
- *     run-shared `/kovo-shared` plane (observed surface, live wire-index frame count — black-box and white-box alike)
- *     and the compact `$0` repo topology digest (`coding_swarm.opening.repo_topology_bytes`).
+ *   - ONE `SwarmBoard` (leases, notes, lifecycle, confirmations) for floor, Root and sub-workers; every session opens
+ *     with `buildWorkerSystemPrompt()` (Root / child head); the Root's brief carries the run-shared `/kovo-shared`
+ *     wire-index frame count and the compact `$0` repo topology digest (`coding_swarm.opening.repo_topology_bytes`).
  *
- * Every LLM turn is metered per role (`createSwarmRoleMeter`, every Coordinator conversation id registered as it
- * boots), reported on the engine result and as `coding_swarm.role.*` counters. Failures fail the run closed.
+ * Every LLM turn is metered per role (`createSwarmRoleMeter`: the Root's conversation family vs sub-workers), reported
+ * on the engine result and as `coding_swarm.role.*` counters; the run's ONE terminal disposition is the
+ * `coding_swarm.root.disposition.<d>` counter. Failures fail the run closed.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
@@ -44,55 +44,46 @@ import type {
   KovoEngineConfig,
   KovoEngineResult,
   KovoScanRuntime,
+  RuntimeCoverageSummary,
+  TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { createAdaptiveWorkerConcurrency } from '../../run-safety-budgets.ts'
-import {
-  HANDOFF_FILE,
-  runCoordinatorSession,
-  type CoordinatorRunState,
-  type CoordinatorSessionEnd,
-} from './coordinator-loop.ts'
-import {
-  buildCoordinatorSystemPrompt,
-  renderCoordinatorOpening,
-  renderHandoffSeed,
-  summarizeObservedSurface,
-  type CoordinatorOpeningFacts,
-  type ObservedSurfaceSummary,
-} from './coordinator-prompts.ts'
+import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
+import { RootOrchestrator, type RootOrchestrationHost } from './root-orchestration.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
-import { resolveSwarmStartMode, runSoloLead, spawnWarmLead } from './solo-lead.ts'
 import {
   countWireIndexFrames,
   observedSurfaceLines,
   planePath,
-  publishObservedSurface,
   publishRepoTree,
   renderHeadWithinBytes,
-  renderSharedPlaneFacts,
 } from './shared-plane-surface.ts'
-import { renderSwarmBoardEvent, SwarmBoard } from './swarm-board.ts'
+import { SwarmBoard } from './swarm-board.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
-  renderNewestWithinBytes,
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
-import { SwarmWorkerPool } from './swarm-worker-loop.ts'
+import { COORDINATOR_BOARD_ID, observeWorkerRuntime, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import {
   createSwarmRoleMeter,
-  SWARM_COORDINATOR_CONVERSATION_ID,
+  TERMINAL_DISPOSITION_COUNTER_PREFIX,
   type SwarmRoleCost,
 } from './types.ts'
-import { createSwarmRunLedger } from './worker-loop.ts'
+import { WorkerActivity } from './worker-activity.ts'
+import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
 const HOST_ID = 'host'
+/** The Root's worker / board / conversation id (its role-meter family: `coordinator`, `coordinator.r<n>`). */
+const ROOT_ID = COORDINATOR_BOARD_ID
+/** The Root's area label: the whole authorized target (it holds no lease; sub-workers lease sub-areas). */
+const ROOT_AREA = 'whole-target'
 
 /** The engine result with the measured per-role LLM cost of the run. */
 export type CoordinatorEngineResult = KovoEngineResult &
@@ -167,206 +158,107 @@ interface AgenticContext {
   readonly srt: MinimalSwarmRuntime
   readonly cfg: KovoEngineConfig
   readonly llm: SwarmLlmPort
-  /** The run's one board (floor, pool, workers and Coordinator). */
+  /** The run's one board (floor, Root, sub-workers). */
   readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
   readonly gate: RunStopGate
-  readonly coordinatorIds: Set<string>
   readonly failures: unknown[]
   readonly floorSummary: string
   readonly counter: Counter
   readonly now: () => number
 }
 
-interface CoordinatorRunInput extends AgenticContext {
-  readonly pool: SwarmWorkerPool
-  readonly scratchRoot: string
-  readonly admitTurn: () => boolean
+/** What the Root's brief needs beyond the run context. */
+interface RootBriefInput {
+  readonly ctx: AgenticContext
+  readonly scratch: WorkerScratch
   readonly contextWindow: number
-  readonly toolOutputMaxBytes: number
-  readonly deadlineMs: number | null
+  readonly maxChildren: number
 }
 
 /**
- * Publish the observed surface into the run-shared plane and summarize it for the opening turn. F3: a white-box run
- * whose advisory `/surface/` projection holds zero templates is a degraded advisory stage
- * (`session.advisory_stage.degraded`); the live vault wire templates are already included, and the shared wire index
- * is cited beside it in every mode ({@link openingPlaneFacts}).
+ * The Root's brief (BB + WB parity): target mode, floor result, topology, the live wire-index frames recorded so far
+ * and (white-box) the `$0` repo topology digest bounded to a quarter of the opening brief
+ * (`opening.repo_topology_bytes` = inline bytes; omitted rows point at the full plane doc). F3: a white-box run whose
+ * advisory `/surface/` projection holds zero templates is a degraded advisory stage (`session.advisory_stage.degraded`).
  */
-function writeObservedSurface(
-  i: CoordinatorRunInput,
-  scratch: WorkerScratch,
-): { readonly lines: number; readonly summary: ObservedSurfaceSummary | null } {
-  const lines = observedSurfaceLines(i.srt)
-  if (i.srt.repo && !lines.some(l => l.record.source === 'surface'))
-    i.srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
-  if (lines.length === 0) return { lines: 0, summary: null }
-  const shown = publishObservedSurface(scratch.shared, lines)
-  i.counter('coordinator.observed_surface_lines', lines.length)
-  const share = Math.floor(resolveSwarmSessionBriefMaxBytes(i.contextWindow) / 2)
-  const summary = summarizeObservedSurface(lines, shown, share)
-  if (summary.omittedSamples > 0)
-    i.counter('coordinator.observed_surface_samples_omitted', summary.omittedSamples)
-  return { lines: lines.length, summary }
-}
-
-/**
- * The run-shared plane facts of one Coordinator opening (BB + WB parity): the plane's entries, the live wire-index
- * frames every worker appended so far, and (white-box) the `$0` repo topology digest bounded to a quarter of the
- * opening brief (`opening.repo_topology_bytes` = inline bytes; omitted rows point at the full plane doc).
- */
-async function openingPlaneFacts(
-  i: CoordinatorRunInput,
-  scratch: WorkerScratch,
-): Promise<Pick<CoordinatorOpeningFacts, 'sharedPlane' | 'wireIndex' | 'repoTopology'>> {
-  const plane = scratch.shared
-  const files = new Set([sharedWireIndexFile(plane), ...i.pool.workerWireIndexFiles()])
-  const frames = await countWireIndexFrames([...files])
-  i.counter('opening.wire_index_frames', frames)
-  const wireIndex = { path: planePath(plane, WIRE_INDEX_FILE), frames }
-  const tree = i.srt.surface.read()?.repoTree ?? null
-  let repoTopology: CoordinatorOpeningFacts['repoTopology'] = null
+async function renderRootBriefFor(i: RootBriefInput): Promise<string> {
+  const { srt, cfg, counter } = i.ctx
+  const plane = i.scratch.shared
+  if (srt.repo && !observedSurfaceLines(srt).some(l => l.record.source === 'surface'))
+    srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
+  const frames = await countWireIndexFrames([sharedWireIndexFile(plane)])
+  counter('opening.wire_index_frames', frames)
+  const tree = srt.surface.read()?.repoTree ?? null
+  let repoTopology: RootBriefFacts['repoTopology'] = null
   if (tree !== null) {
     const path = publishRepoTree(plane, tree)
     const share = Math.floor(resolveSwarmSessionBriefMaxBytes(i.contextWindow) / 4)
     const r = renderHeadWithinBytes(tree, share, `full digest: sed -n 'A,Bp' ${path}`)
-    if (r.omitted > 0) i.counter('opening.repo_topology_lines_omitted', r.omitted)
-    i.counter('opening.repo_topology_bytes', Buffer.byteLength(r.text, 'utf8'))
+    if (r.omitted > 0) counter('opening.repo_topology_lines_omitted', r.omitted)
+    counter('opening.repo_topology_bytes', Buffer.byteLength(r.text, 'utf8'))
     repoTopology = { text: r.text, path }
   }
-  return { sharedPlane: renderSharedPlaneFacts(plane), wireIndex, repoTopology }
-}
-
-/** H3 seed of a fresh Coordinator session: handoff note + bounded `SwarmBoard` summary + active worker handles. */
-async function handoffSeed(
-  i: CoordinatorRunInput,
-  scratch: WorkerScratch,
-  end: Extract<CoordinatorSessionEnd, { kind: 'handoff' }>,
-  generation: number,
-): Promise<string> {
-  const notePath = join(scratch.root, HANDOFF_FILE)
-  let note = end.note
-  if (note === null) {
-    try {
-      note = (await readFile(notePath, 'utf8')).trim() || null
-    } catch {
-      i.counter('coordinator.handoff.seed_without_note') // reactive boot before any note: board + handles only
-    }
-  }
-  const budget = resolveSwarmSessionBriefMaxBytes(i.contextWindow)
-  const hint = (p: string) => `full text: sed -n 'A,Bp' ${scratch.shown(p)}`
-  const noteR =
-    note === null ? null : renderNewestWithinBytes(note.split('\n'), budget / 2, hint(notePath))
-  if (noteR !== null && noteR.omitted > 0)
-    i.counter('coordinator.handoff.note_lines_omitted', noteR.omitted)
-  const events = i.board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
-  const boardPath = join(scratch.root, 'board.md')
-  const boardR = renderNewestWithinBytes(events, budget / 2, hint(boardPath))
-  if (boardR.omitted > 0) {
-    await writeFile(boardPath, `${events.join('\n')}\n`)
-    scratch.shareWithWorker(boardPath)
-    i.counter('coordinator.handoff.board_events_omitted', boardR.omitted)
-  }
-  return renderHandoffSeed({
-    generation,
-    cause: end.cause,
-    note: noteR?.text ?? null,
-    notePath: scratch.shown(notePath),
-    board: `SwarmBoard (#1..#${i.board.head}):\n${boardR.text}`,
-    activeWorkers: i.pool
-      .activeFacts()
-      .map(f => `${f.workerId}@${f.area} (${f.status}, ${f.turns} turns)`),
+  counter('live_wire_scout.started')
+  return renderRootBrief({
+    target: cfg.target,
+    targetMode: targetModeOf(srt, cfg.target),
+    floorSummary: i.ctx.floorSummary,
+    maxChildren: i.maxChildren,
+    wireIndex: { path: planePath(plane, WIRE_INDEX_FILE), frames },
+    repoTopology,
   })
 }
 
-/** Coordinator sessions until finish / refusal / abort; each handoff boots a fresh session (workers keep running). */
-async function runCoordinatorSessions(i: CoordinatorRunInput): Promise<CoordinatorSessionEnd> {
-  const { srt, gate, counter } = i
-  let workspace: SwarmWorkspace | undefined
-  try {
-    workspace = srt.openWorkspace
-      ? await srt.openWorkspace(SWARM_COORDINATOR_CONVERSATION_ID, gate.signal)
-      : undefined
-    const hostDir = workspace?.scratchDir ?? join(i.scratchRoot, SWARM_COORDINATOR_CONVERSATION_ID)
-    await mkdir(hostDir, { recursive: true })
-    const scratch = new WorkerScratch(hostDir, workspace)
-    const surface = writeObservedSurface(i, scratch)
-    const systemPrompt = buildCoordinatorSystemPrompt()
-    const progress = createTurnProgress({
-      spendUsd: () => srt.telemetry.spendUsd(),
-      elapsedSec: () => srt.telemetry.elapsedSec(),
-      budgetUsd: i.cfg.budgetUsd,
-      ...(i.deadlineMs !== null ? { deadlineMs: i.deadlineMs } : {}),
-      now: i.now,
-      counter: (name, delta) => counter(`coordinator.${name}`, delta),
-    })
-    const state: CoordinatorRunState = { boardCursor: i.board.head, reflections: 0, turns: 0 }
-    const origins = srt.allowedOrigins ?? [new URL(i.cfg.target).origin]
-    let seed: string | null = null
-    for (let generation = 0; ; generation += 1) {
-      const conversationId =
-        generation === 0
-          ? SWARM_COORDINATOR_CONVERSATION_ID
-          : `${SWARM_COORDINATOR_CONVERSATION_ID}.h${generation}`
-      i.coordinatorIds.add(conversationId)
-      const opening = renderCoordinatorOpening({
-        target: i.cfg.target,
-        origins,
-        personas: srt.personas ?? [],
-        targetMode: targetModeOf(srt, i.cfg.target),
-        scratchRoot: scratch.shownRoot,
-        observedSurface: surface.summary,
-        floorSummary: i.floorSummary,
-        initialSlots: i.pool.target,
-        maxSlots: i.pool.maxSlots,
-        activeWorkers:
-          seed === null ? i.pool.activeFacts().map(f => `${f.workerId}@${f.area}`) : [],
-        ...(await openingPlaneFacts(i, scratch)),
-      })
-      const turnsBefore = state.turns
-      i.pool.rearmSlotWake() // this session has seen no free slot yet: its first wait_for_workers reports them
-      const end = await runCoordinatorSession({
-        rt: srt,
-        llm: i.llm,
-        pool: i.pool,
-        board: i.board,
-        ledger: i.ledger,
-        state,
-        conversationId,
-        sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${conversationId}`,
-        signal: gate.signal,
-        admitTurn: i.admitTurn,
-        budgetUsd: i.cfg.budgetUsd,
-        deadlineMs: i.deadlineMs,
-        contextWindow: i.contextWindow,
-        toolOutputMaxBytes: i.toolOutputMaxBytes,
-        scratch,
-        sandbox: workspace?.sandbox ?? srt.sandbox,
-        mounted: workspace !== undefined,
-        systemPrompt,
-        opening: seed === null ? opening : `${opening}\n\n${seed}`,
-        observedLines: surface.lines,
-        progress,
-        counter,
-        now: i.now,
-      })
-      counter(`coordinator.session_end.${end.kind}`)
-      if (end.kind !== 'handoff') return end
-      if (state.turns === turnsBefore) {
-        // A fresh session the provider rejects before serving any turn would re-boot forever: fail closed instead.
-        throw new Error(`${conversationId}: context-length rejection before any served turn`)
-      }
-      counter(`coordinator.handoff.${end.cause}`)
-      seed = await handoffSeed(i, scratch, end, generation + 1)
-      state.boardCursor = i.board.head
-    }
-  } finally {
-    await workspace?.release()
+/**
+ * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): tier-0
+ * obligations still owed an attempt and inspected / seeded source modules. A runtime that tracks no ledger (or whose
+ * summary carries no source-module progress) reports `0` and `0/0`, counted once as `root.coverage_facts_untracked`.
+ */
+function rootCoverageFacts(
+  srt: MinimalSwarmRuntime,
+  counter: Counter,
+): Pick<RootOrchestrationHost, 'tier0OpenCount' | 'sourceModulesProgress'> {
+  const read = srt.getCoverageSummary?.bind(srt)
+  if (read === undefined || !hasSourceModuleProgress(read())) {
+    counter('root.coverage_facts_untracked')
+    return { tier0OpenCount: () => 0, sourceModulesProgress: () => ({ inspected: 0, total: 0 }) }
+  }
+  const full = (): CoverageSummary => {
+    const summary = read()
+    if (!hasSourceModuleProgress(summary))
+      throw new Error('coverage summary lost sourceModules mid-run')
+    return summary
+  }
+  return {
+    tier0OpenCount: () => full().frontier.pending.filter(o => o.tier === 0).length,
+    sourceModulesProgress: () => {
+      const { inspected, total } = full().sourceModules
+      return { inspected, total }
+    },
   }
 }
 
-/** Agentic phase: Solo-Lead or Coordinator over the dynamic worker pool, inside a run-scoped scratch root. */
-async function runAgentic(ctx: AgenticContext): Promise<void> {
+/** The host ledger's full `CoverageSummary` (both production runtimes) extends the port summary with module progress. */
+function hasSourceModuleProgress(s: RuntimeCoverageSummary): s is CoverageSummary {
+  return 'sourceModules' in s
+}
+
+/** The engine's ONE terminal disposition: the Root's accepted `finish_scan`, else the measured stop reason. */
+function terminalDisposition(
+  accepted: TerminalDisposition | null,
+  stopReason: string | null,
+): TerminalDisposition {
+  if (accepted !== null) return accepted
+  if (stopReason === 'usd_budget' || stopReason === 'turn_budget') return 'budget'
+  return stopReason === 'deadline' ? 'deadline' : 'inconclusive'
+}
+
+/**
+ * Agentic phase: ONE Universal Root Agent from Turn 0 (the shared worker loop, role `root`) over the run's
+ * `RootOrchestrator` + sub-worker pool, inside a run-scoped scratch root. Returns the Root's accepted disposition.
+ */
+async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | null> {
   const { srt, cfg, llm, gate, counter } = ctx
   const contextWindow = resolveProfileContextWindow({
     model: llm.model,
@@ -378,24 +270,26 @@ async function runAgentic(ctx: AgenticContext): Promise<void> {
   const runRoot = srt.runScratchDir ? ensureRunScratchRoot(srt.runScratchDir) : null
   const scratchRoot = await mkdtemp(join(runRoot ?? tmpdir(), `${CODING_SWARM_COORDINATOR_ID}-`))
   let pool: SwarmWorkerPool | null = null
+  let workspace: SwarmWorkspace | undefined
   try {
     const admitTurn = createTurnGate({
       ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
       withinBudget: () => gate.open(),
       onTurnBudget: () => gate.stop('turn_budget'),
     })
-    // Budget + window sized initial slots; the measured burn window starts now (after the `$0` floor).
-    const concurrency = createAdaptiveWorkerConcurrency({
-      budgetUsd: cfg.budgetUsd,
-      ...(deadlineMs !== null ? { deadlineMs } : {}),
-      approvedHosts: (srt.allowedOrigins ?? [new URL(cfg.target).origin]).length,
-      mountedRepos: srt.repo ? 1 : 0,
-      spendUsd: () => srt.telemetry.spendUsd(),
-      counter,
-    })
+    // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before).
+    let provesRun = 0
+    const kernel: MinimalSwarmRuntime['kernel'] = {
+      ...srt.kernel,
+      runProofScript: input => {
+        provesRun += 1
+        return srt.kernel.runProofScript(input)
+      },
+    }
+    const art: MinimalSwarmRuntime = { ...srt, kernel }
     const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
     const p = new SwarmWorkerPool({
-      rt: srt,
+      rt: art,
       llm,
       board: ctx.board,
       ledger: ctx.ledger,
@@ -403,7 +297,6 @@ async function runAgentic(ctx: AgenticContext): Promise<void> {
       sessionPrefix: srt.runId ?? CODING_SWARM_COORDINATOR_ID,
       signal: gate.signal,
       admitTurn,
-      concurrency,
       budgetUsd: cfg.budgetUsd,
       deadlineMs,
       contextWindow,
@@ -417,63 +310,71 @@ async function runAgentic(ctx: AgenticContext): Promise<void> {
       now: ctx.now,
     })
     pool = p
-    const mode = resolveSwarmStartMode(concurrency)
-    counter(`start_mode.${mode.kind}`)
-    const input = {
-      ...ctx,
-      pool: p,
-      scratchRoot,
-      admitTurn,
-      contextWindow,
-      toolOutputMaxBytes,
-      deadlineMs,
-    }
-    switch (mode.kind) {
-      case 'solo_lead': {
-        const solo = await runSoloLead({
-          pool: p,
-          target: cfg.target,
-          signal: gate.signal,
-          counter,
-        })
-        counter(`solo_lead.outcome.${solo.kind}`)
-        if (solo.kind === 'ramped') await runCoordinatorPhase(input)
-        break
-      }
-      case 'coordinator':
-        // F1: slot 1 probes from t=0 while the Coordinator triages (visible in its first turn's opening).
-        spawnWarmLead({ pool: p, target: cfg.target, counter })
-        await runCoordinatorPhase(input)
-        break
-      default:
-        assertNever(mode, 'SwarmStartMode')
+    const orchestrator = new RootOrchestrator({
+      cfg,
+      board: ctx.board,
+      rootId: ROOT_ID,
+      now: ctx.now,
+      host: {
+        launch: spec => p.launch(spec),
+        isRunning: id => p.isRunning(id),
+        activeChildren: () => p.busy,
+        waitForWorkers: waitSec => p.waitForWorkers(waitSec),
+        provesRun: () => provesRun,
+        confirmedCount: () => ctx.board.confirmedCount,
+        ...rootCoverageFacts(srt, counter),
+        spendUsd: () => srt.telemetry.spendUsd(),
+        elapsedSec: () => srt.telemetry.elapsedSec(),
+        counter,
+      },
+    })
+    const { maxChildren, source } = orchestrator.topology
+    counter(`root.topology.${source}`)
+    counter('root.max_children', maxChildren)
+    workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
+    const scratchDir = workspace?.scratchDir ?? join(scratchRoot, ROOT_ID)
+    await mkdir(scratchDir, { recursive: true })
+    const scratch = new WorkerScratch(scratchDir, workspace)
+    const brief = await renderRootBriefFor({ ctx, scratch, contextWindow, maxChildren })
+    const activity = new WorkerActivity()
+    try {
+      const root = await runMinimalCodingWorker({
+        rt: observeWorkerRuntime(art, activity, counter),
+        llm,
+        board: ctx.board,
+        ledger: ctx.ledger,
+        workerId: ROOT_ID,
+        area: ROOT_AREA,
+        target: cfg.target,
+        role: { kind: 'root', orchestrator, brief },
+        activity,
+        sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${ROOT_ID}`,
+        scratchDir,
+        ...(workspace ? { workspace } : {}),
+        signal: gate.signal,
+        admitTurn,
+        budgetUsd: cfg.budgetUsd,
+        ...(deadlineMs !== null ? { deadlineMs } : {}),
+        contextWindow,
+        toolOutputMaxBytes,
+        nowMs: ctx.now,
+      })
+      counter(`root.stop.${root.stopReason}`)
+    } catch (err) {
+      // A Root throw fails the run closed; sub-workers end at their next boundary and are drained below.
+      ctx.failures.push(err)
+      gate.stop('root_failed')
     }
     await p.drain()
-    if (p.isolatedFailures > 0 && p.startedCount === p.isolatedFailures) {
-      // Total outage: every worker retired on a provider failure, so there is no degraded result to score.
-      ctx.failures.push(
-        new Error(`all ${p.isolatedFailures} worker(s) failed on isolated provider outages`),
-      )
-      gate.stop('worker_failed')
-    }
+    return orchestrator.disposition
   } catch (err) {
-    gate.stop('engine_error') // never leave workers running behind a propagating failure
+    gate.stop('engine_error') // never leave sub-workers running behind a propagating failure
     throw err
   } finally {
     await pool?.drain()
     pool?.dispose()
+    await workspace?.release()
     if (runRoot === null) await rm(scratchRoot, { recursive: true, force: true })
-  }
-}
-
-/** Run the Coordinator sessions; a Coordinator throw aborts the run (workers end at their next boundary). */
-async function runCoordinatorPhase(i: CoordinatorRunInput): Promise<void> {
-  try {
-    const end = await runCoordinatorSessions(i)
-    if (end.kind === 'refused') i.gate.stop('coordinator_refused')
-  } catch (err) {
-    i.failures.push(err)
-    i.gate.stop('coordinator_failed')
   }
 }
 
@@ -530,8 +431,7 @@ async function runCodingSwarmCoordinator(
 ): Promise<CoordinatorEngineResult> {
   const now = Date.now
   const facts = new PassiveRunFactsLedger()
-  const coordinatorIds = new Set<string>()
-  const roleMeter = createSwarmRoleMeter(coordinatorIds)
+  const roleMeter = createSwarmRoleMeter()
   const observed = facts.observeRuntime(hostRt) as MinimalSwarmRuntime
   const llm = observed.llm ? roleMeter.wrap(observed.llm) : null
   const srt: MinimalSwarmRuntime = { ...observed, llm }
@@ -547,6 +447,7 @@ async function runCodingSwarmCoordinator(
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
   let stopReason = 'engine_error'
+  let accepted: TerminalDisposition | null = null
   try {
     const floor = await runSwarmDeterministicFloor({
       rt: srt,
@@ -567,20 +468,8 @@ async function runCodingSwarmCoordinator(
     board.postNote(FLOOR_ID, floorSummary)
     if (llm === null) counter('no_llm_floor_only')
     else {
-      const ctx = {
-        srt,
-        cfg,
-        llm,
-        board,
-        ledger,
-        gate,
-        coordinatorIds,
-        failures,
-        floorSummary,
-        counter,
-        now,
-      }
-      await runAgentic(ctx)
+      const ctx = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
+      accepted = await runAgentic(ctx)
     }
     failures.push(...reconcile(board, ledger))
     stopReason = gate.first ?? (llm === null ? 'floor_complete' : 'finished')
@@ -595,6 +484,8 @@ async function runCodingSwarmCoordinator(
     cfg.signal?.removeEventListener('abort', upstreamAbort)
     if (failures.length > 0) stopReason = gate.first ?? 'engine_error'
     counter(`stop.${stopReason}`)
+    const disposition = terminalDisposition(accepted, gate.first)
+    hostRt.telemetry.recordCounter(`${TERMINAL_DISPOSITION_COUNTER_PREFIX}${disposition}`, 1)
     gate.stop('run_end')
     await hostRt.transcript?.flush()
     facts.emitHostSummary(hostRt.telemetry, { distinct2xxOps: ledger.ok2xxOps.size, stopReason })
@@ -629,7 +520,7 @@ async function runCodingSwarmCoordinator(
   }
 }
 
-/** The production coding-swarm engine: Coordinator + Dynamic Workers (arena alias `coordinator`). */
+/** The production coding-swarm engine: the Universal Root Agent + sub-workers (arena alias `coordinator`). */
 export const codingSwarmEngine: KovoEngine = Object.freeze({
   id: CODING_SWARM_COORDINATOR_ID,
   run: runCodingSwarmCoordinator,

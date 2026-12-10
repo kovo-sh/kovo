@@ -277,9 +277,15 @@ const EXPERIMENTS_ROOT = join(REPO_ROOT, 'src', 'server', 'experiments')
 const ENGINE_DIRS = readdirSync(EXPERIMENTS_ROOT).filter(d => d.startsWith('coding-swarm-'))
 const engineSources = (dir: string) => sourcesUnder(join(EXPERIMENTS_ROOT, dir), () => true)
 
-/** The production Coordinator (C43): every `coordinator-*.ts` module plus its Solo-Lead / worker-pool / doctrine files. */
+/** The production Universal Root Agent (C47): every `coordinator-*.ts` module plus its Root / pool / doctrine files. */
 const COORDINATOR_ROOT = join(REPO_ROOT, 'src', 'server', 'engine', 'coding-swarm')
-const COORDINATOR_EXTRA = ['solo-lead.ts', 'swarm-worker-loop.ts', 'swarm-prompt-doctrine.ts']
+const COORDINATOR_EXTRA = [
+  'root-orchestration.ts',
+  'root-session.ts',
+  'root-tool-surface.ts',
+  'swarm-worker-loop.ts',
+  'swarm-prompt-doctrine.ts',
+]
 const coordinatorSources = () =>
   sourcesUnder(COORDINATOR_ROOT, f => f.startsWith('coordinator-') || COORDINATOR_EXTRA.includes(f))
 /** Shared protocol / identity classifiers the Coordinator may import from `obligation-priority.ts` (never its order). */
@@ -306,12 +312,7 @@ describe('engine surface parity: the Coordinator and experiment engines never du
 
   test('every Coordinator source file is discovered', () => {
     const files = coordinatorSources().map(f => f.file.split('/').at(-1))
-    for (const f of [
-      'coordinator-engine.ts',
-      'coordinator-loop.ts',
-      'coordinator-prompts.ts',
-      ...COORDINATOR_EXTRA,
-    ])
+    for (const f of ['coordinator-engine.ts', 'coordinator-prompts.ts', ...COORDINATOR_EXTRA])
       assert.ok(files.includes(f), f)
   })
 
