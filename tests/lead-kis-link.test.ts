@@ -48,13 +48,13 @@ import {
 const REPO_ROOT = join(import.meta.dirname, '..')
 
 function storeHarness() {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-b5-kis-'))
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-kis-'))
   const data = join(dir, 'data')
   const store = new Store(data)
   const project = store.createProject({
     requestId: randomUUID(),
-    name: 'b5',
-    seeds: ['https://app.b5-fixture.example'],
+    name: 'lead-kis',
+    seeds: ['https://app.lead-kis-fixture.example'],
     environment: 'public',
   })
   const runOf = () =>
@@ -62,7 +62,7 @@ function storeHarness() {
       newRun.parse({
         requestId: randomUUID(),
         projectId: project.id,
-        goal: 'b5',
+        goal: 'lead-kis',
         capabilityTier: 2,
       }),
     ).id
