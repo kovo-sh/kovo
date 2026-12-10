@@ -7,7 +7,7 @@
  *   (b) a clean twin (never fetches) and a blind fetcher (no readback echo) reject with the kernel's own `oob_*`
  *       reason, never `verify_backend_unavailable` (0 FP);
  *   (c) disposing the cell unsubscribes its run id from the shared broker (evicting its minted canaries).
- * Plus the arena listener resolver: `--local` binds loopback; warm-farm picks a container-reachable IPv4 or fails closed;
+ * Plus the arena listener resolver: `KOVO_CANARY_HOST=127.0.0.1` binds loopback; else a container-reachable IPv4 or fail closed;
  * `KOVO_CANARY_PUBLIC_URL` (incl. a `{port}` relay template) wins over `--local`; `KOVO_CANARY_HOST`/`_PORT` pin the bind.
  */
 import assert from 'node:assert/strict'
@@ -153,8 +153,11 @@ describe('arena OOB listener resolution', () => {
     assert.equal(containerReachableIpv4({ ...br, docker0: [iface('172.17.0.1')] }), '172.17.0.1')
   })
 
-  it('--local binds a loopback listener; warm-farm with no reachable IPv4 fails closed', async () => {
-    const local = await createArenaOobBroker({ local: true, env: {} })
+  it('KOVO_CANARY_HOST=127.0.0.1 binds a loopback listener; no reachable IPv4 fails closed', async () => {
+    const local = await createArenaOobBroker({
+      local: true,
+      env: { KOVO_CANARY_HOST: '127.0.0.1' },
+    })
     try {
       const minted = local.canaryBroker.issueReadbackToken('arena-oob-local', 'probe')
       assert.match(minted.httpUrl, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-/)
