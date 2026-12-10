@@ -262,7 +262,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
     ])
   })
 
-  it('XML / SVG text + attributes; DOCTYPE entities are never expanded (no XXE)', () => {
+  it('XML / SVG text + attributes; DOCTYPE internal subsets fail closed (no XXE)', () => {
     const xml =
       '<?xml version="1.0"?><!-- c --><root id="r&amp;1"><item>a &lt;b&gt; &#65;</item><item><![CDATA[x<y]]></item><e/></root>'
     assert.deepEqual(pairs(extractWireLeaves({ body: xml, contentType: 'application/xml' })), [
@@ -271,9 +271,8 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
       'xml:/root/item=x<y',
     ])
     const xxe = '<!DOCTYPE r [<!ENTITY e SYSTEM "file:///etc/hostname">]><r>&e;</r>'
-    assert.deepEqual(pairs(extractWireLeaves({ body: xxe, contentType: 'text/xml' })), [
-      'xml:/r=&e;',
-    ])
+    const xxeSet = extractWireLeafSet({ body: xxe, contentType: 'text/xml' })
+    assert.deepEqual([xxeSet.bodyFormat, xxeSet.leaves.length], ['opaque', 0])
     assert.deepEqual(
       pairs(
         extractWireLeaves({
