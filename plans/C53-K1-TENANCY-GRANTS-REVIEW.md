@@ -42,3 +42,18 @@ Residuals:
   the unstamped twin rejects. Each permissive fallback mutant makes it fail.
 - Follow-up (outside this lease): the train should also count `typeOnlyEquivalentFiles` as covered, matching
   the checker, and a host wiring stream must stamp `factLogSeq` / `sessionId` in `toTenancyExchange` (R1).
+
+## Independent R3-05 review (claude-opus-5-5, 2026-12-10)
+
+- C53-K1-PROBE-FACTLOG-ORDER (fixed): `mayFollow` also ordered the probe itself by `factLogSeq`. Legacy gave the probe
+  `seq: Infinity`, so it always counted. The host passes the whole run log (`prove-prior-run-grants.ts`) because a
+  sibling grant recorded after the probe may have raced ahead of it on the target. Once a producer stamps `factLogSeq`,
+  a victim-issued handle recorded after the probe would have stopped vetoing, and the clean twin would confirm. Fix: the
+  probe carries no `fl`, so it always counts. Fact-log order only exempts earlier hops. Pin (corpus, real
+  `factLogSeq` stamps through the parity harness): `c53-k1-review-probe-factlog-order-fp`.
+- Residual (not fixed, inert until `sessionId` is stamped): a denied hop in another jar no longer counts its
+  `Set-Cookie` as a redemption. If the agent copies that cookie into the probe by hand and the app grants on a
+  denied-status response, the probe's cookie token is not a victim-issued token, so nothing vetoes it. The host
+  stamping stream should pin this before it sets `sessionId`.
+- Residual: hop-vs-sibling-issuer `factLogSeq` ordering shares the same recording-order-is-not-causal-order race that
+  prior-vs-prior raw-seq ordering already accepted. Stamp `factLogSeq` at request dispatch, not at record time.

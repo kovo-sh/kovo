@@ -634,7 +634,9 @@ function victimIssuedHandle(
       .flatMap(hop(graph.exchangesById, false)),
     ...prior.filter(ex => !side(ex)).flatMap(hop(priorG, true)),
   ]
-  const want = [{ run: false, seq: Infinity, fl: flOf(probe), t: rawReq(probe, pf) }, ...hops].map(
+  // The probe always counts (no `fl`): the whole run log is passed because a sibling grant recorded after the probe may have raced
+  // ahead of it on the target (R3-05 C53 review: fact-log order only exempts earlier hops, never the probe itself).
+  const want = [{ run: false, seq: Infinity, fl: undefined, t: rawReq(probe, pf) }, ...hops].map(
     c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }),
   )
   const hit = issued.find(i => want.some(c => mayFollow(c, i.at) && c.t.some(t => i.got.has(t))))

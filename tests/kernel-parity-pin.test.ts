@@ -340,6 +340,8 @@ interface TenancyPin {
   /** R3-05 review: re-id a `priorRunGrants` fixture (proof-id collision with different content must still veto). */
   priorRunGrantIds?: Readonly<Record<string, string>>
   seq?: Readonly<Record<string, number>>
+  /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
+  factLogSeq?: Readonly<Record<string, number>>
 }
 interface IntraRbacPin {
   /** Recorded exchange that carries the probed operation when it is not tagged `arm: "probe"`. */
@@ -456,6 +458,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
   'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c53-k1-review-probe-factlog-order-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
+    factLogSeq: { setup: 1, prb: 4, owner_read: 5, anon: 6 },
+  },
   'c47-fp08-review10-prior-run-invite-accept-redemption': {
     mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
   },
@@ -856,7 +862,10 @@ function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRba
 
 function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = TENANCY_PINS[c.id]!
-  const exchanges = c.exchanges.map((ex, idx) => toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1))
+  const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
+    const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
+    return fl === undefined ? t : { ...t, factLogSeq: fl }
+  })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
   const hasCanary = (ex: TenancyCanaryExchange): boolean =>
