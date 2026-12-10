@@ -1,8 +1,7 @@
 /**
  * `LLM-FIRST-LIVE-DISCOVERY: a` — framework-agnostic live page / bundle inspection (`kovo.fetchPageBundles`) and the
- * broker `bodyTruncated` signal, end to end through BOTH production runtimes against one real loopback target:
- *   - the live seam (`buildCodingSwarmRuntimeFromSeam` over a real `RequestBroker` via `createV9BrokerTransport`);
- *   - the hosted adapter (`createKovoScanRuntime`, the `kovo-run` explore runtime, real egress).
+ * broker `bodyTruncated` signal, end to end through the production live seam (`buildCodingSwarmRuntimeFromSeam`
+ * over a real `RequestBroker` via `createV9BrokerTransport`) against one real loopback target.
  *
  * The nested page `/orgs/org_1/items/itm_99/summary` is in NO Phase-0 surface list: an explore script resolves it
  * on demand, pulls its lazily referenced same-origin chunk (400 KiB, benign reference marker past byte 390K), and
@@ -19,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -42,7 +40,7 @@ const LAZY_JS = `/* lazy */${' '.repeat(390 * 1024 + 1000)};var ref={${MARKER}};
   400 * 1024,
   ' ',
 )
-/** Larger than both brokers' response-size caps (live 1 MiB default, hosted 2 MiB). */
+/** Larger than the live broker's response-size cap (1 MiB default). */
 const HUGE_JS = `${'y'.repeat(3 * 1024 * 1024)}`
 
 const PAGE_HTML = `<!doctype html><html><head>
@@ -98,7 +96,7 @@ after(async () => {
 
 interface RuntimeUnderTest {
   readonly runtime: KovoScanRuntime
-  /** Wire requests the seam handed the broker (`null` for the hosted adapter, which owns the wire itself). */
+  /** Wire requests the seam handed the broker. */
   readonly sent: EngineHttpRequest[] | null
   close(): Promise<void>
 }
@@ -190,17 +188,6 @@ function seamRuntime(): RuntimeUnderTest {
   return { runtime: bridge.runtime, sent, close: async () => void (await bridge.close()) }
 }
 
-/** The hosted `kovo-run` adapter, owning its own egress and persona jars. */
-function hostedRuntime(): RuntimeUnderTest {
-  const rt = createKovoScanRuntime({
-    target: origin,
-    personas: {
-      principal_a: { headers: { authorization: TOKEN }, tenant: 'tenant-a', role: 'member' },
-    },
-  })
-  return { runtime: rt, sent: null, close: async () => rt.dispose() }
-}
-
 const DISCOVERY_SCRIPT = `
   const anon = await kovo.get('anonymous', '${PAGE}')
   const found = await kovo.fetchPageBundles('principal_a', '${PAGE}', { match: 'ref_42hex_marker' })
@@ -212,7 +199,6 @@ const DISCOVERY_SCRIPT = `
 
 const RUNTIMES: readonly [string, () => RuntimeUnderTest][] = [
   ['live seam (RequestBroker + createV9BrokerTransport)', seamRuntime],
-  ['hosted kovo-run adapter', hostedRuntime],
 ]
 
 for (const [label, make] of RUNTIMES) {

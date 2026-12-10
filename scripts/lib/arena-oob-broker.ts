@@ -1,7 +1,7 @@
 /**
- * One real `CanaryBroker` callback listener per `arena-race.ts` invocation, bound into every in-process experiment
- * cell's `createKovoScanRuntime({ oobBroker })` (or a `runCell` cell's `services.canaryBroker`) so `oob_custody`
- * rounds reach the untouched kernel instead of settling `verify_backend_unavailable`. Each cell's runtime owns its own run id and unsubscribes it on `dispose()`.
+ * One real `CanaryBroker` callback listener per `arena-race.ts` invocation, bound as every `runCell` cell's
+ * `services.canaryBroker` so `oob_custody` rounds reach the untouched kernel instead of settling
+ * `verify_backend_unavailable`. Each cell's seam owns its own run id and unsubscribes it on `dispose()`.
  *
  *   - Bind: `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` when set, else `127.0.0.1` (`--local`) or `0.0.0.0`, port `0`.
  *   - `KOVO_CANARY_PUBLIC_URL` (checked BEFORE `--local`: a warm-farm AF_UNIX OOB relay) is the minted callback base;
@@ -11,13 +11,10 @@
  *     compose bridge, then the first non-internal IPv4 interface). No reachable address fails closed before any cell.
  */
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
-import type { RuntimeOobBroker } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import '../../src/server/storage/oob-relay.ts'
 
 export interface ArenaOobBroker {
-  /** Spread into `createKovoScanRuntime(...)` for every in-process cell. */
-  readonly runtimeOptions: { readonly oobBroker: RuntimeOobBroker }
   /** The same listening broker, bound as `InProcessServices.canaryBroker` for a `runCell` cell. */
   readonly canaryBroker: CanaryBroker
   close(): Promise<void>
@@ -140,7 +137,6 @@ export async function createArenaOobBroker(input: ArenaOobBrokerInput): Promise<
     throw err
   }
   return {
-    runtimeOptions: { oobBroker: broker },
     canaryBroker: broker,
     close: async () => {
       await broker.stopListener()

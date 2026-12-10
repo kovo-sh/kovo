@@ -40,7 +40,6 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
-    "src/server/app/kovo-scan-runtime-adapter.ts::createKovoScanRuntime",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
@@ -613,12 +612,6 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/app/kovo-scan-runtime-adapter.ts::createKovoScanRuntime",
-      "owner": "retire-arena-s2b-cutover-race",
-      "ticket": "RETIRE-ARENA-FAKE-HOST-STAGE-3",
-      "expires": "2027-01-31"
     }
   ]
 }

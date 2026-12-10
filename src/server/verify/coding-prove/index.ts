@@ -12,7 +12,7 @@ export {
   type ProveMintKind,
 } from './prove-host.ts'
 
-export { barrierQuiescePort, type ProveOriginQuiescePort } from './prove-host-core.ts'
+export type { ProveOriginQuiescePort } from './prove-host-core.ts'
 export type { CodingProveWsSend } from './prove-ws-external.ts'
 export type {
   ProveExploreExchange,

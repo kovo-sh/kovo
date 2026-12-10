@@ -1,0 +1,181 @@
+/**
+ * The ONE test harness that drives a `KovoScanRuntime` over the PRODUCTION in-process spine (RETIRE-ARENA-FAKE-HOST
+ * Stage 3): a real `createInProcessExecutionSeam` (fresh `$0` Store, real `RequestBroker`, `PersonaAuthManager` and
+ * `CanaryBroker`, `local-lab` grant) bound through `buildCodingSwarmRuntimeFromSeam` — the exact runtime `runCell`
+ * hands an engine. Tests that used the retired test-only shadow host (`app/kovo-scan-runtime*`) declare the same
+ * persona header / cookie wires here; every persona's tenant and role are explicit (never inferred from its id).
+ *
+ * Lives under `tests/` (never `src/`): no production module may import a test factory.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { maxRpsPerOriginCeiling } from '../../src/domain/primitives.ts'
+import {
+  createInProcessExecutionSeam,
+  type InProcessExecutionSeam,
+  type InProcessPersonaConfig,
+} from '../../src/server/app/in-process-execution-seam.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
+import type { RuntimeWireTemplate } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { SeamFsSentinelBinding } from '../../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import {
+  buildCodingSwarmRuntimeFromSeam,
+  type SeamCodingSwarmRuntime,
+} from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../../src/server/store.ts'
+
+/** Inert `$0` loopback profile: the seam requires one enabled model profile; no test turn ever reaches it. */
+const INERT_PROFILE = {
+  name: 'Seam-Scan-Inert',
+  endpoint: 'http://127.0.0.1:9/v1',
+  model: 'kovo-seam-scan-inert',
+  protocol: 'responses' as const,
+  key: 'sk-seam-scan-inert-0000000000000000',
+  priority: 100,
+  enabled: true,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium' as const,
+  roleAffinity: 'tactical' as const,
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+}
+
+/** One declared persona: credential headers and / or cookies plus its attested principal. */
+export interface SeamScanPersonaWire {
+  readonly headers?: Readonly<Record<string, string>>
+  readonly cookies?: Readonly<Record<string, string>>
+  readonly tenant?: string | null
+  readonly role?: string | null
+  /** Grid privilege tier (default `mid`); the prove host reads only `tenant` + `role`. */
+  readonly privilegeTier?: InProcessPersonaConfig['privilegeTier']
+}
+
+export interface SeamScanRuntimeOptions {
+  readonly target: string
+  readonly personas?: Readonly<Record<string, SeamScanPersonaWire>>
+  /** White-box: the repo is CoW-mounted under the run's `/repos` root; absent => black-box. */
+  readonly repoDir?: string | null
+  readonly fsSentinel?: SeamFsSentinelBinding
+  readonly seedTemplates?: readonly RuntimeWireTemplate[]
+  readonly capabilityTier?: 0 | 1 | 2 | 3
+  readonly goal?: string
+  readonly maxDurationMs?: number
+  /** Shared listening canary broker (OOB custody tests); absent => a fresh per-cell broker. */
+  readonly canaryBroker?: CanaryBroker
+}
+
+export interface SeamScanRuntime extends SeamCodingSwarmRuntime {
+  readonly cell: InProcessExecutionSeam
+  /** Bridge counters merged over the cell's `seam.in_process.*` counters (live until `dispose()`). */
+  counters(): Readonly<Record<string, number>>
+  /** Close the bridge, then the cell, its broker, Store and data dir (idempotent). */
+  dispose(): Promise<void>
+}
+
+function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaConfig {
+  const headers = Object.entries(wire.headers ?? {})
+  const cookies = Object.entries(wire.cookies ?? {})
+  const principal = {
+    id,
+    tenantId: wire.tenant ?? 'unresolved',
+    role: wire.role ?? 'member',
+    privilegeTier: wire.privilegeTier ?? 'mid',
+  } as const
+  if (cookies.length > 0)
+    return {
+      ...principal,
+      authKind: 'cookie',
+      secret: cookies.map(([k, v]) => `${k}=${v}`).join('; '),
+      ...(headers.length > 0 ? { extraHeaders: Object.fromEntries(headers) } : {}),
+    }
+  const [primary, ...extra] = headers
+  if (!primary) throw new Error(`seam-scan-runtime: persona '${id}' declares no credential`)
+  const [name, value] = primary
+  const scheme =
+    name.toLowerCase() === 'authorization' ? /^(bearer|basic)\s+(.+)$/i.exec(value) : null
+  const extraHeaders = extra.length > 0 ? { extraHeaders: Object.fromEntries(extra) } : {}
+  if (scheme?.[1]?.toLowerCase() === 'bearer')
+    return { ...principal, authKind: 'bearer', secret: scheme[2]!, ...extraHeaders }
+  if (scheme) return { ...principal, authKind: 'basic', secret: value, ...extraHeaders }
+  return { ...principal, authKind: 'header', headerName: name, secret: value, ...extraHeaders }
+}
+
+/** Bind one real in-process seam + bridge runtime over `opts.target` (callers MUST `dispose()` it). */
+export async function createSeamScanRuntime(
+  opts: SeamScanRuntimeOptions,
+): Promise<SeamScanRuntime> {
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  const dataDir = mkdtempSync(join(tmpdir(), 'kovo-seam-scan-'))
+  const storage = new Store(dataDir)
+  const canaryBroker = opts.canaryBroker ?? new CanaryBroker({ storage })
+  const removeStore = (): void => {
+    storage.close()
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+  let cell: InProcessExecutionSeam
+  try {
+    await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
+    const broker = new RequestBroker({
+      storage,
+      canaryBroker,
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
+    cell = await createInProcessExecutionSeam({
+      storage,
+      repo: opts.repoDir ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
+      services: { broker, personaAuth: new PersonaAuthManager(), canaryBroker },
+      target: opts.target,
+      environment: 'local-lab',
+      capabilityTier: opts.capabilityTier ?? 3,
+      goal: opts.goal ?? 'Seam scan runtime test cell',
+      personas: Object.entries(opts.personas ?? {}).map(([id, wire]) => personaConfig(id, wire)),
+      budgetUsd: 1,
+      maxRpsPerOrigin: maxRpsPerOriginCeiling,
+      maxDurationMs: opts.maxDurationMs ?? 60_000,
+      signal: new AbortController().signal,
+      ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
+      ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
+    })
+  } catch (err) {
+    removeStore()
+    throw err
+  }
+  let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
+  try {
+    bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
+  } catch (err) {
+    await cell.dispose().finally(removeStore)
+    throw err
+  }
+  let disposed: Promise<void> | null = null
+  const dispose = (): Promise<void> =>
+    (disposed ??= (async () => {
+      try {
+        await bridge.close()
+      } finally {
+        try {
+          await cell.dispose()
+        } finally {
+          removeStore()
+        }
+      }
+    })())
+  const { broker } = bridge.runtime
+  return Object.assign(Object.create(null) as object, bridge.runtime, {
+    // The seam broker takes absolute URLs (the engine's own requests always are); tests may pass target-relative ones.
+    broker: {
+      ...broker,
+      send: (persona, req) =>
+        broker.send(persona, { ...req, url: new URL(req.url, opts.target).href }),
+    } satisfies SeamCodingSwarmRuntime['broker'],
+    cell,
+    counters: () => ({ ...cell.counters(), ...bridge.snapshot().counters }),
+    dispose,
+  }) as SeamScanRuntime
+}

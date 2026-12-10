@@ -6,8 +6,8 @@
  *   - `kovo-run --help` answers in audit mode; the exit taxonomy is 0 ok / 1 rejection / 2 refusal / 3 host error;
  *   - the `bash` schema carries ONE generated discovery line (help, dry-run, `/kovo-sdk` docs, exit codes);
  *   - explore rounds pass `runTag: r<N>`, support `--json`, and end with an artifact footer;
- *   - projected surface docs land in `/kovo-shared/surface/`, `/kovo-shared/README.md` documents every plane file,
- *     and the unmounted read-only fallback serves `/kovo-shared/` (README included) from the host-only plane.
+ *   - `/kovo-shared/README.md` documents every host-written plane file (and no file without a writer), and the
+ *     unmounted read-only fallback serves `/kovo-shared/` (README included) from the host-only plane.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,10 +15,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  projectCodingSurface,
-  publishSurfaceToSharedPlane,
-} from '../src/server/app/coding-surface-projector.ts'
 import type {
   ExploreScriptInput,
   ExploreScriptOutcome,
@@ -302,30 +298,10 @@ describe('S4 bash schema discovery line', () => {
 })
 
 describe('S4 /kovo-shared surface docs, README and unmounted fallback', () => {
-  it('copies projected JSON docs into surface/ and documents every plane file in README.md', async () => {
+  it('documents every host-written plane file in README.md, and only those', () => {
     const root = fresh()
     const shared = join(root, 'shared')
     mkdirSync(shared)
-    const projected = await projectCodingSurface({
-      outDir: join(root, 'surface'),
-      targetUrl: TARGET,
-      allowedOrigins: [TARGET],
-      personas: [{ name: 'a', tenant: 't1', role: 'member', headers: {} }],
-      repoDir: null,
-      mode: 'minimal',
-      capturedWireTemplates: [],
-      readRoleDenials: () => [
-        { method: 'GET', path: '/v/1', allowedPersona: 'a', deniedPersona: 'b', deniedStatus: 403 },
-      ],
-    })
-    const copied = publishSurfaceToSharedPlane(projected, shared)
-    assert.ok(copied >= 3)
-    const denials = JSON.parse(
-      readFileSync(join(shared, 'surface', 'role-denials.json'), 'utf8'),
-    ) as {
-      pairs: { deniedStatus: number }[]
-    }
-    assert.equal(denials.pairs[0]!.deniedStatus, 403)
     writeSharedPlaneReadme(shared)
     const readme = readFileSync(join(shared, 'README.md'), 'utf8')
     assert.equal(readme, renderSharedPlaneReadme())
@@ -333,9 +309,12 @@ describe('S4 /kovo-shared surface docs, README and unmounted fallback', () => {
       'wire-index.jsonl',
       'bundles/index.jsonl',
       'probe-coverage.jsonl',
-      'surface/*.json',
+      'observed-surface.jsonl',
     ])
       assert.ok(readme.includes(`## ${file}`), file)
+    // No production writer copies `/surface/` docs or static-lead JSONL into the plane: the README never advertises them.
+    for (const file of ['surface/', 'sink-hypotheses.jsonl', 'source-modules.jsonl'])
+      assert.ok(!readme.includes(file), file)
     // The documented bundle-index one-liner runs as written against a real index line.
     mkdirSync(join(shared, 'bundles'))
     const line = {

@@ -18,7 +18,7 @@ export const PHASE0_ROOT_PROBE_BUDGETS = Object.freeze({
 } as const)
 
 /**
- * Scan-runtime `kovo.ws` conversation envelope (`app/kovo-scan-runtime-ws.ts`), passed to
+ * Scan-runtime `kovo.ws` conversation envelope (`engine/live-egress.ts`), passed to
  * `RequestBroker.probeWebsocket` (which clamps it again to its own hard limits).
  * `maxFrames` bounds received frames per conversation; `maxBytes` bounds total frame bytes;
  * `defaultTimeoutMs` / `maxTimeoutMs` clamp the caller's wire deadline; `admissionGraceMs` is the extra

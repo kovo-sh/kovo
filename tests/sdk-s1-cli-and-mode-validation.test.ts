@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { kovoWhy } from '../scripts/kovo-why.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   KOVO_SDK_DOCS,
   kovoRunHelpOf,
@@ -210,7 +210,7 @@ describe('explicit --mode is authoritative', () => {
       requests += 1
       send(res, 200, {})
     })
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
       personas: {
         member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m' } },
@@ -237,7 +237,7 @@ describe('signed_url_upload_policy probe selection', () => {
       `&X-Amz-Date=${amzDate}&X-Amz-Expires=900&X-Amz-Signature=${'ab'.repeat(32)}` +
       '&X-Amz-SignedHeaders=host%3Bcontent-type'
     const origin = await loopback((_req, res) => send(res, 200, { uploadUrl: url, method: 'PUT' }))
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
       personas: {
         member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m' } },

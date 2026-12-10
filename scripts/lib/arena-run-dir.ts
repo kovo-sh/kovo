@@ -13,17 +13,25 @@ import { existsSync, mkdirSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
-  resolveEnabledProfilesFromDataDir,
-  type RuntimeLlmProfileConfig,
-} from '../../src/server/app/kovo-scan-runtime-adapter.ts'
+  privateModelProfiles,
+  selectProfilePool,
+} from '../../src/server/runtime/llm/model-settings.ts'
+import { Store } from '../../src/server/store.ts'
 import { snapshotDataDir } from './data-dir-snapshot.mts'
+
+/** One enabled profile of the race's startup pool (secret-free: cells re-resolve credentials from their own Store). */
+export interface ArenaProfileRef {
+  readonly name: string
+  readonly endpoint: string
+  readonly model: string
+}
 
 export interface ArenaRunDir {
   readonly runDir: string
   /** `<runDir>/scratch`, exported as `KOVO_CONTAINER_SCRATCH_DIR` for the race. */
   readonly scratchDir: string
   /** Enabled, healthy, credentialed profiles (priority order) from the startup snapshot; empty = no LLM port. */
-  readonly llmPool: readonly RuntimeLlmProfileConfig[]
+  readonly llmPool: readonly ArenaProfileRef[]
 }
 
 /** Sortable, path-safe race id: `arena-<UTC yyyymmddThhmmss>-<pid>`. */
@@ -86,9 +94,34 @@ export function prepareArenaRunDir(input: {
   if (input.sourceDataDir === null) return { runDir, scratchDir, llmPool: [] }
   const snapshot = snapshotDataDir(input.sourceDataDir, runDir, 'data-snapshot-')
   try {
-    const llmPool = resolveEnabledProfilesFromDataDir(snapshot.dir, input.profileFilter)
-    return { runDir, scratchDir, llmPool }
+    return {
+      runDir,
+      scratchDir,
+      llmPool: resolveArenaProfilePool(snapshot.dir, input.profileFilter),
+    }
   } finally {
     snapshot.cleanup()
+  }
+}
+
+/**
+ * Ordered enabled, healthy, credentialed profile pool of `dataDir` (empty when it holds no `kovo.sqlite`). The lookup
+ * never runs startup run recovery (`autoRecover: false`): it must not fail or reclaim another process's runs.
+ */
+export function resolveArenaProfilePool(
+  dataDir: string,
+  profileFilter?: string | null,
+): ArenaProfileRef[] {
+  const resolvedDir = resolve(dataDir)
+  if (!existsSync(join(resolvedDir, 'kovo.sqlite'))) return []
+  const store = new Store(resolvedDir, { autoRecover: false })
+  try {
+    return selectProfilePool(privateModelProfiles(store), profileFilter).map(p => ({
+      name: p.name,
+      endpoint: p.endpoint.replace(/\/+$/, ''),
+      model: p.model,
+    }))
+  } finally {
+    store.close()
   }
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { describe, it } from 'node:test'
 import {
@@ -303,6 +304,35 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     const closed = await probeTargetLiveness(`http://127.0.0.1:${port}`)
     assert.equal(closed.ok, false)
     assert.equal(closed.connRefused, true)
+  })
+
+  it('probeTargetLiveness: one transport reset retries on a fresh socket; a target resetting every attempt is dead', async () => {
+    const resetting = async (resets: number) => {
+      let seen = 0
+      const srv = createHttpServer((req, res) => {
+        if (seen++ < resets) return void req.socket.destroy()
+        res.end('ok')
+      })
+      await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+      const { port } = srv.address() as { port: number }
+      try {
+        return { probe: await probeTargetLiveness(`http://127.0.0.1:${port}`), seen }
+      } finally {
+        srv.closeAllConnections()
+        await new Promise<void>(r => srv.close(() => r()))
+      }
+    }
+    const once = await resetting(1)
+    assert.deepEqual(once.probe, { ok: true, status: 200, connRefused: false, error: null })
+    const always = await resetting(Number.POSITIVE_INFINITY)
+    assert.equal(always.probe.ok, false, 'a target that resets every probe is not alive')
+    assert.equal(always.probe.connRefused, false)
+    assert.equal(always.seen, 2, 'exactly one retry, never a retry loop')
+    assert.match(
+      always.probe.error ?? '',
+      /^TypeError:\S+$/,
+      'the note carries the transport cause code',
+    )
   })
 
   it('COHORT_ASYMMETRY: a missing or failed cell blocks the winner; paired metrics use the intersection', () => {

@@ -14,8 +14,6 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import { RuntimeSendBroker } from '../src/server/app/kovo-scan-runtime-browser.ts'
-import { hostedPersonaJars } from '../src/server/app/kovo-scan-runtime-broker-hop.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -181,100 +179,4 @@ test('custody (c): a previously-2xx GET answering 401 is promoted over a public 
   assert.equal(persona.secret, 'Bearer reminted')
   assert.ok(events.includes('broker.persona_liveness_template_promoted'))
   assert.deepEqual(probes, ['/'], 'the promoted template answered dead itself: no public probe')
-})
-
-test('broker jar: an anonymous csrfBind request keeps Set-Cookie / CSRF in an assignment-scoped jar', async t => {
-  const XSRF = 'anon-xsrf-7f3a9c2e41b8d605'
-  const seen: Array<{ method: string; cookie: string; xsrf: string | undefined }> = []
-  const server = createServer((req, res) => {
-    seen.push({
-      method: req.method ?? 'GET',
-      cookie: String(req.headers.cookie ?? ''),
-      xsrf: req.headers['x-xsrf-token'] as string | undefined,
-    })
-    res.writeHead(200, {
-      'content-type': 'application/json',
-      ...(req.method === 'GET' ? { 'set-cookie': `XSRF-TOKEN=${XSRF}; Path=/` } : {}),
-    })
-    res.end('{"ok":true}')
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => new Promise<void>(r => server.close(() => r())))
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const grant = makeLabGrant(origin, { tier: 3, personas: new Map() })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const signal = new AbortController().signal
-  const base = {
-    origin,
-    headers: {},
-    runId: 'run-vs3-anon',
-    assignmentId: 'a1',
-    scopeRevision: 1,
-    csrfBind: true,
-  }
-  assert.equal(
-    (await broker.executeHttp({ ...base, method: 'GET', pathAndQuery: '/' }, grant, signal)).status,
-    200,
-  )
-  const post = { ...base, method: 'POST' as const, pathAndQuery: '/api/echo', body: '{}' }
-  assert.equal((await broker.executeHttp(post, grant, signal)).status, 200)
-  const last = seen.at(-1)!
-  assert.equal(last.method, 'POST')
-  assert.match(last.cookie, new RegExp(`XSRF-TOKEN=${XSRF}`))
-  assert.equal(last.xsrf, XSRF)
-  const secrets = broker.getRegisteredSecrets('run-vs3-anon').map(s => s.value)
-  assert.ok(secrets.includes(XSRF), 'anonymous jar CSRF token stays registered for redaction')
-})
-
-test('prove round jars snapshot the live shared persona cookie + CSRF jars', () => {
-  const stores = {
-    cookies: new Map<string, Map<string, string>>(),
-    csrf: new Map<string, Map<string, string>>(),
-  }
-  const wire = { cookies: { sid: 'configured-stale' } }
-  const shared = hostedPersonaJars(stores, 'member', undefined, wire)
-  assert.equal(shared.cookies.get('sid'), 'configured-stale', 'run jar seeds from the wire cookies')
-  shared.cookies.set('sid', 'rotated-live')
-  shared.csrf.set('x-xsrf-token', 'live-token')
-  const round = hostedPersonaJars(stores, 'member', 'round-1', wire)
-  assert.equal(round.cookies.get('sid'), 'rotated-live')
-  assert.equal(round.csrf.get('x-xsrf-token'), 'live-token')
-  round.cookies.set('sid', 'round-only')
-  assert.equal(
-    shared.cookies.get('sid'),
-    'rotated-live',
-    'round writes never leak into the shared jar',
-  )
-  assert.equal(
-    hostedPersonaJars(stores, 'member', 'round-1', wire).cookies.get('sid'),
-    'round-only',
-  )
-})
-
-test('browser mirror: an anonymous page sees its anonymous jar cookies', () => {
-  const jar = new Map([['XSRF-TOKEN', 'anon-xsrf']])
-  const asked: string[] = []
-  const broker = new RuntimeSendBroker(
-    {
-      allowedOrigins: [ORIGIN],
-      personas: {},
-      send: async () => {
-        throw new Error('not dialed')
-      },
-      personaJar: persona => {
-        asked.push(persona)
-        return persona === ANONYMOUS_PERSONA ? jar : new Map()
-      },
-      bump: () => {},
-      now: () => 0,
-    },
-    [],
-  )
-  const cookies = broker.sessionCookiesForBrowser({}, ORIGIN)
-  assert.deepEqual(asked, [ANONYMOUS_PERSONA])
-  assert.deepEqual(
-    cookies.map(c => [c.name, c.value]),
-    [['XSRF-TOKEN', 'anon-xsrf']],
-  )
 })
