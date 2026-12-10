@@ -34,7 +34,7 @@
 #                                # (default: ${KOVO_TSC_CACHE_DIR:-$HOME/.cache/kovo}/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
 #     [--shard-files <csv>]                  # the coordinator's balanced file list for this shard
-#   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
+#   (K-node sharded remote gate: merge-batch via scripts/lib/remote-sharded-gate.mts)
 #
 # Fail-fast (full mode): static checks, tsc, and check-unwired run concurrently with the fast
 # suites, each in its own process group. The instant any of them fails, the fast-suite process
@@ -79,7 +79,6 @@ PRINT_PRIORITY=0
 SLICE_ARGS=()
 GATE_SHARD=""
 SHARD_FILES_CSV=""
-SHARD_NODES="${KOVO_GATE_SHARD_NODES:-0}"
 ORIG_ARGS=("$@")
 GATE_SELF="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || echo "$0")"
 while [[ $# -gt 0 ]]; do
@@ -95,7 +94,6 @@ while [[ $# -gt 0 ]]; do
     --print-priority) PRINT_PRIORITY=1; shift;;
     --shard) GATE_SHARD="${2:?--shard requires <k>/<n>}"; shift 2;;
     --shard-files) SHARD_FILES_CSV="${2:?--shard-files requires <csv>}"; shift 2;;
-    --sharded-nodes) SHARD_NODES=2; shift;;
     -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0;;
     *) echo "unknown option: $1" >&2; exit 2;;
   esac
@@ -408,12 +406,6 @@ if (( PRINT_STATIC_CHECKS == 1 )); then
   static_checks_declare
   printf '%s\n' "${STATIC_SPECS[@]}"
   exit 0
-fi
-# 2-node sharded gate: hand the whole run to the orchestrator (it re-invokes this script per shard with
-# KOVO_GATE_SHARD_CHILD=1, or once unsharded when fewer than 2 pool nodes are eligible).
-if [[ "$SHARD_NODES" == "2" && -z "$GATE_SHARD" && "${KOVO_GATE_SHARD_CHILD:-0}" != "1" && -f scripts/lib/remote-sharded-gate.mjs ]] \
-  && (( PRINT_PLAN == 0 && PREFLIGHT == 0 && FULL == 0 && ${#SLICE_ARGS[@]} == 0 )); then
-  exec node scripts/lib/remote-sharded-gate.mjs "${ORIG_ARGS[@]}"
 fi
 
 # Guard the coordinator's primary checkout on main: a subagent writing here instead of its worktree
