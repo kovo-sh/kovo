@@ -1,0 +1,345 @@
+/**
+ * kovo-dispatch auto-escalation: walk the 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md)
+ * for an `implement` job instead of stalling the council on a provider-side stop. ONE wrapper around the shared
+ * per-plan executor of scripts/kovo-dispatch.mjs, so a single job and every `--dag` node escalate identically (a DAG
+ * node reports `exit=0` the moment any tier lands, so its dependents run; only an exhausted ladder fails it).
+ *
+ * Ladder: opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung; an off-ladder model
+ * (fable, sol, carbon, ...) never escalates. Each retry reuses the same `--stream` (the preserved agents/<stream>
+ * worktree + `.kovo-handoff.json`); `neon` runs with `allowGeminiImplement` (the rescued worktree carries the
+ * exit-42 proof), `opencode` runs local through dispatch-worker `--tier security-adjacent --fallback opencode`.
+ *
+ * Triggers (structured producer codes only; anything else is an ordinary failure left to --auto-repair):
+ *  - exit 42 handoff (genuine safety stop, fallback credit = provider capacity, unrecovered synthetic) -> next tier;
+ *  - exit 3 `quota-gated:<tier>` (Claude usage lanes) -> next tier;
+ *  - a local-CLI DONE line whose turn never completed (`codex-turn-failed`, `codex-exit:<n>`, `agy-turn-failed`, ...,
+ *    `requires_<cap>`) -> next tier; `codex-turn-failed:hardware_key_gate` also emits CODEX_HW_KEY_ALERT;
+ *  - exit 77 AUTH_MISSING -> AUTH_MISSING_ALERT, the node is cooled for the rest of this dispatch run, the SAME tier
+ *    retries on the healthy sibling nodes `--pool` allows; only when none is left does the job fall forward.
+ * Never: `--mode review|research|ops`, exit 0, `--no-auto-escalate`, or a job with `"autoEscalate": false`.
+ */
+import { formatAuthMissingAlert, isAuthMissingExit } from './dispatch-claude-auth.mts'
+import { AGY_DONE_PREFIX, isAgyModel, isLocalCliModel } from './dispatch-agy.mts'
+
+type Row = {
+  stream: string
+  model?: string
+  node?: string | null
+  exit: number
+  detail?: string | null
+  log?: string | null
+  tail?: string
+  [k: string]: unknown
+}
+type Job = {
+  stream: string
+  model: string
+  mode: string
+  autoEscalate?: boolean
+  [k: string]: unknown
+}
+type Opts = {
+  jobs: Job[]
+  pool: string
+  noAutoEscalate?: boolean
+  effort?: string
+  [k: string]: unknown
+}
+type PlanJob = { stream: string; placement?: { pinnedLocal?: string | null }; [k: string]: unknown }
+type Plan = { jobs: PlanJob[]; [k: string]: unknown }
+type Deps = { poolNodes?: PoolNode[]; [k: string]: unknown }
+type PoolNode = { name: string; local?: boolean; interactive?: boolean }
+type Result = { exitCode: number; rows: Row[] }
+type Execute = (plan: Plan, opts: Opts, deps: Deps) => Promise<Result>
+
+type CodexLib = { CODEX_DONE_PREFIX: string; CODEX_HARDWARE_KEY_GATE_REASON: string }
+type RunBatchLib = { HANDOFF_EXIT_CODE: number; POOL_UNAVAILABLE_EXIT_CODE: number }
+type SchedulerLib = { WAIT_EXIT_CODE: number }
+type ResultsLib = {
+  KovoDispatchUsageError: new (...a: never[]) => Error
+  finalExitCode(exits: number[]): number
+  readOr(path: string | null | undefined, fallback: string): string
+}
+type HelpersLib = {
+  classifySyntheticHandoff(record: unknown): { retry: boolean; verdict: string }
+  readFreshHandoff(path: string | null): unknown
+}
+// The .mjs siblings ship no typings (no allowJs): typed dynamic imports, dereferenced only at call time (import cycle).
+const lib = (rel: string) => import(new URL(rel, import.meta.url).href)
+const codex = (await lib('./dispatch-codex.mjs')) as CodexLib
+const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
+const scheduler = (await lib('../pool-scheduler.mjs')) as SchedulerLib
+const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
+const helpers = (await lib('./kovo-dispatch-helpers.mjs')) as HelpersLib
+
+/** Tier 5: OpenCode via dispatch-worker (never spawns claude). */
+export const OPENCODE_TIER = 'opencode'
+export const OPENCODE_WORKER_TIER_ARGS = Object.freeze([
+  '--tier',
+  'security-adjacent',
+  '--fallback',
+  'opencode',
+])
+/** The default 5-tier implement ladder, in escalation order. */
+export const AUTO_ESCALATE_LADDER = Object.freeze([
+  'opus',
+  'sol-fast',
+  'sol-6',
+  'neon',
+  OPENCODE_TIER,
+])
+export const NO_AUTO_ESCALATE_FLAG = '--no-auto-escalate'
+/** Local-CLI DONE `reason=` codes (dispatch-codex.mjs / dispatch-agy.mts) of a turn the provider never completed. */
+const PROVIDER_TURN_CODES = Object.freeze([
+  'codex-turn-failed',
+  'codex-exit',
+  'codex-no-agent-message',
+  'agy-turn-failed',
+  'agy-exit',
+  'agy-no-result',
+])
+const CAPABILITY_CODE_PREFIX = 'requires_'
+
+export type EscalationTrigger =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'auth-missing'; readonly reason: 'auth-missing' }
+  | { readonly kind: 'hardware-key-gate'; readonly reason: 'hardware-key-gate' }
+  | { readonly kind: 'fall-forward'; readonly reason: string }
+
+const NONE: EscalationTrigger = Object.freeze({ kind: 'none' })
+
+/** `--model opencode` is the Tier-5 implement fallback only (null when the pair is fine). */
+export function opencodeModeError(model: string, mode: string): string | null {
+  if (model !== OPENCODE_TIER || mode === 'implement') return null
+  return `--model ${OPENCODE_TIER} is the Tier-5 implement fallback (got --mode ${mode})`
+}
+
+/** Next ladder model after `model`, null at the end of the ladder or for an off-ladder model. */
+export function nextLadderModel(model: string): string | null {
+  const i = AUTO_ESCALATE_LADDER.indexOf(model)
+  return i < 0 ? null : (AUTO_ESCALATE_LADDER[i + 1] ?? null)
+}
+
+/** The `reason=` code of the last local-CLI DONE line in a job log whose status is not clean, else null. */
+export function localCliFailureCode(logText: string): string | null {
+  const prefixes = [codex.CODEX_DONE_PREFIX, AGY_DONE_PREFIX]
+  const done = String(logText ?? '')
+    .split('\n')
+    .findLast(l => prefixes.some(p => l.startsWith(p)))
+  if (!done || /\bstatus=clean\b/.test(done)) return null
+  return /\breason=(\S+)/.exec(done)?.[1] ?? null
+}
+
+/**
+ * Classify one settled row. `handoffVerdict(row)` names an exit-42 handoff (kovo-dispatch-helpers
+ * classifySyntheticHandoff verdict); `logText(row)` is the job log (the local-CLI DONE line lives there).
+ */
+export function classifyEscalationTrigger(
+  row: Row,
+  { handoffVerdict, logText }: { handoffVerdict(row: Row): string; logText(row: Row): string },
+): EscalationTrigger {
+  if (row.exit === 0) return NONE
+  if (isAuthMissingExit(row.exit)) return { kind: 'auth-missing', reason: 'auth-missing' }
+  if (row.exit === runBatch.HANDOFF_EXIT_CODE) {
+    const verdict = handoffVerdict(row)
+    return {
+      kind: 'fall-forward',
+      reason: verdict === 'fallback-credit' ? 'provider-capacity' : verdict,
+    }
+  }
+  if (
+    row.exit === scheduler.WAIT_EXIT_CODE &&
+    String(row.detail ?? '').startsWith('quota-gated:')
+  ) {
+    return { kind: 'fall-forward', reason: 'quota-gated' }
+  }
+  const code = localCliFailureCode(logText(row))
+  if (!code) return NONE
+  if (code === codex.CODEX_HARDWARE_KEY_GATE_REASON)
+    return { kind: 'hardware-key-gate', reason: 'hardware-key-gate' }
+  if (code.startsWith(CAPABILITY_CODE_PREFIX))
+    return { kind: 'fall-forward', reason: `capability-missing:${code}` }
+  const family = code.split(':')[0]
+  return PROVIDER_TURN_CODES.includes(family)
+    ? { kind: 'fall-forward', reason: `provider-turn-failed:${code}` }
+    : NONE
+}
+
+/**
+ * Same-tier retry placements after an AUTH_MISSING, honoring `--pool` and skipping every cooled node: healthy
+ * headless siblings first (`remote`), then `local` (pool auto). `--pool local` has no sibling once local is cooled.
+ */
+export function authSiblingSteps(pool: string, registry: PoolNode[], cooled: ReadonlySet<string>) {
+  const localName = registry.find(n => n.local)?.name ?? 'local'
+  const headless = registry
+    .filter(n => !n.local && !n.interactive && !cooled.has(n.name))
+    .map(n => n.name)
+  const remote = headless.length > 0 ? [{ pool: 'remote', nodes: headless }] : []
+  const local = cooled.has(localName) ? [] : [{ pool: 'local', nodes: [localName] }]
+  if (pool === 'local') return local
+  return pool === 'remote' ? remote : [...remote, ...local]
+}
+
+/** The job re-targeted at ladder model `to` (no Claude effort / codex tier carried across backends). */
+export function escalatedJob(job: Job, to: string): Job {
+  const { effort, serviceTier, allowGeminiImplement, ...rest } = job
+  const claudeTier = !isLocalCliModel(to) && to !== OPENCODE_TIER
+  return {
+    ...rest,
+    model: to,
+    ...(claudeTier && effort !== undefined ? { effort } : {}),
+    ...(isAgyModel(to) || allowGeminiImplement ? { allowGeminiImplement: true } : {}),
+  }
+}
+
+export type EscalationHost = {
+  /** Quota gate + run + synthetic retry + landing for one plan (kovo-dispatch executeDispatch). */
+  execute: Execute
+  /** Plan builder at the current repo state (throws KovoDispatchUsageError on an unplannable job). */
+  planFor(opts: Opts): Plan
+  /** Pool registry (deps.poolNodes override, else compute-pool config). */
+  registry(): PoolNode[]
+  /** Local path of the job's exit-42 handoff record (null when none was relayed). */
+  handoffPath(planJob: PlanJob, row: Row): string | null
+  say(line: string): void
+}
+
+/**
+ * Wrap `host.execute` with the ladder walk. The returned executor keeps ONE cooled-node set for the whole dispatch
+ * run (every DAG node shares it): later Claude placements avoid a node that reported AUTH_MISSING.
+ */
+export function createAutoEscalation(host: EscalationHost): Execute {
+  const cooled = new Set<string>()
+  const say = host.say
+  const logText = (row: Row) => `${results.readOr(row.log, '')}\n${row.tail ?? ''}`
+
+  const healthyDeps = (plan: Plan, deps: Deps): Deps => {
+    if (cooled.size === 0 || deps.poolNodes) return deps
+    // Local-pinned jobs (codex / agy / dirty resumes) keep their placement: an empty view would read as pool-unavailable.
+    if (plan.jobs.some(j => j.placement?.pinnedLocal)) return deps
+    const nodes = host.registry().filter(n => !cooled.has(n.name))
+    return nodes.length > 0 ? { ...deps, poolNodes: nodes } : deps
+  }
+
+  const runOne = async (opts: Opts, deps: Deps) => {
+    const plan = host.planFor(opts)
+    const res = await host.execute(plan, opts, healthyDeps(plan, deps))
+    const row = res.rows[0] ?? { stream: opts.jobs[0].stream, exit: 1, detail: 'no-result' }
+    return { plan, row }
+  }
+
+  const verdictOf = (plan: Plan) => (row: Row) => {
+    const pj = plan.jobs.find(j => j.stream === row.stream)
+    const record = pj ? helpers.readFreshHandoff(host.handoffPath(pj, row)) : null
+    return helpers.classifySyntheticHandoff(record).verdict
+  }
+
+  /** Same-tier AUTH_MISSING retry on healthy siblings; null when no sibling could run the job. */
+  const retryOnSibling = async (job: Job, opts: Opts, deps: Deps) => {
+    if (isLocalCliModel(job.model)) return null // local-only backends have no sibling node
+    const registry = host.registry()
+    for (const step of authSiblingSteps(opts.pool, registry, cooled)) {
+      const o = { ...opts, jobs: [job], pool: step.pool }
+      const nodes =
+        step.pool === 'remote' ? registry.filter(n => step.nodes.includes(n.name)) : undefined
+      say(
+        `[kovo-dispatch] AUTH_MISSING_SIBLING_RETRY job=${job.stream} model=${job.model} pool=${step.pool} ` +
+          `nodes=${step.nodes.join(',')}`,
+      )
+      let attempt
+      try {
+        attempt = await runOne(o, nodes ? { ...deps, poolNodes: nodes } : deps)
+      } catch (err) {
+        if (!(err instanceof results.KovoDispatchUsageError)) throw err
+        say(
+          `[kovo-dispatch] AUTH_MISSING_SIBLING_SKIPPED job=${job.stream} pool=${step.pool} reason=${err.message}`,
+        )
+        continue
+      }
+      if (attempt.row.exit !== runBatch.POOL_UNAVAILABLE_EXIT_CODE) return attempt
+      say(
+        `[kovo-dispatch] AUTH_MISSING_SIBLING_SKIPPED job=${job.stream} pool=${step.pool} reason=pool-unavailable`,
+      )
+    }
+    say(
+      `[kovo-dispatch] AUTH_MISSING_NO_SIBLING job=${job.stream} model=${job.model} cooled=${[...cooled].join(',')}`,
+    )
+    return null
+  }
+
+  const walk = async (row: Row, job: Job, plan: Plan, opts: Opts, deps: Deps): Promise<Row> => {
+    let current = row
+    let currentPlan = plan
+    let tier = job
+    const hops: string[] = []
+    for (;;) {
+      const trigger = classifyEscalationTrigger(current, {
+        handoffVerdict: verdictOf(currentPlan),
+        logText,
+      })
+      if (trigger.kind === 'none') break
+      if (trigger.kind === 'auth-missing') {
+        const node = String(current.node ?? 'local')
+        say(formatAuthMissingAlert({ node, model: tier.model }))
+        cooled.add(node)
+        const sibling = await retryOnSibling(tier, opts, deps)
+        if (sibling) {
+          ;({ row: current, plan: currentPlan } = sibling)
+          continue // re-classify: a sibling may be logged out too (cooled in turn) or hit another trigger
+        }
+      }
+      if (trigger.kind === 'hardware-key-gate') {
+        say(`[kovo-dispatch] CODEX_HW_KEY_ALERT node=local model=${tier.model} action=reauth_local`)
+      }
+      const to = nextLadderModel(tier.model)
+      if (!to) {
+        const why = AUTO_ESCALATE_LADDER.includes(tier.model)
+          ? 'ladder-exhausted'
+          : 'off-ladder-model'
+        say(
+          `[kovo-dispatch] AUTO_ESCALATE_STOP job=${job.stream} model=${tier.model} reason=${trigger.reason} (${why})`,
+        )
+        break
+      }
+      say(
+        `[kovo-dispatch] AUTO_ESCALATE job=${job.stream} from=${tier.model} to=${to} reason=${trigger.reason}`,
+      )
+      hops.push(`${tier.model}->${to}:${trigger.reason}`)
+      tier = escalatedJob(tier, to)
+      // Tier 5 runs on this host: the opencode CLI custody is local, and the rescued worktree already is.
+      const o = {
+        ...opts,
+        jobs: [tier],
+        pool: to === OPENCODE_TIER ? 'local' : opts.pool,
+        effort: undefined,
+      }
+      try {
+        ;({ row: current, plan: currentPlan } = await runOne(o, deps))
+      } catch (err) {
+        if (!(err instanceof results.KovoDispatchUsageError)) throw err
+        say(
+          `[kovo-dispatch] AUTO_ESCALATE_STOP job=${job.stream} model=${to} reason=plan-failed (${err.message})`,
+        )
+        break
+      }
+    }
+    return hops.length ? { ...current, escalated: hops.join(' ') } : current
+  }
+
+  return async (plan, opts, deps) => {
+    const res = await host.execute(plan, opts, healthyDeps(plan, deps))
+    if (opts.noAutoEscalate) return res
+    const rows = [...res.rows]
+    let changed = false
+    for (const [i, row] of rows.entries()) {
+      const job = opts.jobs.find(j => j.stream === row.stream)
+      if (!job || job.mode !== 'implement' || job.autoEscalate === false) continue
+      const next = await walk(row, job, plan, opts, deps)
+      if (next !== row) {
+        rows[i] = next
+        changed = true
+      }
+    }
+    return changed ? { exitCode: results.finalExitCode(rows.map(r => r.exit)), rows } : res
+  }
+}
