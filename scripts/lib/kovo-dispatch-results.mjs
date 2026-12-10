@@ -160,7 +160,8 @@ const MECHANICAL = [
   ['unwired', /check-unwired/],
   ['architecture-ratchets', /check-architecture-ratchets/],
   ['function-growth', /check-function-growth/],
-  ['tsc', /error TS\d+|\btsc\b/],
+  // `tsc=<state>` is the PRE_ENQUEUE_CHECK summary of a PASSING check (ok=1 ... tsc=ok), never a failure signal.
+  ['tsc', /error TS\d+|\btsc\b(?!=)/],
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
 ]
 
