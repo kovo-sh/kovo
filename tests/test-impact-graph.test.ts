@@ -6,7 +6,8 @@
  *     type-only imports, comments, and import-looking text inside string fixtures do not.
  *  2. Always-on spine (kernel-*, path-parity, sys-contract-canary, finding-ledger, sim cassette replay) and
  *     opaque (`import(variable)`) suites are always selected; excluded/UI-pinned suites never are.
- *  3. Every fail-closed trigger forces `mode: 'full'`.
+ *  3. Every fail-closed trigger forces `mode: 'full'`; ordinary `scripts/**` code is graph-scoped while shell/JSON,
+ *     gate/runner/selector tooling, and shell-invoked scripts stay FULL.
  *  4. Real repo: the graph builds with zero resolution errors, the regex scanner is a superset of the
  *     TypeScript-parser value edges for src/**, the reviewed dynamic-import table is fresh, and the
  *     selector stays within its CPU budget (best-of-3 thread CPU time, robust to gate CPU contention).
@@ -158,7 +159,7 @@ describe('computeImpactedTests fail-closed triggers', () => {
     ['src/server/storage/**', ['src/server/storage/repo.ts'], /storage layer/],
     ['src/server/boundary/**', ['src/server/boundary/auth.ts'], /boundary layer/],
     ['src/server/execution.ts', ['src/server/execution.ts'], /execution hub/],
-    ['scripts/**', ['scripts/run-fast-tests.sh'], /scripts\/\*\*/],
+    ['scripts/**/*.sh', ['scripts/run-fast-tests.sh'], /non-TS script, shell, or config/],
     ['package.json', ['package.json'], /package manifest/],
     ['package-lock.json', ['package-lock.json'], /package manifest/],
     ['tsconfig.json', ['tsconfig.json'], /TypeScript config/],
@@ -206,6 +207,65 @@ describe('computeImpactedTests fail-closed triggers', () => {
     const bad = computeImpactedTests(root, ['src/c.ts'], { env: {} })
     assert.equal(bad.mode, 'full')
     assert.match(bad.reason, /graph builder error/)
+  })
+})
+
+/** Ordinary `scripts/**` code is graph-scoped; shell/JSON, gate tooling, and shell-invoked scripts stay FULL. */
+describe('computeImpactedTests scripts/** scoping', () => {
+  function scriptsFixture(t: { after: (fn: () => void) => void }): string {
+    const root = makeFixture(t)
+    write(root, 'scripts/lib/upper-bound-cases.ts', 'export const cases = 1\n')
+    write(root, 'scripts/bench-trajectory-digest.mts', "import { cases } from './lib/upper-bound-cases.ts'\nconsole.log(cases)\n")
+    write(root, 'scripts/lib/shell-run.mts', 'console.log(1)\n')
+    write(root, 'scripts/sim-driver.sh', '#!/usr/bin/env bash\nnode "$ROOT/scripts/lib/shell-run.mts"\n')
+    for (const f of ['scripts/run-fast-tests.mjs', 'scripts/lib/test-impact.ts', 'scripts/lib/gate-graph-select.mts', 'scripts/check-x.ts']) {
+      write(root, f, 'export const g = 1\n')
+    }
+    write(root, 'scripts/worker-gate.sh', '#!/usr/bin/env bash\n')
+    write(root, 'scripts/size-baseline.json', '{}\n')
+    write(root, 'tests/digest.test.ts', T("import { join } from 'node:path'\nexport const s = join(process.cwd(), 'scripts', 'bench-trajectory-digest.mts')"))
+    return root
+  }
+
+  test('standalone leaf scripts are graph-scoped through their importing/spawning suites', (t) => {
+    const root = scriptsFixture(t)
+    for (const leaf of ['scripts/bench-trajectory-digest.mts', 'scripts/lib/upper-bound-cases.ts']) {
+      const r = scoped(root, [leaf])
+      assert.ok(r.closureTests.includes('tests/digest.test.ts'), `${leaf}: ${r.closureTests.join(',')}`)
+      assert.equal(r.selectedTests.includes('tests/filler-00.test.ts'), false)
+    }
+  })
+
+  const fullCases: Array<[string, RegExp]> = [
+    ['scripts/worker-gate.sh', /non-TS script, shell, or config/],
+    ['scripts/size-baseline.json', /non-TS script, shell, or config/],
+    ['scripts/run-fast-tests.mjs', /gate\/runner\/selector tooling/],
+    ['scripts/lib/test-impact.ts', /gate\/runner\/selector tooling/],
+    ['scripts/lib/gate-graph-select.mts', /gate\/runner\/selector tooling/],
+    ['scripts/check-x.ts', /gate\/runner\/selector tooling/],
+    ['scripts/lib/shell-run.mts', /named by a shell\/npm entrypoint/],
+    ['scripts/lib/deleted.mts', /deleted\/missing/],
+  ]
+  for (const [file, reason] of fullCases) {
+    test(`${file} still forces FULL`, (t) => {
+      const r = computeImpactedTests(scriptsFixture(t), [file], { env: {} })
+      assert.equal(r.mode, 'full', r.reason)
+      assert.match(r.reason, reason)
+    })
+  }
+
+  test('CLI (real process): leaf script scoped, gate tooling FULL', (t) => {
+    const root = scriptsFixture(t)
+    const cli = (changed: string): ImpactResult => {
+      const res = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/lib/test-impact.ts'), '--root', root, '--changed', changed], {
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_GATE_FULL: '0' },
+      })
+      assert.equal(res.status, 0, res.stderr)
+      return JSON.parse(res.stdout) as ImpactResult
+    }
+    assert.equal(cli('scripts/bench-trajectory-digest.mts').mode, 'scoped')
+    assert.equal(cli('scripts/run-fast-tests.mjs').mode, 'full')
   })
 })
 
