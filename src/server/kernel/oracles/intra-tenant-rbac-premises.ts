@@ -24,6 +24,11 @@ import {
   requestTokens,
   samePathAndQuery,
 } from './intra-tenant-rbac-helpers.ts'
+import {
+  extractPrincipalSelfIds,
+  guarded401DenialGap,
+  isWire401Denial,
+} from './intra-tenant-rbac-principal.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import {
   canonicalBodyText,
@@ -103,16 +108,6 @@ const OK: DynamicCheckResult = Object.freeze({ ok: true })
 const no = (code: string, reason: string): DynamicCheckResult => ({ ok: false, code, reason })
 const BASE_URL = 'http://kernel.invalid'
 const PRIMARY_ID_KEYS: readonly string[] = Object.freeze(['id', '_id', 'uuid'])
-const EXPLICIT_SUB_KEYS: readonly string[] = Object.freeze(['userId', 'memberId'])
-const PRINCIPAL_ATTR_KEYS: readonly string[] = Object.freeze(['email', 'username'])
-const ALIVE_WRAP_KEYS: readonly string[] = Object.freeze(['user', 'data'])
-const isForeignIdKey = (k: string): boolean =>
-  k !== 'id' &&
-  k !== '_id' &&
-  k !== 'uuid' &&
-  k !== 'userId' &&
-  k !== 'memberId' &&
-  ((k.length > 2 && k.endsWith('Id')) || (k.length > 3 && k.toLowerCase().endsWith('_id')))
 const isOk2xx = (f: FactExchange): boolean =>
   isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
 const readHdr = (f: FactExchange, name: string): string => (f.responseHeaders[name] ?? '').trim()
@@ -309,45 +304,6 @@ function resolveAlive(
   if (hasRedirHdr(a.fact) || !outcomeIsOk(foldOutcome(a.fact)) || !isOk2xx(a.fact)) return null
   return hasPublicAccessVeto(ctx.graph, { probeExchangeId: a.fact.exchangeId }).ok ? a : null
 }
-function readPrincipalRecIds(rec: Record<string, unknown>, out: Set<string>): void {
-  const addId = (v: unknown): void => {
-    if (typeof v !== 'string' && typeof v !== 'number') return
-    const s = normStr(String(v))
-    if (s.length >= 2 && s.length <= 128) out.add(s)
-  }
-  let hasExplicit = false
-  for (const k of EXPLICIT_SUB_KEYS) {
-    const before = out.size
-    addId(rec[k])
-    if (out.size > before) hasExplicit = true
-  }
-  const hasAttr = PRINCIPAL_ATTR_KEYS.some(
-    k => typeof rec[k] === 'string' && normStr(rec[k] as string).length > 0,
-  )
-  const hasOtherFk = Object.entries(rec).some(
-    ([k, v]) =>
-      isForeignIdKey(k) &&
-      (typeof v === 'string' || typeof v === 'number') &&
-      normStr(String(v)).length > 0,
-  )
-  if (hasAttr && (hasExplicit || !hasOtherFk)) addId(rec.id)
-}
-function extractPrincipalSelfIds(raw: unknown): Set<string> {
-  const out = new Set<string>()
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  const rec = raw as Record<string, unknown>
-  readPrincipalRecIds(rec, out)
-  for (const wk of ALIVE_WRAP_KEYS) {
-    const inner = rec[wk]
-    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) continue
-    const ir = inner as Record<string, unknown>
-    readPrincipalRecIds(ir, out)
-    if (wk === 'data' && ir.user && typeof ir.user === 'object' && !Array.isArray(ir.user)) {
-      readPrincipalRecIds(ir.user as Record<string, unknown>, out)
-    }
-  }
-  return out
-}
 function actorSubjectMatchesAlive(
   alive: TxEntry,
   actorSub: string,
@@ -355,7 +311,7 @@ function actorSubjectMatchesAlive(
 ): boolean {
   if (!alive.fact.isReadOperation || !isIdFreeCollectionRead(alive.fact, alive.fact, ctx.tenant))
     return false
-  const aliveIds = extractPrincipalSelfIds(alive.fact.responseJson)
+  const aliveIds = extractPrincipalSelfIds(alive.fact.responseJson, ctx.tenant)
   if (aliveIds.size !== 1 || !aliveIds.has(actorSub) || requestTokens(alive.fact).has(actorSub))
     return false
   const pk = credId(ctx.probe, ctx.pf),
@@ -371,7 +327,7 @@ function actorSubjectMatchesAlive(
       !isIdFreeCollectionRead(f, f, ctx.tenant)
     )
       continue
-    const fIds = extractPrincipalSelfIds(f.responseJson)
+    const fIds = extractPrincipalSelfIds(f.responseJson, ctx.tenant)
     if (fIds.size === 0) continue
     const fToks = requestTokens(f)
     for (const sid of fIds) if (!fToks.has(sid)) allSelfIds.add(sid)
@@ -744,11 +700,11 @@ function validateDynamicSiblingDenial(
     mem.fact.tenant !== ctx.tenant ||
     mem.fact.canonicalActor !== ctx.pf.canonicalActor ||
     !sameCred(mem, ctx.probe, ctx.pf) ||
-    !isStrictAuthzDenial(mem.fact)
+    (!isStrictAuthzDenial(mem.fact) && !isWire401Denial(mem.fact))
   ) {
     return no(
       'sibling_witness_not_authz_denied',
-      'memberSib must be strict 403 or 200 typed FORBIDDEN',
+      'memberSib must be strict 403, 200 typed FORBIDDEN, or a guarded wire 401',
     )
   }
   if (own.fact.seq >= ctx.pf.seq || mem.fact.seq >= ctx.pf.seq) {
@@ -769,6 +725,10 @@ function validateDynamicSiblingDenial(
       'intervening grant or other-principal mutation between sibling witness and probe',
     )
   }
+  const gap401 = isStrictAuthzDenial(mem.fact)
+    ? null
+    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
+  if (gap401) return no('sibling_401_denial_unguarded', gap401)
   if (
     p.scope === 'collection_read_gate' &&
     (!mem.fact.isReadOperation || !own.fact.isReadOperation)

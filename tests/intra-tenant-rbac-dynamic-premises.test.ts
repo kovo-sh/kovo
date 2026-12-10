@@ -943,8 +943,9 @@ test('@kernel Tier 2 dynamic_sibling_denial Scope A: canonical read covers write
   assert.equal(sibContradict.confirmed, false)
   assert.equal(sibContradict.rejectedBy, 'sibling_witness_not_authz_denied')
 
-  // Non-403 statuses MUST all fail closed with sibling_witness_not_authz_denied.
-  for (const status of [400, 401, 404, 405, 409, 422, 429, 500]) {
+  // Non-403 statuses MUST all fail closed with sibling_witness_not_authz_denied. A wire 401 is a denial witness only
+  // under the five C49 guards (pinned in tests/rbac-401-denial-witness-kernel.test.ts).
+  for (const status of [400, 404, 405, 409, 422, 429, 500]) {
     const r = evaluateIntraTenantRbac(
       makeSiblingEntityInput({
         memberSib: ex({
