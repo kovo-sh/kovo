@@ -28,11 +28,13 @@ import type {
   CodingProveRejection,
   RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
-import type {
-  ProveEvidenceBinding,
-  ProveOobCustodyPort,
-  ProveRoleWitnessPort,
-  ProveSessionEnd,
+import {
+  FS_SENTINEL_LOCK_KEY,
+  type ProveEvidenceBinding,
+  type ProveFsSentinelPort,
+  type ProveOobCustodyPort,
+  type ProveRoleWitnessPort,
+  type ProveSessionEnd,
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
@@ -189,6 +191,8 @@ export interface CodingProveHostOptions {
   readonly kernelSnapshots: ProveKernelSnapshotPort
   /** The run's origin quiesce barrier: proof rounds hold an exclusive lease per origin they touch. */
   readonly originQuiesce: ProveOriginQuiescePort
+  /** Where `kovo.mint('fsSentinel')` plants (`mounted_lab` lab mount, `host_local_tmp`, or `unavailable` => refused). */
+  readonly fsSentinels: ProveFsSentinelPort
 }
 
 /** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
@@ -216,6 +220,9 @@ export interface ProveHostCore {
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
+  readonly fsSentinels: ProveFsSentinelPort
+  /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
+  readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
   readonly mintOracle: HostMintedOracle
   readonly ws: ProveWebsocketPort
@@ -252,6 +259,8 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     onCounter: opts.onCounter,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
+    fsSentinels: opts.fsSentinels,
+    fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     ws: opts.sendWebsocket,
   }
@@ -321,12 +330,16 @@ export function dispatchPersonaOf(core: ProveHostCore, persona: string): string 
  * `unavailable`). Every later hop of the session on that origin re-enters the same hold, so a round never waits on
  * itself; a refused acquisition (`wait_timeout` / `aborted` / `barrier_disposed`) fails each of those hops closed.
  */
-export function roundQuiesceLeaseOf(
+export async function roundQuiesceLeaseOf(
   core: ProveHostCore,
   session: string,
   origin: string,
   signal: AbortSignal,
 ): Promise<string | null> {
+  // The round's sentinel-lock hold (requested at round open) is always taken BEFORE any origin lease: one global
+  // acquisition order, so a sentinel round can never deadlock against another round's exclusive origin hold.
+  const fsHold = core.fsSentinelHolds.get(session)
+  if (fsHold) await untilGrantedOrAborted(fsHold, signal)
   const port = core.originQuiesce
   if (port.kind === 'unavailable') {
     core.onCounter?.('coding_prove.quiesce.unbound_hop')
@@ -343,8 +356,50 @@ export function roundQuiesceLeaseOf(
   return pending
 }
 
-/** Round end (after the round drained): release every lease the session holds, its window telemetry counted. */
+/**
+ * Round open (C49 Move 4): a `file_boundary` proof round on a `mounted_lab` sentinel mount requests its hold on the
+ * mount's ONE lock (`out_of_root_write` / `archive_slip`: exclusive write, `out_of_root_read`: shared read). Every hop
+ * of the round awaits the grant before it leases an origin or touches the wire; round end releases it.
+ */
+export function requestRoundFsSentinelHold(
+  core: ProveHostCore,
+  session: string,
+  mode: string | undefined,
+): void {
+  const port = core.fsSentinels
+  if (port.kind !== 'mounted_lab' || core.fsSentinelHolds.has(session)) return
+  const lockMode =
+    mode === 'out_of_root_write' || mode === 'archive_slip'
+      ? 'write'
+      : mode === 'out_of_root_read'
+        ? 'read'
+        : null
+  if (lockMode === null) return
+  core.onCounter?.(`coding_prove.fs_sentinel.lock_requested.${lockMode}`)
+  core.fsSentinelHolds.set(session, port.rwLock.acquire(FS_SENTINEL_LOCK_KEY, lockMode))
+}
+
+/** `pending` granted, else the round signal's abort (the eventual grant is still released at round end). */
+function untilGrantedOrAborted(pending: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    void pending.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
+/**
+ * Round end (after the round drained and its `kovo.defer` / sentinel-tree cleanups ran): release the session's
+ * sentinel-lock hold (granted or still pending) and every origin lease it holds, its window telemetry counted.
+ */
 export function releaseRoundQuiesce(core: ProveHostCore, session: string): void {
+  const fsHold = core.fsSentinelHolds.get(session)
+  core.fsSentinelHolds.delete(session)
+  if (fsHold) void fsHold.then(release => release())
   const origins = core.roundLeases.get(session)
   core.roundLeases.delete(session)
   for (const hold of origins?.values() ?? []) {

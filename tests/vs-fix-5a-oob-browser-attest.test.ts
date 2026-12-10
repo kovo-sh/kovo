@@ -218,6 +218,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
         sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
         originQuiesce: proveHostTestPorts().originQuiesce,
+        fsSentinels: proveHostTestPorts().fsSentinels,
       })
       const outcome = await host.runProofScript({
         oracle: 'oob_custody',

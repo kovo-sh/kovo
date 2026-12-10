@@ -142,6 +142,9 @@ export async function retestProveScript(
     // One sequential script per retest host and no round lease on the trial broker: its brokered send admits every hop
     // on the broker's own per-hop origin quiesce lease (no `leaseToken`), and fact-log quiescence still gates settlement.
     originQuiesce: { kind: 'unavailable', reason: 'gate6_retest_per_hop_broker_quiesce' },
+    // The trial lab hands no sentinel mount over: a `file_boundary` retest fails closed (`inconclusive`), never planting a
+    // host temp file the containerized trial build cannot reach (an unreachable sentinel would read as a false `fixed`).
+    fsSentinels: { kind: 'unavailable', reason: 'gate6_retest_no_lab_fs_sentinel_mount' },
     ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
   })
   if (!host.routesOracle(artifact.oracle)) {

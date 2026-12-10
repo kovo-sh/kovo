@@ -7,6 +7,7 @@
  */
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -17,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
@@ -32,6 +33,8 @@ import type {
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
+import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   kovoMintUsage,
   normalizeBooleanOperandsMintOpts,
@@ -44,7 +47,7 @@ import {
   shapeCanaryFormat,
   type ProveCanaryFormat,
 } from './prove-mint-formats.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { requestRoundFsSentinelHold, type ProveHostCore } from './prove-host-core.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -85,12 +88,16 @@ const FS_SENTINEL_BYTES = 32
 // kovo-cap: physical:FS_SENTINEL_DISTINCT_HEX — the kernel's sentinel symbol-diversity floor; weaker draws re-mint.
 const FS_SENTINEL_MIN_DISTINCT_HEX = 12
 
-/** One host-planted out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`). */
+/**
+ * One host-planted out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`), both as
+ * the TARGET resolves them (container paths on a `mounted_lab` mount); `hostDropDir` is where the host attests `dir`.
+ */
 export interface FsSentinelRecord {
   readonly secret: string
   readonly nonce: string
   readonly path: string
   readonly dir: string
+  readonly hostDropDir: string
   readonly webRoot: string
   readonly mintedSeq: number
   readonly snapshots: { readonly seq: number; readonly entries: FsDirEntry[] }[]
@@ -152,16 +159,71 @@ function sentinelHex(): string {
   }
 }
 
-/** Plant a fresh out-of-root sentinel tree under the OS temp dir: `<root>/secret-<hex>` (0444) + `<root>/drop/`. */
-function plantFsSentinel(state: RoundState, webRoot: unknown): FsSentinelRecord {
+/** The round's per-mint 256-bit write nonce: SHA-256 over fresh entropy bound to the run + round session. */
+function roundNonceHex(core: ProveHostCore, state: RoundState): string {
+  for (;;) {
+    const v = createHash('sha256')
+      .update(randomBytes(FS_SENTINEL_BYTES))
+      .update(`\0${core.runId}\0${state.session}\0${state.seq}`)
+      .digest('hex')
+    if (new Set(v).size >= FS_SENTINEL_MIN_DISTINCT_HEX) return v
+  }
+}
+
+/**
+ * Where the port plants sentinel trees: the host dir it writes (`hostParent`) and the dir the TARGET resolves the same
+ * tree at (`targetParent`). `unavailable` refuses the mint (fail closed, never an unreachable host temp file).
+ */
+function fsSentinelPlantSiteOf(core: ProveHostCore): {
+  readonly hostParent: string
+  readonly targetParent: string
+  readonly shared: boolean
+} {
+  const port = core.fsSentinels
+  switch (port.kind) {
+    case 'mounted_lab':
+      return {
+        hostParent: realpathSync(join(port.mount.hostDir, 'write')),
+        targetParent: port.mount.writeDir,
+        shared: true,
+      }
+    case 'host_local_tmp': {
+      const parent = realpathSync(tmpdir())
+      return { hostParent: parent, targetParent: parent, shared: false }
+    }
+    case 'unavailable':
+      core.onCounter?.('coding_prove.fs_sentinel.unavailable_refused')
+      throw new ProveSandboxApiMisuseError(
+        `kovo.mint("fsSentinel"): no target-reachable FS sentinel mount backs this prove host (${port.reason}); a ` +
+          'host temp file is invisible to a containerized target, so file_boundary cannot be proven on this run. ' +
+          'Run the target as a Kovo lab (it bind-mounts the out-of-root sentinel) or hand its mount over ' +
+          '(KOVO_LAB_FS_SENTINEL_FILE), then re-prove; meanwhile pivot to another oracle',
+        FS_SENTINEL_USAGE,
+        FS_SENTINEL_UNAVAILABLE,
+      )
+    default:
+      return assertNever(port, 'ProveFsSentinelPort')
+  }
+}
+
+/**
+ * Plant a fresh out-of-root sentinel tree under the port's plant site: `<root>/secret-<hex>` (0444) + `<root>/drop/`
+ * (0777, the target's write drop). The read secret registers in the round's mint scrub (it never reaches the script).
+ */
+function plantFsSentinel(
+  core: ProveHostCore,
+  state: RoundState,
+  webRoot: unknown,
+): FsSentinelRecord {
   if (typeof webRoot !== 'string' || !isAbsolute(webRoot)) {
     throw new ProveSandboxApiMisuseError(
       'kovo.mint("fsSentinel"): opts.webRoot must be the absolute served / upload root of the target',
       FS_SENTINEL_USAGE,
     )
   }
+  const site = fsSentinelPlantSiteOf(core)
   // The kernel rejects a sentinel inside the served root (`sentinel_inside_web_root`): refuse it before planting.
-  const sentinelParent = realpathSync(tmpdir())
+  const sentinelParent = site.targetParent
   const servedRoot = resolve(webRoot)
   if (isPathWithin(sentinelParent, servedRoot)) {
     throw new ProveSandboxApiMisuseError(
@@ -174,15 +236,25 @@ function plantFsSentinel(state: RoundState, webRoot: unknown): FsSentinelRecord 
     )
   }
   const { ledger, roots } = nonAuthzSlotOf(state)
-  const root = realpathSync(mkdtempSync(join(sentinelParent, 'kovo-fs-')))
+  const root = realpathSync(mkdtempSync(join(site.hostParent, 'kovo-fs-')))
   roots.push(root)
   const secret = sentinelHex()
-  const path = join(root, `secret-${randomBytes(6).toString('hex')}`)
-  const dir = join(root, 'drop')
-  writeFileSync(path, secret, { mode: 0o444 })
-  mkdirSync(dir, { mode: 0o777 })
+  const secretName = `secret-${randomBytes(6).toString('hex')}`
+  writeFileSync(join(root, secretName), secret, { mode: 0o444 })
+  mkdirSync(join(root, 'drop'), { mode: 0o777 })
+  if (site.shared) {
+    // A lab container runs as its own uid: pin traversal / read / drop-write bits past the host umask.
+    chmodSync(root, 0o755)
+    chmodSync(join(root, secretName), 0o444)
+    chmodSync(join(root, 'drop'), 0o777)
+    core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
+  }
+  const targetRoot = site.shared ? posix.join(site.targetParent, basename(root)) : root
+  const handle = mintHandle()
+  state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
   const rec: FsSentinelRecord = {
-    ...{ secret, nonce: sentinelHex(), path, dir, webRoot },
+    ...{ secret, nonce: roundNonceHex(core, state), webRoot, hostDropDir: join(root, 'drop') },
+    ...{ path: posix.join(targetRoot, secretName), dir: posix.join(targetRoot, 'drop') },
     mintedSeq: ++state.seq,
     snapshots: [],
   }
@@ -220,10 +292,10 @@ function snapshotFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
 ): { readonly seq: number; readonly entries: number } {
-  const entries = readdirSync(rec.dir)
+  const entries = readdirSync(rec.hostDropDir)
     .sort()
     .map(name => {
-      const full = join(rec.dir, name)
+      const full = join(rec.hostDropDir, name)
       const contentSha256 = statSync(full).isFile()
         ? createHash('sha256').update(readFileSync(full)).digest('hex')
         : ''
@@ -524,6 +596,8 @@ export function roundMintApi(
   usedPlaintexts: Set<string>,
   inputMode: ProofScriptInput['mode'],
 ) {
+  // A proof round on a shared lab sentinel mount holds its lock from round open (released at round end).
+  if (!state.explore) requestRoundFsSentinelHold(core, state.session, inputMode)
   return (kind: ProveMintKind, mintOpts?: Record<string, unknown>) => {
     if (!isSdkMintKind(kind)) {
       throw new ProveSandboxApiMisuseError(
@@ -560,7 +634,7 @@ export function roundMintApi(
     }
     if (kind === 'fsSentinel') {
       // The read secret never leaves the host: the script aims at `path` / `dir` and writes `nonce` (write modes).
-      const rec = plantFsSentinel(state, mintOpts?.webRoot)
+      const rec = plantFsSentinel(core, state, mintOpts?.webRoot)
       return structuredMint(
         kind,
         {
