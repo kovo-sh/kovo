@@ -1,31 +1,20 @@
-import { Link, useNavigate, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createRun, removeRun } from '../../actions.ts'
-import { getRunRerunPresetAction, listProjectRunLabelsAction } from '../../actions-run-controls.ts'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
 import type { ApprovalPolicy, CapabilityTier } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
-import { assertNever, isRunDeleteBlocked, isRunInProgress } from '../../shared/run-status.ts'
+import { assertNever, isRunInProgress } from '../../shared/run-status.ts'
 import type { RunActivity } from '../../shared/run-status.ts'
-import { fmtDur, runLabel } from '../run/format.ts'
+import { fmtDur } from '../run/format.ts'
 import { StatusGlyph } from '../run/glyphs.tsx'
 import { Icon } from '../run/icons.tsx'
 import { runStatusLabel } from '../run/meta.ts'
 import { formatCount, formatUsd, lifecycleBreakdown, phaseNames, runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf } from '../run-state.ts'
 import { formatFullDateTime, formatRelativeTime, useNow } from '../shell/AppShell.tsx'
-import { useQuickAddModel } from '../settings/ModelRequiredGate.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '../ui/dialog.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { Input } from '../ui/input.tsx'
+import { RunLifecycleBadge, useProjectRunActions } from './RunRowActions.tsx'
 import type { ProjectLoaderData } from './types.ts'
 import { confirmedLeadsLabel, runLeadsCount } from '../../report-summary.ts'
 
@@ -62,23 +51,12 @@ export function matchesRunStatusFilter(
   }
 }
 
-/**
- * Mode badge tone + long label for a run. Self-contained (evaluated in isolation by
- * `tests/ux-rail-opt1.test.ts`); mirrors `runModeMeta[runModeOf(run)]` `scanLabel` / `tone`.
- */
+/** Mode badge tone + long label for a run, read from the canonical `runModeMeta` table. */
 export function scanModeBadgeInfo(
   run: { capabilityTier: CapabilityTier; approvalPolicy: ApprovalPolicy },
 ): { label: string; variant: 'neutral' | 'accent' | 'warn' } {
-  if (run.capabilityTier === 0) {
-    return { label: 'Offline Review', variant: 'neutral' }
-  }
-  if (run.capabilityTier === 3 && run.approvalPolicy === 'yolo') {
-    return { label: 'Autonomous Scan', variant: 'warn' }
-  }
-  if (run.capabilityTier === 3) {
-    return { label: 'Supervised Scan', variant: 'accent' }
-  }
-  return { label: 'Passive Scan', variant: 'neutral' }
+  const meta = runModeMeta[runModeOf(run)]
+  return { label: meta.scanLabel, variant: meta.tone }
 }
 
 export function filterProjectRuns<
@@ -91,7 +69,7 @@ export function filterProjectRuns<
   return runs.filter(run => {
     if (!matchesRunStatusFilter(run, options.statusFilter)) return false
     if (!q) return true
-    const runLabel = (options.labels?.[run.id] || (run as { label?: string | null }).label || '').toLowerCase()
+    const runLabel = (options.labels?.[run.id] ?? '').toLowerCase()
     const modeLabel = scanModeBadgeInfo(run).label.toLowerCase()
     const statusLabel = runStatusLabel(run.status).toLowerCase()
     const phaseLabel = (phaseNames[run.phase] ?? run.phase).toLowerCase()
@@ -106,21 +84,6 @@ export function filterProjectRuns<
   })
 }
 
-function plural(count: number, singular: string, pluralWord = `${singular}s`): string {
-  return `${formatCount(count)} ${count === 1 ? singular : pluralWord}`
-}
-
-/** Canonical lifecycle badge (label, tone and dot from `runLifecycleMeta`) shared by both project tabs. */
-export function RunLifecycleBadge({ status, className, dot = true }: { status: string; className?: string; dot?: boolean }) {
-  const meta = runLifecycleMeta[runLifecycleOf(status)]
-  return (
-    <Badge variant={meta.tone} className={className} data-lifecycle={runLifecycleOf(status)}>
-      {dot && <span className={cn('inline-block size-[7px] flex-none rounded-full', meta.dot)} aria-hidden="true" />}
-      {meta.label}
-    </Badge>
-  )
-}
-
 interface Props {
   data: ProjectLoaderData
   onNewRun?: () => void
@@ -129,71 +92,11 @@ interface Props {
 export function ProjectRunsTab({ data, onNewRun }: Props) {
   const { project, runs } = data
   const navigate = useNavigate()
-  const router = useRouter()
   const now = useNow()
+  const runActions = useProjectRunActions(data)
 
   const [statusFilter, setStatusFilter] = useState<RunStatusFilter>('all')
   const [query, setQuery] = useState('')
-  const [runToDelete, setRunToDelete] = useState<ProjectRunSummary | null>(null)
-  const [deletingRun, setDeletingRun] = useState(false)
-  const [deleteError, setDeleteError] = useState('')
-  const [rerunningRunId, setRerunningRunId] = useState<string | null>(null)
-  const [rerunError, setRerunError] = useState('')
-  const [runLabels, setRunLabels] = useState<Record<string, string | null>>({})
-  const runIdsKey = runs.map(r => r.id).join(',')
-
-  useEffect(() => {
-    let active = true
-    void listProjectRunLabelsAction({ data: { projectId: project.id } }).then(
-      labels => {
-        if (active) setRunLabels(labels)
-      },
-      () => {},
-    )
-    return () => { active = false }
-  }, [project.id, runIdsKey])
-
-  const displayRunLabel = (run: ProjectRunSummary): string =>
-    runLabel(run.goal, runLabels[run.id] || (run as { label?: string | null }).label)
-
-  // No enabled model profile: Re-run opens the in-place quick-add sheet, then re-runs once saved.
-  const pendingRerunRef = useRef<ProjectRunSummary | null>(null)
-  const quickAddModel = useQuickAddModel(async () => {
-    await router.invalidate()
-    const pending = pendingRerunRef.current
-    pendingRerunRef.current = null
-    if (pending) await startRerun(pending)
-  })
-
-  function handleRerun(run: ProjectRunSummary) {
-    if (rerunningRunId) return
-    if (!data.hasModel) {
-      setRerunError('')
-      pendingRerunRef.current = run
-      quickAddModel.openSheet()
-      return
-    }
-    void startRerun(run)
-  }
-
-  async function startRerun(run: ProjectRunSummary) {
-    if (rerunningRunId) return
-    setRerunningRunId(run.id)
-    setRerunError('')
-    try {
-      const preset = await getRunRerunPresetAction({ data: { runId: run.id } })
-      const created = await createRun({
-        data: {
-          requestId: crypto.randomUUID(),
-          ...preset,
-        },
-      })
-      await navigate({ to: '/runs/$runId', params: { runId: created.id } })
-    } catch (err) {
-      setRerunError(err instanceof Error ? err.message : 'Could not start a re-run.')
-      setRerunningRunId(null)
-    }
-  }
 
   const statusCounts = useMemo(() => {
     const counts: Record<RunStatusFilter, number> = {
@@ -215,8 +118,8 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
   const breakdown = useMemo(() => lifecycleBreakdown(runs), [runs])
   const liveBreakdown = useMemo(() => lifecycleBreakdown(runs.filter(run => matchesRunStatusFilter(run, 'running')), { liveOnly: true }), [runs])
   const filteredRuns = useMemo(
-    () => filterProjectRuns(runs, { statusFilter, query, labels: runLabels }),
-    [runs, statusFilter, query, runLabels],
+    () => filterProjectRuns(runs, { statusFilter, query, labels: runActions.runLabels }),
+    [runs, statusFilter, query, runActions.runLabels],
   )
 
   function handleNewRun() {
@@ -231,30 +134,6 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
     })
   }
 
-  async function confirmDeleteRun() {
-    if (!runToDelete || deletingRun) return
-    const needsStop = runToDelete.activity
-      ? isRunDeleteBlocked(runToDelete.activity)
-      : Boolean(runToDelete.isActive)
-    setDeletingRun(true)
-    setDeleteError('')
-    try {
-      await removeRun({ data: { runId: runToDelete.id, stopActive: needsStop } })
-      setRunToDelete(null)
-      await router.invalidate()
-    } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Could not delete the run.')
-    } finally {
-      setDeletingRun(false)
-    }
-  }
-
-  const isRunToDeleteActive = Boolean(
-    runToDelete && (runToDelete.activity ? isRunDeleteBlocked(runToDelete.activity) : runToDelete.isActive),
-  )
-  const isRunToDeleteParkedOnly = Boolean(
-    runToDelete?.activity && !runToDelete.activity.hasLiveWork && runToDelete.activity.hasParkedApprovals,
-  )
   const hasFilters = statusFilter !== 'all' || query.trim().length > 0
 
   return (
@@ -273,7 +152,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
         </div>
         <div className="flex items-center gap-3">
           {/* The page header owns the single filled "New run"; the empty state below offers its own. */}
-          {rerunError && <span className="text-[12px] text-danger" role="alert">{rerunError}</span>}
+          {runActions.actionError && <span className="text-[12px] text-danger" role="alert">{runActions.actionError}</span>}
         </div>
       </div>
 
@@ -364,9 +243,9 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
         <div className="mt-3 border-t border-line">
           {filteredRuns.map(run => {
             const modeBadge = scanModeBadgeInfo(run)
-            const active = Boolean(run.activity ? run.activity.hasLiveWork : run.isActive)
+            const active = run.activity.hasLiveWork
             const durationLabel = active ? fmtDur(Math.max(0, now - run.createdAt)) : null
-            const runTitle = displayRunLabel(run)
+            const runTitle = runActions.displayRunLabel(run)
 
             return (
               <div
@@ -427,13 +306,13 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
                     type="button"
                     variant="ghost"
                     className="h-7 flex-none px-2 text-[12px] text-fg-muted hover:text-fg max-[480px]:w-7 max-[480px]:px-0"
-                    disabled={rerunningRunId !== null || quickAddModel.opening}
+                    disabled={runActions.rerunDisabled}
                     aria-label={`Re-run: ${runTitle}`}
                     title={data.hasModel ? undefined : 'Configure an AI model provider to re-run this scan.'}
-                    onClick={() => handleRerun(run)}
+                    onClick={() => runActions.handleRerun(run)}
                   >
                     <Icon name="replay" size={12} />
-                    <span className="max-[480px]:sr-only">{rerunningRunId === run.id ? 'Starting…' : 'Re-run'}</span>
+                    <span className="max-[480px]:sr-only">{runActions.rerunningRunId === run.id ? 'Starting…' : 'Re-run'}</span>
                   </Button>
                 )}
                 <Button
@@ -443,10 +322,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
                   className="mr-1 flex-none text-fg-subtle opacity-55 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[slot=button]:hover:bg-danger-soft data-[slot=button]:hover:text-danger"
                   title="Delete run"
                   aria-label={`Delete run: ${runTitle}`}
-                  onClick={() => {
-                    setDeleteError('')
-                    setRunToDelete(run)
-                  }}
+                  onClick={() => runActions.requestDelete(run)}
                 >
                   <Icon name="trash" size={14} />
                 </Button>
@@ -456,110 +332,7 @@ export function ProjectRunsTab({ data, onNewRun }: Props) {
         </div>
       )}
 
-      {quickAddModel.sheet}
-
-      <Dialog
-        open={Boolean(runToDelete)}
-        closeOnEscape={!deletingRun}
-        onOpenChange={nextOpen => {
-          if (!nextOpen && !deletingRun) {
-            setRunToDelete(null)
-            setDeleteError('')
-          }
-        }}
-      >
-        <DialogContent
-          role="alertdialog"
-          className="flex max-h-[calc(100vh-56px)] max-w-[460px] flex-col overflow-hidden p-0"
-        >
-          {runToDelete && (
-            <>
-              <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
-                <DialogTitle className="inline-flex items-center gap-2 text-[13px] font-semibold text-fg">
-                  <Icon name="trash" size={15} className="text-danger" />
-                  <span>{isRunToDeleteActive ? 'Stop & delete run' : 'Delete run'}</span>
-                </DialogTitle>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-[26px]"
-                  disabled={deletingRun}
-                  onClick={() => {
-                    setRunToDelete(null)
-                    setDeleteError('')
-                  }}
-                  aria-label="Close"
-                >
-                  <Icon name="close" size={14} />
-                </Button>
-              </DialogHeader>
-              <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-                <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
-                  Permanently remove this run and all of its findings, HTTP traffic, reports, and artifacts. This cannot be undone.
-                </DialogDescription>
-                <div className="flex flex-col gap-2 rounded-lg border border-line bg-sunk px-3 py-2.5">
-                  <div className="line-clamp-2 text-[13px] font-medium text-fg" title={runToDelete.goal}>
-                    {displayRunLabel(runToDelete)}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                    <RunLifecycleBadge status={runToDelete.status} />
-                    <Badge variant="neutral" className="bg-panel">
-                      {confirmedLeadsLabel(runToDelete.confirmedCount, runLeadsCount(runToDelete))}
-                    </Badge>
-                    <Badge variant="neutral" className="bg-panel">
-                      {formatCount(runToDelete.spentRequests)} req · {formatUsd(runToDelete.spentUsd)}
-                    </Badge>
-                  </div>
-                </div>
-                {isRunToDeleteActive && (
-                  <div
-                    className="flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft px-3 py-2 text-[12px] leading-[17px] text-fg"
-                    role="status"
-                  >
-                    <Icon name="alert" size={14} className="mt-0.5 flex-none text-warn" />
-                    <span>
-                      {isRunToDeleteParkedOnly
-                        ? 'This paused run has parked approval requests awaiting decision. Confirming will cancel parked approvals before deleting.'
-                        : 'This run is currently running. Confirming will stop active workers and clean up containers before deleting.'}
-                    </span>
-                  </div>
-                )}
-                {deleteError && (
-                  <p className="m-0 text-[12px] text-danger" role="alert">
-                    {deleteError}
-                  </p>
-                )}
-              </DialogBody>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={deletingRun}
-                  onClick={() => {
-                    setRunToDelete(null)
-                    setDeleteError('')
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  className="data-[slot=button]:bg-danger data-[slot=button]:text-white data-[slot=button]:hover:bg-danger hover:brightness-[1.08]"
-                  disabled={deletingRun}
-                  onClick={() => void confirmDeleteRun()}
-                >
-                  <Icon name="trash" size={13} />
-                  {deletingRun
-                    ? (isRunToDeleteActive ? 'Stopping & deleting…' : 'Deleting…')
-                    : (isRunToDeleteActive ? 'Stop & delete run' : 'Delete run')}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      {runActions.overlays}
     </section>
   )
 }

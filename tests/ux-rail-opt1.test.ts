@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
 import { isProjectTab, PROJECT_TABS } from '../src/components/project/types.ts'
+import { runModeMeta, runModeOf } from '../src/components/run-state.ts'
 import { assertNever, isRunInProgress } from '../src/server/run-status.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -167,6 +168,8 @@ test('ProjectRunsTab status filter pills, scan mode badge mapping, and search fi
     {
       assertNever,
       isRunInProgress,
+      runModeMeta,
+      runModeOf,
       runStatusLabel: (s: string) => s,
       phaseNames: { investigation: 'Investigation', complete: 'Complete', consent: 'Discovery consent' },
     },
