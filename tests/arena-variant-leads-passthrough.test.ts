@@ -122,6 +122,7 @@ before(async () => {
   registerExperimentEngine(manifest, engine)
 })
 after(async () => {
+  server.closeAllConnections()
   await new Promise<void>(r => server.close(() => r()))
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
