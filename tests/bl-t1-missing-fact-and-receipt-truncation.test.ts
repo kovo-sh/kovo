@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s) guards for the bitter-lesson tier-1 purge: missing-fact recovery hints are raw host facts (no fixture
- * persona/route vocabulary), slots map from structured kernel codes only, vuln-class hints route through registries
- * (never substrings), composite receipt exchange ids always retain the terminal exchange, and create-shaped replay
- * detection is structural (echoed persisted literal), not a route-noun wordlist.
+ * persona/route vocabulary), slots map from structured kernel codes only, composite receipt exchange ids always retain
+ * the terminal exchange, and create-shaped replay detection is structural (echoed persisted literal), not a route-noun
+ * wordlist.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -13,7 +13,6 @@ import {
   describeMissingFactRecovery,
 } from '../src/server/verify/adjudicator/missing-fact-slot.ts'
 import type { MissingFactSlot } from '../src/server/verify/adjudicator/transcript-adjudicator-types.ts'
-import { bugClassFromVulnClassHint } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import {
   boundReceiptExchangeIds,
   type ReceiptExchangeIdTruncation,
@@ -87,27 +86,6 @@ test('missing-fact slots map structured kernel codes only; reason prose never se
     null,
   )
   assert.equal(classifyMissingFactSlot(null, 'needs an honest privileged control first'), null)
-})
-
-test('vuln-class hints route through registries, never substrings (cross_domain_* is not xss_dom)', () => {
-  for (const hint of [
-    'cross_domain_leak',
-    'cross_domain_postmessage',
-    'random_dom_thing',
-    'privilege_creep_widget',
-  ])
-    assert.equal(bugClassFromVulnClassHint(hint), null, hint)
-  assert.equal(bugClassFromVulnClassHint('xss_stored'), 'xss_dom')
-  assert.equal(bugClassFromVulnClassHint('blind_ssrf'), 'ssrf_oast')
-  assert.equal(bugClassFromVulnClassHint('xxe'), 'ssrf_oast')
-  assert.equal(bugClassFromVulnClassHint('unvalidated_redirect'), 'open_redirect')
-  assert.equal(bugClassFromVulnClassHint('double_spend'), 'race_state')
-  assert.equal(bugClassFromVulnClassHint('lfi'), 'injection_file_read')
-  assert.equal(bugClassFromVulnClassHint('expression_eval'), 'injection_file_read')
-  assert.equal(bugClassFromVulnClassHint('missing_auth'), 'authz_anon')
-  assert.equal(bugClassFromVulnClassHint('bola'), 'authz_tenancy')
-  assert.equal(bugClassFromVulnClassHint('bfla'), 'authz_rbac')
-  assert.equal(bugClassFromVulnClassHint('foreign_key_injection'), 'authz_tenancy')
 })
 
 test('receipt exchange-id bounding always retains the terminal exchange and emits truncation telemetry', () => {

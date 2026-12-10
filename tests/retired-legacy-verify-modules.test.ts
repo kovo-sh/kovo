@@ -1,7 +1,7 @@
 /**
  * One authoritative verify path: every legacy module retired by the C32 Plane-1 collapse / seam cutover and by the
- * DEL-LEGACY-VERIFY-52K Wave 1A pre-swarm deletion (`--no-llm` runs the coding-prove `disabled_no_llm` floor) stays
- * absent under `src/server/`, and nothing under `src/` imports it again (static guard, < 1s).
+ * DEL-LEGACY-VERIFY-52K Wave 1A pre-swarm deletion (`--no-llm` runs the coding-prove `disabled_no_llm` floor) and
+ * DEL-LEGACY W2B-2 stays absent under `src/server/`, and nothing under `src/` imports it again (static guard, < 1s).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -34,11 +34,14 @@ const RETIRED_LEGACY_MODULES = [
   'verify-quiesce-custody',
   'script-proof-finding',
   'verify-reject-leads',
+  // DEL-LEGACY W2B-2: the host transcript adjudicator / experiment broker runtime (types stay in `*-types.ts`).
+  'transcript-adjudicator',
+  'experiment-replay-pass',
 ] as const
 
 describe('retired legacy verify modules are deleted (one authoritative path)', () => {
-  it('all 23 retired legacy modules are absent anywhere under src/server/ and src/ never imports them', () => {
-    assert.equal(RETIRED_LEGACY_MODULES.length, 23)
+  it('all 25 retired legacy modules are absent anywhere under src/server/ and src/ never imports them', () => {
+    assert.equal(RETIRED_LEGACY_MODULES.length, 25)
     const retired = new Set(RETIRED_LEGACY_MODULES.map(m => `${m}.ts`))
     const importRe = new RegExp(`from '[^']*/(?:${RETIRED_LEGACY_MODULES.join('|')})(?:\\.ts)?'`)
     const present: string[] = []

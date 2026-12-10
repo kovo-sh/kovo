@@ -1,6 +1,6 @@
 /**
- * Shared public type surface for the host transcript adjudicator & declarative experiment broker
- * (re-exported verbatim from `transcript-adjudicator.ts`).
+ * Shared type surface for host choreography arms, typed missing-fact slots and choreographed adjudication outcomes
+ * (the transcript adjudicator / experiment broker runtime was retired in DEL-LEGACY W2B-2).
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -59,24 +59,6 @@ export interface ExperimentArm {
   readonly derivedCredentialId?: string
   readonly raceCount?: number
   readonly waitForSelector?: string
-}
-
-export interface ExperimentPlan {
-  readonly bugClass: AdjudicatorBugClass
-  readonly origin: string
-  readonly operationKey?: string
-  readonly vulnClassHint?: string
-  readonly mode?: LiveTenancyVerifyMode
-  readonly arms: readonly ExperimentArm[]
-  readonly flowCanary?: string // byte-level flow_canary
-  /** Clean replay count required before confirming live experiments (default: 2). */
-  readonly replayCount?: number
-  readonly hostMintLedger?: readonly HostCanaryMintRecord[]
-  readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  readonly autoChoreograph?: boolean
-  readonly privilegedWitnessCandidates?: readonly ExperimentArm[]
-  readonly baselineCollectionCandidates?: readonly ExperimentArm[]
-  readonly victimSeedCandidates?: readonly ExperimentArm[]
 }
 
 /** Typed missing-evidence slots replacing ad-hoc prose substring maps across tool/choreo layers. */
@@ -162,23 +144,4 @@ export interface TranscriptAdjudicationOutcome {
   readonly replayVerifiedCount?: number
   readonly autoChoreographed?: boolean
   readonly choreographedSteps?: readonly string[]
-}
-
-export interface ExperimentBrokerTransport {
-  sendHttp(arm: ExperimentArm): Promise<{
-    readonly exchangeId: string
-    readonly status: number
-    readonly headers?: Readonly<Record<string, string>>
-    readonly body?: string
-    readonly json?: unknown
-  }>
-  sendRace?(arm: ExperimentArm): Promise<
-    ReadonlyArray<{
-      readonly exchangeId: string
-      readonly status: number
-      readonly headers?: Readonly<Record<string, string>>
-      readonly body?: string
-      readonly json?: unknown
-    }>
-  >
 }

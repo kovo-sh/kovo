@@ -5,7 +5,7 @@
  * `BidirectionalSlotCodec`; the untouched confirmation kernel still decides every verdict.
  */
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import type { ExperimentArm } from '../adjudicator/transcript-adjudicator.ts'
+import type { ExperimentArm } from '../adjudicator/transcript-adjudicator-types.ts'
 import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { BidirectionalSlotCodec } from '../../protocol/slot-codec.ts'
 import { parseJsonSafe } from '../adjudicator/v11-claim-adjudicator.ts'

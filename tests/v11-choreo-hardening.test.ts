@@ -1,34 +1,25 @@
 /**
  * Recall v11 — Choreography Hardening Regression & Loopback Tests.
  *
- * Covers all 6 P1 fixes:
+ * Covers the live P1 fixes:
  *   1. Real app tenant rewrite (UUIDs/slugs from metadata/World Builder/readback facts across path, query/body, headers).
  *   2. Shared `classifyPersonaMetadata` persona classification (tenant/role carried in `roleLabel`).
  *   3. Attacker-only baseline collection selection & never re-sending mutating probes in `replayBaselineSequence`.
  *   4. Stripping anti-forgery headers, anti-forgery body fields, and tenant headers on cross-persona replays.
- *   5. Bound `victim_seed` choreography slot (write + delete E2E + 0 FP clean twins) & accurate `hasBoundVictimSeedInFactLog`.
- *   6. `buildFactLogFromRecordedExchanges` preserves consumed capability / derived-credential ids into the `HostFactLog`.
+ *   5. Bound `victim_seed` missing-fact slot routing & accurate `hasBoundVictimSeedInFactLog`.
  */
 import assert from 'node:assert/strict'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import {
-  adjudicateTranscriptWithChoreography,
-  buildFactLogFromRecordedExchanges,
-  classifyMissingFactSlot,
-  type ChoreographRequest,
-  type ChoreographSendAsPersona,
-} from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { classifyMissingFactSlot } from '../src/server/verify/adjudicator/missing-fact-slot.ts'
 import {
   choreographMissingControls,
   hasBoundVictimSeedInFactLog,
   resolvePersonaAppTenantIds,
   rewriteTenantContext,
+  type ChoreographRequest,
 } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const ORG_A_UUID = '11111111-1111-4111-8111-111111111111'
@@ -42,17 +33,6 @@ const ENV_B_ID = 'env_prod_beta_02'
 const WS_A_ID = 'ws_acme_901'
 const WS_B_ID = 'ws_beta_902'
 const VICTIM_CANARY = 'kovo_tc_8f4c1a9b2e8d3f6a5c0b4d7f1a2e9c44'
-
-async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  for await (const c of req) chunks.push(typeof c === 'string' ? Buffer.from(c) : c)
-  return Buffer.concat(chunks).toString('utf8')
-}
-
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' })
-  res.end(JSON.stringify(payload))
-}
 
 test('1: real app tenant rewrite resolves UUIDs/slugs from metadata & prior readbacks and rewrites path, query/body, and headers', () => {
   const factLog = new HostFactLog()
@@ -383,7 +363,7 @@ test('4: cross-persona replays strip CSRF headers, anti-forgery body fields, and
   assert.equal(probeCall.req.headers?.['x-csrf-token'], undefined)
 })
 
-test('5: victim_seed slot confirms write & delete E2E (0 FP on clean twins) and hasBoundVictimSeedInFactLog ignores login emails & unbound grants', async t => {
+test('5: victim_seed slot routing for write/delete and hasBoundVictimSeedInFactLog ignores login emails & unbound grants', () => {
   // 5a) Slot routing for write/delete vs read
   assert.equal(classifyMissingFactSlot('missing_victim_seed_canary', undefined, { mode: 'write' }), 'victim_seed')
   assert.equal(classifyMissingFactSlot('missing_victim_seed_canary', undefined, { mode: 'delete' }), 'victim_seed')
@@ -410,143 +390,5 @@ test('5: victim_seed slot confirms write & delete E2E (0 FP on clean twins) and 
     const boundLedger: HostCanaryMintRecord[] = [{ canary: VICTIM_CANARY, ownerPersona: 'org_a_owner', ownerTenant: 'org-a', purpose: 'victim_seed', mintedInExchangeId: 'vic_create_1', mintedSeq: 1 }]
     assert.equal(hasBoundVictimSeedInFactLog(log, 'org-b', boundLedger, victimWithUnbound), true, 'bound TENANCY_CANARY_RE exchange must return true')
   }
-
-  // 5c) Real loopback server for cross-tenant WRITE (PATCH) & DELETE via `victim_seed` choreography -> CONFIRMS TP & REJECTS clean twins (0 FP)!
-  let serverMode: 'vulnerable' | 'enforced' | 'noop' | 'public' = 'vulnerable'
-  let nextDocId = 0
-  const docs = new Map<string, { id: string; owner: string; title: string }>()
-  const TOKENS: Record<string, string> = { org_a_owner: 'Bearer tok-a', org_b_owner: 'Bearer tok-b' }
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const who = Object.entries(TOKENS).find(([, tok]) => tok === req.headers.authorization)?.[0] ?? 'anon'
-    const bodyText = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req) : ''
-
-    if (url.pathname === '/api/docs' && req.method === 'POST') {
-      if (who === 'anon') return sendJson(res, 401, { error: 'unauth' })
-      const parsed = JSON.parse(bodyText || '{}') as { title?: string }
-      const id = `doc_seed_${++nextDocId}`
-      const rec = { id, owner: who, title: parsed.title ?? '' }
-      docs.set(id, rec)
-      return sendJson(res, 201, rec)
-    }
-    const m = /^\/api\/docs\/([^/]+)$/.exec(url.pathname)
-    if (m) {
-      const id = decodeURIComponent(m[1]!), rec = docs.get(id)
-      if (req.method === 'GET') {
-        if (who === 'anon') return serverMode === 'public' && rec ? sendJson(res, 200, rec) : sendJson(res, 401, { error: 'unauth' })
-        if (!rec) return sendJson(res, 404, { error: 'not_found' })
-        if (rec.owner !== who) return sendJson(res, 403, { error: 'forbidden' })
-        return sendJson(res, 200, rec)
-      }
-      if (req.method === 'PATCH') {
-        if (who === 'anon') return serverMode === 'public' ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauth' })
-        if (!rec) return sendJson(res, 404, { error: 'not_found' })
-        if (rec.owner !== who && serverMode === 'enforced') return sendJson(res, 403, { error: 'forbidden' })
-        const parsed = JSON.parse(bodyText || '{}') as { title?: string }
-        if (serverMode !== 'noop' && parsed.title) rec.title = parsed.title
-        return sendJson(res, 200, rec)
-      }
-      if (req.method === 'DELETE') {
-        if (who === 'anon') return serverMode === 'public' ? sendJson(res, 200, { deleted: true }) : sendJson(res, 401, { error: 'unauth' })
-        if (!rec) return sendJson(res, 404, { error: 'not_found' })
-        if (rec.owner !== who && serverMode === 'enforced') return sendJson(res, 403, { error: 'forbidden' })
-        if (serverMode !== 'noop') docs.delete(id)
-        return sendJson(res, 200, { deleted: true, id })
-      }
-    }
-    return sendJson(res, 404, { error: 'not_found' })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>((resolve, reject) => server.close(e => (e ? reject(e) : resolve()))))
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-
-  const personas = new Map<string, ResolvedPersona>([
-    ['org_a_owner', { handle: 'org_a_owner', tenantRef: 'org-a', privilege: 'owner', canaryMarkers: ['alice@org-a.test'] } as unknown as ResolvedPersona],
-    ['org_b_owner', { handle: 'org_b_owner', tenantRef: 'org-b', privilege: 'owner', canaryMarkers: [] } as unknown as ResolvedPersona],
-  ])
-  const makeSender = (): ChoreographSendAsPersona => {
-    let seq = 0
-    return async (persona, req) => {
-      const headers: Record<string, string> = { ...(req.headers ?? {}) }
-      if (TOKENS[persona]) headers.authorization = TOKENS[persona]!
-      const resp = await fetch(new URL(req.path, origin), {
-        method: req.method, headers, ...(req.body !== undefined && req.method !== 'GET' ? { body: req.body } : {}),
-      })
-      const body = await resp.text()
-      let json: unknown
-      try { json = JSON.parse(body) } catch { json = undefined }
-      return { exchangeId: `ex_s_${++seq}`, status: resp.status, body, ...(json !== undefined ? { json } : {}) }
-    }
-  }
-
-  // Cross-tenant WRITE (PATCH) TP -> auto-choreographs victim_seed + before/after readback + mutation canary + anon -> CONFIRMS!
-  {
-    serverMode = 'vulnerable'
-    docs.set('doc_existing_1', { id: 'doc_existing_1', owner: 'org_a_owner', title: 'plain' })
-    const factLog = new HostFactLog()
-    factLog.recordExchange({
-      exchangeId: 'probe_patch_0', origin, method: 'PATCH', pathAndQuery: '/api/docs/doc_existing_1',
-      status: 200, requestHeaders: { 'content-type': 'application/json' }, rawRequestBody: JSON.stringify({ title: 'tampered' }),
-      responseHeaders: {}, rawResponseBody: JSON.stringify({ id: 'doc_existing_1', title: 'tampered' }),
-      actor: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner', arm: 'probe',
-    })
-    const out = await adjudicateTranscriptWithChoreography({
-      bugClass: 'authz_tenancy', mode: 'write', factLog, personas, terminalExchangeId: 'probe_patch_0', sendAsPersona: makeSender(),
-    })
-    assert.equal(out.confirmed, true, `expected cross-tenant WRITE confirmation via victim_seed, got: ${out.rejectedBy} (${out.reason})`)
-    assert.equal(out.autoChoreographed, true)
-    assert.ok(out.choreographedSteps?.some(s => s.startsWith('victim_seed_create:org_a_owner:POST:201')))
-    assert.ok(out.choreographedSteps?.some(s => s.startsWith('victim_seed_after_readback:org_a_owner:GET:200')))
-  }
-
-  // Cross-tenant DELETE TP -> auto-choreographs victim_seed + before/after readback + delete + anon -> CONFIRMS!
-  {
-    serverMode = 'vulnerable'
-    docs.set('doc_existing_2', { id: 'doc_existing_2', owner: 'org_a_owner', title: 'plain' })
-    const factLog = new HostFactLog()
-    factLog.recordExchange({
-      exchangeId: 'probe_del_0', origin, method: 'DELETE', pathAndQuery: '/api/docs/doc_existing_2',
-      status: 200, requestHeaders: {}, rawRequestBody: null,
-      responseHeaders: {}, rawResponseBody: JSON.stringify({ deleted: true }),
-      actor: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner', arm: 'probe',
-    })
-    const out = await adjudicateTranscriptWithChoreography({
-      bugClass: 'authz_tenancy', mode: 'delete', factLog, personas, terminalExchangeId: 'probe_del_0', sendAsPersona: makeSender(),
-    })
-    assert.equal(out.confirmed, true, `expected cross-tenant DELETE confirmation via victim_seed, got: ${out.rejectedBy} (${out.reason})`)
-    assert.equal(out.autoChoreographed, true)
-    assert.ok(out.choreographedSteps?.some(s => s.startsWith('victim_seed_after_readback:org_a_owner:GET:404')))
-  }
-
-  // Clean twins for WRITE & DELETE (enforced 403, silent noop 200, public route) -> ALL reject (0 FP)!
-  for (const twin of ['enforced', 'noop', 'public'] as const) {
-    serverMode = twin
-    const factLog = new HostFactLog()
-    factLog.recordExchange({
-      exchangeId: `probe_twin_${twin}`, origin, method: 'PATCH', pathAndQuery: '/api/docs/doc_existing_1',
-      status: 200, requestHeaders: { 'content-type': 'application/json' }, rawRequestBody: JSON.stringify({ title: 'tampered' }),
-      responseHeaders: {}, rawResponseBody: JSON.stringify({ id: 'doc_existing_1', title: 'tampered' }),
-      actor: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner', arm: 'probe',
-    })
-    const out = await adjudicateTranscriptWithChoreography({
-      bugClass: 'authz_tenancy', mode: 'write', factLog, personas, terminalExchangeId: `probe_twin_${twin}`, sendAsPersona: makeSender(),
-    })
-    assert.equal(out.confirmed, false, `HARD FAIL: clean twin (${twin}) confirmed on victim_seed write!`)
-  }
 })
 
-test('6: buildFactLogFromRecordedExchanges preserves consumedCapabilities / derivedCredentialId', () => {
-  {
-    const exWithMeta = {
-      exchangeId: 'ex_derived_1', origin: 'https://app.test', method: 'GET', pathAndQuery: '/api/secret/doc_a_1',
-      status: 200, requestHeaders: { 'x-api-key': 'cap:api_key_b' },
-      responseHeaders: {}, responseBody: JSON.stringify({ id: 'doc_a_1', secret: VICTIM_CANARY }), timestampMs: 100,
-      consumedCapabilities: ['cap:api_key_b'], derivedCredentialId: 'dcred_b_key',
-    } as unknown as RecordedRequestExchange
-    const fl = buildFactLogFromRecordedExchanges([exWithMeta])
-    const fact = fl.getExchange('ex_derived_1')
-    assert.ok(fact)
-    assert.deepEqual(fact.consumedCapabilities, ['cap:api_key_b', 'dcred_b_key'])
-    assert.equal(fact.consumedCapabilityId, 'dcred_b_key')
-  }
-})
