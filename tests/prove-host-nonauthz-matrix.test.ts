@@ -31,6 +31,7 @@ import {
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 
 type Variant = 'vuln' | 'clean'
 type Handler = (
@@ -44,6 +45,12 @@ const MACHINE_CODE = /^[a-z0-9_.:-]+$/
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const oobHits: string[] = []
 let oobOrigin = ''
+/**
+ * Test-only 3s OOB drain window: the blind-webhook / clean OOB twins wait the drain out, and loopback callbacks land in
+ * milliseconds (production keeps the 15s `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts`
+ * stays the full-window control).
+ */
+const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(3_000)
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, JSON_HEADERS)
@@ -209,6 +216,7 @@ before(async () => {
 })
 
 after(async () => {
+  oobDrainWindow[Symbol.dispose]()
   await rt?.dispose()
   for (const close of closers.reverse()) await close()
   rmSync(WEB_ROOT, { recursive: true, force: true })
