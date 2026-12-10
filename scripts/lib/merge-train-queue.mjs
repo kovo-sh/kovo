@@ -48,6 +48,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { waitForTicket } from './merge-train-dag-wait.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
@@ -797,7 +798,11 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           output = err
         }
         if (output.stderr) say(output.stderr.trimEnd())
-        return JSON.parse(output.stdout)
+        try {
+          return JSON.parse(output.stdout)
+        } catch (err) {
+          return { status: 'CYCLE_FAILED', error: `unparseable sweep summary: ${err.message}` }
+        }
       })
       .finally(() => {
         tick = undefined
@@ -815,37 +820,23 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       ...(exit ? { summary: line } : {}),
     }
   }
-  async function wait(branch, sha) {
-    const deadline = Date.now() + lockTimeoutMs
-    let sweep
-    for (;;) {
-      const ticket = readQueue(file).entries.find(e => e.branch === branch)
-      if (ticket?.sha !== sha) return outcome(branch, 'UNRESOLVED', 1, 'queued head was replaced')
-      if (ticket.state === 'landed' || ticket.state === 'failed')
-        return outcome(
-          branch,
-          ticket.status,
-          Number(ticket.state === 'failed'),
-          ticket.reason,
-          ticket.logPath,
-        )
-      if (sweep?.status === 'BLOCKED_RED_LOCK')
-        return outcome(branch, 'BLOCKED_RED_MAIN', 1, sweep.redLock)
-      if (sweep?.status === 'CYCLE_FAILED' || sweep?.status === 'STOPPED')
-        return outcome(
-          branch,
-          'UNRESOLVED',
-          1,
-          sweep.error || 'merge train stopped before settlement',
-        )
-      if (sweep?.status === 'LOCK_BUSY' || sweep?.status === 'IDLE') {
-        if (Date.now() >= deadline)
-          return outcome(branch, 'LOCK_TIMEOUT', 1, 'merge train consumer lock stayed busy')
-        await delay(lockPollMs)
-      }
-      sweep = await kick()
-    }
-  }
+  // Same path merge-queue-daemon.mjs checks (its child inherits `env`); never kick a sweep while present.
+  const redLockFile = join(
+    env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),
+    'main-red.lock',
+  )
+  const wait = (branch, sha) =>
+    waitForTicket(branch, sha, {
+      readTicket: b => readQueue(file).entries.find(e => e.branch === b),
+      redLock: () => (existsSync(redLockFile) ? describeRedLock(redLockFile) : null),
+      kick,
+      outcome,
+      say,
+      now: Date.now,
+      sleep: delay,
+      lockTimeoutMs,
+      lockPollMs,
+    })
   return {
     async enqueue(branch, { stream, preflightVerified }) {
       const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
