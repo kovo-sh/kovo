@@ -203,7 +203,7 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
   writeFileSync(mainSeed, 'not json')
   const third = await run()
   assert.equal(third.status, 0, third.output)
-  assert.match(third.output, /no usable tsc seed; running cold/)
+  assert.match(third.output, /typecheck: seed=cold distance=-1 tree=-/)
   assert.deepEqual(attempts(), ['warm:main-seed', 'warm:main-seed', 'cold'])
   assert.equal(markerOf(gateCache), 'green')
 })

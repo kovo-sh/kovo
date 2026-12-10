@@ -955,23 +955,22 @@ tsc_clear_buildinfo() {
   rm -f -- "$TSC_LOCAL_BUILDINFO" "${TSC_LOCAL_BUILDINFO}.sha"
 }
 
-# Read shared seeds before launching fast suites, some of which spawn gates of their own.
-# Seed chain: the gate cache (every green gate on this host), else the main seed (merge-stream.sh /
-# merge-batch.mjs promote the landed tip's buildinfo). A stale/corrupt seed falls through to the next one;
-# with none usable, a rejected gate cache runs cold and an invalid local buildinfo is cleared.
+# Seeds are read before the fast suites (some spawn gates). Precedence: warm local -> closest base-history seed
+# (gate-tsc-tree-seed.sh tsc_seed_select: exact tree first, node store or stamped shipped) -> unranked gate cache ->
+# main seed -> cold; a stale/corrupt seed falls through. Exactly one `typecheck: seed=` line per gate.
+tsc_seed_report() { local t="${3:--}"; echo "typecheck: seed=$1 distance=${2:--1} tree=${t:0:12}"; }
 tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
-  if tsc_local_warm; then return 0; fi
-  # Exact warm seed: the base tree's green buildinfo on this node (scripts/lib/gate-tsc-tree-seed.sh).
-  if declare -F tsc_tree_seed_install >/dev/null && tsc_tree_seed_install; then
-    TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; return 0
+  if tsc_local_warm; then tsc_seed_report warm 0 "$(git rev-parse --verify --quiet 'HEAD^{tree}')"; return 0; fi
+  TSC_SEED_KIND="" TSC_SEED_DIST="" TSC_SEED_TREE=""
+  if declare -F tsc_seed_select >/dev/null && tsc_seed_select; then
+    TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report "$TSC_SEED_KIND" "$TSC_SEED_DIST" "$TSC_SEED_TREE"
+    return 0
   fi
   local gate_rejected=0
   if fixture_ships "$TSC_GATE_CACHE_FILE"; then
     if tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
-      TSC_SEEDED=1
-      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
-      return 0
+      TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report gate-cache; return 0
     fi
     gate_rejected=1
     echo "typecheck: gate cache rejected (stale/corrupt); trying the main seed" >&2
@@ -979,13 +978,11 @@ tsc_prepare_buildinfo() {
   fi
   if (( gate_rejected == 1 )) && [[ -f "$TSC_CACHE_FILE" ]] || tsc_should_seed; then
     if tsc_seed_buildinfo "$TSC_CACHE_FILE"; then
-      TSC_SEEDED=1
-      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
-      return 0
+      TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report main; return 0
     fi
   fi
-  (( gate_rejected == 0 )) || echo "typecheck: no usable tsc seed; running cold" >&2
   [[ ! -e "$TSC_LOCAL_BUILDINFO" ]] || tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || tsc_clear_buildinfo
+  if [[ -e "$TSC_LOCAL_BUILDINFO" ]]; then tsc_seed_report stale-local; else tsc_seed_report cold; fi
 }
 
 run_typecheck_incremental() {
@@ -1041,7 +1038,7 @@ watch_check() {
 (( fail != 0 )) && FAILFAST_REASON="wiring invariant"
 
 if (( RUN_TSC == 1 )); then
-  if [[ "$TSC_INCREMENTAL" != "0" ]]; then tsc_prepare_buildinfo || TSC_PREPARE_RC=$?; fi
+  if [[ "$TSC_INCREMENTAL" != "0" ]]; then tsc_prepare_buildinfo || TSC_PREPARE_RC=$?; else tsc_seed_report cold; fi
   bg_launch "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc" run_typecheck_incremental
   tsc_pid=$BG_LAST_PID
   watch_check tsc "typecheck" "$tsc_pid" "$GATE_LOG_DIR/tsc.rc"
