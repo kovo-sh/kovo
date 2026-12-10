@@ -16,7 +16,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { redactExactValues } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
-import type { Grant } from '../transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import type {
@@ -128,6 +128,11 @@ export interface ScopedBrowserGrantOptions {
   readonly allowedOrigins: readonly string[]
   /** Concurrent leases; defaults to the registered host-compute lane width for this host's cores. */
   readonly maxConcurrent?: number
+  /**
+   * Run exchange recorder: every brokered visit exchange (request-body projection included) persists through it and
+   * its host id lands on the visit's `exchangeIds`. Unbound (`undefined`) only for grant binders with no run store.
+   */
+  readonly onExchange?: (exchange: BrokerExchangeResult) => string
 }
 
 function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
@@ -278,6 +283,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
           ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
+          ...(options.onExchange ? { onExchange: options.onExchange } : {}),
         },
         grant,
         lease.signal,

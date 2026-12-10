@@ -5,7 +5,8 @@
  * orchestration broker callbacks) and every kernel replay-transcript exchange cited by a confirmed receipt persists
  * through `recordWireExchange`, so the row always carries the same normalized fields: requested-persona fallback,
  * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
- * finite status / latency, pre-scrub `secretMatches`, and write-time body + header redaction (`Store.recordExchange`).
+ * finite status / latency, pre-scrub `secretMatches`, write-time body + header redaction (`Store.recordExchange`), and
+ * the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
  * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
  * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`; a broker
  * exchange's `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
@@ -32,6 +33,7 @@ export type WireExchange = Pick<
       | 'secretMatches'
       | 'principalCredentialFingerprint'
       | 'originQuiesce'
+      | 'reqBody'
     >
   >
 
@@ -75,6 +77,8 @@ export function recordWireExchange(
     // C10 principal-disjointness: alias-invariant (the persona-salted `credentialFingerprint` stays on custody meta).
     credentialFingerprint: ex.principalCredentialFingerprint ?? null,
     ...(ex.secretMatches ? { secretMatches: ex.secretMatches } : {}),
+    // Redacted request-body projection -> `req_body_artifact_id` (evidence only; never a confirmation-kernel input).
+    reqBody: ex.reqBody ?? null,
     // The broker's origin quiesce stamp is attested hop attribution; caller-attested fields (worker, auth gen) win.
     ...(input.attribution || ex.originQuiesce
       ? { attribution: { ...ex.originQuiesce, ...input.attribution } }

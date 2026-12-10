@@ -245,7 +245,9 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
     storage: host.storage, v9Transport,
     v9Llm: { turnDriver: v9TurnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow },
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
-    browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins]), // real rendered visits (`rt.browser`)
+    // Real rendered visits (`rt.browser`); each visit exchange persists through the run's canonical exchange recorder.
+    browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], exchange =>
+      host.exchangeRecorder.record({ assignmentId: assignment.id, exchange, secrets, attribution: { workerId: assignment.id } }).id),
     v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     wireCatalog, frontierStore: host.frontierStore, ...(handoff.preSwarm ? { preSwarm: handoff.preSwarm } : {}),
     swarmRuntime: {
