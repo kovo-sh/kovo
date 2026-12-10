@@ -1,7 +1,7 @@
 /** RPC handlers for the per-run local LabRunner stack (`src/actions.ts` lab server functions). */
 import { tmpdir } from 'node:os'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
-import { assertLabRunnerAllowed } from '../../lab-runner.ts'
+import { assertLabRunnerAllowed, labBootTimeoutMs } from '../../lab-runner.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../../runtime/lab/oss-onboarder.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
@@ -77,7 +77,7 @@ async function startRunLab({ store, execution }: ActionContext, data: { runId: s
       storage: db,
       projectId: project.id,
       fsSentinelMount,
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(labBootTimeoutMs(project.labConfig)),
     })
     if (inflightBootSentinelsByRun.get(run.id) !== fsSentinelMount) {
       // Run state was disposed mid-boot: the disposer already removed this sentinel; never re-own it.

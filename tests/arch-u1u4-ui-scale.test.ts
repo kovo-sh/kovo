@@ -278,8 +278,10 @@ test('U1: buildBoundedRunProjection caps inline slices with exact totals and que
   assert.equal(projected.projection.truncated.messages, true)
   assert.equal(projected.projection.truncated.facts, true)
   assert.equal(projected.projection.truncated.events, true)
-  assert.equal(projected.projection.cursors.messagesOffset, 5)
-  assert.equal(projected.projection.cursors.factsOffset, 6)
+  // Newest-N windows: the cursor is the window start, where the next OLDER page continues.
+  assert.equal(projected.projection.cursors.messagesOffset, projected.projection.totals.messages - 5)
+  assert.equal(projected.projection.cursors.factsOffset, 10)
+  assert.deepEqual(projected.facts.map(f => f.summary), [10, 11, 12, 13, 14, 15].map(i => `Discovered /api/v1/item/${i}`))
   assert.equal(projected.projection.cursors.eventsHead, projected.cursor)
 
   // On-demand older event pagination via queryRunEventsPage
