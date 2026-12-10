@@ -432,16 +432,16 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
       ],
     ],
     [
-      '(ii) sibling-id grant whose id the proof side has seen (parent / container link)',
+      '(ii) sibling-id grant linked to the proof id by a run exchange (parent / container link)',
       GRAFANA,
       [
         kex({
           exchangeId: 'pl',
           seq: 4,
           method: 'GET',
-          path: '/api/annotations',
+          path: '/api/annotations/4102/children',
           ...kOwnerB,
-          responseJson: [{ id: 4102 }],
+          responseJson: [{ id: 4101 }],
         }),
         owner('g', 5, 'POST', '/api/annotations/4102/permissions', { items: [{ userId: 7 }] }),
       ],
@@ -521,6 +521,21 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
         owner('g', 5, 'POST', '/api/annotations/4999/permissions', {
           items: [{ userId: 7, permission: 1 }],
         }),
+      ],
+    ],
+    [
+      '(v) sibling-id grant whose id only run-wide prober traffic carried (no link to the proof id)',
+      GRAFANA,
+      [
+        kex({
+          exchangeId: 'pl',
+          seq: 4,
+          method: 'GET',
+          path: '/api/annotations',
+          ...kOwnerB,
+          responseJson: [{ id: 4102 }],
+        }),
+        owner('g', 5, 'POST', '/api/annotations/4102/permissions', { items: [{ userId: 7 }] }),
       ],
     ],
     [
