@@ -317,7 +317,9 @@ export function settleTerminalOracle(
       hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
     }
   }
-  const hostEntries = new Map(factLog.toHostSignedTranscript().entries.map(e => [e.exchangeId, e]))
+  const hostEntries = new Map(
+    (factLog.toHostSignedTranscript().entries ?? []).map(e => [e.exchangeId, e]),
+  )
   const ev = collectTerminalEvidence(
     exchanges,
     id => recordedIds.has(id),
