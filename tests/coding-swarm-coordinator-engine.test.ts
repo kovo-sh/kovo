@@ -288,7 +288,11 @@ describe('coding-swarm-coordinator: sub-worker pool', () => {
   it('classifies isolatable provider outages structurally', () => {
     const e502 = new ProviderFailureError('upstream', { kind: 'server', status: 502 })
     assert.equal(isolatableOutageStatus(e502), 502)
-    assert.equal(isolatableOutageStatus(Object.assign(new Error('x'), { status: 503 })), null, 'untyped status is fatal')
+    assert.equal(
+      isolatableOutageStatus(Object.assign(new Error('x'), { status: 503 })),
+      null,
+      'untyped status is fatal',
+    )
     const overflow = new ProviderFailureError('ctx', { kind: 'context_overflow', status: 400 })
     assert.equal(isolatableOutageStatus(overflow), null)
     assert.equal(isolatableOutageStatus(new Error('boom')), null)
