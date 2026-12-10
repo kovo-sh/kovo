@@ -8,11 +8,12 @@
  *      `app/` page templates), plus the source-only declarations no live id paired with;
  *   3. policy model (walked ONCE per session) + ORM data-access obligations (counts-only telemetry)
  *      + disk GraphQL SDL operations;
- *   4. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR;
- *   5. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
+ *   4. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
- * an empty slice. Telemetry is counts only (no routes, files, sink text, or source).
+ * an empty slice. Telemetry is counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
+ * session's bounded walks actually reached (route IR, policy walk, or obligation walk), so an OpenAPI-less repo whose
+ * source the walkers indexed still counts as indexed.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { attempt, degradeTo, reportDegradedStages } from '../core/result/stage-result.ts'
@@ -22,7 +23,6 @@ import {
   type GraphqlSdlOperation,
   type RepoSourceIndex,
 } from '../discovery/audit/data-access-obligations.ts'
-import { walkRelRoots } from '../discovery/audit/sink-callgraph-binder.ts'
 import { projectStaticSurfaceIndex } from '../discovery/audit/sink-digest.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
@@ -35,10 +35,6 @@ import {
   buildPolicySourceIndex,
   withUnifiedPolicyWalk,
 } from '../discovery/audit/policy-source-walk.ts'
-import {
-  compileSinkHypotheses,
-  type CompiledSinkHypothesis,
-} from '../discovery/audit/sink-hypothesis-compiler.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { extractRepoServerActionDeclarations } from '../discovery/server-action-declarations.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
@@ -81,7 +77,6 @@ export interface SessionStaticSurface {
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
   /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
   readonly policyOperationIndex: PolicyOperationIndex
-  readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
   /** Detach the session policy surface and its funnel binding (idempotent; called by session close). */
   release(): void
 }
@@ -102,7 +97,6 @@ function emptySurface(): SessionStaticSurface {
     policyLeads: [],
     hostRolePremises: [],
     policyOperationIndex: buildPolicyOperationIndex(null),
-    sinkHypotheses: [],
     release: () => {},
   }
 }
@@ -139,22 +133,26 @@ export function buildSessionStaticSurface(
     ),
     null,
   )
+  // Repo-relative files each bounded walk reached (repo topology for `reposIndexed`; never emitted as telemetry).
+  const walkedRels: string[] = []
   const policyStage = degradeTo(
     attempt('session.policy_model', () => {
       const { env } = defaultRuntimeEnv() // the extractor's own budget source (operator `KOVO_POLICY_*` pins)
       const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
-      const index = walkRelRoots({ repoDir }, walk, buildPolicySourceIndex)
+      const index = buildPolicySourceIndex(repoDir, walk)
+      for (const f of index.files) walkedRels.push(f.rel)
       return extractPolicyModel({ repoRoot: repoDir, index, ...actionInput })
     }),
     null,
   )
   const policyModel = policyStage.value
-  // The sink index's own walker (one bounded walk of the mounted repo).
+  // The obligation stage's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
   let sourceIndex: RepoSourceIndex | null = null
   const dataStage = degradeTo(
     attempt('session.data_access_obligations', () => {
-      const index = walkRelRoots({ repoDir }, budgets, buildRepoSourceIndex)
+      const index = buildRepoSourceIndex(repoDir, budgets)
+      for (const f of index.files) walkedRels.push(f.rel)
       sourceIndex = index
       return collectDataAccessObligations(repoDir, {
         adapters: SESSION_ORM_ADAPTERS,
@@ -169,59 +167,9 @@ export function buildSessionStaticSurface(
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
   // The obligation stage's bounded index (read through a closure: TS keeps the `let` un-narrowed there).
   const staticSourceIndex = ((): RepoSourceIndex | null => sourceIndex)()
-  // Route-bound 0-2 hop sink hypotheses over the SAME scoped IR, disk SDL operations and Phase-0 action bindings.
-  const sinkStage = degradeTo(
-    attempt('session.sink_hypotheses', () =>
-      compileSinkHypotheses({
-        repoDir,
-        routeIr,
-        sdlOperations: diskSdlOperations,
-        ...actionInput,
-      }),
-    ),
-    null,
+  reportDegradedStages([routeIrStage, actionDeclStage, policyStage, dataStage], (message, detail) =>
+    event('session.advisory_stage.degraded', message, detail),
   )
-  reportDegradedStages(
-    [routeIrStage, actionDeclStage, policyStage, dataStage, sinkStage],
-    (message, detail) => event('session.advisory_stage.degraded', message, detail),
-  )
-
-  const sinkReport = sinkStage.value
-  if (sinkReport) {
-    // Structured, secret-free bind telemetry: counts by hypothesis kind only (no routes, files, or sink text).
-    event(
-      'session.sink_compiler.hypotheses_bound',
-      `${sinkReport.hypotheses.length} sink hypotheses bound`,
-      {
-        count: sinkReport.hypotheses.length,
-        byKind: { ...sinkReport.byKind },
-        entrypoints: sinkReport.entrypoints,
-        templateDocuments: sinkReport.templateDocuments.length,
-        unresolvedEntrypoints: sinkReport.unresolvedEntrypoints,
-        truncated: sinkReport.truncated,
-        walkTruncated: sinkReport.walkTruncated,
-        templateWalkTruncated: sinkReport.templateWalkTruncated,
-        oversizeSkipped: sinkReport.oversizeSkipped,
-        reachFanoutTruncated: sinkReport.reachFanoutTruncated,
-        goHelperHopTruncated: sinkReport.goHelperHopTruncated,
-        summariesClipped: sinkReport.summariesClipped,
-      },
-    )
-    // Route-bound 6-stack high-impact leads: counts by kind and CVSS potential tier only (no files, routes, or text).
-    const highImpact = sinkReport.hypotheses.filter(h => h.family === 'high_impact')
-    const byTier: Record<string, number> = {}
-    for (const h of highImpact)
-      byTier[h.cvssPotentialTier ?? 'high'] = (byTier[h.cvssPotentialTier ?? 'high'] ?? 0) + 1
-    event(
-      'session.sink_compiler.high_impact_hypotheses',
-      `${highImpact.length} high-impact sink hypotheses bound`,
-      {
-        count: highImpact.length,
-        byKind: Object.fromEntries(highImpact.map(h => [h.kind, sinkReport.byKind[h.kind] ?? 0])),
-        byTier,
-      },
-    )
-  }
   const release = (): void => {
     funnel.release()
   }
@@ -233,13 +181,13 @@ export function buildSessionStaticSurface(
     policyLeads: policyModel?.missingGuardLeads ?? [],
     hostRolePremises: policyModel ? buildHostRolePremisesFromPolicy(policyModel.rolePremises) : [],
     policyOperationIndex: buildPolicyOperationIndex(policyModel),
-    sinkHypotheses: sinkReport?.hypotheses ?? [],
     release,
   }
-  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, sinkReport, staticSourceIndex)
+  // Residual Heuristic (Debt): legacy sink_hypothesis schema column — drop on next kovo.sqlite schema bump
+  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, null, staticSourceIndex)
   funnel.persistStaticSurface(staticIndex, event)
   event('session.static_surface.built', 'Run session static surface built', {
-    ...repoCoverage(repoDir, routeIr),
+    ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
     serverActionWalkTruncated: (actionDeclStage.value?.truncated.length ?? 0) > 0,
@@ -255,7 +203,6 @@ export function buildSessionStaticSurface(
       e.slice(0, e.indexOf(':')),
     ),
     policyLeads: surface.policyLeads.length,
-    sinkHypotheses: surface.sinkHypotheses.length,
     ...labProvisioningCounts(run.id),
   })
   return surface
@@ -298,17 +245,21 @@ export function serverActionPairingFunnel(live: SessionStaticSurface['serverActi
   }
 }
 
-/** Counts-only multi-repo coverage: mounted repos detected, and how many of them the route IR indexed. */
+/**
+ * Counts-only multi-repo coverage from the walked repo topology: mounted repos detected, and how many of them any
+ * session walk reached (declared-spec route IR source files plus the policy / obligation walks' indexed files).
+ */
 function repoCoverage(
   repoDir: string,
   routeIr: readonly RouteGuardIRRecord[],
+  walkedRels: readonly string[],
 ): { reposDetected: number; reposIndexed: number } {
   const layout = detectRepoLayout(repoDir)
   if (layout.kind !== 'repo_parent')
-    return { reposDetected: 1, reposIndexed: routeIr.length > 0 ? 1 : 0 }
+    return { reposDetected: 1, reposIndexed: routeIr.length + walkedRels.length > 0 ? 1 : 0 }
   const indexed = new Set<string>()
-  for (const r of routeIr) {
-    const repo = repoForRelPath(layout, r.sourceFile)
+  for (const rel of [...routeIr.map(r => r.sourceFile), ...walkedRels]) {
+    const repo = repoForRelPath(layout, rel)
     if (repo) indexed.add(repo.relRoot)
   }
   return { reposDetected: layout.repos.length, reposIndexed: indexed.size }

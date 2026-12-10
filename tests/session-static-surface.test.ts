@@ -92,8 +92,12 @@ describe('session static surface', () => {
         'the host never guesses a deployed sub-app: both sibling apps contribute route IR',
       )
       const kinds = events.map(e => e.kind)
-      for (const kind of ['session.sink_compiler.hypotheses_bound', 'session.static_surface.built'])
-        assert.equal(kinds.filter(k => k === kind).length, 1, `${kind} emitted exactly once`)
+      assert.equal(kinds.filter(k => k === 'session.static_surface.built').length, 1)
+      assert.equal(
+        kinds.some(k => k.startsWith('session.sink_compiler.hypotheses')),
+        false,
+        'the session surface runs no sink-hypothesis compiler walk',
+      )
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
       assert.equal(built.routeIrRecords, 2)
       // Obligation-stage truncation / adapter faults are surfaced as counts, never dropped silently.
@@ -128,10 +132,7 @@ describe('session static surface', () => {
       repoDir: null,
       runtimeServerActions: [],
     })
-    assert.equal(
-      empty.routeIr.length + empty.sinkHypotheses.length + empty.diskSdlOperations.length,
-      0,
-    )
+    assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
     assert.equal(blackBox.events.length, 0)
     const controller = new AbortController()
     controller.abort()

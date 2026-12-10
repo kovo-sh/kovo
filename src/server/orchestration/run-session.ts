@@ -90,7 +90,6 @@ interface RunSessionDigest {
   readonly routes: readonly string[]
   readonly sdlOperations: number
   readonly policyLeads: number
-  readonly sinkHypotheses: number
   readonly routeIrRecords: number
   readonly sourceOnlyServerActions: number
   readonly secrets: number
@@ -107,8 +106,6 @@ export interface RunSession extends LiveRunSession {
   dispose(): Promise<RunScopeDrainReport>
   /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
   readonly staticSurface: SessionStaticSurface
-  /** C21 white-box route-bound sink hypotheses (`staticSurface.sinkHypotheses`: kernel leads, never findings). */
-  readonly sinkHypotheses: SessionStaticSurface['sinkHypotheses']
 }
 
 interface SessionPersonas {
@@ -350,7 +347,6 @@ export function openRunSession(
     policyLeads: statics.policyLeads,
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
-    sinkHypotheses: statics.sinkHypotheses,
     reviewLeadEscrow,
     autorizeDossiers,
     liveRoleDenialLedger,
@@ -407,7 +403,6 @@ function digestSession(session: RunSession): RunSessionDigest {
     routes: session.routes.map(r => r.routeKey).sort(),
     sdlOperations: session.sdlOperations.length,
     policyLeads: session.policyLeads.length,
-    sinkHypotheses: session.sinkHypotheses.length,
     routeIrRecords: session.staticSurface.routeIr.length,
     sourceOnlyServerActions: session.staticSurface.serverActions.sourceOnly.length,
     secrets: session.secrets.length,
