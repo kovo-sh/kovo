@@ -254,3 +254,61 @@ test('parseDependenciesFromFile delegates to the authoritative SCA lockfile pars
     assert.deepEqual(facade.parseDependenciesFromFile(unsupported, 'anything'), [], unsupported)
   }
 })
+
+test('SCA lockfile parsers keep version-shaped pins only and read every poetry dependency group', () => {
+  const deps = (file: string, text: string): string[] =>
+    facade.parseDependenciesFromFile(file, text).map(d => `${d.package}@${d.version}`)
+  // Non-version specifiers (workspace / link / git) never reach advisory matching; `=` and `v` prefixes are pins.
+  assert.deepEqual(
+    deps(
+      'pnpm-lock.yaml',
+      [
+        "lockfileVersion: '9.0'",
+        'packages:',
+        '  left-pad@1.3.0:',
+        '    resolution: {integrity: sha512-x}',
+        '  local@link:../local:',
+        '    resolution: {directory: ../local}',
+        'snapshots:',
+        '  left-pad@1.3.0:',
+        '    dependencies: {}',
+        '  react@18.2.0(scheduler@0.23.0):',
+        '    dependencies:',
+        '      scheduler: 0.23.0',
+      ].join('\n'),
+    ),
+    ['left-pad@1.3.0', 'react@18.2.0'],
+  )
+  assert.deepEqual(
+    deps(
+      'requirements.txt',
+      'flask==2.3.0\nrequests==*\nDjango_REST==v3.14 # pinned\n-e git+https://x/y\n',
+    ),
+    ['flask@2.3.0', 'django-rest@v3.14'],
+  )
+  // Group names never decide: a non-`dev` group's pins are extracted like the main table.
+  assert.deepEqual(
+    deps(
+      'pyproject.toml',
+      [
+        '[tool.poetry.dependencies]',
+        'python = "^3.11"',
+        'fastapi = "0.110.0"',
+        '[tool.poetry.group.worker.dependencies]',
+        'celery = { version = "5.3.6" }',
+        'kombu = "^5.3"',
+      ].join('\n'),
+    ),
+    ['fastapi@0.110.0', 'celery@5.3.6'],
+  )
+  assert.deepEqual(
+    deps(
+      'package.json',
+      JSON.stringify({
+        dependencies: { a: '1.2.3', b: '^1.0.0' },
+        devDependencies: { c: '=4.5.6' },
+      }),
+    ),
+    ['a@1.2.3', 'c@4.5.6'],
+  )
+})

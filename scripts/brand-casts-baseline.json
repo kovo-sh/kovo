@@ -25,7 +25,6 @@
     "src/server/boundary/transport/canary-broker-second-order.ts": 1,
     "src/server/boundary/transport/transport.ts": 2,
     "src/server/capability-ledger.ts": 1,
-    "src/server/core/compose/compose-parse-lines.ts": 2,
     "src/server/core/dedup/finding-codec.ts": 1,
     "src/server/core/redact/redact-heuristic.ts": 3,
     "src/server/core/redact/redact-pii.ts": 2,

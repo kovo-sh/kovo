@@ -24,11 +24,14 @@ export interface RecordedRequestExchange {
   timestampMs: number
 }
 
-/** Zero-RegExp O(n) scanner returning true when a raw JSON object string repeats any key in the same object scope. */
+/**
+ * Zero-RegExp O(n) scanner returning true when a raw JSON object or array body repeats any key in the
+ * same object scope (array roots such as batched `[{...}]` bodies are scanned per element object).
+ */
 export function hasDuplicateJsonKey(raw?: string): boolean {
   if (typeof raw !== 'string') return false
   const s = raw.trim()
-  if (s.length < 7 || s[0] !== '{') return false
+  if (s.length < 7 || (s[0] !== '{' && s[0] !== '[')) return false
   const scopes: Array<Set<string> | null> = []
   for (let i = 0; i < s.length; i += 1) {
     const c = s.charCodeAt(i)

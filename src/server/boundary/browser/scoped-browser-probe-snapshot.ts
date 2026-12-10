@@ -469,7 +469,7 @@ export async function assembleProbeVisitResult(
   input: ProbeVisitResultInput,
 ): Promise<BrowserVisitResult> {
   const { page, snapshot, origin, exchanges, exchangeIds, blockedOrigins } = input
-  const { actionResults, builtinResults } = input.actions
+  const { actionResults } = input.actions
   const finalUrlRaw = page.url()
   const egress = createEgressSanitizer({ secrets: input.runtimeSecrets })
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
@@ -571,7 +571,6 @@ export async function assembleProbeVisitResult(
     attestedSinks,
     domSinkTraces: safeSinkTraces,
     ...(actionResults.length > 0 ? { actionResults } : {}),
-    ...(Object.keys(builtinResults).length > 0 ? { builtinResults } : {}),
     selectorResult: safeSelectorResult,
     fetchResult: safeFetchResult,
     redirectSummary,

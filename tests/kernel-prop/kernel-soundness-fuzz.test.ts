@@ -488,18 +488,26 @@ describe('Property Family 4: text/CSV export differential soundness', () => {
       for (let i = 0; i < PER_KIND; i++) {
         const r = base.fork(k * 1_000 + i), c = textExportCase(r, kind), label = `F4-${kind}#${i}`
         const own = new Set([c.own]), foreign = new Set([c.foreign])
-        const admitted = hasOwnTenantTextBaselineDifferential(toTextExportView(c.term), c.baselines.map(toTextExportView), foreign, own)
+        const tv = toTextExportView(c.term), up = c.baselines.map(toTextExportView), corrob = c.corroboration.map(toTextExportView)
+        const admitted = hasOwnTenantTextBaselineDifferential(tv, up, corrob, foreign, own)
         assert.equal(admitted, c.expectAdmit, `${label}: differential (term body ${JSON.stringify(c.term.step.body?.slice(0, 120))})`)
-        // Fail-closed degenerate inputs: empty marker sets and the terminal as its own baseline never admit.
-        assert.equal(hasOwnTenantTextBaselineDifferential(toTextExportView(c.term), c.baselines.map(toTextExportView), new Set(), own), false)
-        assert.equal(hasOwnTenantTextBaselineDifferential(toTextExportView(c.term), [toTextExportView(c.term)], foreign, own), false, `${label}: self-baseline`)
-        const an = analyzeCrossTenantTerminalEvidence(c.term, own, false, true, c.baselines, false, false, undefined, true)
+        // Fail-closed degenerate inputs: empty marker sets, the terminal as its own baseline, an empty corroboration
+        // channel, and the owner readback mixed into the baseline channel never admit.
+        assert.equal(hasOwnTenantTextBaselineDifferential(tv, up, corrob, new Set(), own), false)
+        assert.equal(hasOwnTenantTextBaselineDifferential(tv, [tv], corrob, foreign, own), false, `${label}: self-baseline`)
+        assert.equal(hasOwnTenantTextBaselineDifferential(tv, up, [], foreign, own), false, `${label}: no corroboration`)
+        const mixed = hasOwnTenantTextBaselineDifferential(tv, [...up, ...corrob], [], foreign, own)
+        assert.equal(mixed, false, `${label}: owner on baseline channel`)
+        const an = analyzeCrossTenantTerminalEvidence(c.term, own, false, true, c.baselines, false, false, undefined, true, c.corroboration)
         if (!c.expectAdmit) {
           assert.equal(an.hasForeignTenantData, false, `${label}: analyzeCrossTenantTerminalEvidence must not admit foreign data`)
           assert.equal(an.crossTenantSatisfied, false, `${label}: cross-tenant impact unproven`)
         } else {
           // Without a clean denied terminal control the path marker is always stripped (reflected), never admitted.
-          assert.equal(analyzeCrossTenantTerminalEvidence(c.term, own, false, true, c.baselines, false, false, undefined, false).hasForeignTenantData, false, `${label}: no clean denied control`)
+          const noCtrl = analyzeCrossTenantTerminalEvidence(
+            c.term, own, false, true, c.baselines, false, false, undefined, false, c.corroboration,
+          )
+          assert.equal(noCtrl.hasForeignTenantData, false, `${label}: no clean denied control`)
           // TODO(R3-05): recall gap, not a soundness gap. `extractCsvOrKvTenantMarkers` (causal-proof-compiler.ts) only
           // splits comma-delimited rows, so TSV / `;` / `|` foreign-path exports that `hasOwnTenantTextBaselineDifferential`
           // admits are never admitted by `analyzeCrossTenantTerminalEvidence` (fails closed). Assert admission for comma CSV

@@ -7,6 +7,7 @@
  *   (c) the seam bridge threads the run deadline into the engine config and commits pending transcript turns before
  *       a (possibly hanging) sandbox shutdown.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -144,6 +145,7 @@ const reply = (text: string, toolCalls: SwarmLlmResponse['toolCalls'] = []): Swa
 function workerRuntime(llm: SwarmLlmPort) {
   const c = counterMap()
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],

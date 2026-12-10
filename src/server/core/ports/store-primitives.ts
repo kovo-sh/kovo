@@ -7,8 +7,6 @@
 import type { Finding } from '../../../domain.ts'
 import type { FindingVerificationClass } from '../../../report-summary.ts'
 
-const PENDING_OOB_RE = /pending[_\s-]?oob|awaiting[_\s-]?(?:oob|callback)/i
-
 /**
  * Hard verification invariant: a persisted finding may only be `confirmed` when its
  * verification class is `runtime_confirmed`. Static-only proof belongs in the advisory bucket.
@@ -24,10 +22,32 @@ export function assertConfirmedVerificationClass(
   }
 }
 
-/** Derive the persisted verification class from a finding status + optional pending-OOB signal. */
+/**
+ * Durable OOB-subscription ids a persisted replay spec is structurally bound to: top-level `oobSubscriptionId` or
+ * `recipe.args.oobSubscriptionId` / `recipe.args.subscriptionId`. The same binding the late-callback promotion
+ * (`findOobMatchingReplaySpec`) matches on, so a `pending_oob` finding is exactly one a later relay promotion can
+ * still confirm. Field-shaped only — never inferred from prose.
+ */
+export function replaySpecOobSubscriptionIds(spec: unknown): string[] {
+  if (!spec || typeof spec !== 'object') return []
+  const record = spec as Record<string, unknown>
+  const recipe = record.recipe
+  const args =
+    recipe && typeof recipe === 'object' ? (recipe as { args?: unknown }).args : undefined
+  const argRecord = args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+  const ids = [record.oobSubscriptionId, argRecord.oobSubscriptionId, argRecord.subscriptionId]
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0))]
+}
+
+/**
+ * Derive the persisted verification class from a finding status, the caller's structured `requested` class, and the
+ * durable OOB-subscription ids bound to the finding's replay spec (`replaySpecOobSubscriptionIds`). An unresolved
+ * finding with such a binding persists as `pending_oob` unless the caller requested a class explicitly.
+ */
 export function verificationClassForFinding(
-  finding: Pick<Finding, 'status'> & Pick<Partial<Finding>, 'runtimeProofGap' | 'verification' | 'reason' | 'verificationTier'>,
-  requested?: FindingVerificationClass,
+  finding: Pick<Finding, 'status'> & Pick<Partial<Finding>, 'verificationTier'>,
+  requested: FindingVerificationClass | undefined,
+  oobSubscriptionIds: readonly string[],
 ): FindingVerificationClass {
   if (finding.status === 'confirmed') {
     if (requested !== undefined && requested !== 'runtime_confirmed') {
@@ -42,10 +62,7 @@ export function verificationClassForFinding(
   }
   if (finding.status === 'static_verified') return 'static_advisory'
   if (finding.status === 'dismissed') return 'dismissed'
-  if (requested === 'pending_oob') return 'pending_oob'
-  const signal = `${finding.runtimeProofGap ?? ''} ${finding.verification ?? ''} ${finding.reason ?? ''}`
-  if (PENDING_OOB_RE.test(signal)) return 'pending_oob'
-  return requested === 'open_proof_gap' || requested === undefined ? 'open_proof_gap' : requested
+  return requested ?? (oobSubscriptionIds.length > 0 ? 'pending_oob' : 'open_proof_gap')
 }
 
 /** Explicit limits are honored (never silently capped); non-finite input falls back. */

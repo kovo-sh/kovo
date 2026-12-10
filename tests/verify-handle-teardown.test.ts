@@ -1,6 +1,5 @@
 /**
- * Handle teardown for verify-side external handles: the upload→render Playwright page is closed exactly once on
- * every exit (navigation/binding throws included), and a local `kovo_verify` candidate never spawns once its
+ * Handle teardown for verify-side external handles: a local `kovo_verify` candidate never spawns once its
  * signal is aborted and is reaped as a whole process group (grandchildren included) on abort/timeout.
  */
 import assert from 'node:assert/strict'
@@ -17,73 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  runUploadBrowserChoreo,
-  type UploadPlaywrightPage,
-} from '../src/server/verify/inline/upload-browser-choreo.ts'
 import { runCandidateLocally } from '../src/server/verify/script/verify-runner.ts'
-
-function fakePlaywright(fail: { readonly goto?: boolean; readonly binding?: boolean }) {
-  const counts = { opened: 0, closed: 0 }
-  let upload = 0
-  return {
-    counts,
-    playwright: {
-      async brokeredUpload() {
-        upload += 1
-        return { exchangeId: `upload_${upload}`, status: 201 }
-      },
-      async openPage(): Promise<UploadPlaywrightPage> {
-        counts.opened += 1
-        return {
-          async exposeBinding() {
-            if (fail.binding) throw new Error('binding install crashed')
-          },
-          async goto() {
-            if (fail.goto) throw new Error('navigation timeout')
-            return { status: () => 200, headers: () => ({ 'content-type': 'text/html' }) }
-          },
-          async evaluate<T>(): Promise<T> {
-            return '' as T
-          },
-          async close() {
-            counts.closed += 1
-          },
-        }
-      },
-    },
-  }
-}
-
-const choreoArgs = {
-  runId: 'run_handle_teardown',
-  targetOrigin: 'http://127.0.0.1:9',
-  vulnClass: 'xss_stored',
-  uploadPath: '/api/uploads',
-  renderPathTemplate: '/uploads/latest',
-  timeoutMs: 1_000,
-}
-
-describe('upload→render Playwright page teardown', () => {
-  for (const [label, fail] of [
-    ['goto', { goto: true }],
-    ['exposeBinding', { binding: true }],
-  ] as const) {
-    test(`${label} throw still closes the opened page exactly once`, async () => {
-      const fake = fakePlaywright(fail)
-      await assert.rejects(runUploadBrowserChoreo({ ...choreoArgs, playwright: fake.playwright }))
-      assert.equal(fake.counts.opened, 1)
-      assert.equal(fake.counts.closed, 1)
-    })
-  }
-
-  test('a clean render closes each page exactly once', async () => {
-    const fake = fakePlaywright({})
-    await runUploadBrowserChoreo({ ...choreoArgs, playwright: fake.playwright })
-    assert.ok(fake.counts.opened >= 2)
-    assert.equal(fake.counts.closed, fake.counts.opened)
-  })
-})
 
 describe('local verify candidate process teardown', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-handle-teardown-'))

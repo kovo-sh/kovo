@@ -1,0 +1,49 @@
+/**
+ * Inert required `KovoScanRuntime` ports for hand-built `MinimalSwarmRuntime` test doubles: an empty coverage ledger
+ * (no obligations, `coverage_converged`, no source-module progress) and a no-op transcript sink. Production hosts
+ * always supply the real ledger + transcript (`seam-runtime-bridge.ts`); doubles spread this first and override.
+ */
+import type {
+  KovoScanRuntime,
+  ObligationOutcome,
+  OpenFrontierSnapshot,
+  RuntimeCoverageSummary,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+
+const EMPTY_FRONTIER: OpenFrontierSnapshot = { pending: [], blocked: [] }
+
+const zeroOutcomes = (): Record<ObligationOutcome, number> => ({
+  confirmed: 0,
+  enforced_control: 0,
+  not_applicable: 0,
+  blocked_missing_prereq: 0,
+  transient_error: 0,
+  open: 0,
+})
+
+const EMPTY_SUMMARY: RuntimeCoverageSummary = {
+  obligations: 0,
+  byOutcome: zeroOutcomes(),
+  byTier: { 0: zeroOutcomes(), 1: zeroOutcomes(), 2: zeroOutcomes() },
+  yieldDecision: 'coverage_converged',
+  frontier: EMPTY_FRONTIER,
+}
+
+export function inertScanRuntimePorts(): Pick<
+  KovoScanRuntime,
+  'coverage' | 'getCoverageSummary' | 'transcript'
+> {
+  const unused = (op: string): never => {
+    throw new Error(`inert test coverage ledger: ${op} is not supported`)
+  }
+  return {
+    coverage: {
+      register: () => unused('register'),
+      settle: () => unused('settle'),
+      frontier: () => EMPTY_FRONTIER,
+      yieldDecision: () => 'coverage_converged',
+    },
+    getCoverageSummary: () => EMPTY_SUMMARY,
+    transcript: { recordTurn: () => {}, flush: async () => {} },
+  }
+}

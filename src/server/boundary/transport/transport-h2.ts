@@ -95,109 +95,123 @@ export function decompressStream(headers: IncomingHttpHeaders): {
   return { decompressed: false }
 }
 
-/** Extract the response body from an h2 stream, honoring size caps and content-encoding (`R2-H-19`). */
-export function collectH2Body(
-  stream: ClientHttp2Stream,
-  headers: IncomingHttpHeaders,
-  cap: number,
-): Promise<{
+/** Capped, decompressed body of one HTTP response (shared by the H2 and proxied-H1 readers). */
+export interface CappedResponseBody {
   body: string
   bodyBytes: number
   bodyTruncated: boolean
   headers: IncomingHttpHeaders
-}> {
+}
+
+/** Wire + settle-once hooks for {@link readCappedResponseBody}; the caller owns settlement state. */
+export interface CappedBodyRead {
+  /** Raw wire stream (h2 stream or H1 `IncomingMessage`); emits `aborted` / `close` / `error`. */
+  wire: NodeJS.ReadableStream
+  headers: IncomingHttpHeaders
+  cap: number
+  /** Transport label used in the abort / premature-close errors. */
+  label: string
+  isDone: () => boolean
+  /** True once the wire delivered its whole body (otherwise `close` is a premature-close failure). */
+  wireComplete: () => boolean
+  /** Stop reading the wire once the cap is hit. */
+  cancelWire: () => void
+  trackDecomp?: (stream: Duplex | undefined) => void
+  /** Settle with the body; must mark the read done. */
+  settle: (body: CappedResponseBody) => void
+  fail: (err: unknown) => void
+}
+
+/**
+ * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
+ * bytes (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort / premature close.
+ */
+export function readCappedResponseBody(read: CappedBodyRead): void {
+  const { wire, headers, cap, label, isDone } = read
+  const decomp = decompressStream(headers)
+  read.trackDecomp?.(decomp.stream)
+  const source: NodeJS.ReadableStream = decomp.stream ?? wire
+  const chunks: Buffer[] = []
+  let total = 0
+  let truncated = false
+  const fail = (err: unknown) => {
+    if (isDone()) return
+    decomp.stream?.destroy()
+    read.fail(err)
+  }
+  const finish = () => {
+    if (isDone()) return
+    try {
+      const outHeaders = cloneNullProtoHeaders(headers)
+      if (decomp.decompressed) {
+        delete outHeaders['content-encoding']
+        delete outHeaders['content-length']
+      }
+      const body = Buffer.concat(chunks).toString('utf8')
+      read.settle({ body, bodyBytes: total, bodyTruncated: truncated, headers: outHeaders })
+    } catch (err) {
+      fail(err)
+    }
+  }
+  const finishOrFail = (err: unknown) => (truncated ? finish() : fail(err))
+  if (decomp.stream) {
+    pipeline(wire, decomp.stream, err => {
+      if (err && !isDone()) finishOrFail(err)
+    })
+  }
+  source.on('data', (chunk: Buffer) => {
+    if (isDone()) return
+    if (total + chunk.length <= cap) {
+      chunks.push(chunk)
+      total += chunk.length
+      return
+    }
+    if (total < cap) chunks.push(chunk.subarray(0, cap - total))
+    total = cap
+    truncated = true
+    decomp.stream?.destroy()
+    try {
+      read.cancelWire()
+    } catch (err) {
+      // The capped body is already complete; a wire that refuses cancellation only loses the tail it never needed.
+      void err
+    }
+    finish()
+  })
+  source.once('end', finish)
+  source.once('error', finishOrFail)
+  if (source !== wire) wire.once('error', finishOrFail)
+  wire.once('aborted', () => finishOrFail(new Error(`${label} aborted mid-body.`)))
+  wire.once('close', () => {
+    if (!truncated && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+    else if (truncated) finish()
+  })
+}
+
+/** Extract the response body from an h2 stream via the shared {@link readCappedResponseBody}. */
+export function collectH2Body(
+  stream: ClientHttp2Stream,
+  headers: IncomingHttpHeaders,
+  cap: number,
+): Promise<CappedResponseBody> {
   return new Promise((resolve, reject) => {
-    const decomp = decompressStream(headers)
-    const source: NodeJS.ReadableStream = decomp.stream ?? stream
-    const chunks: Buffer[] = []
-    let total = 0
-    let truncated = false
     let settled = false
-    const finish = () => {
-      try {
-        if (settled) return
+    readCappedResponseBody({
+      wire: stream,
+      headers,
+      cap,
+      label: 'HTTP/2 stream',
+      isDone: () => settled,
+      wireComplete: () => stream.readableEnded,
+      cancelWire: () => stream.close(8 /* NGHTTP2_CANCEL */),
+      settle: body => {
         settled = true
-        const outHeaders = cloneNullProtoHeaders(headers)
-        if (decomp.decompressed) {
-          delete outHeaders['content-encoding']
-          delete outHeaders['content-length']
-        }
-        resolve({
-          body: Buffer.concat(chunks).toString('utf8'),
-          bodyBytes: total,
-          bodyTruncated: truncated,
-          headers: outHeaders,
-        })
-      } catch (err) {
-        fail(err)
-      }
-    }
-    const fail = (err: unknown) => {
-      if (settled) return
-      settled = true
-      try {
-        decomp.stream?.destroy()
-      } catch {
-        /* ignore */
-      }
-      reject(err)
-    }
-    if (decomp.stream) {
-      pipeline(stream, decomp.stream, err => {
-        if (settled) return
-        if (err) {
-          if (truncated) finish()
-          else fail(err)
-        }
-      })
-    }
-    source.on('data', (chunk: Buffer) => {
-      try {
-        if (settled) return
-        if (total + chunk.length > cap) {
-          const remaining = cap - total
-          if (remaining > 0) chunks.push(chunk.subarray(0, remaining))
-          total = cap
-          truncated = true
-          try {
-            decomp.stream?.destroy()
-          } catch {
-            /* ignore */
-          }
-          try {
-            stream.close(8 /* NGHTTP2_CANCEL */)
-          } catch {
-            /* ignore */
-          }
-          finish()
-          return
-        }
-        chunks.push(chunk)
-        total += chunk.length
-      } catch (err) {
-        fail(err)
-      }
-    })
-    source.once('end', finish)
-    source.once('error', err => {
-      if (settled) return
-      if (truncated) finish()
-      else fail(err)
-    })
-    stream.once('error', err => {
-      if (settled) return
-      if (truncated) finish()
-      else fail(err)
-    })
-    stream.once('aborted', () => {
-      if (settled) return
-      if (truncated) finish()
-      else fail(new Error('HTTP/2 stream aborted'))
-    })
-    stream.once('close', () => {
-      if (settled) return
-      if (truncated) finish()
-      else if (!stream.readableEnded) fail(new Error('HTTP/2 stream closed prematurely'))
+        resolve(body)
+      },
+      fail: err => {
+        settled = true
+        reject(err)
+      },
     })
   })
 }

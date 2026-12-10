@@ -47,6 +47,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { deleteRunWithActiveGuard, store } from '../src/server/store.ts'
+import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
 import type { Run } from '../src/server/store.ts'
 import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -487,7 +488,13 @@ describe('browser pool grants and warm-pool ownership', () => {
       // 2. Genuine unexpected storage error (e.g. disk I/O error) must NOT be swallowed.
       const ioErr = Object.assign(new Error('SQLITE_IOERR: disk I/O error'), { code: 'SQLITE_IOERR' })
       assert.equal(isDeletedRunRaceError(ioErr), false)
-      assert.equal(isDeletedRunRaceError(new Error('Run not found.')), true)
+      assert.equal(isDeletedRunRaceError(new RunNotFoundError()), true)
+      assert.equal(isDeletedRunRaceError(new Error('Run not found.')), false, 'message text is never classified')
+      const nodeSqliteFk = Object.assign(new Error('FOREIGN KEY constraint failed'), { code: 'ERR_SQLITE_ERROR', errcode: 787 })
+      assert.equal(isDeletedRunRaceError(nodeSqliteFk), true)
+      assert.equal(isDeletedRunRaceError(new Error('Failed query: insert', { cause: nodeSqliteFk })), true)
+      const otherConstraint = Object.assign(new Error('UNIQUE constraint failed'), { code: 'ERR_SQLITE_ERROR', errcode: 2067 })
+      assert.equal(isDeletedRunRaceError(otherConstraint), false)
       assert.equal(isDeletedRunRaceError(Object.assign(new Error('FOREIGN KEY constraint failed'), { code: 'SQLITE_CONSTRAINT_FOREIGNKEY' })), true)
 
       const brokenStore: FinalizeStore = {

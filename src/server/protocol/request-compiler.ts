@@ -91,24 +91,8 @@ export interface CompileControlEnvelopeOptions {
   readonly overrides: readonly VariantBinding[]
 }
 
-/** The readback entity: `none` compiles the bare readback; `bind` MUST patch at least one slot with `id`. */
-export type ReadbackEntity =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'bind'; readonly id: string }
-
-export interface ReadbackRecipeLike {
-  readonly origin?: string
-  readonly method?: string
-  readonly path?: string
-  readonly readbackPath?: string
-  readonly headers?: Readonly<Record<string, string>>
-  readonly body?: unknown
-  readonly slotPath?: string
-}
-
 /** Placeholder an anonymous control probe substitutes for every stripped canary. */
 export const ANON_CONTROL_PLACEHOLDER = 'kovo_anon_control_probe'
-const ID_TOKEN_RE = /\{\{id\}\}|\{id\}/
 const NUMERIC_TEXT_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 /** Body-framing headers that must never ride on a bodiless (synthesized) request. */
 const BODY_FRAMING_HEADERS: ReadonlySet<string> = new Set([
@@ -122,9 +106,9 @@ const scalarText = (v: SlotValue | undefined): string | null =>
   typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
 const normFieldKey = (raw: string): string => raw.trim().toLowerCase().replace(/[_-]/g, '')
 
-function withoutBodyFraming(headers?: Readonly<Record<string, string>>): Record<string, string> {
+function withoutBodyFraming(headers: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(headers ?? {})) {
+  for (const [k, v] of Object.entries(headers)) {
     if (!BODY_FRAMING_HEADERS.has(k.trim().toLowerCase())) out[k] = v
   }
   return out
@@ -541,73 +525,16 @@ export function compileControlEnvelope(
 }
 
 /**
- * Compile a protocol-agnostic readback envelope for `entity` from an explicit readback recipe,
- * catalog entry, or target template fallback, preserving Invariant I1 across REST and non-REST.
- * A `bind` entity that patches no slot fails closed (`no_matching_slot`), never a silent unbound readback.
+ * Compile the bodiless REST readback (Invariant I1) of a write target: a `GET` of the target's own path carrying its
+ * headers minus body framing, compiled with zero patched slots.
  */
-export function compileReadbackEnvelope(
-  targetTpl: CompiledRequestTemplate,
-  recipeOrCatalog: ReadbackRecipeLike | undefined,
-  entity: ReadbackEntity,
-): CompileVariantResult {
-  const explicitPath = recipeOrCatalog?.readbackPath ?? recipeOrCatalog?.path
-  const rbOp: WireOperationInput = explicitPath
-    ? {
-        origin: recipeOrCatalog?.origin ?? targetTpl.origin,
-        method: recipeOrCatalog?.method ?? 'GET',
-        path: explicitPath,
-        ...(recipeOrCatalog?.body !== undefined && recipeOrCatalog.body !== null
-          ? {
-              body: recipeOrCatalog.body,
-              ...(recipeOrCatalog.headers ? { headers: recipeOrCatalog.headers } : {}),
-            }
-          : { headers: withoutBodyFraming(recipeOrCatalog?.headers) }),
-      }
-    : targetTpl.decoded.transport === 'rest'
-      ? {
-          origin: targetTpl.origin,
-          method: 'GET',
-          path: targetTpl.tree.path,
-          headers: withoutBodyFraming(targetTpl.tree.headers),
-        }
-      : {
-          origin: targetTpl.origin,
-          method: targetTpl.tree.method,
-          path: targetTpl.tree.path,
-          headers: targetTpl.tree.headers,
-          ...(SLOT_CODEC.encode(targetTpl.tree).body !== undefined
-            ? { body: SLOT_CODEC.encode(targetTpl.tree).body }
-            : {}),
-        }
-
-  const rbTpl = decodeTemplate(rbOp)
-  if (entity.kind === 'none') return compileIdentityEnvelope(rbTpl)
-  const entityId = entity.id
-  if (entityId.length === 0)
-    return failResult('no_matching_slot', 'readback bind carries an empty entity id')
-
-  const tokenBindings: VariantBinding[] = []
-  for (const leaf of rbTpl.tree.leaves) {
-    if (
-      !leaf.mutable ||
-      leaf.kind !== 'scalar' ||
-      typeof leaf.value !== 'string' ||
-      !ID_TOKEN_RE.test(leaf.value)
-    )
-      continue
-    tokenBindings.push({
-      slotPath: leaf.path,
-      value: leaf.value.split('{{id}}').join(entityId).split('{id}').join(entityId),
-    })
-  }
-  if (tokenBindings.length > 0) return compileVariant(rbTpl, tokenBindings)
-  if (recipeOrCatalog?.slotPath)
-    return compileVariant(rbTpl, { slotPath: recipeOrCatalog.slotPath, value: entityId })
-  const slots = resolveEntitySlots(rbTpl.tree)
-  return slots.length > 0
-    ? compileVariant(rbTpl, { slotPath: slots[0]!.slotPath, value: entityId })
-    : failResult(
-        'no_matching_slot',
-        `readback "${rbTpl.operationKey}" has no slot to bind the entity id`,
-      )
+export function compileRestReadback(targetTpl: CompiledRequestTemplate): CompileVariantResult {
+  return compileIdentityEnvelope(
+    decodeTemplate({
+      origin: targetTpl.origin,
+      method: 'GET',
+      path: targetTpl.tree.path,
+      headers: withoutBodyFraming(targetTpl.tree.headers),
+    }),
+  )
 }

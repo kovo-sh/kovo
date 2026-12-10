@@ -242,18 +242,19 @@ describe('kovo-dispatch brief lint wiring', () => {
     writeFileSync(join(root, 'bad.md'), OFFENSIVE_BRIEF)
     return { root, repo, bad: join(root, 'bad.md') }
   }
+  const stateDir = tmp() // rejection ledger stays out of the operator's ~/.config/kovo
   const cli = (args: string[], cwd: string) =>
     spawnSync(process.execPath, [DISPATCH, ...args], {
       cwd,
       encoding: 'utf8',
-      env: { ...process.env, KOVO_POOL_OFF: '', CI: '' },
+      env: { ...process.env, KOVO_POOL_OFF: '', CI: '', KOVO_GATE_STATE_DIR: stateDir },
     })
 
-  it('dry-run reports the fail verdict; --allow-raw-security-terms marks it allowed', () => {
+  it('dry-run reports the fail verdict (exit 2); --allow-raw-security-terms marks it allowed', () => {
     const { repo, bad } = setup()
     const base = ['--stream', 'brief-lint', '--prompt-file', bad, '--pool', 'local', '--dry-run']
     const plain = cli(base, repo)
-    assert.equal(plain.status, 0, plain.stderr)
+    assert.equal(plain.status, 2, plain.stderr)
     const p1 = JSON.parse(plain.stdout)
     assert.equal(p1.briefLint.ok, false)
     assert.equal(p1.briefLint.jobs[0].status, 'fail')
@@ -271,7 +272,7 @@ describe('kovo-dispatch brief lint wiring', () => {
     writeFileSync(brief, ADVISORY_BRIEF)
     const base = ['--stream', 'brief-adv', '--prompt-file', brief, '--pool', 'local', '--dry-run']
     const claude = cli(base, repo)
-    assert.equal(claude.status, 0, claude.stderr)
+    assert.equal(claude.status, 2, claude.stderr)
     const lint = JSON.parse(claude.stdout).briefLint
     assert.equal(lint.jobs[0].status, 'fail')
     assert.ok(lint.jobs[0].matchedTriggerTerms.includes('real-advisory-id'))

@@ -9,6 +9,7 @@ import type { SecondOrderStore } from './canary-broker.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
+import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
 import { type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
@@ -120,7 +121,7 @@ export interface ResolvedJarKey {
 }
 
 /** Assignment-key suffix of the run-scoped baseline persona jar. */
-export const RUN_SCOPED_PERSONA_JAR = 'persona_base'
+const RUN_SCOPED_PERSONA_JAR = 'persona_base'
 
 /**
  * Optional structural isolation marker: `'isolated'` keeps a baseline persona request on its own
@@ -262,74 +263,20 @@ export function parseSetCookieHeaderEntries(
 ): Array<{ action: 'set' | 'delete'; entry: JarCookieEntry }> {
   const raw = headers['set-cookie']
   if (!raw) return []
-  const items = Array.isArray(raw) ? raw : [raw]
   const out: Array<{ action: 'set' | 'delete'; entry: JarCookieEntry }> = []
   const now = Date.now()
-  for (const cookieStr of items) {
-    const parts = cookieStr.split(';')
-    const nameVal = parts[0] ?? ''
-    const eqIdx = nameVal.indexOf('=')
-    if (eqIdx <= 0) continue
-    const name = nameVal.slice(0, eqIdx).trim()
-    const value = nameVal.slice(eqIdx + 1).trim()
-    if (!name || /[\r\n\0;]/.test(name) || /[\r\n\0]/.test(value)) continue
-
-    let pathAttr: string | undefined
-    let domainAttr: string | undefined
-    let secure = false
-    let httpOnly = false
-    let sameSite: string | null = null
-    let expiresAt: number | undefined
-    let deleteCookie = false
-
-    for (const rawAttr of parts.slice(1)) {
-      const attr = rawAttr.trim()
-      if (!attr) continue
-      const attrEq = attr.indexOf('=')
-      const k = (attrEq >= 0 ? attr.slice(0, attrEq) : attr).trim().toLowerCase()
-      const v = attrEq >= 0 ? attr.slice(attrEq + 1).trim() : ''
-      if (k === 'secure') secure = true
-      else if (k === 'httponly') httpOnly = true
-      else if (k === 'path') pathAttr = v
-      else if (k === 'domain') domainAttr = v.replace(/^\.+/, '').toLowerCase()
-      else if (k === 'samesite') sameSite = v || null
-      else if (k === 'max-age') {
-        const secs = Number(v)
-        if (Number.isFinite(secs)) {
-          if (secs <= 0) deleteCookie = true
-          else expiresAt = now + secs * 1000
-        }
-      } else if (k === 'expires') {
-        const parsedTs = Date.parse(v)
-        if (Number.isFinite(parsedTs)) {
-          if (parsedTs <= now) deleteCookie = true
-          else if (expiresAt === undefined) expiresAt = parsedTs
-        }
-      }
-    }
-
-    if (domainAttr) {
-      const host = requestUrl.hostname.toLowerCase()
-      if (domainAttr !== host && !host.endsWith(`.${domainAttr}`)) {
-        // Reject cross-origin Domain attribute
-        continue
-      }
-      // RFC-6265 §5.3 step 5: reject public-suffix / single-label Domain scopes
-      // (e.g. Domain=com). `localhost` stays valid for authorized local labs.
-      if (!domainAttr.includes('.') && domainAttr !== 'localhost') continue
-    }
-
-    const hostOnly = !domainAttr
-    const domain = hostOnly ? requestUrl.hostname.toLowerCase() : domainAttr!
-    const path = normalizeCookiePath(pathAttr, requestUrl.pathname)
+  for (const line of Array.isArray(raw) ? raw : [raw]) {
+    const parsed = parseSetCookie(line, requestUrl, now)
+    if (!parsed) continue
+    const { name, value, hostOnly, domain, secure, httpOnly, expiresAt } = parsed
+    const path = normalizeCookiePath(parsed.path, requestUrl.pathname)
     // Host-only keys stay scoped to the issuing origin (port included); Domain keys are
     // shared across in-scope subdomains (`app.` <-> `api.`) inside the same session jar.
     const scopeKey = hostOnly ? `host:${requestUrl.origin}` : `domain:${domain}`
-    const key = `${scopeKey}\0${path}\0${name}`
     out.push({
-      action: deleteCookie ? 'delete' : 'set',
+      action: parsed.expired ? 'delete' : 'set',
       entry: {
-        key,
+        key: `${scopeKey}\0${path}\0${name}`,
         origin: requestUrl.origin,
         domain,
         hostOnly,
@@ -338,7 +285,7 @@ export function parseSetCookieHeaderEntries(
         path,
         secure,
         httpOnly,
-        sameSite,
+        sameSite: parsed.sameSite ?? null,
         ...(expiresAt !== undefined ? { expiresAt } : {}),
         setAt: now,
         rotatedFromResponse: true,
@@ -388,14 +335,6 @@ export function jarCookieSupersedesVault(
 
 /** Cookie-jar layer of `RequestBroker`. */
 export abstract class BrokerJarBase extends BrokerRecordingBase {
-  /** Observability: hits on a run-scoped baseline persona jar from an assignment other than its creator. */
-  private runScopedJarHitCount = 0
-
-  /** Run-scoped baseline persona jar reuses across assignments (Phase-0 -> Execution handoff). */
-  get runScopedJarHits(): number {
-    return this.runScopedJarHitCount
-  }
-
   private deleteSessionJar(jarKey: string): void {
     const jar = this.sessionJars.get(jarKey)
     if (!jar) return
@@ -547,8 +486,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const effectiveRevision = Math.max(latestForRun, req.scopeRevision ?? grant.scopeRevision ?? 0)
 
     if (existing) {
-      if (resolved.runScoped && existing.assignmentId !== assignmentId)
-        this.runScopedJarHitCount += 1
       existing.lastUsedAt = Date.now()
       // Refresh LRU order
       this.sessionJars.delete(jarKey)

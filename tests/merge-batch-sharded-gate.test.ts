@@ -51,6 +51,7 @@ const go = () => {
   console.log('worker-gate shard: ' + spec + ' (static/tsc/unwired run only on shard 1)')
   console.log('Fast-test summary (1.0s): ' + files + '/' + files + ' files passed, 0 failed ' +
     '(10/10 cases passed, 0 unlisted fail, 0 quarantined fail, 0 skipped)')
+  console.log('  PASS         1.0s  fast behavioral suites / quarantine / orphan check')
   console.log('')
   console.log('worker-gate: PASS (1s)')
 }
@@ -76,6 +77,12 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
   const planned: number[] = []
   const logs: string[] = []
   const expected = Object.fromEntries(nodes.map((_, i) => [`${i + 1}/${opts.nodes}`, 2]))
+  const lists = Object.fromEntries(
+    nodes.map((_, i) => [
+      `${i + 1}/${opts.nodes}`,
+      [`tests/s${i + 1}a.test.ts`, `tests/s${i + 1}b.test.ts`],
+    ]),
+  )
   const deps: ShardedGateDeps = {
     ...defaultShardedGateDeps(),
     placeNodes: async want => nodes.slice(0, want),
@@ -86,7 +93,7 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
     },
     planShards: async (_req, total) => {
       planned.push(total)
-      return opts.plan ?? { kind: 'planned', files: 2 * total, expected }
+      return opts.plan ?? { kind: 'planned', files: 2 * total, total: 2 * total, expected, lists }
     },
     shardArgv: (req: ShardedGateRequest, shard: Shard) => {
       argvs.push(remoteShardArgv(req, shard))
@@ -113,6 +120,7 @@ function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?:
     label: 'batch',
     logPath: join(dir, 'gate.log'),
     gateCmd: GATE,
+    timingsPath: join(dir, 'gate-test-timings.json'),
   }
   const pidOf = (spec: string) =>
     Number(readFileSync(join(barrier, `pid-${spec.replace('/', '_')}`), 'utf8'))
@@ -140,8 +148,8 @@ test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker
   const cmds = h.argvs.map(a => a[a.indexOf('--gate-cmd') + 1])
   assert.deepEqual(
     cmds.map(c => c.replace(/^.*worker-gate\.sh /, '')),
-    ['--shard 1/3', '--shard 2/3', '--shard 3/3'],
-    'static/tsc/unwired are worker-gate --shard 1/K only; shards 2..K run their fast-test slice',
+    [1, 2, 3].map(k => `--shard ${k}/3 --shard-files tests/s${k}a.test.ts,tests/s${k}b.test.ts`),
+    'static/tsc/unwired are worker-gate --shard 1/K only; shards run the coordinator-balanced file lists',
   )
   for (const c of cmds)
     assert.match(c, /KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 bash scripts\/worker-gate\.sh/)
@@ -156,6 +164,10 @@ test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker
   )
   const log = readFileSync(h.req.logPath, 'utf8')
   assert.match(log, /\[sharded-gate\] PASS/)
+  assert.match(
+    log,
+    /^GATE_TIMING phases=fast-behavioral-suites-quarantine-orphan-check:1\.0 selected=6\/6 shards=1000,1000,1000$/m,
+  )
   assert.doesNotMatch(log, /barrier timeout/, 'every shard started before any finished')
   assert.deepEqual(h.released.sort(), ['L1', 'L2', 'L3'])
   assert.deepEqual(h.stopped.sort(), ['L1', 'L2', 'L3'])
@@ -204,7 +216,16 @@ test('an unreachable shard node (exit 75) cancels siblings and falls back to the
 test('a shard that exits 0 without its planned fast-test count fails closed (aggregateGateShards)', async t => {
   const h = harness(t, {
     nodes: 2,
-    plan: { kind: 'planned', files: 5, expected: { '1/2': 2, '2/2': 3 } },
+    plan: {
+      kind: 'planned',
+      files: 5,
+      total: 5,
+      expected: { '1/2': 2, '2/2': 3 },
+      lists: {
+        '1/2': ['tests/a.test.ts', 'tests/b.test.ts'],
+        '2/2': ['tests/c.test.ts', 'tests/d.test.ts', 'tests/e.test.ts'],
+      },
+    },
   })
   const r = await runShardedRemoteGate(h.req, h.deps)
   assert.deepEqual([r?.ok, r?.rc], [false, 1])

@@ -3,7 +3,7 @@
  * Pure, synchronous, zero I/O, static regexes. Priority: explicit -> ledger -> template -> attested -> object-id value
  * shape (a field NAME never makes a slot an entity slot).
  */
-import { normalizeRouteTemplate } from '../core/url/route-template.ts'
+import { normalizeRouteTemplate, placeholderName } from '../core/url/route-template.ts'
 import { decodeProtocolRequest } from './operation-ir.ts'
 import { isRfcImmutableHeader, normalizeHeaderNameSet } from './slot-codec-framings.ts'
 import {
@@ -56,8 +56,10 @@ export interface EnvelopeEntityIdInput extends WireEnvelopeInput {
   readonly explicitEntityId?: string
 }
 
-const TEMPLATE_TOKEN_RE = /^(?:\{id\}|\{\{id\}\}|\{\{fk\}\}|:[A-Za-z_][A-Za-z0-9_]*)$/
-const DYNAMIC_PARAM_RE = /^:[A-Za-z_][A-Za-z0-9_]*$/
+/** Probe-template entity macro (`{{id}}`, substituted by the request compiler). */
+const ENTITY_ID_MACRO = '{{id}}'
+// kovo-cap: physical:ENTITY_ID_SEGMENT_GUARD — one route segment: longer values are never object ids / are clipped.
+const MAX_ENTITY_ID_CHARS = 256
 const ID_CHARSET_RE = /^[A-Za-z0-9_.~-]+$/
 const FORM_BODY_RE = /^[A-Za-z0-9_%.+-]+=[^&]*(?:&[A-Za-z0-9_%.+-]+=[^&]*)*$/
 const GQL_RAW_PREFIX_RE = /^(?:#[^\n]*\n|\s)*(?:query|mutation|subscription|\{)/i
@@ -79,10 +81,12 @@ const scalarText = (v: SlotNode['value']): string | null =>
   typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
 /**
  * Concrete object id by VALUE shape alone: the canonical route normalizer folds it to `:id` (UUID / ULID / CUID /
- * numeric / hex / prefixed opaque tokens). Field names never decide. Bounded to one 256-char segment first.
+ * numeric / hex / prefixed opaque tokens). Field names never decide. Bounded to one `MAX_ENTITY_ID_CHARS` segment first.
  */
 const isObjectIdValue = (val: string): boolean =>
-  val.length <= 256 && ID_CHARSET_RE.test(val) && normalizeRouteTemplate(`/${val}`) === '/:id'
+  val.length <= MAX_ENTITY_ID_CHARS &&
+  ID_CHARSET_RE.test(val) &&
+  normalizeRouteTemplate(`/${val}`) === '/:id'
 const isTenantSelector = (l: SlotNode, keys: ReadonlySet<string>): boolean =>
   keys.size > 0 && (keys.has(normKey(l.name)) || keys.has(normKey(leafName(l))))
 const isRpcFmt = (fmt: SlotTree['format']): boolean =>
@@ -153,7 +157,7 @@ function dynamicPathIndices(tree: SlotTree): Set<number> {
     .filter(Boolean)
   if (norm.length === tree.framing.pathSegments.length) {
     norm.forEach((s, i) => {
-      if (DYNAMIC_PARAM_RE.test(s)) out.add(i)
+      if (placeholderName(s) !== undefined) out.add(i)
     })
   }
   return out
@@ -222,7 +226,11 @@ export function resolveEntitySlots(tree: SlotTree, ctx?: ResolveEntitySlotsConte
   const wantNorm = ctx?.fieldName ? normKey(ctx.fieldName) : ''
   const tplLeaves = ordered.filter(l => {
     const s = scalarText(l.value)
-    return l.meta?.isTemplateParam === true || (s !== null && TEMPLATE_TOKEN_RE.test(s.trim()))
+    const tok = s?.trim()
+    return (
+      l.meta?.isTemplateParam === true ||
+      (tok !== undefined && (tok === ENTITY_ID_MACRO || placeholderName(tok) !== undefined))
+    )
   })
   if (wantNorm)
     for (const l of tplLeaves) if (normKey(leafName(l)) === wantNorm) push(l, 'template_param', 3)
@@ -273,7 +281,7 @@ function decodeForExtraction(req: WireEnvelopeInput): SlotTree {
 export function extractEnvelopeEntityIds(req: EnvelopeEntityIdInput): string[] {
   const ids = new Set<string>()
   const addId = (raw: string): void => {
-    if (raw.trim()) ids.add(raw.trim().slice(0, 256))
+    if (raw.trim()) ids.add(raw.trim().slice(0, MAX_ENTITY_ID_CHARS))
   }
   if (req.explicitEntityId) addId(req.explicitEntityId)
   const tree = decodeForExtraction(req)

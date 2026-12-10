@@ -1,6 +1,6 @@
 /**
  * SEAM-ADT-AUDIT Lens 08 (non-kernel protocol compiler seams): explicit identity vs. control compiles, the
- * readback `entity` ADT (`bind` with no patched slot fails closed), the binary-carrier projection union (an
+ * bodiless REST readback, the binary-carrier projection union (an
  * unprojected binary carrier throws), and family-only hypothesis refinement keeping a stated write / delete mode.
  * Pure, in-process, no network.
  */
@@ -16,7 +16,7 @@ import {
   ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
   compileIdentityEnvelope,
-  compileReadbackEnvelope,
+  compileRestReadback,
   decodeTemplate,
 } from '../src/server/protocol/request-compiler.ts'
 import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-wire-body.ts'
@@ -48,25 +48,20 @@ test('identity compile re-encodes the template with zero patched slots; control 
   })
 })
 
-test('readback entity ADT: `none` compiles bare; `bind` patches a slot or fails closed with no_matching_slot', () => {
-  const target = decodeTemplate({ method: 'GET', path: '/api/health' })
-  const bare = compileReadbackEnvelope(target, undefined, { kind: 'none' })
-  assert.ok(bare.ok)
-  assert.deepEqual(bare.patchedSlotPaths, [])
-
-  const unbound = compileReadbackEnvelope(target, undefined, { kind: 'bind', id: 'doc-9' })
-  assert.equal(!unbound.ok && unbound.reasonCode, 'no_matching_slot')
-  const empty = compileReadbackEnvelope(target, undefined, { kind: 'bind', id: '' })
-  assert.equal(!empty.ok && empty.reasonCode, 'no_matching_slot')
-
-  const viaSlot = compileReadbackEnvelope(
-    decodeTemplate({ method: 'GET', path: '/api/docs?docId=old-1' }),
-    { method: 'GET', readbackPath: '/api/docs?docId=old-1', slotPath: 'query.docId' },
-    { kind: 'bind', id: 'doc-9' },
-  )
-  assert.ok(viaSlot.ok, !viaSlot.ok ? viaSlot.detail : '')
-  assert.ok(viaSlot.request.path.includes('docId=doc-9'))
-  assert.ok(viaSlot.patchedSlotPaths.length > 0)
+test('REST readback: a bodiless GET of the target path with zero patched slots', () => {
+  const target = decodeTemplate({
+    method: 'PATCH',
+    path: '/api/docs/7?v=2',
+    headers: { ...JSON_CT, 'x-trace': 't' },
+    body: '{"title":"x"}',
+  })
+  const rb = compileRestReadback(target)
+  assert.ok(rb.ok)
+  assert.deepEqual(rb.patchedSlotPaths, [])
+  assert.equal(rb.request.method, 'GET')
+  assert.equal(rb.request.path, '/api/docs/7?v=2')
+  assert.equal(rb.request.body, undefined)
+  assert.deepEqual(rb.request.headers, { 'x-trace': 't' })
 })
 
 test('binary projection union: text / wire kinds encode; an unprojected binary carrier throws', () => {

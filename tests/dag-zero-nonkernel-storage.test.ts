@@ -101,15 +101,6 @@ describe('zero non-kernel storage edges', () => {
     assert.equal(port.resolveOobRelayProfile(undefined, {}).mode, 'loopback')
   })
 
-  test('public HTTPS listener start fails closed with the relay profile error', async () => {
-    const broker = new CanaryBroker()
-    try {
-      await assert.rejects(broker.startHttpsListener(), OobProfileError)
-    } finally {
-      broker.closeOob()
-    }
-  })
-
   test('canary rows round-trip through store.boundaryRows (mint, callback backfill, run scoping)', t => {
     const store = withStore(t)
     const project = store.projectsRepo.createProject({

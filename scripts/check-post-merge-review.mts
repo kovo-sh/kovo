@@ -7,10 +7,14 @@
  *                                                                       has an unparsable line: fail closed)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
+ *   node scripts/check-post-merge-review.mts --dispatch-open [--json]   claim + dispatch a fix-forward worker for every
+ *                                                                       unowned open P0 (scripts/lib/post-merge-p0-
+ *                                                                       dispatch.mts; same path the review child runs)
  * Options: --state-dir <dir> (default KOVO_GATE_STATE_DIR or ~/.config/kovo), --ledger <file>, --root <repo> (cwd).
  * scripts/verify-flip-gates.sh runs `--fail-on-open --json` next to check-kernel-review --fail-on-pending, so
  * default-ON flips and releases fail closed until every post-merge P0 is closed.
- * Exit: 0 ok, 1 open P0 / malformed ledger / close rejected, 2 usage error.
+ * Exit: 0 ok, 1 open P0 / malformed ledger / close rejected / P0 left unowned, 2 usage error.
+ * The dispatch module is imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
@@ -30,8 +34,9 @@ const TAG = 'check-post-merge-review'
 const SHA_RE = /^[0-9a-f]{7,64}$/
 
 interface Opts {
-  mode: 'list' | 'fail' | 'close' | 'help'
+  mode: 'list' | 'fail' | 'close' | 'dispatch' | 'help'
   json: boolean
+  stateDir: string
   ledger: string
   root: string
   id: string
@@ -39,8 +44,15 @@ interface Opts {
 }
 
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Opts {
-  const o: Opts = { mode: 'help', json: false, ledger: '', root: process.cwd(), id: '', by: '' }
-  let stateDir = resolveStateDir(env)
+  const o: Opts = {
+    mode: 'help',
+    json: false,
+    stateDir: resolveStateDir(env),
+    ledger: '',
+    root: process.cwd(),
+    id: '',
+    by: '',
+  }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]!
     const val = (): string => {
@@ -50,17 +62,20 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
     }
     if (a === '--list-open') o.mode = 'list'
     else if (a === '--fail-on-open') o.mode = 'fail'
+    else if (a === '--dispatch-open') o.mode = 'dispatch'
     else if (a === '--close') [o.mode, o.id] = ['close', val()]
     else if (a === '--by') o.by = val()
     else if (a === '--json') o.json = true
-    else if (a === '--state-dir') stateDir = resolve(val())
+    else if (a === '--state-dir') o.stateDir = resolve(val())
     else if (a === '--ledger') o.ledger = resolve(val())
     else if (a === '--root') o.root = resolve(val())
     else if (a === '-h' || a === '--help') o.mode = 'help'
     else throw new Error(`unknown argument: ${a}`)
   }
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
-  o.ledger ||= ledgerPath(stateDir)
+  if (o.mode === 'dispatch' && o.ledger)
+    throw new Error('--dispatch-open uses --state-dir, not --ledger')
+  o.ledger ||= ledgerPath(o.stateDir)
   return o
 }
 
@@ -106,7 +121,26 @@ function resolveCommit(root: string, sha: string): string {
   return r.status === 0 ? r.stdout.trim() : ''
 }
 
-export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): number {
+/** Claim + dispatch every open P0 (already-owned ones are reported, never re-dispatched). */
+async function dispatchOpen(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
+  const { dispatchOpenP0s } = await import('./lib/post-merge-p0-dispatch.mts')
+  const { findings } = foldLedger(readLedger(o.ledger).records)
+  const say = (m: string) => process.stderr.write(`${m}\n`)
+  const outcomes = await dispatchOpenP0s(
+    { repo: o.root, stateDir: o.stateDir, findings: findings.filter(isOpenP0) },
+    { env, say },
+  )
+  if (o.json) process.stdout.write(`${JSON.stringify({ ok: true, outcomes })}\n`)
+  else
+    for (const r of outcomes)
+      process.stdout.write(`${r.status.toUpperCase()} ${r.id} ${r.stream}\n`)
+  return outcomes.some(r => r.status === 'error') ? 1 : 0
+}
+
+export async function main(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
   const out = (s: string) => process.stdout.write(`${s}\n`)
   const err = (s: string) => process.stderr.write(`${TAG}: ${s}\n`)
   let o: Opts
@@ -118,7 +152,8 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
   }
   if (o.mode === 'help') {
     out(
-      'usage: check-post-merge-review.mts --list-open | --fail-on-open | --close <id> --by <sha> [--json]',
+      'usage: check-post-merge-review.mts --list-open | --fail-on-open | --dispatch-open ' +
+        '| --close <id> --by <sha> [--json]',
     )
     return argv.length ? 0 : 2
   }
@@ -137,6 +172,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
       return 1
     }
   }
+  if (o.mode === 'dispatch') return dispatchOpen(o, env)
   const scan = scanLedger(o.ledger)
   if (o.json) out(JSON.stringify(scan))
   else {
@@ -166,4 +202,14 @@ const isMain = (): boolean => {
     return false
   }
 }
-if (isMain()) process.exitCode = main(process.argv.slice(2))
+if (isMain()) {
+  main(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code
+    },
+    err => {
+      process.stderr.write(`${TAG}: fatal: ${(err as Error)?.stack ?? err}\n`)
+      process.exitCode = 1
+    },
+  )
+}

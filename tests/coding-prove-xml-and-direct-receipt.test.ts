@@ -17,10 +17,8 @@ import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/se
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import {
-  frameProveHttpResponse,
-  parseStructuredProveResponse,
-} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   evaluateSingleHopProof,
   settleSingleHopProve,

@@ -228,6 +228,7 @@ export function upsertChainFindingWith(
       const verificationClass = verificationClassForFinding(
         storedFinding,
         options.verificationClass,
+        host.replaySpecOobBinding(run.id, canonicalSpecId),
       )
       assertConfirmedVerificationClass(storedFinding.status, verificationClass)
       // Hard gate: never persist a confirmed claim whose own evidence is not confirming. This is the
