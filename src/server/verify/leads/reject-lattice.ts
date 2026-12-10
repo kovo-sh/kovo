@@ -164,6 +164,10 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   lattice_input_oversized: I,
   anon_wire_provenance_missing: I,
   credential_provenance_missing: I,
+  // anti_abuse_parity: no host auth custody bound is missing evidence, never a refutation. The oracle prefixes its
+  // literal (`custody_unbound`) at runtime, so both spellings are classified (pmr-dd42401c1358).
+  custody_unbound: I,
+  anti_abuse_custody_unbound: I,
   // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).
   missing_input: I,
   invalid_leaf_path: I,

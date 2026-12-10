@@ -16,13 +16,22 @@ import type {
   RouteIRSourceFile,
   RouteIRTruncation,
 } from './types.ts'
-import { DECLARED_SPEC_ROUTE_IR_BUDGET, selectRouteIRFiles, walkRouteIRFiles } from './walker.ts'
+import {
+  DECLARED_SPEC_ROUTE_IR_BUDGET,
+  readRouteIRPaths,
+  selectRouteIRFiles,
+  walkRouteIRFiles,
+} from './walker.ts'
 
 const PROVEN_CONFIDENCE = 0.9
 
-/** Where the declared documents come from: a repo root walk or an in-memory source set. */
+/**
+ * Where the declared documents come from: a repo root walk, an already-enumerated repo-relative path list read from
+ * `root` (no second walk; admitted against the budget before each read), or an in-memory source set.
+ */
 export type DeclaredSpecSource =
   | { readonly kind: 'root'; readonly root: string }
+  | { readonly kind: 'listed'; readonly root: string; readonly paths: Iterable<string> }
   | {
       readonly kind: 'files'
       readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string>
@@ -68,6 +77,14 @@ function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
     case 'root':
       return walkRouteIRFiles(
         source.root,
+        'declared_spec',
+        DECLARED_SPEC_ROUTE_IR_BUDGET,
+        signal ?? undefined,
+      )
+    case 'listed':
+      return readRouteIRPaths(
+        source.root,
+        source.paths,
         'declared_spec',
         DECLARED_SPEC_ROUTE_IR_BUDGET,
         signal ?? undefined,

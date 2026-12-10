@@ -5,11 +5,11 @@
  * paramOrBodyShapeHash)` keyed by `coverageObligationKey`. A terminal outcome is a `$0` witness only for its own key:
  * an `enforced_control` on a naive `GET` never retires a `PUT` body-field or another actor role on the same route.
  *
- * Seeds: Route-IR records carrying real parameter slots, the `$0` source-module frontier (white-box), and black-box
- * response discovery edges. Advisory declared-spec (OpenAPI) routes are never seeded: a spec row has no live parameter
- * shape, so its obligation could never settle against a probe. Impact tiers are a fixed lattice over structural / attested facts only (HTTP method
- * safety, sink binding, guard-chain presence, caller-controlled input slots, attested actor credentials) — never
- * name or word matching:
+ * Seeds: the `$0` source-module frontier (white-box), black-box response discovery edges, and host-registered exact
+ * signatures (`register`: multiplexed wire templates, worker prove attempts). Static Route-IR / declared-spec
+ * (OpenAPI) rows are never seeded: they carry no live parameter shape, so their obligations could never settle against
+ * a probe. Impact tiers are a fixed lattice over structural / attested facts only (HTTP method safety, sink binding,
+ * guard-chain presence, caller-controlled input slots, attested actor credentials) — never name or word matching:
  *   Tier 0  state-changing method, sink-bound, or an unauthenticated actor against a guarded surface;
  *   Tier 1  guarded surface (role / RBAC check) or any caller-controlled path / query / body slot;
  *   Tier 2  everything else (read-only, parameterless, unguarded).
@@ -17,8 +17,8 @@
  * A `confirmed` settle spawns `variant_sweep` obligations (same handler / oracle family, every actor).
  * `yieldDecision()` reports the run's completion state as if every worker were quiescent:
  *   continue            claimable work remains (obligations, gating source modules, unsaturated discovery);
- *   coverage_converged  nothing open / blocked, handler modules inspected (white-box with 0 Route-IR routes), black-box
- *                       saturation holds (dynamic discovery);
+ *   coverage_converged  nothing open / blocked, handler modules inspected (white-box), black-box saturation holds
+ *                       (dynamic discovery);
  *   blocked_fixed_point the remainder made zero progress (blocked prerequisites, or attempted rows parked at the
  *                       current epoch).
  * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap. The epoch
@@ -65,7 +65,6 @@ import type {
   LedgerFrontier,
   LedgerObligation,
   ObligationKind,
-  RouteSurfaceSeed,
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
 import { orderObligationsByDiversity } from './obligation-priority.ts'
@@ -74,7 +73,7 @@ import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
 
-export type { CoverageActor, DiscoveryEdgeSeed, RouteSurfaceSeed }
+export type { CoverageActor, DiscoveryEdgeSeed }
 
 /** Host oracle-routing port: oracle families that apply to one surface. */
 export type OracleFamilyPort = (surface: CoverageSurface) => readonly string[]
@@ -104,7 +103,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   /** Epoch at which each non-terminal obligation was last attempted; claimable again once the ledger progresses. */
   private readonly parkedAt = new Map<string, number>()
   private saturation = new BlackBoxSaturationEstimator()
-  private routeIrRecords = 0
   private seedsRejected = 0
   private staticAssetSeedsSkipped = 0
   private progressEpoch = 0
@@ -131,37 +129,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
 
   // ---- seeding ---------------------------------------------------------------------------------------------
 
-  /**
-   * Seed one obligation per (route surface, applicable oracle family, actor). The caller supplies the route's real
-   * parameter slots; advisory declared-spec rows (`openapi-routes.jsonl`) are never fed here.
-   */
-  seedRouteIr(origin: string, records: readonly RouteSurfaceSeed[]): number {
-    this.routeIrRecords += records.length
-    const o = canonicalOrigin(origin)
-    let added = 0
-    for (const r of records) {
-      if (this.skipStaticAsset(r.pathTemplate)) continue // a static asset is never an obligation surface
-      const method = r.method.trim().toUpperCase()
-      if (o === null || method.length === 0 || r.pathTemplate.length === 0) {
-        this.seedsRejected += 1
-        continue
-      }
-      const surface: CoverageSurface = {
-        origin: o,
-        method,
-        pathTemplate: r.pathTemplate,
-        paramOrBodyShapeHash: paramShapeHash(r.paramSlots),
-        handlerRef: normalizeRel(r.handler?.file ?? r.sourceFile),
-        guarded: r.guardChain.length > 0,
-        callerControlledInput: r.paramSlots.length > 0,
-      }
-      this.addSurface(surface)
-      added += this.seedSurface(surface, this.ports.oracleFamiliesFor(surface), 'route_ir', false)
-    }
-    if (added > 0) this.progress()
-    return added
-  }
-
   /** Shared structural static-asset extension classifier; every skip is counted (`staticAssetSeedsSkipped`). */
   private skipStaticAsset(pathTemplate: string): boolean {
     if (!hasStaticAssetExtension(pathTemplate)) return false
@@ -169,7 +136,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return true
   }
 
-  /** Seed the `$0` source-module frontier (white-box); handler-shaped modules gate exit when Route-IR found 0 routes. */
+  /** Seed the `$0` source-module frontier (white-box); uninspected handler-shaped modules gate exit. */
   seedSourceModules(modules: readonly SourceModuleRank[]): number {
     let added = 0
     for (const m of modules) {
@@ -442,10 +409,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   // ---- frontier views for the yield decision ----------------------------------------------------------------
 
   private gatingModules(): CoverageSourceModule[] {
-    if (
-      !sourceModulesGateCompletion({ whiteBox: this.whiteBox, routeIrRecords: this.routeIrRecords })
-    )
-      return []
+    if (!sourceModulesGateCompletion({ whiteBox: this.whiteBox })) return []
     return [...this.modules.values()].filter(m => !m.inspected && m.tier < 2)
   }
 
@@ -501,7 +465,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       version: 1,
       whiteBox: this.whiteBox,
       dynamicDiscovery: this.dynamicDiscovery,
-      routeIrRecords: this.routeIrRecords,
       obligations: [...this.obligations.values()].sort((a, b) => byString(a.key, b.key)),
       surfaces: [...this.surfaces.entries()].sort((a, b) => byString(a[0], b[0])).map(([, s]) => s),
       sourceModules: [...this.modules.values()].sort((a, b) => byString(a.rel, b.rel)),
@@ -530,7 +493,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
       dynamicDiscovery: s.dynamicDiscovery,
     })
     ledger.saturation = BlackBoxSaturationEstimator.fromSnapshot(s.saturation)
-    ledger.routeIrRecords = s.routeIrRecords
     ledger.seedsRejected = s.seedsRejected
     ledger.staticAssetSeedsSkipped = s.staticAssetSeedsSkipped
     for (const surface of s.surfaces) ledger.addSurface(surface)

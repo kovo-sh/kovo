@@ -1,0 +1,325 @@
+/**
+ * Post-merge review must never go silently blind on a missing Claude login:
+ *   - a reviewer error carrying the CLI login prompt is `review_error { errorClass: 'auth_missing' }`, others
+ *     `review_failed`; the pre-spawn auth probe ledgers auth_missing without spawning the review child;
+ *   - `merge-queue-daemon --status` (collectSilentFailures) reports POST_MERGE_REVIEW_BLIND for >= 3 consecutive
+ *     errors or an auth_missing error newer than the latest review_done, and clears after a later review_done;
+ *   - `check-post-merge-review.mts --replay-errors` (real process) re-runs only ranges whose latest outcome is an
+ *     error, resolving branch shas from the merge-train queue, and refuses to replay without Claude auth.
+ * Hermetic: temp git repo + state dir, KOVO_OPUS_REVIEW_CMD stub reviewer (never real `claude`), KOVO_POOL_OFF=1.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { planReplay } from '../scripts/check-post-merge-review.mts'
+import {
+  collectSilentFailures,
+  silentFailureLines,
+} from '../scripts/lib/merge-queue-silent-failures.mts'
+import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
+import * as pmr from '../scripts/lib/post-merge-review.mts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
+process.env.KOVO_POST_MERGE_P0_AUTODISPATCH = '0'
+const LOGIN = 'Not logged in · Please run /login'
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'pmr-test',
+  GIT_AUTHOR_EMAIL: 'pmr@test.local',
+  GIT_COMMITTER_NAME: 'pmr-test',
+  GIT_COMMITTER_EMAIL: 'pmr@test.local',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+
+function setup(t: TestContext) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-pmr-replay-repo-'))
+  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-pmr-replay-state-'))
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const commit = (f: string, c: string) => {
+    mkdirSync(dirname(join(repo, f)), { recursive: true })
+    writeFileSync(join(repo, f), c)
+    git('add', '-A')
+    git('commit', '-q', '-m', `edit ${f}`)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  const base = commit('src/base.ts', 'export {}\n')
+  const head = commit('src/x.ts', 'export const x = 1\n')
+  const range = {
+    repo,
+    baseSha: base,
+    headSha: head,
+    branches: [{ name: 'agents/x', sha: head }],
+    stateDir,
+    queueFile: join(stateDir, 'review-queue.json'),
+  }
+  return { repo, stateDir, base, head, range }
+}
+
+const records = (stateDir: string) => ledger.readLedger(ledger.ledgerPath(stateDir)).records
+const ev = (
+  kind: 'review_started' | 'review_done' | 'review_error',
+  n: number,
+  ts: string,
+  errorClass: ledger.ReviewErrorClass = 'review_failed',
+): ledger.LedgerRecord => {
+  const ctx = {
+    reviewId: `rv-${n}`,
+    base: `${n}`.repeat(40),
+    head: `${n + 1}`.repeat(40),
+    landed: [`agents/b${n}`],
+    ts,
+  }
+  if (kind === 'review_started') return { kind, ...ctx }
+  if (kind === 'review_done') return { kind, ...ctx, verdict: 'PASS', findings: 0, openP0: 0 }
+  return {
+    kind,
+    ...ctx,
+    reason: errorClass === 'auth_missing' ? `auth-missing: ${LOGIN}` : 'x',
+    errorClass,
+  }
+}
+
+describe('post-merge review: typed auth_missing errors', () => {
+  test('a login-prompt reviewer result is auth_missing; a generic failure is review_failed', async t => {
+    const env = setup(t)
+    await pmr.runPostMergeReview(env.range, {
+      review: async () => ({
+        verdict: 'DEGRADED_ASYNC',
+        reason: `reviewer failed: ${LOGIN}\nmore`,
+      }),
+      say: () => {},
+    })
+    await pmr.runPostMergeReview(env.range, {
+      review: async () => ({
+        verdict: 'DEGRADED_ASYNC',
+        reason: 'reviewer exit 1 (is_error:success)',
+      }),
+      say: () => {},
+    })
+    const errs = records(env.stateDir).flatMap(r =>
+      r.kind === 'review_error' ? [[r.errorClass, r.reason]] : [],
+    )
+    assert.deepEqual(errs, [
+      ['auth_missing', `auth-missing: reviewer failed: ${LOGIN}`],
+      ['review_failed', 'reviewer exit 1 (is_error:success)'],
+    ])
+  })
+
+  test('pre-spawn probe: no auth source ledgers started + auth_missing and never spawns', t => {
+    const env = setup(t)
+    const out = pmr.startPostMergeReview(env.range, {
+      authProbe: () => 'WARN no credentials',
+      spawnChild: () => assert.fail('review child must not spawn without Claude auth'),
+    })
+    assert.deepEqual([out.started, out.error], [false, 'auth-missing: WARN no credentials'])
+    const recs = records(env.stateDir)
+    assert.deepEqual(
+      recs.map(r => [r.kind, r.kind === 'review_error' ? r.errorClass : null]),
+      [
+        ['review_started', null],
+        ['review_error', 'auth_missing'],
+      ],
+    )
+    assert.equal(pmr.reviewerAuthWarning({ KOVO_OPUS_REVIEW_CMD: 'true' }), null)
+  })
+
+  test('a legacy review_error without errorClass reads back as review_failed', t => {
+    const env = setup(t)
+    const legacy = {
+      kind: 'review_error',
+      reviewId: 'rv-1',
+      base: 'a',
+      head: 'b',
+      landed: [],
+      ts: 't',
+      reason: 'x',
+    }
+    writeFileSync(ledger.ledgerPath(env.stateDir), `${JSON.stringify(legacy)}\n`)
+    const [r] = records(env.stateDir)
+    assert.equal(r?.kind === 'review_error' && r.errorClass, 'review_failed')
+  })
+})
+
+describe('merge-queue --status: POST_MERGE_REVIEW_BLIND', () => {
+  const status = (stateDir: string) =>
+    collectSilentFailures({
+      stateDir,
+      repo: '/nonexistent',
+      base: 'main',
+      entries: [],
+      queueLock: { held: false, ownerPid: null },
+      nowMs: Date.now(),
+      git: args => ({ ok: true, out: args[0] === 'rev-list' ? '0' : '', err: '' }),
+      consumerTable: () => [],
+      dispatchTable: () => [],
+      claimHeld: () => false,
+    })
+
+  test('3 consecutive errors are BLIND; a later review_done (replay) clears it', t => {
+    const { stateDir } = setup(t)
+    const file = ledger.ledgerPath(stateDir)
+    ledger.appendLedger(file, [
+      ev('review_done', 0, '2026-12-10T12:00:00Z'),
+      ev('review_error', 1, '2026-12-10T12:13:00Z'),
+      ev('review_error', 2, '2026-12-10T12:20:00Z'),
+    ])
+    assert.equal(status(stateDir).postMergeReviewBlind, null, 'two errors are not a streak')
+    ledger.appendLedger(file, [ev('review_error', 3, '2026-12-10T12:30:00Z')])
+    const s = status(stateDir)
+    assert.deepEqual(s.postMergeReviewBlind, {
+      why: ['error_streak'],
+      unreplayedErrored: 3,
+      firstErrorAt: '2026-12-10T12:13:00Z',
+    })
+    assert.ok(silentFailureLines(s).some(l => l.includes('POST_MERGE_REVIEW_BLIND: error_streak')))
+    assert.equal(s.silentFailureCount, 1)
+    ledger.appendLedger(file, [ev('review_done', 3, '2026-12-10T15:00:00Z')])
+    assert.equal(status(stateDir).postMergeReviewBlind, null)
+  })
+
+  test('one auth_missing error newer than the latest review_done is BLIND', t => {
+    const { stateDir } = setup(t)
+    ledger.appendLedger(ledger.ledgerPath(stateDir), [
+      ev('review_done', 0, '2026-12-10T12:00:00Z'),
+      ev('review_error', 1, '2026-12-10T12:13:00Z', 'auth_missing'),
+    ])
+    assert.deepEqual(status(stateDir).postMergeReviewBlind?.why, ['auth_missing_since_done'])
+  })
+})
+
+describe('check-post-merge-review --replay-errors', () => {
+  test('planReplay selects only ranges whose latest outcome is an error; shas from the queue', () => {
+    const recs = [
+      ev('review_started', 1, '2026-12-10T12:00:00Z'),
+      ev('review_error', 1, '2026-12-10T12:00:01Z'),
+      ev('review_error', 2, '2026-12-10T11:00:00Z'),
+      ev('review_done', 2, '2026-12-10T13:00:00Z'),
+      ev('review_done', 3, '2026-12-10T12:00:00Z'),
+      ev('review_error', 4, '2026-12-10T10:00:00Z'),
+    ]
+    const entries = [
+      {
+        branch: 'agents/b1',
+        sha: 'f'.repeat(40),
+        state: 'landed',
+        updatedAt: '2026-12-09T12:00:00Z',
+      },
+      {
+        branch: 'agents/b1',
+        sha: 'c'.repeat(40),
+        state: 'landed',
+        updatedAt: '2026-12-10T11:59:00Z',
+      },
+      {
+        branch: 'agents/b1',
+        sha: 'd'.repeat(40),
+        state: 'failed',
+        updatedAt: '2026-12-10T12:00:00Z',
+      },
+    ]
+    const plans = planReplay(recs, entries)
+    assert.deepEqual(
+      plans.map(p => [p.review.reviewId, p.branches]),
+      [
+        ['rv-4', [{ name: 'agents/b4', sha: '5'.repeat(40), source: 'head' }]],
+        ['rv-1', [{ name: 'agents/b1', sha: 'c'.repeat(40), source: 'queue' }]],
+      ],
+    )
+  })
+
+  const cleanEnv = (extra: Record<string, string>) => {
+    const env: Record<string, string | undefined> = { ...process.env, KOVO_POOL_OFF: '1', ...extra }
+    for (const k of Object.keys(env))
+      if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|KOVO_OPUS_REVIEW_CMD$)/.test(k))
+        delete env[k]
+    return { ...env, ...extra }
+  }
+
+  test('real process: replays the errored range through the review child; review_done supersedes it', t => {
+    const env = setup(t)
+    const file = ledger.ledgerPath(env.stateDir)
+    const ctx = { reviewId: ledger.reviewIdFor(env.base, env.head), base: env.base, head: env.head }
+    ledger.appendLedger(file, [
+      { kind: 'review_started', ...ctx, landed: ['agents/x'], ts: '2026-12-10T12:13:00Z' },
+      {
+        kind: 'review_error',
+        ...ctx,
+        landed: ['agents/x'],
+        ts: '2026-12-10T12:13:01Z',
+        reason: 'x',
+        errorClass: 'auth_missing',
+      },
+    ])
+    const queueFile = join(env.stateDir, 'merge-train-queue.json')
+    writeFileSync(
+      queueFile,
+      JSON.stringify({
+        schema: 'kovo.merge-train-queue/v1',
+        updatedAt: null,
+        entries: [
+          { branch: 'agents/x', sha: env.head, state: 'landed', updatedAt: '2026-12-10T12:12:00Z' },
+        ],
+      }),
+    )
+    const args = [
+      CHECK,
+      '--replay-errors',
+      '--state-dir',
+      env.stateDir,
+      '--root',
+      env.repo,
+      '--queue',
+      queueFile,
+    ]
+    const home = mkdtempSync(join(tmpdir(), 'kovo-pmr-replay-home-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const refused = spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      env: cleanEnv({ HOME: home }),
+    })
+    assert.equal(refused.status, 1, refused.stderr)
+    assert.match(refused.stderr, /POST_MERGE_REVIEW_AUTH_MISSING replay refused/)
+    const dry = spawnSync(process.execPath, [...args, '--dry-run'], {
+      encoding: 'utf8',
+      env: cleanEnv({ HOME: home }),
+    })
+    assert.equal(dry.status, 0, dry.stderr)
+    assert.match(
+      dry.stdout,
+      new RegExp(`WOULD_REPLAY ${ctx.reviewId} .*agents/x@${env.head.slice(0, 8)}\\(queue\\)`),
+    )
+    const stub = `echo '{"verdict":"PASS","findings":[]}'`
+    const r = spawnSync(process.execPath, [...args, '--concurrency', '1'], {
+      encoding: 'utf8',
+      env: cleanEnv({ HOME: home, KOVO_OPUS_REVIEW_CMD: stub }),
+      timeout: 20_000,
+    })
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    assert.match(r.stdout, new RegExp(`REPLAY ${ctx.reviewId} .* -> done verdict=PASS`))
+    const { reviews } = ledger.foldLedger(records(env.stateDir))
+    assert.deepEqual(
+      reviews.map(rv => [rv.reviewId, rv.state, rv.errorClass]),
+      [[ctx.reviewId, 'done', null]],
+    )
+    const again = spawnSync(process.execPath, [...args, '--dry-run'], {
+      encoding: 'utf8',
+      env: cleanEnv({ HOME: home }),
+    })
+    assert.equal(again.stdout, '', 'a replayed range is no longer selected')
+  })
+})

@@ -7,7 +7,7 @@
  * structured truncation telemetry; nothing is dropped silently. In-memory inputs (a `StaticWorkspaceSnapshot`
  * source map) go through the same eligibility + budget filter via `selectRouteIRFiles`.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import type { RouteIRBudget, RouteIRSourceFile, RouteIRTruncation } from './types.ts'
@@ -253,20 +253,57 @@ export function walkRouteIRFiles(
         continue
       }
       if (!entry.isFile() || isIgnored(local, rel, false) || !isRouteIRPath(rel, kind)) continue
-      let size: number
-      try { size = statSync(join(abs, entry.name)).size } catch (error) { acc.noteUnreadable(fsErrorCode(error)); continue }
-      if (!acc.admit(size)) continue
-      let content: string
-      try { content = readFileSync(join(abs, entry.name), 'utf8') } catch (error) {
-        acc.refund(size)
-        acc.noteUnreadable(fsErrorCode(error))
-        continue
-      }
-      if (retainsContent(kind, content)) acc.files.push({ path: rel, content })
-      else acc.refund(size)
+      readAdmitted(acc, join(abs, entry.name), rel, kind)
     }
   }
   visit('', 0, [])
+  return { files: acc.files, truncated: acc.truncations() }
+}
+
+/**
+ * Charge one on-disk file against the budget BEFORE reading it (never follows a symlink), then keep its content only
+ * when `retainsContent` holds; non-retained or unreadable files refund their bytes. The one read path of every disk walk.
+ */
+function readAdmitted(acc: WalkBudget, abs: string, rel: string, kind: RouteIRFileKind): void {
+  let size: number
+  try {
+    const st = lstatSync(abs)
+    if (!st.isFile()) return
+    size = st.size
+  } catch (error) { acc.noteUnreadable(fsErrorCode(error)); return }
+  if (!acc.admit(size)) return
+  let content: string
+  try { content = readFileSync(abs, 'utf8') } catch (error) {
+    acc.refund(size)
+    acc.noteUnreadable(fsErrorCode(error))
+    return
+  }
+  if (retainsContent(kind, content)) acc.files.push({ path: rel, content })
+  else acc.refund(size)
+}
+
+/**
+ * Read an already-enumerated repo-relative path list (e.g. the topology walk's `repo-files.txt`) from `root` under
+ * `budget` without a second directory walk: the same eligibility, pruned / noise dirs, depth, admit-before-read, and
+ * refund rules as {@link walkRouteIRFiles}, so the registered OOM guard bounds what is held in memory.
+ */
+export function readRouteIRPaths(
+  root: string,
+  paths: Iterable<string>,
+  kind: RouteIRFileKind,
+  budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
+  signal?: AbortSignal,
+): RouteIRWalkResult {
+  const acc = new WalkBudget(budget)
+  const rels = [...paths].map(p => p.replace(/\\/g, '/').replace(/^\.\//, '')).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  for (const rel of rels) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('route-ir path read aborted', 'AbortError')
+    if (rel.length === 0 || !isRouteIRPath(rel, kind)) continue
+    const segs = rel.split('/')
+    if (segs.some(seg => seg === '' || seg === '..' || NOISE_DIRS.has(seg))) continue
+    if (segs.length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
+    readAdmitted(acc, join(root, rel), rel, kind)
+  }
   return { files: acc.files, truncated: acc.truncations() }
 }
 

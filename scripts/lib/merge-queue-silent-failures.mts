@@ -9,6 +9,9 @@
  *   unpushedMain        — `origin/<base>..<base>` ahead count (after a quiet fetch), flagged only when ahead > 0 and
  *                         no consumer holds the queue lock (a detached consumer merged locally and died / never pushed).
  *   postMergeReviewGaps — queue entries landed in the last 24h that no post-merge review ledger event names.
+ *   postMergeReviewBlind — POST_MERGE_REVIEW_BLIND: the newest >= 3 review outcomes are all `review_error`, or an
+ *                         `auth_missing` error is newer than the latest `review_done` (post-merge-review-ledger
+ *                         reviewBlindness); reports the unreplayed errored ranges (`--replay-errors` work list).
  *   strayConsumers      — `merge-train-queue.mjs consume` processes whose parent does not hold the queue lock, or
  *                         reparented to init (ppid 1) for longer than the longest expected batch.
  *   jobDoneHookFailures — `<state>/job-done-hook-failures.jsonl` records (kovo-dispatch `JOB_DONE_HOOK_FAILED`: a
@@ -27,7 +30,12 @@ import {
   readProcessTable,
   type ProcessRow,
 } from './merge-train-orphan-sweep.mts'
-import { ledgerPath, readLedger } from './post-merge-review-ledger.mts'
+import {
+  type ReviewBlindness,
+  ledgerPath,
+  readLedger,
+  reviewBlindness,
+} from './post-merge-review-ledger.mts'
 
 export const DISPATCH_REJECTIONS_FILE = 'dispatch-rejections.jsonl'
 export const JOB_DONE_HOOK_FAILURES_FILE = 'job-done-hook-failures.jsonl'
@@ -122,10 +130,19 @@ export interface SilentFailures {
   unpushedMain: UnpushedMain[]
   postMergeReviewGaps: ReviewGap[]
   postMergeLedgerMalformed: number
+  /** POST_MERGE_REVIEW_BLIND alarm; null while the post-merge review is not blind. */
+  postMergeReviewBlind: PostMergeReviewBlind | null
   strayConsumers: StrayConsumer[]
   jobDoneHookFailures: JobDoneHookFailure[]
   jobDoneHookFailuresMalformed: number
   silentFailureCount: number
+}
+
+export interface PostMergeReviewBlind {
+  why: ReviewBlindness['why']
+  /** Ranges whose latest outcome is still `review_error`, and the oldest such error's ts. */
+  unreplayedErrored: number
+  firstErrorAt: string | null
 }
 
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
@@ -297,7 +314,15 @@ export function findReviewGaps(deps: SilentFailureDeps) {
     )
     .filter(e => !covered.has(e.branch))
     .map(e => ({ branch: e.branch, sha: e.sha, landedAt: e.updatedAt, reason: e.reason ?? '' }))
-  return { gaps, malformed: malformed + torn }
+  const b = reviewBlindness(records)
+  const blind: PostMergeReviewBlind | null = b.blind
+    ? {
+        why: b.why,
+        unreplayedErrored: b.errored.length,
+        firstErrorAt: b.errored[0]?.outcomeAt ?? null,
+      }
+    : null
+  return { gaps, malformed: malformed + torn, blind }
 }
 
 export function findStrayConsumers(deps: SilentFailureDeps): StrayConsumer[] {
@@ -329,11 +354,16 @@ export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
     unpushedMain,
     postMergeReviewGaps: review.gaps,
     postMergeLedgerMalformed: review.malformed,
+    postMergeReviewBlind: review.blind,
     strayConsumers,
     jobDoneHookFailures: hooks.list,
     jobDoneHookFailuresMalformed: hooks.malformed,
     silentFailureCount:
-      lists.reduce((n, l) => n + l.length, 0) + rej.malformed + review.malformed + hooks.malformed,
+      lists.reduce((n, l) => n + l.length, 0) +
+      rej.malformed +
+      review.malformed +
+      hooks.malformed +
+      (review.blind ? 1 : 0),
   }
 }
 
@@ -375,6 +405,12 @@ export function silentFailureLines(s: SilentFailures): string[] {
   if (s.postMergeLedgerMalformed)
     lines.push(
       `  SILENT post_merge_review ledger: ${s.postMergeLedgerMalformed} unparsable line(s)`,
+    )
+  const blind = s.postMergeReviewBlind
+  if (blind)
+    lines.push(
+      `  SILENT POST_MERGE_REVIEW_BLIND: ${blind.why.join('+')} unreplayed_errored=${blind.unreplayedErrored}` +
+        ` first=${blind.firstErrorAt ?? '-'} (replay: node scripts/check-post-merge-review.mts --replay-errors)`,
     )
   if (s.strayConsumers.length) {
     const what = s.strayConsumers.map(
