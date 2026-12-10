@@ -26,7 +26,8 @@ import {
   resolveIdInPlans,
   runFixProvenanceCheck,
 } from '../scripts/check-fix-provenance.ts'
-import { extractSplitTickets, loadSizeBaseline, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
+import { loadSizeBaseline, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
+import { extractSplitTicketScopes } from '../scripts/lib/split-ticket-scope.mts'
 import {
   checkKernelReviewRepo,
   evaluateKernelReview,
@@ -995,7 +996,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
 
     const failUnticketed = runNodeScript(
       'scripts/check-function-growth.ts',
-      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline'],
+      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(failUnticketed.status, 1, 'unticketed over-limit growth must fail')
     assert.match(failUnticketed.stdout, /FAIL-GROWTH/)
@@ -1011,14 +1012,16 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     assert.equal(refuseGrowWrite.ok, false)
     assert.match(refuseGrowWrite.error ?? '', /shrink\/removal-only/i)
 
-    // Amend commit with `Split-ticket: R3-10` -> PASS!
-    git(repo, ['commit', '--amend', '-m', 'fix: urgent security fix in bigHandler\n\nSplit-ticket: R3-10'])
-    assert.deepEqual(extractSplitTickets(['msg\n\nSplit-ticket: R3-10']), ['R3-10'])
-    assert.deepEqual(extractSplitTickets(['msg\n\nSplit-ticket:   ']), [])
+    // Amend commit with a path-scoped `Split-ticket: R3-10 src/server/big.ts` -> PASS!
+    git(repo, ['commit', '--amend', '-m', 'fix: urgent security fix in bigHandler\n\nSplit-ticket: R3-10 src/server/big.ts'])
+    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket: R3-10 src/server/big.ts']), [
+      { id: 'R3-10', paths: ['src/server/big.ts'] },
+    ])
+    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket:   ']), [])
 
     const passTicketed = runNodeScript(
       'scripts/check-function-growth.ts',
-      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline'],
+      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(passTicketed.status, 0, `expected Split-ticket growth to pass, got:\n${passTicketed.stdout}\n${passTicketed.stderr}`)
     assert.match(passTicketed.stdout, /splitTickets=\[R3-10\]/)
