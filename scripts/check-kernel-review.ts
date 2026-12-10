@@ -26,6 +26,8 @@
  *   - Format-equivalent kernel files (`lib/kernel-format-equivalence.ts`: head === main's pinned oxfmt(base)
  *     AND strict paren-tolerant AST identity) are dropped from `kernelFilesTouched` BEFORE any trailer
  *     check — no trailer needed; the remaining behavioral files keep the full requirement below;
+ *   - Type-only (emitted JS token-identical) and dead-export-deletion (0 TS-LS references, no dynamic access
+ *     path) kernel files (`lib/kernel-emit-equivalence.ts`) are dropped the same way, after format-equivalence;
  *   - `Kernel-cosmetic: <reason>` — comment/format/copy-only edits (`lib/kernel-cosmetic-ast.ts`);
  *   - `Kernel-move: <ticket>` — pure within-kernel / into-kernel top-level declaration moves verified
  *     by `lib/kernel-move-ast.ts`. Any behavioral edit or D5=B demotion (declaration leaving the
@@ -65,6 +67,7 @@ import {
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
 import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
+import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
   formatKernelMoveViolations,
   parseKernelMoveTrailer,
@@ -158,6 +161,10 @@ export interface KernelReviewEvalResult {
   cosmeticOverride: CosmeticOverrideInfo | null
   /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
   formatEquivalentFiles?: string[]
+  /** Touched kernel files whose emitted JS is token-identical (type-space-only edit); exempt from review. */
+  typeOnlyEquivalentFiles?: string[]
+  /** Touched kernel files that only drop exports with 0 TS-LS references and no dynamic access path; exempt. */
+  deadExportDeletionFiles?: string[]
   kernelMove?: KernelMoveInfo | null
   /** Kernel-move verification failures (present when the trailer was given but did not verify). */
   kernelMoveFailures?: string[]
@@ -604,8 +611,20 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     headRef: opts.headRef ?? 'HEAD',
     kernelFiles: changedFiles.filter(f => isKernelReviewProtectedFile(f, manifest.files)),
   })
-  const kernelFilesTouched = formatSplit.behavioral
-  const fmtEq = formatSplit.formatEquivalent.length ? { formatEquivalentFiles: formatSplit.formatEquivalent } : {}
+  // Then type-only (emit-equivalent) and dead-export-deletion files (`lib/kernel-emit-equivalence.ts`).
+  const emitSplit = partitionEmitEquivalentKernelFiles({
+    rootDir: opts.rootDir ?? REPO_ROOT,
+    baseRef: opts.baseRef ?? null,
+    headRef: opts.headRef ?? 'HEAD',
+    kernelFiles: formatSplit.behavioral,
+  })
+  const kernelFilesTouched = emitSplit.behavioral
+  const deadFiles = emitSplit.deadExportDeletion.map(d => d.file)
+  const fmtEq = {
+    ...(formatSplit.formatEquivalent.length ? { formatEquivalentFiles: formatSplit.formatEquivalent } : {}),
+    ...(emitSplit.typeOnlyEquivalent.length ? { typeOnlyEquivalentFiles: emitSplit.typeOnlyEquivalent } : {}),
+    ...(deadFiles.length ? { deadExportDeletionFiles: deadFiles } : {}),
+  }
   const sourceLabel = opts.sourceLabel ?? 'diff'
 
   if (kernelFilesTouched.length === 0) {
@@ -1287,9 +1306,14 @@ export function formatPostReviewReport(result: PostReviewScanResult): string {
 
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
   const fmtEqFiles = result.formatEquivalentFiles ?? []
-  if (!result.required && fmtEqFiles.length > 0) {
-    const proof = `head === pinned oxfmt(base) + strict AST; no review required: ${fmtEqFiles.join(', ')}`
-    return `check-kernel-review [${result.sourceLabel}]: PASS (${fmtEqFiles.length} kernel file(s) format-equivalent: ${proof})`
+  const exempt = ([
+    ['format-equivalent', fmtEqFiles, 'head === pinned oxfmt(base) + strict AST'],
+    ['type-only emit-equivalent', result.typeOnlyEquivalentFiles ?? [], 'emitted JS token-identical'],
+    ['dead-export deletion', result.deadExportDeletionFiles ?? [], '0 TS-LS references, no dynamic access'],
+  ] as const).filter(([, files]) => files.length > 0)
+  if (!result.required && exempt.length > 0) {
+    const proofs = exempt.map(([label, files, proof]) => `${files.length} kernel file(s) ${label}: ${proof}`).join('; ')
+    return `check-kernel-review [${result.sourceLabel}]: PASS (${proofs}; no review required: ${exempt.flatMap(e => e[1]).join(', ')})`
   }
   if (!result.required) {
     return `check-kernel-review [${result.sourceLabel}]: PASS (0 confirmation-kernel files touched; manifest=${result.manifestSource}; ${result.durationMs}ms)`
@@ -1315,7 +1339,7 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   }
   const lines = [
     `check-kernel-review [${result.sourceLabel}]: FAIL (${result.kernelFilesTouched.length} confirmation-kernel file(s) touched: ${result.kernelFilesTouched.join(', ')}):`,
-    ...(fmtEqFiles.length ? [`  (exempt, format-equivalent: ${fmtEqFiles.join(', ')})`] : []),
+    ...exempt.map(([label, files]) => `  (exempt, ${label}: ${files.join(', ')})`),
   ]
   for (const v of result.violations) {
     lines.push(`  - ${v}`)
