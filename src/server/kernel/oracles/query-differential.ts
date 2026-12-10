@@ -329,11 +329,11 @@ export interface PairedRead {
 
 /**
  * `same_request_repeats` for a paired N-round differential (`structural_diff`; R3-05 C51 review round 3): round `i`
- * pairs `controls[i]` with `variants[i]`. Every arg group, request header or persona separating a round's arms must
- * carry pairwise-distinct values across ALL reads of both arms, else a response frozen per request (cache keyed on
- * the operand, per-request frozen clock) never drifts within an arm and reads as a stable control-vs-variant delta.
- * Byte-identical arm requests cannot key such a cache apart (no separating group is not a repeat); a missing request
- * or an over-cap decode counts as a repeat (fail closed).
+ * pairs `controls[i]` with `variants[i]`. Every arg group, request header, persona, method + path or raw body that
+ * separates a round's arms must carry pairwise-distinct values across ALL reads of both arms, else a response frozen
+ * per request (cache keyed on the operand, per-request frozen clock) never drifts within an arm and reads as a stable
+ * control-vs-variant delta. Byte-identical arm requests cannot key such a cache apart (no separating group is not a
+ * repeat); a missing request or an over-cap decode counts as a repeat (fail closed).
  */
 export function pairedOperandsRepeat(
   controls: readonly (PairedRead | null)[],
@@ -346,6 +346,11 @@ export function pairedOperandsRepeat(
     if (!req || !args) return true
     for (const [k, v] of headerMap(req)) args.set(`\u0000header:${k}`, v)
     args.set('\u0000persona', r.personaHandle ?? '')
+    // Round 4: path segments, method and opaque bodies decode to no arg group but still key a per-request cache.
+    const q = r.pathAndQuery.indexOf('?')
+    const path = q < 0 ? r.pathAndQuery : r.pathAndQuery.slice(0, q)
+    args.set('\u0000route', `${r.method.trim().toUpperCase()} ${path}`)
+    args.set('\u0000body', r.body ?? '')
     maps.push(args)
   }
   const rounds = Math.min(controls.length, variants.length)
