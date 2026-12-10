@@ -106,8 +106,12 @@ Root control tools (you also run bash, kovo-run and kovo-board yourself):
 - wait_for_workers({ waitSec? }): the next worker report / board event or a host heartbeat, as raw JSON facts.
 - message_worker({ workerId, message }): a targeted board note the worker reads before its next turn.
 - finish_scan({ disposition, summary }): the ONLY end of the scan (verified | inconclusive | budget | deadline);
-  in-flight sub-workers are awaited. A reply without a tool call never ends the scan.
-Every [host progress] line also reports active_children, max_children and proves_run (kernel prove calls so far).`
+  in-flight sub-workers are awaited. A reply without a tool call never ends the scan. The first finish_scan may
+  answer once with raw [host facts] instead (zero proves, or zero confirmations with untouched surface and over half
+  the budget and window left); calling finish_scan again always finishes.
+Every [host progress] line also reports active_children, max_children, proves_run (kernel prove calls so far),
+confirmed (kernel confirmations), tier0_open (tier-0 coverage obligations still owed an attempt) and
+source_modules=<inspected>/<total> (white-box source modules read so far).`
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {

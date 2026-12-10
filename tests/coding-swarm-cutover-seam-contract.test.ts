@@ -2,15 +2,15 @@
  * Rung-1 seam contract of the C44 coding-swarm cutover (< 5s, no network, no Docker): one live `codingSwarmEngine` run
  * per mode over an in-memory host runtime and a scripted LLM, plus static guards over `src/`.
  *
- *   - the Coordinator's Turn-1 opening carries the compact `$0` repo topology digest + the run-shared `/kovo-shared`
- *     plane (`coding_swarm.opening.repo_topology_bytes > 0` on white-box; the wire-index line on BB and WB alike);
- *   - the slot-1 warm lead opens with the live-wire-scout pass (`coding_swarm.live_wire_scout.started > 0`);
- *   - every live worker session opens with the byte-identical `buildWorkerSystemPrompt()` prefix, and nothing in `src/`
- *     imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
- *   - the ONE `SwarmBoard` owns area leases (a spawn on the warm lead's held area is refused in the live run);
- *   - Law 1: every conversation (Coordinator + each worker) is append-only — each request's messages extend the
- *     previous request's messages byte-for-byte;
- *   - prod/arena parity: `wait_for_workers` forwards `waitSec` / `timeoutSec` to `pool.wait`; arena workspaces mount a
+ *   - the Root's Turn-0 opening carries the compact `$0` repo topology digest + the run-shared `/kovo-shared` plane
+ *     (`coding_swarm.opening.repo_topology_bytes > 0` on white-box; the wire-index line on BB and WB alike) and opens
+ *     with the live-wire-scout pass (`coding_swarm.live_wire_scout.started > 0`);
+ *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
+ *     `src/` imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
+ *   - the ONE `SwarmBoard` owns area leases (a spawn overlapping a running child's lease is refused in the live run);
+ *   - Law 1: every conversation (Root + each child) is append-only — each request's messages extend the previous
+ *     request's messages byte-for-byte;
+ *   - prod/arena parity: `wait_for_workers` forwards `waitSec` to `pool.wait`; arena workspaces mount a
  *     `/kovo-shared` plane seeded with the repo topology docs; the arena prove host binds `kovo.browser` to the real
  *     `ScopedBrowser`; the production provider transport sends `parallel_tool_calls: true` on tool-bearing requests.
  */
@@ -75,23 +75,24 @@ interface Seen {
   readonly req: SwarmLlmRequest
 }
 
-const isCoordinator = (id: string): boolean => id === 'coordinator' || id.startsWith('coordinator.')
+const ROOT_ID = 'coordinator'
+const isRoot = (id: string): boolean => id === ROOT_ID || id.startsWith(`${ROOT_ID}.`)
 const text = (req: SwarmLlmRequest, i: number): string => req.messages[i]?.content ?? ''
 
-/** Coordinator: spawn on the warm lead's held area (refused), spawn a worker, then finish (reflection + accept). */
+/** Root: spawn a child, spawn onto its held lease (refused), wait, then finish (reflection + accept). */
 function scriptedLlm() {
   const seen: Seen[] = []
-  // Workers hold their final turn until the Coordinator's 2nd request (after its first spawn result), so the warm
-  // lead still holds its lease when the Coordinator tries to spawn onto it (deterministic interleaving).
+  // The child holds its final turn until the Root's 4th request (after its wait heartbeat), so the child still holds
+  // its lease when the Root spawns onto an overlapping area (deterministic interleaving).
   let releaseWorkers = (): void => {}
-  const coordinatorSpawned = new Promise<void>(r => (releaseWorkers = r))
-  const coordinatorTurns = [
-    reply('', [['spawn_worker', { area: 'whole-target', goal: 'duplicate the warm lead' }]]),
-    reply('', [['spawn_worker', { area: 'api items', goal: 'verify item reads across tenants' }]]),
-    // Both heartbeat arguments reach `pool.wait` (its own range refusal comes back as the tool result).
-    reply('', [['wait_for_workers', { waitSec: 1, timeoutSec: 1 }]]),
-    reply('', [['finish_scan', { summary: 'done' }]]),
-    reply('', [['finish_scan', { summary: 'done' }]]),
+  const rootSpawned = new Promise<void>(r => (releaseWorkers = r))
+  const rootTurns = [
+    reply('', [['spawn_worker', { mode: 'verify', area: 'src/api', brief: 'verify item reads' }]]),
+    reply('', [['spawn_worker', { mode: 'audit', area: 'src/api/items', brief: 'duplicate' }]]),
+    // The heartbeat argument reaches `pool.wait`: the held child cannot exit, so a 1 ms heartbeat wakes the Root.
+    reply('', [['wait_for_workers', { waitSec: 0.001 }]]),
+    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
+    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
   ]
   const workerTurns = [
     reply('', [
@@ -108,10 +109,10 @@ function scriptedLlm() {
       const { id, turn } = req.conversation!
       seen.push({ id, snapshot: req.messages.map(m => JSON.stringify(m)), req })
       await new Promise(r => setImmediate(r))
-      if (isCoordinator(id) && turn === 1) releaseWorkers()
-      if (!isCoordinator(id) && turn === 1) await coordinatorSpawned
-      const turns = isCoordinator(id) ? coordinatorTurns : workerTurns
-      return turns[turn] ?? reply(isCoordinator(id) ? '' : 'done', [])
+      if (isRoot(id) && turn === 3) releaseWorkers()
+      if (!isRoot(id) && turn === 1) await rootSpawned
+      const turns = isRoot(id) ? rootTurns : workerTurns
+      return turns[turn] ?? reply(isRoot(id) ? '' : 'done', [])
     },
   }
   return { port, seen }
@@ -192,15 +193,12 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
 async function liveRun(whitebox: boolean) {
   const llm = scriptedLlm()
   const { rt, counters } = runtime(llm.port, whitebox)
-  const prev = process.env.KOVO_WORKER_CONCURRENCY
-  process.env.KOVO_WORKER_CONCURRENCY = '2'
-  try {
-    const cfg: KovoEngineConfig = { target: TARGET, budgetUsd: 50 }
-    await codingSwarmEngine.run(rt, cfg)
-  } finally {
-    if (prev === undefined) delete process.env.KOVO_WORKER_CONCURRENCY
-    else process.env.KOVO_WORKER_CONCURRENCY = prev
+  const cfg: KovoEngineConfig = {
+    target: TARGET,
+    budgetUsd: 50,
+    concurrencyTopology: { explicitOverride: 3 },
   }
+  await codingSwarmEngine.run(rt, cfg)
   return { rt, counters, seen: llm.seen }
 }
 
@@ -220,8 +218,8 @@ function assertAppendOnly(seen: readonly Seen[]): void {
   }
 }
 
-describe('coding-swarm cutover seam contract (live coordinator run)', () => {
-  it('white-box: repo topology + shared plane in the Coordinator opening, warm-lead wire scout, one worker prompt', async () => {
+describe('coding-swarm cutover seam contract (live Root run)', () => {
+  it('white-box: repo topology + shared plane + wire scout in the Root opening, one prompt per role', async () => {
     const { rt, counters, seen } = await liveRun(true)
     assert.ok(
       (counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0,
@@ -232,8 +230,8 @@ describe('coding-swarm cutover seam contract (live coordinator run)', () => {
       'live_wire_scout.started > 0',
     )
 
-    const coordinator = seen.find(s => s.id === 'coordinator')!
-    const opening = text(coordinator.req, 1)
+    const root = seen.find(s => s.id === ROOT_ID)!
+    const opening = text(root.req, 1)
     assert.ok(
       opening.includes(REPO_TREE.split('\n')[0]!),
       'opening carries the repo-tree.md digest',
@@ -241,48 +239,32 @@ describe('coding-swarm cutover seam contract (live coordinator run)', () => {
     assert.match(opening, /Repository topology \(\$0 digest; full doc \S+repo-tree\.md\)/)
     assert.match(opening, /Run-shared plane \(read-only, the same for every worker\): /)
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl — \d+ browser frame/)
+    assert.ok(opening.includes(LIVE_WIRE_SCOUT_LINE), 'the Root brief opens the scout')
 
-    const workers = seen.filter(s => !isCoordinator(s.id))
-    const workerIds = new Set(workers.map(s => s.id))
-    assert.ok(
-      workerIds.size >= 2,
-      `warm lead + spawned worker served (got ${[...workerIds].join(',')})`,
-    )
-    const prompt = buildWorkerSystemPrompt(rt, TARGET)
-    for (const w of workers) {
+    const rootPrompt = buildWorkerSystemPrompt(rt, TARGET, 'root')
+    for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
+    const children = seen.filter(s => !isRoot(s.id))
+    assert.deepEqual([...new Set(children.map(s => s.id))], ['w1'], 'one child served')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child')
+    for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
-      assert.equal(
-        text(w.req, 0),
-        prompt,
-        `${w.id}: worker system prefix is buildWorkerSystemPrompt()`,
-      )
+      assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)
     }
-    const lead = workers.find(
-      w =>
-        text(w.req, 1).includes('[solo-lead brief]') ||
-        text(w.req, 2).includes('[solo-lead brief]'),
-    )
-    assert.ok(lead, 'the slot-1 warm lead was served')
-    assert.ok(
-      lead.req.messages.some(m => (m.content ?? '').includes(LIVE_WIRE_SCOUT_LINE)),
-      'warm lead brief opens the scout',
-    )
 
-    // The single SwarmBoard owns the lease: the Coordinator's spawn on the warm lead's held area is refused.
-    const refusal = seen.find(
-      s => isCoordinator(s.id) && s.req.messages.some(m => m.role === 'tool'),
-    )!
-    const firstTool = refusal.req.messages.find(m => m.role === 'tool')!.content ?? ''
-    assert.match(firstTool, /spawn_worker refused: area 'whole-target' is already held/)
-    assert.equal(counters.get('coding_swarm.spawn.refused_area_busy'), 1)
-
-    // `waitSec` / `timeoutSec` are forwarded to `pool.wait` (not dropped by the Coordinator dispatch).
-    const waitOut = seen
-      .filter(s => isCoordinator(s.id))
+    // The single SwarmBoard owns the lease: the Root's spawn onto the running child's area is refused.
+    const toolOut = seen
+      .filter(s => isRoot(s.id))
       .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
     assert.ok(
-      waitOut.some(c => c.startsWith('wait_for_workers: supply waitSec or timeoutSec, not both')),
-      'wait_for_workers heartbeat arguments reach pool.wait',
+      toolOut.some(c =>
+        c.includes("spawn_worker refused: area 'src/api/items' overlaps lease 'src/api' held by w1"),
+      ),
+    )
+    assert.equal(counters.get('coding_swarm.root.spawn.refused_lease'), 1)
+    // `waitSec` is forwarded to `pool.wait` (not dropped by the Root dispatch): a 1 ms heartbeat woke the Root.
+    assert.ok(
+      toolOut.some(c => /"wokeOn": \[\n\s+"heartbeat"/.test(c)),
+      'wait_for_workers heartbeat argument reaches pool.wait',
     )
 
     assertAppendOnly(seen)
@@ -290,7 +272,7 @@ describe('coding-swarm cutover seam contract (live coordinator run)', () => {
 
   it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
     const { counters, seen } = await liveRun(false)
-    const opening = text(seen.find(s => s.id === 'coordinator')!.req, 1)
+    const opening = text(seen.find(s => s.id === ROOT_ID)!.req, 1)
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl — \d+ browser frame/)
     assert.equal(opening.includes('Repository topology'), false)
     assert.equal(counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)
@@ -454,7 +436,10 @@ describe('coding-swarm cutover static guards (src/)', () => {
 
   it('every coding-swarm worker session builds its system prompt with buildWorkerSystemPrompt()', () => {
     const worker = files.find(f => f.p.endsWith('engine/coding-swarm/worker-loop.ts'))!
-    assert.match(worker.body, /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target\)/)
+    assert.match(
+      worker.body,
+      /this\.systemPrompt = buildWorkerSystemPrompt\(o\.rt, o\.target, o\.role\.kind\)/,
+    )
     const isCode = (line: string): boolean => !/^\s*(\*|\/\/|\/\*)/.test(line)
     const callers = files
       .filter(f =>

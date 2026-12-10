@@ -121,6 +121,7 @@
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/replay-feedback.ts::verifyReplaySpecInline",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
+    "src/server/run-safety-budgets.ts::createAdaptiveWorkerConcurrency",
     "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
     "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -607,6 +608,12 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::createAdaptiveWorkerConcurrency",
+      "owner": "c47-w1-s4-fuse-root-agent-cutover",
+      "ticket": "C47-MWPI-W1-S4-DELETE-ADAPTIVE-RAMP-CONTROLLER",
+      "expires": "2026-12-23"
     }
   ]
 }

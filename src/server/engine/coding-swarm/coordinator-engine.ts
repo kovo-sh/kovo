@@ -49,7 +49,7 @@ import type {
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
-import { RootOrchestrator } from './root-orchestration.ts'
+import { RootOrchestrator, type RootOrchestrationHost } from './root-orchestration.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
 import {
@@ -208,6 +208,29 @@ async function renderRootBriefFor(i: RootBriefInput): Promise<string> {
   })
 }
 
+/**
+ * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): tier-0
+ * obligations still owed an attempt and inspected / seeded source modules. A runtime that tracks no ledger reports
+ * `0` and `0/0` (counted once as `root.coverage_facts_untracked`, never silently).
+ */
+function rootCoverageFacts(
+  srt: MinimalSwarmRuntime,
+  counter: Counter,
+): Pick<RootOrchestrationHost, 'tier0OpenCount' | 'sourceModulesProgress'> {
+  const read = srt.getCoverageSummary?.bind(srt)
+  if (read === undefined) {
+    counter('root.coverage_facts_untracked')
+    return { tier0OpenCount: () => 0, sourceModulesProgress: () => ({ inspected: 0, total: 0 }) }
+  }
+  return {
+    tier0OpenCount: () => read().frontier.pending.filter(o => o.tier === 0).length,
+    sourceModulesProgress: () => {
+      const { inspected, total } = read().sourceModules
+      return { inspected, total }
+    },
+  }
+}
+
 /** The engine's ONE terminal disposition: the Root's accepted `finish_scan`, else the measured stop reason. */
 function terminalDisposition(
   accepted: TerminalDisposition | null,
@@ -285,6 +308,8 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         activeChildren: () => p.busy,
         waitForWorkers: waitSec => p.waitForWorkers(waitSec),
         provesRun: () => provesRun,
+        confirmedCount: () => ctx.board.confirmedCount,
+        ...rootCoverageFacts(srt, counter),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,

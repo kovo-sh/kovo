@@ -32,6 +32,7 @@ import {
   renderSharedPlaneFacts,
   type ProbeCoverageRecord,
 } from './shared-plane-surface.ts'
+import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
@@ -90,6 +91,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
   openWorkspace?(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
   /** The run's persistent scratch root (`<dataDir>/scratch/<runId>`); absent/null = ephemeral temp host scratch. */
   readonly runScratchDir?: string | null
+  /** The hosted earned-completion summary (both production runtimes return the full `CoverageSummary`). */
+  getCoverageSummary?(): CoverageSummary
 }
 
 /** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */

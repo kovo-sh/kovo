@@ -11,16 +11,27 @@
  *     Root tool list is byte-identical on every turn;
  *   - `audit` children produce ZERO kernel explore / broker exchanges (`kovo-run` refused), `verify` children probe
  *     live (`worker.mode_audit` / `worker.mode_verify`), and a Root `message_worker` note reaches its child through the
- *     child's scoped board view (`board.scoped_delivery`).
+ *     child's scoped board view (`board.scoped_delivery`);
+ *   - `SAAS-EARLY-STOP-REFLECTION (c)`: every Root `[host progress]` footer carries the raw coverage counts
+ *     `confirmed=<n> tier0_open=<n> source_modules=<inspected>/<total>` from the host coverage ledger (append-only);
+ *   - `SAAS-EARLY-STOP-REFLECTION (a)`: the first `finish_scan` on `confirmed === 0` with untouched surface and more
+ *     than half of both budget and window left gets ONE raw-fact reflection; a 2nd call is always honored.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
 import type {
+  CoverageObligation,
   KovoEngineConfig,
   ProofScriptInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import {
+  RootOrchestrator,
+  type RootOrchestrationHost,
+} from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { terminalDispositionOf } from '../src/server/engine/coding-swarm/types.ts'
 import type {
   MinimalSwarmRuntime,
@@ -196,8 +207,12 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.match(appended(rootTurns, 7), /\[host notice\] No tool called \(narration only\)\./)
     assert.ok((counters.get('coding_swarm.root.narration_only') ?? 0) >= 1)
     const reflected = appended(rootTurns, 8)
-    assert.match(reflected, /finish_scan not applied yet \(one reflection per run\): proves_run=0/)
+    assert.match(
+      reflected,
+      /finish_scan not applied yet \(one reflection per run\): spend=.* proves_run=0 /,
+    )
     assert.equal(counters.get('coding_swarm.root.finish.reflection'), 1)
+    assert.equal(counters.get('coding_swarm.root.finish.reflection.no_proves'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
     assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'verified')
     // max_children === 0: spawn_worker stays in the schema and is refused with raw host facts.
@@ -213,7 +228,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.equal(counters.get('coding_swarm.root.spawn.refused_full'), 1)
     assert.equal(counters.get('coding_swarm.root.direct_kovo_run'), 1)
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
-    assert.match(appended(rootTurns, 1), /active_children=0 max_children=0 proves_run=0/)
+    assert.match(
+      appended(rootTurns, 1),
+      /active_children=0 max_children=0 proves_run=0 confirmed=0 tier0_open=0 source_modules=0\/0$/,
+    )
+    assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
     assert.ok((counters.get('coding_swarm.llm.prefix_cache_hit_turns') ?? 0) >= 9)
     assertRootKvPrefix(seen)
@@ -292,5 +311,133 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'inconclusive')
     assertRootKvPrefix(seen)
+  })
+
+  it('SAAS (c): every Root footer carries the host coverage ledger counts (append-only)', async () => {
+    const obligation = (key: string, tier: 0 | 1): CoverageObligation =>
+      ({ key, tier, outcome: 'open' }) as unknown as CoverageObligation
+    let inspected = 1
+    const summary = (): CoverageSummary =>
+      ({
+        frontier: {
+          pending: [obligation('a', 0), obligation('b', 0), obligation('c', 1)],
+          blocked: [],
+        },
+        sourceModules: { total: 4, inspected, uninspected: [], gatesCompletion: false },
+      }) as unknown as CoverageSummary
+    const { port, seen } = scriptedLlm(async (_id, turn) => {
+      if (turn === 0)
+        return reply('', [bash('kovo-run', "await kovo.get('alice', '/api/items/2')")])
+      inspected = 3
+      if (turn === 1) return reply('', [bash('ls /kovo-scratch')])
+      return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
+    })
+    const { rt, counters } = runtime(port)
+    await run(
+      { ...rt, getCoverageSummary: summary },
+      { concurrencyTopology: { explicitOverride: 1 } },
+    )
+    const rootTurns = seen.filter(s => s.id === ROOT)
+    assert.match(appended(rootTurns, 1), / confirmed=0 tier0_open=2 source_modules=1\/4$/)
+    assert.match(appended(rootTurns, 2), / confirmed=0 tier0_open=2 source_modules=3\/4$/)
+    assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
+    assertRootKvPrefix(seen)
+  })
+})
+
+/** A bare `RootOrchestrator` over fixed host facts (the `(a)` reflection unit gate). */
+function orchestrator(f: {
+  provesRun?: number
+  confirmed?: number
+  tier0Open?: number
+  modules?: { inspected: number; total: number }
+  spendUsd?: number
+  elapsedSec?: number
+  secondsLeft?: number
+}) {
+  const NOW = 1_000_000
+  const counters: string[] = []
+  const host: RootOrchestrationHost = {
+    launch: () => assert.fail('no launch expected'),
+    isRunning: () => false,
+    activeChildren: () => 0,
+    waitForWorkers: async () => '{}',
+    provesRun: () => f.provesRun ?? 2,
+    confirmedCount: () => f.confirmed ?? 0,
+    tier0OpenCount: () => f.tier0Open ?? 3,
+    sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
+    spendUsd: () => f.spendUsd ?? 0.5,
+    elapsedSec: () => f.elapsedSec ?? 100,
+    counter: name => void counters.push(name),
+  }
+  const root = new RootOrchestrator({
+    cfg: {
+      budgetUsd: 2,
+      deadlineMs: NOW + (f.secondsLeft ?? 500) * 1000,
+      concurrencyTopology: { explicitOverride: 1 },
+    },
+    board: new SwarmBoard(() => {}),
+    host,
+    rootId: ROOT,
+    now: () => NOW,
+  })
+  const finish = () =>
+    root.dispatch({
+      id: 'f',
+      type: 'function',
+      function: {
+        name: 'finish_scan',
+        arguments: JSON.stringify({ disposition: 'inconclusive', summary: 's' }),
+      },
+    })
+  return { root, counters, finish }
+}
+
+describe('SAAS-EARLY-STOP-REFLECTION (a): one confirmed=0 reflection with untouched surface', () => {
+  it('reflects once on confirmed=0 + tier0_open/uninspected modules + > 50% budget and window left', async () => {
+    const { root, counters, finish } = orchestrator({})
+    assert.equal(
+      root.hostFacts(),
+      'active_children=0 max_children=0 proves_run=2 confirmed=0 tier0_open=3 source_modules=1/4',
+    )
+    const first = await finish()
+    assert.equal(first.kind, 'output')
+    assert.equal(
+      first.kind === 'output' ? first.text : '',
+      '[host facts] finish_scan not applied yet (one reflection per run): spend=$0.50/$2.00 ' +
+        'seconds_to_deadline=500 active_children=0 max_children=0 proves_run=2 confirmed=0 tier0_open=3 ' +
+        'source_modules=1/4\nCall finish_scan again with an explicit disposition to finish, or continue.',
+    )
+    assert.deepEqual(
+      counters.filter(c => c.startsWith('root.finish.reflection')),
+      ['root.finish.reflection', 'root.finish.reflection.no_confirmed'],
+    )
+    const second = await finish()
+    assert.deepEqual(second, { kind: 'finished', disposition: 'inconclusive', summary: 's' })
+    assert.equal(root.disposition, 'inconclusive')
+  })
+
+  it('uninspected source modules alone count as untouched surface', async () => {
+    const { finish } = orchestrator({ tier0Open: 0, modules: { inspected: 3, total: 4 } })
+    assert.equal((await finish()).kind, 'output')
+  })
+
+  it('accepts the first finish_scan at once when any precondition fails', async () => {
+    const cases = {
+      confirmed: { confirmed: 1 },
+      'surface fully touched': { tier0Open: 0, modules: { inspected: 4, total: 4 } },
+      'half the budget spent': { spendUsd: 1 },
+      'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
+    }
+    for (const [label, facts] of Object.entries(cases)) {
+      const { root, counters, finish } = orchestrator(facts)
+      assert.deepEqual(
+        await finish(),
+        { kind: 'finished', disposition: 'inconclusive', summary: 's' },
+        label,
+      )
+      assert.equal(root.disposition, 'inconclusive', label)
+      assert.equal(counters.includes('root.finish.reflection'), false, label)
+    }
   })
 })

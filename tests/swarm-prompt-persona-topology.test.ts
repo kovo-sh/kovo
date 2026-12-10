@@ -5,14 +5,13 @@
  *   - `resolvePersonas` keeps each credentialed persona's host-attested tenant / role on the summaries engines read
  *     (the same values the prove host gets), never stripping them;
  *   - `personaPromptLabel` renders `id (tenant=T, role=R) [origins: ...]`, omitting null parts;
- *   - worker system prompts and the Coordinator opening both carry `tenant=` / `role=`, while the >= 4 KB static
- *     worker prefix stays byte-identical across runs whose personas differ;
+ *   - sub-worker and Root system prompts both carry `tenant=` / `role=`, while the >= 4 KB static prefix stays
+ *     byte-identical across runs whose personas differ;
  *   - every worker prompt render records `coding_swarm.prompt.personas_attributed`.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { renderCoordinatorOpening } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { SwarmFloorPersona } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
@@ -87,7 +86,7 @@ describe('personaPromptLabel: id (tenant=T, role=R) [origins: ...]', () => {
   })
 })
 
-describe('worker + Coordinator prompts attribute (tenant, role) after the static KV prefix', () => {
+describe('worker + Root prompts attribute (tenant, role) after the static KV prefix', () => {
   const runA = { target: 'http://alpha-one.test:3000/app', origin: 'http://alpha-one.test:3000' }
   const runB = { target: 'https://beta-two.example/', origin: 'https://beta-two.example' }
   const personasA: SwarmFloorPersona[] = [
@@ -126,27 +125,15 @@ describe('worker + Coordinator prompts attribute (tenant, role) after the static
     assert.equal(anonOnly.counters.has(PERSONAS_ATTRIBUTED_COUNTER), false)
   })
 
-  test('the Coordinator opening lists the same tenant= / role= labels', () => {
-    const opening = renderCoordinatorOpening({
-      target: runA.target,
-      origins: [runA.origin],
-      personas: personasA,
-      targetMode: { kind: 'blackbox', liveBaseUrl: runA.origin },
-      scratchRoot: '/kovo-scratch',
-      observedSurface: null,
-      floorSummary: 'none',
-      initialSlots: 1,
-      maxSlots: 2,
-      activeWorkers: [],
-      sharedPlane: '/kovo-shared: observed-surface.jsonl',
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
-      repoTopology: null,
-    })
-    assert.ok(
-      opening.includes(
-        'Configured personas (workers use only these): anonymous (unauthenticated), ' +
-          'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)',
-      ),
+  test('the Root system prompt lists the same tenant= / role= labels after its static head', () => {
+    const root = buildWorkerSystemPrompt(
+      workerRuntime(runA.origin, personasA).rt,
+      runA.target,
+      'root',
     )
+    const labels =
+      'Configured personas (never invent credentials): anonymous (unauthenticated), ' +
+      'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)'
+    assert.ok(root.indexOf(labels) > staticHead(root).length)
   })
 })
