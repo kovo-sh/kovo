@@ -214,19 +214,47 @@ describe('terminal_impact failures fail closed unless the host oracle saw non-re
     }
   })
 
+  const typed = (code: string, failureCode: string, r = receipt()) => {
+    r.terminalImpact.proofReceipt = { vulnClass: 'idor' } as never
+    const v = {
+      ...verification('x', code),
+      terminalVerification: { confirmed: false, failureCode },
+    } as unknown as CompositeReceiptVerification
+    return verdictFor(v, healthy(), r)
+  }
+
   it('host-oracle non-reproduction codes reach the fixed gate', () => {
+    assert.equal(verdictFor(verification('x', 'terminal_impact_unproven'), healthy()), 'fixed')
+    assert.equal(typed('embedded_receipt_rejected', 'remediation_access_denied'), 'fixed')
+    assert.equal(typed('v8_oracle_idor', 'remediation_mutation_idempotent'), 'fixed')
+  })
+
+  it('P0: untyped embedded/v8 oracle rejections fail closed regardless of reason prose', () => {
     for (const code of [
-      'terminal_impact_unproven',
       'embedded_receipt_rejected',
       'v8_oracle_idor',
+      'v8_oracle_dual_tenant_abac',
     ]) {
-      assert.equal(verdictFor(verification('x', code), healthy()), 'fixed', code)
+      for (const reason of PROSE) {
+        assert.equal(verdictFor(verification(reason, code), healthy()), 'inconclusive', code)
+        const v = {
+          ...verification(reason, code),
+          missingEvidence: [reason.split(': ').at(-1) ?? reason],
+        } as CompositeReceiptVerification
+        assert.equal(verdictFor(v, healthy()), 'inconclusive', `${code} echo`)
+      }
     }
-    const v = {
+  })
+
+  it('P0: an embedded rejection that may come from a non-terminal hop receipt fails closed', () => {
+    const r = receipt()
+    r.hops.unshift({ ...r.hops[0]!, hopId: 'hop_0', proofReceipt: { vulnClass: 'idor' } } as never)
+    assert.equal(typed('embedded_receipt_rejected', 'remediation_access_denied', r), 'inconclusive')
+    const noTerminalReceipt = {
       ...verification('x', 'embedded_receipt_rejected'),
       terminalVerification: { confirmed: false, failureCode: 'remediation_access_denied' },
     } as unknown as CompositeReceiptVerification
-    assert.equal(verdictFor(v, healthy()), 'fixed')
+    assert.equal(verdictFor(noTerminalReceipt, healthy()), 'inconclusive')
   })
 
   it('a rejection naming missing control/precondition evidence fails closed; a bare unproven hint does not', () => {
@@ -241,13 +269,10 @@ describe('terminal_impact failures fail closed unless the host oracle saw non-re
     ]
     for (const v of demands)
       assert.equal(verdictFor(v, healthy()), 'inconclusive', String(v.rejectedBy))
-    const declined = [
-      named('terminal_impact_unproven', 'HINT', ['HINT']),
-      named('v8_oracle_idor', 'v8_oracle_failed (idor): canary_not_observed', [
-        'canary_not_observed',
-      ]),
-    ]
-    for (const v of declined) assert.equal(verdictFor(v, healthy()), 'fixed', String(v.rejectedBy))
+    for (const reason of PROSE) {
+      const v = named('terminal_impact_unproven', reason, ['HINT'])
+      assert.equal(verdictFor(v, healthy()), 'fixed', reason)
+    }
   })
 
   it('a code-less rejection is fixed-eligible only when the host terminal oracle attested it', () => {

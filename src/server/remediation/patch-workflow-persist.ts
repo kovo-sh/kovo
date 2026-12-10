@@ -349,41 +349,33 @@ export function attestHostTerminalOracle(verifyOptions: CompositeVerifyOptions |
 }
 
 /**
- * Evidence slots the verifier named as missing beyond its generic unproven hint (always the final entry of a
- * `terminal_impact_unproven` list) or beyond the oracle detail a `v8_oracle_*` rejection echoes in `reason`.
- * A non-empty result means the replay lacked a precondition/control, not that the impact stopped recurring.
+ * Evidence slots a `terminal_impact_unproven` rejection named beyond its generic unproven hint (always the final
+ * entry, by kernel construction). Positional only; never reads `reason`. A non-empty result means the replay
+ * lacked a precondition/control, not that the impact stopped recurring.
  */
-function demandedEvidenceSlots(
-  v: Pick<CompositeReceiptVerification, 'missingEvidence' | 'reason'>,
-  code: string,
-): string[] {
-  const missing = v.missingEvidence ?? []
-  if (code === 'terminal_impact_unproven') return missing.slice(0, -1)
-  return missing.filter(m => !v.reason.endsWith(`: ${m}`))
+function demandedUnprovenSlots(v: Pick<CompositeReceiptVerification, 'missingEvidence'>): string[] {
+  return (v.missingEvidence ?? []).slice(0, -1)
 }
 
 export function classifyTerminalImpactRejection(
-  v: Pick<
-    CompositeReceiptVerification,
-    'rejectedBy' | 'terminalVerification' | 'missingEvidence' | 'reason'
-  >,
+  v: Pick<CompositeReceiptVerification, 'rejectedBy' | 'terminalVerification' | 'missingEvidence'>,
 ): TerminalImpactRejectionClass {
   const failureCode = v.terminalVerification?.failureCode
-  if (failureCode) {
-    const byOracle = classifyOracleFailureCode(failureCode)
-    if (byOracle.kind !== 'impact_not_reproduced') return byOracle
-  }
+  const byOracle = failureCode ? classifyOracleFailureCode(failureCode) : null
+  if (byOracle && byOracle.kind !== 'impact_not_reproduced') return byOracle
   const code = v.rejectedBy ?? ''
-  const notReproducedUnlessDemanded = (): TerminalImpactRejectionClass => {
-    const demanded = demandedEvidenceSlots(v, code)
-    return demanded.length
-      ? { kind: 'receipt_structural', code: `${code} (${demanded.join(', ')})` }
-      : { kind: 'impact_not_reproduced', code }
-  }
+  // A rejection is fixed-eligible only with a typed positive-remediation oracle code; untyped => structural.
+  const requireTypedRemediation = (): TerminalImpactRejectionClass =>
+    byOracle ?? { kind: 'receipt_structural', code: `${code} (oracle_failure_code_absent)` }
   switch (code) {
-    case 'terminal_impact_unproven':
-      return notReproducedUnlessDemanded()
+    case 'terminal_impact_unproven': {
+      const demanded = demandedUnprovenSlots(v)
+      return demanded.length
+        ? { kind: 'receipt_structural', code: `${code} (${demanded.join(', ')})` }
+        : { kind: 'impact_not_reproduced', code }
+    }
     case 'embedded_receipt_rejected':
+      return requireTypedRemediation()
     case HOST_TERMINAL_ORACLE_REJECTED:
       return { kind: 'impact_not_reproduced', code }
     case 'terminal_impact_summary_missing':
@@ -396,9 +388,23 @@ export function classifyTerminalImpactRejection(
       return { kind: 'receipt_structural', code }
     default:
       return code.startsWith(V8_ORACLE_REJECTION_PREFIX)
-        ? notReproducedUnlessDemanded()
+        ? requireTypedRemediation()
         : { kind: 'rejection_unmapped', code: code || 'untyped_rejection' }
   }
+}
+
+/**
+ * The kernel verifies every non-terminal hop's embedded receipt before the terminal one and reports any rejection
+ * as `embedded_receipt_rejected`; the code names the terminal receipt only when no other embedded receipt exists.
+ */
+function embeddedRejectionIsTerminal(receipt: CompositeProofReceipt): boolean {
+  const ti = receipt.terminalImpact
+  return (
+    ti.proofReceipt !== undefined &&
+    receipt.hops.every(
+      h => !h.proofReceipt || (h.hopId === ti.terminalHopId && h.proofReceipt === ti.proofReceipt),
+    )
+  )
 }
 
 /**
@@ -428,7 +434,13 @@ export function gateTerminalImpactFailure(
   const rejection = classifyTerminalImpactRejection(verification)
   switch (rejection.kind) {
     case 'impact_not_reproduced':
-      return { kind: 'fixed_candidate' }
+      return verification.rejectedBy === 'embedded_receipt_rejected' &&
+        !embeddedRejectionIsTerminal(replayedReceipt)
+        ? {
+            kind: 'fail_closed',
+            why: 'embedded_receipt_non_terminal: rejected receipt is not the terminal proof',
+          }
+        : { kind: 'fixed_candidate' }
     case 'receipt_structural':
     case 'rejection_unmapped':
       return { kind: 'fail_closed', why: `${rejection.kind}: ${rejection.code}` }
