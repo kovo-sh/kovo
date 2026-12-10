@@ -1,0 +1,99 @@
+---
+name: benchmark-discipline
+description: >-
+  Permanent 4-Gate Warm-Farm Benchmark Practice across @coordinator,
+  @foundry-warm-farm-ops, and @research-saas-recall-agent-sdk. Enforces Gate 0
+  ($0 pre-sweep direct-GT proof-feasibility), Gate 1 (unassisted paired sweep
+  at strict 0.0% clean-twin FP), Gate 2 ($0 automatic post-wave trajectory
+  autopsy via bench-trajectory-digest.mjs + CLOSE/PARTIAL/LOST lenses), and
+  Gate 3 (~/foundry-only controlled 3-arm ablation with zero ~/guardian GT
+  contamination). Use before any warm-farm cohort spend, after any 0-confirmed
+  PROVABLE_0FP run, or before seating a recall council.
+---
+
+# Benchmark Discipline (4-Gate Warm-Farm Practice)
+
+Canonical operating protocol for warm-farm benchmark sweeps, recall forensics,
+and ablations across `@coordinator`, `@foundry-warm-farm-ops`, and
+`@research-saas-recall-agent-sdk`. Every gate separates proof-stack feasibility
+from LLM discovery before spending live tokens or editing production code.
+
+## The 4 Gates
+
+### Gate 0 — Pre-Sweep Direct GT Proof-Feasibility (`$0` Flash)
+
+- **When:** mandatory **before** spending live LLM tokens on any warm-farm cohort.
+- **Command:** run `~/foundry/scripts/bench-proof-feasibility-gate.mjs`
+  (`oracle-upper-bound.ts --mode farm` against `<app>` + `<app>-clean`).
+- **Pass bar:** every scored app must classify `PROVABLE_0FP`
+  (`target=CONFIRMED`, `clean_twin=REJECTED 0 FP`).
+- **Failure routing:**
+  - Rejected target → file immediately as an SDK/host/kernel blocker in
+    `@coordinator`; **never** misattribute a failing proof stack to LLM discovery.
+  - Confirmed clean twin → halt-the-line `FP_P0` (stop the cohort immediately).
+
+### Gate 1 — Unassisted Paired Sweep (Production North Star)
+
+- **When:** only on `PROVABLE_0FP` apps cleared by Gate 0.
+- **Command:** `@foundry-warm-farm-ops` runs `node scripts/preflight-provider-canary.mjs`
+  followed by paired `<app>` + `<app>-clean` sweeps wrapped in
+  `node scripts/run-babysitter.mjs`.
+- **North star:** **unassisted recall at strict `0.0%` clean-twin FP** is the
+  sole production metric; any clean-twin confirmation is an immediate veto.
+- **Reporting:** return compact numeric scorecards only to main threads (never
+  raw traces, probe bodies, or finding titles).
+
+### Gate 2 — Automatic Post-Wave Transcript Trajectory Autopsy (`$0` Flash)
+
+- **When:** fires automatically whenever any `PROVABLE_0FP` app finishes with
+  `0` confirmed findings (or low proof conversion) — **before** editing prompts,
+  changing models, seating a recall council, or running another wave.
+- **Step 2a (digest):** extract compact, secret-free `overview.json` and
+  `<app>-timeline.md`:
+  ```bash
+  node scripts/bench-trajectory-digest.mjs --runs-dir <dir> --out-dir <out>
+  ```
+- **Step 2b (parallel lenses):** `@research-saas-recall-agent-sdk` fans out
+  parallel read-only trajectory-closeness lenses scoring each failing app as
+  **`CLOSE`** / **`PARTIAL`** / **`LOST`**, pinpointing the exact derailment
+  turn, `file:line`, and structural root cause (universal primitive gap vs.
+  discovery gap vs. prompt/runtime drift).
+
+### Gate 3 — Controlled 3-Arm Ablation (`~/foundry`-Only, Zero `~/guardian` Contamination)
+
+- **When:** a `PROVABLE_0FP` app remains `PARTIAL` or `LOST` after Gate 2 and
+  you must separate discovery gaps from proof-ergonomics gaps.
+- **Protocol:** run strictly inside `~/foundry` via `--variant-leads`
+  (`KOVO_VARIANT_LEADS_PATH`), keeping target and clean-twin handling symmetric:
+  1. **`Arm 1` (Unassisted):** baseline production path (no hints).
+  2. **`Arm CS` (Code-Only Cheat Sheet):** Opus code-only structural notes.
+  3. **`Arm GT` (Exact Target Hint):** exact differential target lead, applied
+     clean-twin symmetrically.
+- **Isolation:** hints and ablation artifacts stay strictly in `~/foundry`;
+  **never** leak ground truth, target hints, or app-specific wordlists into
+  `~/guardian` production code, prompts, or fixtures.
+
+## Room Ownership & Handoff Matrix
+
+| Room                              | Gates Owned       | Responsibilities & Output                                                                                                                                 |
+| --------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@foundry-warm-farm-ops`          | Gate 0, Gate 1, 3 | Pre-sweep `PROVABLE_0FP` gate, canary + babysitter paired sweeps, `~/foundry`-only 3-arm ablations; returns compact scorecards only.                      |
+| `@research-saas-recall-agent-sdk` | Gate 2            | Runs `bench-trajectory-digest.mjs` + parallel read-only `CLOSE`/`PARTIAL`/`LOST` lenses; delivers derailment turn, `file:line`, and structural synthesis. |
+| `@coordinator`                    | Post-Gate Fixes   | Owns resulting `~/guardian` coding DAGs, disjoint file leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits).                |
+
+## Hard Invariants
+
+1. **`0.0%` clean-twin FP veto:** any clean-twin confirmation in Gate 0, 1, or 3
+   is an immediate halt-the-line `FP_P0`.
+2. **Scorecard-only main thread:** `@coordinator` and main threads consume only
+   numeric scorecards, `PROVABLE_0FP` status, `CLOSE`/`PARTIAL`/`LOST` ratings,
+   and `file:line` + mechanism class summaries — never raw logs or probe bodies.
+3. **Never skip Gate 0 or Gate 2:** no live LLM cohort spend without Gate 0
+   `PROVABLE_0FP`, and no prompt/model edit, recall council, or follow-on wave
+   after a `0`-confirmed `PROVABLE_0FP` run without Gate 2 trajectory evidence.
+4. **Zero `~/guardian` GT contamination:** Gate 3 `--variant-leads`
+   (`KOVO_VARIANT_LEADS_PATH`) and cheat sheets live exclusively in `~/foundry`;
+   production fixes in `~/guardian` must remain framework-agnostic (Bitter Lesson).
+5. **Mandatory `SANDBOX-RULE`:** every target app, clean twin, and benchmark
+   artifact runs exclusively inside an unprivileged container or VM/microVM —
+   never directly on the host.
