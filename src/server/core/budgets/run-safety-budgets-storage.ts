@@ -7,6 +7,20 @@
 export const FINDING_QUERY_PAGE_ROWS = 500
 
 /**
+ * Page size (memory bound only, never a truncation) of the endpoint-probe 404 check, which pages the run's whole
+ * exchange history for one origin+method until it reaches a verdict.
+ */
+// kovo-cap: physical:ROUTE_PROBE_EXCHANGE_PAGE_ROWS (per-page row load; the scan itself is exhaustive)
+export const ROUTE_PROBE_EXCHANGE_PAGE_ROWS = 200
+
+/**
+ * Character ceiling of an operator triage note (verification-lead disposition): a storage-bloat guard. An
+ * over-ceiling note is rejected (fail closed), never silently truncated.
+ */
+// kovo-cap: physical:OPERATOR_NOTE_MAX_CHARS (stored operator note length; over-ceiling input rejected)
+export const OPERATOR_NOTE_MAX_CHARS = 4_000
+
+/**
  * Funnel-ledger row ceilings, scaled to the run workload: a lane persists at most
  * `max(floorRows, workload * rowsPerWorkloadUnit)` rows, bounded by the finite `hardCeilingRows` OOM / disk guard.
  * The static-surface lane's workload is its projected row count (route IR records + sink hypotheses, each already
