@@ -37,6 +37,7 @@ import {
   parseKernelCosmeticTrailer,
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
+import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
 import {
   formatKernelMoveViolations,
   parseKernelMoveTrailer,
@@ -956,13 +957,15 @@ function evaluateSingleDiffParityGateCore(opts: SingleDiffParityGateOptions): Co
   const headManifest = opts.headKernelFiles ?? loadKernelManifestFiles(opts.rootDir)
   const baseManifest = opts.baseKernelFiles ?? (opts.baseRef ? readKernelManifestAtGitRef(opts.rootDir, opts.baseRef) : null)
   const protectedKernelFiles = baseManifest ? new Set([...headManifest, ...baseManifest]) : headManifest
-  const kernelFilesTouched = [
-    ...new Set(
-      parsedFiles
-        .map(f => normalizeRel(f.file))
-        .filter(f => !KERNEL_TEST_FILE_RE.test(f) && protectedKernelFiles.has(f)),
-    ),
-  ].sort()
+  // Format-equivalent kernel files (pinned oxfmt(base) === head + strict AST) need no parity coverage.
+  const kernelFilesTouched = partitionFormatEquivalentKernelFiles({
+    rootDir: opts.rootDir,
+    baseRef: opts.baseRef ?? null,
+    headRef: opts.headRef ?? 'HEAD',
+    kernelFiles: parsedFiles
+      .map(f => normalizeRel(f.file))
+      .filter(f => !KERNEL_TEST_FILE_RE.test(f) && protectedKernelFiles.has(f)),
+  }).behavioral
   const nonDeletedCorpusEntries = parsedFiles.filter(f => !f.deleted && isParityCorpusFile(f.file))
   const corpusFilesTouched = [...new Set(nonDeletedCorpusEntries.map(f => normalizeRel(f.file)))].sort()
   const parityCaseTrailers = parseParityCaseTrailers(opts.commitMessages)

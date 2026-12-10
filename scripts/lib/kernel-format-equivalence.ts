@@ -1,0 +1,260 @@
+/**
+ * Fail-closed format-equivalence predicate for confirmation-kernel files (KERNEL-OXFMT-MIGRATION PR-2).
+ *
+ * A touched kernel file is FORMAT-EQUIVALENT (exempt from the independent R3-05 review) only when BOTH hold:
+ *   1. Exact formatter proof: the head bytes are byte-identical to `main`'s pinned oxfmt
+ *      (`node_modules/.bin/oxfmt` at the exact version `main:package.json` pins) run with `main:.oxfmtrc.json`
+ *      on the base bytes.
+ *   2. Strict paren-tolerant AST identity (`verifyFormatEquivalentTsAst` in `kernel-cosmetic-ast.ts`).
+ *
+ * Every doubt keeps the file BEHAVIORAL (normal review): added / deleted / renamed / type-changed files,
+ * a kernel-manifest or formatter-config edit anywhere in the range, an unresolvable ref, a non-TS file, a
+ * formatter version drift, or any formatter error.
+ *
+ * CLI (dispatcher pre-check): `node scripts/lib/kernel-format-equivalence.ts --base <ref> [--head <ref>]
+ * [--root <dir>] [--json] <kernel-file>...` diffs `merge-base(base, head)..head`; exit 0 only when every
+ * listed file is format-equivalent, 1 otherwise, 2 on usage errors.
+ */
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { verifyFormatEquivalentTsAst } from './kernel-cosmetic-ast.ts'
+
+/** The formatter pin (binary version + config) is always read from this ref, never from the branch. */
+export const FORMATTER_REF = 'main'
+/** Any in-range edit to these fails the whole range closed (manifest scope / formatter rules). */
+const RANGE_GUARD_FILES = new Set(['scripts/kernel-manifest.json', '.oxfmtrc.json'])
+const TS_FILE_RE = /\.(?:ts|tsx|mts|cts)$/i
+const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+$/
+const GIT_MAX_BUFFER = 64 << 20
+
+export interface KernelFormatEquivalenceOptions {
+  rootDir: string
+  /** Base commit-ish; `null` (no resolvable base) keeps every file behavioral. */
+  baseRef: string | null
+  headRef: string
+  kernelFiles: readonly string[]
+}
+
+export interface KernelFormatEquivalenceResult {
+  formatEquivalent: string[]
+  behavioral: string[]
+  /** Why each behavioral file did not qualify (one entry per behavioral file). */
+  failures: Array<{ file: string; reason: string }>
+}
+
+type Outcome<T> = { ok: true; value: T } | { ok: false; reason: string }
+
+function git(rootDir: string, args: string[]): Outcome<string> {
+  const r = spawnSync('git', args, { cwd: rootDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER })
+  if (r.status === 0) return { ok: true, value: r.stdout }
+  return {
+    ok: false,
+    reason: `git ${args[0]} failed: ${(r.stderr || String(r.error ?? '')).trim().split('\n')[0]}`,
+  }
+}
+
+/** `main`'s pinned oxfmt: exact-semver pin in `main:package.json`, matching local binary, `main` config. */
+function loadPinnedFormatter(rootDir: string): Outcome<{ bin: string; config: string }> {
+  const pkg = git(rootDir, ['show', `${FORMATTER_REF}:package.json`])
+  if (!pkg.ok) return pkg
+  let pin: unknown
+  try {
+    pin = JSON.parse(pkg.value)?.devDependencies?.oxfmt
+  } catch (err) {
+    return { ok: false, reason: `${FORMATTER_REF}:package.json unparseable: ${String(err)}` }
+  }
+  if (typeof pin !== 'string' || !EXACT_SEMVER_RE.test(pin)) {
+    return {
+      ok: false,
+      reason: `${FORMATTER_REF}:package.json must pin oxfmt to an exact version (got ${String(pin)})`,
+    }
+  }
+  const bin = join(rootDir, 'node_modules', '.bin', 'oxfmt')
+  if (!existsSync(bin)) return { ok: false, reason: `pinned formatter missing: ${bin}` }
+  const ver = spawnSync(bin, ['--version'], { encoding: 'utf8' })
+  const got = /(\d+\.\d+\.\d+)/.exec(`${ver.stdout ?? ''}`)?.[1] ?? null
+  if (ver.status !== 0 || got !== pin) {
+    return { ok: false, reason: `oxfmt version drift: binary=${got ?? 'unknown'} pinned=${pin}` }
+  }
+  const config = git(rootDir, ['show', `${FORMATTER_REF}:.oxfmtrc.json`])
+  if (!config.ok) return config
+  try {
+    JSON.parse(config.value)
+  } catch (err) {
+    return { ok: false, reason: `${FORMATTER_REF}:.oxfmtrc.json unparseable: ${String(err)}` }
+  }
+  return { ok: true, value: { bin, config: config.value } }
+}
+
+/**
+ * Format `sources` (repo-relative path + contents) with `main`'s pinned oxfmt in one isolated batch.
+ * Returns the formatted bytes in input order; any formatter / pin failure fails the whole batch closed.
+ */
+export function formatWithPinnedOxfmt(
+  rootDir: string,
+  sources: ReadonlyArray<{ path: string; content: string }>,
+): Outcome<string[]> {
+  const formatter = loadPinnedFormatter(rootDir)
+  if (!formatter.ok) return formatter
+  const tmp = mkdtempSync(join(tmpdir(), 'kovo-kernel-fmt-eq-'))
+  try {
+    const configPath = join(tmp, 'oxfmtrc.json')
+    writeFileSync(configPath, formatter.value.config)
+    const rels = sources.map((src, i) => {
+      mkdirSync(join(tmp, `f${i}`))
+      const rel = join(`f${i}`, basename(src.path))
+      writeFileSync(join(tmp, rel), src.content)
+      return rel
+    })
+    const args = ['-c', configPath, '--disable-nested-config', '--write', ...rels]
+    const r = spawnSync(formatter.value.bin, args, {
+      cwd: tmp,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+    })
+    if (r.status !== 0) {
+      const detail = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim().split('\n')[0] ?? ''
+      return { ok: false, reason: `oxfmt exit=${r.status ?? 'signal'}: ${detail}` }
+    }
+    return { ok: true, value: rels.map(rel => readFileSync(join(tmp, rel), 'utf8')) }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+/** The dual predicate for one file: exact formatter proof AND strict paren-tolerant AST identity. */
+export function verifyFormatEquivalentPair(
+  file: string,
+  base: string,
+  head: string,
+  formattedBase: string,
+): Outcome<null> {
+  if (head !== formattedBase)
+    return { ok: false, reason: 'head is not byte-identical to pinned oxfmt(base)' }
+  const ast = verifyFormatEquivalentTsAst(file, base, head)
+  return ast.ok
+    ? { ok: true, value: null }
+    : { ok: false, reason: `strict AST: ${ast.reason ?? 'mismatch'}` }
+}
+
+/** Split touched kernel files into format-equivalent (review-exempt) vs. behavioral (fail-closed). */
+export function partitionFormatEquivalentKernelFiles(
+  opts: KernelFormatEquivalenceOptions,
+): KernelFormatEquivalenceResult {
+  const files = [...new Set(opts.kernelFiles)].sort()
+  const failures: Array<{ file: string; reason: string }> = []
+  const allBehavioral = (reason: string): KernelFormatEquivalenceResult => ({
+    formatEquivalent: [],
+    behavioral: files,
+    failures: files.map(file => ({ file, reason })),
+  })
+  if (files.length === 0) return { formatEquivalent: [], behavioral: [], failures }
+  if (!opts.baseRef) return allBehavioral('no base ref to prove formatting against')
+  const range = git(opts.rootDir, [
+    'diff',
+    '--no-renames',
+    '--name-status',
+    opts.baseRef,
+    opts.headRef,
+  ])
+  if (!range.ok) return allBehavioral(range.reason)
+  const status = new Map<string, string>()
+  for (const line of range.value.split('\n')) {
+    const [code = '', path = ''] = line.split('\t')
+    if (path) status.set(path, code)
+  }
+  const guardHit = [...status.keys()].find(p => RANGE_GUARD_FILES.has(p))
+  if (guardHit) return allBehavioral(`${guardHit} edited in range`)
+
+  const candidates: Array<{ path: string; base: string; head: string }> = []
+  for (const file of files) {
+    const reject = (reason: string) => failures.push({ file, reason })
+    if (status.get(file) !== 'M') {
+      reject(`status ${status.get(file) ?? 'unchanged'} (only in-place modifications qualify)`)
+    } else if (!TS_FILE_RE.test(file)) {
+      reject('only TypeScript kernel files can be proven format-equivalent')
+    } else {
+      const base = git(opts.rootDir, ['show', `${opts.baseRef}:${file}`])
+      const head = git(opts.rootDir, ['show', `${opts.headRef}:${file}`])
+      if (base.ok && head.ok) candidates.push({ path: file, base: base.value, head: head.value })
+      else reject(base.ok ? (head as { reason: string }).reason : base.reason)
+    }
+  }
+  const formatted = candidates.length
+    ? formatWithPinnedOxfmt(
+        opts.rootDir,
+        candidates.map(c => ({ path: c.path, content: c.base })),
+      )
+    : { ok: true as const, value: [] }
+  const formatEquivalent: string[] = []
+  candidates.forEach((c, i) => {
+    const verdict = formatted.ok
+      ? verifyFormatEquivalentPair(c.path, c.base, c.head, formatted.value[i]!)
+      : formatted
+    if (verdict.ok) formatEquivalent.push(c.path)
+    else failures.push({ file: c.path, reason: verdict.reason })
+  })
+  const behavioral = files.filter(f => !formatEquivalent.includes(f))
+  return { formatEquivalent, behavioral, failures }
+}
+
+export function main(argv: string[]): number {
+  let rootDir = process.cwd()
+  let baseRef: string | null = null
+  let headRef = 'HEAD'
+  let json = false
+  const files: string[] = []
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!
+    const value = (): string | null =>
+      argv[i + 1] && !argv[i + 1]!.startsWith('--') ? argv[++i]! : null
+    if (arg === '--json') json = true
+    else if (arg === '--base') baseRef = value()
+    else if (arg === '--head') headRef = value() ?? ''
+    else if (arg === '--root') rootDir = resolve(value() ?? '')
+    else if (arg.startsWith('--')) {
+      process.stderr.write(`kernel-format-equivalence: unknown argument ${arg}\n`)
+      return 2
+    } else files.push(arg)
+  }
+  if (!baseRef || !headRef || files.length === 0) {
+    process.stderr.write(
+      'usage: kernel-format-equivalence.ts --base <ref> [--head <ref>] [--root <dir>] [--json] <file>...\n',
+    )
+    return 2
+  }
+  const mergeBase = git(rootDir, ['merge-base', baseRef, headRef])
+  const result = partitionFormatEquivalentKernelFiles({
+    rootDir,
+    baseRef: mergeBase.ok ? mergeBase.value.trim() : null,
+    headRef,
+    kernelFiles: files,
+  })
+  const allEquivalent = result.behavioral.length === 0
+  if (json) process.stdout.write(`${JSON.stringify(result)}\n`)
+  else {
+    const lines = [
+      `kernel-format-equivalence: ${result.formatEquivalent.length}/${files.length} format-equivalent`,
+    ]
+    for (const f of result.failures) lines.push(`  behavioral ${f.file}: ${f.reason}`)
+    process.stdout.write(`${lines.join('\n')}\n`)
+  }
+  return allEquivalent ? 0 : 1
+}
+
+// realpath: a symlinked invocation must still run (never a silent exit 0 with no verdict).
+const entry = process.argv[1] ? realpathSync(resolve(process.argv[1])) : null
+if (entry && import.meta.url === pathToFileURL(entry).href) {
+  process.exit(main(process.argv.slice(2)))
+}
