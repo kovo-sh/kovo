@@ -28,7 +28,10 @@ import {
   type WorkerTaskRequest,
   type WorkerTaskResponse,
 } from './untrusted-compute-pool-contract.ts'
-import { resolveSearchRepoWorkerRequest } from './untrusted-compute-pool-search-repo.ts'
+import {
+  resolveSearchRepoWorkerRequest,
+  searchRepoHardTimeoutMs,
+} from './untrusted-compute-pool-search-repo.ts'
 
 interface PendingTask {
   id: string
@@ -108,10 +111,16 @@ function estimateBoundedPayloadBytes(value: unknown, limit: number): number {
 
 /**
  * Workers run with `env: {}`, so env-derived budgets must be resolved here on the host and carried in the payload.
+ * A kind with a cooperative deadline also floors the hard kill past it (`minTimeoutMs`) so it returns partial results.
  * Kinds without host-resolved budgets cross unchanged.
  */
-function resolveHostTaskPayload(kind: string, payload: unknown): unknown {
-  return kind === 'search_repo' ? resolveSearchRepoWorkerRequest(payload) : payload
+function resolveHostTask(
+  kind: string,
+  payload: unknown,
+): { payload: unknown; minTimeoutMs: number } {
+  if (kind !== 'search_repo') return { payload, minTimeoutMs: 0 }
+  const resolved = resolveSearchRepoWorkerRequest(payload)
+  return { payload: resolved, minTimeoutMs: searchRepoHardTimeoutMs(resolved) }
 }
 
 function reconstructWorkerError(errInfo: NonNullable<WorkerTaskResponse['error']>): Error {
@@ -223,12 +232,13 @@ export class UntrustedComputePool {
       return Promise.reject(new UntrustedComputeAbortedError())
     }
 
-    let payload: unknown
+    let hostTask: ReturnType<typeof resolveHostTask>
     try {
-      payload = resolveHostTaskPayload(kind, rawPayload)
+      hostTask = resolveHostTask(kind, rawPayload)
     } catch (err) {
       return Promise.reject(err)
     }
+    const { payload, minTimeoutMs } = hostTask
 
     const maxPayloadBytes = clampInt(
       opts.maxPayloadBytes,
@@ -241,7 +251,10 @@ export class UntrustedComputePool {
       return Promise.reject(new UntrustedComputePayloadTooLargeError(payloadBytes, maxPayloadBytes))
     }
 
-    const timeoutMs = clampInt(opts.timeoutMs, this.defaultTimeoutMs, 10, 120_000)
+    const timeoutMs = Math.max(
+      clampInt(opts.timeoutMs, this.defaultTimeoutMs, 10, 120_000),
+      minTimeoutMs,
+    )
     return new Promise<TResult>((resolve, reject) => {
       const task: PendingTask = {
         id: randomUUID(),
