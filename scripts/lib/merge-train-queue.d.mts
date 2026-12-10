@@ -26,3 +26,14 @@ export declare function redLockFields(diag: {
   readonly failedTests: readonly string[]
   readonly error: string
 }): string
+/** One merge-train ticket (fields the export radar reads; the queue carries more). */
+export interface MergeTrainTicket {
+  readonly branch: string
+  readonly sha: string
+  readonly state: 'queued' | 'in_flight' | 'landed' | 'failed'
+}
+export declare function queuePath(env?: Record<string, string | undefined>): string
+export declare function readQueue(file?: string): {
+  readonly schema: string
+  readonly entries: readonly MergeTrainTicket[]
+}
