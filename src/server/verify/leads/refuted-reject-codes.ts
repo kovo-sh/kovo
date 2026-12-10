@@ -449,6 +449,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   tenant_context_operation_mismatch: true,
   tenant_context_request_mismatch: true,
   tenant_mismatch: true,
+  timing_dose_bare_scalar_carrier: true,
   timing_dose_baseline_drift: true,
   timing_dose_insufficient_doses: true,
   timing_dose_insufficient_samples: true,

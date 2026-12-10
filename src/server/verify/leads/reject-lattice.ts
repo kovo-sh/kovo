@@ -149,6 +149,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   xss_nonce_run_mismatch: I,
   timing_dose_malformed_input: I,
   timing_dose_sample_cap_exceeded: I,
+  timing_dose_carrier_unbound: I,
+  timing_dose_carrier_frame_drift: I,
   sca_malformed_input: I,
   signed_url_policy_malformed_input: I,
   xff_malformed_input: I,

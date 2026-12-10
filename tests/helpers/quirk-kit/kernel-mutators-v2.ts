@@ -305,7 +305,12 @@ export const timingDose = spec<TdP>('timing_dose', {
   run: p => {
     const trials = p.order.map((di, i) => {
       const d = p.doses[di]!
-      return { seq: p.seq0 + i, doseSeconds: d, latencyMs: latency(p, d, i) }
+      return {
+        seq: p.seq0 + i,
+        doseSeconds: d,
+        latencyMs: latency(p, d, i),
+        carrierArgs: [`1' OR pg_sleep(${d}) --`],
+      }
     })
     if (p.rev) trials.reverse()
     return TD.evaluateTimingDose({ mechanism: p.mechanism, trials })
