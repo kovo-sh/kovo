@@ -8,10 +8,9 @@
  *   - repo: `whitebox` mounts a CoW clone under the project's `/repos` root (`rt.repo` reads it) and removes it on
  *     dispose; `blackbox` binds no repo port.
  *   - LLM: `cassette` hands the engine the seam's own provider port through the cassette observer.
- *   - `run_cell.executions` per cell; `scripts/run-cell.ts` drives the same bindings in a real child process.
+ *   - `run_cell.executions` per cell.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -264,52 +263,5 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(result.stopReason, 'engine_error')
     assert.match(result.error ?? '', /no live LLM port bound/)
     assert.equal(result.engine, null)
-  })
-})
-
-describe('scripts/run-cell.ts white-box + cassette record (real process)', () => {
-  it('binds repo, browser and the recording cassette through runCell', async () => {
-    const dir = tempDir('run-cell-contract-cli-')
-    const storage = new Store(dir)
-    await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
-    storage.close()
-    const cellJson = join(dir, 'cell.json')
-    writeFileSync(
-      cellJson,
-      JSON.stringify({
-        target: origin,
-        environment: 'local-lab',
-        capabilityTier: 2,
-        personas: PERSONAS,
-      }),
-    )
-    const cassettes = tempDir('run-cell-contract-cassettes-')
-    const args = ['scripts/run-cell.ts', '--cell-json', cellJson, '--data-dir', dir]
-    args.push('--duration-sec', '3', '--repo-dir', makeRepo(), '--record-cassettes', cassettes)
-    const child = spawn(process.execPath, args, {
-      env: { ...process.env, KOVO_DATA_DIR: dir },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (c: Buffer) => (stdout += c.toString()))
-    child.stderr.on('data', (c: Buffer) => (stderr += c.toString()))
-    const code = await new Promise<number | null>(r => child.on('close', r))
-    const result = JSON.parse(stdout) as Record<string, unknown>
-    // The production swarm's first LLM turn hits the refused inert profile: a typed engine error, exit 1.
-    assert.equal(result.stopReason, 'engine_error', stderr)
-    assert.equal(code, 1)
-    assert.equal(result.cassetteMode, 'record')
-    assert.match(String(result.cassettePath), /__/)
-    const counters = result.hostCounters as Record<string, number>
-    assert.equal(counters['run_cell.executions'], 1)
-    assert.equal(counters['run_cell.llm_cassette_record'], 1)
-    assert.equal(counters['seam.in_process.repo_whitebox'], 1)
-    assert.equal(
-      counters['seam.browser_bound'],
-      1,
-      'the app runtime ScopedBrowser binds like Execution',
-    )
-    assert.doesNotMatch(stdout + stderr, new RegExp(TOKEN), 'persona secret never printed')
   })
 })

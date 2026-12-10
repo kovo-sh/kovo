@@ -1074,7 +1074,8 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle"
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {

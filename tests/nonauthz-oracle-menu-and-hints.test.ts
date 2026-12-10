@@ -21,6 +21,7 @@ const ORIGIN = 'http://127.0.0.1:4100'
 const core = {
   runId: 'run-menu-hints',
   evidence: { kind: 'unbound', reason: 'fact_log_unbound' },
+  fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },
   personaMap: new Map([
     ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
   ]),

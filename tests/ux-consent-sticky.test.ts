@@ -14,7 +14,10 @@ import { runModeOf } from '../src/components/run-state.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-const CONSENT_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent.tsx')
+// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
+const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
+const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -190,7 +193,7 @@ function loadConsentHelper<T>(consentSrc: string, name: string, preamble = ''): 
 
 describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact Header', { timeout: 90_000 }, () => {
   it('unit: suppresses built-in preset goals, preserves custom goals, and formats live sticky summary', () => {
-    const consentSrc = readFileSync(CONSENT_PATH, 'utf8')
+    const consentSrc = readConsentSources()
     assert.doesNotMatch(
       consentSrc,
       /Subdomain discovery found \$\{plural\(hosts\.length, 'candidate host'\)\} for/,
@@ -227,7 +230,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
     assert.equal(isCustomRunGoal('   '), false)
     assert.equal(isCustomRunGoal('Focus on billing checkout IDOR and tenant isolation'), true)
 
-    const draftScanModeMatch = /function draftScanMode[\s\S]*?\n\}/.exec(consentSrc)
+    const draftScanModeMatch = /function draftScanMode[\s\S]*?\n\}\n/.exec(consentSrc)
     assert.ok(draftScanModeMatch, 'Expected draftScanMode helper')
     const summaryPreamble = `
       const plural = (n, word) => n + ' ' + (n === 1 ? word : word + 's');

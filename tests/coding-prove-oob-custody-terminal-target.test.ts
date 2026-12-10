@@ -202,6 +202,7 @@ async function proveOob(
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
     originQuiesce: proveHostTestPorts().originQuiesce,
+    fsSentinels: proveHostTestPorts().fsSentinels,
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -342,6 +343,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
       originQuiesce: proveHostTestPorts().originQuiesce,
+      fsSentinels: proveHostTestPorts().fsSentinels,
     })
     const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })

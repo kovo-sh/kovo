@@ -40,6 +40,7 @@ import {
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
 import { PassiveRunFactsLedger } from '../../core/coverage/host-run-telemetry.ts'
 import type {
+  CoverageObligation,
   KovoEngine,
   KovoEngineConfig,
   KovoEngineResult,
@@ -47,11 +48,15 @@ import type {
   RuntimeCoverageSummary,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
+import type { CoverageSummary, LedgerObligation } from '../../core/coverage/coverage-summary.ts'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
-import { RootOrchestrator, type RootOrchestrationHost } from './root-orchestration.ts'
+import {
+  RootOrchestrator,
+  type OracleClassSplit,
+  type RootOrchestrationHost,
+} from './root-orchestration.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
 import {
@@ -210,19 +215,38 @@ async function renderRootBriefFor(i: RootBriefInput): Promise<string> {
   })
 }
 
+/** Per-oracle confirmations split by the shared non-AuthZ classifier (footer facts and the engine result). */
+function oracleClassSplit(byOracle: Readonly<Record<string, number>>): OracleClassSplit {
+  let authz = 0
+  let nonAuthz = 0
+  for (const [oracle, n] of Object.entries(byOracle))
+    if (isSwarmNonAuthzOracle(oracle)) nonAuthz += n
+    else authz += n
+  return { authz, nonAuthz }
+}
+
+/** The host ledger's frontier rows are `LedgerObligation`s (their seed `kind` and `handlerRef` ride the port row). */
+function isLedgerObligation(o: CoverageObligation): o is LedgerObligation {
+  return 'kind' in o && 'handlerRef' in o
+}
+
 /**
- * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): tier-0
- * obligations still owed an attempt and inspected / seeded source modules. A runtime that tracks no ledger (or whose
- * summary carries no source-module progress) reports `0` and `0/0`, counted once as `root.coverage_facts_untracked`.
+ * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open
+ * frontier (tier-0 obligations and unattempted `$0` sink-hypothesis leads, frontier order) and inspected / seeded
+ * source modules. A runtime that tracks no ledger (or whose summary carries no source-module progress) reports an
+ * empty frontier and `0/0`, counted once as `root.coverage_facts_untracked`.
  */
 function rootCoverageFacts(
   srt: MinimalSwarmRuntime,
   counter: Counter,
-): Pick<RootOrchestrationHost, 'tier0OpenCount' | 'sourceModulesProgress'> {
+): Pick<RootOrchestrationHost, 'openFrontier' | 'sourceModulesProgress'> {
   const read = srt.getCoverageSummary?.bind(srt)
   if (read === undefined || !hasSourceModuleProgress(read())) {
     counter('root.coverage_facts_untracked')
-    return { tier0OpenCount: () => 0, sourceModulesProgress: () => ({ inspected: 0, total: 0 }) }
+    return {
+      openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
+      sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
+    }
   }
   const full = (): CoverageSummary => {
     const summary = read()
@@ -231,7 +255,16 @@ function rootCoverageFacts(
     return summary
   }
   return {
-    tier0OpenCount: () => full().frontier.pending.filter(o => o.tier === 0).length,
+    openFrontier: () => {
+      const pending = full().frontier.pending.map(o => {
+        if (!isLedgerObligation(o)) throw new Error('coverage frontier row lost its ledger kind')
+        return o
+      })
+      return {
+        tier0Open: pending.filter(o => o.tier === 0),
+        unprobedSinkLeads: pending.filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0),
+      }
+    },
     sourceModulesProgress: () => {
       const { inspected, total } = full().sourceModules
       return { inspected, total }
@@ -277,12 +310,16 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
       withinBudget: () => gate.open(),
       onTurnBudget: () => gate.stop('turn_budget'),
     })
-    // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before).
-    let provesRun = 0
+    // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before),
+    // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
+    const provesRun = { authz: 0, nonAuthz: 0 }
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: input => {
-        if (input.dryRun !== true) provesRun += 1 // a static dry run proves nothing
+        // a static dry run proves nothing
+        if (input.dryRun !== true)
+          if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
+          else provesRun.authz += 1
         return srt.kernel.runProofScript(input)
       },
     }
@@ -320,8 +357,9 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         isRunning: id => p.isRunning(id),
         activeChildren: () => p.busy,
         waitForWorkers: waitSec => p.waitForWorkers(waitSec),
-        provesRun: () => provesRun,
-        confirmedCount: () => ctx.board.confirmedCount,
+        provesRun: () => ({ ...provesRun }),
+        // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
+        confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
         ...rootCoverageFacts(srt, counter),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
@@ -498,16 +536,13 @@ async function runCodingSwarmCoordinator(
   counter('role.worker_calls', b.workerCalls)
   counter('role.coordinator_spend_micro_usd', Math.round(b.coordinatorUsd * 1e6))
   counter('role.worker_spend_micro_usd', Math.round(b.workerUsd * 1e6))
-  const byOracle = Object.entries(ledger.confirmedByOracle)
+  const split = oracleClassSplit(ledger.confirmedByOracle)
   return {
     engineId: CODING_SWARM_COORDINATOR_ID,
     target: cfg.target,
-    confirmedCount: byOracle.reduce((n, [, k]) => n + k, 0),
-    nonAuthzConfirmedCount: byOracle.reduce(
-      (n, [o, k]) => (isSwarmNonAuthzOracle(o) ? n + k : n),
-      0,
-    ),
-    confirmedByOracle: Object.fromEntries(byOracle),
+    confirmedCount: split.authz + split.nonAuthz,
+    nonAuthzConfirmedCount: split.nonAuthz,
+    confirmedByOracle: { ...ledger.confirmedByOracle },
     distinct2xxOps: ledger.ok2xxOps.size,
     twoXxRate: ledger.sends > 0 ? ledger.sends2xx / ledger.sends : 0,
     turnsUsed: ledger.turns,

@@ -536,7 +536,9 @@ test('U3: single shared expiry clock lives in RunDataProvider (exact next-expiry
 // ============================================================================
 
 test('U4: server computes authoritative PSL scope ranking and consent.tsx no longer imports public-suffix-list.ts', () => {
-  const consentSrc = readRepo('src/components/run/views/consent.tsx')
+  const consentSrc = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+    .map(f => readRepo(`src/components/run/views/${f}`))
+    .join('\n')
   assert.equal(
     consentSrc.includes('public-suffix-list'),
     false,

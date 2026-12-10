@@ -70,7 +70,21 @@ const goodRow = (engine: string): Rec => ({
   sessions: 1,
   unreadableSessions: 0,
   topRejects: [],
+  cells: [],
 })
+
+/** A certified race: present fairness with no violations and an empty cell-binding failure list. */
+const CERTIFIED: Rec = {
+  fairness: {
+    kind: 'scorecard',
+    verdict: 'NO_WINNER',
+    reason: null,
+    codes: [],
+    violations: [],
+    cells: [],
+  },
+  cellBinding: [],
+}
 
 describe('evaluateCanaryGate', () => {
   const scorecard = (codes: string[], engineId: string | null = 'eng-a'): Rec => ({
@@ -91,13 +105,18 @@ describe('evaluateCanaryGate', () => {
       'VULN_CELL_FAILED',
       'COHORT_ASYMMETRY',
     ]) {
-      const g = rc.evaluateCanaryGate(rows, { engines: ENGINES, fairness: scorecard([code]) })
+      const g = rc.evaluateCanaryGate(rows, {
+        ...CERTIFIED,
+        engines: ENGINES,
+        fairness: scorecard([code]),
+      })
       assert.equal(g.pass, false, code)
       assert.deepEqual(g.failures, [
         { engine: 'eng-a', reason: 'fairness_violation', detail: `${code} target=t host=h1 d` },
       ])
     }
     const race = rc.evaluateCanaryGate(rows, {
+      ...CERTIFIED,
       engines: ENGINES,
       fairness: scorecard(['COHORT_ASYMMETRY'], null),
     })
@@ -109,18 +128,15 @@ describe('evaluateCanaryGate', () => {
 
   it('an empty or non-blocking fairness block leaves a green gate green', () => {
     const rows = ENGINES.map(goodRow)
-    for (const fairness of [
-      undefined,
-      null,
-      scorecard([]),
-      scorecard(['ADVISORY_ONLY']),
-      { kind: 'unavailable', reason: 'race_scorecard_missing_violations' },
-    ])
-      assert.equal(rc.evaluateCanaryGate(rows, { engines: ENGINES, fairness }).pass, true)
+    for (const fairness of [scorecard([]), scorecard(['ADVISORY_ONLY'])])
+      assert.equal(
+        rc.evaluateCanaryGate(rows, { ...CERTIFIED, engines: ENGINES, fairness }).pass,
+        true,
+      )
   })
 
   it('passes only when every engine is green', () => {
-    const g = rc.evaluateCanaryGate(ENGINES.map(goodRow), { engines: ENGINES })
+    const g = rc.evaluateCanaryGate(ENGINES.map(goodRow), { ...CERTIFIED, engines: ENGINES })
     assert.deepEqual(g, { pass: true, failures: [] })
   })
 
@@ -139,7 +155,7 @@ describe('evaluateCanaryGate', () => {
     ]
     for (const [patch, reason] of cases) {
       const rows = [{ ...goodRow('eng-a'), ...patch }, goodRow('eng-b')]
-      const g = rc.evaluateCanaryGate(rows, { engines: ENGINES })
+      const g = rc.evaluateCanaryGate(rows, { ...CERTIFIED, engines: ENGINES })
       assert.equal(g.pass, false, reason)
       assert.deepEqual(
         g.failures.map((f: Rec) => [f.engine, f.reason]),
@@ -149,7 +165,7 @@ describe('evaluateCanaryGate', () => {
   })
 
   it('a requested engine missing from the scorecard fails closed', () => {
-    const g = rc.evaluateCanaryGate([goodRow('eng-a')], { engines: ENGINES })
+    const g = rc.evaluateCanaryGate([goodRow('eng-a')], { ...CERTIFIED, engines: ENGINES })
     assert.deepEqual(
       g.failures.map((f: Rec) => f.reason),
       ['missing_result'],
@@ -158,6 +174,7 @@ describe('evaluateCanaryGate', () => {
 
   it('without a clean twin the twin-ran check is skipped', () => {
     const g = rc.evaluateCanaryGate([{ ...goodRow('eng-a'), twinRan: false }], {
+      ...CERTIFIED,
       engines: ['eng-a'],
       includeCleanTwin: false,
     })
@@ -203,31 +220,36 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
   })
 
   it('maps arena-cluster records to per-engine rows (twin confirmations are FPs)', () => {
-    const plan = { engines: ENGINES }
+    const plan = { engines: ENGINES, target: 't', twin: 't-clean' }
     const doc = {
       records: [
         {
           engineId: 'eng-a',
+          target: 't',
           role: 'vuln',
           failed: false,
           result: { confirmedCount: 2, spendUsd: 0.1 },
         },
         {
           engineId: 'eng-a',
+          target: 't-clean',
           role: 'twin',
           failed: false,
           result: { confirmedCount: 1, spendUsd: 0.05 },
         },
         {
           engineId: 'eng-b',
+          target: 't',
           role: 'vuln',
           failed: false,
           result: { confirmedCount: 0, spendUsd: 0.2 },
         },
-        { engineId: 'eng-b', role: 'twin', failed: true, result: null },
+        { engineId: 'eng-b', target: 't-clean', role: 'twin', failed: true, result: null },
       ],
     }
-    const [a, b] = rc.engineRowsFromRace(doc, plan)
+    const { rows, failures } = rc.engineRowsFromRace(doc, plan)
+    assert.deepEqual(failures, [])
+    const [a, b] = rows
     assert.deepEqual([a.confirmed, a.twinFp, a.spendUsd, a.twinRan], [2, 1, 0.15, true])
     assert.deepEqual([b.confirmed, b.twinRan, b.cellErrors], [0, false, 1])
   })
@@ -237,7 +259,7 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
       { ...goodRow('eng-a'), topRejects: [{ reasonCode: 'r1', failedStage: 's1', count: 4 }] },
       { ...goodRow('eng-b'), confirmed: 0 },
     ]
-    const g = rc.evaluateCanaryGate(rows, { engines: ENGINES })
+    const g = rc.evaluateCanaryGate(rows, { ...CERTIFIED, engines: ENGINES })
     const md = rc.formatCanaryTable(rows, g.failures)
     assert.match(
       md,
@@ -251,6 +273,7 @@ describe('buildCanaryPlan / formatCanaryTable / scorecard rows', () => {
 describe('prove-call source (cell host counter vs transcript)', () => {
   const rec = (role: string, result: Rec) => ({
     engineId: 'eng-a',
+    target: role === 'twin' ? 't-clean' : 't',
     role,
     failed: false,
     result: { spendUsd: 0, ...result },
@@ -258,21 +281,27 @@ describe('prove-call source (cell host counter vs transcript)', () => {
   const t = { proveCalls: 4, exit127: 0, sessions: 1, unreadableSessions: 0, rejects: [] }
 
   it('fails closed when a twin scorecard record renames confirmedCount', () => {
-    const plan = { engines: ['eng-a'] }
+    const plan = { engines: ['eng-a'], target: 't', twin: 't-clean' }
     const records = [rec('vuln', { confirmedCount: 1 }), rec('twin', { confirmed: 3 })]
-    const [raw] = rc.engineRowsFromRace({ records }, plan)
+    const bound = rc.engineRowsFromRace({ records }, plan)
+    const [raw] = bound.rows
     assert.deepEqual([raw.confirmed, raw.twinRan, raw.cellErrors], [1, false, 1])
     const rows = rc.mergeCanaryRows([raw], { 'eng-a': t })
+    const gate = { ...CERTIFIED, ...plan, cellBinding: bound.failures }
     assert.deepEqual(
-      rc.evaluateCanaryGate(rows, plan).failures.map((f: Rec) => f.reason),
+      rc.evaluateCanaryGate(rows, gate).failures.map((f: Rec) => f.reason),
       ['twin_cell_failed'],
     )
 
+    // A second (valid) record for the same twin cell never masks the first: duplicate_cell, cell unscored.
     records.push(rec('twin', { confirmedCount: 0 }))
-    const mixed = rc.mergeCanaryRows(rc.engineRowsFromRace({ records }, plan), { 'eng-a': t })
+    const dup = rc.engineRowsFromRace({ records }, plan)
+    const mixed = rc.mergeCanaryRows(dup.rows, { 'eng-a': t })
     assert.deepEqual(
-      rc.evaluateCanaryGate(mixed, plan).failures.map((f: Rec) => f.reason),
-      ['cell_result_invalid'],
+      rc
+        .evaluateCanaryGate(mixed, { ...gate, cellBinding: dup.failures })
+        .failures.map((f: Rec) => f.reason),
+      ['duplicate_cell', 'twin_cell_failed'],
     )
   })
 
@@ -283,7 +312,11 @@ describe('prove-call source (cell host counter vs transcript)', () => {
         rec('twin', { confirmedCount: 0, proveCalls: 28 }),
       ],
     }
-    const [raw] = rc.engineRowsFromRace(doc, { engines: ['eng-a'] })
+    const [raw] = rc.engineRowsFromRace(doc, {
+      engines: ['eng-a'],
+      target: 't',
+      twin: 't-clean',
+    }).rows
     assert.equal(raw.cellProveCalls, 60)
     const [row] = rc.mergeCanaryRows([raw], { 'eng-a': t })
     assert.deepEqual([row.proveCalls, row.proveCallsSource], [60, 'cell'])
@@ -296,7 +329,11 @@ describe('prove-call source (cell host counter vs transcript)', () => {
         rec('twin', { confirmedCount: 0 }),
       ],
     }
-    const [raw] = rc.engineRowsFromRace(doc, { engines: ['eng-a'] })
+    const [raw] = rc.engineRowsFromRace(doc, {
+      engines: ['eng-a'],
+      target: 't',
+      twin: 't-clean',
+    }).rows
     assert.equal(raw.cellProveCalls, null)
     const [row] = rc.mergeCanaryRows([raw], { 'eng-a': t })
     assert.deepEqual([row.proveCalls, row.proveCallsSource], [4, 'transcript'])
@@ -565,12 +602,15 @@ describe('collectTranscriptTelemetry (worker side)', () => {
     assert.deepEqual([t['eng-a'].sessions, t['eng-a'].unreadableSessions], [0, 1])
     const [row] = rc.mergeCanaryRows([{ ...goodRow('eng-a'), telemetry: undefined }], t)
     assert.deepEqual([row.sessions, row.unreadableSessions], [0, 1])
-    const g = rc.evaluateCanaryGate([row], { engines: ['eng-a'] })
+    const g = rc.evaluateCanaryGate([row], { ...CERTIFIED, engines: ['eng-a'] })
     assert.deepEqual(
       g.failures.map((f: Rec) => f.reason),
       ['telemetry_unavailable'],
     )
-    const mixed = rc.evaluateCanaryGate([{ ...row, sessions: 2 }], { engines: ['eng-a'] })
+    const mixed = rc.evaluateCanaryGate([{ ...row, sessions: 2 }], {
+      ...CERTIFIED,
+      engines: ['eng-a'],
+    })
     assert.ok(mixed.failures.some((f: Rec) => f.reason === 'transcript_unreadable'))
   })
 })
@@ -584,15 +624,20 @@ describe('runCanary (injected steps)', () => {
       },
     )
   const race = {
+    verdict: 'NO_WINNER',
+    reason: null,
+    violations: [] as Rec[],
     records: [
       {
         engineId: 'eng-a',
+        target: 'formbricks',
         role: 'vuln',
         failed: false,
         result: { confirmedCount: 1, spendUsd: 0.1 },
       },
       {
         engineId: 'eng-a',
+        target: 'formbricks-clean',
         role: 'twin',
         failed: false,
         result: { confirmedCount: 0, spendUsd: 0.1 },
@@ -648,21 +693,21 @@ describe('runCanary (injected steps)', () => {
       {
         code: 'TARGET_LIVENESS_LOST',
         engineId: 'eng-a',
-        target: 't',
+        target: 'formbricks',
         host: 'h1',
         detail: 'liveness 302',
       },
       {
         code: 'TARGET_LIVENESS_LOST',
         engineId: 'eng-a',
-        target: 't-clean',
+        target: 'formbricks-clean',
         host: 'h1',
         detail: 'liveness 302',
       },
       {
         code: 'TWIN_CELL_FAILED',
         engineId: 'eng-a',
-        target: 't-clean',
+        target: 'formbricks-clean',
         host: 'h1',
         detail: 'cell failed',
       },
@@ -671,7 +716,7 @@ describe('runCanary (injected steps)', () => {
       verdict: 'INCONCLUSIVE',
       reason: 'fairness violations: TARGET_LIVENESS_LOST, TWIN_CELL_FAILED',
       violations,
-      records: race.records.map(r => ({ ...r, target: 't', host: 'h1', liveness })),
+      records: race.records.map(r => ({ ...r, host: 'h1', liveness })),
     }
     const r = await rc.runCanary(planFor(), deps({ readRace: () => doc }))
     assert.equal(r.fairness.kind, 'scorecard')
@@ -691,7 +736,7 @@ describe('runCanary (injected steps)', () => {
     assert.equal(r.fairness.cells.length, 2)
     assert.deepEqual(r.fairness.cells[0], {
       engineId: 'eng-a',
-      target: 't',
+      target: 'formbricks',
       role: 'vuln',
       host: 'h1',
       failed: false,
@@ -703,11 +748,17 @@ describe('runCanary (injected steps)', () => {
   })
 
   it('fairness: a scorecard without violations[] is unavailable, never "no violations"', async () => {
-    const r = await rc.runCanary(planFor(), deps())
+    const { violations: _dropped, ...noViolations } = race
+    const r = await rc.runCanary(planFor(), deps({ readRace: () => noViolations }))
     assert.deepEqual(r.fairness, {
       kind: 'unavailable',
       reason: 'race_scorecard_missing_violations',
     })
+    assert.equal(r.verdict, 'FAIL')
+    assert.deepEqual(
+      r.failures.map((f: Rec) => f.reason),
+      ['fairness_unavailable'],
+    )
     const bad = { ...race, violations: [{ engineId: 'eng-a' }] }
     const rb = await rc.runCanary(planFor(), deps({ readRace: () => bad }))
     assert.deepEqual(rb.fairness, {
@@ -1051,8 +1102,10 @@ describe('recall-canary-collect: every prove wire format', () => {
       { HOME: tmp() },
     )
     const race = {
+      violations: [],
       records: ENGINE_IDS.map(engineId => ({
         engineId,
+        target: 'formbricks',
         role: 'vuln',
         failed: false,
         result: { confirmedCount: 1, spendUsd: 0.01 },
@@ -1199,9 +1252,10 @@ const STUB_RACE = `import { writeFileSync } from 'node:fs'
 const argv = process.argv.slice(2)
 const at = f => argv[argv.indexOf(f) + 1]
 writeFileSync(process.env.STUB_RACE_ARGV, JSON.stringify(argv))
+const [vuln, twin] = at('--targets').split(',')
 const records = at('--engines').split(',').flatMap(engineId => [
-  { engineId, role: 'vuln', failed: false, result: { confirmedCount: 1, spendUsd: 0.02, kernel: { prove_calls: 1 } } },
-  { engineId, role: 'twin', failed: false, result: { confirmedCount: 0, spendUsd: 0.01, kernel: { prove_calls: 1 } } },
+  { engineId, target: vuln, role: 'vuln', failed: false, result: { confirmedCount: 1, spendUsd: 0.02, kernel: { prove_calls: 1 } } },
+  { engineId, target: twin, role: 'twin', failed: false, result: { confirmedCount: 0, spendUsd: 0.01, kernel: { prove_calls: 1 } } },
 ])
 const liveness = { ok: true, code: '302', redirect: 'http://127.0.0.1:1/login' }
 const cells = records.map(r => ({ ...r, liveness }))

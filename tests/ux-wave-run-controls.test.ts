@@ -11,6 +11,10 @@ import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-boar
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
+// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
+const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
+const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 function makeStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ux-run-controls-'))
@@ -264,7 +268,7 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
   ) => string[]
 
   const defaultScopeAssetIds = loadExportedTsxFn<DefaultScopeFn>(
-    'src/components/run/views/consent.tsx',
+    'src/components/run/views/consent-scope-model.ts',
     'defaultScopeAssetIds',
   )
 
@@ -417,7 +421,7 @@ test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () =>
   assert.match(headerSrc, /hasRunningLab/)
   assert.match(headerSrc, /Stop lab & delete run/)
 
-  const consentSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/consent.tsx'), 'utf8')
+  const consentSrc = readConsentSources()
   assert.doesNotMatch(consentSrc, /workerMaxTurns|workerConcurrency/, 'ScopeCard KV must omit Workers / Max turns')
   assert.match(consentSrc, /\{!discovery && <button[\s\S]*?\{editing \? 'Reset hosts' : 'Edit scope'\}/, 'Edit scope button must be hidden during phase === consent')
   assert.match(consentSrc, /<ScopeCard[\s\S]*?inDialog[\s\S]*?scopeOnly/, 'ScopeOverlay must render scopeOnly (hosts + personas + tier only)')

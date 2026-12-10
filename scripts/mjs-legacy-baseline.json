@@ -7,7 +7,6 @@
     "scripts/check-oxfmt-changed.mjs",
     "scripts/check-worker-brief.mjs",
     "scripts/ci-auto-heal.mjs",
-    "scripts/core3-pin-loop.mjs",
     "scripts/coverage-factory-daemon.mjs",
     "scripts/coverage-gap-audit.mjs",
     "scripts/coverage-gt-cert.mjs",
@@ -88,12 +87,10 @@
     "scripts/pool-kvm-run.mjs",
     "scripts/pool-scheduler.mjs",
     "scripts/preflight-provider-canary.mjs",
-    "scripts/race-workers.mjs",
     "scripts/recall-canary.mjs",
     "scripts/recall-death-map.mjs",
     "scripts/recall-factory.mjs",
     "scripts/recall-feeder.mjs",
-    "scripts/recall-ladder.mjs",
     "scripts/recall-merge-sweeper.mjs",
     "scripts/rolling-app-probe.mjs",
     "scripts/run-babysitter.mjs",
@@ -102,14 +99,12 @@
     "scripts/shadow-ci-sentinel.mjs",
     "scripts/shadow-warm-farm-sentinel.mjs",
     "scripts/single-read-diet-gate.mjs",
-    "scripts/swarm-scheduler.mjs",
     "scripts/sync-priorities.mjs",
     "scripts/sync-remote-main.mjs",
     "scripts/tight-loop.mjs",
     "scripts/velocity-gate.mjs",
     "scripts/velocity-watchdog.mjs",
     "scripts/warm-farm-cassette-replay.mjs",
-    "scripts/wave-forensics-summary.mjs",
-    "scripts/wave-post-review.mjs"
+    "scripts/wave-forensics-summary.mjs"
   ]
 }

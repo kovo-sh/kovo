@@ -57,7 +57,6 @@ import {
   type RuntimeWorkspaceSessions,
 } from './kovo-scan-runtime-sandbox.ts'
 import {
-  createRuntimeSharedPlaneSeeder,
   createRuntimeSurfaceBinding,
   type RuntimeSurfaceDeps,
   type RuntimeSurfaceSpec,
@@ -68,6 +67,7 @@ import { LlmBudgetExceededError } from '../core/ports/kovo-scan-runtime.ts'
 import { barrierQuiescePort, createCodingProveHost } from '../verify/coding-prove/index.ts'
 import { camGuardAnchorPortOf } from '../discovery/audit/cam-guard-anchor-verifier.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
+import type { ProveFsSentinelPort } from '../verify/coding-prove/prove-host-ports.ts'
 import {
   bindBrokerOobCustody,
   type ProveOobBroker,
@@ -297,6 +297,11 @@ export interface KovoScanRuntimeOptions {
   readonly coverageResume?: unknown
   /** Live canary broker backing `oob_custody` rounds; absent => OOB rounds settle `verify_backend_unavailable`. */
   readonly oobBroker?: RuntimeOobBroker
+  /**
+   * Where `kovo.mint('fsSentinel')` plants (`labFsSentinelPortOf(mount)` for a containerized lab target); absent => the
+   * target is host-colocated (`host_local_tmp`: in-process / loopback fixture sharing the host filesystem).
+   */
+  readonly fsSentinel?: ProveFsSentinelPort
 }
 
 export interface HostedKovoScanRuntime extends KovoScanRuntime {
@@ -431,7 +436,7 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const shell = createRuntimeSandboxBinding(
     opts.shellSession,
     bump,
-    createRuntimeSharedPlaneSeeder(opts.repoDir ?? null, bump), // `/kovo-shared` topology docs (production parity)
+    sharedDir => surface.seedSharedPlane(sharedDir), // `/kovo-shared` topology + static-lead JSONL (prod parity)
     opts.workspaceSessions,
   )
   const coverage = createRuntimeCoverageBinding({
@@ -617,6 +622,10 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
     endSession: session => releaseHostedSessionJars([cookieJars, csrfJars], session),
     // Proof rounds hold an exclusive lease on the run's ONE barrier; their hops re-enter it on the `hosted:prove` lane.
     originQuiesce: barrierQuiescePort(quiesce, 'hosted:prove' satisfies HostedHopLane),
+    fsSentinels: opts.fsSentinel ?? {
+      kind: 'host_local_tmp',
+      reason: 'hosted_runtime_colocated_target',
+    },
     // No bound canary broker: OOB-rule rounds settle glue `verify_backend_unavailable` (fail closed).
     oobCustody: opts.oobBroker
       ? bindBrokerOobCustody(opts.oobBroker, runId, origin)

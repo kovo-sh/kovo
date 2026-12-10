@@ -39,7 +39,7 @@
  *     `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <bypass-case-id>` whose case
  *     is a rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) at HEAD.
  *   - `--fail-on-pending` / `--list-pending` scan history (default: the larger of the last 500 commits and
- *     everything since the latest reachable semver tag; `--since <ref>` overrides) for unclosed post-reviews.
+ *     everything since the latest reachable semver tag) for unclosed post-reviews.
  *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates default-ON flips
  *     (`scripts/verify-flip-gates.sh`) and `release-kovo` cuts. A closing commit that is a strict ancestor of
  *     the pending commit never counts (no pre-dated / reused-ID closures).
@@ -47,11 +47,9 @@
  * Non-kernel diffs pass cleanly in milliseconds.
  *
  * Usage:
- *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--author-model <id>]
- *                                       [--allow-case-id <id>] [--commit-msg <text>]
+ *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--allow-case-id <id>]
  *                                       [--json] [-h|--help]
- *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending)
- *                                       [--since <ref>] [--max-commits <n>] [--root <dir>] [--json]
+ *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending) [--root <dir>] [--json]
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -185,7 +183,6 @@ export interface EvaluateKernelReviewOptions {
   headRef?: string | null
   kernelFilePairs?: ReadonlyMap<string, { base: string | null; head: string | null }>
   sourceLabel?: string
-  authorModelOverride?: string | null
   allowCaseIds?: ReadonlySet<string>
   corpusFileContents?: ReadonlyMap<string, string>
   kernelFilesOverride?: ReadonlySet<string>
@@ -202,9 +199,7 @@ export interface CheckKernelReviewRepoOptions {
   manifestPath?: string | null
   rootDir?: string
   baseRef?: string | null
-  authorModelOverride?: string | null
   allowCaseIds?: ReadonlySet<string>
-  commitMessageOverride?: string | null
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -372,10 +367,7 @@ export function parseReviewedByTrailers(commitMessages: string): {
   return { parsed, malformed }
 }
 
-export function parseAuthorModels(
-  commitMessages: string,
-  override?: string | null,
-): Array<{ modelId: string; family: string }> {
+export function parseAuthorModels(commitMessages: string): Array<{ modelId: string; family: string }> {
   const seen = new Set<string>()
   const out: Array<{ modelId: string; family: string }> = []
   const add = (rawId: string) => {
@@ -384,7 +376,6 @@ export function parseAuthorModels(
     seen.add(modelId.toLowerCase())
     out.push({ modelId, family: extractModelFamily(modelId) })
   }
-  if (override && override.trim()) add(override)
   AUTHOR_MODEL_ALL_RE.lastIndex = 0
   for (const m of commitMessages.matchAll(AUTHOR_MODEL_ALL_RE)) {
     if (m[1]) add(m[1])
@@ -637,7 +628,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     }
   }
 
-  const authorModels = parseAuthorModels(opts.commitMessages, opts.authorModelOverride)
+  const authorModels = parseAuthorModels(opts.commitMessages)
   const expedited = parseExpeditedOverrideTrailer(opts.commitMessages)
   if (expedited.valid) {
     return {
@@ -1016,10 +1007,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     }
   }
 
-  const logRes =
-    opts.commitMessageOverride != null
-      ? { ok: true, stdout: opts.commitMessageOverride }
-      : runGit(rootDir, ['log', '--format=%B', range])
+  const logRes = runGit(rootDir, ['log', '--format=%B', range])
 
   const corpusFileContents = new Map<string, string>()
   for (const corpusFile of addedOrModifiedCorpusFiles) {
@@ -1044,7 +1032,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     baseRef,
     headRef: 'HEAD',
     sourceLabel: `committed (${range})`,
-    authorModelOverride: opts.authorModelOverride ?? process.env.KOVO_AUTHOR_MODEL ?? null,
     allowCaseIds: opts.allowCaseIds,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
@@ -1092,7 +1079,6 @@ export interface ScanPostReviewsOptions {
   rootDir?: string
   /** Scan `<since>..HEAD` instead of the default window. */
   since?: string | null
-  maxCommits?: number
   nowMs?: number
 }
 
@@ -1108,7 +1094,7 @@ function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions):
     if (!verify.ok) return { error: `--since ref "${opts.since}" does not resolve to a commit; post-review scan fails closed` }
     return { args: [`${opts.since}..HEAD`], label: `${opts.since}..HEAD` }
   }
-  const maxCommits = opts.maxCommits ?? DEFAULT_POST_REVIEW_SCAN_COMMITS
+  const maxCommits = DEFAULT_POST_REVIEW_SCAN_COMMITS
   const tag = runGit(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
   const tagName = tag.ok ? tag.stdout.trim() : ''
   let covers = ''
@@ -1345,32 +1331,22 @@ Usage:
 Options:
   --base <ref>             Base git ref to diff against HEAD (default: HEAD~1)
   --root <dir>             Repository root directory (default: repo root)
-  --author-model <id>      Author model ID (audit-only same-family flag; also reads Author-model: trailers)
   --allow-case-id <id>     Allow a specific bypass case ID without corpus file lookup (repeatable; unit tests)
-  --commit-msg <text>      Override commit message text (for hooks / tests)
-  --commit-msg-file <path> Read commit message text from file
-  --manifest <path>        Explicit kernel manifest path (fail-closed if missing/corrupt)
   --json                   Emit structured JSON result
   -h, --help               Show this help
 
 Post-merge review backlog (Post-review: pending <review-id>):
   --fail-on-pending        Exit 1 while any kernel post-review is unclosed (flip / release backstop)
-  --list-pending           List open/closed kernel post-reviews (exit 0 unless the scan itself fails)
-  --since <ref>            Scan <ref>..HEAD (default: larger of last ${DEFAULT_POST_REVIEW_SCAN_COMMITS} commits / since latest semver tag)
-  --max-commits <n>        Default-window commit count (default: ${DEFAULT_POST_REVIEW_SCAN_COMMITS})
+  --list-pending           List open/closed kernel post-reviews (exit 0 unless the scan itself fails);
+                           scans the larger of the last ${DEFAULT_POST_REVIEW_SCAN_COMMITS} commits / since latest semver tag
 `
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
   let baseRef: string | null = 'HEAD~1'
-  let authorModelOverride: string | null = null
   const allowCaseIds = new Set<string>()
-  let commitMessageOverride: string | null = null
   let json = false
-  let manifestPath: string | null = null
   let pendingMode: 'fail' | 'list' | null = null
-  let since: string | null = null
-  let maxCommits: number | undefined
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -1381,16 +1357,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     if (arg === '--json') { json = true; continue }
     if (arg === '--fail-on-pending') { pendingMode = 'fail'; continue }
     if (arg === '--list-pending') { pendingMode = pendingMode ?? 'list'; continue }
-    if (arg === '--since') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --since requires a git ref\n'); return 2 }
-      since = next; i += 1; continue
-    }
-    if (arg === '--max-commits') {
-      const n = Number(argv[i + 1])
-      if (!Number.isInteger(n) || n < 1) { process.stderr.write('error: --max-commits requires a positive integer\n'); return 2 }
-      maxCommits = n; i += 1; continue
-    }
     if (arg === '--base') {
       const next = argv[i + 1]
       if (next === undefined) { process.stderr.write('error: --base requires a git ref\n'); return 2 }
@@ -1401,41 +1367,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       if (!next) { process.stderr.write('error: --root requires a directory\n'); return 2 }
       rootDir = resolve(next); i += 1; continue
     }
-    if (arg === '--author-model') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --author-model requires a model ID\n'); return 2 }
-      authorModelOverride = next; i += 1; continue
-    }
     if (arg === '--allow-case-id') {
       const next = argv[i + 1]
       if (!next) { process.stderr.write('error: --allow-case-id requires a case ID\n'); return 2 }
       allowCaseIds.add(next); i += 1; continue
     }
-    if (arg === '--commit-msg') {
-      const next = argv[i + 1]
-      if (next === undefined) { process.stderr.write('error: --commit-msg requires text\n'); return 2 }
-      commitMessageOverride = next; i += 1; continue
-    }
-    if (arg === '--manifest') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --manifest requires a file path\n'); return 2 }
-      manifestPath = next; i += 1; continue
-    }
-    if (arg === '--commit-msg-file') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --commit-msg-file requires a file path\n'); return 2 }
-      commitMessageOverride = readFileSync(resolve(next), 'utf8'); i += 1; continue
-    }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
 
-  if (pendingMode === null && (since !== null || maxCommits !== undefined)) {
-    process.stderr.write('error: --since / --max-commits require --fail-on-pending or --list-pending\n')
-    return 2
-  }
   if (pendingMode !== null) {
-    const scan = scanPostReviews({ rootDir, since, maxCommits })
+    const scan = scanPostReviews({ rootDir })
     const report = json ? `${JSON.stringify(scan, null, 2)}\n` : `${formatPostReviewReport(scan)}\n`
     const exitCode = scan.violations.length > 0 ? 1 : pendingMode === 'fail' && !scan.ok ? 1 : 0
     if (exitCode === 0 || json) process.stdout.write(report)
@@ -1446,10 +1388,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const result = checkKernelReviewRepo({
     rootDir,
     baseRef,
-    authorModelOverride,
     allowCaseIds: allowCaseIds.size > 0 ? allowCaseIds : undefined,
-    commitMessageOverride,
-    manifestPath,
   })
   if (json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)

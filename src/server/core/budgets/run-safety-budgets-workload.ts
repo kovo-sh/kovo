@@ -31,12 +31,6 @@ export type RunWorkerConcurrencyInput = {
   approvedHosts?: number
   mountedRepos?: number
   budgetUsd?: number
-  /** Operator run window in seconds (`durationSec`); used when no absolute `deadlineMs` is given. */
-  durationSec?: number
-  /** Absolute run deadline (epoch ms); the remaining window is `deadlineMs - nowMs`. */
-  deadlineMs?: number
-  /** Clock for `deadlineMs` (defaults to `Date.now()`). */
-  nowMs?: number
   explicit?: number
   env?: Readonly<Record<string, string | undefined>>
 }
@@ -148,40 +142,19 @@ export function resolveRunWallClockBudgetWith(
 export type RunWorkerConcurrencySource = 'explicit' | 'env' | 'scaled'
 
 export interface ResolvedRunWorkerConcurrency {
-  /** Worker slot ceiling (`maxConcurrency`): the override, or the workload-scaled upper bound. */
+  /** Worker slot ceiling: the override, or the workload-scaled upper bound. */
   readonly concurrency: number
   readonly source: RunWorkerConcurrencySource
   /** Workload-scaled value (always computed for telemetry, even when an override wins). */
   readonly scaled: number
   readonly hardMax: number
-  /**
-   * Lanes to launch up front: sized to BOTH the USD budget (`usdPerInitialLane`) and the remaining run window
-   * (`secPerInitialLane`) so tight runs get fewer, deeper workers. Equals `maxConcurrency` for operator overrides.
-   */
-  readonly initialConcurrency: number
-  /** Upper bound live ramping may reach when realized burn rate shows spare runway (`shouldSpawnAdditionalWorker`). */
-  readonly maxConcurrency: number
-}
-
-/** Remaining run window in seconds: `deadlineMs - nowMs` wins over `durationSec`; `undefined` when unbounded. */
-function remainingWindowSec(input: RunWorkerConcurrencyInput): number | undefined {
-  if (input.deadlineMs !== undefined && Number.isFinite(input.deadlineMs))
-    return Math.max(0, (input.deadlineMs - (input.nowMs ?? Date.now())) / 1000)
-  const sec = input.durationSec
-  return sec !== undefined && Number.isFinite(sec) && sec > 0 ? sec : undefined
-}
-
-/** Whole lanes `amount / perLane` affords (float-safe), never below one; an unbounded (`undefined`) amount: any. */
-function affordableLanes(amount: number | undefined, perLane: number): number {
-  if (amount === undefined) return Number.POSITIVE_INFINITY
-  return Math.max(1, Math.floor(amount / perLane + 1e-9))
 }
 
 /**
  * Resolve the run's worker concurrency with precedence:
  *   explicit option > positive integer `KOVO_WORKER_CONCURRENCY` > workload-scaled default
- * always clamped to `[1, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency]`. A scaled pool launches
- * `initialConcurrency` lanes (budget AND window sized) and may ramp to `maxConcurrency` on live burn rate.
+ * always clamped to `[1, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency]`. Live lane fan-out is the
+ * Root Agent's `concurrencyTopology` (`resolveMaxSubWorkers`); there is no burn-rate ramp.
  */
 export function resolveRunWorkerConcurrencyWith(
   tables: WorkloadBudgetTables,
@@ -217,147 +190,11 @@ export function resolveRunWorkerConcurrencyWith(
       : undefined
   const source: RunWorkerConcurrencySource =
     explicit !== undefined ? 'explicit' : fromEnv !== undefined ? 'env' : 'scaled'
-  const maxConcurrency = clampBoundedInt(explicit ?? fromEnv ?? scaled, hardMax)
-  const initialConcurrency =
-    source !== 'scaled'
-      ? maxConcurrency
-      : Math.min(
-          maxConcurrency,
-          affordableLanes(usd > 0 ? usd : undefined, d.usdPerInitialLane),
-          affordableLanes(remainingWindowSec(input), d.secPerInitialLane),
-        )
   return {
-    concurrency: maxConcurrency,
+    concurrency: clampBoundedInt(explicit ?? fromEnv ?? scaled, hardMax),
     source,
     scaled,
     hardMax,
-    initialConcurrency,
-    maxConcurrency,
-  }
-}
-
-export interface AdditionalWorkerInput {
-  /** Lanes currently running (the realized burn rate is spread across them). */
-  readonly activeWorkers: number
-  readonly maxConcurrency: number
-  /** USD spent inside the measured window. */
-  readonly spentUsd: number
-  /** USD budget of the measured window (non-positive / non-finite = unbounded). */
-  readonly budgetUsd: number
-  readonly elapsedMs: number
-  /** Total length of the measured window (elapsed + remaining). */
-  readonly durationMs: number
-  /** Minimum elapsed window before the realized burn rate is trusted (default `rampMinElapsedMs`). */
-  readonly minElapsedMs?: number
-}
-
-/**
- * Pure live-burn-rate ramp decision: `true` only when the realized per-lane `$/sec` (spent / elapsed / active)
- * projected over the remaining window with ONE extra lane stays inside `rampBudgetShare` of the budget, and both the
- * remaining budget and window still afford a full deep lane (`usdPerInitialLane` / `secPerInitialLane`). No signal
- * (too early, nothing spent yet, no window) never ramps: active lanes keep their runway.
- */
-export function shouldSpawnAdditionalWorkerWith(
-  tables: WorkloadBudgetTables,
-  input: AdditionalWorkerInput,
-): boolean {
-  const d = tables.RUN_WORKER_CONCURRENCY_DEFAULTS
-  const hardMax = tables.RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency
-  const active = Math.floor(finiteNonNegative(input.activeWorkers))
-  if (active < 1 || active >= Math.min(finiteNonNegative(input.maxConcurrency), hardMax))
-    return false
-  const elapsedMs = finiteNonNegative(input.elapsedMs)
-  const spent = finiteNonNegative(input.spentUsd)
-  if (elapsedMs <= 0 || elapsedMs < (input.minElapsedMs ?? d.rampMinElapsedMs) || spent <= 0)
-    return false
-  const remainingSec = (finiteNonNegative(input.durationMs) - elapsedMs) / 1000
-  if (remainingSec < d.secPerInitialLane) return false
-  const budget = input.budgetUsd
-  if (!(Number.isFinite(budget) && budget > 0)) return true
-  if (budget - spent < d.usdPerInitialLane) return false
-  const usdPerSecPerWorker = spent / (elapsedMs / 1000) / active
-  const projected = spent + (active + 1) * usdPerSecPerWorker * remainingSec
-  return projected <= budget * d.rampBudgetShare
-}
-
-export interface AdaptiveWorkerConcurrencyInput extends RunWorkerConcurrencyInput {
-  /** Live run spend reader (`telemetry.spendUsd()`); the lane window starts at the spend seen on creation. */
-  readonly spendUsd: () => number
-  readonly now?: () => number
-  /** Engine-prefixed telemetry counter (`concurrency.initial|max|peak|ramped`). */
-  readonly counter: (name: string, delta: number) => void
-}
-
-/** Run-scoped adaptive lane target shared by every engine (and across coordinated waves). */
-export interface AdaptiveWorkerConcurrency {
-  readonly initialConcurrency: number
-  readonly maxConcurrency: number
-  /** Current lane target: `initialConcurrency` plus every live ramp so far (never above `maxConcurrency`). */
-  readonly target: number
-  /** Turn / work-item boundary check: raises `target` by one (telemetry `concurrency.ramped`) on spare runway. */
-  tryRamp(activeWorkers: number): boolean
-  /** Record a live lane count (`concurrency.peak` is the running maximum). */
-  noteActive(activeWorkers: number): void
-}
-
-/**
- * Resolve the run's initial / max lanes and return the live ramp controller. The measured window starts now (after
- * the `$0` floor and any startup triage), so the realized burn rate is the lanes' own; between ramps the controller
- * waits another `rampMinElapsedMs` so the newest lane's spend enters the estimate before the next decision.
- */
-export function createAdaptiveWorkerConcurrencyWith(
-  tables: WorkloadBudgetTables,
-  input: AdaptiveWorkerConcurrencyInput,
-): AdaptiveWorkerConcurrency {
-  const d = tables.RUN_WORKER_CONCURRENCY_DEFAULTS
-  const now = input.now ?? Date.now
-  const startMs = now()
-  const startSpend = finiteNonNegative(input.spendUsd())
-  const resolved = resolveRunWorkerConcurrencyWith(tables, { ...input, nowMs: startMs })
-  const { initialConcurrency, maxConcurrency } = resolved
-  const budget = input.budgetUsd !== undefined && input.budgetUsd > 0 ? input.budgetUsd : undefined
-  const deadline =
-    input.deadlineMs ??
-    (input.durationSec !== undefined && input.durationSec > 0
-      ? startMs + input.durationSec * 1000
-      : undefined)
-  let target = initialConcurrency
-  let peak = 0
-  let nextRampElapsedMs = d.rampMinElapsedMs
-  input.counter('concurrency.initial', initialConcurrency)
-  input.counter('concurrency.max', maxConcurrency)
-  const noteActive = (activeWorkers: number): void => {
-    if (activeWorkers <= peak) return
-    input.counter('concurrency.peak', activeWorkers - peak)
-    peak = activeWorkers
-  }
-  return {
-    initialConcurrency,
-    maxConcurrency,
-    get target() {
-      return target
-    },
-    tryRamp(activeWorkers) {
-      // Idle capacity (a lane already ended for lack of work) never ramps: only saturated pools add a lane.
-      if (target >= maxConcurrency || deadline === undefined || activeWorkers < target) return false
-      const elapsedMs = now() - startMs
-      const ok = shouldSpawnAdditionalWorkerWith(tables, {
-        activeWorkers,
-        maxConcurrency,
-        spentUsd: finiteNonNegative(input.spendUsd()) - startSpend,
-        budgetUsd: budget === undefined ? Number.POSITIVE_INFINITY : budget - startSpend,
-        elapsedMs,
-        durationMs: deadline - startMs,
-        minElapsedMs: nextRampElapsedMs,
-      })
-      if (!ok) return false
-      target += 1
-      nextRampElapsedMs = elapsedMs + d.rampMinElapsedMs
-      input.counter('concurrency.ramped', 1)
-      noteActive(activeWorkers + 1)
-      return true
-    },
-    noteActive,
   }
 }
 

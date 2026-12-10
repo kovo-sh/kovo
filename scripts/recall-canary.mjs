@@ -55,12 +55,18 @@ import {
   readJsonOrNull,
   snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
-import { parseCellResultV1 } from './lib/harness-contracts.mts'
-import { canaryFairnessFromRace, fairnessGateFailures } from './lib/recall-canary-fairness.mts'
+import {
+  bindScheduledRecords,
+  canaryFairnessFromRace,
+  engineRowsFromCells,
+  fairnessGateFailures,
+  scheduledCanaryCells,
+} from './lib/recall-canary-fairness.mts'
 import { canarySyncStep, syncCanaryRemote } from './lib/recall-canary-sync.mts'
 import { ENGINE_ALIASES, resolveEngineAlias } from './lib/swarm-engine-aliases.ts'
 import { DEFAULT_REMOTE_REPO_DIR, remotePathExpr, shellQuote } from './pool-scheduler.mjs'
 
+export { cellProveCalls } from './lib/recall-canary-fairness.mts'
 export {
   collectTranscriptTelemetry,
   loadTargetManifest,
@@ -375,81 +381,32 @@ export function buildCanaryPlan(opts, env = process.env) {
 // Scorecard + transcript telemetry -> per-engine rows
 // ---------------------------------------------------------------------------------------------------------------
 
-const countOrNull = v => (Number.isInteger(v) && v >= 0 ? v : null)
-
-/** Host `kernel.prove_calls` from one cell result (`kernel.prove_calls`, `proveCalls`, counters/telemetry), or null. */
-export function cellProveCalls(res) {
-  for (const v of [
-    res?.kernel?.prove_calls,
-    res?.proveCalls,
-    res?.counters?.['kernel.prove_calls'],
-    res?.telemetry?.proveCalls,
-  ]) {
-    const n = countOrNull(v)
-    if (n !== null) return n
-  }
-  return null
-}
-
 /**
- * Per-engine confirmed / twin FP / spend / failed cells from the arena-cluster scorecard `records[]`, plus
- * `cellProveCalls` (summed host counter, null unless every scored cell reported one).
+ * Certified per-engine rows: every scorecard record is bound to its exact scheduled `(engine, target, role)` cell
+ * (`bindScheduledRecords`); only bound cells are scored. `failures` (foreign / duplicate cells, no records[]) are
+ * certification failures the gate must receive as `cellBinding`.
  */
 export function engineRowsFromRace(raceDoc, plan) {
-  const records = Array.isArray(raceDoc?.records) ? raceDoc.records : []
-  return plan.engines.map(engine => {
-    const mine = records.filter(r => r?.engineId === engine)
-    const row = {
-      engine,
-      confirmed: 0,
-      twinFp: 0,
-      spendUsd: 0,
-      vulnRan: false,
-      twinRan: false,
-      cellErrors: 0,
-      cellProveCalls: 0,
-      cellsWithProveCalls: 0,
-    }
-    for (const r of mine) {
-      const cell = parseCellResultV1(r.role === 'vuln' ? { ...r, role: 'app' } : r)
-      if (!cell.ok) {
-        row.cellErrors += 1
-        continue
-      }
-      const { role, confirmedCount, cleanTwinFp, spendUsd } = cell.value
-      if (role === 'twin') {
-        row.twinRan = true
-        row.twinFp += cleanTwinFp
-      } else {
-        row.vulnRan = true
-        row.confirmed += confirmedCount
-      }
-      row.spendUsd += spendUsd
-      const prove = cellProveCalls(r.result)
-      if (prove !== null) {
-        row.cellProveCalls += prove
-        row.cellsWithProveCalls += 1
-      }
-    }
-    row.spendUsd = Math.round(row.spendUsd * 1e4) / 1e4
-    // Host counter is authoritative only when every scored cell reported it; else the transcript count stands.
-    const scored = mine.length - row.cellErrors
-    if (scored === 0 || row.cellsWithProveCalls !== scored) row.cellProveCalls = null
-    delete row.cellsWithProveCalls
-    return row
-  })
+  const binding = bindScheduledRecords(raceDoc, scheduledCanaryCells(plan))
+  return { rows: engineRowsFromCells(binding.cells, plan.engines), failures: binding.failures }
 }
 
 /**
  * Join scorecard rows with transcript telemetry (null telemetry = unavailable, the gate fails closed).
  * `proveCalls` prefers the host cell counter (`cellProveCalls`) over the transcript count; `proveCallsSource` says which.
+ * Each per-cell row gets ITS OWN transcript counts (`transcript`, matched by target; null when not collected).
  */
 export function mergeCanaryRows(raceRows, telemetry) {
   return raceRows.map(r => {
     const t = telemetry?.[r.engine] ?? null
     const cell = Number.isInteger(r.cellProveCalls) ? r.cellProveCalls : null
+    const perCell = Array.isArray(t?.cells) ? t.cells : []
     return {
       ...r,
+      cells: r.cells.map(c => ({
+        ...c,
+        transcript: perCell.find(x => x.target === c.target) ?? null,
+      })),
       telemetry: t !== null,
       proveCalls: t ? (cell ?? t.proveCalls) : null,
       proveCallsSource: t ? (cell !== null ? 'cell' : 'transcript') : null,
@@ -468,10 +425,21 @@ export function mergeCanaryRows(raceRows, telemetry) {
 /**
  * Fail-closed gate: PASS only when every requested engine has a row with `confirmed >= 1`, `twinFp === 0`,
  * `exit127 === 0`, `proveCalls >= 1`, >= 1 readable and 0 unreadable transcript sessions and (with a twin) a
- * twin cell that ran, and no blocking race `fairness` code. Each violation is one failure.
+ * twin cell that ran, the race `fairness` block is present with no blocking code, and the `cellBinding`
+ * certification (from `engineRowsFromRace`) is present and empty. Each violation is one failure.
  */
-export function evaluateCanaryGate(rows, { engines, includeCleanTwin = true, fairness } = {}) {
+export function evaluateCanaryGate(
+  rows,
+  { engines, includeCleanTwin = true, fairness, cellBinding } = {},
+) {
   const failures = []
+  if (Array.isArray(cellBinding)) failures.push(...cellBinding)
+  else
+    failures.push({
+      engine: null,
+      reason: 'cell_binding_unavailable',
+      detail: 'no cell certification',
+    })
   const fail = (engine, reason, detail) => failures.push({ engine, reason, detail })
   const byEngine = new Map(rows.map(r => [r.engine, r]))
   for (const engine of engines ?? rows.map(r => r.engine)) {
@@ -693,11 +661,13 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   } catch {
     telemetry = null // fails closed below as telemetry_unavailable for every engine
   }
-  report.rows = mergeCanaryRows(engineRowsFromRace(raceDoc, plan), telemetry)
+  const certified = engineRowsFromRace(raceDoc, plan)
+  report.rows = mergeCanaryRows(certified.rows, telemetry)
   const gate = evaluateCanaryGate(report.rows, {
     engines: plan.engines,
     includeCleanTwin: plan.twin !== null,
     fairness: report.fairness,
+    cellBinding: certified.failures,
   })
   if (race.code !== 0)
     gate.failures.unshift({

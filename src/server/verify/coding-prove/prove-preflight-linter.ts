@@ -4,6 +4,8 @@
  * It rejects ONLY what can never run:
  *   - an `--oracle` no host settlement routes (`routesOracle`), with the closest routable name;
  *   - `--args` that are not a plain object (the sandbox would silently spread a string / array into `kovo.args`);
+ *   - a tenancy write / delete / secondary-FK mode on a run whose personas span fewer than 2 tenants (its victim
+ *     object can never sit in a tenant other than the prober's); tenancy `read` always passes (anonymous probes);
  *   - a script V8 cannot compile (the exact compile path of the rounds), with its line / column;
  *   - a non-optional call / dereference of a `kovo.<member>` the frozen sandbox API does not have;
  *   - a string-literal `kovo.mint('<kind>')` the host does not mint;
@@ -19,6 +21,7 @@
  * adopted baseline, operand mints, an inferred parameter), so a missing mint / param is reported there, never blocked.
  */
 import ts from 'typescript'
+import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type {
   ProofScriptExpectedRoles,
   ProofScriptInput,
@@ -43,6 +46,7 @@ import {
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
+import { wrongOraclePivotOf } from './prove-wire-diff.ts'
 
 const HTTP_VERB_MEMBERS: readonly string[] = Object.keys(
   kovoHttpVerbs(() => Promise.resolve(), null),
@@ -561,10 +565,54 @@ export interface ProvePreflightRejection {
   readonly scriptError: boolean
 }
 
-/** Host-side oracle facts the lint needs (`CodingProveHost.routesOracle` / `listOracles`). */
+/** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / `listOracles`). */
 export interface ProvePreflightOracles {
   readonly routesOracle: (oracle: string) => boolean
   readonly listOracles: () => readonly string[]
+  /** Distinct tenants the run's personas belong to (`tenantCountOf`). */
+  readonly tenantCount: number
+}
+
+/** Distinct non-null tenants of the run's personas (an unlabelled persona is never a tenant). */
+export const tenantCountOf = (personas: Iterable<{ readonly tenant: string | null }>): number =>
+  new Set([...personas].flatMap(p => (p.tenant === null ? [] : [p.tenant]))).size
+
+/** Tenancy kernel modes whose premise is a victim object owned by a tenant other than the prober's. */
+const MODE_NEEDS_SECOND_TENANT: Readonly<Record<TenancyCanaryMode, boolean>> = {
+  read: false,
+  write: true,
+  delete: true,
+  secondary_fk_write: true,
+}
+
+/** The tenancy route that settles `read` (stays open on any topology). */
+const TENANCY_READ_ORACLE = describeOracles().find(
+  r => r.settlement === 'tenancy' && r.defaultMode === 'read',
+)!.canonical
+
+/**
+ * `topology_incompatible_oracle` when a tenancy mode needing a second tenant runs on a < 2-tenant topology (the
+ * settlement could never bind a cross-tenant probe); `read` (anonymous disclosure included) is never refused here.
+ */
+function topologyRejection(input: ProofScriptInput, tenantCount: number): ProveDiagnostic | null {
+  const route = resolveOracleRoute(input.oracle)
+  const mode = input.mode ?? route?.defaultMode ?? 'read'
+  if (route?.settlement !== 'tenancy' || tenantCount >= 2) return null
+  if (!Object.hasOwn(MODE_NEEDS_SECOND_TENANT, mode)) return null
+  if (!MODE_NEEDS_SECOND_TENANT[mode as TenancyCanaryMode]) return null
+  return {
+    code: 'topology_incompatible_oracle',
+    observed:
+      `preflight: --prove ${input.oracle} (mode ${mode}) needs a victim object in a second tenant, but the run's ` +
+      `personas span ${tenantCount} tenant(s); no request sent`,
+    expected:
+      'cross-tenant write / delete / secondary_fk_write proofs: personas in >= 2 distinct tenants',
+    fix: [
+      wrongOraclePivotOf(`a ${tenantCount}-tenant run cannot host a cross-tenant ${mode}`),
+      `single-tenant disclosure still settles: kovo-run --prove ${TENANCY_READ_ORACLE} (anonymous probe)`,
+      KOVO_RUN_USAGE_LINE,
+    ],
+  }
 }
 
 /**
@@ -600,6 +648,8 @@ export function lintProofScriptBeforeRun(
     }
     return { diagnostic, scriptError: false }
   }
+  const topology = topologyRejection(input, oracles.tenantCount)
+  if (topology) return { diagnostic: topology, scriptError: false }
   try {
     compileProveScript(input.script, LINT_FILENAME, false)
   } catch (err) {

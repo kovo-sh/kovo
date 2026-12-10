@@ -4,16 +4,15 @@
  *
  * Eligible = changed .ts/.tsx/.mts/.cts/.js/.mjs/.cjs under src/ scripts/ worker/ tests/, minus
  * src/server/kernel/**, scripts/kernel-manifest.json files, parity corpus and cassettes. Tiers:
- *   canonical: new files + files ALREADY oxfmt-canonical on base (all with --strict) -> full
+ *   canonical: new files + files ALREADY oxfmt-canonical on base -> full
  *     `oxfmt --list-different` (monotone ratchet; only ~3% of the tree is canonical today).
  *   legacy: the rest -> every ADDED line must be <=140 chars, unless it is an import/export-from,
  *     comment or URL line, its code (string/template/regex/JSX-text contents and `//` tails
  *     masked) fits in 100 chars, or it already exists on base (moved/re-indented line).
  *
- * Usage: node scripts/check-oxfmt-changed.mjs [--base <ref>] [--staged|--working]
- *          [--files a,b] [--write] [--strict] [--json]
+ * Usage: node scripts/check-oxfmt-changed.mjs [--base <ref>] [--working] [--files a,b] [--write] [--json]
  * --base: diffs against merge-base(<ref>, HEAD); default main -> origin/main -> HEAD~1. Default
- * range HEAD vs base; --staged index; --working / --files working tree (+ untracked for --working).
+ * range HEAD vs base; --working / --files working tree (+ untracked for --working).
  * --write formats the canonical tier only (legacy files are never reformatted).
  * Exit: 0 clean or nothing to check, 1 violations, 2 usage/tooling error.
  */
@@ -43,11 +42,11 @@ const gitOk = (root, args) => {
 }
 
 export function parseArgs(argv) {
-  const o = { base: '', files: null, write: false, json: false, strict: false, mode: 'head' }
+  const o = { base: '', files: null, write: false, json: false, mode: 'head' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--write' || a === '--json' || a === '--strict') o[a.slice(2)] = true
-    else if (a === '--staged' || a === '--working') o.mode = a.slice(2)
+    if (a === '--write' || a === '--json') o[a.slice(2)] = true
+    else if (a === '--working') o.mode = 'working'
     else if (a === '--base' && argv[i + 1]) o.base = argv[++i]
     else if (a === '--files' && argv[i + 1]) o.files = argv[++i].split(',').filter(Boolean)
     else throw new Error(`unknown or incomplete option: ${a}`)
@@ -55,7 +54,7 @@ export function parseArgs(argv) {
   if (o.files) o.mode = 'working'
   return o
 }
-const RANGE = { head: b => [b, 'HEAD'], staged: b => ['--cached', b], working: b => [b] }
+const RANGE = { head: b => [b, 'HEAD'], working: b => [b] }
 
 function resolveBase(root, explicit) {
   for (const ref of explicit ? [explicit] : ['main', 'origin/main', 'HEAD~1']) {
@@ -166,11 +165,11 @@ async function legacyViolations(root, base, o, legacy) {
       a => a.text.length > MAX_ADDED_LINE && !EXEMPT_LINE_RE.test(a.text.trim()),
     )
     if (long.length === 0) continue
-    // The text the added-line numbers refer to: working tree, index or HEAD blob.
+    // The text the added-line numbers refer to: working tree or HEAD blob.
     const text =
       o.mode === 'working'
         ? readFileSync(join(root, f.path), 'utf8')
-        : git(root, ['show', `${o.mode === 'staged' ? '' : 'HEAD'}:${f.path}`])
+        : git(root, ['show', `HEAD:${f.path}`])
     // A long line is a move (exempt) only if it occurs no more often now than on base.
     const keys = new Set(long.map(l => l.text.trim()))
     const count = (src, m = new Map()) => {
@@ -218,9 +217,7 @@ export async function main(argv = process.argv.slice(2)) {
     const flags = ['-c', pick('.oxfmtrc.json'), '--no-error-on-unmatched-pattern']
     const env = { bin: pick('node_modules/.bin/oxfmt'), flags }
     const modified = files.filter(f => f.basePath)
-    const clean = o.strict
-      ? new Set(files.map(f => f.path))
-      : baseCanonical(root, env, base, modified)
+    const clean = baseCanonical(root, env, base, modified)
     const canonical = files.filter(f => !f.basePath || clean.has(f.path)).map(f => f.path)
     const legacy = files.filter(f => f.basePath && !clean.has(f.path))
     if (o.write && canonical.length > 0) runOxfmt(env, ['--write', ...canonical], root)

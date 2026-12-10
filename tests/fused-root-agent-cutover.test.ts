@@ -13,7 +13,8 @@
  *     live (`worker.mode_audit` / `worker.mode_verify`), and a Root `message_worker` note reaches its child through the
  *     child's scoped board view (`board.scoped_delivery`);
  *   - `SAAS-EARLY-STOP-REFLECTION (c)`: every Root `[host progress]` footer carries the raw coverage counts
- *     `confirmed=<n> tier0_open=<n> source_modules=<inspected>/<total>` from the host coverage ledger (append-only);
+ *     `confirmed=<n> (authz=<n> non_authz=<n>) tier0_open=<n> source_modules=<inspected>/<total>` from the host
+ *     coverage ledger (append-only);
  *   - `SAAS-EARLY-STOP-REFLECTION (a)`: the first `finish_scan` on `confirmed === 0` with untouched surface and more
  *     than half of both budget and window left gets ONE raw-fact reflection; a 2nd call is always honored.
  */
@@ -228,9 +229,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.equal(counters.get('coding_swarm.root.spawn.refused_full'), 1)
     assert.equal(counters.get('coding_swarm.root.direct_kovo_run'), 1)
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
-    assert.match(
-      appended(rootTurns, 1),
-      /active_children=0 max_children=0 proves_run=0 confirmed=0 tier0_open=0 source_modules=0\/0$/,
+    assert.ok(
+      appended(rootTurns, 1).endsWith(
+        'active_children=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
+          'confirmed=0 (authz=0 non_authz=0) tier0_open=0 source_modules=0/0',
+      ),
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
     assert.equal(counters.get('coding_swarm.peak_concurrency'), 1)
@@ -315,7 +318,14 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
 
   it('SAAS (c): every Root footer carries the host coverage ledger counts (append-only)', async () => {
     const obligation = (key: string, tier: 0 | 1): CoverageObligation =>
-      ({ key, tier, outcome: 'open' }) as unknown as CoverageObligation
+      ({
+        key,
+        tier,
+        outcome: 'open',
+        kind: 'route_ir',
+        handlerRef: null,
+        attempts: 0,
+      }) as unknown as CoverageObligation
     let inspected = 1
     const summary = (): CoverageSummary =>
       ({
@@ -338,8 +348,10 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       { concurrencyTopology: { explicitOverride: 1 } },
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
-    assert.match(appended(rootTurns, 1), / confirmed=0 tier0_open=2 source_modules=1\/4$/)
-    assert.match(appended(rootTurns, 2), / confirmed=0 tier0_open=2 source_modules=3\/4$/)
+    const footer = (n: number) =>
+      ` confirmed=0 (authz=0 non_authz=0) tier0_open=2 source_modules=${n}/4`
+    assert.ok(appended(rootTurns, 1).endsWith(footer(1)))
+    assert.ok(appended(rootTurns, 2).endsWith(footer(3)))
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
     assertRootKvPrefix(seen)
   })
@@ -362,9 +374,17 @@ function orchestrator(f: {
     isRunning: () => false,
     activeChildren: () => 0,
     waitForWorkers: async () => '{}',
-    provesRun: () => f.provesRun ?? 2,
-    confirmedCount: () => f.confirmed ?? 0,
-    tier0OpenCount: () => f.tier0Open ?? 3,
+    provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
+    confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
+    openFrontier: () => ({
+      tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
+        method: 'GET',
+        pathTemplate: `/api/t${i}`,
+        oracleFamily: 'idor',
+        handlerRef: null,
+      })),
+      unprobedSinkLeads: [],
+    }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
@@ -398,15 +418,18 @@ describe('SAAS-EARLY-STOP-REFLECTION (a): one confirmed=0 reflection with untouc
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'active_children=0 max_children=0 proves_run=2 confirmed=0 tier0_open=3 source_modules=1/4',
+      'active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+        'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4',
     )
     const first = await finish()
     assert.equal(first.kind, 'output')
     assert.equal(
       first.kind === 'output' ? first.text : '',
       '[host facts] finish_scan not applied yet (one reflection per run): spend=$0.50/$2.00 ' +
-        'seconds_to_deadline=500 active_children=0 max_children=0 proves_run=2 confirmed=0 tier0_open=3 ' +
-        'source_modules=1/4\nCall finish_scan again with an explicit disposition to finish, or continue.',
+        'seconds_to_deadline=500 active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+        'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
+        '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
+        '[host facts] the next finish_scan call with an explicit disposition is accepted.',
     )
     assert.deepEqual(
       counters.filter(c => c.startsWith('root.finish.reflection')),

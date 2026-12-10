@@ -9,20 +9,24 @@
  *     `afterRead` leaves (a wrapped `mc + '@x.test'` reads `substring_only`);
  *   - `roundDiff`: the first step whose status or response leaf-path set diverged between Round 1 and Round 2,
  *     plus Round 2 request scalars that only a Round 1 response returned (cross-round state reuse);
- *   - `visibilityLeafOf`: the first anchor JSON key/value the kernel's own publicness predicates flag (projected
- *     for `victim_anchor_public_or_shared`; the classification is the kernel's, never a local word list).
+ *   - `visibilityLeafOf`: the first anchor JSON / XML key/value the kernel's own publicness predicates flag (projected
+ *     for `victim_anchor_public_or_shared`; the classification is the kernel's, never a local word list);
+ *   - `wrongOraclePivotOf`: the one pivot line of a mismatched-oracle rejection (publicness veto, 1-tenant topology).
  *
  * Values never leave raw: everything rendered passes the round's exact-value mint scrub
  * (`scrubMintedSecretsFromBody`, plaintext -> handle) and then credential-shape `redact()`; the joined diff is
  * clipped to `PROVE_WIRE_DIFF_BUDGETS.renderBytes` (clips counted as `coding_prove.wire_diff_clipped`).
  */
+import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
 } from '../../kernel/oracles/tenancy-visibility.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import { clipUtf8 } from './prove-io-budgets.ts'
+import { describeOracles } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 // kovo-cap: physical:PROVE_WIRE_DIFF_BUDGETS (rendered wire diff bound; clipped bytes counted and marked)
@@ -346,8 +350,21 @@ function flaggedEntryOf(root: unknown): { path: string; key: string; value: unkn
 }
 
 /**
+ * One side's structured body: the recorded JSON, else an XML-typed body projected by the shared wire codec (element
+ * text leaves; a non-XML media type, HTML / XHTML or a malformed document yields `null`).
+ */
+function structuredSideOf(ex: RecordedProveExchange, side: 'request' | 'response'): unknown {
+  const [json, headers, body] =
+    side === 'response'
+      ? [ex.responseJson, ex.responseHeaders, ex.responseBody]
+      : [ex.requestJson, ex.requestHeaders, ex.requestBody]
+  return json !== undefined && json !== null ? json : decodeXmlWireBody(headers, body)
+}
+
+/**
  * The first anchor visibility key/value behind a publicness veto: the `anchorTags` exchanges first (response,
- * then request JSON), then every other exchange in round order. Classification is the kernel's own predicates.
+ * then request body: JSON, else XML element text), then every other exchange in round order. Classification is
+ * the kernel's own predicates.
  */
 export function visibilityLeafOf(
   round: WireDiffRound,
@@ -358,7 +375,7 @@ export function visibilityLeafOf(
   const wire = wireOf(round.scrub)
   for (const ex of ordered) {
     for (const side of ['response', 'request'] as const) {
-      const hit = flaggedEntryOf(side === 'response' ? ex.responseJson : ex.requestJson)
+      const hit = flaggedEntryOf(structuredSideOf(ex, side))
       if (!hit) continue
       return {
         step: round.exchanges.indexOf(ex) + 1,
@@ -371,3 +388,26 @@ export function visibilityLeafOf(
   }
   return null
 }
+
+/** Settlements that need neither a second tenant nor a tenant-private victim anchor. */
+const TENANT_FREE_PIVOT_SETTLEMENTS = [
+  'intra_tenant_rbac',
+  'missing_authentication',
+] as const satisfies readonly ProveSettlementKind[]
+
+/** Canonical oracles of `TENANT_FREE_PIVOT_SETTLEMENTS` (route manifest order; a missing route fails at load). */
+const TENANT_FREE_PIVOT_ORACLES: readonly string[] = TENANT_FREE_PIVOT_SETTLEMENTS.map(s => {
+  const route = describeOracles().find(r => r.settlement === s)
+  if (route === undefined) throw new Error(`prove-wire-diff: no route settles ${s}`)
+  return route.canonical
+})
+
+/** The `wrong_oracle_pivot` guidance line: why the oracle cannot settle here, and the oracles that can. */
+export const wrongOraclePivotOf = (why: string): string =>
+  `wrong_oracle_pivot: ${why}; pivot to kovo-run --prove ${TENANT_FREE_PIVOT_ORACLES.join(' | ')} ` +
+  'or a non-AuthZ oracle'
+
+/** The `wrong_oracle_pivot` verdict line of a kernel publicness veto (`victim_anchor_public_or_shared`). */
+export const PUBLIC_ANCHOR_PIVOT = wrongOraclePivotOf(
+  'the kernel reads the victim anchor as public / shared, so no cross-tenant oracle settles it',
+)

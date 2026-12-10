@@ -13,7 +13,10 @@ import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-const CONSENT_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent.tsx')
+// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
+const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
+const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -188,7 +191,7 @@ function loadConsentHelper<T>(consentSrc: string, name: string): T {
 
 describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { timeout: 90_000 }, () => {
   it('unit: shouldShowZeroPersonaWarning returns true only with 0 personas and active/authenticated tier (>= 2)', () => {
-    const consentSrc = readFileSync(CONSENT_PATH, 'utf8')
+    const consentSrc = readConsentSources()
     assert.doesNotMatch(consentSrc, /from ['"]node:/, 'Client component consent.tsx must have zero node:* imports')
     assert.match(consentSrc, /data-testid="consent-zero-persona-warning"/)
 

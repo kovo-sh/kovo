@@ -24,7 +24,7 @@
  *            (max of added / removed non-blank lines, so pure deletions are bounded too).
  *
  * Usage:
- *   node scripts/check-extension-footprint.ts --self-check [--root <dir>] [--layer-map <path>] [--json]
+ *   node scripts/check-extension-footprint.ts --self-check [--root <dir>] [--json]
  *   node scripts/check-extension-footprint.ts --seam auth --base main [--head HEAD] [--root <dir>] [--json]
  */
 import { execFileSync } from 'node:child_process'
@@ -269,10 +269,10 @@ function defaultRoot(): string {
   return resolve(join(fileURLToPath(import.meta.url), '../..'))
 }
 
-export function selfCheckLayerMap(options: { rootDir?: string; layerMapPath?: string } = {}): SelfCheckResult {
+export function selfCheckLayerMap(options: { rootDir?: string } = {}): SelfCheckResult {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? defaultRoot())
-  const layerMapPath = resolve(rootDir, options.layerMapPath ?? DEFAULT_LAYER_MAP)
+  const layerMapPath = resolve(rootDir, DEFAULT_LAYER_MAP)
   let raw: unknown
   try {
     raw = JSON.parse(readFileSync(layerMapPath, 'utf8'))
@@ -293,7 +293,6 @@ export interface FootprintOptions {
   readonly base: string
   readonly head?: string
   readonly rootDir?: string
-  readonly layerMapPath?: string
 }
 
 export interface FootprintViolation {
@@ -350,7 +349,7 @@ function untrackedNonBlankLines(rootDir: string, file: string): number {
 export function checkExtensionFootprint(options: FootprintOptions): FootprintReport {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? defaultRoot())
-  const map = loadLayerMap(resolve(rootDir, options.layerMapPath ?? DEFAULT_LAYER_MAP))
+  const map = loadLayerMap(resolve(rootDir, DEFAULT_LAYER_MAP))
   const head = options.head ?? 'WORKTREE'
   const seam = map.seams[options.seam]
   const report = (fields: Partial<FootprintReport> & { violations: FootprintViolation[] }): FootprintReport => ({
@@ -418,7 +417,6 @@ interface CliArgs {
   base?: string
   head?: string
   rootDir?: string
-  layerMapPath?: string
   json: boolean
   help: boolean
 }
@@ -438,7 +436,6 @@ function parseArgs(argv: readonly string[]): CliArgs {
     else if (a === '--base') { out.base = value(i, a); i += 1 }
     else if (a === '--head') { out.head = value(i, a); i += 1 }
     else if (a === '--root') { out.rootDir = value(i, a); i += 1 }
-    else if (a === '--layer-map') { out.layerMapPath = value(i, a); i += 1 }
     else if (a === '-h' || a === '--help') out.help = true
     else throw new Error(`unknown option: ${a}`)
   }
@@ -456,7 +453,7 @@ export function main(): void {
     process.exit(2)
   }
   if (args.help) {
-    console.log('Usage: node scripts/check-extension-footprint.ts --self-check | --seam <id> --base <ref> [--head <ref>] [--root <dir>] [--layer-map <p>] [--json]')
+    console.log('Usage: node scripts/check-extension-footprint.ts --self-check | --seam <id> --base <ref> [--head <ref>] [--root <dir>] [--json]')
     return
   }
   try {
@@ -469,7 +466,7 @@ export function main(): void {
       }
       process.exit(r.ok ? 0 : 1)
     }
-    const r = checkExtensionFootprint({ seam: args.seam!, base: args.base!, head: args.head, rootDir: args.rootDir, layerMapPath: args.layerMapPath })
+    const r = checkExtensionFootprint({ seam: args.seam!, base: args.base!, head: args.head, rootDir: args.rootDir })
     if (args.json) console.log(JSON.stringify(r, null, 2))
     else {
       console.log(

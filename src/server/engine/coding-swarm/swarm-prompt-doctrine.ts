@@ -17,6 +17,10 @@
  * every per-run fact (target, origins, personas, oracles), so that head is byte-identical across runs and targets too.
  */
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  resolveOracleRoute,
+  tenancyRouteForMethod,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
@@ -97,6 +101,48 @@ function attributedPersonaCount(personas: readonly SwarmFloorPersona[]): number 
   return personas.filter(p => p.tenant !== null || p.role !== null).length
 }
 
+/**
+ * Distinct host-attested tenants across the authenticated personas, or `null` when any authenticated persona's
+ * tenant is unresolved (topology unknown: nothing is filtered on a guess).
+ */
+function attestedTenantCount(personas: readonly SwarmFloorPersona[]): number | null {
+  const authed = personas.filter(p => p.authenticated)
+  if (authed.some(p => p.tenant === null)) return null
+  return new Set(authed.map(p => p.tenant)).size
+}
+
+const CROSS_TENANT_READ_ROUTE = tenancyRouteForMethod('GET')
+/**
+ * A tenancy-settled route other than the read route a non-state-changing method exercises (the write / delete /
+ * secondary-FK settlements): its victim must live in a tenant distinct from the attacker's, which an attested
+ * single-tenant topology cannot supply. Derived from the routing table, never a name list.
+ */
+function isCrossTenantMutationOracle(name: string): boolean {
+  const route = resolveOracleRoute(name)
+  return (
+    route !== null &&
+    route.settlement === CROSS_TENANT_READ_ROUTE.settlement &&
+    route.canonical !== CROSS_TENANT_READ_ROUTE.canonical
+  )
+}
+
+/**
+ * The `Run facts:` oracle line: on an attested `< 2`-tenant topology the cross-tenant mutation oracles are omitted
+ * (named, so the omission is a stated fact); the cross-tenant read (incl. its unauthenticated control) stays.
+ */
+function runFactsOracleLine(
+  oracles: readonly string[],
+  personas: readonly SwarmFloorPersona[],
+): string {
+  const tenants = attestedTenantCount(personas)
+  const omitted = tenants !== null && tenants < 2 ? oracles.filter(isCrossTenantMutationOracle) : []
+  const kept = oracles.filter(o => !omitted.includes(o))
+  const line = `Confirmation-kernel oracles: ${kept.length > 0 ? kept.join(', ') : 'none registered'}`
+  return omitted.length > 0
+    ? `${line} (omitted, personas attest ${tenants} tenant(s): ${omitted.join(', ')})`
+    : line
+}
+
 /** The Root's control tools (Root sessions only; schemas: `coordinator-tool-surface.ts`). */
 export const ROOT_CONTROL_TOOL_DOCS = `\
 Root control tools (you also run bash, kovo-run and kovo-board yourself):
@@ -171,6 +217,6 @@ export function buildWorkerSystemPrompt(
     rt.repo
       ? 'A read-only source checkout is mounted at /repos: follow concrete handlers and data flows.'
       : 'Black-box run (no source): resolve live routes and state flows with kovo-run.',
-    `Confirmation-kernel oracles: ${oracles.length > 0 ? oracles.join(', ') : 'none registered'}`,
+    runFactsOracleLine(oracles, personas),
   ].join('\n')
 }

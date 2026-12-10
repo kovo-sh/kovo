@@ -5,7 +5,6 @@
     "scripts/benchmark-realistic.ts": 18,
     "scripts/lib/path-aliases.ts": 1,
     "scripts/lib/ts-imports.ts": 1,
-    "scripts/replay-v8-receipts.ts": 1,
     "scripts/synth-llm.ts": 2,
     "src/components/run/data.tsx": 4,
     "src/components/run/model.ts": 2,

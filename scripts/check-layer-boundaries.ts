@@ -36,8 +36,7 @@
  * Baseline keys resolve through ledger aliases, so a recorded move never surfaces as a new violation.
  *
  * Usage:
- *   node scripts/check-layer-boundaries.ts [--json] [--root <dir>] [--layer-map <path>]
- *        [--baseline <path>] [--path-moves <path>]
+ *   node scripts/check-layer-boundaries.ts [--json] [--root <dir>] [--path-moves <path>]
  *   node scripts/check-layer-boundaries.ts --write-baseline [--allow-add] [--allow-cycle-add]
  *     (removal-only once a baseline exists; `--allow-add` records new forbidden file edges explicitly;
  *     new cycle edges / SCC members additionally need the explicit `--allow-cycle-add` override)
@@ -201,8 +200,6 @@ export interface LayerEdge {
 
 export interface CheckLayerBoundariesOptions {
   readonly rootDir?: string
-  readonly layerMapPath?: string
-  readonly baselinePath?: string
   readonly pathMovesPath?: string
   readonly writeBaseline?: boolean
   readonly allowAdd?: boolean
@@ -483,8 +480,8 @@ function loadLedgerFor(rootDir: string, pathMovesPath: string | undefined): Path
 export function checkLayerBoundaries(options: CheckLayerBoundariesOptions = {}): LayerBoundaryReport {
   const t0 = Date.now()
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(import.meta.url), '../..'))
-  const map = loadLayerMap(resolve(rootDir, options.layerMapPath ?? DEFAULT_LAYER_MAP))
-  const baselinePath = resolve(rootDir, options.baselinePath ?? DEFAULT_LAYER_BASELINE)
+  const map = loadLayerMap(resolve(rootDir, DEFAULT_LAYER_MAP))
+  const baselinePath = resolve(rootDir, DEFAULT_LAYER_BASELINE)
   const baseline = loadBaseline(baselinePath)
   const ledger = loadLedgerFor(rootDir, options.pathMovesPath)
   const ctx: ScanContext = { rootDir, map, ledger, config: loadResolverConfig(rootDir), resolver: createLayerResolver(map) }
@@ -618,8 +615,6 @@ function parseArgs(argv: readonly string[]): CheckLayerBoundariesOptions & { jso
     else if (a === '--allow-add') opts.allowAdd = true
     else if (a === '--allow-cycle-add') opts.allowCycleAdd = true
     else if (a === '--root') { opts.rootDir = value(i, a); i += 1 }
-    else if (a === '--layer-map') { opts.layerMapPath = value(i, a); i += 1 }
-    else if (a === '--baseline') { opts.baselinePath = value(i, a); i += 1 }
     else if (a === '--path-moves') { opts.pathMovesPath = value(i, a); i += 1 }
     else if (a === '-h' || a === '--help') opts.help = true
     else throw new Error(`unknown option: ${a}`)
@@ -661,7 +656,7 @@ export function main(): void {
     process.exit(2)
   }
   if (opts.help) {
-    console.log('Usage: node scripts/check-layer-boundaries.ts [--json] [--write-baseline [--allow-add] [--allow-cycle-add]] [--root <dir>] [--layer-map <p>] [--baseline <p>] [--path-moves <p>]')
+    console.log('Usage: node scripts/check-layer-boundaries.ts [--json] [--write-baseline [--allow-add] [--allow-cycle-add]] [--root <dir>] [--path-moves <p>]')
     return
   }
   try {

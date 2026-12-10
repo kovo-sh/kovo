@@ -6,16 +6,21 @@
  *   - role denials: `role-denials.json` is written from the ledger's pairs, never re-classified here;
  *   - telemetry: `surface.route_ir.records`, `surface.sink_hypotheses`, `surface.source_modules`,
  *     `surface.repo_topology.*` (+ per-layer truncation counters) and variant leads;
- *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents.
+ *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents;
+ *   - shared plane: `seedSharedPlane` writes the topology docs into the run-shared `/kovo-shared` plane and, once a
+ *     projection ran its static layers, republishes them as `sink-hypotheses.jsonl` / `source-modules.jsonl`
+ *     (`surface.shared_plane.*` line counters), whichever of projection / plane seeding happens first.
  */
 import type {
   RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import type { LiveRoleDenialPair } from '../engine/live-role-denial-ledger.ts'
+import { publishPlaneJsonl } from '../engine/coding-swarm/shared-plane-surface.ts'
 import {
   projectCodingSurface,
   readCodingSurface,
+  staticLeadJsonl,
   type ProjectCodingSurfaceResult,
   type SurfaceMode,
   type SurfacePersonaInput,
@@ -42,10 +47,21 @@ export interface RuntimeSurfaceDeps {
 export interface RuntimeSurfaceBinding {
   project(spec: RuntimeSurfaceSpec): Promise<ProjectCodingSurfaceResult>
   read(): RuntimeSurfaceSnapshot | null
+  /**
+   * Seed the run-shared `/kovo-shared` plane host dir (parity with the live seam's `seam-surface.ts`): white-box topology
+   * docs + the projected static-lead JSONL (republished on every later projection). Write failures throw.
+   */
+  seedSharedPlane(sharedDir: string): void
 }
 
 export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSurfaceBinding {
-  let dir: string | null = null
+  let projected: ProjectCodingSurfaceResult | null = null
+  let sharedDir: string | null = null
+  const publishLeads = (): void => {
+    if (projected === null || sharedDir === null) return
+    for (const { file, layer, records } of staticLeadJsonl(projected))
+      deps.bump(`surface.shared_plane.${layer}`, publishPlaneJsonl(sharedDir, file, records))
+  }
   return {
     async project(spec) {
       const capturedWireTemplates = deps.listTemplates()
@@ -67,15 +83,25 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
             deniedStatus: p.memberStatus,
           })),
       })
-      dir = result.dir
+      projected = result
       deps.bump('surface.projected')
       deps.bump('surface.templates_projected', result.templatesProjected)
       deps.bump('surface.role_denial_pairs', result.roleDenialPairs)
       bumpVariantLeads(deps.bump, result)
       bumpDiscoveryLayers(deps.bump, result)
+      publishLeads()
       return result
     },
-    read: () => (dir === null ? null : readCodingSurface(dir)),
+    read: () => (projected === null ? null : readCodingSurface(projected.dir)),
+    seedSharedPlane(dir) {
+      // Topology digest telemetry (`surface.repo_topology.*`) stays with the `/surface/` projection: no double count.
+      if (deps.repoDir !== null) {
+        writeRepoTopologyDigest(deps.repoDir, dir)
+        deps.bump('surface.mounted')
+      }
+      sharedDir = dir
+      publishLeads()
+    },
   }
 }
 
@@ -117,21 +143,4 @@ function bumpDiscoveryLayers(
     bump('surface.source_modules.oversize_skipped', mods.oversizeSkipped)
   }
   if (result.repoTopology) bumpRepoTopology(bump, result.repoTopology)
-}
-
-/**
- * The run-shared `/kovo-shared` plane seeder (parity with the live seam's `seam-surface.ts` `seedSharedPlane`): a
- * white-box run writes the `$0` repo topology docs (`repo-files.txt` + `repo-tree.md`) through the ONE topology
- * writer; black-box runs have no repo, so nothing is written. Write failures throw (the workspace open fails closed).
- * Digest telemetry (`surface.repo_topology.*`) stays with the `/surface/` projection, so nothing double-counts.
- */
-export function createRuntimeSharedPlaneSeeder(
-  repoDir: string | null,
-  bump: RuntimeSurfaceDeps['bump'],
-): (sharedDir: string) => void {
-  return sharedDir => {
-    if (repoDir === null) return
-    writeRepoTopologyDigest(repoDir, sharedDir)
-    bump('surface.mounted')
-  }
 }

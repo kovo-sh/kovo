@@ -42,7 +42,7 @@
  *   node scripts/check-fixture-contamination.ts                    # enforce ratchet
  *   node scripts/check-fixture-contamination.ts --json             # JSON report
  *   node scripts/check-fixture-contamination.ts --write-baseline   # monotone prune of baseline
- *   node scripts/check-fixture-contamination.ts --root <dir> [--baseline <path>]
+ *   node scripts/check-fixture-contamination.ts --root <dir>
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -939,7 +939,7 @@ export function formatFixtureContaminationReport(res: FixtureContaminationResult
 const usage = `Kovo Blueprint-Derived Fixture-Contamination Ratchet Lint (R2-20)
 
 Usage:
-  node scripts/check-fixture-contamination.ts [--root <dir>] [--baseline <path>] [--json] [--write-baseline] [--bootstrap] [--help]
+  node scripts/check-fixture-contamination.ts [--root <dir>] [--json] [--write-baseline] [--bootstrap] [--help]
 
 Derives canary grammars, VFS paths, and distinctive blueprint routes from benchmarks/{realistic-bench,reason-bench} + tests/fixtures/multihop-compat
 and enforces a monotone-shrinking baseline over src/server/**/*.ts.
@@ -947,7 +947,6 @@ and enforces a monotone-shrinking baseline over src/server/**/*.ts.
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
-  let baselinePath: string | null = null
   let json = false
   let writeBaseline = false
   let bootstrap = false
@@ -967,17 +966,11 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       rootDir = resolve(next)
       continue
     }
-    if (arg === '--baseline') {
-      const next = argv[++i]
-      if (!next) { process.stderr.write('error: --baseline requires a path\n'); return 2 }
-      baselinePath = resolve(next)
-      continue
-    }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
 
-  const resolvedBaseline = baselinePath ?? join(rootDir, DEFAULT_BASELINE_REL)
+  const resolvedBaseline = join(rootDir, DEFAULT_BASELINE_REL)
 
   if (writeBaseline) {
     const upd = updateFixtureBaselineMonotone({

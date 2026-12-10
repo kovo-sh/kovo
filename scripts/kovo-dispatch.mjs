@@ -95,6 +95,7 @@ import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, o
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPin, isCodexModel } from './lib/dispatch-codex.mjs'
 import { splitLocalOnlyPlan } from './lib/dispatch-codex.mjs'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
+import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
 import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
@@ -529,7 +530,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null,
+  effort = null, timeoutSec = null,
 }) {
   const args = [
     'worker-exec',
@@ -552,6 +553,7 @@ export function buildJobCommand({
     `if [ "\${KOVO_POOL_REMOTE:-0}" = 1 ]; then PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH; if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi; fi`,
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
+    ...(timeoutSec ? [deadlineEnvShellLine(timeoutSec)] : []), // dispatch-worker checkpoints WIP before the kill
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
     ...(localWorktree ? [jobWorktreeShellLine(localWorktree)] : []),
@@ -591,7 +593,7 @@ function resumeFor(branch, ctx, remoteEligible) {
 
 /** Pure plan for one job. `prompt` is the brief text. */
 export function buildJobPlan(job, ctx, opts = {}) {
-  const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble } = opts
+  const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble, timeoutSec = null } = opts
   // Per-job "effort" wins over the CLI --effort default; codex jobs never take a Claude effort.
   const effort = job.effort ?? (isCodexModel(job.model) ? null : opts.effort ?? null)
   const { pathPreflight = [], fileSizeWarnings = [] } = opts
@@ -617,7 +619,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
-    effort,
+    effort, timeoutSec,
   })
   return {
     stream: job.stream,
@@ -743,13 +745,16 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
         `[kovo-dispatch] RULE_POINTERS_OMITTED job=${job.stream} reason=max-prompt-bytes files=${injectedRules.join(',')}\n`,
       )
     }
+    const wideLease = wideLeaseWarning({ mode: job.mode, audit: Boolean(job.targetMirror) || job.jobKind === 'code-audit', prompt })
+    if (wideLease) process.stderr.write(`${formatWideLeaseWarning(job.stream, wideLease)}\n`)
     const pre = preflightPrompt(prompt, tracked, countLines, MAX_PROMPT_BYTES - Buffer.byteLength(suffix))
     const seam = withSeamContractPreamble(pre.prompt + suffix, {
       mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES,
     })
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
-    const jp = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort })
+    const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
+    const jp = wideLease ? { ...built, wideLease } : built
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
     return { ...jp, injectedRules, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
@@ -1381,7 +1386,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
-    stdout.write(`${JSON.stringify({ ...plan, batchMerge: null, briefLint }, null, 2)}\n`)
+    stdout.write(`${JSON.stringify({ ...plan, briefLint }, null, 2)}\n`)
     return 0
   }
   if (opts.dag) {

@@ -799,7 +799,7 @@ if (quarantinePath) {
                 }
                 if (backlogCheckActive && !triageClass) {
                   errors.push(
-                    `${quarantinePath}: kernel/critical suite ${file}${testName ? ` :: ${testName}` : ''} missing required 'triageClass' (run scripts/triage-quarantine.ts)`,
+                    `${quarantinePath}: kernel/critical suite ${file}${testName ? ` :: ${testName}` : ''} missing required 'triageClass'`,
                   )
                 }
                 if (isKernelVerdictTriageClass(triageClass)) {

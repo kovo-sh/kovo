@@ -15,8 +15,8 @@ import {
   formatRoleCostLines,
   resolveArenaEngine,
   SOLO_ENGINE_ID,
+  soloSwarmConfig,
   soloSwarmEngine,
-  withSingleLane,
 } from '../scripts/lib/arena-engine-arms.ts'
 import {
   createSwarmRoleMeter,
@@ -157,28 +157,27 @@ describe('solo baseline arm', () => {
     )
   })
 
-  it('pins exactly one worker lane for the run and restores the operator value (re-entrant)', async () => {
-    const key = 'KOVO_WORKER_CONCURRENCY'
-    const prev = process.env[key]
-    process.env[key] = '6'
-    try {
-      const seen = await withSingleLane(async () => [
-        process.env[key],
-        await withSingleLane(async () => process.env[key]),
-        process.env[key],
-      ])
-      assert.deepEqual(seen, ['1', '1', '1'])
-      assert.equal(process.env[key], '6')
-      await assert.rejects(
-        withSingleLane(async () => {
-          throw new Error('boom')
-        }),
-      )
-      assert.equal(process.env[key], '6')
-    } finally {
-      if (prev === undefined) delete process.env[key]
-      else process.env[key] = prev
-    }
+  it('pins the solo cell to ONE agent through concurrencyTopology, never process.env', () => {
+    const target = 'http://127.0.0.1:1'
+    const topology = { explicitOverride: 6, maxAgents: 9 }
+    const cfg = { target, budgetUsd: 2, deadlineMs: 1_000, concurrencyTopology: topology }
+    const before = process.env.KOVO_WORKER_CONCURRENCY
+    assert.deepEqual(soloSwarmConfig(cfg), {
+      target,
+      budgetUsd: 2,
+      deadlineMs: 1_000,
+      concurrencyTopology: { explicitOverride: 1 },
+    })
+    assert.deepEqual(
+      cfg.concurrencyTopology,
+      { explicitOverride: 6, maxAgents: 9 },
+      'caller config untouched',
+    )
+    assert.equal(
+      process.env.KOVO_WORKER_CONCURRENCY,
+      before,
+      'the solo arm never pins the env lane count',
+    )
   })
 })
 

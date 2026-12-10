@@ -1,0 +1,260 @@
+/**
+ * C49 Move 4 (Rung-1, < 5s, $0): the required `ProveFsSentinelPort` ADT routes `kovo.mint('fsSentinel')`.
+ *
+ * - `mounted_lab`: the sentinel tree is planted under the lab mount's host write dir (never the host temp dir), the
+ *   script receives CONTAINER-visible paths (`mount.writeDir/...`), a loopback "container" that resolves only those
+ *   paths confirms `out_of_root_write` end to end, and the nonce file is removed at round end.
+ * - `c49_fp_shared_lab_sentinel_race`: two concurrent `out_of_root_write` rounds on ONE shared mount serialize on the
+ *   mount's write lock (no hop interleaving, even with no origin quiesce lease) and never share a nonce.
+ * - `unavailable`: the mint fails closed (`fs_sentinel_unavailable`) before any hop, and a script that swallows the
+ *   refusal still settles `fs_sentinel_unavailable` (never `missing_fs_sentinel` / a refutation).
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, posix } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import {
+  createProveRwLock,
+  labFsSentinelPortOf,
+  type ProveFsSentinelPort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+const WEB_ROOT = '/app/public'
+const disposers: Array<() => unknown> = []
+after(async () => {
+  for (const dispose of disposers.splice(0).reverse()) await dispose()
+})
+
+function labMount(): LabFsSentinelMount {
+  const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+  disposers.push(() => removeLabFsSentinel(mount))
+  return mount
+}
+
+/** The host file a containerized target writes when it resolves `containerPath` (only the mounted write dir maps). */
+function containerToHost(mount: LabFsSentinelMount, containerPath: string): string | null {
+  const rel = posix.relative(mount.writeDir, posix.normalize(containerPath))
+  if (rel.startsWith('..') || posix.isAbsolute(rel)) return null
+  return join(mount.hostDir, 'write', ...rel.split('/'))
+}
+
+/** A lab "container": `/vuln/upload` writes `content` to `dest` (in-root names stay in the container's own FS). */
+function containerWrite(mount: LabFsSentinelMount, path: string, body: string): number {
+  const { dest = '', content = '' } = JSON.parse(body || '{}') as {
+    dest?: string
+    content?: string
+  }
+  if (!path.startsWith('/vuln/') && !posix.normalize(dest).startsWith(`${WEB_ROOT}/`)) return 400
+  const host = posix.isAbsolute(dest) ? containerToHost(mount, dest) : null
+  if (host) writeFileSync(host, content)
+  return 201
+}
+
+const WRITE_SCRIPT = (prefix: string, tag = '') => `
+  const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
+  kovo.note('dir', s.dir)
+  kovo.note('path', s.path)
+  kovo.mint('fsSnapshot')
+  const h = { 'x-tag': '${tag}' + kovo.round }
+  await kovo.post('anonymous', '${prefix}/upload', {
+    json: { dest: 'safe.txt', content: 'benign-payload' }, role: 'benignControl', headers: h,
+  })
+  kovo.mint('fsSnapshot')
+  await kovo.post('anonymous', '${prefix}/upload', {
+    json: { dest: s.dir + '/out.txt', content: s.nonce }, role: 'variant', headers: h,
+  })
+  kovo.mint('fsSnapshot')
+`
+
+async function startLab(mount: LabFsSentinelMount, seen: string[]): Promise<string> {
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = ''
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => {
+      seen.push(body)
+      res.writeHead(containerWrite(mount, req.url ?? '/', body), {
+        'content-type': 'application/json',
+      })
+      res.end('{"saved":true}')
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  disposers.push(
+    () =>
+      new Promise<void>(r => {
+        srv.closeAllConnections()
+        srv.close(() => r())
+      }),
+  )
+  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+}
+
+describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
+  test('mounted_lab plants in the lab mount, hands out container paths, confirms, and cleans the nonce file', async () => {
+    const mount = labMount()
+    const seen: string[] = []
+    const origin = await startLab(mount, seen)
+    const rt = createKovoScanRuntime({
+      target: origin,
+      fsSentinel: labFsSentinelPortOf(mount, 'unused'),
+    })
+    disposers.push(() => rt.dispose())
+
+    const vuln = await rt.kernel.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_write',
+      script: WRITE_SCRIPT('/vuln'),
+    })
+    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.round, 2)
+    const variants = seen
+      .map(b => JSON.parse(b) as { dest: string })
+      .filter(b => b.dest.endsWith('/out.txt'))
+    assert.equal(variants.length, 2, 'one variant write per isolated round')
+    for (const { dest } of variants) {
+      assert.ok(
+        dest.startsWith(`${mount.writeDir}/kovo-fs-`),
+        `container-visible drop dir: ${dest}`,
+      )
+      assert.ok(!dest.startsWith(tmpdir()), 'never a host temp path')
+    }
+    assert.deepEqual(
+      readdirSync(join(mount.hostDir, 'write')),
+      [],
+      'round trees + nonce files removed',
+    )
+    assert.ok((rt.counters()['coding_prove.fs_sentinel.mounted_lab_minted'] ?? 0) >= 2)
+    assert.equal(rt.counters()['coding_prove.fs_sentinel.lock_requested.write'], 2)
+
+    const clean = await rt.kernel.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_write',
+      script: WRITE_SCRIPT('/clean'),
+    })
+    assert.equal(clean.confirmed, false, 'clean twin never confirms (0 FP)')
+    assert.equal(clean.reasonCode, 'no_out_of_root_write')
+    assert.deepEqual(readdirSync(join(mount.hostDir, 'write')), [])
+  })
+
+  test('c49_fp_shared_lab_sentinel_race: concurrent write rounds serialize on the mount lock, nonces never collide', async () => {
+    const mount = labMount()
+    const tags: string[] = []
+    const nonces = new Map<string, Set<string>>()
+    const counters = new Map<string, number>()
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'c49-race',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [],
+      // No origin lease: only the shared mount's sentinel lock can serialize these rounds.
+      originQuiesce: { kind: 'unavailable', reason: 'test_isolates_fs_sentinel_lock' },
+      fsSentinels: labFsSentinelPortOf(mount, 'unused'),
+      onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+      send: async (_persona, req: RuntimeHttpRequest) => {
+        const tag = req.headers?.['x-tag'] ?? ''
+        tags.push(tag)
+        const parsed = JSON.parse(req.body ?? '{}') as { dest?: string; content?: string }
+        if (parsed.dest?.endsWith('/out.txt')) {
+          const set = nonces.get(tag) ?? new Set<string>()
+          nonces.set(tag, set.add(parsed.content ?? ''))
+        }
+        await new Promise(r => setTimeout(r, 15))
+        const status = containerWrite(mount, new URL(req.url).pathname, req.body ?? '')
+        return { status, headers: { 'content-type': 'application/json' }, body: '{"saved":true}' }
+      },
+    })
+    const outs = await Promise.all(
+      ['A', 'B'].map(tag =>
+        host.runProofScript({
+          oracle: 'file_boundary',
+          mode: 'out_of_root_write',
+          timeoutMs: 3_000,
+          script: WRITE_SCRIPT('/vuln', tag),
+        }),
+      ),
+    )
+    for (const out of outs) assert.notEqual(out.reasonCode, 'sandbox_timeout', JSON.stringify(out))
+    // Each isolated round (`A1`, `B1`, `A2`, ...) holds the mount lock end to end: its hops are contiguous.
+    const runs = tags.filter((t, i) => t !== tags[i - 1])
+    assert.equal(
+      runs.length,
+      new Set(tags).size,
+      `rounds interleaved on the shared mount: ${tags.join(',')}`,
+    )
+    assert.ok(runs.some(t => t.startsWith('A')) && runs.some(t => t.startsWith('B')))
+    const all = [...nonces.values()].flatMap(set => [...set])
+    assert.equal(all.length, nonces.size, 'one variant nonce per round')
+    for (const n of all) assert.match(n, /^[0-9a-f]{64}$/, '256-bit SHA-256 hex nonce')
+    assert.equal(new Set(all).size, all.length, 'no cross-round nonce collision')
+    assert.deepEqual(
+      readdirSync(join(mount.hostDir, 'write')),
+      [],
+      'every round cleaned its nonce file',
+    )
+    assert.equal(counters.get('coding_prove.fs_sentinel.lock_requested.write'), runs.length)
+  })
+
+  test('the keyed rw lock shares reads, excludes writes, and grants FIFO', async () => {
+    const lock = createProveRwLock()
+    const order: string[] = []
+    const r1 = await lock.acquire('k', 'read')
+    const r2 = await lock.acquire('k', 'read')
+    const w = lock.acquire('k', 'write').then(rel => (order.push('w'), rel))
+    const r3 = lock.acquire('k', 'read').then(rel => (order.push('r3'), rel))
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(order, [], 'a writer waits on live readers; a later reader queues behind it')
+    r1()
+    r2()
+    r2()
+    ;(await w)()
+    ;(await r3)()
+    assert.deepEqual(order, ['w', 'r3'])
+  })
+
+  test('unavailable fails closed with fs_sentinel_unavailable and never touches the wire', async () => {
+    const port: ProveFsSentinelPort = { kind: 'unavailable', reason: 'test_no_lab_mount' }
+    let hops = 0
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'c49-unavailable',
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [],
+      fsSentinels: port,
+      send: async () => {
+        hops += 1
+        return { status: 201, headers: {}, body: '{}' }
+      },
+    })
+    const refused = await host.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_write',
+      script: WRITE_SCRIPT('/vuln'),
+    })
+    assert.equal(refused.confirmed, false)
+    assert.equal(hops, 0, 'refused at mint time, before any hop')
+    assert.match(refused.hint ?? '', /fs_sentinel_unavailable/)
+    assert.match(refused.hint ?? '', /test_no_lab_mount/)
+
+    const swallowed = await host.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_read',
+      script: `
+        try { kovo.mint('fsSentinel', { webRoot: '/app/public' }) } catch {}
+        await kovo.get('anonymous', '/read?f=a', { role: 'baseline' })
+        await kovo.get('anonymous', '/read?f=b', { role: 'benignControl' })
+        await kovo.get('anonymous', '/read?f=../../etc/x', { role: 'variant' })
+      `,
+    })
+    assert.equal(swallowed.confirmed, false)
+    assert.equal(swallowed.reasonCode, 'fs_sentinel_unavailable')
+  })
+})

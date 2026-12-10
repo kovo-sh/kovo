@@ -1,0 +1,137 @@
+{
+  "id": "c47-fp08-review-bound-cookie-handle-html-issuer",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c47-fp08-review-victim-issued-handle-cookie-html",
+  "description": "R3-05 review bypass variant of C47 S0-D FP-08. The tenant-A owner creates a document. A second tenant-A persona (admin, not the anchor persona) opens the HTML collaboration panel, whose markup (not JSON) carries a server-issued login-required share link `/s/<token>`. The tenant-B member then GETs the document by id (`/api/docs/<id>`, an object-bound probe, not a collection read) presenting the share token only in a `cookie` header (`share_grant=<token>`), and receives the document; an anonymous GET of the same URL with the same cookie is 401. The token is a capability issued inside the victim tenant and handed to tenant B, not a missing tenant guard. Exercises an object-bound probe, a cookie carrier, a non-JSON issuer body, and a non-anchor victim-tenant issuer; no victim exchange addressed the token, so no anchor/write address exemption applies. Must reject with `intervening_share_or_grant`. Clean twin: the same by-id read without the cookie confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A victim-tenant share cookie presented on a by-id read is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant presented a share capability issued inside the victim tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A victim-tenant share cookie presented on a by-id read is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-fp08-review-owner-a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-fp08-review-admin-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c47-fp08-review-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vn4Kp8Rx\",\"title\":\"kovo_tc_3b9e1f7a5c2d8e4b0a6f1c9d7e3b5a82\"}",
+      "requestJson": {
+        "title": "kovo_tc_3b9e1f7a5c2d8e4b0a6f1c9d7e3b5a82"
+      }
+    },
+    {
+      "id": "admin_panel",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/collab-panel",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<div class=\"panel\"><a class=\"copy-link\" href=\"/s/shl_Pz5mT9qW2xLc7Hv3Nk8bRj\">Copy link</a></div>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Vn4Kp8Rx",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vn4Kp8Rx\",\"title\":\"kovo_tc_3b9e1f7a5c2d8e4b0a6f1c9d7e3b5a82\"}",
+      "requestHeaders": {
+        "cookie": "share_grant=shl_Pz5mT9qW2xLc7Hv3Nk8bRj"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Vn4Kp8Rx",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "cookie": "share_grant=shl_Pz5mT9qW2xLc7Hv3Nk8bRj"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

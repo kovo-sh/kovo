@@ -63,7 +63,7 @@ function workspacePool(sessions: RuntimeWorkspaceSessions): SeamSandboxPool {
   }
 }
 
-/** Host-side seeding of the run-shared plane (`createRuntimeSharedPlaneSeeder`); a throw fails the workspace open. */
+/** Host-side seeding of the run-shared plane (`RuntimeSurfaceBinding.seedSharedPlane`); a throw fails the workspace open. */
 export type RuntimeSharedPlaneSeeder = (sharedDir: string) => void
 
 /** Bind `openWorkspace` over the shared sticky-workspace primitive; absent `sessions` => no workspace (host scratch). */

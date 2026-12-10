@@ -37,9 +37,9 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     activeChildren: () => launched.length,
     waitForWorkers: async waitSec =>
       JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
-    provesRun: () => provesRun,
-    confirmedCount: () => 0,
-    tier0OpenCount: () => 0,
+    provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),
+    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+    openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,

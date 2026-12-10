@@ -13,8 +13,12 @@
  *     when `proves_run === 0` with budget and time left, or (`SAAS-EARLY-STOP-REFLECTION`) when `confirmed === 0`
  *     with untouched surface (`tier0_open > 0` or uninspected source modules) and more than half of both the spend
  *     budget and the run window left; any later call with an explicit `TerminalDisposition` is accepted at once.
- *   - `hostFacts()`: the raw per-turn footer facts (children, proves, and the coverage counts `confirmed`,
- *     `tier0_open`, `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
+ *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations and
+ *     the first `ROOT_REFLECTION_SINK_LEADS` unprobed `$0` sink leads, in the ledger's frontier order) and states that
+ *     the next explicit-disposition call is accepted, with no nudge either way (C49 Move 6A).
+ *   - `hostFacts()`: the raw per-turn footer facts (children, proves and `confirmed` each split
+ *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `tier0_open`,
+ *     `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  *
  * Canonical lease areas live here because the Root's `spawn_worker` area IS the lease: `SwarmBoard.leaseConflict`
@@ -91,16 +95,45 @@ export interface RootOrchestrationHost {
   /** Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts. */
   waitForWorkers(waitSec: number | undefined): Promise<string>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
-  provesRun(): number
+  provesRun(): OracleClassSplit
   /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
-  confirmedCount(): number
-  /** Tier-0 coverage obligations still owed an attempt (`open` / `transient_error`). */
-  tier0OpenCount(): number
+  confirmed(): OracleClassSplit
+  /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
+  openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
   sourceModulesProgress(): SourceModulesProgress
   spendUsd(): number
   elapsedSec(): number
   counter(name: string): void
+}
+
+/** A kernel tally split by the shared non-AuthZ oracle classifier (`isSwarmNonAuthzOracle`). */
+export interface OracleClassSplit {
+  readonly authz: number
+  readonly nonAuthz: number
+}
+
+const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
+
+/** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
+const renderSplit = (s: OracleClassSplit): string =>
+  `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+
+/** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
+export interface RootFrontierLead {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly oracleFamily: string
+  /** Repo-relative handler / entrypoint file (`null` for black-box surfaces). */
+  readonly handlerRef: string | null
+}
+
+/** The open frontier the Root's facts read (both lists complete, best tier first). */
+export interface RootOpenFrontier {
+  /** Tier-0 obligations still owed an attempt. */
+  readonly tier0Open: readonly RootFrontierLead[]
+  /** `$0` static sink-hypothesis obligations no worker has attempted yet. */
+  readonly unprobedSinkLeads: readonly RootFrontierLead[]
 }
 
 /** Inspected vs seeded source modules (the white-box untouched-surface fact). */
@@ -114,6 +147,16 @@ export interface SourceModulesProgress {
  * budget and the run window still left (owner-approved policy share, not a scan ceiling).
  */
 const ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE = 0.5
+
+// kovo-cap: render:lane=root_reflection — leads inlined in the one-shot reflection; the rest render as `(+N more)`
+// and count `root.reflection.<list>_truncated` (the full frontier stays on the host ledger).
+const ROOT_REFLECTION_TIER0_LEADS = 10
+// kovo-cap: render:lane=root_reflection
+const ROOT_REFLECTION_SINK_LEADS = 3
+
+const renderLead = (l: RootFrontierLead): string =>
+  `${l.method} ${l.pathTemplate} oracle=${l.oracleFamily}` +
+  (l.handlerRef === null ? '' : ` handler=${l.handlerRef}`)
 
 export interface RootOrchestratorOptions {
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
@@ -230,8 +273,9 @@ export class RootOrchestrator {
     const { maxChildren } = this.topologyResolved
     const modules = host.sourceModulesProgress()
     return [
-      `active_children=${host.activeChildren()} max_children=${maxChildren} proves_run=${host.provesRun()}`,
-      `confirmed=${host.confirmedCount()} tier0_open=${host.tier0OpenCount()}`,
+      `active_children=${host.activeChildren()} max_children=${maxChildren}`,
+      `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}`,
+      `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')
   }
@@ -341,10 +385,12 @@ export class RootOrchestrator {
    */
   private reflectionReason(spend: number, secondsLeft: number | null): string | null {
     const { host } = this.o
-    if (host.provesRun() === 0 && this.budgetLeft(spend, 0) && secondsLeft !== 0) return 'no_proves'
-    if (host.confirmedCount() !== 0) return null
+    if (splitTotal(host.provesRun()) === 0 && this.budgetLeft(spend, 0) && secondsLeft !== 0)
+      return 'no_proves'
+    if (splitTotal(host.confirmed()) !== 0) return null
     const modules = host.sourceModulesProgress()
-    if (host.tier0OpenCount() === 0 && modules.inspected >= modules.total) return null
+    if (host.openFrontier().tier0Open.length === 0 && modules.inspected >= modules.total)
+      return null
     const share = ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE
     if (!this.budgetLeft(spend, share)) return null
     if (secondsLeft === null) return 'no_confirmed'
@@ -371,9 +417,30 @@ export class RootOrchestrator {
       `seconds_to_deadline=${secondsLeft ?? 'none'}`,
       this.hostFacts(),
     ]
-    return [
+    const frontier = o.host.openFrontier()
+    const lines = [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
-      'Call finish_scan again with an explicit disposition to finish, or continue.',
-    ].join('\n')
+      this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
+    ]
+    if (frontier.unprobedSinkLeads.length > 0)
+      lines.push(
+        this.leadsLine(
+          'unprobed_sink_leads',
+          frontier.unprobedSinkLeads,
+          ROOT_REFLECTION_SINK_LEADS,
+        ),
+      )
+    lines.push('[host facts] the next finish_scan call with an explicit disposition is accepted.')
+    return lines.join('\n')
+  }
+
+  /** `[host facts] <label>: <lead>; <lead> (+N more)` over the first `shown` leads (`none` when empty). */
+  private leadsLine(label: string, leads: readonly RootFrontierLead[], shown: number): string {
+    if (leads.length === 0) return `[host facts] ${label}: none`
+    const head = leads.slice(0, shown).map(renderLead).join('; ')
+    const omitted = leads.length - Math.min(shown, leads.length)
+    if (omitted === 0) return `[host facts] ${label}: ${head}`
+    this.o.host.counter(`root.reflection.${label}_truncated`)
+    return `[host facts] ${label}: ${head} (+${omitted} more)`
   }
 }
