@@ -10,20 +10,21 @@ export interface SealCapabilityInput { exchangeId?: string | { exchangeId: strin
 export type ChainSealSelector = string | (Omit<SealCapabilityInput, 'exchangeId' | 'exchange' | 'slot'> & { slot?: string })
 interface HopRecorder { hopId: string; target?: HopTargetObject; exchangeIds: string[]; oobEventIds: string[]; browserTraceIds: string[]; producedCapabilities: string[]; consumedCapabilities: string[]; entityId?: string; correlationIds: string[]; controlExCount: number; nonControlExCount: number; capConsumeExchange: Map<string, string>; cryptoConsumptions: Array<{ sourceCapabilityId: string; derivedCapabilityId?: string; alg?: string }>; asyncPolls: Array<{ pollRecordId: string; correlationId?: string; triggerExchangeId?: string }>; onProduce(cap: string, exchangeId?: string): void; onExchange(exchangeId: string, isControl?: boolean): void; onCorrelation(correlationId: string): void; readbackMode?: boolean; readbackCount?: number; onReadback?(exchangeId: string, status: number): void }
 interface ExSealDiag { status: number; mediaType: string; isJson: boolean; isSse: boolean; frames: unknown[]; topKeys: string[]; headerNames: string[]; hasLocation: boolean; locationParamNames: string[]; hasSetCookie: boolean; origin: string; method: string; path: string; secrets: string[] }
+/** RFC 6749 §5.1 (+ OIDC) token-response fields (only under `token_type`) / §4.1.2+§4.2.2 authorization-response params. */
+const OAUTH_TOKEN_KEYS = ['access_token', 'refresh_token', 'id_token'] as const, OAUTH_URL_KEYS = new Set(['code', ...OAUTH_TOKEN_KEYS])
 interface RpcTransport { socketPath: string; token: string; nonce: string }; export const KOVO_VERIFY_SDK_VERSION = 'kovo_verify/v8'
 /* ── Universal Tier-1 evidence primitives: explicit role-named slots (NO positional hop guessing). ── */
 export const UNIVERSAL_EVIDENCE_PRIMITIVES = ['causal_dag', 'access_differential', 'state_delta_and_conservation', 'wire_framing_and_cache_differential', 'oob_and_execution_witness'] as const satisfies readonly UniversalEvidencePrimitive[]
-const PRIMITIVE_LABELS: Record<UniversalEvidencePrimitive, RegExp> = {
-  causal_dag: /^(?:causal_dag|cross_surface_pivot|webhook_forgery|webhook|forged_signature.*)$/,
-  access_differential: /^(?:access_differential|dual_tenant_abac|cross_org_transfer|batch_partial_authz|temporal_revocation|cryptographic_scope_replay|bola|idor|bfla|broken_access_control|access_control|authorization|privilege_escalation|cross_tenant.*|.*signed_url.*|csrf|auth_bypass|authentication_bypass|broken_auth|jwt.*|token_forgery|oauth|sso|session_fixation|stale_privilege_use|.*disclosure|.*data_exposure)$/,
-  state_delta_and_conservation: /^(?:state_delta_and_conservation|economic_conservation|over_refund|balance_minting|underpaid_fulfillment|ineligible_discount|quantity_conservation|mass_assignment|business_logic|invariant_violation|workflow_(?:skip|bypass)|price_tampering|race.*|double_spend|.*oversell|conserved_balance|toctou|ledger_overcredit|maker_checker_bypass)$/,
-  wire_framing_and_cache_differential: /^(?:wire_framing_and_cache_differential|parser_cache_differential|parser_differential|cache_.*|.*cache_(?:poisoning|deception)|dual_org_cache_bleed|.*request_smuggling|duplicate_json_key|path_normalization|header_normalization|hop_by_hop_smuggling|content_type_confusion|timing|boolean_differential)$/,
-  oob_and_execution_witness: /^(?:oob_and_execution_witness|ssrf|blind_ssrf|xss.*|.*_xss|markup|html_injection|postmessage|xxe|blind_xxe|oob|ssti|template_injection|.*sqli.*|sql_.*|nosql.*|injection.*|rce|cmdi|command_injection|path_traversal|directory_traversal|lfi|.*redirect)$/,
-}
-/** SDK mirror of the host `resolveUniversalPrimitive` (zero dependencies); unknown labels fall back to `causal_dag`. */
-export function resolveUniversalPrimitive(vulnClassOrFamily: string): UniversalEvidencePrimitive {
-  const n = typeof vulnClassOrFamily === 'string' ? vulnClassOrFamily.trim().toLowerCase().replace(/[\s-]+/g, '_') : ''
-  return UNIVERSAL_EVIDENCE_PRIMITIVES.find(p => PRIMITIVE_LABELS[p].test(n)) ?? 'causal_dag' }
+/** Oracle schema ids (builders' family/mode/property/equation, = host LEGACY_PRIMITIVE_ALIASES); vuln classes: host-only. */
+const PRIMITIVE_SCHEMA_IDS = new Map(Object.entries({ causal_dag: 'cross_surface_pivot webhook_forgery webhook forged_signature',
+  access_differential: 'dual_tenant_abac cross_org_transfer batch_partial_authz temporal_revocation cryptographic_scope_replay',
+  state_delta_and_conservation: 'economic_conservation over_refund balance_minting underpaid_fulfillment ineligible_discount '
+    + 'quantity_conservation mass_assignment', wire_framing_and_cache_differential: 'parser_cache_differential parser_differential '
+    + 'cache_primed dual_org_cache_bleed cache_tenant_bleed request_smuggling http_request_smuggling duplicate_json_key path_normalization '
+    + 'header_normalization hop_by_hop_smuggling content_type_confusion timing boolean_differential', oob_and_execution_witness: '' })
+  .flatMap(([p, ids]) => [p, ...ids.split(' ').filter(Boolean)].map(k => [k, p as UniversalEvidencePrimitive] as const)))
+export function resolveUniversalPrimitive(label: string): UniversalEvidencePrimitive {
+  return PRIMITIVE_SCHEMA_IDS.get(typeof label === 'string' ? label.trim().toLowerCase().replace(/[\s-]+/g, '_') : '') ?? 'causal_dag' }
 const xId = (r: ExchangeRef | undefined): string | undefined => (typeof r === 'string' ? r : r?.exchangeId)?.trim() || undefined
 const slots = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0)))
 /** access_differential: denied clean `control` vs. succeeding `variant` (+ optional readback / issuance / revocation evidence). */
@@ -352,7 +353,8 @@ export class ChainBuilder {
     const normCls = this.terminalVulnClass.trim().toLowerCase()
     // Explicit oracleInput pass-through; the only auto-fill is the role-tagged state_delta_and_conservation primitive.
     const sd = this.roleTaggedStateDelta(opts.oracleInput, activeHops, preControl, postReadback)
-    const wantsStateDelta = (opts.oracleFamily ?? normCls) === 'economic_conservation' || (!opts.oracleFamily && this.raceActionIds.length > 0 && Boolean(sd.baselineReadbackExchangeId && sd.finalReadbackExchangeId) && resolveUniversalPrimitive(normCls) === 'state_delta_and_conservation')
+    const raceSd = !opts.oracleInput && this.raceActionIds.length > 0 && !!sd.baselineReadbackExchangeId && !!sd.finalReadbackExchangeId
+    const wantsStateDelta = (opts.oracleFamily ?? normCls) === 'economic_conservation' || (!opts.oracleFamily && raceSd)
     const oracleInput = wantsStateDelta ? sd : (opts.oracleInput ? { ...opts.oracleInput } : undefined)
     return { chainId: this.chainId, terminalVulnClass: this.terminalVulnClass, replayMode: opts.replayMode ?? this.replayMode,
       ...(opts.benchmarkMode ?? this.benchmarkMode !== undefined ? { benchmarkMode: opts.benchmarkMode ?? this.benchmarkMode } : {}),
@@ -489,9 +491,12 @@ export class VerifyContext {
     const hdrs: Record<string, string> = {}; if (raw.headers && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) for (const [k, v] of Object.entries(raw.headers as Record<string, unknown>)) if (typeof v === 'string') hdrs[k.toLowerCase()] = v
     const mediaType = (hdrs['content-type'] ?? (typeof raw.mediaType === 'string' ? raw.mediaType : '')).split(';')[0]!.trim().replace(/[^\w./+-]/g, '').slice(0, 64), loc = (hdrs.location ?? '').trim(), locParams: string[] = [], secrets: string[] = []; if (isJson) frames = [parsedJson]; else { const sse = parseSseJsonFrames(raw.body, mediaType || raw.mediaType); isSse = sse !== null; frames = sse ?? []; isJson = frames.length > 0 }
     const addSec = (v: unknown, min = 12) => { if (typeof v === 'string') { const t = v.trim(); if (t.length >= min && !t.startsWith('cap:') && !/\s/.test(t) && new Set(t).size >= 4 && !secrets.includes(t)) secrets.push(t) } }
-    const walkSec = (n: unknown, d = 0) => { if (d > 3 || !n || typeof n !== 'object') return; if (Array.isArray(n)) { n.slice(0, 4).forEach(x => walkSec(x, d + 1)); return } for (const [k, v] of Object.entries(n as Record<string, unknown>)) { if (typeof v === 'string' && /(?:^|[_-])(?:token|access[_-]?token|id[_-]?token|session[_-]?token|api[_-]?key|jwt|bearer|secret|invite[_-]?token|grant[_-]?token|credential|sig|signature|hmac)(?:$|[_-])/i.test(k)) addSec(v); else if (v && typeof v === 'object') walkSec(v, d + 1) } }
+    const walkSec = (n: unknown, d = 0): void => { if (d > 3 || !n || typeof n !== 'object') return // schema-discriminated, no key guessing
+      const rec = n as Record<string, unknown>, kids = Array.isArray(n) ? n.slice(0, 4) : Object.values(rec)
+      if (typeof rec.token_type === 'string') for (const k of OAUTH_TOKEN_KEYS) addSec(rec[k])
+      kids.forEach(v => walkSec(v, d + 1)) }
     frames.forEach(f => walkSec(f)); if (typeof raw.body === 'string') for (const m of raw.body.matchAll(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g)) addSec(m[0], 16)
-    if (loc) try { const u = new URL(loc, 'http://kovo-local.invalid'); for (const [k, v] of [...u.searchParams.entries(), ...(u.hash.length > 1 ? [...new URLSearchParams(u.hash.slice(1)).entries()] : [])]) { pushUnique(locParams, sanitizeKey(k)); if (/^(?:token|access_token|jwt|code|sig|signature|hmac|secret)$/i.test(k)) addSec(v, 10) } } catch { /* ignore */ }
+    if (loc) try { const u = new URL(loc, 'http://kovo-local.invalid'); for (const [k, v] of [...u.searchParams.entries(), ...(u.hash.length > 1 ? [...new URLSearchParams(u.hash.slice(1)).entries()] : [])]) { pushUnique(locParams, sanitizeKey(k)); if (OAUTH_URL_KEYS.has(k)) addSec(v, 10) } } catch { /* ignore */ }
     if (hdrs['set-cookie']) for (const ck of hdrs['set-cookie'].split(/\r?\n/)) { const eq = ck.split(';', 1)[0]!.indexOf('='); if (eq > 0) addSec(ck.split(';', 1)[0]!.slice(eq + 1)) }
     return { status, mediaType, isJson, isSse, frames, topKeys: [...new Set(frames.flatMap(f => keysOf(f)))].slice(0, 16), headerNames: Object.keys(hdrs).slice(0, 16), hasLocation: loc.length > 0, locationParamNames: locParams.slice(0, 12), hasSetCookie: 'set-cookie' in hdrs, origin, method: typeof raw.method === 'string' ? raw.method.toUpperCase() : 'GET', path: (typeof raw.pathAndQuery === 'string' ? raw.pathAndQuery : '/').split(/[?#]/, 1)[0] || '/', secrets }
   }

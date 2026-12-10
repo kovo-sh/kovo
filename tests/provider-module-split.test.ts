@@ -28,7 +28,6 @@ const FACADE_VALUE_EXPORTS = [
   'defaultMaxCalls',
   'defaultTotalTimeoutMs',
   'estimateCostUsd',
-  'isQuotaBody',
   'orderProfiles',
   'provider',
   'providerEgressGet',

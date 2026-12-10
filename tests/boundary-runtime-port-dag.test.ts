@@ -123,7 +123,8 @@ describe('boundary -> runtime/orchestration port inversion', () => {
         async *[Symbol.asyncIterator]() {},
         result: async () => ({
           stopReason: 'error',
-          errorMessage: '402 Insufficient credits (quota exhausted)',
+          // pi-ai's `formatProviderError` envelope: the status is structured, the prose is never read.
+          errorMessage: 'kovo API error (402): {"message":"Insufficient credits"}',
         }),
       }),
     })

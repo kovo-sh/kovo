@@ -16,6 +16,7 @@ import {
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import { isTerminalStepStatus } from '../src/step-status.ts'
+import { KOVO_PROVIDER_FAILURE_MESSAGES } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
   chainStepRetryableStatuses,
@@ -106,13 +107,17 @@ describe('CQ-5 typed terminal outcomes and frontier dead-end suppression', () =>
       assert.equal(isTerminalStepStatus(status), true, `${status} must be terminal`)
     }
     assert.deepEqual([...chainStepRetryableStatuses].sort(), ['nudged_out', 'turn_capped'])
+    // Classification reads structured signals only (HTTP status, wire code, Kovo-minted messages), never prose.
+    const rateLimited = Object.assign(new Error('rate limit'), { status: 429 })
+    assert.equal(classifyWorkerErrorToStepStatus(rateLimited), 'model_failure')
     assert.equal(
-      classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')),
+      classifyWorkerErrorToStepStatus(new Error(KOVO_PROVIDER_FAILURE_MESSAGES.idleTimeout)),
       'model_failure',
     )
     assert.equal(
-      classifyWorkerErrorToStepStatus(new Error('Provider stream stalled (no token)')),
-      'model_failure',
+      classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')),
+      'infra_failed',
+      'free-form prose must not be read as a provider failure',
     )
     assert.equal(
       classifyWorkerErrorToStepStatus(new Error('Docker daemon container start ECONNREFUSED')),

@@ -54,7 +54,8 @@ process.stdin.on('end', () => {
     usage: { input_tokens: 11, output_tokens: 7 }, total_cost_usd: 0.001 })
   if (mode === 'ok') ok()
   else if (mode === 'safety') process.exit(42)
-  else if (mode === 'ratelimit') { out({ type: 'result', is_error: true, result: 'API Error: rate limit exceeded' }); process.exit(1) }
+  else if (mode === 'ratelimit') { out({ type: 'result', is_error: true, api_error_status: 429, result: 'API Error' }); process.exit(1) }
+  else if (mode === 'proselimit') { process.stderr.write('rate limit 429'); out({ type: 'result', is_error: true, result: 'API Error: rate limit exceeded' }); process.exit(1) }
   else if (mode === 'badjson') process.stdout.write('this is not json')
   else if (mode === 'hang') setInterval(() => {}, 1000)
   else if (mode === 'slow') setTimeout(ok, 400)
@@ -321,6 +322,10 @@ describe('cli bridge graceful fallbacks', () => {
       assert.equal(res.body.status, 'fallback', reason)
       assert.equal(res.body.fallbackReason, reason)
     }
+    // Prose in result text / stderr without a structured status is a plain CLI error, never a rate limit.
+    const prose = await post({ userPrompt: 'MODE:proselimit' })
+    assert.equal(prose.body.status, 'error')
+    assert.equal(prose.body.error, 'cli_exit_1')
   })
 
   it('timeout kills the child process group', async () => {

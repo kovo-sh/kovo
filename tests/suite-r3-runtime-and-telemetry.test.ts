@@ -213,7 +213,8 @@ describe('typed failure codes and transport retry helpers', () => {
     // After redact().slice(0, 300), `lastError` contains ZERO auth keywords!
     const longNoisePrefix = `Upstream gateway diagnostic payload: ${'x'.repeat(340)} | `
     const fullAuthMessage = `${longNoisePrefix}HTTP 401 unauthorized invalid_api_key Bearer sk-live-secret-token`
-    recordProfileFailure(saved.id, fullAuthMessage, true, storage)
+    // The typed signal is the SDK error's structured `status`, never the (truncated) prose.
+    recordProfileFailure(saved.id, Object.assign(new Error(fullAuthMessage), { status: 401 }), true, storage)
 
     const loadedAuth = privateModelProfiles(storage)
     assert.equal(loadedAuth.length, 1)

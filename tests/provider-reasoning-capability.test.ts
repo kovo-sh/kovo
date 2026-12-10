@@ -115,7 +115,10 @@ test('capability cache is keyed per (endpoint, model): a different model on the 
 test('retry is bounded to one: a stripped request that still 400s surfaces the error without looping', async () => {
   const profile = makeProfile()
   const seen: Seen[] = []
-  await assert.rejects(runOnce(profile, rejectingReasoningFetch(seen, { alwaysFail: true })), /HTTP 400/)
+  // An untyped 400 is not a provider failure (no failover/retry): it surfaces as the stream's error result.
+  const res = await runOnce(profile, rejectingReasoningFetch(seen, { alwaysFail: true }))
+  assert.equal(res.stopReason, 'error')
+  assert.match(res.errorMessage ?? '', /HTTP 400/)
   assert.equal(seen.length, 2, 'original + exactly one stripped retry')
 })
 
@@ -126,7 +129,9 @@ test('unrelated HTTP 400s are not retried and do not mark the pair unsupported',
     seen.push({ body: JSON.parse(String(init?.body)) })
     return new Response(JSON.stringify({ error: { message: "Invalid value for 'temperature'." } }), { status: 400, headers: { 'content-type': 'application/json' } })
   }) as typeof fetch
-  await assert.rejects(runOnce(profile, badRequest), /HTTP 400/)
+  const res = await runOnce(profile, badRequest)
+  assert.equal(res.stopReason, 'error')
+  assert.match(res.errorMessage ?? '', /HTTP 400/)
   assert.equal(seen.length, 1)
   assert.equal(isReasoningUnsupported(profile), false)
 })

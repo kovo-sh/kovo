@@ -218,7 +218,7 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
   let err429Quota: unknown
   try {
     await drainPoolStream([profile], async () => new Response(
-      JSON.stringify({ error: { message: 'You exceeded your current quota, please check billing.' } }),
+      JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota.' } }),
       { status: 429, headers: { 'content-type': 'application/json' } },
     ))
   } catch (err) {
@@ -276,8 +276,9 @@ test('R2-13.2: 402 and 429-quota-body actually throw QuotaExhaustedError; 401/40
   // (e) HTTP 400 context overflow -> typed context_overflow (non-retryable)
   const overflowClassified = classifyProviderFailure(
     new Error('maximum context length exceeded (prompt is too long)'),
-    { status: 400 },
+    { status: 400, body: JSON.stringify({ error: { code: 'context_length_exceeded' } }) },
   )
+  assert.equal(classifyProviderFailure(new Error('prompt is too long'), { status: 400 }), null, '400 prose alone is untyped')
   assert.ok(overflowClassified instanceof ProviderFailureError)
   assert.equal(overflowClassified.kind, 'context_overflow')
   assert.equal(overflowClassified.retryable, false)
@@ -395,7 +396,8 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
     { timeouts: explicitTimeouts(500, 500, 2_000), maxTransportRetries: 0 },
   )
   assert.equal(dropRes.stopReason, 'error')
-  const classifiedDrop = classifyProviderFailure(dropRes.errorMessage, { emitted: true })
+  // The flattened message is the raw socket prose; the typed failure rides on the attached `providerFailure`.
+  const classifiedDrop = (dropRes as { providerFailure?: unknown }).providerFailure
   assert.ok(classifiedDrop instanceof ProviderFailureError)
   assert.equal(classifiedDrop.kind, 'stream_drop')
   assert.equal(classifiedDrop.emitted, true)
@@ -410,10 +412,14 @@ test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus an
   assert.equal(classifyWorkerErrorToStepStatus(new QuotaExhaustedError('quota gone')), 'model_failure')
   assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), 'model_failure')
   assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('Provider stream stalled (no token)')), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('Docker daemon container start ECONNREFUSED')), 'infra_failed')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('Container sandbox exec EPIPE')), 'infra_failed')
+  // Structured signals only: SDK `status`, DOM `TimeoutError`, undici/fetch transport codes; prose never classifies.
+  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('slow down'), { status: 429 })), 'model_failure')
+  assert.equal(classifyWorkerErrorToStepStatus(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), 'model_failure')
+  const fetchReset = new TypeError('fetch failed', { cause: Object.assign(new Error('read'), { code: 'ECONNRESET' }) })
+  assert.equal(classifyWorkerErrorToStepStatus(fetchReset), 'model_failure')
+  assert.equal(classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')), 'infra_failed')
+  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('docker start'), { code: 'ECONNREFUSED' })), 'infra_failed')
+  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), 'infra_failed')
 
   const quotaClassified = classifyProviderFailure('The provider quota or credit balance was exhausted.')
   assert.ok(quotaClassified instanceof QuotaExhaustedError)

@@ -17,7 +17,6 @@ import {
 import {
   classifyProviderFailure,
   estimateCostUsd,
-  isQuotaBody,
   defaultExplicitProviderTimeouts,
   orderProfiles,
   providerPool,
@@ -277,9 +276,11 @@ test('enforces v2 16 MiB default stream limit and rejects invalid or oversized d
 })
 
 test('classifies 429 quota exhaustion as 402 hard failure vs transient RPM rate limits', () => {
-  assert.equal(isQuotaBody('{"error":{"message":"You exceeded your current quota, please check billing."}}'), true)
-  assert.equal(isQuotaBody('{"error":{"message":"Insufficient credits on account balance"}}'), true)
-  assert.equal(isQuotaBody('{"error":{"message":"Requests per minute rate limit exceeded, retry after 2s"}}'), false)
+  // Prose is never classified: only Kovo-minted messages, the SDK `<status> ...` envelope, and typed fields decide.
+  assert.equal(classifyProviderFailure('You exceeded your current quota, please check billing.'), null)
+  assert.equal(classifyProviderFailure('Requests per minute rate limit exceeded, retry after 2s'), null)
+  assert.equal(classifyProviderFailure('kovo API error (429): {"message":"slow down"}')?.kind, 'rate_limited')
+  assert.equal(classifyProviderFailure('429: {"error":{"code":"insufficient_quota"}}')?.kind, 'quota')
 
   const quotaErr = classifyProviderFailure('The provider quota or credit balance was exhausted.')
   assert.equal(quotaErr?.kind, 'quota')
@@ -312,7 +313,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
     primaryCalls += 1
     if (primaryMode === 'quota_429') {
       res.writeHead(429, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ error: { message: 'You exceeded your current quota and credit balance.' } }))
+        .end(JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota.' } }))
       return
     }
     if (primaryMode === 'midstream_error') {

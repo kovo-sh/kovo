@@ -383,7 +383,7 @@ test('kovo_verify.ts and ptc_client.ts each execute standalone when staged alone
       "const receipt = normalizeCompositeReceipt({ chainId: 'c', terminalVulnClass: 'IDOR', hops: [], terminalImpact: { terminalHopId: 'h' } }, 'http://app.test')",
       "const client = createKovoClient({ socketPath: '/nonexistent.sock', tokenFile: '/nonexistent' })",
       "const hydrated = hydrateHttpResult({ results: [{ bodyPreview: '{\"a\":1}' }] })",
-      "console.log(JSON.stringify({ v: KOVO_VERIFY_SDK_VERSION, origin: ctx.targetOrigin, cap: unwrapCapabilityHandle({ handle: 'cap:x' }), prim: resolveUniversalPrimitive('idor'), tv: receipt.receipt.terminalVulnClass, http: typeof client.http, json: hydrated.results[0].json }))",
+      "console.log(JSON.stringify({ v: KOVO_VERIFY_SDK_VERSION, origin: ctx.targetOrigin, cap: unwrapCapabilityHandle({ handle: 'cap:x' }), prim: resolveUniversalPrimitive('dual_tenant_abac'), tv: receipt.receipt.terminalVulnClass, http: typeof client.http, json: hydrated.results[0].json }))",
     ].join('\n')
     writeFileSync(join(dir, 'entry.ts'), entry)
     const run = spawnSync(process.execPath, [join(dir, 'entry.ts')], {
