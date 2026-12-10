@@ -9,7 +9,7 @@
  *      unreadable persisted findings fail a stopped cell closed.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -56,7 +56,10 @@ const offline = async (): Promise<never> => {
 const roots: string[] = []
 const servers: Server[] = []
 after(() => {
-  for (const s of servers) s.close()
+  for (const s of servers) {
+    s.closeAllConnections()
+    s.close()
+  }
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
 const tempDir = (): string => {
@@ -202,18 +205,14 @@ describe('multi-origin FS sentinel map', () => {
   })
 
   it('real arena-race process: a malformed map fails the race at startup before any cell', async () => {
-    let hits = 0
-    const server = createServer((_req, res) => {
-      hits += 1
-      res.end('ok')
-    })
+    const server = createServer((_req, res) => res.end('ok'))
     servers.push(server)
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const badPath = join(tempDir(), 'bad-descriptor.json')
     writeFileSync(badPath, '{}\n', { mode: 0o600 })
-    const child = spawn(
+    const run = spawnSync(
       process.execPath,
       [
         join(ROOT, 'scripts', 'arena-race.ts'),
@@ -222,17 +221,18 @@ describe('multi-origin FS sentinel map', () => {
       ],
       {
         cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 30_000,
         env: { ...process.env, [LAB_FS_SENTINEL_MAP_ENV]: JSON.stringify({ [url]: badPath }) },
-        stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    let stderr = ''
-    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
-    const [code] = (await once(child, 'exit')) as [number | null]
-    assert.equal(code, 1, stderr)
-    assert.match(stderr, /arena-race: FS sentinel descriptor/)
-    assert.doesNotMatch(stderr, /fs-sentinel-origins=/)
-    assert.equal(hits, 0, 'no cell (or liveness probe) ran')
+    assert.equal(run.status, 1, run.stderr)
+    assert.match(run.stderr, /arena-race: FS sentinel descriptor/)
+    assert.doesNotMatch(
+      run.stderr,
+      /fs-sentinel-origins=|run-dir=/,
+      'failed before the run dir / any cell',
+    )
   })
 })
 
