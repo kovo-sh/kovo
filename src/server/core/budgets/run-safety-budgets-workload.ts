@@ -42,7 +42,9 @@ export const RUN_WALL_CLOCK_BUDGET_ENV_KEYS = {
  * Worker-concurrency scaling. Small 1–3 host / <6 repo runs keep the historical 6 slots as the CEILING; every 3
  * extra approved hosts and every 6 mounted repos add one slot, bounded by the run's USD budget
  * (one slot per `usdPerSlot`, never below `base`) and clamped to `[base, maxScaled]`. The Root Agent's scaled
- * sub-worker count is `min(maxScaled, budget / usdPerInitialLane, window / secPerInitialLane)` (`resolveMaxSubWorkers`).
+ * sub-worker count is `min(maxScaled, budget / usdPerInitialLane, window / secPerInitialLane)` (`resolveMaxSubWorkers`),
+ * an upper bound the live realized per-agent burn re-sizes at every spawn (`resolveBurnBoundMaxSubWorkers`), so
+ * `usdPerInitialLane` never has to guess the model's token price.
  */
 export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
   base: 6,
@@ -314,6 +316,51 @@ export function resolveMaxSubWorkers(
         ? 'max_agents'
         : 'scaled'
   return { maxAgents, maxChildren: maxAgents - 1, source, clamped: maxAgents < requested }
+}
+
+/**
+ * The run's realized LLM burn per running agent (Root + sub-workers): USD spent per agent-second of wall clock since
+ * the Root started. `unmeasured` until any spend and agent time are observed. It carries the model's real token price
+ * (and its latency) as one number, so lane sizing needs no model names and no price table.
+ */
+export type RealizedAgentBurn =
+  | { readonly kind: 'unmeasured' }
+  | { readonly kind: 'measured'; readonly usdPerAgentSec: number }
+
+/** Live runway the burn bound spends (`null` = unbounded budget / no deadline: the burn bound never binds). */
+export interface LiveRunway {
+  readonly budgetLeftUsd: number | null
+  readonly secondsLeft: number | null
+}
+
+export interface LiveMaxSubWorkers {
+  /** Concurrent sub-workers the Root may run right now (<= the resolved topology's `maxChildren`). */
+  readonly maxChildren: number
+  /** `burn_rate`: the realized burn affords fewer agents over the remaining window than the topology allows. */
+  readonly bound: 'topology' | 'burn_rate'
+}
+
+/**
+ * Harness Law #2 burn-rate sizing: the agents (Root included) the remaining budget keeps running until the deadline at
+ * the realized per-agent burn, `floor(budgetLeft / (usdPerAgentSec * secondsLeft))`, minus the Root, never above the
+ * resolved topology. A cheap model's burn never binds (its topology fan-out is unchanged); a model whose tokens cost
+ * 15x as much burns 15x the USD per agent-second and is sized down to the few deep lanes the budget can actually fund.
+ * An operator `explicit_override`, an unmeasured burn, an unbounded budget or no deadline keep the topology. Pure.
+ */
+export function resolveBurnBoundMaxSubWorkers(
+  topology: ResolvedMaxSubWorkers,
+  burn: RealizedAgentBurn,
+  runway: LiveRunway,
+): LiveMaxSubWorkers {
+  const keep: LiveMaxSubWorkers = { maxChildren: topology.maxChildren, bound: 'topology' }
+  if (topology.source === 'explicit_override' || burn.kind === 'unmeasured') return keep
+  const { budgetLeftUsd, secondsLeft } = runway
+  if (budgetLeftUsd === null || secondsLeft === null) return keep
+  const perAgentRunwayUsd = burn.usdPerAgentSec * finiteNonNegative(secondsLeft)
+  if (!(perAgentRunwayUsd > 0)) return keep
+  const agents = Math.floor(finiteNonNegative(budgetLeftUsd) / perAgentRunwayUsd + 1e-9)
+  const children = Math.max(0, agents - 1)
+  return children < topology.maxChildren ? { maxChildren: children, bound: 'burn_rate' } : keep
 }
 
 export interface ResolvedV9GlobalTurnBudget {

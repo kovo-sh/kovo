@@ -1,6 +1,6 @@
 /**
  * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
- * (`mode` audit | verify), `wait_for_workers`, `message_worker` and `finish_scan` (explicit `TerminalDisposition`),
+ * (`mode` verify | audit, default verify), `wait_for_workers`, `message_worker` and `finish_scan` (explicit `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
  * const registered element-by-element in `OPTION7_PI_TOOLS` (`live-turn-driver.ts`), so a Root session served
@@ -21,6 +21,12 @@ export type RootWorkerMode = 'audit' | 'verify'
 
 export const ROOT_WORKER_MODES: readonly RootWorkerMode[] = ['audit', 'verify']
 
+/**
+ * The mode an omitted `spawn_worker.mode` resolves to: `verify` (full source + live probes + kernel prove). `audit`
+ * is an explicit opt-in for a pure-static dive, so leads a worker finds are never stranded unprobed by default.
+ */
+export const DEFAULT_ROOT_WORKER_MODE: RootWorkerMode = 'verify'
+
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
   'verified',
@@ -33,14 +39,19 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one sub-worker on an area you chose. mode=audit reads and analyses source only (no target egress); ' +
-    'mode=verify uses the live verification tools. Areas are leases: an area overlapping a running worker area ' +
+    'Launch one sub-worker on an area you chose. mode=verify (the default) reads source AND probes the live target ' +
+    'and proves findings through the kernel; mode=audit (opt-in, rare) reads and analyses source only, with no target egress and no ' +
+    'proofs. Areas are leases: an area overlapping a running worker area ' +
     '(path prefix) is refused. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
-      mode: { type: 'string', enum: [...ROOT_WORKER_MODES], description: 'audit or verify.' },
+      mode: {
+        type: 'string',
+        enum: [...ROOT_WORKER_MODES],
+        description: `Optional; omitted = ${DEFAULT_ROOT_WORKER_MODE}. audit only for a pure-static source dive.`,
+      },
       area: {
         type: 'string',
         description: 'Repo-relative path prefix or short label the worker owns (its lease).',
@@ -50,7 +61,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         description: 'What the worker should verify or rule out, with concrete starting points.',
       },
     },
-    required: ['mode', 'area', 'brief'],
+    required: ['area', 'brief'],
     additionalProperties: false,
   },
 }
