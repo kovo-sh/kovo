@@ -7,8 +7,9 @@
  *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is an `if` whose
  *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
  *     statement-position call / router middleware / procedure-builder root that RESOLVES to a body holding such a check
- *     (role arguments bind to that body's parameters): a same-file definition, or a named import the run's shared
- *     `ImportGraph` maps to an indexed in-repo source file (`tsGuardImporter`, cycle- and depth-guarded). A guard's name never confers a role:
+ *     (role arguments bind to that body's parameters): a same-file definition, or an import binding (named, default,
+ *     CommonJS `require`, namespace member) the shared `import-graph.ts` binder walks to an indexed in-repo source file
+ *     the run's shared `ImportGraph` resolves (`tsGuardImporter`, depth-bounded, cycle-safe). A guard's name never confers a role:
  *     unresolvable (external / missing) imports, comments, string literals, dead `if (false)` branches,
  *     non-dominating exits, authentication-only checks, per-owner / request entity-ID bindings (`doc.ownerId === user.id`, lookups keyed by `req.params.id`) and
  *     resolved bodies with no live deny exit never count.
@@ -21,7 +22,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { rankRole } from '../../core/auth/persona-rank.ts'
-import { MAX_IMPORT_RESOLVE_DEPTH } from '../route-ir/import-graph.ts'
+import { linkedBinding, linkedExport, type ModuleLinker } from '../route-ir/import-graph.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
 import {
   polyglotGuardHits,
@@ -254,18 +255,18 @@ interface TsGuardImporter extends GuardImportResolver {
 }
 
 /**
- * Cross-file TS guard resolution (C52 E9): a named import binds through the run's SHARED `ImportGraph`
+ * Cross-file TS guard resolution (C52 E9): a specifier resolves through the run's SHARED `ImportGraph`
  * (`RepoPolicyContext.importGraph`, the same resolver policy callee guards attest with: relative / `.js`-mapped
- * specifiers, `tsconfig` / `jsconfig` `paths` + `baseUrl`, directory `index.*`, in-repo workspace packages), so the
- * anchor verifier and the policy model never disagree on an import. The target is analyzed in its own module scope
- * from the SAME bounded source index. Unresolvable / external specifiers, declaration files, files the policy walk did
- * not index, a lookup that re-enters an import cycle (`a -> b -> a`) and chains deeper than the graph's own
- * {@link MAX_IMPORT_RESOLVE_DEPTH} resolve nothing (fail closed: no role).
+ * specifiers, `tsconfig` / `jsconfig` `paths` + `baseUrl`, directory `index.*`, in-repo workspace packages), and the
+ * binding itself (import table, default / CommonJS / namespace bindings, barrel re-exports, star exports) follows the
+ * shared `import-graph.ts` binder, so the anchor verifier and the policy model never disagree on an import. The target
+ * is analyzed in its own module scope from the SAME bounded source index. Unresolvable / external specifiers,
+ * declaration files and files the policy walk did not index resolve nothing (fail closed: no role), and a barrel walk
+ * that cycles (`a -> b -> a`) or exceeds the binder's depth bound resolves nothing.
  */
 // Residual Heuristic (Debt): sunset after 2 consecutive warm-farm waves of 100% wire-witness RBAC settlement
 function tsGuardImporter(policyContext: () => RepoPolicyContext): TsGuardImporter {
-  const analyzers = new Map<string, RoleAnalyzer | null>(),
-    visiting = new Set<string>()
+  const analyzers = new Map<string, RoleAnalyzer | null>()
   let resolutions = 0
   const moduleFile = (fromRel: string, spec: string): string | null => {
     const rel = policyContext().importGraph().resolveModule(fromRel, spec)
@@ -287,21 +288,28 @@ function tsGuardImporter(policyContext: () => RepoPolicyContext): TsGuardImporte
     analyzers.set(rel, a)
     return a
   }
+  // The shared `import-graph.ts` binder (one link table + barrel walk, depth-bounded and cycle-safe) over lazily parsed
+  // in-repo files from the policy walk's bounded source index; module resolution is the run's shared `ImportGraph`.
+  const linker: ModuleLinker = {
+    shapeOf: rel => analyzerOf(rel)?.shape,
+    resolveModule: moduleFile,
+  }
   const importer: TsGuardImporter = {
-    importedGuard: (fromFile, spec, name) => {
-      if (visiting.size >= MAX_IMPORT_RESOLVE_DEPTH) return undefined
-      const target = moduleFile(fromFile, spec)
-      if (target === null) return undefined
-      const key = `${target}\u0000${name}`
-      if (visiting.has(key)) return undefined
-      visiting.add(key)
-      try {
-        const guard = analyzerOf(target)?.exportedGuard(name)
-        if (guard) resolutions += 1
-        return guard
-      } finally {
-        visiting.delete(key)
-      }
+    importedGuard: (fromFile, local, member) => {
+      const bound = linkedBinding(linker, fromFile, local)
+      const target =
+        bound?.name === '*'
+          ? member === null
+            ? null
+            : linkedExport(linker, bound.file, member)
+          : member === null
+            ? bound
+            : null
+      // A name bound in `fromFile` itself is no import (same-file guards resolve locally).
+      if (!target || target.file === fromFile) return undefined
+      const guard = analyzerOf(target.file)?.localGuard(target.name)
+      if (guard) resolutions += 1
+      return guard
     },
     resolutions: () => resolutions,
   }
@@ -376,7 +384,8 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
     if (ts.isCallExpression(call)) push(dec, () => callRoles(call, top))
   }
   for (const g of h.gates) {
-    if (ts.isIdentifier(g)) {
+    // A bare middleware reference: an identifier or a namespace-import member (`guards.requireAdmin`).
+    if (ts.isIdentifier(g) || ts.isPropertyAccessExpression(g)) {
       push(g, () => {
         const guard = ra.resolve(g)
         return guard ? definitionRoles(guard, [], top, ra) : []
