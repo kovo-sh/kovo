@@ -58,7 +58,8 @@ function fixture(t: TestContext) {
       cwd: repo,
       env: { ...env, ...extra },
       encoding: 'utf8',
-      timeout: 4500,
+      // Hang guard only (green runs finish in ~1s); a loaded merge-gate host runs 3-5x slower.
+      timeout: 30_000,
     })
   return { root, repo, scratch, env, git, write, base, branch, run }
 }
@@ -137,7 +138,7 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
       .trim()
       .split('\n')
       .map(line => JSON.parse(line))
-  for (let i = 0; i < 100 && !readLedger().some(r => r.kind !== 'review_started'); i++)
+  for (let i = 0; i < 400 && !readLedger().some(r => r.kind !== 'review_started'); i++)
     await new Promise(r => setTimeout(r, 50))
   const ledger = readLedger()
   const finding = ledger.find(r => r.kind === 'finding')
