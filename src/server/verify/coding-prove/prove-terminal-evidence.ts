@@ -210,29 +210,43 @@ export function machineCode<const F extends string>(
   return fallback
 }
 
+/** Single-hop receipt target selection: one host-resolved target, none, or untagged candidates the host won't pick. */
+export type TerminalTargetSelection =
+  | { readonly kind: 'selected'; readonly target: TerminalEvidenceExchange }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'ambiguous'; readonly candidates: readonly TerminalEvidenceExchange[] }
+
+const targetKeyOf = (e: TerminalEvidenceExchange): string =>
+  `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
+
 /**
  * The single-hop receipt target among the round's RECORDED exchanges: the kernel-attested OOB carrier, else the first
- * explicit `probe`-tagged exchange, else the last exchange that is neither a `control` nor an auxiliary choreography
- * tag (`setup` / `victimSetup` / `beforeRead` / `afterRead` / `cleanup`), else the last non-control one. A `control`
- * exchange is never the target: an all-control round has none (`null`).
+ * explicit `probe`-tagged exchange, else the untagged / non-auxiliary non-control exchanges (auxiliary choreography
+ * tags `setup` / `victimSetup` / `beforeRead` / `afterRead` / `cleanup` only when nothing else remains). Those
+ * candidates resolve only when they all name ONE receipt target (origin + method + path-and-query); candidates
+ * spanning several targets are listed (`ambiguous`), never guessed. A `control` exchange is never the target.
  */
 export function selectTerminalTarget(
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
   oobCarrierExchangeId: string | null,
-): TerminalEvidenceExchange | null {
+): TerminalTargetSelection {
   const recorded = new Set(ev.refs)
   const pool = exchanges.filter(e => recorded.has(e.exchangeId))
-  const nonControl = pool.filter(e => e.roleTag !== CONTROL_ROLE_TAG)
-  return (
+  const explicit =
     (oobCarrierExchangeId === null
       ? undefined
       : pool.find(e => e.exchangeId === oobCarrierExchangeId)) ??
-    pool.find(e => e.roleTag === PROBE_ROLE_TAG) ??
-    nonControl.findLast(e => e.roleTag === undefined || !AUX_ARM_OF_TAG.has(e.roleTag)) ??
-    nonControl.at(-1) ??
-    null
-  )
+    pool.find(e => e.roleTag === PROBE_ROLE_TAG)
+  if (explicit !== undefined) return { kind: 'selected', target: explicit }
+  const nonControl = pool.filter(e => e.roleTag !== CONTROL_ROLE_TAG)
+  const primary = nonControl.filter(e => e.roleTag === undefined || !AUX_ARM_OF_TAG.has(e.roleTag))
+  const candidates = primary.length > 0 ? primary : nonControl
+  const last = candidates.at(-1)
+  if (last === undefined) return { kind: 'none' }
+  return new Set(candidates.map(targetKeyOf)).size === 1
+    ? { kind: 'selected', target: last }
+    : { kind: 'ambiguous', candidates }
 }
 
 const routeOf = (e: TerminalEvidenceExchange): string =>
@@ -397,16 +411,34 @@ export function settleTerminalOracle(
       hint: oracleNotRoutableHint(input.oracle),
     }
   }
-  const target = selectTerminalTarget(exchanges, ev, oob?.carrierExchangeId ?? null)
-  if (target === null) {
-    return {
-      confirmed: false,
-      pathTemplate,
-      failedStage: 'missing_probe_exchange',
-      reasonCode: machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
-      hint: "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
+  const selection = selectTerminalTarget(exchanges, ev, oob?.carrierExchangeId ?? null)
+  switch (selection.kind) {
+    case 'selected':
+      break
+    case 'none':
+      return {
+        confirmed: false,
+        pathTemplate,
+        failedStage: 'missing_probe_exchange',
+        reasonCode: machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
+        hint: "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
+      }
+    case 'ambiguous': {
+      const routes = [...new Set(selection.candidates.map(routeOf))]
+      return {
+        confirmed: false,
+        pathTemplate,
+        failedStage: 'ambiguous_probe_exchange',
+        reasonCode: machineCode('terminal_oracle_rejected', 'ambiguous_probe_exchange'),
+        hint:
+          `No role:'probe' exchange and the ${selection.candidates.length} untagged candidates name different ` +
+          `targets (${routes.join(', ')}); tag the attack request role:'probe'.`,
+      }
     }
+    default:
+      return assertNever(selection, 'TerminalTargetSelection')
   }
+  const { target } = selection
   const res = deps.kernel.evaluateTerminalOracle(
     factLog,
     {

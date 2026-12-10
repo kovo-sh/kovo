@@ -100,8 +100,9 @@ function attestedNavigationOf(
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
       verified,
-      callbackCount: verified ? 1 : 0,
-      rejectedAttempts: 0,
+      // The host binding's own counters, never synthesised from `verified`.
+      callbackCount: rec.callbackCount,
+      rejectedAttempts: rec.rejectedAttempts,
       attestedSinks: [],
       frameOrigin: verified ? frameOrigin : null,
       attestedAt: verified ? rec.attestedAtMs : null,

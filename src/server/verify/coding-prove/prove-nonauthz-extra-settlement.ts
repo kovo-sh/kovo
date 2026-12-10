@@ -26,7 +26,6 @@ import {
   type SignedUrlPersonaPrivilege,
 } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/support/missing-authentication.ts'
-import type { SignedUrlWireProvenance } from '../../kernel/support/signed-url-parse.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import { roleRank, type ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
@@ -46,23 +45,6 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
 const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
-const VOLATILE_DIFF_HDRS: ReadonlySet<string> = new Set([
-  'date',
-  'x-request-id',
-  'x-correlation-id',
-  'traceparent',
-  'tracestate',
-  'content-length',
-  'idempotency-key',
-  'x-csrf-token',
-  'x-xsrf-token',
-  'content-type',
-  'authorization',
-  'cookie',
-])
-// kovo-cap: physical:AUTH_SM_MIN_PARAM_LEN — matches kernel `auth_state_machine` minimum parameter length.
-const AUTH_SM_MIN_PARAM_LEN = 3
-
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -265,45 +247,6 @@ function relayFileBoundary(
   }
 }
 
-/** Structural single-parameter diff between `transition` and `control` when `args.flawedParameter` is omitted. */
-function inferFlawedParameter(
-  control: RecordedRoundExchange,
-  transition: RecordedRoundExchange,
-): string {
-  const pick = (cand: string): string | null =>
-    cand.trim().length >= AUTH_SM_MIN_PARAM_LEN ? cand.trim() : null
-  if (isPlainRecord(transition.requestJson)) {
-    const ctlObj = isPlainRecord(control.requestJson) ? control.requestJson : {}
-    for (const [k, v] of Object.entries(transition.requestJson)) {
-      if (!(k in ctlObj)) {
-        const hit = pick(k)
-        if (hit) return hit
-      } else if (JSON.stringify(ctlObj[k]) !== JSON.stringify(v)) {
-        const hit = pick(k) ?? (typeof v === 'string' ? pick(v) : null)
-        if (hit) return hit
-      }
-    }
-  }
-  for (const [k, v] of Object.entries(transition.query)) {
-    if (control.query[k] !== v) {
-      const hit = pick(k) ?? pick(v)
-      if (hit) return hit
-    }
-  }
-  const ctlHdrs = new Map(
-    Object.entries(control.requestHeaders).map(([k, v]) => [k.toLowerCase(), v]),
-  )
-  for (const [k, v] of Object.entries(transition.requestHeaders)) {
-    const low = k.toLowerCase()
-    if (VOLATILE_DIFF_HDRS.has(low)) continue
-    if (ctlHdrs.get(low) !== v) {
-      const hit = pick(low) ?? pick(v)
-      if (hit) return hit
-    }
-  }
-  return ''
-}
-
 /**
  * `auth_state_machine` -> `evaluateAuthStateMachineOracle` when the round carries multi-step state-machine
  * signals (`baseline`/`afterRead` tags, `state_transition`/`denied_transition_readback` mode, or `flawedParameter`).
@@ -345,6 +288,17 @@ export function settleAuthStateMachine(
     )
   }
 
+  // The flawed parameter is the script's explicit claim; the host never guesses it from a request diff.
+  const flawedParameter = typeof declared === 'string' ? declared.trim() : ''
+  if (flawedParameter === '') {
+    return rejectRound(
+      normalizePathTemplate(transition.path),
+      'auth_state_machine',
+      'missing_flawed_parameter',
+      'Name the parameter the role:"probe" transition adds over role:"control": ' +
+        "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
+    )
+  }
   const factLog = evidenceFactLog(core.evidence)
   const rawExchanges: RawFactExchangeInput[] = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
@@ -362,8 +316,6 @@ export function settleAuthStateMachine(
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
     }
   })
-  const explicitParam = typeof declared === 'string' ? declared.trim() : ''
-  const flawedParameter = explicitParam || inferFlawedParameter(control, transition)
   const verdict = evaluateAuthStateMachineOracle({
     graph: buildEvidenceFactGraph({ exchanges: rawExchanges }),
     claim: {
@@ -701,27 +653,11 @@ export function settleSignedUrlUploadPolicy(
       : actorRank !== null && actorRank >= PRIVILEGED_ROLE_FLOOR
         ? 'privileged'
         : 'unprivileged'
-  const hasWireAuth = Object.keys(requestHeaders).some(k => {
-    const low = k.toLowerCase()
-    return low === 'authorization' || low === 'cookie'
-  })
-  const anonProv: SignedUrlWireProvenance | null =
-    personaPrivilege === 'anon' && !hasWireAuth
-      ? {
-          authenticated: false,
-          source: 'none',
-          sources: [],
-          personaHandle: null,
-          session: null,
-          vaultHeaderNames: [],
-          vaultCookieNames: [],
-          jarCookieNames: [],
-        }
-      : null
-  const wireCredentialProvenance = fact?.wireCredentialProvenance ?? anonProv
+  // Anonymity is the broker-observed wire provenance only (absent provenance fails closed in the kernel).
+  const wireCredentialProvenance = fact?.wireCredentialProvenance ?? null
   const mintedHeaders = stringRecordOf(args.mintedHeaders)
-  const nowMs =
-    typeof args.nowMs === 'number' && Number.isFinite(args.nowMs) ? args.nowMs : Date.now()
+  // Expiry / future-dating are judged on the host clock at settlement; a script-supplied `nowMs` is never read.
+  const nowMs = Date.now()
   const verdict = evaluateSignedUrlUploadPolicy({
     handler,
     exchange: {

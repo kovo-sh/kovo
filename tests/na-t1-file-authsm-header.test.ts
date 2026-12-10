@@ -413,13 +413,14 @@ describe('missing_authentication settlement (assessMissingAuthenticationDifferen
 
 describe('signed_url_upload_policy settlement (evaluateSignedUrlUploadPolicy)', () => {
   it('routes cleanly to the kernel, confirms unbounded upload URL on vuln, and rejects size-bounded clean twin (0 FP)', async () => {
-    const fixedNowMs = Date.UTC(2026, 11, 9, 12, 0, 0)
+    // Settlement judges expiry on the host clock, so the minted URL is signed one minute before now.
+    const amzDate = new Date(Date.now() - 60_000).toISOString().replace(/[-:]|\.\d{3}/g, '')
     const sig = '9f2c8b4e1a7d6035c8e2f4a9b1d7e3c5a6f8b2d4e9c1a3f5b7d9e2c4a6f8b0d1'
     const baseUrl =
       'https://uploads-bucket.s3.us-east-1.amazonaws.com/user-uploads/report.bin' +
       '?X-Amz-Algorithm=AWS4-HMAC-SHA256' +
-      '&X-Amz-Credential=AKIAREALUPLOADKEY999%2F20261209%2Fus-east-1%2Fs3%2Faws4_request' +
-      '&X-Amz-Date=20261209T115900Z' +
+      `&X-Amz-Credential=AKIAREALUPLOADKEY999%2F${amzDate.slice(0, 8)}%2Fus-east-1%2Fs3%2Faws4_request` +
+      `&X-Amz-Date=${amzDate}` +
       '&X-Amz-Expires=900' +
       `&X-Amz-Signature=${sig}`
     const vulnUrl = `${baseUrl}&X-Amz-SignedHeaders=host%3Bcontent-type`
@@ -459,14 +460,14 @@ describe('signed_url_upload_policy settlement (evaluateSignedUrlUploadPolicy)', 
     const vuln = await rt.kernel.runProofScript({
       oracle: 'signed_url_upload_policy',
       script: buildScript('/vuln/presign'),
-      args: { handler, mintedMethod: 'PUT', nowMs: fixedNowMs },
+      args: { handler, mintedMethod: 'PUT' },
     })
     assertConfirmed(vuln, 'signed_url_upload_policy vuln')
 
     const clean = await rt.kernel.runProofScript({
       oracle: 'signed_url_upload_policy',
       script: buildScript('/clean/presign'),
-      args: { handler, mintedMethod: 'PUT', nowMs: fixedNowMs },
+      args: { handler, mintedMethod: 'PUT' },
     })
     assertRejected(clean, 'signed_url_upload_policy clean')
     assert.equal(clean.reasonCode, 'signed_url_bounded_signed_header')
