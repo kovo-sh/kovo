@@ -132,7 +132,6 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
-    "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
     "src/server/verify/compiler/field-canary-inject.ts::injectFieldCanary",
     "src/server/verify/compiler/non-authz-host-custody.ts::hostCustodyRequestFromFacts",
     "src/server/verify/compiler/non-authz-mass-assign-premise.ts::rederiveMassPremise",
@@ -184,14 +183,21 @@
     "src/server/verify/confirmed-finding-copy.ts::restrictedFieldSinkSites",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+    "src/server/verify/inline/live-tenancy-verifier.ts::selectSecondaryTenancyOracle",
     "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
+    "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
     "src/server/verify/inline/non-authz-dispatch.ts::signedUrlUploadPolicyCustodyRequest",
+    "src/server/verify/inline/opaque-role-rbac-claim.ts::buildOpaqueRoleRbacClaim",
     "src/server/verify/inline/role-premise-coverage.ts::classifyExchangePremiseCoverage",
     "src/server/verify/inline/role-premise-projection.ts::bindsThroughCandidate",
     "src/server/verify/inline/role-premise-projection.ts::premiseKeyCandidates",
     "src/server/verify/inline/step-up-shaping.ts::extractStepUpFactorValue",
     "src/server/verify/inline/step-up-shaping.ts::resolveEnvelopePath",
     "src/server/verify/inline/step-up-shaping.ts::shapeStepUpProbeVariants",
+    "src/server/verify/inline/verify-auto-choreograph.ts::MAX_CONTROL_CHOREOGRAPHY_EXCHANGES",
+    "src/server/verify/inline/verify-auto-choreograph.ts::choreographMissingControls",
+    "src/server/verify/inline/verify-auto-choreograph.ts::resolvePersonaAppTenantIds",
+    "src/server/verify/inline/verify-auto-choreograph.ts::runChoreographedAdjudication",
     "src/server/verify/leads/reject-lattice.ts::finalRbacPremiseRejectCode",
     "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
     "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
@@ -595,12 +601,6 @@
       "expires": "2026-12-16"
     },
     {
-      "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
-      "owner": "c25-w1a-verify-finding-factory",
-      "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
-      "expires": "2026-12-19"
-    },
-    {
       "key": "src/server/verify/compiler/field-canary-inject.ts::injectFieldCanary",
       "owner": "del-legacy-w2b",
       "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
@@ -901,15 +901,33 @@
       "expires": "2027-01-10"
     },
     {
+      "key": "src/server/verify/inline/live-tenancy-verifier.ts::selectSecondaryTenancyOracle",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
       "key": "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
       "owner": "del-legacy-w2b",
       "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
       "expires": "2027-01-10"
     },
     {
+      "key": "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
       "key": "src/server/verify/inline/non-authz-dispatch.ts::signedUrlUploadPolicyCustodyRequest",
       "owner": "del-legacy-w2b",
       "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/opaque-role-rbac-claim.ts::buildOpaqueRoleRbacClaim",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
       "expires": "2027-01-10"
     },
     {
@@ -946,6 +964,30 @@
       "key": "src/server/verify/inline/step-up-shaping.ts::shapeStepUpProbeVariants",
       "owner": "del-legacy-w2b",
       "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/verify-auto-choreograph.ts::choreographMissingControls",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/verify-auto-choreograph.ts::MAX_CONTROL_CHOREOGRAPHY_EXCHANGES",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/verify-auto-choreograph.ts::resolvePersonaAppTenantIds",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/verify-auto-choreograph.ts::runChoreographedAdjudication",
+      "owner": "del-legacy-w2b",
+      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
       "expires": "2027-01-10"
     },
     {

@@ -8,7 +8,10 @@ import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
-import type { ExperimentArm, ExperimentArmRole } from '../adjudicator/transcript-adjudicator.ts'
+import type {
+  ExperimentArm,
+  ExperimentArmRole,
+} from '../adjudicator/transcript-adjudicator-types.ts'
 import { parseJsonSafe } from '../adjudicator/v11-claim-adjudicator.ts'
 
 export interface ChoreographRequest {

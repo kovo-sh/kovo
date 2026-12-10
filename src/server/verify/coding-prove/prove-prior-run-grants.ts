@@ -22,7 +22,7 @@ import {
   type OriginQuiesceProof,
 } from '../../kernel/oracles/tenancy-window-soundness.ts'
 import { assertNever } from '../../run-status.ts'
-import { buildRecordedExchangesFromFactLog } from '../adjudicator/transcript-adjudicator.ts'
+import { buildRecordedExchangesFromFactLog } from './support/host-tenancy-helpers.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'

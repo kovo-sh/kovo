@@ -22,7 +22,7 @@ import {
   type VariantBinding,
 } from '../../protocol/request-compiler.ts'
 import type { SlotNode } from '../../protocol/slot-codec.ts'
-import type { ExperimentArm } from '../adjudicator/transcript-adjudicator.ts'
+import type { ExperimentArm } from '../adjudicator/transcript-adjudicator-types.ts'
 import { parseJsonSafe } from '../adjudicator/v11-claim-adjudicator.ts'
 import {
   ID_KEY_RE,

@@ -55,7 +55,6 @@
     "src/server/v8-oracle-hydrate.ts": 7,
     "src/server/verify-claims.ts": 36,
     "src/server/verify-fix-predicate.ts": 1,
-    "src/server/verify/adjudicator/transcript-adjudicator.ts": 7,
     "src/server/verify/adjudicator/v11-claim-adjudicator.ts": 1,
     "src/server/verify/replay/kernel-input-snapshot.ts": 1,
     "src/server/verify/replay/replay-verifier.ts": 5,

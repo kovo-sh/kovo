@@ -11,10 +11,16 @@
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
 import type { SeamTrace } from '../../../core/ports/run-graph.ts'
-import { HostFactLog, type HostFactLogOptions } from '../../../host-fact-log.ts'
+import { extractNextActionFlightData } from '../../../core/http/next-flight.ts'
+import {
+  HostFactLog,
+  type HostExchangeFact,
+  type HostFactLogOptions,
+} from '../../../host-fact-log.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kernel/index.ts'
 import { TENANCY_MUT_CANARY_RE } from '../../inline/live-tenancy-baseline-helpers.ts'
 import { buildPersonaDirectory, HOST_MARKER_RE } from '../../inline/live-tenancy-verifier-shared.ts'
+import { parseJsonSafe } from '../../adjudicator/v11-claim-adjudicator.ts'
 import {
   createLeadRejectionTap,
   type LeadRejectionTap,
@@ -33,6 +39,54 @@ export { liveExchangeWallClock } from './oob-custody-assembly.ts'
  */
 export const createHostFactLog = (options: HostFactLogOptions = {}): HostFactLog =>
   new HostFactLog(options)
+
+/** Fact origin, else the host-recorded origin of the same exchangeId (never a guessed/default origin; '' when neither exists). */
+const hostOriginOf = (fact: HostExchangeFact, origins?: ReadonlyMap<string, string>): string =>
+  fact.origin?.trim() || origins?.get(fact.exchangeId)?.trim() || ''
+
+/** Convert immutable `HostFactLog` entries into `RecordedRequestExchange[]` (host-recorded actor attribution only). */
+export function buildRecordedExchangesFromFactLog(
+  factLog: HostFactLog,
+  exchangeOrigins?: ReadonlyMap<string, string>,
+): RecordedRequestExchange[] {
+  const out: RecordedRequestExchange[] = []
+  for (const fact of factLog.orderedExchanges()) {
+    const caps =
+      fact.consumedCapabilities ??
+      (fact.consumedCapabilityId ? [fact.consumedCapabilityId] : undefined)
+    const persona = fact.actor ?? undefined
+    const reqJson = parseJsonSafe(fact.rawRequestBody)
+    const respJson =
+      parseJsonSafe(fact.rawResponseBody) ??
+      extractNextActionFlightData(fact.responseHeaders, fact.rawResponseBody, fact.origin)
+    const reqHeaders = { ...fact.requestHeaders }
+    if (fact.method.toUpperCase() === 'GET' && fact.arm === 'control') {
+      for (const k of Object.keys(reqHeaders)) {
+        if (k.toLowerCase() === 'next-action') delete reqHeaders[k]
+      }
+    }
+    out.push({
+      exchangeId: fact.exchangeId,
+      origin: hostOriginOf(fact, exchangeOrigins),
+      method: fact.method,
+      pathAndQuery: fact.pathAndQuery,
+      ...(persona ? { persona } : {}),
+      status: fact.status ?? 0,
+      requestHeaders: reqHeaders,
+      ...(fact.rawRequestBody !== null ? { requestBody: fact.rawRequestBody } : {}),
+      ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
+      responseHeaders: { ...fact.responseHeaders },
+      ...(fact.rawResponseBody !== null ? { responseBody: fact.rawResponseBody } : {}),
+      ...(respJson !== undefined ? { responseJson: respJson } : {}),
+      timestampMs: fact.timestampMs ?? fact.startedAt ?? fact.seq,
+      ...(caps && caps.length > 0 ? { consumedCapabilities: caps } : {}),
+      ...(fact.injectedRequestDigests && fact.injectedRequestDigests.length > 0
+        ? { injectedRequestDigests: fact.injectedRequestDigests }
+        : {}),
+    } as RecordedRequestExchange)
+  }
+  return out
+}
 
 /** Extract host-minted high-entropy tenancy/RBAC canary records from grant personas. */
 export function seedHostMintLedgerFromGrant(
