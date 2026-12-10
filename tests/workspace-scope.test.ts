@@ -8,14 +8,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
-import { codeRoutesProviders } from '../src/server/discovery/providers/code-routes.ts'
+import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import {
   DEFAULT_ROUTE_IR_BUDGET,
   isPathInRelRoots,
   walkRouteIRFiles,
 } from '../src/server/discovery/route-ir/walker.ts'
-import type { DiscoveryEnv, SurfaceDelta } from '../src/server/discovery/spi.ts'
+import type { SurfaceDelta } from '../src/server/discovery/spi.ts'
 
 const ORIGIN = 'https://app.example.test'
 const roots: string[] = []
@@ -86,18 +86,16 @@ const MONOREPO: Record<string, string> = {
     "import jwt from 'jsonwebtoken'\nexport const check = (t: string) => jwt.verify(t, 'k')\n",
 }
 
-async function codeRoutes(root: string, origins: readonly string[]): Promise<SurfaceDelta> {
-  const [provider] = codeRoutesProviders({ root })
-  assert.ok(provider)
-  return provider.discover({ runId: 'ws-scope', origins: [...origins] }, {
-    signal: new AbortController().signal,
-  } as DiscoveryEnv)
+function codeRoutes(root: string, origins: readonly string[]): SurfaceDelta {
+  const delta = extractCodeRoutesDelta({ root }, origins, new AbortController().signal)
+  assert.ok(delta)
+  return delta
 }
 
-describe('code-routes provider workspace scope', () => {
-  test('single-origin monorepo fails open: every workspace app keeps its declared routes', async () => {
+describe('code-routes workspace scope', () => {
+  test('single-origin monorepo fails open: every workspace app keeps its declared routes', () => {
     const root = fixture(MONOREPO)
-    const delta = await codeRoutes(root, [ORIGIN])
+    const delta = codeRoutes(root, [ORIGIN])
     const files = new Set(
       delta.endpoints.map(e => (e.code?.file ?? '').split('/').slice(0, 2).join('/')),
     )
@@ -106,7 +104,7 @@ describe('code-routes provider workspace scope', () => {
     assert.ok(!delta.truncations.some(t => t.budget === 'workspaceScope'))
   })
 
-  test('single-app repo keeps 100% route parity with the unscoped walk', async () => {
+  test('single-app repo keeps 100% route parity with the unscoped walk', () => {
     const root = fixture({
       'package.json': pkg('solo', { express: '4' }),
       'openapi.json': oas({ '/a': ['get'], '/b/{id}': ['put'], '/c/{id}': ['delete'] }),
@@ -115,7 +113,7 @@ describe('code-routes provider workspace scope', () => {
       source: { kind: 'root', root, allowedRelRoots: null },
       signal: null,
     }).records.filter(r => r.protocol === 'http')
-    const delta = await codeRoutes(root, [ORIGIN])
+    const delta = codeRoutes(root, [ORIGIN])
     assert.equal(unscoped.length, 3)
     assert.equal(delta.endpoints.length, unscoped.length)
     assert.ok(!delta.truncations.some(t => t.budget === 'workspaceScope'))

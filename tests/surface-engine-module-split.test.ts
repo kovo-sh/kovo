@@ -35,8 +35,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'maxParamCandidates',
   'maxWorkerPaths',
   'normalizeEphemeralNoise',
-  'parseGraphqlIntrospection',
-  'parseGraphqlSdl',
   'probeSurface',
   'responseSimilarity',
   'runSafeTemplates',

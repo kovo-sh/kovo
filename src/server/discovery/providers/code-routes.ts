@@ -1,33 +1,23 @@
 /**
- * `code-routes` discovery provider (stage `static`, Council 9 Wave 2A) — always registered when a repository is attached.
+ * `code-routes` (Council 9 Wave 2A): Phase-0 projection of the repository's declared-spec `RouteGuardIR`.
  *
  * Thin hook over `extractDeclaredRouteIR` (`../route-ir/declared-spec-routes.ts`): projects the declared-spec
  * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (in-memory `StaticWorkspaceSnapshot`
- * sources when available, else a bounded walk of the repo root) onto the discovery surface — one `EndpointObservation` per HTTP / server-action operation (with its
- * `file:line` anchor) and one `DiscoveredParamCandidate` per declared parameter slot. tRPC (`#trpc:`) and GraphQL
- * (`#gql:`) operations have no standalone HTTP path and are not projected. Zero network.
+ * sources when available, else a bounded walk of the repo root) onto the discovery surface — one `EndpointObservation`
+ * per HTTP / server-action operation (with its `file:line` anchor) and one `DiscoveredParamCandidate` per declared
+ * parameter slot. tRPC (`#trpc:`) and GraphQL (`#gql:`) operations have no standalone HTTP path and are not projected.
+ * Zero network.
  *
- * Origin attribution mirrors `program-graph`: records are attributed only to a single approved origin; multi- or
- * zero-origin targets report the unattributed count as truncation telemetry. Every monorepo workspace unit stays in
- * scope (the host never guesses which sub-app an origin deploys). Extraction ceilings are forwarded
- * as structured truncation records. Without a repository source (black-box scans), `codeRoutesProviders` returns
- * no provider.
+ * Origin attribution: records are attributed only to a single approved origin; multi- or zero-origin targets report
+ * the unattributed count as truncation telemetry. Every monorepo workspace unit stays in scope (the host never guesses
+ * which sub-app an origin deploys). Extraction ceilings are forwarded as structured truncation records.
  */
 import { dottedModuleSegment } from '../../core/url/dotted-module-path.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { SurfaceParamLocation } from '../../probes/context.ts'
 import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
-import type {
-  DiscoveredParamCandidate,
-  DiscoveryEnv,
-  DiscoveryProvider,
-  DiscoveryTarget,
-  EndpointObservation,
-  Phase0TruncationRecord,
-  SurfaceDelta,
-} from '../spi.ts'
-import { canonicalHttpOrigin } from './env.ts'
+import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult } from '../route-ir/types.ts'
+import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 
 const CODE_ROUTES_PROVIDER_ID = 'code-routes'
 
@@ -37,19 +27,28 @@ export interface CodeRoutesSource {
   /** Repository root (walked only when `files` is absent). */
   readonly root?: string
   /** In-memory repo sources (`StaticWorkspaceSnapshot.sourceByPath`). */
-  readonly files?: ReadonlyMap<string, string> | Iterable<RouteIRSourceFile>
+  readonly files?: ReadonlyMap<string, string>
+}
+
+/** Canonical `scheme://host[:port]` for an http(s) URL/origin, else `null`. */
+function canonicalHttpOrigin(raw: string): string | null {
+  if (!URL.canParse(raw)) return null
+  const url = new URL(raw)
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null
 }
 
 function projectRecord(origin: string, r: RouteGuardIRRecord): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
   const method = r.method === 'ALL' ? 'GET' : r.method
   const routeTemplate = normalizeRouteTemplate(r.pathTemplate)
-  const params = r.paramSlots.map(s => ({ origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: CODE_ROUTES_PROVIDER_ID, confidence: r.confidence }))
-  return { endpoint: { origin, method, path: r.pathTemplate, routeTemplate, source: CODE_ROUTES_PROVIDER_ID, code: { file: r.sourceFile, line: r.line } }, params }
+  const params = r.paramSlots.map(s => ({
+    origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: CODE_ROUTES_PROVIDER_ID,
+  }))
+  return { endpoint: { origin, method, routeTemplate, code: { file: r.sourceFile, line: r.line } }, params }
 }
 
-/** Project a `RouteIRResult` onto a `SurfaceDelta` for the target's approved origins (pure, no I/O). */
-function routeIRDelta(target: DiscoveryTarget, result: RouteIRResult): SurfaceDelta {
-  const origins = [...new Set(target.origins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
+/** Project a `RouteIRResult` onto a `SurfaceDelta` for the approved origins (pure, no I/O). */
+function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult): SurfaceDelta {
+  const origins = [...new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
   const http = result.records.filter(r =>
     (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/') && !dottedModuleSegment(r.pathTemplate))
   const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({ providerId: CODE_ROUTES_PROVIDER_ID, budget: t.budget, limit: t.limit, dropped: t.dropped, ...(t.reason ? { reason: t.reason } : {}) }))
@@ -71,31 +70,20 @@ function routeIRDelta(target: DiscoveryTarget, result: RouteIRResult): SurfaceDe
       params.push(...projected.params)
     }
   }
-  return { providerId: CODE_ROUTES_PROVIDER_ID, endpoints, params, schemas: [], origins: [], truncations }
-}
-
-/** Extract the declared-spec route IR over the whole repository source (every workspace unit stays in scope). */
-function extractRouteIr(source: CodeRoutesSource, signal: AbortSignal): RouteIRResult {
-  if (source.files) return extractDeclaredRouteIR({ source: { kind: 'files', files: source.files }, signal })
-  return extractDeclaredRouteIR({ source: { kind: 'root', root: source.root!, allowedRelRoots: null }, signal })
-}
-
-/** Build the `code-routes` provider over one repository source (root walk or in-memory snapshot). */
-function createCodeRoutesProvider(source: CodeRoutesSource): DiscoveryProvider {
-  const discover = async (target: DiscoveryTarget, env: DiscoveryEnv): Promise<SurfaceDelta> => {
-    if (env.signal.aborted) throw env.signal.reason ?? new DOMException('discovery aborted', 'AbortError')
-    return routeIRDelta(target, extractRouteIr(source, env.signal))
-  }
-  return Object.freeze({ id: CODE_ROUTES_PROVIDER_ID, stage: 'static' as const, requires: Object.freeze(['repo'] as const), discover })
+  return { endpoints, params, truncations }
 }
 
 /**
- * Extra discovery providers contributed by the route IR: `[code-routes]` whenever a repository source is attached,
- * else `[]` (no repo mounted → nothing to extract).
+ * Declared-spec route IR of the whole repository source (every workspace unit stays in scope) projected onto the
+ * approved origins; `null` when no repository source is attached (black-box scans: nothing to extract).
  */
-export function codeRoutesProviders(source: CodeRoutesSource): DiscoveryProvider[] {
-  if (!source.files && !source.root) return []
-  return [createCodeRoutesProvider(source)]
+export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readonly string[], signal: AbortSignal): SurfaceDelta | null {
+  if ((source.files?.size ?? 0) === 0 && !source.root) return null
+  if (signal.aborted) throw signal.reason ?? new DOMException('discovery aborted', 'AbortError')
+  const result = source.files
+    ? extractDeclaredRouteIR({ source: { kind: 'files', files: source.files }, signal })
+    : extractDeclaredRouteIR({ source: { kind: 'root', root: source.root!, allowedRelRoots: null }, signal })
+  return routeIRDelta(origins, result)
 }
 
 /**

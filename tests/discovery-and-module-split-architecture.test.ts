@@ -1,10 +1,10 @@
 /**
  * Discovery and module-split architecture suite.
  *
- * Consolidates former per-ticket architecture files covering the discovery SPI + browser port, the
- * discovery engine providers, the lab-runner / github-connector module split, and the
+ * Consolidates former per-ticket architecture files covering the discovery browser port, the Phase-0
+ * declared-spec projection, the lab-runner / github-connector module split, and the
  * verify-rpc decomposition (LOC ceilings, acyclic verify module graph, export parity). Each former file
- * lives in its own `describe` block with its original cases and assertions unchanged.
+ * lives in its own `describe` block.
  */
 
 import assert from 'node:assert/strict'
@@ -24,30 +24,9 @@ import {
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import type { BrowserHandle, BrowserScope, OpenedBrowser } from '../src/server/boundary/browser/port.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { createDiscoveryEnv, DiscoveryArtifactParserUnavailableError } from '../src/server/discovery/providers/env.ts'
-import {
-  mergeSurfaceDeltas,
-  runDiscoveryProviders,
-  runPhase0DiscoverySpi,
-} from '../src/server/discovery/providers/index.ts'
-import type {
-  DiscoveredParamCandidate,
-  DiscoveryEnv,
-  DiscoveryExchange,
-  DiscoveryProvider,
-  DiscoveryRequest,
-  DiscoveryTarget,
-  EndpointObservation,
-  SurfaceDelta,
-} from '../src/server/discovery/spi.ts'
-import { createScopedHttpClient } from '../src/server/discovery/surface/http.ts'
+import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import * as githubAuth from '../src/server/github-auth.ts'
 import * as labProxy from '../src/server/lab-proxy.ts'
 import * as labRunner from '../src/server/lab-runner.ts'
@@ -63,106 +42,15 @@ import { parseDnsInventory } from '../src/shared/passive-dns.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/arch-w1d-discovery-browser.test.ts.
-describe('discovery SPI and browser port', () => {
+describe('discovery browser port', () => {
   /**
-   * W1-D discovery SPI + browser port: ScopedHttpClient, BrowserPort, the moved
+   * W1-D browser port: BrowserPort, the moved
    * route-template / passive-dns primitives, and shim/ledger parity for all six W1-D moves.
    * Hermetic: no network, no DNS, no Chromium launch.
    */
 
   const REPO_ROOT = resolve(import.meta.dirname, '..')
   const ORIGIN = 'https://app.fixture.test'
-
-  // ---------------------------------------------------------------------------------------------
-  // ScopedHttpClient
-  // ---------------------------------------------------------------------------------------------
-
-  function recordingSend(status = 200, body = 'ok') {
-    const sent: DiscoveryRequest[] = []
-    const send = async (req: DiscoveryRequest): Promise<DiscoveryExchange> => {
-      sent.push(req)
-      return { request: req, status, headers: { 'content-type': 'text/html' }, body }
-    }
-    return { sent, send }
-  }
-
-  test('ScopedHttpClient skips out-of-scope requests without sending or spending budget', async () => {
-    const { sent, send } = recordingSend()
-    const http = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 1 })
-    assert.deepEqual(await http.request({ origin: 'https://evil.fixture.test', method: 'GET', path: '/' }), { skipped: 'scope' })
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'GET', path: 'https://evil.fixture.test/x' }), { skipped: 'scope' })
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'GET', path: '//evil.fixture.test/x' }), { skipped: 'scope' })
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'GET', path: 'relative' }), { skipped: 'scope' })
-    assert.deepEqual(await http.request({ origin: 'not a url', method: 'GET', path: '/' }), { skipped: 'scope' })
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'G E T', path: '/' }), { skipped: 'scope' })
-    assert.equal(sent.length, 0)
-    const ok = await http.request({ origin: 'HTTPS://APP.fixture.test:443', method: 'get', path: '/a' })
-    assert.ok('status' in ok)
-    assert.deepEqual(sent.map(r => `${r.method} ${r.origin}${r.path}`), [`GET ${ORIGIN}/a`])
-
-    const policy = createScopedHttpClient({ send, scope: { isInScope: (o, p) => o === ORIGIN && !p.startsWith('/admin') }, maxRequests: 5 })
-    assert.deepEqual(await policy.request({ origin: ORIGIN, method: 'GET', path: '/admin/x' }), { skipped: 'scope' })
-  })
-
-  test('ScopedHttpClient dedupes on (origin, method, route template) and honors allowDuplicate', async () => {
-    const { sent, send } = recordingSend()
-    const http = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 10 })
-    assert.ok('status' in await http.request({ origin: ORIGIN, method: 'GET', path: '/users/1' }))
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'get', path: '/users/2' }), { skipped: 'duplicate' })
-    assert.deepEqual(await http.request({ origin: `${ORIGIN}/`, method: 'GET', path: '/users/3?page=2' }), { skipped: 'duplicate' })
-    assert.ok('status' in await http.request({ origin: ORIGIN, method: 'POST', path: '/users/2' }), 'different method is a new key')
-    assert.ok('status' in await http.request({ origin: ORIGIN, method: 'GET', path: '/users/2', allowDuplicate: true }))
-    assert.equal(sent.length, 3)
-  })
-
-  test('ScopedHttpClient enforces the request budget without sending', async () => {
-    const { sent, send } = recordingSend()
-    const http = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 2 })
-    assert.ok('status' in await http.request({ origin: ORIGIN, method: 'GET', path: '/a' }))
-    assert.ok('status' in await http.request({ origin: ORIGIN, method: 'GET', path: '/b' }))
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'GET', path: '/c' }), { skipped: 'budget' })
-    assert.deepEqual(await http.request({ origin: ORIGIN, method: 'GET', path: '/a' }), { skipped: 'duplicate' }, 'dedupe precedes budget')
-    assert.equal(sent.length, 2)
-    const none = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 0 })
-    assert.deepEqual(await none.request({ origin: ORIGIN, method: 'GET', path: '/z' }), { skipped: 'budget' })
-    assert.throws(() => createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: Number.POSITIVE_INFINITY }), TypeError)
-    assert.throws(() => createScopedHttpClient({ send, scope: { allowedOrigins: ['ftp://x.test'] }, maxRequests: 1 }), TypeError)
-  })
-
-  test('ScopedHttpClient tags soft-404s and delegates successful exchanges', async () => {
-    const { send } = recordingSend(200, 'Page not found')
-    const http = createScopedHttpClient({
-      send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 5,
-      isSoft404: ex => ex.status === 200 && ex.body.includes('not found'),
-    })
-    const res = await http.request({ origin: ORIGIN, method: 'GET', path: '/missing', providerId: 'p1' })
-    assert.ok('status' in res)
-    assert.equal(res.soft404, true)
-    assert.equal(res.request.providerId, 'p1')
-    const plain = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 5 })
-    const raw = await plain.request({ origin: ORIGIN, method: 'GET', path: '/missing' })
-    assert.ok('status' in raw)
-    assert.equal(raw.soft404, undefined)
-  })
-
-  test('ScopedHttpClient rejects with the abort reason and never sends once aborted', async () => {
-    const { sent, send } = recordingSend()
-    const controller = new AbortController()
-    const http = createScopedHttpClient({ send, scope: { allowedOrigins: [ORIGIN] }, maxRequests: 5, signal: controller.signal })
-    controller.abort(new Error('run cancelled'))
-    await assert.rejects(http.request({ origin: ORIGIN, method: 'GET', path: '/a' }), /run cancelled/)
-    assert.equal(sent.length, 0)
-
-    const late = new AbortController()
-    const slow = createScopedHttpClient({
-      send: async req => {
-        late.abort(new Error('aborted mid-flight'))
-        return { request: req, status: 200, headers: {}, body: '' }
-      },
-      scope: { allowedOrigins: [ORIGIN] }, maxRequests: 5, signal: late.signal,
-    })
-    await assert.rejects(slow.request({ origin: ORIGIN, method: 'GET', path: '/b' }), /aborted mid-flight/)
-  })
 
   // ---------------------------------------------------------------------------------------------
   // BrowserPort
@@ -296,194 +184,26 @@ describe('discovery SPI and browser port', () => {
 })
 
 // Consolidated from tests/arch-w2b-discovery-engine.test.ts.
-describe('discovery engine providers', () => {
+describe('discovery engine Phase-0 projection', () => {
   /**
-   * W2-B discovery engine: `mergeSurfaceDeltas` + `runDiscoveryProviders`, `createDiscoveryEnv` wiring of
-   * the W1-D SPI factories (`createScopedHttpClient`, `createBrowserPort`), the Phase-0 SPI pass, and shim/ledger parity
-   * for the W2-B moves. Hermetic: fake broker/browser ports, no network, no DNS, no Chromium.
+   * W2-B discovery engine: the Phase-0 declared-spec RouteGuardIR projection (`extractCodeRoutesDelta`) and
+   * shim/ledger parity for the W2-B moves. Hermetic: no network, no DNS, no Chromium.
    */
 
   const REPO_ROOT = resolve(import.meta.dirname, '..')
   const ORIGIN = 'https://app.fixture.test'
-  const OTHER = 'https://api.fixture.test'
-
-  // ---------------------------------------------------------------------------------------------
-  // Fixtures
-  // ---------------------------------------------------------------------------------------------
-
-  function endpoint(method: string, routeTemplate: string, extra: Partial<EndpointObservation> = {}): EndpointObservation {
-    return { origin: ORIGIN, method, path: routeTemplate, routeTemplate, source: 'fixture', ...extra }
-  }
-
-  function param(method: string, routeTemplate: string, name: string, location: DiscoveredParamCandidate['location'], confidence = 0.8): DiscoveredParamCandidate {
-    return { origin: ORIGIN, method, routeTemplate, name, location, source: 'fixture', confidence }
-  }
-
-  function delta(providerId: string, extra: Partial<SurfaceDelta> = {}): SurfaceDelta {
-    return { providerId, endpoints: [], params: [], schemas: [], origins: [], truncations: [], ...extra }
-  }
-
-  interface FakeBroker { broker: RequestBroker; calls: BrokerHttpRequest[] }
-
-  function fakeBroker(): FakeBroker {
-    const calls: BrokerHttpRequest[] = []
-    const broker = {
-      async executeHttp(req: BrokerHttpRequest): Promise<BrokerExchangeResult> {
-        calls.push(req)
-        return { status: 200, respHeaders: { 'content-type': 'text/plain' }, body: 'ok', bodyTruncated: false } as unknown as BrokerExchangeResult
-      },
-    } as unknown as RequestBroker
-    return { broker, calls }
-  }
-
-  function grantFor(...readable: string[]): Grant {
-    return { canRead: (origin: string) => readable.includes(origin) } as unknown as Grant
-  }
-
-  function fakeBrowser(): { browser: BrowserHandle; closed: () => boolean } {
-    let closed = false
-    const browser = {
-      visitPage: async () => { throw new Error('not driven in this test') },
-      visitPages: async () => [],
-      runBrowserSession: async () => { throw new Error('not driven in this test') },
-      close: async () => { closed = true },
-    } as unknown as BrowserHandle
-    return { browser, closed: () => closed }
-  }
-
-  function envWith(extra: Partial<DiscoveryEnv> = {}): DiscoveryEnv {
-    const { broker } = fakeBroker()
-    const signal = new AbortController().signal
-    return { ...createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal }), ...extra }
-  }
-
-  // ---------------------------------------------------------------------------------------------
-  // mergeSurfaceDeltas + runDiscoveryProviders
-  // ---------------------------------------------------------------------------------------------
-
-  test('mergeSurfaceDeltas dedupes endpoints/params/schemas/origins deterministically', () => {
-    const merged = mergeSurfaceDeltas([
-      delta('a', {
-        endpoints: [endpoint('GET', '/api/items/:id'), endpoint('POST', '/api/items')],
-        params: [param('GET', '/api/search', 'term', 'query', 0.4)],
-        schemas: [{ kind: 'openapi', origin: ORIGIN, path: '/openapi.json' }],
-        origins: ['https://APP.fixture.test/ignored-path', 'not a url'],
-        truncations: [{ providerId: 'a', budget: 'maxRequests', limit: 1, dropped: 2 }],
-      }),
-      delta('b', {
-        endpoints: [endpoint('get', '/api/items/:id', { status: 200, soft404: false, code: { file: 'src/a.ts', line: 3 } })],
-        params: [param('GET', '/api/search', 'term', 'query', 0.9), param('GET', '/api/search', 'term', 'json', 0.1)],
-        schemas: [{ kind: 'openapi', origin: ORIGIN, path: '/openapi.json' }],
-        origins: [OTHER],
-        truncations: [{ providerId: 'b', budget: 'maxPages', limit: 3, dropped: 1 }],
-      }),
-    ])
-    assert.equal(merged.providerId, 'a+b')
-    assert.deepEqual(merged.endpoints.map(e => `${e.method} ${e.routeTemplate}`), ['GET /api/items/:id', 'POST /api/items'])
-    const item = merged.endpoints.find(e => e.method === 'GET')!
-    assert.equal(item.source, 'fixture', 'first observation wins')
-    assert.equal(item.status, 200, 'later observation fills a missing optional field')
-    assert.deepEqual(item.code, { file: 'src/a.ts', line: 3 })
-    assert.equal(merged.params.length, 2)
-    assert.equal(merged.params.find(p => p.location === 'query')!.confidence, 0.9, 'highest confidence kept')
-    assert.equal(merged.schemas.length, 1)
-    assert.deepEqual(merged.origins, [OTHER, ORIGIN])
-    assert.deepEqual(merged.truncations.map(t => t.providerId), ['a', 'b'])
-  })
-
-  test('runDiscoveryProviders orders by stage, skips unmet requirements, and reports failures', async () => {
-    const order: string[] = []
-    const mk = (id: string, stage: DiscoveryProvider['stage'], requires: DiscoveryProvider['requires'], fail = false): DiscoveryProvider => ({
-      id, stage, requires,
-      async discover() {
-        order.push(id)
-        if (fail) throw new Error('fixture provider failure')
-        return delta(id, { endpoints: [endpoint('GET', `/${id}`)] })
-      },
-    })
-    const target: DiscoveryTarget = { runId: 'run-1', origins: [ORIGIN], repoSnapshotId: 'run-1:static-workspace' }
-    const res = await runDiscoveryProviders(target, envWith(), [
-      mk('crawl-z', 'crawl', ['browser']),
-      mk('active-a', 'active', []),
-      mk('static-b', 'static', ['repo']),
-      mk('passive-c', 'passive', ['personas']),
-      mk('active-boom', 'active', [], true),
-    ])
-    assert.deepEqual(order, ['static-b', 'active-a', 'active-boom'])
-    assert.deepEqual(res.ran, ['static-b', 'active-a'])
-    assert.deepEqual(res.skipped, [{ providerId: 'passive-c', missing: ['personas'] }, { providerId: 'crawl-z', missing: ['browser'] }])
-    assert.equal(res.failed.length, 1)
-    assert.equal(res.failed[0]!.providerId, 'active-boom')
-    assert.ok(res.failed[0]!.error.includes('fixture provider failure'))
-    assert.equal(res.delta.endpoints.length, 2)
-
-    const aborted = new AbortController()
-    aborted.abort(new Error('stop'))
-    await assert.rejects(runDiscoveryProviders(target, envWith({ signal: aborted.signal }), [mk('active-a', 'active', [])]), /stop/)
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // createDiscoveryEnv wiring (createScopedHttpClient / createBrowserPort)
-  // ---------------------------------------------------------------------------------------------
-
-  test('createDiscoveryEnv routes provider HTTP through the scoped, budgeted broker port', async () => {
-    const { broker, calls } = fakeBroker()
-    const env = createDiscoveryEnv({
-      broker, grant: grantFor(ORIGIN), origins: [ORIGIN, OTHER], maxRequests: 1, signal: new AbortController().signal,
-      runId: 'run-1', persona: 'alice', requestTimeoutMs: 1234,
-    })
-    assert.deepEqual(await env.http.request({ origin: 'https://evil.fixture.test', method: 'GET', path: '/' }), { skipped: 'scope' })
-    assert.deepEqual(await env.http.request({ origin: OTHER, method: 'GET', path: '/' }), { skipped: 'scope' }, 'grant.canRead is enforced too')
-    const ex = await env.http.request({ origin: ORIGIN, method: 'GET', path: '/api/items?page=1' })
-    assert.ok(!('skipped' in ex))
-    assert.equal(ex.status, 200)
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0]!.pathAndQuery, '/api/items?page=1')
-    assert.equal(calls[0]!.persona, 'alice')
-    assert.equal(calls[0]!.followRedirects, false)
-    assert.equal(calls[0]!.timeoutMs, 1234)
-    assert.equal(calls[0]!.runId, 'run-1')
-    assert.deepEqual(await env.http.request({ origin: ORIGIN, method: 'GET', path: '/other' }), { skipped: 'budget' })
-    assert.equal(calls.length, 1)
-    assert.throws(() => createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: ['ftp://x.test'], maxRequests: 0, signal: new AbortController().signal }), /http\(s\)/)
-  })
-
-  test('createDiscoveryEnv leases the run browser without closing it and fails fast on artifacts', async () => {
-    const { broker } = fakeBroker()
-    const run = fakeBrowser()
-    const env = createDiscoveryEnv({
-      broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal, browser: run.browser,
-    })
-    assert.ok(env.browser)
-    const lease = await env.browser.open({ allowedOrigins: [ORIGIN], scopePolicy: undefined })
-    assert.equal(lease.browser, run.browser)
-    await lease.close()
-    assert.equal(lease.closed, true)
-    assert.equal(run.closed(), false, 'lease close never closes the run-owned browser')
-    await assert.rejects(env.artifacts.parse('robots_txt', 'art-1', env.signal), (err: unknown) => err instanceof DiscoveryArtifactParserUnavailableError && err.kind === 'robots_txt')
-
-    const bare = createDiscoveryEnv({ broker, grant: grantFor(ORIGIN), origins: [ORIGIN], maxRequests: 0, signal: new AbortController().signal })
-    assert.equal(bare.browser, undefined)
-  })
-
-  test('runPhase0DiscoverySpi summarizes providers with zero network traffic', async () => {
-    const { broker, calls } = fakeBroker()
+  test('Phase-0 declared-spec projection issues no requests and ignores non-http origins', () => {
     const sourceFiles = new Map([['openapi.json', JSON.stringify({
       openapi: '3.0.0', info: { title: 'fixture', version: '1' },
       paths: { '/api/search': { get: { responses: {} } }, '/api/orders/{orderId}': { patch: { responses: {} } } },
     })]])
-    const summary = await runPhase0DiscoverySpi({
-      runId: 'run-1', origins: [ORIGIN, 'chrome://ignored'], broker, grant: grantFor(ORIGIN), signal: new AbortController().signal,
-      maxRequests: 50, browser: fakeBrowser().browser, sourceFiles,
-    })
-    assert.equal(calls.length, 0, 'the Phase-0 SPI pass issues no requests')
-    assert.deepEqual(summary.providers.ran, ['code-routes'])
-    assert.deepEqual(summary.providers.failed, [])
-    assert.equal(summary.surface.endpoints, 2)
-
-    const noRepo = await runPhase0DiscoverySpi({ runId: 'run-2', origins: [ORIGIN], broker, grant: grantFor(ORIGIN), signal: new AbortController().signal, maxRequests: 0 })
-    assert.deepEqual(noRepo.providers, { ran: [], skipped: [], failed: [] })
-    assert.equal(noRepo.surface.endpoints, 0)
+    const delta = extractCodeRoutesDelta({ files: sourceFiles }, [ORIGIN, 'chrome://ignored'], new AbortController().signal)
+    assert.ok(delta)
+    assert.deepEqual(delta.endpoints.map(e => `${e.origin} ${e.method} ${e.routeTemplate}`).sort(), [
+      `${ORIGIN} GET /api/search`,
+      `${ORIGIN} PATCH /api/orders/:id`,
+    ])
+    assert.equal(extractCodeRoutesDelta({}, [ORIGIN], new AbortController().signal), null, 'no repository -> nothing to extract')
   })
 
   // ---------------------------------------------------------------------------------------------

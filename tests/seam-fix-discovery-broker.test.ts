@@ -10,11 +10,11 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { decodeOperationIntent, operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
-import { RequestBroker, type BrokerHttpRequest, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { resolveRunOriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { codeRoutesProviders, repoQualifiedPath, repoRelativeCodeLocation } from '../src/server/discovery/providers/code-routes.ts'
-import { foldOperationLedgerIntoSurface, runPhase0DiscoverySpi, type Phase0SurfaceClassifier } from '../src/server/discovery/providers/index.ts'
+import { extractCodeRoutesDelta, repoQualifiedPath, repoRelativeCodeLocation } from '../src/server/discovery/providers/code-routes.ts'
+import { foldOperationLedgerIntoSurface, type Phase0SurfaceClassifier } from '../src/server/discovery/providers/index.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { createBroker } from '../src/server/execution.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
@@ -79,10 +79,12 @@ function recordLedger(runId: string, url: string, method: string, disposition: '
 }
 
 describe('discovery/broker seam wiring', () => {
-  test('code-routes registers whenever a repository source exists and repo-relative code locations never double the mount prefix', () => {
-    assert.equal(codeRoutesProviders({ root: '/r' }).length, 1, 'repo root -> provider')
-    assert.equal(codeRoutesProviders({ files: new Map() }).length, 1, 'in-memory sources -> provider')
-    assert.equal(codeRoutesProviders({}).length, 0, 'no repository source -> no provider')
+  test('code-routes extracts only when a repository source exists and repo-relative code locations never double the mount prefix', () => {
+    const signal = new AbortController().signal
+    assert.equal(extractCodeRoutesDelta({}, [ORIGIN], signal), null, 'no repository source -> nothing to extract')
+    assert.equal(extractCodeRoutesDelta({ files: new Map() }, [ORIGIN], signal), null, 'empty in-memory snapshot -> nothing to extract')
+    const nonSpec = extractCodeRoutesDelta({ files: new Map([['README.md', '# x']]) }, [ORIGIN], signal)
+    assert.deepEqual(nonSpec, { endpoints: [], params: [], truncations: [] })
 
     const loc = repoRelativeCodeLocation(`${MOUNT}/apps/web/app/api/route.ts`, ['acme/api', MOUNT])
     assert.deepEqual(loc, { repo: MOUNT, file: 'apps/web/app/api/route.ts' })
@@ -92,15 +94,14 @@ describe('discovery/broker seam wiring', () => {
     assert.equal(repoQualifiedPath(unmounted), 'packages/server/main.ts')
   })
 
-  test('in-memory sourceFiles satisfy the repo requirement and the SPI returns its merged delta', async () => {
-    const summary = await runPhase0DiscoverySpi({
-      runId: 'seam-spi', origins: [ORIGIN], broker: new RequestBroker({ resolve: async () => [] }), grant: grantFor([ORIGIN]),
-      signal: new AbortController().signal, maxRequests: 0, sourceFiles: new Map([[`${MOUNT}/openapi.yaml`, OPENAPI_YAML]]),
-    })
-    assert.ok(summary.providers.ran.includes('code-routes'), JSON.stringify(summary.providers))
-    const ep = summary.delta.endpoints.find(e => e.method === 'GET' && e.routeTemplate === '/api/v1/users/:id')
+  test('in-memory sourceFiles project declared RouteGuardIR records onto the single approved origin', () => {
+    const files = new Map([[`${MOUNT}/openapi.yaml`, OPENAPI_YAML]])
+    const delta = extractCodeRoutesDelta({ files }, [ORIGIN], new AbortController().signal)
+    assert.ok(delta)
+    const ep = delta.endpoints.find(e => e.method === 'GET' && e.routeTemplate === '/api/v1/users/:id')
     assert.ok(ep, 'RouteGuardIR record projected onto the delta')
-    assert.ok(summary.delta.params.some(p => p.routeTemplate === '/api/v1/users/:id' && p.name === 'id' && p.location === 'path'))
+    assert.equal(ep.code.file, `${MOUNT}/openapi.yaml`)
+    assert.ok(delta.params.some(p => p.routeTemplate === '/api/v1/users/:id' && p.name === 'id' && p.location === 'path'))
   })
 
   test('operation-ledger fold: sent + denied rows land at their true origin; failed / out-of-scope rows never do', t => {
@@ -123,8 +124,7 @@ describe('discovery/broker seam wiring', () => {
       event: () => undefined,
     } as unknown as Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
     const fold = foldOperationLedgerIntoSurface({
-      storage, runId, origins: [ORIGIN, API], broker: new RequestBroker({ resolve: async () => [] }), grant: grantFor([ORIGIN, API]),
-      signal: new AbortController().signal, maxRequests: 0, classify: CLASSIFY,
+      storage, runId, origins: [ORIGIN, API], grant: grantFor([ORIGIN, API]), signal: new AbortController().signal, classify: CLASSIFY,
     })
     assert.deepEqual(endpoints.sort(), [
       `${API} GET /v2/invoices/:id spa_crawl`,

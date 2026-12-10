@@ -15,8 +15,6 @@ import type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCa
 
 export { FORBIDDEN_PROTO_KEYS, assertSafeParamName, clampMaxRequests, defaultSurfaceMaxRequests, escapeXmlAttr, escapeXmlText, hasForbiddenProtoSegment, injectUniversalParam, isForbiddenProtoSegment, normalizeEphemeralNoise, responseSimilarity, setJsonPath, surfaceMaxRequestsCeiling, surfaceParamLocations, toSafeJsonContainer } from './probes/context.ts'
 export type { DifferentialProbeClass, DifferentialResult, ProbeDifferentialRequest, StopReason, SurfaceParamLocation, UniversalInjectInput } from './probes/context.ts'
-export { parseGraphqlIntrospection, parseGraphqlSdl } from './discovery/surface/graphql-schema-parser.ts'
-export type { GraphqlFieldArg, GraphqlFieldDef, GraphqlParsedSchema } from './discovery/surface/graphql-schema-parser.ts'
 // probe_surface / run_safe_templates building blocks live in ./discovery/surface/surface-engine-*.ts.
 export { maxWorkerPaths } from './discovery/surface/surface-engine-modes.ts'
 export { maxParamCandidates } from './discovery/surface/surface-engine-params.ts'
