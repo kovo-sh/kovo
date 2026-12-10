@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
-import { parseCurlOrHeader, tokenizeShellArgs } from '../src/components/curl-parser.ts'
 import {
   addCandidate,
   DEFAULT_PROVIDER,
   importProjectSpec,
   maxDnsExportBytes,
 } from '../src/domain.ts'
+import { parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
 import { parseDnsInventory } from '../src/shared/passive-dns.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -183,7 +183,9 @@ test('A7: creating a second OpenRouter profile without id never overwrites or un
 
 test('A9b: cURL tokenizer handles Chrome/Firefox DevTools copy-as-cURL, $ quotes, line continuations, and skips sec-* noise headers', () => {
   // 1. Tokenizer edge cases: $'...', adjacent single quotes, backslash continuations
-  const toks = tokenizeShellArgs(`curl 'https://app.example.com/me' \\\n  -H $'Cookie: a=1; b=it\\'s\\x3dok' \\\n  --header="X-Test: foo\\"bar"`)
+  const toks = tokenizeCurlArgs(
+    `curl 'https://app.example.com/me' \\\n  -H $'Cookie: a=1; b=it\\'s\\x3dok' \\\n  --header="X-Test: foo\\"bar"`,
+  )
   assert.deepEqual(toks, [
     'curl',
     'https://app.example.com/me',
@@ -203,18 +205,18 @@ test('A9b: cURL tokenizer handles Chrome/Firefox DevTools copy-as-cURL, $ quotes
   -H 'sec-ch-ua: "Chromium";v="124"' \\
   -H 'sec-fetch-mode: cors' \\
   -H 'user-agent: Mozilla/5.0'`
-  const parsedChrome = parseCurlOrHeader(chromeCurl)
+  const parsedChrome = parseCurlOrHeaderInput(chromeCurl)
   assert.ok(parsedChrome)
   assert.equal(parsedChrome.origin, 'https://portal.example.com')
-  assert.equal(parsedChrome.authKind, 'cookie')
-  assert.equal(parsedChrome.secret, '__session=eyJ123.abc.def; __client_uat=1715000000')
+  assert.equal(parsedChrome.recommended?.authKind, 'cookie')
+  assert.equal(parsedChrome.recommended?.secret, '__session=eyJ123.abc.def; __client_uat=1715000000')
 
   // 3. Chrome DevTools with $'...' ANSI-C cookie containing escaped single quotes
   const ansiCurl = `curl 'https://shop.example.com/orders' \\\n  -b $'sid=tok\\'123; theme=dark'`
-  const parsedAnsi = parseCurlOrHeader(ansiCurl)
+  const parsedAnsi = parseCurlOrHeaderInput(ansiCurl)
   assert.ok(parsedAnsi)
-  assert.equal(parsedAnsi.authKind, 'cookie')
-  assert.equal(parsedAnsi.secret, "sid=tok'123; theme=dark")
+  assert.equal(parsedAnsi.recommended?.authKind, 'cookie')
+  assert.equal(parsedAnsi.recommended?.secret, "sid=tok'123; theme=dark")
 
   // 4. Firefox DevTools "Copy as cURL" with custom X-Api-Key buried after browser headers
   const firefoxCurl = `curl 'https://api.example.com/v2/items' \\
@@ -226,27 +228,46 @@ test('A9b: cURL tokenizer handles Chrome/Firefox DevTools copy-as-cURL, $ quotes
   -H 'Sec-Fetch-Site: same-origin' \\
   -H 'X-Api-Key: kovo_live_secret_998877' \\
   --compressed`
-  const parsedFirefox = parseCurlOrHeader(firefoxCurl)
+  const parsedFirefox = parseCurlOrHeaderInput(firefoxCurl)
   assert.ok(parsedFirefox)
   assert.equal(parsedFirefox.origin, 'https://api.example.com')
-  assert.equal(parsedFirefox.authKind, 'header')
-  assert.equal(parsedFirefox.headerName, 'X-Api-Key')
-  assert.equal(parsedFirefox.secret, 'kovo_live_secret_998877')
+  assert.equal(parsedFirefox.recommended?.authKind, 'header')
+  assert.equal(parsedFirefox.recommended?.headerName, 'X-Api-Key')
+  assert.equal(parsedFirefox.recommended?.secret, 'kovo_live_secret_998877')
 
   // 5. Chrome DevTools Bearer token with --header= syntax and Windows cmd ^ continuations
   const cmdCurl = `curl "https://api.example.com/graphql" ^\r\n  --header="Authorization: Bearer eyJtoken.part2.part3" ^\r\n  -H "sec-ch-ua: ^"Chromium^";v=^"124^""`
-  const parsedCmd = parseCurlOrHeader(cmdCurl)
+  const parsedCmd = parseCurlOrHeaderInput(cmdCurl)
   assert.ok(parsedCmd)
   assert.equal(parsedCmd.origin, 'https://api.example.com')
-  assert.equal(parsedCmd.authKind, 'bearer')
-  assert.equal(parsedCmd.secret, 'eyJtoken.part2.part3')
+  assert.equal(parsedCmd.recommended?.authKind, 'bearer')
+  assert.equal(parsedCmd.recommended?.secret, 'eyJtoken.part2.part3')
 
   // 6. Multiple -b / Cookie flags merge cleanly, and -b /path/to/jar.txt (no '=') is ignored
-  const multiCookie = parseCurlOrHeader(`curl --url https://app.example.com/ -b /tmp/cookies.txt -b 'a=1' --cookie='b=2'`)
+  const multiCookie = parseCurlOrHeaderInput(`curl --url https://app.example.com/ -b /tmp/cookies.txt -b 'a=1' --cookie='b=2'`)
   assert.ok(multiCookie)
-  assert.equal(multiCookie.authKind, 'cookie')
-  assert.equal(multiCookie.secret, 'a=1; b=2')
+  assert.equal(multiCookie.recommended?.authKind, 'cookie')
+  assert.equal(multiCookie.recommended?.secret, 'a=1; b=2')
   assert.equal(multiCookie.origin, 'https://app.example.com')
+
+  // 7. -u / --user synthesizes a Basic Authorization header (never silently dropped)
+  const basic = parseCurlOrHeaderInput(`curl --user qa-user:qa-pass https://app.example.com/`)
+  assert.equal(basic?.recommended?.headerName, 'Authorization')
+  assert.equal(basic?.recommended?.secret, 'Basic cWEtdXNlcjpxYS1wYXNz')
+
+  // 8. Non-auth leftovers (Firefox Alt-Used, W3C trace context) are never recommended as the persona secret
+  const noise = parseCurlOrHeaderInput(
+    `curl 'https://app.example.com/' -H 'Alt-Used: app.example.com' -H 'traceparent: 00-ab-cd-01' -H 'baggage: k=v'`,
+  )
+  assert.ok(noise)
+  assert.equal(noise.origin, 'https://app.example.com')
+  assert.equal(noise.recommended, undefined)
+  assert.equal(parseCurlOrHeaderInput('Alt-Used: app.example.com')?.recommended, undefined)
+
+  // 9. URLs / free text containing '=' never become a bare-cookie persona
+  assert.equal(parseCurlOrHeaderInput('https://app.example.com/?next=/'), null)
+  assert.equal(parseCurlOrHeaderInput('token is a=b c'), null)
+  assert.equal(parseCurlOrHeaderInput('sid=tok==; theme=dark')?.recommended?.secret, 'sid=tok==; theme=dark')
 })
 
 // ---------------------------------------------------------------------------
