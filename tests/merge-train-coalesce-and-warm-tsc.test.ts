@@ -180,6 +180,7 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
     [
       'gate-tsc.tsbuildinfo',
       'gate-tsc.tsbuildinfo.origin.json',
+      'gate-tsc.tsbuildinfo.sha',
       'main.tsbuildinfo',
       'main.tsbuildinfo.origin.json',
     ],

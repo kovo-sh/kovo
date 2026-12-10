@@ -7,6 +7,9 @@
  *   - between ancestors the closer one wins across sources (a tie prefers the node's own seed);
  *   - a shipped seed without a stamp, or whose lock hash differs from this checkout's node_modules, is never ranked;
  *   - a rejected nearest seed falls back to the next candidate; with none the selection misses;
+ *   - the node's own stamped main seed ($TSC_CACHE_FILE) is ranked too (`exact-main` / `ancestor-main`); a main seed
+ *     whose stamp lacks or mismatches the lock hash is not exact;
+ *   - tsc_seed_publish_stamped (worker-gate's local gate-cache / main-seed publish) writes a rankable stamp;
  *   - worker-gate's tsc_prepare_buildinfo prints exactly one `typecheck: seed=` line per gate.
  */
 import assert from 'node:assert/strict'
@@ -34,6 +37,11 @@ const GATE_SH = readFileSync(join(ROOT, 'scripts/worker-gate.sh'), 'utf8')
 const GATE_SEED_SECTION = GATE_SH.slice(
   GATE_SH.indexOf('tsc_buildinfo_valid() {'),
   GATE_SH.indexOf('run_typecheck_incremental() {'),
+)
+/** worker-gate.sh's real tsc_publish_buildinfo, evaluated verbatim. */
+const GATE_PUBLISH_FN = GATE_SH.slice(
+  GATE_SH.indexOf('tsc_publish_buildinfo() {'),
+  GATE_SH.indexOf('\n}\n', GATE_SH.indexOf('tsc_publish_buildinfo() {')) + 3,
 )
 
 function put(path: string, content: string) {
@@ -113,6 +121,7 @@ function fixture(t: TestContext) {
       `TSC_SEED_MTS=${JSON.stringify(TSC_SEED)}`,
       'TSC_SEEDED=0',
       'fixture_ships() { return 0; }',
+      GATE_PUBLISH_FN,
       `source ${JSON.stringify(TREE_SEED_SH)}`,
       script,
     ].join('\n')
@@ -145,7 +154,29 @@ function fixture(t: TestContext) {
       ].join('\n'),
     )
   const prepare = (baseRef: string) => run(baseRef, `${GATE_SEED_SECTION}\ntsc_prepare_buildinfo`)
-  return { commits, seedLocal, ship, select, prepare, treeOf, shipped }
+  const mainSeed = join(nodeCache, 'main.tsbuildinfo')
+  /** A green gate on this node published `rev` via the real tsc_seed_publish_stamped into `to`. */
+  const publishStamped = (to: string, rev: string, marker: string) => {
+    put(
+      join(repo, '.kovo/tsc.tsbuildinfo'),
+      JSON.stringify({ version: '5.9.3', fileNames: ['../source.ts'], marker }),
+    )
+    const r = run(rev, `tsc_seed_publish_stamped ${JSON.stringify(to)} ${rev}`)
+    assert.equal(r.status, 0, r.output)
+    rmSync(join(repo, '.kovo/tsc.tsbuildinfo'), { force: true })
+  }
+  return {
+    commits,
+    seedLocal,
+    ship,
+    select,
+    prepare,
+    treeOf,
+    shipped,
+    mainSeed,
+    publish,
+    publishStamped,
+  }
 }
 
 test('exact local beats an ancestor local seed', t => {
@@ -237,4 +268,66 @@ test('tsc_prepare_buildinfo prints exactly one seed line (ranked, unranked gate 
   assert.equal(r.marker, 'shipped-parent')
   assert.equal(lines(r).length, 1, r.output)
   assert.match(lines(r)[0]!, /^typecheck: seed=ancestor-shipped distance=1 tree=[0-9a-f]{12}$/)
+})
+
+test('a stamped main seed at the exact base beats an ancestor tree-store seed', t => {
+  const { commits, seedLocal, select, publishStamped, mainSeed, treeOf } = fixture(t)
+  seedLocal(commits[2]!, 'local-parent')
+  publishStamped(mainSeed, commits[3]!, 'main-exact')
+  const r = select(commits[3]!)
+  assert.equal(r.status, 0, r.output)
+  assert.equal(r.marker, 'main-exact')
+  assert.equal(r.kind, `exact-main:0:${treeOf(commits[3]!)}`)
+})
+
+test('a distance tie prefers the tree store over the main seed; an ancestor main seed is ranked by distance', t => {
+  const { commits, seedLocal, select, publishStamped, mainSeed } = fixture(t)
+  seedLocal(commits[0]!, 'local-far')
+  publishStamped(mainSeed, commits[2]!, 'main-near')
+  let r = select(commits[3]!)
+  assert.equal(r.marker, 'main-near', r.output)
+  assert.match(r.kind, /^ancestor-main:1:/)
+  seedLocal(commits[2]!, 'local-near')
+  r = select(commits[3]!)
+  assert.equal(r.marker, 'local-near', r.output)
+  assert.match(r.kind, /^ancestor-local:1:/)
+})
+
+test('a main seed with a mismatched or missing lock hash is not exact', t => {
+  const { commits, seedLocal, select, publishStamped, publish, mainSeed } = fixture(t)
+  publishStamped(mainSeed, commits[3]!, 'main-exact')
+  const stamp = readFileSync(`${mainSeed}.sha`, 'utf8')
+  writeFileSync(`${mainSeed}.sha`, stamp.replace(/lock=.*/, `lock=${'0'.repeat(64)}`))
+  seedLocal(commits[1]!, 'local-ancestor')
+  let r = select(commits[3]!)
+  assert.equal(r.marker, 'local-ancestor', r.output)
+  assert.match(r.kind, /^ancestor-local:2:/)
+  assert.match(r.output, /main seed lock hash differs from this checkout \(non-exact\)/)
+  publish(mainSeed, 'main-no-lock', commits[3]!) // a commit-only stamp (no `lock=` line)
+  assert.equal(readFileSync(`${mainSeed}.sha`, 'utf8'), `${commits[3]!}\n`)
+  r = select(commits[3]!)
+  assert.equal(r.marker, 'local-ancestor', r.output)
+  assert.match(r.kind, /^ancestor-local:2:/)
+})
+
+test('a locally published gate cache gets a rankable stamp', t => {
+  const { commits, select, publishStamped, shipped } = fixture(t)
+  publishStamped(shipped, commits[3]!, 'gate-cache')
+  assert.match(
+    readFileSync(`${shipped}.sha`, 'utf8'),
+    new RegExp(`^${commits[3]!}\\nlock=[0-9a-f]{64}\\n$`),
+  )
+  const r = select(commits[3]!)
+  assert.equal(r.marker, 'gate-cache', r.output)
+  assert.match(r.kind, /^exact-shipped:0:/)
+})
+
+test('tsc_prepare_buildinfo prints one seed line for a ranked main seed', t => {
+  const { commits, prepare, publishStamped, mainSeed } = fixture(t)
+  publishStamped(mainSeed, commits[3]!, 'main-exact')
+  const r = prepare(commits[3]!)
+  const lines = r.output.split('\n').filter(l => l.startsWith('typecheck: seed='))
+  assert.equal(r.marker, 'main-exact', r.output)
+  assert.equal(lines.length, 1, r.output)
+  assert.match(lines[0]!, /^typecheck: seed=exact-main distance=0 tree=[0-9a-f]{12}$/)
 })
