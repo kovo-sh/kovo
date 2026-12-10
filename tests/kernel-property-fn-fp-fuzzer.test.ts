@@ -603,7 +603,6 @@ const PINNED: ReadonlySet<string> = new Set(LEDGER.map(e => e.cell))
  */
 const KNOWN_KERNEL_FP_GAPS: ReadonlySet<string> = new Set([
   'compute_expr:bare_math_calculator:clean', // no same-exchange operand / eval-syntax guard
-  'missing_authentication:anonymous_account_signup:clean', // by-design public account creation
 ])
 type CorpusEntry = { oracle: string; seed: string; chain: string[]; expect: 'reject' | 'confirm' }
 /** Drop-in `corpus:` lines printed by the ddmin shrinker; replayed verbatim on every run. */

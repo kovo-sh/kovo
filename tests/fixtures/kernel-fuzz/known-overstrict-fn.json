@@ -22,11 +22,6 @@
       "ticket": "R3-05 burndown: an unrelated nested download {method: GET} descriptor vetoes the PUT upload mint"
     },
     {
-      "cell": "missing_authentication:probe_traceparent_header",
-      "reasonCode": "probe_not_anonymous",
-      "ticket": "R3-05 burndown: W3C traceparent is outside the probe transport-header allowlist"
-    },
-    {
       "cell": "missing_authentication:guard_login_redirect",
       "reasonCode": "missing_non_public_premise",
       "ticket": "R3-05 burndown: sibling guard 307 -> /login is not accepted as a credential-free denial (only 401/403)"
