@@ -75,6 +75,28 @@ describe('unrelated_gate_flake classification', () => {
     assert.deepEqual(v, { repairable: false, reason: 'unrelated_gate_flake', files: [FLAKY] })
   })
 
+  it('a branch test file listed only in GATE_FILE_MS / GATE_TIMING still gets the flake verdict', () => {
+    const own = 'tests/ui-own-branch.test.ts'
+    const summary = [
+      flakeSummary(FLAKY),
+      `GATE_FILE_MS {"${own}":12,"${FLAKY}":4800}`,
+      `GATE_TIMING phases=typecheck:40,fast:60 ${own}`,
+    ].join('\n')
+    const v = results.classifyMergeResult(
+      bounce(summary).merge,
+      { touchesKernel: false },
+      known([own]),
+    )
+    assert.deepEqual(v, { repairable: false, reason: 'unrelated_gate_flake', files: [FLAKY] })
+    const named = [summary, `  | ${own}: assertion failed`].join('\n')
+    const kept = results.classifyMergeResult(
+      bounce(named).merge,
+      { touchesKernel: false },
+      known([own]),
+    )
+    assert.equal(kept.reason, 'fast-test')
+  })
+
   it('a plain FAIL without a flake-class line, unknown branch files, or no third arg keep fast-test', () => {
     const plain = [`worker-gate: FAILED_PHASES=${FAST_PHASE}`, `FAIL ${FLAKY}`].join('\n')
     const scope = { touchesKernel: false }

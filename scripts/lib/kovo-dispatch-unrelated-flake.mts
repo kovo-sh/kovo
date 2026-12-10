@@ -56,6 +56,17 @@ function flakeClassFiles(text: string): Set<string> {
   return out
 }
 
+/**
+ * The log minus whole-run inventory lines (`GATE_FILE_MS` / `GATE_TIMING`): those list every test that RAN,
+ * so a branch that adds or edits any test file would always "appear in the excerpt" and never get the verdict.
+ */
+function withoutInventoryLines(text: string): string {
+  return text
+    .split('\n')
+    .filter(l => !/^\s*(?:GATE_FILE_MS|GATE_TIMING)\b/.test(l.replace(ANSI_RE, '')))
+    .join('\n')
+}
+
 /** Every root-cause FAILED_PHASES phase is a fast behavioral suite (vacuously true without the line). */
 function onlyFastTestPhases(text: string): boolean {
   const phases = parseFailedPhases(text)
@@ -81,7 +92,8 @@ export function unrelatedGateFlakeVerdict(
     case 'unknown':
       return null
     case 'known': {
-      const touched = scope.files.some(f => failing.includes(f) || text.includes(f))
+      const excerpt = withoutInventoryLines(text)
+      const touched = scope.files.some(f => failing.includes(f) || excerpt.includes(f))
       return touched ? null : { repairable: false, reason: UNRELATED_GATE_FLAKE, files: failing }
     }
     default:
