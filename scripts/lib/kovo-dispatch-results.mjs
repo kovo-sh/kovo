@@ -134,7 +134,7 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
 
 /** Hard stops first (never auto-repaired), then mechanical gate / rebase bounces in priority order. */
 const HARD_STOPS = [
-  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|locked red/],
+  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|\bMAIN_RED\b|locked red/],
   [
     'kernel-review',
     /BLOCKED_KERNEL_REVIEW|KERNEL_REVIEW_FAILED|check-kernel-review|Reviewed-by|R3-05|kernel review lane/i,
