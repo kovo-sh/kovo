@@ -27,7 +27,11 @@ import {
   isTransportOr5xx,
   type buildCompositeDag,
 } from './patch-workflow-git.ts'
-import { classifyTerminalEvidenceCustody, remapOracleInputIds } from './patch-workflow-persist.ts'
+import {
+  attestHostTerminalOracle,
+  gateTerminalImpactFailure,
+  remapOracleInputIds,
+} from './patch-workflow-persist.ts'
 import { assertNever } from '../run-status.ts'
 import {
   patchWorkflowHost,
@@ -634,15 +638,15 @@ export function runReplayedCompositeReceiptCheck(
   st: RetestTranscript,
   verifyOptions: CompositeVerifyOptions | undefined,
 ): CompositeReceiptVerification {
-  const rawVerification = patchWorkflowHost().verifyCompositeReceipt(
-    replayedReceipt,
-    {
-      entries: st.allEntries,
-      oobEvents: st.allOob,
-      browserTraces: st.allTraces,
-      asyncPollRecords: st.allPolls,
-    },
-    verifyOptions,
+  const oracle = attestHostTerminalOracle(verifyOptions)
+  const tx = {
+    entries: st.allEntries,
+    oobEvents: st.allOob,
+    browserTraces: st.allTraces,
+    asyncPollRecords: st.allPolls,
+  }
+  const rawVerification = oracle.tag(
+    patchWorkflowHost().verifyCompositeReceipt(replayedReceipt, tx, oracle.options),
   )
   return rawVerification.confirmed &&
     replayedReceipt.causalEdges.length > 0 &&
@@ -692,20 +696,27 @@ export function verdictFromReplayVerification(params: {
     default:
       return assertNever(stage)
   }
-  const custody = classifyTerminalEvidenceCustody(params.replayedReceipt, {
+  // R6: only a host-oracle non-reproduction over a custody-complete, well-formed terminal hop reaches `fixed`.
+  const gate = gateTerminalImpactFailure(params.replayedReceipt, verification, {
     entries: st.allEntries,
     oobEvents: st.allOob,
     browserTraces: st.allTraces,
   })
-  if (custody.code !== 'custody_complete') {
+  const termId = receipt.terminalImpact.terminalHopId,
+    termIdx = dag.topoOrder.indexOf(termId)
+  const why =
+    gate.kind === 'fail_closed'
+      ? gate.why
+      : termIdx < 0 || params.replayedReceipt.terminalImpact.terminalHopId !== termId
+        ? `terminal_hop_unbound: ${termId}`
+        : null
+  if (why !== null) {
     return emit(
       'inconclusive',
-      `Composite patch retest inconclusive (terminal_impact ${custody.code}: ${custody.missingIds.join(', ')}): ${verification.reason}`,
+      `Composite patch retest inconclusive (terminal_impact ${why}): ${verification.reason}`,
       { compositeVerification: verification },
     )
   }
-  const termId = receipt.terminalImpact.terminalHopId,
-    termIdx = dag.topoOrder.indexOf(termId)
   const bp =
     termIdx > 0
       ? dag.topoOrder.slice(0, termIdx).filter(id => st.priorHops[id]?.outcome === 'succeeded')

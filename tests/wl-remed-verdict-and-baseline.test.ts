@@ -17,7 +17,10 @@ import {
   type CompositeDag,
   type RetestEmitters,
 } from '../src/server/remediation/patch-workflow-composite-hops.ts'
-import { classifyTerminalEvidenceCustody } from '../src/server/remediation/patch-workflow-persist.ts'
+import {
+  attestHostTerminalOracle,
+  classifyTerminalEvidenceCustody,
+} from '../src/server/remediation/patch-workflow-persist.ts'
 import { synthesizeFromDeclarativeSpec } from '../src/server/remediation/patch-workflow-baseline.ts'
 
 const ORIGIN = 'http://127.0.0.1:4010'
@@ -60,7 +63,10 @@ function entry(exchangeId: string, arm: 'control' | 'probe', status: number): Ho
   } as unknown as HostTranscriptEntry
 }
 
-function verification(reason: string): CompositeReceiptVerification {
+function verification(
+  reason: string,
+  rejectedBy = 'terminal_impact_unproven',
+): CompositeReceiptVerification {
   return {
     confirmed: false,
     chainId: 'chain-a',
@@ -71,6 +77,7 @@ function verification(reason: string): CompositeReceiptVerification {
     verifiedEdges: [],
     reason,
     failedStage: 'terminal_impact',
+    ...(rejectedBy ? { rejectedBy } : {}),
   } as CompositeReceiptVerification
 }
 
@@ -79,11 +86,15 @@ const emitters: RetestEmitters = {
   emitFixedOrFailClosed: summary => ({ verdict: 'fixed', summary }) as never,
 }
 
-function verdictFor(v: CompositeReceiptVerification, entries: HostTranscriptEntry[]): string {
+function verdictFor(
+  v: CompositeReceiptVerification,
+  entries: HostTranscriptEntry[],
+  r: CompositeProofReceipt = receipt(),
+  topoOrder: string[] = ['hop_1'],
+): string {
   const st = createRetestTranscript()
   st.allEntries.push(...entries)
-  const r = receipt()
-  const dag = { topoOrder: ['hop_1'], hopsById: new Map() } as unknown as CompositeDag
+  const dag = { topoOrder, hopsById: new Map() } as unknown as CompositeDag
   const out = verdictFromReplayVerification({
     receipt: r,
     replayedReceipt: r,
@@ -137,7 +148,7 @@ describe('composite retest verdict uses typed stage + custody, not reason prose'
     })
     const noStatus = { ...entry('ex-probe', 'probe', 0), step: { arm: 'probe', method: 'GET' } }
     tx.entries = [entry('ex-ctrl', 'control', 403), noStatus as unknown as HostTranscriptEntry]
-    assert.equal(classifyTerminalEvidenceCustody(r, tx).code, 'terminal_probe_unanswered')
+    assert.equal(classifyTerminalEvidenceCustody(r, tx).code, 'terminal_exchange_unanswered')
     const withOob = receipt()
     withOob.hops[0]!.oobEventIds.push('oob-1')
     tx.entries = [entry('ex-ctrl', 'control', 403), entry('ex-probe', 'probe', 200)]
@@ -170,6 +181,110 @@ function spec(
     ],
   } as unknown as DeclarativeReplaySpec
 }
+
+describe('terminal_impact failures fail closed unless the host oracle saw non-reproduction (R6)', () => {
+  const healthy = () => [entry('ex-ctrl', 'control', 403), entry('ex-probe', 'probe', 403)]
+
+  it('structural, unbuildable and unmapped rejections never map to fixed under complete custody', () => {
+    for (const code of [
+      'terminal_exchange_invalid',
+      'terminal_impact_summary_missing',
+      'terminal_proof_class_mismatch',
+      'embedded_receipt_unbound',
+      'terminal_class_unmapped',
+      'some_future_rejection_code',
+      '',
+    ]) {
+      assert.equal(
+        verdictFor(verification('impact gone', code), healthy()),
+        'inconclusive',
+        String(code),
+      )
+    }
+    for (const failureCode of [
+      'receipt_unbuildable',
+      'composite_stage_rejected',
+      'oracle_disagreement',
+    ]) {
+      const v = {
+        ...verification('impact gone', 'embedded_receipt_rejected'),
+        terminalVerification: { confirmed: false, failureCode },
+      } as unknown as CompositeReceiptVerification
+      assert.equal(verdictFor(v, healthy()), 'inconclusive', failureCode)
+    }
+  })
+
+  it('host-oracle non-reproduction codes reach the fixed gate', () => {
+    for (const code of [
+      'terminal_impact_unproven',
+      'embedded_receipt_rejected',
+      'v8_oracle_idor',
+    ]) {
+      assert.equal(verdictFor(verification('x', code), healthy()), 'fixed', code)
+    }
+    const v = {
+      ...verification('x', 'embedded_receipt_rejected'),
+      terminalVerification: { confirmed: false, failureCode: 'remediation_access_denied' },
+    } as unknown as CompositeReceiptVerification
+    assert.equal(verdictFor(v, healthy()), 'fixed')
+  })
+
+  it('a rejection naming missing control/precondition evidence fails closed; a bare unproven hint does not', () => {
+    const named = (code: string, reason: string, missingEvidence: string[]) =>
+      ({ ...verification(reason, code), missingEvidence }) as CompositeReceiptVerification
+    const demands = [
+      named('terminal_impact_unproven', 'x', ['clean_denied_control_401_403_404', 'HINT']),
+      named('v8_oracle_dual_tenant_abac', 'v8_oracle_failed (dual_tenant_abac): d', [
+        'terminalImpact.oracleInput',
+      ]),
+      named('v8_oracle_family_missing', 'x', ['oracle_family']),
+    ]
+    for (const v of demands)
+      assert.equal(verdictFor(v, healthy()), 'inconclusive', String(v.rejectedBy))
+    const declined = [
+      named('terminal_impact_unproven', 'HINT', ['HINT']),
+      named('v8_oracle_idor', 'v8_oracle_failed (idor): canary_not_observed', [
+        'canary_not_observed',
+      ]),
+    ]
+    for (const v of declined) assert.equal(verdictFor(v, healthy()), 'fixed', String(v.rejectedBy))
+  })
+
+  it('a code-less rejection is fixed-eligible only when the host terminal oracle attested it', () => {
+    const untyped = verification('Settlement invariant preserved.', '')
+    const noOracle = attestHostTerminalOracle(undefined)
+    assert.equal(verdictFor(noOracle.tag(untyped), healthy()), 'inconclusive')
+    const oracle = attestHostTerminalOracle({
+      verifyTerminalImpact: () => ({ confirmed: false, reason: 'invariant preserved' }),
+    })
+    assert.equal(
+      verdictFor(oracle.tag(untyped), healthy()),
+      'inconclusive',
+      'oracle not yet invoked',
+    )
+    oracle.options!.verifyTerminalImpact!(receipt(), { entries: [] } as never)
+    assert.equal(verdictFor(oracle.tag(untyped), healthy()), 'fixed')
+    const confirming = attestHostTerminalOracle({
+      verifyTerminalImpact: () => ({ confirmed: true, reason: 'impact' }),
+    })
+    confirming.options!.verifyTerminalImpact!(receipt(), { entries: [] } as never)
+    assert.equal(verdictFor(confirming.tag(untyped), healthy()), 'inconclusive')
+  })
+
+  it('malformed terminal hop evidence fails closed', () => {
+    const outside = receipt()
+    outside.terminalImpact.terminalExchangeId = 'ex-elsewhere'
+    const elsewhere = [...healthy(), entry('ex-elsewhere', 'probe', 403)]
+    assert.equal(verdictFor(verification('x'), elsewhere, outside), 'inconclusive')
+    const ctrlTerm = receipt()
+    ctrlTerm.terminalImpact.terminalExchangeId = 'ex-ctrl'
+    assert.equal(verdictFor(verification('x'), healthy(), ctrlTerm), 'inconclusive')
+    const dup = receipt()
+    dup.hops.push({ ...dup.hops[0]! })
+    assert.equal(verdictFor(verification('x'), healthy(), dup), 'inconclusive')
+    assert.equal(verdictFor(verification('x'), healthy(), receipt(), ['hop_0']), 'inconclusive')
+  })
+})
 
 describe('gate-6 baseline path: structural grammar + control-arm custody', () => {
   it('accepts a plain control-arm read', () => {
