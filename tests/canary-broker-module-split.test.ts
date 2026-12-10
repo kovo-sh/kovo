@@ -1,9 +1,9 @@
 /**
  * Canary broker split: `canary-broker.ts` was decomposed into `canary-broker-*.ts` modules (listener
- * and hit-ledger class layers, DNS codec, callback parsing, second-order promotion, shared types).
+ * and hit-ledger class layers, DNS codec, callback parsing, stage-degradation helpers, shared types).
  * These checks pin that the split stays invisible to callers: the facade exports the same runtime
  * objects, `CanaryBroker` is a linear base-first chain with one definition per method, and an HTTP
- * callback, a DNS query, and a second-order sighting still flow through every layer.
+ * callback and a DNS query still flow through every layer.
  */
 import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
@@ -16,17 +16,12 @@ import {
   buildDnsResponse,
   parseDnsQuery,
 } from '../src/server/boundary/transport/canary-broker-dns.ts'
+import { stageOk } from '../src/server/core/result/stage-result.ts'
 import * as facade from '../src/server/boundary/transport/canary-broker.ts'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
-import {
-  CanaryBroker,
-  scanSecondOrderMarkers,
-} from '../src/server/boundary/transport/canary-broker.ts'
-import type {
-  SecondOrderCanaryRecord,
-  SecondOrderStore,
-} from '../src/server/boundary/transport/canary-broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import type { CanaryOutboxPort } from '../src/server/boundary/transport/canary-broker.ts'
 
 const ORIGIN = 'https://app.split.example'
 
@@ -42,48 +37,8 @@ function dnsQuery(name: string, qtype: number): Buffer {
   return Buffer.concat([header, ...labels, Buffer.from([0]), question])
 }
 
-function memorySecondOrderStore(): SecondOrderStore {
-  const rows: SecondOrderCanaryRecord[] = []
-  return {
-    insertSecondOrderCanary(input) {
-      const row: SecondOrderCanaryRecord = {
-        id: `so-${rows.length + 1}`,
-        ...input,
-        injectedPersona: input.injectedPersona ?? null,
-        surfacedOrigin: null,
-        surfacedEndpoint: null,
-        surfacedPersona: null,
-        surfacedExchangeId: null,
-        status: 'planted',
-        createdAt: 1,
-        surfacedAt: null,
-      }
-      rows.push(row)
-      return row
-    },
-    markSecondOrderCanarySurfaced(id, details) {
-      const row = rows.find(r => r.id === id)
-      assert.ok(row, `unknown second-order canary ${id}`)
-      Object.assign(row, {
-        surfacedOrigin: details.surfacedOrigin,
-        surfacedEndpoint: details.surfacedEndpoint,
-        surfacedPersona: details.surfacedPersona ?? null,
-        surfacedExchangeId: details.surfacedExchangeId ?? null,
-        status: details.status ?? 'surfaced',
-        surfacedAt: 2,
-      })
-      return row
-    },
-    listSecondOrderCanaries: runId => rows.filter(r => r.runId === runId),
-  }
-}
-
 test('facade runtime exports are unchanged', () => {
-  assert.deepEqual(Object.keys(facade).sort(), [
-    'CanaryBroker',
-    'evictSecondOrderSurfacesForRun',
-    'scanSecondOrderMarkers',
-  ])
+  assert.deepEqual(Object.keys(facade).sort(), ['CanaryBroker'])
 })
 
 test('CanaryBroker is a linear base-first chain with one definition per method', () => {
@@ -155,36 +110,40 @@ test('a DNS query is answered by the codec and recorded as a hit', async t => {
   assert.equal(buildDnsResponse(unknown, parsed, false, '127.0.0.1').readUInt16BE(2) & 0x000f, 3)
 })
 
-test('a cross-persona second-order sighting is promoted once and evicted with its run', t => {
-  const store = memorySecondOrderStore()
-  const broker = new CanaryBroker({ storage: store })
-  t.after(() => broker.closeOob())
-  const runId = 'run-split-second-order'
-  const so = broker.mintSecondOrderCanary({
-    runId,
-    injectedOrigin: ORIGIN,
-    injectedEndpoint: '/profile',
-    injectedParam: 'bio',
-    injectedPersona: 'user',
-  })
-  const sighting = {
-    text: `<p>${so.marker}</p>`,
-    runId,
-    origin: ORIGIN,
-    endpoint: '/admin/users',
-    persona: 'admin',
-    storage: store,
+test('the zero-producer gn2o_ scan is gone; legacy second_order_scan outbox entries fail closed', () => {
+  const promoted: string[] = []
+  const outbox: CanaryOutboxPort = {
+    observe: () => assert.fail('observe is not reached by recovery'),
+    markPromoted: () => assert.fail('markPromoted is not reached by recovery'),
+    recordFailure: () => assert.fail('recordFailure is not reached by recovery'),
+    drain(promote) {
+      const legacy = promote({
+        id: 'legacy-1',
+        kind: 'second_order_scan',
+        runId: 'run-split-legacy',
+        payload: {
+          runId: 'run-split-legacy',
+          markers: ['gn2o_deadbeef'],
+          origin: ORIGIN,
+          endpoint: '/x',
+        },
+        status: 'observed',
+      })
+      promoted.push(legacy.status)
+      return stageOk('canary.outbox_recover', {
+        scanned: 1,
+        promoted: 0,
+        failed: 1,
+        deadLettered: 0,
+      })
+    },
   }
-  const surfaced = scanSecondOrderMarkers(sighting)
-  assert.deepEqual(
-    surfaced.map(r => [r.marker, r.status, r.surfacedPersona]),
-    [[so.marker, 'surfaced', 'admin']],
-  )
-  assert.equal(scanSecondOrderMarkers(sighting).length, 0, 'an already-seen surface is deduped')
-  assert.equal(broker.unsubscribeRun(runId).evictedCanaries, 1)
-  assert.equal(
-    scanSecondOrderMarkers(sighting).length,
-    1,
-    'run eviction drops the surface dedupe index',
-  )
+  const broker = new CanaryBroker({ outbox, recoverOutboxOnStart: false })
+  try {
+    const result = broker.recoverOutbox()
+    assert.equal(result.status, 'ok')
+    assert.deepEqual(promoted, ['fault'], 'a legacy second-order entry is never silently promoted')
+  } finally {
+    broker.closeOob()
+  }
 })

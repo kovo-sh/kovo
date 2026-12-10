@@ -1,13 +1,13 @@
 /**
  * Request-broker exchange-stage layer: the mutable per-exchange hop state and the stage steps the
  * HTTP/1.1 and HTTP/2 exchange hooks share (persona/jar cookie binding, slot lease, response
- * observation, session refresh, jar + CSRF capture, second-order scan, redaction projection).
+ * observation, session refresh, jar + CSRF capture, raw-body capture, redaction projection).
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { createHash } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { scanSecondOrderMarkers, type SecondOrderStore } from './canary-broker.ts'
+import type { SecondOrderStore } from './canary-broker.ts'
 import {
   type injectPersonaHeadersOntoOutbound,
   mergeJarAndVaultCookieMaps,
@@ -675,24 +675,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     }
   }
 
+  /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
   protected scanExchangeSecondOrder(
     s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
+    _req: BrokerHttpRequest,
+    _grant: Grant,
   ): void {
     s.rawBody = s.response.body ?? ''
-    const secondOrderStorage = this.options.storage ?? grant.storage
-    if (secondOrderStorage && req.runId && s.rawBody) {
-      scanSecondOrderMarkers({
-        text: s.rawBody,
-        runId: req.runId,
-        assignmentId: req.assignmentId,
-        origin: s.url.origin,
-        endpoint: s.url.pathname + s.url.search,
-        persona: s.personaHandle ?? null,
-        storage: secondOrderStorage,
-      })
-    }
   }
 
   /**
