@@ -6,7 +6,16 @@
  *  - repo operation lock keys are canonicalized through `realpath` so aliases of one clone root serialize.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -17,7 +26,10 @@ import { githubRpc } from '../src/server/app/rpc/github.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { KillSwitchState } from '../src/server/kill-switch.ts'
 import { vaultGithubPatPath } from '../src/server/remediation/github-auth-vault.ts'
-import { isRepoOperationLocked, withRepoOperationLock } from '../src/server/remediation/github-repo-sync-helpers.ts'
+import {
+  isRepoOperationLocked,
+  withRepoOperationLock,
+} from '../src/server/remediation/github-repo-sync-helpers.ts'
 import { GITHUB_VCS_PROVIDER } from '../src/server/remediation/index.ts'
 import type { VcsProvider } from '../src/server/remediation/index.ts'
 
@@ -88,7 +100,11 @@ function fakeStore(directory: string, specs: unknown[] = []): Store {
 const EXISTING_DEVICE_CREDENTIAL = `${JSON.stringify({ accessToken: 'ghu_existingDeviceFlowToken0000', authKind: 'github_app_device' })}\n`
 
 describe('saveGithubToken candidate validation', () => {
-  for (const failure of ['GitHub rejected the token (HTTP 401): Bad credentials', 'HTTP 403', 'fetch failed: ECONNRESET']) {
+  for (const failure of [
+    'GitHub rejected the token (HTTP 401): Bad credentials',
+    'HTTP 403',
+    'fetch failed: ECONNRESET',
+  ]) {
     test(
       `a failing candidate PAT (${failure}) never replaces the existing vault credential`,
       withTempDir(async dir => {
@@ -107,7 +123,10 @@ describe('saveGithubToken candidate validation', () => {
           },
         }
         const ctx = createActionContext({ store: () => fakeStore(dir), vcs })
-        await assert.rejects(githubRpc.saveGithubToken(ctx, { token: 'ghp_mistypedCandidateToken' }), { message: failure })
+        await assert.rejects(
+          githubRpc.saveGithubToken(ctx, { token: 'ghp_mistypedCandidateToken' }),
+          { message: failure },
+        )
         assert.equal(readFileSync(vaultPath, 'utf8'), EXISTING_DEVICE_CREDENTIAL)
         assert.equal(existsSync(candidatePath), false)
       }),
@@ -169,11 +188,17 @@ describe('syncGithubRepositories partial sync', () => {
       }
       const specs: unknown[] = []
       const ctx = createActionContext({ store: () => fakeStore(dir, specs), vcs })
-      const res = await githubRpc.syncGithubRepositories(ctx, { projectId: 'p1', repos: ['acme/ok', 'acme/broken'] })
+      const res = await githubRpc.syncGithubRepositories(ctx, {
+        projectId: 'p1',
+        repos: ['acme/ok', 'acme/broken'],
+      })
       assert.equal(continueOnError, true)
       assert.equal(res.specsImported, 1)
       assert.equal(specs.length, 1)
-      assert.deepEqual(res.repos.map(r => r.fullName), ['acme/ok'])
+      assert.deepEqual(
+        res.repos.map(r => r.fullName),
+        ['acme/ok'],
+      )
       assert.deepEqual(res.warnings, ['acme/broken: sync failed: clone failed (exit 128)'])
     }),
   )
