@@ -187,6 +187,8 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'scripts/lib/kovo-paths.mts',
       'scripts/lib/pool-registry.mts',
       'scripts/lib/pool-profiles.mjs',
+      // run-fast-tests.sh suite state sandbox (GATE-HOST-ISOLATION).
+      'scripts/lib/kovo-state-dir.mts',
       'scripts/kernel-manifest.json',
     ]) {
       copyFileSync(join(REPO_ROOT, rel), join(repo, rel))

@@ -738,6 +738,7 @@ describe('run-fast-tests.sh --pool: proportional sharding, fallback guards, and 
       'scripts/pool-exec.mjs',
       'scripts/test-tiers.ts',
       'scripts/runtime-profile.ts',
+      'scripts/lib/kovo-state-dir.mts',
       'scripts/lib/fast-test-batches.mjs',
     ])) {
       mkdirSync(dirname(join(localRepo, rel)), { recursive: true })

@@ -3,7 +3,7 @@
  * and scripts/check-post-merge-review.mts for the flip/release backstop). Dependency-free on purpose: the backstop
  * checker must not load the reviewer's import graph.
  *
- * Ledger: `<state>/post-merge-reviews.jsonl` (state = KOVO_GATE_STATE_DIR, default ~/.config/kovo). Each
+ * Ledger: `<state>/post-merge-reviews.jsonl` (state = the `gate` location of scripts/lib/kovo-state-dir.mts). Each
  * `appendLedger()` is ONE O_APPEND write, so concurrent writers never interleave records. Records:
  *   finding        { id, severity, ruleId, file, line, edge, proof, branch, blame, landed, base, head, status }
  *   close          { id, by }                        (fix-forward commit; check-post-merge-review.mts --close)
@@ -16,8 +16,8 @@
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const LEDGER_FILE = 'post-merge-reviews.jsonl'
 export const P0_LOG_FILE = 'post-merge-p0.log'
@@ -69,8 +69,9 @@ export type P0OwnerRecord =
 export type LedgerRecord = FindingRecord | CloseRecord | ReviewEventRecord | P0OwnerRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord => r.kind.startsWith('p0_')
 
+/** Gate state dir: KOVO_GATE_STATE_DIR, else KOVO_STATE_DIR, else ~/.config/kovo (scripts/lib/kovo-state-dir.mts). */
 export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+  resolveKovoStatePath('gate', env)
 export const ledgerPath = (stateDir: string): string => join(stateDir, LEDGER_FILE)
 export const p0LogPath = (stateDir: string): string => join(stateDir, 'merge-logs', P0_LOG_FILE)
 export const reviewIdFor = (baseSha: string, headSha: string): string =>
