@@ -112,6 +112,7 @@ function run(
 function gateEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    KOVO_GATE_FIXTURE_REPO: '1',
     KOVO_TSC_INCREMENTAL: '0',
     FAST_SLEEP_S: '0',
     ...extra,
