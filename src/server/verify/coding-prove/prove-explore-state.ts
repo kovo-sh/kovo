@@ -67,7 +67,9 @@ type StateCounter = ((name: string, delta?: number) => void) | undefined
 const REALM_JSON_PARSE = new Script('JSON.parse', { filename: 'kovo-state-realm.js' })
 
 /** JSON text -> value parsed by the CURRENT round realm (host `JSON.parse` before the realm exists). */
-function realmJsonParser(realm: (() => Context | undefined) | undefined): (text: string) => unknown {
+function realmJsonParser(
+  realm: (() => Context | undefined) | undefined,
+): (text: string) => unknown {
   let cached: { readonly ctx: Context; readonly parse: (text: string) => unknown } | undefined
   return text => {
     const ctx = realm?.()

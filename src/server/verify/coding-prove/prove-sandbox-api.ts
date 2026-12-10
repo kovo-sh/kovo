@@ -754,7 +754,10 @@ export function buildProveSandboxGlobals(
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
   consoleApi: object,
 ): Context {
-  const sandbox: Context = createContext(Object.create(null) as object, PROVE_SANDBOX_CONTEXT_OPTIONS)
+  const sandbox: Context = createContext(
+    Object.create(null) as object,
+    PROVE_SANDBOX_CONTEXT_OPTIONS,
+  )
   // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
   const bridge: Record<string, unknown> = {}
   const factory = new Script(REALM_TOOLKIT_SOURCE, {

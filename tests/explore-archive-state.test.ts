@@ -300,15 +300,18 @@ describe('explore-only kovo.state', () => {
     const huge = 'x'.repeat(PROVE_SCRIPT_IO_BUDGETS.stateBytes)
     for (const store of stores) {
       store.set('keep', 1)
-      const reasons = [() => store.get(''), () => store.set('n', 1n), () => store.set('keep', huge)]
-        .map(fn => {
-          try {
-            fn()
-            return 'none'
-          } catch (e) {
-            return e instanceof ExploreStateError ? e.reasonCode : 'untyped'
-          }
-        })
+      const reasons = [
+        () => store.get(''),
+        () => store.set('n', 1n),
+        () => store.set('keep', huge),
+      ].map(fn => {
+        try {
+          fn()
+          return 'none'
+        } catch (e) {
+          return e instanceof ExploreStateError ? e.reasonCode : 'untyped'
+        }
+      })
       assert.deepEqual(reasons, ['state_invalid_key', 'state_not_serializable', 'state_too_large'])
       // An over-bound write never lands: the previous value survives.
       assert.deepEqual(store.all(), { keep: 1 })
