@@ -217,6 +217,7 @@ before(async () => {
 })
 after(async () => {
   await rpc.close()
+  server.closeAllConnections()
   await new Promise<void>(r => server.close(() => r()))
 })
 

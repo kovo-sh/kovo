@@ -8,7 +8,7 @@
  * suites live in `synth-llm-cli.test.ts` (split so each file fits its own 55s budget under gate load).
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -158,6 +158,29 @@ interface ChildResult {
   readonly stderr: string
 }
 
+/** Live museum children: each leads its own process group so teardown also reaps its verifier grandchildren. */
+const liveChildren = new Map<ChildProcess, Promise<void>>()
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-child.pid!, signal)
+  } catch (error) {
+    assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH')
+  }
+}
+
+/** Teardown: SIGTERM each child's process group, then SIGKILL after a 2s grace; resolves once every child exited. */
+after(async () => {
+  await Promise.all(
+    [...liveChildren].map(async ([child, exited]) => {
+      signalGroup(child, 'SIGTERM')
+      const fallback = setTimeout(() => signalGroup(child, 'SIGKILL'), 2_000)
+      await exited
+      clearTimeout(fallback)
+    }),
+  )
+})
+
 function runChild(
   args: readonly string[],
   env: Record<string, string>,
@@ -168,7 +191,13 @@ function runChild(
     const child = spawn(process.execPath, [...hook, CLI, ...args], {
       cwd: REPO,
       env: childEnv(env),
+      detached: true,
     })
+    if (child.pid !== undefined)
+      liveChildren.set(
+        child,
+        new Promise<void>(settle => child.once('close', () => (liveChildren.delete(child), settle()))),
+      )
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))

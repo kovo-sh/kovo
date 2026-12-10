@@ -49,7 +49,14 @@ function cliChild(
       signal: t.signal,
       killSignal: 'SIGKILL',
     })
-    after(() => void child.kill('SIGKILL'))
+    const exited = new Promise<void>(settle => child.once('close', () => settle()))
+    after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      child.kill('SIGTERM')
+      const fallback = setTimeout(() => void child.kill('SIGKILL'), 2_000)
+      await exited
+      clearTimeout(fallback)
+    })
     child.on('error', error => {
       if (error.name !== 'AbortError') fail(error)
     })

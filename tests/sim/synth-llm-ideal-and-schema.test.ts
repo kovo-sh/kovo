@@ -121,7 +121,10 @@ async function startRecordsTwin(mode: 'vulnerable' | 'hardened'): Promise<Record
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     secrets: [tokenA, tokenB],
-    stop: () => new Promise<void>(resolve => server.close(() => resolve())),
+    stop: () => {
+      server.closeAllConnections()
+      return new Promise<void>(resolve => server.close(() => resolve()))
+    },
     manifest: {
       origins: [origin],
       chain: [
