@@ -569,6 +569,7 @@
     "r305-grant-scope-prober-account-invite-fp",
     "r305-grant-scope-public-share-fp",
     "r305-grant-scope-same-resource-permission-fp",
+    "r305-grant-scope-sibling-prober-seat-fp",
     "r305-review-bare-access-nested-link-share-fp",
     "r305-review-bare-access-proxy-delegate-fp",
     "r305-review-bare-access-proxy-grant-parent-fp",
