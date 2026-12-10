@@ -44,7 +44,8 @@ export interface RouteIRWalkResult {
 }
 
 /**
- * Which files a walk admits: `source` = parseable JS/TS sources (declarations, minified bundles excluded); `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
+ * Which files a walk admits: `source` = parseable JS/TS sources (declarations, minified bundles excluded);
+ * `declared_spec` = JSON / YAML documents that may declare an API (OpenAPI / Swagger).
  */
 export type RouteIRFileKind = 'source' | 'declared_spec'
 
