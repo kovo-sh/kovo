@@ -44,6 +44,7 @@ import type {
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { STOP_REASON_COUNTER_PREFIX } from '../../src/server/engine/coding-swarm/types.ts'
 import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..')
@@ -115,7 +116,8 @@ function engine(
     async run(rt, cfg) {
       assert.ok(rt.coverage, 'arena cells bind the host coverage port')
       body(rt.coverage)
-      rt.telemetry.recordCounter(`${id}.stop.${stopReason}`)
+      // The arena's one authoritative engine-stop contract (`coding_swarm.stop.<reason>`).
+      rt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
       return {
         engineId: id,
         target: cfg.target,
