@@ -82,6 +82,27 @@ test('@kernel DA2 L06 P0-1 FP: digit-leading UUID / ULID readback on a sibling e
   }
 })
 
+test('@kernel R3-05 review FP: a dot-segment readback re-targeted past the target :id slot is never bound', () => {
+  const a = '550e8400-e29b-41d4-a716-446655440000',
+    b = '6ba7b810-9dad-11d1-80b4-00c04fd430c8'
+  for (const [tId, sib] of [
+    [a, b],
+    ['12', '13'],
+  ] as const) {
+    const target = hx('t', 'PATCH', 200, `/api/v1/projects/${tId}`, { json: { ok: true } })
+    for (const dot of ['..', '%2e%2e', '.%2E', '..%2f', '..%5c', './..', 'members/../..']) {
+      const rb = hx('rb', 'GET', 200, `/api/v1/projects/${tId}/${dot}/${sib}`, {
+        ts: 2_000,
+        json: { name: 'x' },
+      })
+      assert.equal(isReadbackBoundToTarget(rb, target), false, `${tId}/${dot}/${sib} must not bind`)
+    }
+    // Clean twin: the target's own child route still binds.
+    const own = hx('rb-o', 'GET', 200, `/api/v1/projects/${tId}/members`, { ts: 2_000, json: [] })
+    assert.equal(isReadbackBoundToTarget(own, target), true, `${tId}/members must bind`)
+  }
+})
+
 // ---------------------------------------------------------------- P0-3 auth-state-machine causal ordering
 const ATT = 'Bearer att-session-4c7d1e9a2b6f'
 function ax(

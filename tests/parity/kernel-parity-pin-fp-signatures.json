@@ -386,6 +386,7 @@
     "flow-canary-bypass-pins",
     "r3-05-auth-state-machine-fp",
     "r3-05-auth-state-machine-opus-echoed-session-fp",
+    "r3-05-da2-k1-auth-control-post-transition-fp",
     "r3-05-compute-expr-prg-store-fp",
     "r3-05-compute-expr-prg-validation-bounce-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",

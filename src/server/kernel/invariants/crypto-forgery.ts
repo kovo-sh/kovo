@@ -276,6 +276,17 @@ const sameIdSlot = (a: string, b: string): boolean => {
     return false
   }
 }
+/** R3-05 review: a `.`/`..` segment (raw or `%2e`/`%2f`/`%5c`-encoded; segs are lowercased) re-targets the path (fail closed). */
+const hasDotSeg = (segs: readonly string[]): boolean =>
+  segs.some(s =>
+    s
+      .replaceAll('%2e', '.')
+      .replaceAll('%2f', '/')
+      .replaceAll('%5c', '/')
+      .replaceAll('\\', '/')
+      .split('/')
+      .some(p => p === '.' || p === '..'),
+  )
 
 function collectTargetEntityIds(target: HydratableEntry): string[] {
   const out: string[] = []
@@ -387,7 +398,11 @@ export function isReadbackBoundToTarget(
     // DA2 L06 P0-1: an ID conflict is any concrete-value mismatch at a segment `routeFamily` normalized to `:id`.
     const rS = familyAlignedSegs(rbRaw),
       tS = familyAlignedSegs(tRaw)
-    let idConflict = rS.raw.length !== rS.fam.length || tS.raw.length !== tS.fam.length
+    let idConflict =
+      rS.raw.length !== rS.fam.length ||
+      tS.raw.length !== tS.fam.length ||
+      hasDotSeg(rS.raw) ||
+      hasDotSeg(tS.raw)
     const minLen = Math.min(rS.fam.length, tS.fam.length)
     for (let i = 0; !idConflict && i < minLen; i++) {
       if (rS.fam[i] !== ':id' && tS.fam[i] !== ':id') continue
