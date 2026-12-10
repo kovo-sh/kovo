@@ -88,6 +88,10 @@ export const DEFAULT_MAX_EXACT_SECRETS = 5_000
 /** Registered OOM ceiling for one exact-secret matcher (the per-run redaction registry's hard ceiling). */
 const MAX_EXACT_SECRETS_CEILING = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxRedactedSecretsPerRun
 export const MAX_SECRET_VARIANT_INPUT_CHARS = 8_192
+/**
+ * Exact-secret needle prefix bound: longer secrets match on this prefix and are redacted through their full length
+ * (fail closed); distinct secrets past the matcher's count cap make `redact()` replace the whole text.
+ */
 export const MAX_EXACT_SECRET_CHARS = 16_384
 const MAX_MATCHER_LRU_ENTRIES = 32
 
