@@ -107,6 +107,7 @@ import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffBy
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
+import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -143,6 +144,7 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('allowGeminiImplement')
+JOB_KEYS.add('autoEscalate')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>|<agy>] [--service-tier <t>]
@@ -151,7 +153,7 @@ export const USAGE = `Usage:
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
-      [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>]
+      [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -159,7 +161,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
 
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
-  --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2.
+  --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback.
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
@@ -243,6 +245,12 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
                          (safetyStops > 0 never retries) along a placement ladder: the failed worker's headless
                          siblings (any headless worker after a local failure), then local (--pool remote: headless
                          only); each next step runs only when the previous had no eligible node (exit ${POOL_UNAVAILABLE_EXIT_CODE}).
+  ${NO_AUTO_ESCALATE_FLAG}     Opt out of the 5-tier implement auto-escalation (per job: "autoEscalate": false).
+                         By default an implement job that hands off (exit ${HANDOFF_EXIT_CODE}), is quota-gated
+                         (exit ${WAIT_EXIT_CODE}), or whose codex/agy turn never completed re-runs on the same stream
+                         one tier up (opus -> sol-fast -> sol-6 -> neon -> ${OPENCODE_TIER}; AUTO_ESCALATE).
+                         AUTH_MISSING (exit 77) alerts, cools the node for this run and retries the same
+                         tier on a healthy sibling first. Code/test/gate failures and review/research never escalate.
   --dry-run              Print the plan without spawning or probing. Single-job plans are JSON.
   --json                 With --dag --dry-run, print worker argv, placement, and merge wiring as JSON.
   -h, --help             Show this help.
@@ -284,6 +292,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   const model = modelChoice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL)
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
   if (localCliModeError(model, mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${localCliModeError(model, mode)}`)
+  if (opencodeModeError(model, mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${opencodeModeError(model, mode)}`)
   if (raw.serviceTier !== undefined) {
     if (!isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): serviceTier only applies to codex models`)
     resolveModel(model, raw.serviceTier)
@@ -292,7 +301,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
   }
-  for (const key of ['kernelReview', 'allowKernel', 'allowGeminiImplement']) {
+  for (const key of ['kernelReview', 'allowKernel', 'allowGeminiImplement', 'autoEscalate']) {
     if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
     throw new KovoDispatchUsageError(`${where} (${stream}): ${key} must be a boolean`)
   }
@@ -322,6 +331,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.kernelReview !== undefined ? { kernelReview: raw.kernelReview } : {}),
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...(raw.allowGeminiImplement !== undefined ? { allowGeminiImplement: raw.allowGeminiImplement } : {}),
+    ...(raw.autoEscalate !== undefined ? { autoEscalate: raw.autoEscalate } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
@@ -332,7 +342,8 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
 
 /** Claude alias (MODEL_MAP), a codex alias / gpt-6.* id, or an agy alias / gemini-* id (scripts/lib/dispatch-agy.mts). */
 function modelChoice(flag, value) {
-  return isLocalCliModel(value) ? value : choice(flag, value, [...Object.keys(MODEL_MAP), ...CODEX_MODEL_ALIASES, ...AGY_MODEL_ALIASES])
+  const models = [...Object.keys(MODEL_MAP), ...CODEX_MODEL_ALIASES, ...AGY_MODEL_ALIASES, OPENCODE_TIER]
+  return isLocalCliModel(value) ? value : choice(flag, value, models)
 }
 
 /** `--target-mirror`: read-only modes only; an existing local directory (resolved against `baseDir`). */
@@ -354,6 +365,7 @@ Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble
 BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
 BOOL_FLAGS[HOLD_FLAG] = 'hold'
 BOOL_FLAGS[GEMINI_IMPLEMENT_FLAG] = 'allowGeminiImplement'
+BOOL_FLAGS[NO_AUTO_ESCALATE_FLAG] = 'noAutoEscalate'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
 function intFlag(flag, v, min, max) {
@@ -459,6 +471,8 @@ export function resolveModel(model, serviceTier) {
   if (codex) return { alias: model, expectedModel: codex.model, backend: CODEX_BACKEND, serviceTier: codex.serviceTier }
   const agy = resolveAgyModel(model)
   if (agy) return { alias: model, expectedModel: agy.model, backend: AGY_BACKEND }
+  // Tier 5: dispatch-worker runs opencode directly (claude never spawns, so the Opus spawn seam stays a no-op).
+  if (model === OPENCODE_TIER) return { ...MODEL_MAP.opus, workerTierArgs: OPENCODE_WORKER_TIER_ARGS }
   const m = MODEL_MAP[model]
   if (!m) throw new KovoDispatchUsageError(`unknown model ${JSON.stringify(model)} (use ${Object.keys(MODEL_MAP).join('|')})`)
   return m
@@ -550,11 +564,10 @@ export function detachResumeWorktree({ worktree, branchTipSha = null, git = defa
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
 export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, effort = null }) {
-  const { expectedModel } = resolveModel(model)
+  const { expectedModel, workerTierArgs } = resolveModel(model)
+  // Opus-first ladder: exit 42 escalates tier by tier in kovo-dispatch (kovo-dispatch-escalation.mts), never straight to OpenCode.
   return [
-    '--tier', 'standard',
-    '--fallback', 'handoff',
-    '--auto-fallback', 'none', // Opus-first ladder: exit 42 escalates to Gemini Neon, never straight to OpenCode
+    ...(workerTierArgs ?? ['--tier', 'standard', '--fallback', 'handoff', '--auto-fallback', 'none']),
     '--mode', mode,
     '--expected-model', expectedModel,
     '--worktree', worktree,
@@ -1369,7 +1382,7 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
 export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = readUsageQuota }) {
   const quota = readQuota({ env })
   // Codex / agy jobs spend no Claude quota: never gated by the Claude usage lanes.
-  const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend)
+  const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend) && j.model !== OPENCODE_TIER
   const refused = plan.jobs.filter((j) => claudeQuota(j) && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
   if (refused.length === 0) return { plan, opts, rows: [] }
   const pct = (v) => (v == null ? '-' : `${v}%`)
@@ -1487,12 +1500,16 @@ export async function runKovoDispatch(argv, deps = {}) {
     stdout.write(`${JSON.stringify({ ...plan, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
-  const executeRecorded = async (p, o, d) => {
+  const execute = async (p, o, d) => {
     const res = await executeDispatch(p, o, d, planFor)
     const unplaced = res.rows.filter((r) => r.exit === POOL_UNAVAILABLE_EXIT_CODE)
     if (unplaced.length) rejected('pool_unavailable', { jobs: o.jobs.filter((j) => unplaced.some((r) => r.stream === j.stream)) })
     return res
   }
+  // 5-tier auto-escalation (single job + every DAG node); one AUTH_MISSING node cooldown set per dispatch run.
+  const registry = () => poolRegistry(deps, env)
+  const handoffPath = (pj, row) => handoffPathFor(pj, row, env)
+  const executeRecorded = createAutoEscalation({ execute, planFor, registry, handoffPath, say })
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
     const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
