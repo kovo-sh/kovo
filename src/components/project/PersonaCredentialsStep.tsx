@@ -570,7 +570,9 @@ function PersonaSecretField({
           setSecret(e.target.value)
           if (secretError) setSecretError('')
         }}
-        placeholder={keepingSameAuthKind ? 'Leave blank to keep existing secret' : newSecretPlaceholder}
+        placeholder={
+          keepingSameAuthKind ? 'Leave blank to keep existing secret' : newSecretPlaceholder
+        }
       />
       {secretError && (
         <p id="persona-secret-err" className="form-error m-0 text-[11.5px] font-normal">
