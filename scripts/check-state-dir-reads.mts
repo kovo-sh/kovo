@@ -190,10 +190,11 @@ function parseArgs(argv: readonly string[]): {
   return out
 }
 
-function main(): void {
+/** In-process entry for scripts/run-static-checks (worker-gate `--print-static-checks` registry). */
+export function main(argv: readonly string[] = process.argv.slice(2)): void {
   let opts: ReturnType<typeof parseArgs>
   try {
-    opts = parseArgs(process.argv.slice(2))
+    opts = parseArgs(argv)
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
     process.stderr.write(
