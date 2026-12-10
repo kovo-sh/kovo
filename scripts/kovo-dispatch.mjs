@@ -95,7 +95,7 @@ import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, o
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPin, isCodexModel } from './lib/dispatch-codex.mjs'
 import { splitLocalOnlyPlan } from './lib/dispatch-codex.mjs'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
-import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mjs'
+import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
 import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'

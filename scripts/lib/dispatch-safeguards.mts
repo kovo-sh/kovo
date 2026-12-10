@@ -8,16 +8,21 @@
  *   - deadline checkpoint: kovo-dispatch exports the job's wall-clock deadline; dispatch-worker commits dirty
  *     implement WIP DEADLINE_CHECKPOINT_LEAD_MS before run-batch's SIGTERM;
  *   - wide-lease warning: an advisory diagnostic (never a cap) when one implement brief cites many files.
+ * The worktree checkpoint primitive (kovo-dispatch-timeout-rescue checkpointWorktree) and the heavy tier size
+ * (worker-memcap) are injected by dispatch-worker, which owns both.
  */
 
-import { spawnSync } from 'node:child_process'
 import { computeCgroupGateBudgets, resolveCgroupMemoryMax } from './cgroup-memcap.mts'
+import type { CgroupLimit } from './cgroup-memcap.mts'
 import { extractCitedPaths } from './dispatch-preflight.mts'
-import {
-  checkpointWorktree,
-  WORKTREE_CHECKPOINT_EXCLUDES,
-} from './kovo-dispatch-timeout-rescue.mjs'
-import { HEAVY_WORKER_MEM_MAX, parseMemSize } from './worker-memcap.mjs'
+
+/** `checkpointWorktree` result shape (error null when there was nothing to commit). */
+export interface CheckpointResult {
+  committed: boolean
+  error: string | null
+}
+/** Commit everything dirty in `worktree` as `subject` (dispatch-worker binds checkpointWorktree + excludes). */
+export type CheckpointFn = (worktree: string, subject: string) => CheckpointResult
 
 // ---------------------------------------------------------------------------------------------
 // Worker heap sizing (cgroup-aware)
@@ -29,7 +34,7 @@ const HEAP_FLAG_RE = /(^|\s)--max-old-space-size(?:=|\s+)(\d+)(?=\s|$)/
  * `NODE_OPTIONS` with `--max-old-space-size` clamped to `heapMb`: a larger (or missing) value is replaced (or
  * appended); a smaller explicit value is kept. Every other option is preserved verbatim.
  */
-export function clampNodeOptionsHeap(nodeOptions, heapMb) {
+export function clampNodeOptionsHeap(nodeOptions: string | undefined, heapMb: number): string {
   const base = String(nodeOptions ?? '').trim()
   const m = HEAP_FLAG_RE.exec(base)
   if (!m) return `${base} --max-old-space-size=${heapMb}`.trim()
@@ -37,19 +42,36 @@ export function clampNodeOptionsHeap(nodeOptions, heapMb) {
   return base.replace(HEAP_FLAG_RE, `$1--max-old-space-size=${heapMb}`)
 }
 
+/** The slice of a worker-memcap `createMemCap()` handle the heap sizing reads. */
+export interface HeapMemCap {
+  enabled: boolean
+  config: { memMaxBytes: number; sliceMaxBytes: number }
+}
+
+export interface WorkerHeap {
+  heapMb: number
+  limitBytes: number
+  source: string
+  env: { NODE_OPTIONS: string }
+}
+
 /**
  * Heap budget for every worker child. A capped run lives in its own scope under the workers slice, so the limit
  * is min(scope MemoryMax, slice MemoryMax); an uncapped run inherits this process's cgroup (cgroup-memcap).
- * -> `{ heapMb, limitBytes, source, env: { NODE_OPTIONS } }`.
  */
 export function resolveWorkerHeap({
   memCap,
   env,
   hostTotalBytes,
   readCgroupLimit = () => resolveCgroupMemoryMax({ env }),
-}) {
-  let limitBytes
-  let source
+}: {
+  memCap: HeapMemCap
+  env: NodeJS.ProcessEnv
+  hostTotalBytes: number
+  readCgroupLimit?: () => CgroupLimit
+}): WorkerHeap {
+  let limitBytes: number | null
+  let source: string
   if (memCap.enabled) {
     limitBytes = Math.min(memCap.config.memMaxBytes, memCap.config.sliceMaxBytes)
     source = 'scope'
@@ -76,21 +98,38 @@ export function resolveWorkerHeap({
 // ---------------------------------------------------------------------------------------------
 
 export const HEAVY_TIER = 'heavy'
-export const oomCheckpointSubject = stream => `wip(${stream}): oom-checkpoint before heavy retry`
+export const oomCheckpointSubject = (stream: string): string =>
+  `wip(${stream}): oom-checkpoint before heavy retry`
+
+export interface OomStep {
+  retry: boolean
+  line: string | null
+}
 
 /**
- * Next step after a dispatch attempt: `{ retry: false, line: null }` when it was not a cap kill;
- * otherwise a split warning line, with `retry: true` only for a first standard-tier kill on a host whose RAM
- * holds the heavy cap and when the dispatcher was not aborted.
+ * Next step after a dispatch attempt: `{ retry: false, line: null }` when it was not a cap kill; otherwise a split
+ * warning line, with `retry: true` only for a first standard-tier kill on a host whose RAM holds the heavy cap
+ * (`heavy` = worker-memcap HEAVY_WORKER_MEM_MAX) and when the dispatcher was not aborted.
  */
-export function planOomEscalation({ res, escalated, aborted, hostTotalBytes }) {
+export function planOomEscalation({
+  res,
+  escalated,
+  aborted,
+  hostTotalBytes,
+  heavy,
+}: {
+  res: { oom?: boolean; memTier?: string; memMax?: string }
+  escalated: boolean
+  aborted: boolean
+  hostTotalBytes: number
+  heavy: { memMax: string; bytes: number }
+}): OomStep {
   if (!res.oom) return { retry: false, line: null }
-  const heavyBytes = parseMemSize(HEAVY_WORKER_MEM_MAX)
-  const from = `${res.memMax ?? '?'}`
-  let blocked = null
+  const from = res.memMax ?? '?'
+  let blocked: string | null = null
   if (escalated || res.memTier === HEAVY_TIER) blocked = 'already-heavy'
   else if (aborted) blocked = 'dispatcher-aborted'
-  else if (!(hostTotalBytes >= heavyBytes)) blocked = `host-ram<${HEAVY_WORKER_MEM_MAX}`
+  else if (!(hostTotalBytes >= heavy.bytes)) blocked = `host-ram<${heavy.memMax}`
   const split = 'split this task into narrower streams'
   if (blocked) {
     return {
@@ -100,17 +139,21 @@ export function planOomEscalation({ res, escalated, aborted, hostTotalBytes }) {
   }
   return {
     retry: true,
-    line: `[dispatch-worker] OOM_ESCALATE from=${from} to=${HEAVY_TIER}(${HEAVY_WORKER_MEM_MAX}) once; ${split}`,
+    line: `[dispatch-worker] OOM_ESCALATE from=${from} to=${HEAVY_TIER}(${heavy.memMax}) once; ${split}`,
   }
 }
 
 /** Commit an OOM-killed implement worker's WIP before the heavy retry; -> the report line. */
-export function checkpointBeforeOomRetry({ worktree, stream, git = spawnGit }) {
-  const ck = checkpointWorktree(worktree, {
-    subject: oomCheckpointSubject(stream),
-    git,
-    excludes: WORKTREE_CHECKPOINT_EXCLUDES,
-  })
+export function checkpointBeforeOomRetry({
+  worktree,
+  stream,
+  checkpoint,
+}: {
+  worktree: string
+  stream: string
+  checkpoint: CheckpointFn
+}): string {
+  const ck = checkpoint(worktree, oomCheckpointSubject(stream))
   return `[dispatch-worker] OOM_CHECKPOINT committed=${ck.committed ? 1 : 0}${ck.error ? ` reason=${ck.error}` : ''}`
 }
 
@@ -122,10 +165,11 @@ export function checkpointBeforeOomRetry({ worktree, stream, git = spawnGit }) {
 export const DEADLINE_ENV = 'KOVO_DISPATCH_DEADLINE_EPOCH_SEC'
 /** Checkpoint this long before the deadline (run-batch SIGTERMs at the deadline). */
 export const DEADLINE_CHECKPOINT_LEAD_MS = 90_000
-export const deadlineCheckpointSubject = stream => `wip(${stream}): deadline-checkpoint`
+export const deadlineCheckpointSubject = (stream: string): string =>
+  `wip(${stream}): deadline-checkpoint`
 
 /** kovo-dispatch job-shell line exporting the deadline, computed on the node that runs the job. */
-export function deadlineEnvShellLine(timeoutSec) {
+export function deadlineEnvShellLine(timeoutSec: number): string {
   if (!Number.isInteger(timeoutSec) || timeoutSec <= 0) {
     throw new TypeError(
       `deadline timeoutSec must be a positive integer, got ${JSON.stringify(timeoutSec)}`,
@@ -134,9 +178,14 @@ export function deadlineEnvShellLine(timeoutSec) {
   return `${DEADLINE_ENV}=$(( $(date +%s) + ${timeoutSec} )); export ${DEADLINE_ENV}`
 }
 
-function spawnGit(cwd, args) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30_000 })
-  return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
+export interface DeadlineTimers {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+export interface DeadlineHandle {
+  armed: boolean
+  stop(): void
 }
 
 /**
@@ -149,27 +198,35 @@ export function startDeadlineCheckpoint({
   worktree,
   stream,
   say,
+  checkpoint,
   now = Date.now,
-  timers = globalThis,
-  git = spawnGit,
+  timers = globalThis as unknown as DeadlineTimers,
   leadMs = DEADLINE_CHECKPOINT_LEAD_MS,
-}) {
-  const inert = { armed: false, stop() {} }
+}: {
+  env: NodeJS.ProcessEnv
+  mode: string
+  worktree: string
+  stream: string
+  say: (line: string) => void
+  checkpoint: CheckpointFn
+  now?: () => number
+  timers?: DeadlineTimers
+  leadMs?: number
+}): DeadlineHandle {
+  const inert: DeadlineHandle = { armed: false, stop() {} }
   const raw = env[DEADLINE_ENV]
   if (raw === undefined || raw === '' || mode !== 'implement') return inert
-  if (!/^\d{9,12}$/.test(String(raw).trim())) {
+  const trimmed = raw.trim()
+  if (!/^\d{9,12}$/.test(trimmed)) {
+    const value = JSON.stringify(raw)
     say(
-      `[dispatch-worker] DEADLINE_CHECKPOINT_DISABLED reason=invalid-${DEADLINE_ENV} value=${JSON.stringify(raw)}`,
+      `[dispatch-worker] DEADLINE_CHECKPOINT_DISABLED reason=invalid-${DEADLINE_ENV} value=${value}`,
     )
     return inert
   }
-  const deadlineMs = Number(String(raw).trim()) * 1000
-  const fire = () => {
-    const r = checkpointWorktree(worktree, {
-      subject: deadlineCheckpointSubject(stream),
-      git,
-      excludes: WORKTREE_CHECKPOINT_EXCLUDES,
-    })
+  const deadlineMs = Number(trimmed) * 1000
+  const fire = (): void => {
+    const r = checkpoint(worktree, deadlineCheckpointSubject(stream))
     const remaining = Math.max(0, Math.round((deadlineMs - now()) / 1000))
     const why = r.error ? ` reason=${r.error}` : ''
     say(
@@ -177,8 +234,8 @@ export function startDeadlineCheckpoint({
     )
   }
   const timer = timers.setTimeout(fire, Math.max(0, deadlineMs - leadMs - now()))
-  timer?.unref?.()
-  return { armed: true, deadlineMs, stop: () => timers.clearTimeout(timer) }
+  ;(timer as { unref?: () => void } | null)?.unref?.()
+  return { armed: true, stop: () => timers.clearTimeout(timer) }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -188,15 +245,29 @@ export function startDeadlineCheckpoint({
 /** Cited-file count above which one implement brief is flagged as a split candidate (advisory only). */
 export const WIDE_LEASE_FILE_WARN = 8
 
-/** `{ files, threshold, paths }` when a non-audit implement brief cites > WIDE_LEASE_FILE_WARN files, else null. */
-export function wideLeaseWarning({ mode, audit, prompt }) {
+export interface WideLease {
+  files: number
+  threshold: number
+  paths: string[]
+}
+
+/** A WideLease when a non-audit implement brief cites > WIDE_LEASE_FILE_WARN files, else null. */
+export function wideLeaseWarning({
+  mode,
+  audit,
+  prompt,
+}: {
+  mode: string
+  audit: boolean
+  prompt: string
+}): WideLease | null {
   if (mode !== 'implement' || audit) return null
   const paths = extractCitedPaths(prompt).map(c => c.path)
   if (paths.length <= WIDE_LEASE_FILE_WARN) return null
   return { files: paths.length, threshold: WIDE_LEASE_FILE_WARN, paths }
 }
 
-export function formatWideLeaseWarning(stream, w) {
+export function formatWideLeaseWarning(stream: string, w: WideLease): string {
   return (
     `[kovo-dispatch] WIDE_LEASE_WARNING job=${stream} files=${w.files} threshold=${w.threshold} ` +
     'hint=split-into-narrower-streams (advisory; dispatch continues)'

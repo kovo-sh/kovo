@@ -86,8 +86,9 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { kovoStateDir } from './sync-priorities.mjs'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
-import { HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, resolveDefaultWorkerMemMax } from './lib/worker-memcap.mjs'
-import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDeadlineCheckpoint } from './lib/dispatch-safeguards.mjs'
+import { HEAVY_WORKER_MEM_MAX, HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, resolveDefaultWorkerMemMax } from './lib/worker-memcap.mjs'
+import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './lib/kovo-dispatch-timeout-rescue.mjs'
+import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDeadlineCheckpoint } from './lib/dispatch-safeguards.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import {
   HANDOFF_EXIT_CODE,
@@ -1077,13 +1078,17 @@ function runClaude({ worktree, prompt, opts, env, claudeBin, spawnImpl, stderr, 
 export async function runDispatch(options, deps = {}) {
   const say = (line) => writeLine(deps.stderr ?? process.stderr, line)
   const hostTotalBytes = deps.totalMemBytes ?? totalmem()
-  const plan = (res, escalated) => planOomEscalation({ res, escalated, aborted: Boolean(deps.signal?.aborted), hostTotalBytes })
+  const heavy = { memMax: HEAVY_WORKER_MEM_MAX, bytes: parseMemSize(HEAVY_WORKER_MEM_MAX) }
+  const aborted = () => Boolean(deps.signal?.aborted)
+  const plan = (res, escalated) => planOomEscalation({ res, escalated, aborted: aborted(), hostTotalBytes, heavy })
   const first = await runDispatchOnce(options, deps)
   const step = plan(first, false)
   if (step.line) say(step.line)
   if (!step.retry) return first
   // Commit the OOM-killed worker's WIP so the heavy retry resumes from a clean, recoverable tree.
-  if (first.mode === 'implement') say(checkpointBeforeOomRetry({ worktree: first.worktree, stream: first.stream }))
+  if (first.mode === 'implement') {
+    say(checkpointBeforeOomRetry({ worktree: first.worktree, stream: first.stream, checkpoint: checkpointWip }))
+  }
   const retry = await runDispatchOnce(options, { ...deps, memTierOverride: 'heavy' })
   const last = plan(retry, true)
   if (last.line) say(last.line)
@@ -1350,7 +1355,8 @@ async function runDispatchOnce(options, deps) {
   let res
   const beat = { write: (l) => stdout.write(l), probe: progress, startedAt, intervalMs: deps.progressIntervalMs }
   const heartbeat = startProgressHeartbeat(beat)
-  const deadline = startDeadlineCheckpoint({ env, mode: opts.mode, worktree, stream, say: (l) => writeLine(stderr, l) })
+  const deadlineArgs = { env, mode: opts.mode, worktree, stream, checkpoint: checkpointWip }
+  const deadline = startDeadlineCheckpoint({ ...deadlineArgs, say: (l) => writeLine(stderr, l) })
   try {
     res = await lifecycle()
   } finally {
@@ -1400,6 +1406,15 @@ const registerWorkerStart = (info, deps) => {
 }
 export { registerWorkerExit, registerWorkerModel, registerWorkerStart, registryExitStatus, upsertWorkerRegistry }
 export { SYNC_PRIORITIES_SCRIPT, workerRegistryKey, workerRegistryPath }
+
+/** dispatch-safeguards CheckpointFn: the shared worktree checkpoint primitive (node_modules / .kovo* excluded). */
+function checkpointWip(worktree, subject) {
+  const git = (cwd, args) => {
+    const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30_000 })
+    return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
+  }
+  return checkpointWorktree(worktree, { subject, git, excludes: WORKTREE_CHECKPOINT_EXCLUDES })
+}
 
 function gitOut(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000 })

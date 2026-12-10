@@ -16,14 +16,37 @@ import {
 import { tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as sg from '../scripts/lib/dispatch-safeguards.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DISPATCH_WORKER = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
 const KOVO_DISPATCH = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
 const G = 1024 ** 3
 const EXPECTED = 'claude-opus-5-5'
-const SAFEGUARDS = join(REPO_ROOT, 'scripts', 'lib', 'dispatch-safeguards.mjs')
-const sg = (await import(pathToFileURL(SAFEGUARDS).href)) as Record<string, any>
+const HEAVY = { memMax: '32G', bytes: 32 * G }
+type GitRun = (cwd: string, args: string[]) => { code: number; stdout: string }
+const rescue = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'kovo-dispatch-timeout-rescue.mjs')).href
+)) as {
+  checkpointWorktree(
+    wt: string,
+    o: { subject: string; git: GitRun; excludes: string[] },
+  ): sg.CheckpointResult
+  WORKTREE_CHECKPOINT_EXCLUDES: string[]
+}
+const runGit: GitRun = (cwd, args) => {
+  const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    encoding: 'utf8',
+  })
+  return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
+}
+/** The production checkpoint binding (shared primitive + excludes), as dispatch-worker injects it. */
+const checkpoint: sg.CheckpointFn = (wt, subject) =>
+  rescue.checkpointWorktree(wt, {
+    subject,
+    git: runGit,
+    excludes: rescue.WORKTREE_CHECKPOINT_EXCLUDES,
+  })
 
 const roots: string[] = []
 after(() => {
@@ -99,7 +122,7 @@ describe('worker heap sizing (cgroup-memcap)', () => {
   })
 
   it('uncapped run: the dispatcher cgroup limit (or host RAM) bounds the heap; clamps stay [2048, 8192]', () => {
-    const cg = (cgroupMaxBytes: number | null, source: string) => () => ({
+    const cg = (cgroupMaxBytes: number | null, source: 'cgroup' | 'cgroup:unlimited') => () => ({
       cgroupMaxBytes,
       source,
       detail: null,
@@ -131,6 +154,7 @@ describe('OOM-137 escalation plan', () => {
         escalated: false,
         aborted: false,
         hostTotalBytes: host,
+        heavy: HEAVY,
       }),
       {
         retry: false,
@@ -144,15 +168,16 @@ describe('OOM-137 escalation plan', () => {
       escalated: false,
       aborted: false,
       hostTotalBytes: host,
+      heavy: HEAVY,
     })
     assert.equal(p.retry, true)
     assert.match(
-      p.line,
+      p.line ?? '',
       /^\[dispatch-worker\] OOM_ESCALATE from=12G to=heavy\(32G\) once; split this task/,
     )
   })
   it('heavy / already escalated / aborted / small host: split warning only', () => {
-    const base = { escalated: false, aborted: false, hostTotalBytes: host }
+    const base = { escalated: false, aborted: false, hostTotalBytes: host, heavy: HEAVY }
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ ...base, res: { oom: true, memTier: 'heavy', memMax: '32G' } }, 'already-heavy'],
       [
@@ -172,7 +197,7 @@ describe('OOM-137 escalation plan', () => {
       const p = sg.planOomEscalation(input as never)
       assert.equal(p.retry, false, why)
       assert.match(
-        p.line,
+        p.line ?? '',
         new RegExp(`OOM_SPLIT_WARNING mem_max=\\S+ no_retry=${why.replace(/[<()]/g, '\\$&')};`),
       )
     }
@@ -208,6 +233,7 @@ describe('pre-deadline WIP checkpoint', () => {
       worktree: wt,
       stream: 'w1s4-probe',
       say: (l: string) => lines.push(l),
+      checkpoint,
       now: () => nowMs,
       timers,
     })
@@ -224,7 +250,12 @@ describe('pre-deadline WIP checkpoint', () => {
   it('inert without a deadline / for read-only modes; a malformed deadline is reported, never guessed', () => {
     const lines: string[] = []
     const say = (l: string) => lines.push(l)
-    const base = { worktree: '/nonexistent', stream: 's', say }
+    const base = {
+      worktree: '/nonexistent',
+      stream: 's',
+      say,
+      checkpoint: () => assert.fail('never fires'),
+    }
     assert.equal(sg.startDeadlineCheckpoint({ ...base, env: {}, mode: 'implement' }).armed, false)
     assert.equal(
       sg.startDeadlineCheckpoint({
