@@ -39,6 +39,8 @@
 - Corpus (C47-FP08-11 R3-05 review, ordering-rule boundaries): `c47-fp08-fnfix-review1-same-run-issuer-precedes-redemption.json`,
   `c47-fp08-fnfix-review1-equal-seq-issuer-redemption.json`, `c47-fp08-fnfix-review1-cross-timeline-seq-inversion.json`
   (`intervening_share_or_grant`).
+- Corpus (R3-05 review round 11, earliest issuer governs over a later post-redemption echo):
+  `c47-fp08-r305-r11-earlier-issuer-shadowed-by-later-echo.json` (`intervening_share_or_grant`).
 - Rung-1: `tests/kernel-tenancy-principal_b-share-token-fp.test.ts` (corpus FP, handle variants, victim-address TPs).
 
 ## Known residuals (documented, not closed)

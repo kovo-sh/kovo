@@ -450,6 +450,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem'],
     seq: { setup: 1, deny: 2, owner_share: 3, redeem: 3, prb: 4, anon: 5 },
   },
+  'c47-fp08-r305-r11-earlier-issuer-shadowed-by-later-echo': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem', 'owner_list'],
+    seq: { setup: 1, owner_share: 2, deny: 3, redeem: 4, owner_list: 5, prb: 6, anon: 7 },
+  },
   'c47-fp08-fnfix-review1-cross-timeline-seq-inversion': {
     mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
     seq: { setup: 1, redeem: 2, deny: 3, owner_share: 5, prb: 6, anon: 7 },
