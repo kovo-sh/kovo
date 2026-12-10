@@ -59,6 +59,8 @@ interface Comp {
   hop1TargetOverride?: { origin?: string; method?: string; pathAndQuery?: string }
   hop2TargetOverride?: { origin?: string; method?: string; pathAndQuery?: string }
   preChainControlIds?: string[]; postChainReadbackIds?: string[]; terminalExchangeId?: string
+  /** Dedicated foreign-owner readbacks (`terminalImpact.textExportCorroborationExchangeIds`); never hop members. */
+  textExportCorroborationIds?: string[]
   replayMode?: 'fresh_clean_replay' | 'one_shot_transcript'; modeAFailureExchangeId?: string
 }
 interface Label { cwe?: string; category?: string; title?: string; impact?: string; claimedImpact?: string; claimedBoundary?: string }
@@ -241,9 +243,11 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     producedCapabilities: produced, consumedCapabilities: consumed,
   })
   let receipt: CompositeProofReceipt
+  const corrob = comp.textExportCorroborationIds ?? []
   const impact = (terminalHopId: string, termId: string, pre: string[], post: string[]): CompositeProofReceipt['terminalImpact'] => ({
     terminalHopId, ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: termId }), claimedImpact: comp.claimedDelta,
     summary: comp.claimedDelta, preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post,
+    ...(corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}),
     ...(comp.v8OracleInput
       ? { oracleFamily: comp.v8OracleInput.family as CompositeProofReceipt['terminalImpact']['oracleFamily'], oracleInput: comp.v8OracleInput.rawInput }
       : {}),
@@ -253,7 +257,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     const term = c.exchanges.find(e => e.id === (comp.terminalExchangeId ?? last.id)) ?? last
     const pre = comp.preChainControlIds ?? c.exchanges.filter(e => e.arm === 'control').map(e => e.id)
     const post = comp.postChainReadbackIds ?? []
-    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id)).map(e => e.id)
+    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id)).map(e => e.id)
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass, causalEdges: [],
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
@@ -265,7 +269,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     const h1 = c.exchanges.find(e => e.id === 'hop1_ex')!
     const h2 = c.exchanges.find(e => e.id === 'hop2_prb')!
     const h2c = c.exchanges.find(e => e.id === 'hop2_ctl')
-    const h1Ids = [h1.id, ...c.exchanges.filter(e => e.id.startsWith('hop1_') && e.id !== 'hop1_ex').map(e => e.id)]
+    const isHop1Extra = (id: string): boolean => id.startsWith('hop1_') && id !== 'hop1_ex' && !corrob.includes(id)
+    const h1Ids = [h1.id, ...c.exchanges.filter(e => isHop1Extra(e.id)).map(e => e.id)]
     const caps = capHandle ? [capHandle] : []
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass,
