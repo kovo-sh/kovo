@@ -57,3 +57,11 @@ Residuals:
   stamping stream should pin this before it sets `sessionId`.
 - Residual: hop-vs-sibling-issuer `factLogSeq` ordering shares the same recording-order-is-not-causal-order race that
   prior-vs-prior raw-seq ordering already accepted. Stamp `factLogSeq` at request dispatch, not at record time.
+
+## Post-merge seam review fix-forward (pmr-719520888774, 2026-12-10)
+
+| ID                      | Kernel surface                             | Defect (R1 hollow wiring)                                                                                                                                                                                                                                | Guard                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C53-K1-JAR-SCOPE-HOLLOW | `victimIssuedHandle` Set-Cookie redemption | `TenancyCanaryExchange.sessionId` had no producer (`toTenancyExchange`, `toKernelExchange`, `toOracleExchange`, `toPriorRunGrant`), so `jar()` always returned true. If wired, a denied hop in another jar would stop vetoing (the open residual above). | Field and `jar()` deleted: every hop's `Set-Cookie` counts in any jar again (tightening-only). Pin: `Set-Cookie redemption is never jar-scoped` in `tests/kernel-tenancy-issued-handle.test.ts`. |
+
+Jar scoping can come back only with a live host stamp and a pin for the denied-hop cookie-copy residual.
