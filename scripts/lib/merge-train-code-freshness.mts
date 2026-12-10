@@ -41,10 +41,7 @@ export function mergeTrainCodePaths(scriptsDir: string = SCRIPTS_DIR): string[] 
 
 /** `git hash-object` of `content` without spawning git. */
 export function gitBlobId(content: Buffer): string {
-  return createHash('sha1')
-    .update(`blob ${content.length}\0`)
-    .update(content)
-    .digest('hex')
+  return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
 }
 
 /** Fingerprint of the merge-train code in the working tree `scriptsDir` belongs to. */
@@ -72,7 +69,11 @@ export function createCodeFreshness(read: () => string, log: (msg: string) => vo
         now = 'unreadable'
       }
       if (now === loaded) return { stale: false }
-      const verdict = { stale: true, old: loaded.slice(0, SHORT), new: now.slice(0, SHORT) } as const
+      const verdict = {
+        stale: true,
+        old: loaded.slice(0, SHORT),
+        new: now.slice(0, SHORT),
+      } as const
       log(`CONSUMER_CODE_STALE old=${verdict.old} new=${verdict.new}`)
       return verdict
     },

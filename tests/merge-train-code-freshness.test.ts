@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   CONSUMER_CODE_STALE_EXIT,
   createCodeFreshness,
@@ -15,7 +15,8 @@ import {
 } from '../scripts/lib/merge-train-code-freshness.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const q = await import('../scripts/lib/merge-train-queue.mjs')
+// Partial .d.mts: load the consumer surface untyped, like the other merge-train suites.
+const q = await import(pathToFileURL(join(ROOT, 'scripts/lib/merge-train-queue.mjs')).href)
 
 function tmp(t: { after(fn: () => void): void }, prefix: string) {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -24,7 +25,11 @@ function tmp(t: { after(fn: () => void): void }, prefix: string) {
 }
 
 /** drainRollingTrain harness: injected fingerprint reader, cycle runner and lock that records holds. */
-function harness(t: { after(fn: () => void): void }, fingerprints: string[], cyclesWithWork: number) {
+function harness(
+  t: { after(fn: () => void): void },
+  fingerprints: string[],
+  cyclesWithWork: number,
+) {
   const dir = tmp(t, 'mt-fresh-')
   const logs: string[] = []
   let reads = 0
@@ -119,75 +124,93 @@ describe('merge-train consumer code freshness', () => {
     assert.match(logs.join('\n'), /CONSUMER_CODE_STALE old=c{12} new=unreadable/)
   })
 
-  test('--daemon exits 75 on stale merge-train code after a real cycle', { timeout: 4500 }, async t => {
-    // Run the real daemon from a copied scripts/ tree whose gate edits merge-train code mid-cycle.
-    const root = tmp(t, 'mt-fresh-proc-')
-    cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true })
-    for (const link of ['node_modules', 'src', 'package.json'])
-      symlinkSync(join(ROOT, link), join(root, link))
-    const repo = join(root, 'repo')
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_|NODE_TEST_CONTEXT)/.test(k)),
-    )
-    const git = (...args: string[]) =>
-      execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@example.com', ...args], {
-        cwd: repo,
-        env,
-        encoding: 'utf8',
-      }).trim()
-    execFileSync('git', ['init', '-q', '-b', 'main', repo])
-    writeFileSync(join(repo, 'a.txt'), 'a\n')
-    git('add', '-A')
-    git('commit', '-qm', 'base')
-    git('checkout', '-qb', 'agents/one')
-    writeFileSync(join(repo, 'b.txt'), 'b\n')
-    git('add', '-A')
-    git('commit', '-qm', 'one')
-    git('switch', '-q', 'main')
-    const touched = join(root, 'scripts/lib/merge-train-stall.mts')
-    const gate = join(root, 'gate.sh')
-    writeFileSync(gate, `#!/usr/bin/env bash\necho '// fix landed' >> ${JSON.stringify(touched)}\n`)
-    const state = join(root, 'state')
-    const daemonEnv = {
-      ...env,
-      KOVO_GATE_STATE_DIR: state,
-      KOVO_STATE_DIR: state,
-      KOVO_TMPDIR: join(root, 'tmp'),
-      KOVO_POOL_LEASES_PATH: join(root, 'pool-leases.json'),
-      KOVO_GATE_CACHE_BYPASS: '1',
-      KOVO_MERGE_AUTO_PUSH: '0',
-      KOVO_MERGE_AUTO_SYNC_FARM: '0',
-      KOVO_MERGE_BATCH_GATE_CMD: `bash ${JSON.stringify(gate)}`,
-      KOVO_MERGE_REMOTE_GATE: 'local',
-      KOVO_MERGE_COALESCE_MS: '0',
-      KOVO_NO_OPUS_REVIEW: '1',
-    }
-    const queueScript = join(root, 'scripts/lib/merge-train-queue.mjs')
-    execFileSync(
-      process.execPath,
-      [queueScript, 'enqueue', '--branch', 'agents/one', '--skip-preflight-review', '--skip-check'],
-      { cwd: repo, env: daemonEnv },
-    )
-    const daemon = spawn(process.execPath, [join(root, 'scripts/merge-queue-daemon.mjs'), '--daemon'], {
-      cwd: repo,
-      env: daemonEnv,
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
-    t.after(() => daemon.kill('SIGKILL'))
-    let stderr = ''
-    daemon.stderr.setEncoding('utf8').on('data', c => (stderr += c))
-    const [code] = await once(daemon, 'close')
-    assert.equal(code, CONSUMER_CODE_STALE_EXIT, stderr)
-    assert.match(stderr, /CONSUMER_CODE_STALE old=[0-9a-f]{12} new=[0-9a-f]{12}/)
-    const tickets = q.readQueue(join(state, 'merge-train-queue.json')).entries
-    assert.deepEqual(
-      tickets.map((e: { state: string }) => e.state),
-      ['landed'],
-      'the cycle settled before the stale exit',
-    )
-    // The consumer flock is free again: a fresh consumer can take it immediately.
-    const lock = q.acquireQueueLock(join(state, 'merge-queue.lock'), 0)
-    assert.ok(lock, 'consumer flock released')
-    lock.release()
-  })
+  test(
+    '--daemon exits 75 on stale merge-train code after a real cycle',
+    { timeout: 4500 },
+    async t => {
+      // Run the real daemon from a copied scripts/ tree whose gate edits merge-train code mid-cycle.
+      const root = tmp(t, 'mt-fresh-proc-')
+      cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true })
+      for (const link of ['node_modules', 'src', 'package.json'])
+        symlinkSync(join(ROOT, link), join(root, link))
+      const repo = join(root, 'repo')
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_|NODE_TEST_CONTEXT)/.test(k)),
+      )
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@example.com', ...args], {
+          cwd: repo,
+          env,
+          encoding: 'utf8',
+        }).trim()
+      execFileSync('git', ['init', '-q', '-b', 'main', repo])
+      writeFileSync(join(repo, 'a.txt'), 'a\n')
+      git('add', '-A')
+      git('commit', '-qm', 'base')
+      git('checkout', '-qb', 'agents/one')
+      writeFileSync(join(repo, 'b.txt'), 'b\n')
+      git('add', '-A')
+      git('commit', '-qm', 'one')
+      git('switch', '-q', 'main')
+      const touched = join(root, 'scripts/lib/merge-train-stall.mts')
+      const gate = join(root, 'gate.sh')
+      writeFileSync(
+        gate,
+        `#!/usr/bin/env bash\necho '// fix landed' >> ${JSON.stringify(touched)}\n`,
+      )
+      const state = join(root, 'state')
+      const daemonEnv = {
+        ...env,
+        KOVO_GATE_STATE_DIR: state,
+        KOVO_STATE_DIR: state,
+        KOVO_TMPDIR: join(root, 'tmp'),
+        KOVO_POOL_LEASES_PATH: join(root, 'pool-leases.json'),
+        KOVO_GATE_CACHE_BYPASS: '1',
+        KOVO_MERGE_AUTO_PUSH: '0',
+        KOVO_MERGE_AUTO_SYNC_FARM: '0',
+        KOVO_MERGE_BATCH_GATE_CMD: `bash ${JSON.stringify(gate)}`,
+        KOVO_MERGE_REMOTE_GATE: 'local',
+        KOVO_MERGE_COALESCE_MS: '0',
+        KOVO_NO_OPUS_REVIEW: '1',
+      }
+      const queueScript = join(root, 'scripts/lib/merge-train-queue.mjs')
+      execFileSync(
+        process.execPath,
+        [
+          queueScript,
+          'enqueue',
+          '--branch',
+          'agents/one',
+          '--skip-preflight-review',
+          '--skip-check',
+        ],
+        { cwd: repo, env: daemonEnv },
+      )
+      const daemon = spawn(
+        process.execPath,
+        [join(root, 'scripts/merge-queue-daemon.mjs'), '--daemon'],
+        {
+          cwd: repo,
+          env: daemonEnv,
+          stdio: ['ignore', 'ignore', 'pipe'],
+        },
+      )
+      t.after(() => daemon.kill('SIGKILL'))
+      let stderr = ''
+      daemon.stderr.setEncoding('utf8').on('data', c => (stderr += c))
+      const [code] = await once(daemon, 'close')
+      assert.equal(code, CONSUMER_CODE_STALE_EXIT, stderr)
+      assert.match(stderr, /CONSUMER_CODE_STALE old=[0-9a-f]{12} new=[0-9a-f]{12}/)
+      const tickets = q.readQueue(join(state, 'merge-train-queue.json')).entries
+      assert.deepEqual(
+        tickets.map((e: { state: string }) => e.state),
+        ['landed'],
+        'the cycle settled before the stale exit',
+      )
+      // The consumer flock is free again: a fresh consumer can take it immediately.
+      const lock = q.acquireQueueLock(join(state, 'merge-queue.lock'), 0)
+      assert.ok(lock, 'consumer flock released')
+      lock.release()
+    },
+  )
 })
