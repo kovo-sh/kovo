@@ -1,11 +1,5 @@
 import { isHighRiskOrExternalMutationPath } from '../../../domain.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
-import {
-  evaluateLeaseEligibility,
-  isPrefixApprovalPattern,
-  matchesApprovedEndpointPattern,
-} from '../../approval-pattern.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -35,7 +29,6 @@ import {
   hasCompressedContentEncoding,
 } from './approval-judge-request-shape.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
-import { filterPatternsForScopeRevision } from './approval-judge-state-change.ts'
 import type {
   StateChangeApprovalContext,
   StateChangeApprovalLedger,
@@ -46,6 +39,7 @@ import {
   evaluateOperatorLeaseStage,
   evaluatePolicyStage,
   evaluateRouteAndFastPathStage,
+  matchOperatorLease,
 } from './approval-judge-stages.ts'
 import {
   applySafetyJudgeVerdictPolicy,
@@ -310,65 +304,20 @@ export function authorizeStateChange(input: {
       environmentMode: context.environmentMode,
       confirmedGraphqlEndpoints: context.confirmedGraphqlEndpoints,
     })
-    const matchContext: LeaseMatchContext = {
+    const match = matchOperatorLease({
       origin: input.origin,
-      body: facts.bodyPreview ?? null,
-      ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
-      hasMultipart: facts.hasMultipart,
-      multipartKind: facts.multipartKind,
-      isRceProof: facts.isRceProof,
-      isRaceBurst: facts.isRaceBurst,
-      hasCompressedBody: facts.hasCompressedBody,
-      hasMethodOverride: facts.hasMethodOverride,
-      effectiveMethod: facts.effectiveMethod,
-      ...(facts.isStructuralMutation !== undefined ? { isStructuralMutation: facts.isStructuralMutation } : {}),
-      mutationKind: facts.mutationKind,
-      hostFloor: facts.hostFloor,
-      ...(facts.environmentMode !== undefined ? { environmentMode: facts.environmentMode } : {}),
-      ...(facts.confirmedGraphqlEndpoints !== undefined
-        ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
-        : {}),
-      allowExplicitRouteStructural: true,
-    }
-    if (input.approvedPatterns !== undefined) {
-      const scopedPatterns = filterPatternsForScopeRevision(input.approvedPatterns, input.scopeRevision)
-      const pattern = matchesApprovedEndpointPattern(
-        { origin: input.origin, method: facts.effectiveMethod, pathAndQuery: input.pathAndQuery },
-        scopedPatterns,
-        matchContext,
-      )
-      if (pattern) {
-        const patternScope = isPrefixApprovalPattern(pattern.pathPattern) ? 'prefix' : 'route'
-        const elig = evaluateLeaseEligibility({
-          ...matchContext,
-          scope: patternScope,
-          method: facts.effectiveMethod,
-          pathAndQuery: input.pathAndQuery,
-          routePattern: pattern.pathPattern,
-        })
-        if (
-          elig.eligible &&
-          input.leaseAuthorizes(
-            input.origin,
-            facts.effectiveMethod,
-            input.pathAndQuery,
-            context.personaHandle ?? null,
-            matchContext,
-          )
-        ) {
-          return { approved: true, via: 'operator_pattern', pattern }
-        }
-      }
-    } else if (
-      input.leaseAuthorizes(
-        input.origin,
-        facts.effectiveMethod,
-        input.pathAndQuery,
-        context.personaHandle ?? null,
-        matchContext,
-      )
-    ) {
-      return { approved: true, via: 'operator_pattern' }
+      pathAndQuery: input.pathAndQuery,
+      personaHandle: context.personaHandle ?? null,
+      facts,
+      environmentMode: facts.environmentMode,
+      approvedPatterns: input.approvedPatterns,
+      scopeRevision: input.scopeRevision,
+      leaseAuthorizes: input.leaseAuthorizes,
+    })
+    if (match) {
+      return match.pattern
+        ? { approved: true, via: 'operator_pattern', pattern: match.pattern }
+        : { approved: true, via: 'operator_pattern' }
     }
   }
 

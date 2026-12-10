@@ -6,9 +6,14 @@ import {
 } from '../../approval-pattern.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import { evaluateScopeRequest, isReadOnlyHttpMethod } from '../../core/scope/policy.ts'
-import type { MethodOverrideDetection } from '../../core/scope/policy.ts'
+import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
+import type { ApprovedEndpointPattern } from '../../../domain.ts'
 import type { Tier3ApprovalInput } from './approval-judge.ts'
-import type { ApprovalRequestFacts, Tier3ApprovalEvaluation } from './approval-judge-types.ts'
+import type {
+  ApprovalLeaseAuthorizer,
+  ApprovalRequestFacts,
+  Tier3ApprovalEvaluation,
+} from './approval-judge-types.ts'
 import {
   detectNonOverridableEscalationReason,
   detectRouteStructuralEscalationReason,
@@ -214,6 +219,65 @@ export function evaluatePolicyStage(input: Tier3ApprovalInput): Tier3ApprovalEva
 }
 
 /**
+ * Single durable operator-lease match (`R3-03` + `R4-H-1`) shared by Judge Stage 1B and the broker
+ * fast path (`authorizeStateChange`). When `approvedPatterns` is supplied, a scope-revision-matched
+ * pattern must match AND pass `evaluateLeaseEligibility` before the live `leaseAuthorizes` check;
+ * otherwise only the live lease check applies. Returns `null` when no lease authorizes the request.
+ */
+export function matchOperatorLease(input: {
+  origin: string
+  pathAndQuery: string
+  personaHandle: string | null
+  facts: ApprovalRequestFacts
+  environmentMode: EnvironmentMode | null | undefined
+  approvedPatterns: readonly ApprovedEndpointPattern[] | undefined
+  scopeRevision: number | undefined
+  leaseAuthorizes: ApprovalLeaseAuthorizer
+}): { pattern: ApprovedEndpointPattern | null } | null {
+  const { facts, origin, pathAndQuery } = input
+  const method = facts.effectiveMethod
+  const matchContext: LeaseMatchContext = {
+    origin,
+    body: facts.bodyPreview ?? null,
+    ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
+    hasMultipart: facts.hasMultipart,
+    multipartKind: facts.multipartKind,
+    isRceProof: facts.isRceProof,
+    isRaceBurst: facts.isRaceBurst,
+    hasCompressedBody: facts.hasCompressedBody,
+    hasMethodOverride: facts.hasMethodOverride,
+    effectiveMethod: method,
+    ...(facts.isStructuralMutation !== undefined
+      ? { isStructuralMutation: facts.isStructuralMutation }
+      : {}),
+    ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
+    hostFloor: facts.hostFloor,
+    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
+    ...(facts.confirmedGraphqlEndpoints !== undefined
+      ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
+      : {}),
+    allowExplicitRouteStructural: true,
+  }
+  const leaseOk = () =>
+    input.leaseAuthorizes(origin, method, pathAndQuery, input.personaHandle, matchContext)
+  if (input.approvedPatterns === undefined) return leaseOk() ? { pattern: null } : null
+  const pattern = matchesApprovedEndpointPattern(
+    { origin, method, pathAndQuery },
+    filterPatternsForScopeRevision(input.approvedPatterns, input.scopeRevision),
+    matchContext,
+  )
+  if (!pattern) return null
+  const elig = evaluateLeaseEligibility({
+    ...matchContext,
+    scope: isPrefixApprovalPattern(pattern.pathPattern) ? 'prefix' : 'route',
+    method,
+    pathAndQuery,
+    routePattern: pattern.pathPattern,
+  })
+  return elig.eligible && leaseOk() ? { pattern } : null
+}
+
+/**
  * Stages 1A (non-overridable) and 1B (active bounded operator approval lease) of
  * `evaluateTier3Approval`, evaluated over the canonical host-assembled request facts.
  */
@@ -261,85 +325,25 @@ export function evaluateOperatorLeaseStage(
     !facts.hasMethodOverride &&
     input.leaseAuthorizes
   ) {
-    const stage1bMatchContext: LeaseMatchContext = {
+    const match = matchOperatorLease({
       origin: input.origin,
-      body: facts.bodyPreview ?? null,
-      ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
-      hasMultipart: facts.hasMultipart,
-      multipartKind: facts.multipartKind,
-      isRceProof: facts.isRceProof,
-      isRaceBurst: facts.isRaceBurst,
-      hasCompressedBody: facts.hasCompressedBody,
-      hasMethodOverride: facts.hasMethodOverride,
-      effectiveMethod: facts.effectiveMethod,
-      ...(facts.isStructuralMutation !== undefined
-        ? { isStructuralMutation: facts.isStructuralMutation }
-        : {}),
-      ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
-      hostFloor: effectiveHostFloor,
+      pathAndQuery,
+      personaHandle: input.personaHandle ?? null,
+      facts,
       environmentMode: facts.environmentMode ?? input.mode ?? null,
-      ...(facts.confirmedGraphqlEndpoints !== undefined
-        ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
-        : {}),
-      allowExplicitRouteStructural: true,
-    }
-    if (input.approvedPatterns !== undefined) {
-      const scopedPatterns = filterPatternsForScopeRevision(
-        input.approvedPatterns,
-        input.scopeRevision,
-      )
-      const matchedPattern = matchesApprovedEndpointPattern(
-        { origin: input.origin, method: facts.effectiveMethod, pathAndQuery },
-        scopedPatterns,
-        stage1bMatchContext,
-      )
-      if (matchedPattern) {
-        const patternScope = isPrefixApprovalPattern(matchedPattern.pathPattern)
-          ? 'prefix'
-          : 'route'
-        const elig = evaluateLeaseEligibility({
-          ...stage1bMatchContext,
-          scope: patternScope,
-          method: facts.effectiveMethod,
-          pathAndQuery,
-          routePattern: matchedPattern.pathPattern,
-        })
-        if (
-          elig.eligible &&
-          input.leaseAuthorizes(
-            input.origin,
-            facts.effectiveMethod,
-            pathAndQuery,
-            input.personaHandle ?? null,
-            stage1bMatchContext,
-          )
-        ) {
-          return {
-            decision: 'approve',
-            decidedBy: 'auto-review:rule',
-            riskLevel: 'low',
-            hostFloor: effectiveHostFloor,
-            reason: `Matched run-scoped approved endpoint pattern (${matchedPattern.method} ${matchedPattern.pathPattern}).`,
-            usedLlm: false,
-            stage: 'approved_pattern',
-          }
-        }
-      }
-    } else if (
-      input.leaseAuthorizes(
-        input.origin,
-        facts.effectiveMethod,
-        pathAndQuery,
-        input.personaHandle ?? null,
-        stage1bMatchContext,
-      )
-    ) {
+      approvedPatterns: input.approvedPatterns,
+      scopeRevision: input.scopeRevision,
+      leaseAuthorizes: input.leaseAuthorizes,
+    })
+    if (match) {
       return {
         decision: 'approve',
         decidedBy: 'auto-review:rule',
         riskLevel: 'low',
         hostFloor: effectiveHostFloor,
-        reason: `Authorized by active bounded operator approval lease (${facts.effectiveMethod} ${pathAndQuery}).`,
+        reason: match.pattern
+          ? `Matched run-scoped approved endpoint pattern (${match.pattern.method} ${match.pattern.pathPattern}).`
+          : `Authorized by active bounded operator approval lease (${facts.effectiveMethod} ${pathAndQuery}).`,
         usedLlm: false,
         stage: 'approved_pattern',
       }
