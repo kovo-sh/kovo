@@ -224,21 +224,44 @@ describe('production coding swarm emits the passive host summary', () => {
   })
 
   test('agentic mode: every spawned worker lifecycle reaches the summary', async () => {
+    const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
+    const tool = (name: string, args: unknown) => ({
+      text: '',
+      toolCalls: [
+        {
+          id: name,
+          type: 'function' as const,
+          function: { name, arguments: JSON.stringify(args) },
+        },
+      ],
+      finishReason: 'tool_calls' as const,
+      usage,
+      model: 'mock',
+    })
+    // The Root spawns one sub-worker, then ends via finish_scan (repeated past any one raw-fact reflection); the
+    // sub-worker settles on its text-only reply.
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => 0,
       spendUsd: () => 0,
-      complete: async () => ({
-        text: 'area exhausted',
-        toolCalls: [],
-        finishReason: 'stop',
-        usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
-        model: 'mock',
-      }),
+      complete: async req => {
+        const { id, turn } = req.conversation!
+        if (id !== 'coordinator')
+          return {
+            text: 'area exhausted',
+            toolCalls: [],
+            finishReason: 'stop',
+            usage,
+            model: 'mock',
+          }
+        if (turn === 0)
+          return tool('spawn_worker', { mode: 'audit', area: 'svc/api', brief: 'read' })
+        return tool('finish_scan', { disposition: 'inconclusive', summary: 'done' })
+      },
     }
     const { rt, counters } = engineRuntime(llm)
-    // One operator-pinned slot: the Solo-Lead worker settles on its text-only reply (no Coordinator finish loop).
-    await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
+    // Two operator-pinned lanes: the Root + one sub-worker (`max_children === 1`).
+    await withEnv({ KOVO_WORKER_CONCURRENCY: '2' }, () =>
       codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 }),
     )
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)

@@ -97,7 +97,10 @@ before(async () => {
             ...(['vulnerable', 'delayed', 'prefetch'].includes(mode) ? { preview: fetched } : {}),
           }),
         )
-      })()
+      })().catch(err => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end(String(err))
+      })
     })
   })
   await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
@@ -105,6 +108,7 @@ before(async () => {
 })
 
 after(async () => {
+  target.closeAllConnections()
   await new Promise<void>(resolve => target.close(() => resolve()))
   await broker.stopListener()
   broker.closeOob()
@@ -197,6 +201,7 @@ async function proveOob(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
+    originQuiesce: proveHostTestPorts().originQuiesce,
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -336,6 +341,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
+      originQuiesce: proveHostTestPorts().originQuiesce,
     })
     const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })

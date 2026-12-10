@@ -5,8 +5,12 @@
  * Every fact is host-stamped (recorded wire path, method, bodies, persona/tenant attribution); nothing is self-reported:
  * - DELETE (no verb override, no public-share intent) is a revocation, never a grant.
  * - Resource-scoped grant (`<collection>/<id>/<sub-collection>`): vetoes when its id prefix and the probe path are
- *   related (one a prefix of the other) or cannot be aligned (proof id unextractable). Only a same-template sibling
- *   with a different id that the proof / prober side never saw is exempt.
+ *   related (one a prefix of the other) or cannot be aligned (proof id unextractable). A same-template sibling id `G`
+ *   (vs proof id `P`) vetoes only when linked to the proof itself: `G` carried by a proof exchange, or one run
+ *   exchange whose path carries `G` or `P` also carries the other. Run-wide prober traffic alone never links a
+ *   container. A linked sibling grant is still exempt when every recipient value is attested by a pre-grant
+ *   owner roster read of the grant path and unlinked to the prober (foreign prober only; opaque recipients veto).
+ *   Any sibling grant whose recipient is prober-linked seats the prober in the owner tenant and always vetoes.
  * - Public intent or a share / invite / publish / visibility path: always vetoes.
  * - Entity update (`<collection>/<id>`): exempt only as a PUT/PATCH with a flat, identifier-free body on an id the
  *   proof / prober side never saw (the updated principal pre-existed in the owner tenant and is not the prober).
@@ -40,24 +44,34 @@ function addLeaves(node: unknown, out: Leaves, d = 0): void {
   for (const v of Object.values(node as Record<string, unknown>)) addLeaves(v, out, d + 1)
 }
 
-/** Everything the proof exchanges and the prober side (non-owner-tenant / prober-principal actors) ever carried. */
-interface ProberSide { readonly leaves: Leaves; readonly texts: string[] }
-function proberSideOf(proof: readonly OracleExchangeLike[], run: readonly OracleExchangeLike[], owner: string | null,
-  probe: OracleExchangeLike): ProberSide {
-  const side: ProberSide = { leaves: { vals: new Set(), truncated: false }, texts: [] }
-  const persona = normStr(probe.actorPersona), fp = probe.credentialFingerprint ?? null
-  if (persona) side.leaves.vals.add(persona)
-  const proberLike = (ex: OracleExchangeLike): boolean => normStr(ex.actorTenant) !== normStr(owner)
-    || (persona.length > 0 && normStr(ex.actorPersona) === persona) || (fp !== null && ex.credentialFingerprint === fp)
-  for (const ex of [...proof, ...run.filter(proberLike)]) {
+/** Everything a set of exchanges carried: path segments, JSON scalar leaves, raw text bodies. */
+interface Side { readonly leaves: Leaves; readonly texts: string[] }
+function sideOf(exs: readonly OracleExchangeLike[], seed: readonly string[] = []): Side {
+  const side: Side = { leaves: { vals: new Set(seed.filter(Boolean)), truncated: false }, texts: [] }
+  for (const ex of exs) {
     for (const seg of segsOf(ex.path)) side.leaves.vals.add(seg)
     addLeaves(ex.query, side.leaves); addLeaves(ex.requestBody, side.leaves); addLeaves(ex.responseJson, side.leaves)
     for (const t of [ex.requestBody, ex.responseBody]) if (typeof t === 'string' && t) side.texts.push(t.toLowerCase())
   }
   return side
 }
-const linked = (side: ProberSide, v: string): boolean => side.leaves.truncated || side.leaves.vals.has(v)
+/** The proof exchanges plus every run-wide prober-side (non-owner-tenant / prober-principal) exchange. */
+function proberSideOf(proof: readonly OracleExchangeLike[], run: readonly OracleExchangeLike[], owner: string | null,
+  probe: OracleExchangeLike): Side {
+  const persona = normStr(probe.actorPersona), fp = probe.credentialFingerprint ?? null
+  const proberLike = (ex: OracleExchangeLike): boolean => normStr(ex.actorTenant) !== normStr(owner)
+    || (persona.length > 0 && normStr(ex.actorPersona) === persona) || (fp !== null && ex.credentialFingerprint === fp)
+  return sideOf([...proof, ...run.filter(proberLike)], [persona])
+}
+const linked = (side: Side, v: string): boolean => side.leaves.truncated || side.leaves.vals.has(v)
   || side.texts.some(t => boundedContains(t, v))
+/** One run exchange whose path carries `a` or `b` also carries the other (path, payload, or text; depth fails closed). */
+const coLinked = (run: readonly OracleExchangeLike[], a: string, b: string): boolean => run.some(ex => {
+  const segs = segsOf(ex.path)
+  if (!segs.includes(a) && !segs.includes(b)) return false
+  const s = sideOf([ex])
+  return linked(s, a) && linked(s, b)
+})
 
 /** Request scalars (body + query); `null` when the body is opaque (non-JSON text) or too deep to enumerate. */
 function requestLeaves(ex: OracleExchangeLike, f: FactExchange): Set<string> | null {
@@ -81,7 +95,8 @@ function relation(grant: readonly string[], probe: readonly string[]): 'related'
 }
 
 interface ScopeCtx {
-  readonly probeSegs: readonly string[]; readonly side: ProberSide; readonly run: readonly OracleExchangeLike[]
+  readonly probeSegs: readonly string[]; readonly proofSide: Side; readonly proberSide: Side
+  readonly run: readonly OracleExchangeLike[]
   readonly owner: string | null; readonly prober: string; readonly proberForeign: boolean
 }
 /** Owner-tenant pre-grant successful read of the same path whose response already holds every request value. */
@@ -107,20 +122,27 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
   const segs = segsOf(g.path)
   let j = -1
   segs.forEach((s, i) => { if (idSeg(s)) j = i })
+  const r = requestLeaves(g, f), ids = r === null ? [] : [...r].filter(idValue)
+  const openGrant = publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId)
+  /** The grant's recipient carries the prober: it seats the prober in the owner tenant, so it is never a mere sibling. */
+  const proberSeat = r !== null && ((ctx.prober.length > 0 && r.has(ctx.prober)) || ids.some(v => linked(ctx.proberSide, v)))
+  /** Recipients are not a roster-attested, prober-unlinked owner-tenant member set (needs a foreign prober). */
+  const recipientUnattested = (): boolean => r === null || !ctx.proberForeign || proberSeat || !rosterAttests(g, r, ctx)
   if (j >= 0 && j < segs.length - 1) {
     const prefix = segs.slice(0, j + 1)
     if (relation(prefix, ctx.probeSegs) !== 'sibling') return true
-    return prefix.some((s, i) => idSeg(s) && s !== ctx.probeSegs[i] && linked(ctx.side, s))
+    const differs = (s: string, i: number): boolean => i < ctx.probeSegs.length && s !== ctx.probeSegs[i]
+    // R3-05 review: a prober seat, or an opaque recipient on a sibling id the prober side carried, vetoes unlinked too.
+    if (proberSeat || (r === null && prefix.some((s, i) => differs(s, i) && linked(ctx.proberSide, s)))) return true
+    const reaches = prefix.some((s, i) => differs(s, i) && (linked(ctx.proofSide, s) || coLinked(ctx.run, s, ctx.probeSegs[i]!)))
+    return reaches && (openGrant || ids.length === 0 || recipientUnattested())
   }
-  if (publicIntent || segs.some(isOpenGrantSegment) || isOpenGrantSegment(f.opId) || !ctx.proberForeign) return true
-  const req = requestLeaves(g, f)
-  if (req === null) return true
-  const ids = [...req].filter(idValue)
+  if (openGrant || !ctx.proberForeign || r === null) return true
   if (j === segs.length - 1 && j >= 0) {
     return !(method === 'PUT' || method === 'PATCH') || !isFlatObject(f.requestJson) || ids.length > 0
-      || (ctx.prober.length > 0 && req.has(ctx.prober)) || linked(ctx.side, segs[j]!)
+      || (ctx.prober.length > 0 && r.has(ctx.prober)) || linked(ctx.proberSide, segs[j]!)
   }
-  return ids.length === 0 || ids.some(v => linked(ctx.side, v)) || !rosterAttests(g, req, ctx)
+  return ids.length === 0 || recipientUnattested()
 }
 
 const isExchangeLike = (x: unknown): x is OracleExchangeLike => Boolean(x) && typeof x === 'object'
@@ -136,7 +158,8 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
   const { priorRunGrants: run = [], ...proof } = i, k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 })
   const ids = new Set(Object.values(proof).flat().map(k)), proofExs = Object.values(proof).flat().filter(isExchangeLike)
   const ctx: ScopeCtx = {
-    probeSegs: segsOf(i.probeExchange.path), side: proberSideOf(proofExs, run, owner, i.probeExchange), run, owner,
+    probeSegs: segsOf(i.probeExchange.path), proofSide: sideOf(proofExs),
+    proberSide: proberSideOf(proofExs, run, owner, i.probeExchange), run, owner,
     prober: normStr(i.probeExchange.actorPersona),
     proberForeign: ![normStr(owner), ''].includes(normStr(i.probeExchange.actorTenant)),
   }

@@ -5,6 +5,7 @@
  * optional out-of-band `SynthTargetManifest` the harness owns. They never parse prompt prose.
  */
 import { createHash } from 'node:crypto'
+import type { TerminalDisposition } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
 import { FINISH_SCAN_PI_TOOL } from '../../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import type { TurnTape } from './choice-tape.ts'
 import { resolvePlaceholders } from './placeholders.ts'
@@ -64,11 +65,11 @@ export function newCoverageLedger(): CoverageLedger {
 export function settle(view: SynthRequestView, label: string): PlannedSynthReply {
   const tool = SETTLE_TOOLS.find(name => view.toolNames.includes(name))
   if (tool !== undefined) {
-    return {
-      kind: 'tool_calls',
-      calls: [{ name: tool, arguments: { summary: `synth settled (${label})` } }],
-      label,
-    }
+    const summary = `synth settled (${label})`
+    // The Root's `finish_scan` requires an explicit terminal disposition (a synth settle claims nothing verified).
+    const disposition: TerminalDisposition = 'inconclusive'
+    const args = tool === FINISH_SCAN_PI_TOOL.name ? { disposition, summary } : { summary }
+    return { kind: 'tool_calls', calls: [{ name: tool, arguments: args }], label }
   }
   return { kind: 'text', text: '{}', label }
 }

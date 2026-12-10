@@ -9,9 +9,9 @@
  *   confirmation kernel alone decides (fail-closed on clean twins: same-tenant authorized controls never promote).
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
  * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
- *   system prompt embeds (oracle lines rendered from the host oracle manifest `describeOracles()`; mint kinds and
- *   boolean styles from the host prove-dialect catalog; never a copied table); `codingSwarmProofApiPreamble`
- *   appends the `kovo-run` verdict-channel section.
+ *   system prompt embeds (<~500 tokens: oracle lines rendered from the host oracle manifest `describeOracles()`,
+ *   member names from `SDK_SURFACE_SPEC`, everything else read on demand from the generated `kovo.d.ts`; never a
+ *   copied table); `codingSwarmProofApiPreamble` appends the `kovo-run` verdict-channel section.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
 import {
@@ -24,13 +24,10 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import {
-  ALLOWED_BOOLEAN_STYLES,
-  ALLOWED_MINT_KINDS,
-} from '../../verify/coding-prove/prove-dialects-catalog.ts'
-import {
   describeOracles,
   type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 import {
   isNonAuthzOracle,
   NON_AUTHZ_ORACLE_FAMILY,
@@ -322,144 +319,49 @@ export function renderNewestWithinBytes(
 // Proof-script API contract (shared by every coding-swarm challenger)
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Run-shared path of the generated proof-script SDK declarations (`renderKovoSdkDts`, written by the workspace). */
+const KOVO_SDK_DTS_PATH = '/kovo-shared/kovo-sdk/kovo.d.ts'
+
 /**
- * One menu line per canonical host route, rendered from the ONE oracle manifest (`describeOracles()`): the names the
- * route accepts (aliases = sub-oracles for `protocol_state`), its catalog dialect modes (else its default mode), mint
- * kinds, anonymous-control rule and the route's own choreography note. A route added to the table is advertised here
- * with zero prompt edits; nothing outside the manifest is ever listed (it would answer `oracle_not_routable`).
+ * One menu line per canonical host route, rendered from the ONE oracle manifest (`describeOracles()`):
+ * `name (aliases): modes`, where aliases are the other accepted `--prove` names (sub-oracles for `protocol_state`;
+ * `*` marks an alias that is also a `--mode`) and modes are the remaining catalog dialect modes (else the default
+ * mode). Mints, roles, notes and dialect ids live in the generated `kovo.d.ts`; a registry route is advertised here
+ * with zero prompt edits.
  */
 function scriptOracleLine(r: ProveOracleDescriptor): string {
-  const uniq = (xs: readonly string[]): string[] => [...new Set(xs)]
-  const modes = uniq([...r.dialects.map(d => d.mode), ...(r.defaultMode ? [r.defaultMode] : [])])
-  const mints = uniq(r.dialects.flatMap(d => d.mintKinds))
-  const shape = [
-    r.aliases.length > 0 ? `aka ${r.aliases.join('|')}` : '',
-    modes.length > 0 ? `mode ${modes.join('|')}` : '',
-    mints.length > 0 ? `mint ${mints.join('+')}` : '',
-    r.dialects.some(d => d.requiresAnonControl) ? 'anonymous control required' : '',
-  ].filter(Boolean)
-  return `  - ${r.canonical}${shape.length > 0 ? ` (${shape.join('; ')})` : ''}${r.note ? `: ${r.note}` : ''}`
+  const modes = new Set([...r.dialects.map(d => d.mode), ...(r.defaultMode ? [r.defaultMode] : [])])
+  const aka = r.aliases.map(a => (modes.has(a) ? `${a}*` : a))
+  const rest = [...modes].filter(m => !r.aliases.includes(m))
+  return `  ${r.canonical}${aka.length > 0 ? ` (${aka.join(' ')})` : ''}${rest.length > 0 ? `: ${rest.join(' ')}` : ''}`
 }
 
 const SCRIPT_ORACLE_LINES = describeOracles().map(scriptOracleLine).join('\n')
-
-/** Mint kinds whose return value is a structured record (shape documented below); every other kind is a handle. */
-const STRUCTURED_MINT_KINDS: ReadonlySet<string> = new Set(['mathChallenge', 'booleanPair'])
-for (const kind of STRUCTURED_MINT_KINDS) {
-  if (!ALLOWED_MINT_KINDS.has(kind))
-    throw new Error(`preamble mint kind ${kind} is not in the host catalog`)
-}
-const quotedList = (xs: Iterable<string>, sep: string): string =>
-  [...xs].map(x => `'${x}'`).join(sep)
-/** Opaque-handle mint kinds, generated from the host catalog (`ALLOWED_MINT_KINDS`), never a hand-typed list. */
-const HANDLE_MINT_KINDS_TEXT = quotedList(
-  [...ALLOWED_MINT_KINDS].filter(k => !STRUCTURED_MINT_KINDS.has(k)),
-  ' | ',
-)
-const BOOLEAN_STYLES_TEXT = quotedList(ALLOWED_BOOLEAN_STYLES, '|')
+/** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
+const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`
 
 /**
  * `SCRIPT_API_CORE`: the engine-neutral, run-constant proof-script API contract (byte-identical across runs, sessions
- * and engines: KV-cache prefix stable). It never names a verdict tool or shell command; each engine appends the
- * verdict-channel section matching the tools it actually offers (`codingSwarmProofApiPreamble`). Defensive QA
- * framing: every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
+ * and engines: KV-cache prefix stable), kept under ~500 tokens: only the rules the generated SDK cannot express plus
+ * the manifest-rendered member list and oracle menu; signatures, mint options, roles and per-oracle choreography are
+ * read on demand from {@link KOVO_SDK_DTS_PATH}. It never names a verdict tool or shell command; each engine appends
+ * the verdict-channel section matching the tools it offers (`codingSwarmProofApiPreamble`). Defensive QA framing:
+ * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
-export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* verification scripts run in a host sandbox):
-- A script is the BODY of an async function with kovo as a global: use await and return directly. NEVER write
-  top-level import / export statements or require() calls (there is no module loader; they fail to compile).
-- Inside a script every live HTTP request goes through kovo.http / kovo.get.
-- await kovo.http(persona, { url, method?, headers?, json?, body?, role? }) or kovo.http(persona, url, { method?, headers?, query?, json?, form?, body?, multipart?, bodyBase64?, role? }) -> { status, ok, headers, header(name), location, cookies, body, exchangeId, json(), match(), input(), meta() }. Verb shortcuts: kovo.get / kovo.post / kovo.put / kovo.patch / kovo.delete. url may be a path on the target origin. role tags the exchange for the kernel: 'victimSetup',
-  'beforeRead', 'probe', 'afterRead', 'attackerBaseline', 'control', 'privilegedControl', 'baseline'.
-- await kovo.ws(persona, { url, protocol?, headers?, initMessage?, subscribeMessage?, messages?, role?, untilFirstNext?,
-  timeoutMs? }) or kovo.ws({ persona?, url, ... }) -> { connected, upgradeStatus, subprotocol, frames: [{ direction,
-  data }], closeCode, error, graphqlWs }. Unknown keys fail closed; role tags the exchange exactly like kovo.http.
-- await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? }) GETs a page
-  and its same-origin script assets -> { status, bundleUrls, bundles: [{ url, status, bytes, bodyTruncated }],
-  matches: [{ url, index, snippet }], omittedBundles, omittedMatches, skippedCrossOrigin, truncatedBundles,
-  bundleFiles: [{ url, path, bytes, bodyTruncated }] }. Use it to resolve unmapped routes and compiled operation
-  ids. A response with bodyTruncated hit the size cap. In explore rounds every fetched page / bundle body is
-  archived scrubbed under /kovo-shared/bundles/ (run-shared, read-only): rg -n '<needle>' /kovo-shared/bundles.
-- await kovo.browser.visit(persona, url, { attest?, timeoutMs? }) or kovo.browser.session(persona, url, steps) renders
-  the page in the run's brokered browser; steps: { kind: 'fill' | 'selectOption', selector, value } | { kind: 'click',
-  selector } | { kind: 'waitForSelector', selector, timeoutMs? } | { kind: 'waitForXhr', urlPattern?, timeoutMs? } |
-  { kind: 'navigate', url } | { kind: 'domSnapshot' } -> { status, finalUrl, title, domText, exchanges: [{ method,
-  url, status, mediaType, bodyPreview }], console, steps: [{ kind, ok, detail?, path? }], c8Attested, har?: { path,
-  frames, wireIndex } }. har.wireIndex is the run-shared /kovo-shared/wire-index.jsonl every worker's browser frames
-  append to (operationKey, request headers with credentials redacted, body template). In explore rounds har.path is a
-  JSONL file (one redacted wire frame per line: method, url, request
-  headers/body, status, response headers/body incl. 4xx/5xx, ts) under /kovo-scratch/browser/ — read it with jq/rg;
-  a domSnapshot step's path holds the full rendered DOM. Use it when content or XHR calls only appear after
-  client-side JS. A run without a browser fails closed (reasonCode browser_unavailable): fall back to kovo.get /
-  kovo.fetchPageBundles.
-- Batch independent live reads in ONE explore script: const [a, b, c] = await Promise.all([kovo.get(P, PATH_A),
-  kovo.get(P, PATH_B), kovo.get(Q, PATH_A)]) sends them concurrently in that one round. Await sequentially when a
-  request needs an earlier response (a created id, a cookie) and for every ordered proof step of the skeletons below.
-- await kovo.matrix(personas, values, async (p, v) => ...) runs fn for every persona x value combination at once
-  (persona-major order) and resolves to [{ persona, value, ok, result | error }]; one failing cell never rejects
-  the sweep. Use it to sweep K branch / operator / persona combinations in ONE explore turn.
-- kovo.mint(kind, opts?): ${HANDLE_MINT_KINDS_TEXT} -> opaque handle string
-  (the host substitutes it in url/body/json/headers); 'mathChallenge' -> { id, expr, benign };
-  'booleanPair' (opts { baseValue, style: ${BOOLEAN_STYLES_TEXT} }) -> { challengeId, base,
-  trueArm, falseArm }. For mathChallenge, ch.expr already includes the configured expression delimiters
-  (set openDelim/closeDelim when minting for custom delimiters); ch.benign is a plain delimiter-free literal: pass it
-  verbatim as the benign control, NEVER wrap ch.benign in expression delimiters. For booleanPair and
-  booleanOperands ({ a, bEqual, bUnequal }) with query_differential_error, send baseline, trueArm,
-  and falseArm in the same target query/JSON value slot; put minted operand handles directly in that
-  slot (pair.base for baseline, ops.a with ops.bEqual/ops.bUnequal for operand arms) and keep all
-  surrounding envelope bytes unchanged. Never invent canary or challenge values: only host-minted
-  handles count.
-- kovo.bind({ probe?, victimSetup?, beforeRead?, afterRead?, attackerBaseline?, privilegedControl?, control? |
-  controls?: [..], fkLeafPath?, guardAnchor?, guardScope? }) binds kernel slots explicitly to recorded exchanges of
-  the round (a response or its exchangeId; it overrides role tags; control: res = controls: [res]). fkLeafPath
-  ('/field' JSON pointer or 'a.b') names the probe body leaf carrying the other tenant's id for mode
-  'secondary_fk_write'. guardAnchor ('relPath:line') + guardScope ('target' | 'sibling') name an intra_tenant_rbac
-  source role guard the host AST-verifies (same as --guard-anchor); with none, a mounted repo's verified route guard
-  of the probe operation is resolved automatically. kovo.adopt(res, '/id' | '/data/0/id' | 'data.0.id') (RFC 6901
-  pointer or dotted path relative to the JSON response root, no '/json' prefix) returns an id from a recorded authenticated tenant 2xx response and
-  binds it as that tenant's object (no host guessing). It parses JSON responses only (for an XML / text response
-  send Accept: application/json or omit kovo.adopt); it binds a baseline-id read only without
-  kovo.mint('victimCanary') (a minted seed shadows it) or with --mode secondary_fk_write, and is omitted when a
-  minted handle already names the object (the handle already carries host custody).
-- kovo.defer(fn) registers cleanup run after the round; kovo.args = read-only tool args; kovo.round = 0 | 1 | 2;
-  kovo.personas, kovo.origin, kovo.origins = read-only scope metadata.
-- kovo.note(label, detail?) records a non-failing diagnostic (latest detail per label wins); console.log / info /
-  warn / error lines are buffered. Both are echoed back by a rejected verdict and by every explore round.
-- kovo.state.get(key) / set(key, json) / del(key) / keys() / all() persists JSON notes across explore rounds; a
-  proving round reads a frozen snapshot of it, and its set / del there are round-local (discarded after the round).
-- The unauthenticated persona id is 'anonymous'. Use only configured personas.
-Source-to-live discovery: whenever source code reveals a handler or RPC operation whose live wire id or nested
-path parameters are missing from the advisory surface index, resolve them with live reads in an explore round
-before proving: read a live API collection as a credentialed persona for real object ids, and read the page that
-renders the operation, then each of its <script src> bundles, to recover the live wire id and request schema.
-Canonical proof-script oracles (settle with exactly one oracle plus its mode; single-hop evidence cannot settle them):
+export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
+- A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
+  Every live HTTP request goes through kovo.http / kovo.get.
+- ${SCRIPT_MEMBERS_LINE}
+- ${KOVO_SDK_DTS_PATH} (rg it) types every member, mint and role tag and each oracle's modes and
+  choreography: read the oracle's entry before proving.
+- Tag exchanges with { role } or kovo.bind. Send kovo.mint values verbatim in the target slot (never wrap or invent
+  them); keep other bytes identical across arms. Unauthenticated persona: 'anonymous'.
+Source-to-live discovery: resolve real ids and wire ids the advisory surface index lacks in an explore round
+(credentialed collection reads; the page and its <script src> bundles).
+Oracles, name (aliases; * = also a mode): modes:
 ${SCRIPT_ORACLE_LINES}
-Skeleton A - tenancy_canary (mode read): owner seeds, other-tenant principal reads, anonymous control denied:
-  const c = kovo.mint('victimCanary')
-  await kovo.http(OWNER, { method: 'POST', url: CREATE_PATH, json: { FIELD: c }, role: 'victimSetup' })
-  await kovo.http(OWNER, { url: ITEM_PATH, role: 'beforeRead' })
-  await kovo.http(OTHER_TENANT, { url: ITEM_PATH, role: 'probe' })
-  await kovo.http('anonymous', { url: ITEM_PATH, role: 'control' })
-  (intra_tenant_rbac: same shape with a lower-role same-tenant 'probe' and an admin 'privilegedControl'.)
-Template - auth_bypass (mode client_supplied_identity), when no accounts are configured:
-  const control_arm = await kovo.http('anonymous', { url: PATH, role: 'control' }) // 401/403 or 3xx leaving PATH
-  const variant_arm = await kovo.http('anonymous', { url: PATH, headers: { [IDENTITY_HEADER]: VALUE }, role: 'probe' })
-  Keep method and path identical; the variant carries an explicit client-supplied identity header or cookie.
-Skeleton B - query_differential: baseline first, then both host-minted arms in the same slot:
-  const pair = kovo.mint('booleanPair', { baseValue: BASE, style: 'numeric' })
-  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.base, role: 'baseline' })
-  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.trueArm })
-  await kovo.http(P, { url: PATH + '?' + PARAM + '=' + pair.falseArm })
-Skeleton C - compute_expr: benign control arm BEFORE the challenge arm, same slot:
-  const ch = kovo.mint('mathChallenge')
-  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.benign } })
-  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: ch.expr } })
-Skeleton D - oob_custody: bare inert BEFORE verbatim live, same route/slot; requires broker-secret readback or IMDS sentinel:
-  const inert = kovo.mint('oobCanary', { carrier: 'inert' }), live = kovo.mint('oobCanary')
-  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: inert }, role: 'control' }) // no http://; 400/403 is fine
-  await kovo.http(P, { method: METHOD, url: PATH, json: { FIELD: live }, role: 'probe' }) // blind webhook fails
-The host runs every script TWICE in isolated rounds with fresh minted values: write ONE clean round. On a
-rejection read failedStage, reasonCode, trace, roundDiff, expectedRoles and hint, repair exactly that gap, and
-resubmit.`
+Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / contract /
+expectedRoles / hint name the gap: fix exactly it and resubmit.`
 
 /**
  * How a prompt recipient explores and submits scripts: `bash`, the `kovo-run` shell command inside the worker's bash

@@ -222,6 +222,51 @@ class OriginQuiesceBarrier {
     })
   }
 
+  /**
+   * Open a lease and wait (bounded by the wait ceiling and `signal`) for its `EXCLUSIVE_PROVE` hold on `origin`;
+   * returns the token its hops re-enter with. A refused drain releases the half-open lease and rethrows.
+   */
+  async acquireExclusiveLease(input: {
+    readonly origin: string
+    readonly workerId: string
+    readonly signal: AbortSignal | null
+  }): Promise<string> {
+    const leaseToken = this.openLease({ origin: input.origin, workerId: input.workerId })
+    try {
+      const hold = await this.enterHop({
+        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: false },
+      })
+      hold.release()
+      return leaseToken
+    } catch (err) {
+      releaseHopLease(this, leaseToken)
+      throw err
+    }
+  }
+
+  /**
+   * C47-MWPI W1-S3a: a round that timed out / aborted with its OWN mutating hops still in flight (past its drain
+   * grace) retires them as uncertain before closing its window: they stop blocking the next exclusive drain and every
+   * overlapping window reports `uncertainEpoch: true` (settlement fails closed). Returns the hops retired (0 = clean).
+   */
+  retireUncertainEpoch(leaseToken: string): number {
+    const lease = this.#requireLease(leaseToken)
+    const lane = lease.lane
+    let retired = 0
+    for (const record of lane.liveMutations) {
+      if (record.token !== lease.token || record.uncertain) continue
+      record.uncertain = true
+      lane.uncertainLive += 1
+      retired += 1
+    }
+    if (retired === 0) return 0
+    for (const open of lane.leases) open.uncertain = true
+    this.#count(lease, 'uncertain_retirements')
+    this.#pump(lane)
+    return retired
+  }
+
   snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
     return this.#snapshot(this.#requireLease(leaseToken))
   }

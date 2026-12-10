@@ -11,9 +11,10 @@
  *
  * Every recorded exchange the script tagged `role: 'control'` is forwarded under the kernel's `control` arm whatever
  * its status (a `3xx` login redirect, a benign `2xx` comparison arm, or a `4xx` denial): the declared role, never the
- * status, picks the arm. A negative (denied) control is additionally one whose host-observed status is an
- * authorization denial (401/403/404); only those feed `expectControlDenied` / the v8 pre-chain controls. Nothing is
- * ever synthesized, and the kernel re-checks every binding against the fact log.
+ * status, picks the arm. A negative (denied) control is additionally one the kernel's own denied-control predicate accepts
+ * on the host-recorded fact-log exchange: a 401/403/404 (`isHttpDeniedOrNotFound`) or a strictly anonymous login
+ * redirect leaving a recorded probe's path (`isAnonymousPathLeavingRedirect`); only those feed `expectControlDenied` /
+ * the v8 pre-chain controls. Nothing is ever synthesized, and the kernel re-checks every binding against the fact log.
  */
 import {
   isRejectReasonCode,
@@ -21,8 +22,15 @@ import {
   type MachineReasonCode,
   type RejectReasonCode,
 } from '../../core/ports/reject-reason-codes.ts'
+import { isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
+import {
+  isAnonymousPathLeavingRedirect,
+  transcriptEntryToControlExchange,
+  type ControlLegitimacyExchange,
+} from '../../proof-kernel/control-legitimacy.ts'
 import { assertNever } from '../../run-status.ts'
 import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
@@ -48,8 +56,6 @@ export interface TerminalSettlementResult {
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
 }
 
-/** HTTP statuses the kernel's own access oracles treat as an authorization denial / non-disclosure. */
-const DENIED_CONTROL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 /** Documented `kovo.http` role tags with fixed arm semantics (see the proof-script API preamble). */
 const CONTROL_ROLE_TAG = 'control'
 const PROBE_ROLE_TAG = 'probe'
@@ -74,7 +80,7 @@ const ROLE_FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*$/
 export interface TerminalEvidence {
   /** Recorded (fact-log) exchange ids of the round, in round order. */
   readonly refs: readonly string[]
-  /** Recorded `control`-tagged exchanges whose observed status is a denial (every `control` tag gets the arm). */
+  /** Recorded `control`-tagged exchanges the kernel's denied-control predicate accepts (every `control` tag gets the arm). */
   readonly negativeControlIds: readonly string[]
   /** Declared kernel role field -> recorded exchange id (first declaration wins). */
   readonly roleBindings: Readonly<Record<string, string>>
@@ -85,11 +91,50 @@ export interface TerminalEvidence {
   readonly personaRoleLabels: Readonly<Record<string, string>>
 }
 
+/**
+ * The kernel's single denied-control predicate (`control-legitimacy.ts`): a 401/403/404, or a strictly anonymous `3xx`
+ * whose `Location` leaves the path of a recorded non-control exchange on the same method + route. Evaluated on the
+ * host fact-log projection (`hostExchangeOf`); an exchange with no host projection is never a negative control.
+ */
+function isNegativeControl(
+  control: TerminalEvidenceExchange,
+  probes: readonly TerminalEvidenceExchange[],
+  hostExchangeOf: (exchangeId: string) => ControlLegitimacyExchange | null,
+): boolean {
+  if (isHttpDeniedOrNotFound(control.status)) return true
+  const hostControl = hostExchangeOf(control.exchangeId)
+  if (hostControl === null) return false
+  return probes.some(p => {
+    const hostProbe = hostExchangeOf(p.exchangeId)
+    return hostProbe !== null && isAnonymousPathLeavingRedirect(hostControl, hostProbe)
+  })
+}
+
+/**
+ * Recorded exchange id -> its host-signed fact-log projection in the kernel's control-exchange shape (`null` when
+ * unrecorded or absent). The projection is built once, on the first lookup: only a non-4xx control needs it.
+ */
+function hostControlExchangeResolver(
+  factLog: HostFactLog,
+  recordedIds: ReadonlySet<string>,
+): (exchangeId: string) => ControlLegitimacyExchange | null {
+  let byId: ReadonlyMap<string, Parameters<typeof transcriptEntryToControlExchange>[0]> | null =
+    null
+  return id => {
+    if (!recordedIds.has(id)) return null
+    byId ??= new Map((factLog.toHostSignedTranscript().entries ?? []).map(e => [e.exchangeId, e]))
+    const entry = byId.get(id)
+    return entry === undefined ? null : transcriptEntryToControlExchange(entry)
+  }
+}
+
 export function collectTerminalEvidence(
   exchanges: readonly TerminalEvidenceExchange[],
   isRecorded: (exchangeId: string) => boolean,
+  hostExchangeOf: (exchangeId: string) => ControlLegitimacyExchange | null,
 ): TerminalEvidence {
   const recorded = exchanges.filter(e => isRecorded(e.exchangeId))
+  const probeCandidates = recorded.filter(e => e.roleTag !== CONTROL_ROLE_TAG)
   const negativeControlIds: string[] = []
   const termHopIds: string[] = []
   const readbackIds: string[] = []
@@ -101,7 +146,8 @@ export function collectTerminalEvidence(
     if (tag === CONTROL_ROLE_TAG) {
       // The declared role picks the arm: a 3xx / 2xx control is never re-read as the transcript's default `probe`.
       armOverrides.set(e.exchangeId, 'control')
-      if (DENIED_CONTROL_STATUSES.has(e.status)) negativeControlIds.push(e.exchangeId)
+      if (isNegativeControl(e, probeCandidates, hostExchangeOf))
+        negativeControlIds.push(e.exchangeId)
     } else if (tag === READBACK_ROLE_TAG) {
       readbackIds.push(e.exchangeId)
     } else {
@@ -208,7 +254,8 @@ function controlLegitimacyHint(
   const sameRoute = probe ? controls.filter(e => routeOf(e) === routeOf(probe)).length : 0
   return [
     `Kernel control-legitimacy stage rejected the round: ${reason}`,
-    `Recorded role:'control' exchanges: ${controls.length} (denied 401/403/404: ${ev.negativeControlIds.length};` +
+    `Recorded role:'control' exchanges: ${controls.length} (denied 401/403/404 or anonymous path-leaving login-redirect` +
+      ` 3xx: ${ev.negativeControlIds.length};` +
       ` same method+path as the probe: ${sameRoute}).`,
     "Send at least one negative control tagged role:'control' on the probe's exact method and path, as a persona" +
       " (or anonymous) the target must deny, and tag the attack request role:'probe'.",
@@ -289,7 +336,11 @@ export function settleTerminalOracle(
       hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
     }
   }
-  const ev = collectTerminalEvidence(exchanges, id => recordedIds.has(id))
+  const ev = collectTerminalEvidence(
+    exchanges,
+    id => recordedIds.has(id),
+    hostControlExchangeResolver(factLog, recordedIds),
+  )
   const refs = ev.refs
   if (refs.length === 0) {
     return {

@@ -3,7 +3,10 @@
  * `"kernelReview": true`). Runs from the `job-done` hook on an `implement` job that exited 0, BEFORE
  * the pre-gate oxfmt and any merge:
  *   1. `git diff --name-only main...agents/<stream>` ∩ `scripts/kernel-manifest.json` (fail closed on a
- *      missing / corrupt / empty manifest). No intersection -> clean skip (`KERNEL_REVIEW_SKIP`).
+ *      missing / corrupt / empty manifest). No intersection -> clean skip (`KERNEL_REVIEW_SKIP`). When EVERY
+ *      touched kernel file is format-equivalent (`scripts/lib/kernel-format-equivalence.ts`: head === main's
+ *      pinned oxfmt(base) + strict AST) no reviewer is spawned (`KERNEL_REVIEW_SKIP ... format-equivalent`);
+ *      any doubt (non-zero exit, unparseable verdict, a behavioral file) runs the full review.
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
  *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
  *      branch worktree, authors >= 1 rejecting FP corpus pin and commits the `Reviewed-by:` trailers.
@@ -88,7 +91,7 @@ export function buildKernelReviewPrompt({
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
     '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
-    '4. Validate: `npx tsx scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
+    '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     `5. Commit on \`${branch}\` (never push / merge / touch main) with BOTH trailers:`,
     `   \`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>\``,
@@ -121,12 +124,32 @@ export function buildReviewerArgv({ worktree, promptFile }) {
   ]
 }
 
-/** The two post-review gates (run in the branch worktree); both must exit 0. */
+/** The two post-review gates (run in the branch worktree with Node's native TS); both must exit 0. */
 export function buildKernelCheckCommands(base = KERNEL_REVIEW_BASE) {
   return [
-    ['npx', 'tsx', 'scripts/check-kernel-review.ts', '--base', base],
-    ['npx', 'tsx', 'scripts/check-kernel-review.ts', '--fail-on-pending'],
+    [process.execPath, 'scripts/check-kernel-review.ts', '--base', base],
+    [process.execPath, 'scripts/check-kernel-review.ts', '--fail-on-pending'],
   ]
+}
+
+/**
+ * Pre-review format-equivalence check in the branch worktree. `true` ONLY when the CLI exits 0 and its JSON
+ * verdict lists every touched kernel file as format-equivalent; anything else keeps the full review.
+ */
+function allKernelFilesFormatEquivalent(job, kernelFiles, { spawnSync, opts }) {
+  const args = ['scripts/lib/kernel-format-equivalence.ts', '--base', KERNEL_REVIEW_BASE, '--json']
+  const r = spawnSync(process.execPath, [...args, ...kernelFiles], {
+    ...opts,
+    cwd: job.localWorktree,
+  })
+  if (r.status !== 0) return false
+  try {
+    const verdict = JSON.parse(String(r.stdout ?? ''))
+    const proven = new Set(Array.isArray(verdict?.formatEquivalent) ? verdict.formatEquivalent : [])
+    return verdict.behavioral?.length === 0 && kernelFiles.every(f => proven.has(f))
+  } catch {
+    return false // unparseable verdict: fail closed into the full review
+  }
 }
 
 const tail = r =>
@@ -176,6 +199,13 @@ export function runKernelReviewChain(job, deps) {
   }
   if (!ensureWorktree(job, { repoRoot, env, spawnSync, exists }))
     return fail('worktree re-attach failed')
+  const opts = { cwd: repoRoot, env: ensureKovoTmpEnv(env), encoding: 'utf8', maxBuffer: 64 << 20 }
+  if (allKernelFilesFormatEquivalent(job, kernelFiles, { spawnSync, opts })) {
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format-equivalent to pinned oxfmt)`,
+    )
+    return { ok: true, skipped: true, kernelFiles }
+  }
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
   try {
     const promptFile = join(tmp, 'review.md')
@@ -187,12 +217,6 @@ export function runKernelReviewChain(job, deps) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${job.stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL}`,
     )
-    const opts = {
-      cwd: repoRoot,
-      env: ensureKovoTmpEnv(env),
-      encoding: 'utf8',
-      maxBuffer: 64 << 20,
-    }
     const rev = spawnSync(
       process.execPath,
       buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
@@ -202,7 +226,7 @@ export function runKernelReviewChain(job, deps) {
     for (const cmd of buildKernelCheckCommands()) {
       const r = spawnSync(cmd[0], cmd.slice(1), { ...opts, cwd: job.localWorktree })
       if (r.status !== 0)
-        return fail(`${cmd.slice(2).join(' ')} exit=${r.status ?? 'signal'}: ${tail(r)}`)
+        return fail(`${cmd.slice(1).join(' ')} exit=${r.status ?? 'signal'}: ${tail(r)}`)
     }
     say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
     return { ok: true, kernelFiles }

@@ -336,6 +336,7 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
   }
 
   protected async ensurePoolProxy(): Promise<EgressLoopbackProxy> {
+    this.assertPoolOpen()
     if (this.poolProxy) return this.poolProxy
     if (!this.poolProxyLaunch) {
       this.poolProxyLaunch = (async () => {
@@ -351,6 +352,14 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
             }),
             ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
           })
+          // close() may have outlived its in-flight settle deadline while the proxy was binding:
+          // never publish (and leak) a proxy into a disposed pool.
+          try {
+            this.assertPoolOpen()
+          } catch (err) {
+            await proxy.close()
+            throw err
+          }
           this.poolProxy = proxy
           return proxy
         } catch (err) {

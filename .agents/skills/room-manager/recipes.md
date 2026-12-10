@@ -15,7 +15,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" \
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob; --out written locally)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"
 
-# Live ops: SSH w1..w3 / Docker / SQLite / VM / verify-flip-gates.sh / arena-cluster-race.mjs
+# Live ops: SSH w1..w3 / Docker / SQLite / VM / verify-flip-gates.sh / ~/foundry/scripts/arena-cluster-race.mjs
 # (Bash,Read,Grep,Glob — no Edit/Write, ALWAYS local, current checkout, no commits; incompatible with --auto-merge/--kernel-review)
 node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode ops --out "$OUT"
 
@@ -48,7 +48,7 @@ node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode re
 - **Mode flags:** `implement` → `--permission-mode bypassPermissions`; `review` → `--safe-mode --tools "Read,Grep,Glob"`; `research` → `--safe-mode --tools "Read,Grep,Glob,Agent"` + read-only `explorer` agent (skips Worker Velocity preamble & ~26k hook/CLAUDE.md cache overhead); `ops` → `--permission-mode bypassPermissions --tools "Bash,Read,Grep,Glob"` (no Edit/Write). All add `--no-session-persistence --model opus --output-format stream-json --verbose`.
 - **Out-of-repo research/ops handoffs:** `--mode research` / `--mode ops` write `.kovo-handoff.json` to `$KOVO_DISPATCH_RESEARCH_HANDOFF_DIR` (default `$TMPDIR/kovo-research-handoffs/<repo>-<ts>-<pid>.kovo-handoff.json`); worker-registry key `research:<stream>:<pid>`.
 - **Live `stream-json` watchdog rejects:** any silent downgrade (`claude-opus-4-8`, `sonnet`, `haiku`, or any id other than pinned `claude-opus-5-5` / `claude-fable-5-2`), `safety_stops > 0`, `is_error`, refusal stops, `usage.fallback_credit != null`, or non-zero exit / missing result frame. Kills `claude` (`SIGTERM` → `SIGKILL`), leaves worktree untouched, writes `.kovo-handoff.json` (never commit it). On remote `exit 42`, rescues WIP commit back to `agents/<stream>` and prints `[kovo-dispatch] HANDOFF_IMMEDIATE job=<stream> exit=42 … worktree=<path> handoff=<path> log=<path>`.
-- **Per-worker memory cap:** each worker child (`claude` / OpenCode fallback) runs inside `systemd-run --user --scope` (`kovo-worker-<branch>-<ts>-<pid>`) under `kovo-workers.slice` with `MemoryMax` = `18G` on >= 64 GiB hosts else `12G` (`--mem-max <size>` / `KOVO_WORKER_MEM_MAX`; `--mem-tier heavy` = `32G` for benchmark/VM/dogfood) and `MemorySwapMax=0`; slice caps all workers at `64G` (`KOVO_WORKERS_MEM_MAX`). `status=oom exit=137` = memory-cap kill, **not** model failure: **never** escalate to Gemini Neon; split task or re-dispatch with `--mem-tier heavy`. Every DONE line logs `mem_peak=<bytes|-> mem_cap=<size|off>`. `KOVO_WORKER_MEM_CAP=0` opts out; no user bus (CI/macOS) warns once.
+- **Per-worker memory cap:** each worker child (`claude` / OpenCode fallback) runs inside `systemd-run --user --scope` (`kovo-worker-<branch>-<ts>-<pid>`) under `kovo-workers.slice` with `MemoryMax` = `18G` on >= 64 GiB hosts else `12G` (`KOVO_WORKER_MEM_MAX`, or `dispatch-worker.mjs --mem-tier heavy` = `32G` for benchmark/VM/dogfood — `kovo-dispatch.mjs` does not accept `--mem-tier`) and `MemorySwapMax=0`; slice caps all workers at `48G` local / `56G` headless (`KOVO_WORKERS_MEM_MAX`). `status=oom exit=137` = memory-cap kill, **not** model failure: **never** escalate to Gemini Neon; split task or re-run with `KOVO_WORKER_MEM_MAX=32G` / `dispatch-worker.mjs --mem-tier heavy`. Every DONE line logs `mem_peak=<bytes|-> mem_cap=<size|off>`. `KOVO_WORKER_MEM_CAP=0` opts out; no user bus (CI/macOS) warns once.
 
 ## 3. Tier 5 OpenCode Fallback & Manual Worktree Recovery
 
@@ -92,7 +92,7 @@ node scripts/kovo-dispatch-greening.mjs --gate-log <gate.log> [--opus-json <p0.j
   --out <dag.json> [--base-ref agents/c<N>-cutover]
 node scripts/kovo-dispatch.mjs --dag <dag.json> --auto-merge [--target-branch agents/c<N>-cutover]
 
-# Babysit every long run (multi-cell benchmark, arena-cluster-race.mjs, oss-dogfood-vm.sh, kovo-bench)
+# Babysit every long run (multi-cell benchmark, ~/foundry/scripts/arena-cluster-race.mjs, ~/foundry/scripts/oss-dogfood-vm.sh, ~/foundry/scripts/kovo-bench.ts)
 node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>
 
 # Live multi-tool provider canary before wide matrices (<60s)

@@ -11,7 +11,6 @@
  * port, and `/health` is only checked afterwards as a reachability confirmation.
  * `listenOnFreePort` is the in-process equivalent for `createKovoLocalServer` instances.
  */
-import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
@@ -19,6 +18,8 @@ import type { Server } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 
 export const HARDENED_NODE_FLAGS = [
   '--disable-proto=delete',
@@ -73,26 +74,6 @@ export async function listenOnFreePort<T extends { server: Server }>(
   }
 }
 
-/** SIGTERM, then SIGKILL after a grace period. Resolves once the child has exited. */
-export async function stopChild(
-  child: ChildProcess,
-  signal: NodeJS.Signals = 'SIGTERM',
-  graceMs = STOP_GRACE_MS,
-): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  const exited = once(child, 'exit')
-  child.kill(signal)
-  const timedOut = await Promise.race([
-    exited.then(() => false),
-    // unref: a pending kill-escalation timer must not keep the test process alive after exit.
-    delay(graceMs, true, { ref: false }),
-  ])
-  if (timedOut && child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGKILL')
-    await exited
-  }
-}
-
 export interface SpawnKovoServerOptions {
   dataDir: string
   /** Merged over `process.env`; `PORT` and `KOVO_DATA_DIR` are always set by the helper. */
@@ -105,7 +86,15 @@ export interface SpawnKovoServerOptions {
   port?: number
   portAttempts?: number
   readyTimeoutMs?: number
+  /**
+   * Registers a process-group kill (server + any grandchildren) with this host, e.g. `fromTest(t)` or a
+   * `RunScope`. Omitted: the caller owns teardown via `stop()` (which also kills the whole group).
+   */
+  teardown?: TeardownHost
 }
+
+/** Callers that pass no `teardown` host own the server's lifetime through `stop()`. */
+const CALLER_OWNED_TEARDOWN: TeardownHost = { defer: () => {} }
 
 export interface KovoServerProcess {
   readonly child: ChildProcess
@@ -165,15 +154,21 @@ export async function spawnKovoServer(options: SpawnKovoServerOptions): Promise<
     const port = options.port ?? (await allocatePort())
     const origin = `http://127.0.0.1:${port}`
     let output = ''
-    const child = spawn(
+    const { child, killGroup } = spawnDisposable(
+      options.teardown ?? CALLER_OWNED_TEARDOWN,
       process.execPath,
       [...(options.nodeArgs ?? HARDENED_NODE_FLAGS), options.entry ?? 'scripts/serve.ts'],
       {
         cwd: options.cwd ?? process.cwd(),
         env: { ...process.env, ...options.env, PORT: String(port), KOVO_DATA_DIR: options.dataDir },
         stdio: ['ignore', 'pipe', 'pipe'],
+        graceMs: STOP_GRACE_MS,
       },
     )
+    const stop = async (signal?: NodeJS.Signals): Promise<void> => {
+      await killGroup(signal)
+      if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
+    }
     child.stdout?.on('data', chunk => (output += String(chunk)))
     child.stderr?.on('data', chunk => (output += String(chunk)))
     const outcome = await awaitListening(child, port, () => output, timeoutMs)
@@ -186,10 +181,10 @@ export async function spawnKovoServer(options: SpawnKovoServerOptions): Promise<
         output: () => output,
         readBootstrapSecret: async () =>
           (await readFile(join(options.dataDir, 'bootstrap'), 'utf8')).trim(),
-        stop: signal => stopChild(child, signal),
+        stop,
       }
     }
-    await stopChild(child)
+    await stop()
     if (outcome.kind === 'failed') {
       throw new Error(`Kovo server failed to start on ${origin}: ${outcome.reason}.\n${output}`)
     }

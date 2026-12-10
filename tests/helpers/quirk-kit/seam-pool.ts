@@ -19,11 +19,12 @@
  * whose sends failed at the transport is an `infrastructure_failure` — never a vacuous clean (`0 FP`) pass.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
+import { RunScope, type TeardownHost } from '../../../src/server/core/fx/run-scope.ts'
+import { listenDisposable } from '../../../src/server/runtime/disposable-handles.ts'
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import type { InProcessServices } from '../../../src/server/app/in-process-execution-seam.ts'
 import { PersonaAuthManager } from '../../../src/server/boundary/auth/persona-auth.ts'
@@ -93,30 +94,18 @@ const trafficOf = (b: Binding): PoolTraffic => ({
 
 /** A loopback listener whose active binding is read per request (the atomic swap point). */
 interface Listener {
-  readonly server: Server
   readonly origin: string
-  readonly upgraded: Set<Duplex>
   active: Binding | null
   close(): Promise<void>
 }
 
-async function startListener(onUnbound: () => void): Promise<Listener> {
-  const upgraded = new Set<Duplex>()
+/**
+ * `listenDisposable` owns the socket lifecycle (`keepAliveTimeout = 0`, upgraded-socket + `closeAllConnections()`
+ * teardown on `host` disposal); with `Connection: close` every exchange also ends its socket.
+ */
+async function startListener(host: TeardownHost, onUnbound: () => void): Promise<Listener> {
   const server = createServer()
-  const listener: Listener = {
-    server,
-    origin: '',
-    upgraded,
-    active: null,
-    close: async () => {
-      for (const s of upgraded) s.destroy()
-      upgraded.clear()
-      server.closeAllConnections()
-      if (server.listening) await new Promise<void>(r => server.close(() => r()))
-    },
-  }
-  // With `Connection: close` every exchange ends its socket; the 0 keep-alive window is never entered.
-  server.keepAliveTimeout = 0
+  const listener: { active: Binding | null } = { active: null }
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     res.setHeader('connection', 'close')
     const bound = listener.active
@@ -136,8 +125,6 @@ async function startListener(onUnbound: () => void): Promise<Listener> {
       })
   })
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    upgraded.add(socket)
-    socket.once('close', () => upgraded.delete(socket))
     const bound = listener.active
     if (!bound?.app.upgrade) {
       if (!bound) onUnbound()
@@ -149,15 +136,8 @@ async function startListener(onUnbound: () => void): Promise<Listener> {
     bound.upgrades += 1
     bound.app.upgrade(req, socket, head)
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  return Object.assign(listener, { origin })
+  const { origin, close } = await listenDisposable(host, server)
+  return Object.assign(listener, { origin, close })
 }
 
 /** Reachability of one cell's fixture: it must have served traffic with zero transport failures. */
@@ -193,15 +173,15 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
   const storage = new Store(dataDir)
   const runtime = getAppRuntime({ dataDir, store: storage })
   let unbound = 0
+  const handles = new RunScope()
   const listeners: Listener[] = []
-  const lanes = new Set<Listener>()
   const free: number[] = []
   const waiters: ((slot: number) => void)[] = []
   let disposed = false
   const dispose = async (): Promise<void> => {
     if (disposed) return
     disposed = true
-    await Promise.all([...listeners, ...lanes].map(l => l.close()))
+    await handles.dispose()
     await runtime.canaryBroker.stopListener()
     await runtime.dispose()
     storage.close()
@@ -215,7 +195,7 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
     await seedEnabledModelProfile(storage)
     await runtime.canaryBroker.startListener({})
     for (let i = 0; i < size; i += 1) {
-      listeners.push(await startListener(() => void (unbound += 1)))
+      listeners.push(await startListener(handles, () => void (unbound += 1)))
       free.push(i)
     }
   } catch (err) {
@@ -255,10 +235,9 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
     },
     async ephemeral(app) {
       if (disposed) throw new Error('seam pool disposed')
-      const lane = await startListener(() => void (unbound += 1))
+      const lane = await startListener(handles, () => void (unbound += 1))
       const binding: Binding = { app, served: 0, upgrades: 0, handlerErrors: 0 }
       lane.active = binding
-      lanes.add(lane)
       let closing: Promise<void> | null = null
       return {
         origin: lane.origin,
@@ -266,7 +245,6 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
         close: () =>
           (closing ??= lane.close().finally(() => {
             lane.active = null
-            lanes.delete(lane)
           })),
       }
     },

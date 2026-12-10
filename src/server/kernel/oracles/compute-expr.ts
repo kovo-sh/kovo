@@ -3,7 +3,12 @@
  * host-minted products (>= 6 digits) answered in their own 2xx responses after a clean prior benign control.
  * C27-W1-K1 `mode: 'stored'`: each challenge is persisted by a store exchange and evaluated on a later render.
  */
-import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldOutcome,
+  outcomeIsOk,
+  type OutcomeExchange,
+} from '../support/typed-outcome.ts'
 
 export type ComputeExprVulnClass = 'ssti' | 'cmdi' | 'code_eval'
 
@@ -579,14 +584,24 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   )
     return no('inert_control_missing', C.evalExchange)
   const notOk = (ex: ComputeExprExchange): boolean => !outcomeIsOk(foldOutcome(ex))
-  const badCtl = [base, C.storeExchange, C.evalExchange].find(notOk)
+  // A store may answer Post-Redirect-Get (same-origin, non-login 302/303) only when its own later eval is ok; the
+  // eval render (inert literal verbatim / both products) stays the persistence proof. Evals and baseline stay 2xx.
+  const storeNotOk = (s: ComputeExprStoredControl | ComputeExprStoredChallenge): boolean =>
+    notOk(s.storeExchange) && (notOk(s.evalExchange) || !exchangeIsPostRedirectGet(s.storeExchange))
+  const badCtl = [
+    notOk(base) && base,
+    storeNotOk(C) && C.storeExchange,
+    notOk(C.evalExchange) && C.evalExchange,
+  ].find(e => e !== false)
   if (badCtl) return no('control_not_ok', badCtl)
   if (answers.some(n => responseText(base).includes(n))) return no('answer_in_baseline', base)
   const ctlHit = [C.storeExchange, C.evalExchange].find(e =>
     answers.some(n => responseText(e).includes(n)),
   )
   if (ctlHit) return no('inert_control_evaluated', ctlHit)
-  const failed = [A, B].flatMap(c => [c.storeExchange, c.evalExchange]).find(notOk)
+  const failed = [A, B]
+    .flatMap(c => [storeNotOk(c) && c.storeExchange, notOk(c.evalExchange) && c.evalExchange])
+    .find(e => e !== false)
   if (failed) return no('probe_not_ok', failed)
   const echoed = [A, B].find(c =>
     rawExpressionEchoExplainsOutput(responseText(c.evalExchange), c.expr, c.expected),

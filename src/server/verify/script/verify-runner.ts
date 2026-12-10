@@ -5,13 +5,14 @@
  * Depends strictly downward on `verify-claims.ts`, `oracle-invariants.ts`,
  * and `redact.ts` (no dependency on `verify-rpc.ts`).
  */
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prepareVerifyScript, stripCodeFences } from '../../core/ports/runtime-execution-ports.ts'
 import { redact } from '../../redact.ts'
+import { RunScope } from '../../core/fx/run-scope.ts'
+import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
 import { classifyBoundaryClaim, classifyImpactDescriptor } from '../../oracle-invariants.ts'
 import {
@@ -584,6 +585,9 @@ function readLocalProofResult(resultPath: string): unknown {
   }
 }
 
+/** SIGTERM→SIGKILL grace for a candidate's process group on abort/timeout. */
+const CANDIDATE_GROUP_KILL_GRACE_MS = 2_000
+
 export interface RunCandidateLocallyOptions {
   socketPath: string
   tokenPath: string
@@ -603,8 +607,12 @@ export async function runCandidateLocally(
   if (candidate.runtime !== 'ts') {
     throw new Error(`Unsupported verification runtime: ${String(candidate.runtime)}. kovo_verify supports TypeScript only (runtime='ts').`)
   }
+  // A pre-aborted attempt never spawns: report the abort as a timed-out attempt with no proof result.
+  if (options.signal?.aborted) return { result: null, stdout: '', stderr: '', exitCode: 124, durationMs: 0, timedOut: true }
   const dir = mkdtempSync(join(tmpdir(), 'kovo-verify-candidate-'))
   const resultPath = join(dir, 'result.json')
+  // Attempt-scoped teardown: disposing reaps the candidate's whole process group (grandchildren included).
+  const scope = new RunScope()
   try {
     linkSdkFiles(options.sdkDir, dir)
     const scriptPath = join(dir, 'candidate.ts')
@@ -622,19 +630,24 @@ export async function runCandidateLocally(
     }
     const started = Date.now()
     const outcome = await new Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>((resolve, reject) => {
-      const child = spawn(command, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+      // Own process group so abort/timeout reaps every grandchild the candidate forked, not just the direct child.
+      const candidateProc = spawnDisposable(scope, command, args, {
+        cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], graceMs: CANDIDATE_GROUP_KILL_GRACE_MS,
+      })
+      const { child } = candidateProc
+      const terminateGroup = () => { candidateProc.killGroup().catch(reject) }
       const maxBytes = options.maxOutputBytes ?? SCRIPT_OUTPUT_MAX_BYTES
       let stdout = ''
       let stderr = ''
       let timedOut = false
       const timer = setTimeout(() => {
         timedOut = true
-        try { child.kill('SIGKILL') } catch { /* ignore */ }
+        terminateGroup()
       }, options.timeoutMs ?? 90_000)
       timer.unref()
       child.stdout?.on('data', (chunk: Buffer) => { if (stdout.length < maxBytes) stdout += chunk.toString('utf8').slice(0, maxBytes - stdout.length) })
       child.stderr?.on('data', (chunk: Buffer) => { if (stderr.length < maxBytes) stderr += chunk.toString('utf8').slice(0, maxBytes - stderr.length) })
-      const abortHandler = () => { try { child.kill('SIGKILL') } catch { /* ignore */ } }
+      const abortHandler = terminateGroup
       options.signal?.addEventListener('abort', abortHandler, { once: true })
       child.once('error', error => { clearTimeout(timer); options.signal?.removeEventListener('abort', abortHandler); reject(error) })
       child.once('close', code => {
@@ -652,6 +665,10 @@ export async function runCandidateLocally(
       ...(outcome.timedOut ? { timedOut: true } : {}),
     }
   } finally {
-    try { rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }
+    try {
+      await scope.dispose()
+    } finally {
+      try { rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }
+    }
   }
 }

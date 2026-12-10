@@ -235,6 +235,7 @@ describe('wired workspace over the production seam bridge', () => {
       transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
     }
     const result = await runMinimalCodingWorker({
+      role: { kind: 'child', mode: 'verify', brief: '' } as const,
       rt: runtime,
       llm: scriptedLlm([
         call(explore),
@@ -387,6 +388,7 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
       const explore = "kovo-run <<'EOF'\nawait kovo.http('victim', 'GET /big')\nEOF"
       const transcript: RuntimeTranscriptTurn[] = []
       const result = await runMinimalCodingWorker({
+        role: { kind: 'child', mode: 'verify', brief: '' } as const,
         rt: {
           ...rt,
           transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
@@ -421,6 +423,7 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
       assert.equal(closedSessions, 1)
     } finally {
       rt.dispose()
+      server.closeAllConnections()
       await new Promise(r => server.close(r))
     }
   })

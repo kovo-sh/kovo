@@ -7,7 +7,7 @@
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -16,6 +16,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const kg = await load('scripts/lib/kovo-dispatch-kernel-guard.mjs')
 const kd = await load('scripts/kovo-dispatch.mjs')
+const krv = await load('scripts/lib/kovo-dispatch-kernel-review.mjs')
+const fmtEq = await load('scripts/lib/kernel-format-equivalence.ts')
 
 const GIT_ENV = {
   ...process.env,
@@ -251,5 +253,126 @@ describe('kovo-dispatch --allow-kernel / "allowKernel" parsing and plan', () => 
     assert.equal(plan({ allowKernel: false }, true).allowKernel, false)
     assert.equal(plan({ allowKernel: true }, false).allowKernel, true)
     assert.equal(plan({ mode: 'research' }, true).allowKernel, false)
+  })
+})
+
+describe('R3-05 lane: format-equivalence pre-check + oxfmt before review', () => {
+  const NON_CANONICAL = "export function gate(a: any) { return (a?.b) === 'x'; }\n"
+
+  /** main pins the real oxfmt + config; agents/feat rewrites the kernel file with exactly oxfmt(base). */
+  function fmtRepo(t: TestContext, head: (formatted: string) => string) {
+    const pin = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).devDependencies
+      .oxfmt
+    const s = setup(t, ['docs/note.md'])
+    const write = (file: string, body: string) => {
+      mkdirSync(dirname(join(s.repo, file)), { recursive: true })
+      writeFileSync(join(s.repo, file), body)
+    }
+    s.git('checkout', '-q', 'main')
+    write('package.json', JSON.stringify({ name: 'fx', devDependencies: { oxfmt: pin } }))
+    write('.oxfmtrc.json', readFileSync(join(REPO_ROOT, '.oxfmtrc.json'), 'utf8'))
+    write('.gitignore', 'node_modules\nscripts/lib/\n')
+    write(KERNEL_FILE, NON_CANONICAL)
+    s.git('add', '-A')
+    s.git('commit', '-q', '-m', 'kernel base')
+    s.git('checkout', '-q', 'agents/feat')
+    s.git('rebase', '-q', 'main')
+    const formatted = fmtEq.formatWithPinnedOxfmt(REPO_ROOT, [
+      { path: KERNEL_FILE, content: NON_CANONICAL },
+    ])
+    assert.ok(formatted.ok)
+    write(KERNEL_FILE, head(formatted.value[0]))
+    s.git('commit', '-q', '-am', 'style: oxfmt kernel file')
+    symlinkSync(join(REPO_ROOT, 'node_modules'), join(s.repo, 'node_modules'))
+    mkdirSync(join(s.repo, 'scripts/lib'), { recursive: true })
+    const cli = 'scripts/lib/kernel-format-equivalence.ts'
+    symlinkSync(join(REPO_ROOT, cli), join(s.repo, cli))
+    return { ...s, job: { ...s.job, localWorktree: s.repo } }
+  }
+
+  /** Real spawnSync for git / the format-equivalence CLI; records (never runs) reviewer + gate spawns. */
+  function guardedSpawn() {
+    const blocked: string[] = []
+    const spawn = (cmd: string, args: string[], opts: object) => {
+      const line = [cmd, ...args].join(' ')
+      if (cmd === 'git' || line.includes('kernel-format-equivalence.ts'))
+        return spawnSync(cmd, args, opts)
+      blocked.push(line)
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    return { blocked, spawn }
+  }
+
+  test('real process: an all-format-equivalent kernel branch spawns NO Opus reviewer', t => {
+    const s = fmtRepo(t, formatted => formatted)
+    const g = guardedSpawn()
+    const lines: string[] = []
+    const r = krv.runKernelReviewChain(s.job, {
+      repoRoot: s.repo,
+      env: GIT_ENV,
+      say: (l: string) => lines.push(l),
+      spawnSync: g.spawn,
+    })
+    assert.deepEqual([r.ok, r.skipped, r.kernelFiles], [true, true, [KERNEL_FILE]])
+    assert.deepEqual(g.blocked, [], 'no reviewer / gate spawned')
+    assert.match(
+      lines.join('\n'),
+      /KERNEL_REVIEW_SKIP job=feat \(1 kernel file\(s\) format-equivalent/,
+    )
+  })
+
+  test('real process: a behavioral edit hidden in a reformat still spawns the pinned reviewer + node gates', t => {
+    const s = fmtRepo(t, formatted => formatted.replace("'x'", "'y'"))
+    const g = guardedSpawn()
+    const r = krv.runKernelReviewChain(s.job, {
+      repoRoot: s.repo,
+      env: GIT_ENV,
+      spawnSync: g.spawn,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.skipped, undefined)
+    assert.ok(
+      g.blocked.some(l => l.includes('scripts/dispatch-worker.mjs')),
+      g.blocked.join('\n'),
+    )
+    const gates = g.blocked.filter(l => l.includes('scripts/check-kernel-review.ts'))
+    assert.deepEqual(gates, [
+      `${process.execPath} scripts/check-kernel-review.ts --base main`,
+      `${process.execPath} scripts/check-kernel-review.ts --fail-on-pending`,
+    ])
+  })
+
+  async function order(t: TestContext, lane: { kernelLane: boolean }) {
+    const s = setup(t, [KERNEL_FILE])
+    const dir = tmp(t, 'kovo-kg-order-')
+    const resultsDir = join(dir, 'results')
+    mkdirSync(resultsDir)
+    const ctxJob = {
+      ...s.job,
+      out: null,
+      autoMerge: true,
+      deferMerge: true,
+      kernelReview: true,
+      allowKernel: true,
+      ...lane,
+    }
+    writeFileSync(
+      join(dir, 'ctx.json'),
+      JSON.stringify({ repoRoot: s.repo, resultsDir, jobs: { feat: ctxJob } }),
+    )
+    const seen: string[] = []
+    const code = await kd.runJobDoneWithResume(['--ctx', join(dir, 'ctx.json')], {
+      env: { ...GIT_ENV, JOB_NAME: 'feat', JOB_EXIT: '0' },
+      stderr: { write: () => {} },
+      preGateOxfmt: () => seen.push('oxfmt'),
+      runKernelReview: () => (seen.push('review'), { ok: true }),
+    })
+    assert.equal(code, 0)
+    return seen
+  }
+
+  test('kernel lane: PRE_GATE_OXFMT runs BEFORE the R3-05 review (reviewed bytes === merged bytes)', async t => {
+    assert.deepEqual(await order(t, { kernelLane: true }), ['oxfmt', 'review'])
+    assert.deepEqual(await order(t, { kernelLane: false }), ['review', 'oxfmt'])
   })
 })

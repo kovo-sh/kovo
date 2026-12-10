@@ -158,7 +158,11 @@ export async function startStructuralTwin(): Promise<SynthTargetHandle> {
         [origin, 'GET', '/api/tenants/:tenant/records'],
       ],
     },
-    stop: () => new Promise<void>(done => server.close(() => done())),
+    stop: () =>
+      new Promise<void>((done, fail) => {
+        server.close(err => (err ? fail(err) : done()))
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -260,32 +264,35 @@ function intFlag(values: CliValues, key: string, fallback: number): number {
   return n
 }
 
+/** Run every closer even when one throws or rejects; rethrow the first failure only after all have settled. */
+async function closeAll(closers: ReadonlyArray<(() => Promise<void>) | undefined>): Promise<void> {
+  const results = await Promise.allSettled(closers.map(async close => close?.()))
+  const failed = results.find(r => r.status === 'rejected')
+  if (failed) throw failed.reason
+}
+
 async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Promise<T>) {
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  // One worker slot (tape determinism) is pinned by the shared harness env (`runSynthExecution`, HARNESS_ENV).
-  let handle: SynthTargetHandle
-  if (typeof values.target === 'string') {
-    const mod = await import(pathToFileURL(resolve(values.target)).href)
-    if (typeof mod.startSynthTarget !== 'function')
-      throw new UsageError('--target module must export startSynthTarget()')
-    handle = (await mod.startSynthTarget()) as SynthTargetHandle
-  } else handle = await startStructuralTwin()
-  const server = await createSynthLlmServer()
+  // Validate every flag BEFORE any listener starts: a usage error must never leave a live handle behind.
   const chaosRate = values['chaos-rate'] === undefined ? 0.3 : Number(values['chaos-rate'])
   if (!(chaosRate >= 0 && chaosRate <= 1)) throw new UsageError('--chaos-rate must be in [0, 1]')
   const timeoutMs = intFlag(values, 'timeout-ms', 20_000)
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  // One worker slot (tape determinism) is pinned by the shared harness env (`runSynthExecution`, HARNESS_ENV).
+  let handle: SynthTargetHandle | undefined
+  let server: SynthLlmServer | undefined
   try {
-    return await body({
-      server,
-      handle,
-      chaosRate,
-      failover: values.failover === true,
-      timeoutMs,
-      seq: 0,
-    })
+    if (typeof values.target === 'string') {
+      const mod = await import(pathToFileURL(resolve(values.target)).href)
+      if (typeof mod.startSynthTarget !== 'function')
+        throw new UsageError('--target module must export startSynthTarget()')
+      handle = (await mod.startSynthTarget()) as SynthTargetHandle
+    } else handle = await startStructuralTwin()
+    server = await createSynthLlmServer()
+    const failover = values.failover === true
+    return await body({ server, handle, chaosRate, failover, timeoutMs, seq: 0 })
   } finally {
-    await server.close()
-    await handle.stop()
+    const [s, h] = [server, handle]
+    await closeAll([s && (() => s.close()), h && (() => h.stop())])
   }
 }
 
@@ -530,36 +537,40 @@ async function cmdServe(values: CliValues, emit: Emit): Promise<number> {
   const bits = new Set<string>()
   const sessionId = typeof values.session === 'string' ? values.session : `warm-${seed}`
   const server = await createSynthLlmServer()
-  server.registerSession(sessionId, {
-    policy: coverageProbe(policy, bits),
-    seed,
-    ...(manifest ? { manifest } : {}),
-  })
-  const fwd =
-    values.port === undefined ? null : await forwardPort(intFlag(values, 'port', 0), server.port)
-  const endpoint = server
-    .baseUrlFor(sessionId)
-    .replace(`:${server.port}/`, `:${fwd?.port ?? server.port}/`)
-  const dataDir = typeof values['data-dir'] === 'string' ? resolve(values['data-dir']) : null
-  let profileId: string | null = null
-  if (dataDir) {
-    const { Store } = await import('../src/server/store.ts')
-    const storage = new Store(dataDir)
-    try {
-      profileId = await seedLoopbackProfile(storage, endpoint, `Synth-LLM ${policyId} seed ${seed}`)
-    } finally {
-      storage.close()
+  let fwd: Awaited<ReturnType<typeof forwardPort>> | null = null
+  try {
+    server.registerSession(sessionId, {
+      policy: coverageProbe(policy, bits),
+      seed,
+      ...(manifest ? { manifest } : {}),
+    })
+    if (values.port !== undefined) fwd = await forwardPort(intFlag(values, 'port', 0), server.port)
+    const endpoint = server
+      .baseUrlFor(sessionId)
+      .replace(`:${server.port}/`, `:${fwd?.port ?? server.port}/`)
+    const dataDir = typeof values['data-dir'] === 'string' ? resolve(values['data-dir']) : null
+    let profileId: string | null = null
+    if (dataDir) {
+      const { Store } = await import('../src/server/store.ts')
+      const storage = new Store(dataDir)
+      try {
+        const name = `Synth-LLM ${policyId} seed ${seed}`
+        profileId = await seedLoopbackProfile(storage, endpoint, name)
+      } finally {
+        storage.close()
+      }
     }
+    const env = { KOVO_ALLOW_LOCAL_MODEL: '1' }
+    emit({ command: 'serve', endpoint, sessionId, dataDir, profileId, policy: policyId, seed, env })
+    await new Promise<void>(done => (process.once('SIGTERM', done), process.once('SIGINT', done)))
+    const { requests, sseStreamsCompleted } = server.getTelemetry(sessionId)
+    emit({ event: 'shutdown', requests, sseStreamsCompleted, coverageBits: bits.size })
+    return 0
+  } finally {
+    // Setup failures (port in use, profile seeding) must still release both listeners, or the CLI never exits.
+    const f = fwd
+    await closeAll([f ? () => f.close() : undefined, () => server.close()])
   }
-  const env = { KOVO_ALLOW_LOCAL_MODEL: '1' }
-  emit({ command: 'serve', endpoint, sessionId, dataDir, profileId, policy: policyId, seed, env })
-  await new Promise<void>(done => (process.once('SIGTERM', done), process.once('SIGINT', done)))
-  const t = server.getTelemetry(sessionId)
-  await fwd?.close()
-  await server.close()
-  const { requests, sseStreamsCompleted } = t
-  emit({ event: 'shutdown', requests, sseStreamsCompleted, coverageBits: bits.size })
-  return 0
 }
 
 const COMMANDS: Readonly<Record<string, (v: CliValues, emit: Emit) => Promise<number>>> = {
@@ -603,5 +614,12 @@ export async function main(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  // Parent liveness: a node parent that opened an IPC channel owns this process. Its death by any signal (SIGKILL
+  // included, when no teardown hook runs) disconnects the channel, which is treated as SIGTERM: `serve` shuts down
+  // cleanly, `run`/`soak` terminate, never an orphan. The unref'd channel never keeps the event loop alive.
+  if (process.channel) {
+    process.channel.unref()
+    process.once('disconnect', () => void process.kill(process.pid, 'SIGTERM'))
+  }
   main(process.argv.slice(2)).then(code => void (process.exitCode = code))
 }

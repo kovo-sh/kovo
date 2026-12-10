@@ -14,7 +14,8 @@
  */
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
@@ -93,6 +94,8 @@ export function buildHermeticTestEnv(
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
   env.NODE_OPTIONS = options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS
+  // Operator-selected leak-detector mode reaches the child's `--import` preload.
+  if (baseEnv.KOVO_LEAK_DETECT !== undefined) env.KOVO_LEAK_DETECT = baseEnv.KOVO_LEAK_DETECT
 
   if (options.extraEnv) {
     for (const [key, val] of Object.entries(options.extraEnv)) {
@@ -134,12 +137,25 @@ export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix = '
   return dir
 }
 
+/** Handle-leak detector preload (`KOVO_LEAK_DETECT=enforce|report|off`, default `report`). */
+export const LEAK_DETECTOR_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'leak-detector-preload.ts')
+
+/**
+ * Preload args for the leak detector: only when the preload ships in this checkout (gate fixture
+ * repos copy `runtime-profile.ts` alone) and the operator has not opted out.
+ */
+function leakDetectorImportArgs(env: NodeJS.ProcessEnv): string[] {
+  if (env.KOVO_LEAK_DETECT === 'off' || !existsSync(LEAK_DETECTOR_PRELOAD_PATH)) return []
+  return ['--import', LEAK_DETECTOR_PRELOAD_PATH]
+}
+
 export function buildHermeticNodeTestArgs(
   testFile: string,
   extraTestArgs: readonly string[] = [],
 ): string[] {
   return [
     ...PRODUCTION_NODE_FLAGS,
+    ...leakDetectorImportArgs(process.env),
     '--test',
     '--test-isolation=none',
     '--test-reporter=tap',

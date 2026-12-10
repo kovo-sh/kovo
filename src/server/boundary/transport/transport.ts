@@ -258,7 +258,15 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     session.once('error', forget)
     session.once('goaway', forget)
 
-    await awaitH2Connect(session, signal)
+    try {
+      await awaitH2Connect(session, signal)
+    } catch (err) {
+      // Abort/handshake failure: never leave a half-open session or raw socket in the pool.
+      forget()
+      session.destroy()
+      socket.destroy()
+      throw err
+    }
     return session
   }
 

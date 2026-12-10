@@ -43,8 +43,8 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 ## 2. The 5 Standing Velocity Primitives (Continuous AIMD Feeder)
 
 1. **Persistent on-disk queue on EVERY wakeup / post-compaction turn:** `~/.config/kovo/recall-queue.md` + `node scripts/recall-feeder.mjs status`. Compaction never resets the queue.
-2. **`$0` 5-second auto-forensics after every live probe:** `scripts/wave-forensics-summary.mjs` **(planned)** over persisted `kovo.sqlite` (`top_rejected_attempts` tuples; until landed, structured `node -e` queries — never raw logs).
-3. **Rolling per-app verification on merge:** replay app's `$0` 3s cassette → 5-min single-app live micro-probe right after merge; save full multi-app waves for milestone certs.
+2. **`$0` 5-second auto-forensics after every live probe:** `node scripts/wave-forensics-summary.mjs --runs-dir <dir>` over persisted `kovo.sqlite` (`top_rejected_attempts` tuples — never raw logs).
+3. **Rolling per-app verification on merge:** replay app's `$0` 3s cassette (`scripts/warm-farm-cassette-replay.mjs`) → 5-min single-app live micro-probe (`scripts/rolling-app-probe.mjs`) right after merge; save full multi-app waves for milestone certs.
 4. **Rolling `merge-batch.mjs` sweeps:** batch 3–5 non-kernel branches into one ~60s gate (`node scripts/merge-batch.mjs <b1> … <b5> --remote-gate auto`, `O(log N)` bisect on FAIL).
 5. **R3-05 optimistic post-merge kernel review:** merge micro-scoped kernel PR (`<= 250–300` LOC pure core) on `Post-review: pending <review-id>` and immediately background `scripts/kernel-redblue-loop.mjs` to close within 24h ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)).
 

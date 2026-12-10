@@ -12,6 +12,8 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { defaultResolveHost, isPublicIpAddress } from '../boundary/egress/gateway-address.ts'
+import { RunScope } from '../core/fx/run-scope.ts'
+import { listenDisposable } from '../runtime/disposable-handles.ts'
 
 export interface RegistryEgressProxy {
   /** Denied CONNECT/HTTP attempts so far (`host:port` + reason), surfaced in Tier-3 results. */
@@ -50,6 +52,7 @@ export async function startRegistryEgressProxy(
   const dial = options.dial ?? ((address: string, port: number) => connect({ host: address, port }))
   const denials: string[] = []
   const sockets = new Set<Duplex>()
+  let closed = false
 
   const deny = (socket: Duplex, target: string, reason: string, status = '403 Forbidden'): void => {
     denials.push(`${target}: ${reason}`)
@@ -67,6 +70,11 @@ export async function startRegistryEgressProxy(
     if (!allowed.has(target.host))
       return deny(client, label, 'host not on public-registry allowlist')
     const addresses = await resolveHost(target.host)
+    // close() may have run during DNS resolution: never dial upstream for an already-torn-down proxy.
+    if (closed) {
+      client.destroy()
+      return
+    }
     if (addresses.length === 0)
       return deny(client, label, 'DNS returned no addresses', '502 Bad Gateway')
     const nonPublic = addresses.find(address => !isPublicIpAddress(address))
@@ -101,19 +109,16 @@ export async function startRegistryEgressProxy(
     })
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(options.socketPath, () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
+  // The proxy owns its listener scope: raw/CONNECT sockets are tracked there and close() is deadline-bounded.
+  const scope = new RunScope()
+  await listenDisposable(scope, server, { socketPath: options.socketPath })
   chmodSync(options.socketPath, 0o666)
   return {
     denials,
     close: async () => {
+      closed = true
       for (const socket of sockets) socket.destroy()
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await scope.dispose()
     },
   }
 }

@@ -1,0 +1,284 @@
+/**
+ * merge-batch K-node sharded remote gate (scripts/lib/remote-sharded-gate.mts), hermetic, < 5s:
+ * real shard child processes (process groups, barrier-proven parallel fan-out, real cancellation),
+ * the real aggregation over `remote-sharded-gate.mjs`, and the makeDefaultGate wiring in merge-batch.mjs.
+ */
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  defaultShardedGateDeps,
+  remoteShardArgv,
+  runShardedRemoteGate,
+  type Shard,
+  type ShardNode,
+  type ShardPlan,
+  type ShardedGateDeps,
+  type ShardedGateRequest,
+} from '../scripts/lib/remote-sharded-gate.mts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
+const GATE = 'bash scripts/worker-gate.sh'
+const SHA_A = 'a'.repeat(40)
+const SHA_B = 'b'.repeat(40)
+
+/** A fake shard: records its pid, waits until every sibling started (parallel barrier), then acts. */
+const SHARD_JS = `
+const fs = require('node:fs')
+const [dir, spec, files, mode, total] = process.argv.slice(1)
+const tag = spec.replace('/', '_')
+fs.writeFileSync(dir + '/pid-' + tag, String(process.pid))
+const t0 = Date.now()
+const started = () => fs.readdirSync(dir).filter(f => f.startsWith('pid-')).length
+const go = () => {
+  if (started() < Number(total)) {
+    if (Date.now() - t0 > 3000) { console.log('barrier timeout: shards ran serially'); process.exit(9) }
+    return setTimeout(go, 10)
+  }
+  if (mode === 'hang') return setInterval(() => {}, 1000)
+  if (mode === 'unreachable') process.exit(75)
+  if (mode === 'fail') {
+    console.log('Failing test files (unlisted failures):')
+    console.log('  FAIL tests/shard-two-broken.test.ts (1 unlisted / 4 cases, 12ms) — assertion')
+    console.log('worker-gate: FAIL (3s)')
+    process.exit(1)
+  }
+  console.log('worker-gate shard: ' + spec + ' (static/tsc/unwired run only on shard 1)')
+  console.log('Fast-test summary (1.0s): ' + files + '/' + files + ' files passed, 0 failed ' +
+    '(10/10 cases passed, 0 unlisted fail, 0 quarantined fail, 0 skipped)')
+  console.log('')
+  console.log('worker-gate: PASS (1s)')
+}
+go()
+`
+
+const nodeOf = (i: number): ShardNode => ({
+  name: `kovo-worker-${i}`,
+  host: `w${i}`,
+  leaseId: `L${i}`,
+})
+
+function harness(t: TestContext, opts: { nodes: number; modes?: string[]; plan?: ShardPlan }) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-sharded-gate-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const barrier = join(dir, 'barrier')
+  spawnSync('mkdir', [barrier])
+  const nodes = Array.from({ length: opts.nodes }, (_, i) => nodeOf(i + 1))
+  const released: string[] = []
+  const heartbeats: string[] = []
+  const stopped: string[] = []
+  const argvs: string[][] = []
+  const planned: number[] = []
+  const logs: string[] = []
+  const expected = Object.fromEntries(nodes.map((_, i) => [`${i + 1}/${opts.nodes}`, 2]))
+  const deps: ShardedGateDeps = {
+    ...defaultShardedGateDeps(),
+    placeNodes: async want => nodes.slice(0, want),
+    release: n => void released.push(n.leaseId),
+    heartbeat: n => {
+      heartbeats.push(n.leaseId)
+      return () => void stopped.push(n.leaseId)
+    },
+    planShards: async (_req, total) => {
+      planned.push(total)
+      return opts.plan ?? { kind: 'planned', files: 2 * total, expected }
+    },
+    shardArgv: (req: ShardedGateRequest, shard: Shard) => {
+      argvs.push(remoteShardArgv(req, shard))
+      const i = Number(shard.spec.split('/')[0]) - 1
+      const mode = opts.modes?.[i] ?? 'pass'
+      return [
+        process.execPath,
+        '-e',
+        SHARD_JS,
+        barrier,
+        shard.spec,
+        '2',
+        mode,
+        String(nodes.length),
+      ]
+    },
+    log: m => void logs.push(m),
+  }
+  const req: ShardedGateRequest = {
+    repo: dir,
+    baseSha: SHA_A,
+    tipSha: SHA_B,
+    baseRef: 'main',
+    label: 'batch',
+    logPath: join(dir, 'gate.log'),
+    gateCmd: GATE,
+  }
+  const pidOf = (spec: string) =>
+    Number(readFileSync(join(barrier, `pid-${spec.replace('/', '_')}`), 'utf8'))
+  return { deps, req, released, heartbeats, stopped, argvs, planned, logs, pidOf }
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('3 healthy nodes fan out --shard 1/3, 2/3, 3/3 in parallel; only the worker-gate shard contract splits work', async t => {
+  const h = harness(t, { nodes: 3 })
+  const r = await runShardedRemoteGate(h.req, h.deps)
+  assert.ok(r, 'sharded gate ran')
+  assert.deepEqual(
+    [r.ok, r.rc, r.host],
+    [true, 0, 'sharded:kovo-worker-1+kovo-worker-2+kovo-worker-3'],
+  )
+  assert.deepEqual(h.planned, [3])
+  const cmds = h.argvs.map(a => a[a.indexOf('--gate-cmd') + 1])
+  assert.deepEqual(
+    cmds.map(c => c.replace(/^.*worker-gate\.sh /, '')),
+    ['--shard 1/3', '--shard 2/3', '--shard 3/3'],
+    'static/tsc/unwired are worker-gate --shard 1/K only; shards 2..K run their fast-test slice',
+  )
+  for (const c of cmds)
+    assert.match(c, /KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 bash scripts\/worker-gate\.sh/)
+  assert.deepEqual(
+    h.argvs.map(a => [
+      a[2],
+      a[a.indexOf('--host') + 1],
+      a[a.indexOf('--sha') + 1],
+      a.includes('--full'),
+    ]),
+    [1, 2, 3].map(i => ['remote-gate', `w${i}`, SHA_B, true]),
+  )
+  const log = readFileSync(h.req.logPath, 'utf8')
+  assert.match(log, /\[sharded-gate\] PASS/)
+  assert.doesNotMatch(log, /barrier timeout/, 'every shard started before any finished')
+  assert.deepEqual(h.released.sort(), ['L1', 'L2', 'L3'])
+  assert.deepEqual(h.stopped.sort(), ['L1', 'L2', 'L3'])
+})
+
+test('1 healthy node falls back cleanly to the single-node gate (lease released, nothing spawned)', async t => {
+  const h = harness(t, { nodes: 1 })
+  assert.equal(await runShardedRemoteGate(h.req, h.deps), null)
+  assert.deepEqual([h.released, h.planned, h.argvs.length, h.heartbeats], [['L1'], [], 0, []])
+  assert.match(h.logs.join('\n'), /sharded gate skipped .*1 headless node\(s\).*single-node gate/)
+  const custom = harness(t, { nodes: 3 })
+  assert.equal(await runShardedRemoteGate({ ...custom.req, gateCmd: 'true' }, custom.deps), null)
+  assert.deepEqual(custom.released, [], 'a custom gate command never places shard nodes')
+  const narrow = harness(t, {
+    nodes: 2,
+    plan: { kind: 'fallback', reason: "gate scope 'tests' is not full" },
+  })
+  assert.equal(await runShardedRemoteGate(narrow.req, narrow.deps), null)
+  assert.deepEqual([narrow.argvs.length, narrow.released.sort()], [0, ['L1', 'L2']])
+})
+
+test('shard 2 failure cancels sibling shards and surfaces the exact failing test in the combined log', async t => {
+  const h = harness(t, { nodes: 3, modes: ['hang', 'fail', 'hang'] })
+  const t0 = Date.now()
+  const r = await runShardedRemoteGate(h.req, h.deps)
+  assert.ok(Date.now() - t0 < 4000, 'siblings were cancelled, not awaited')
+  assert.ok(r)
+  assert.deepEqual([r.ok, r.rc], [false, 1])
+  assert.ok(!alive(h.pidOf('1/3')) && !alive(h.pidOf('3/3')), 'sibling shard processes are gone')
+  const log = readFileSync(h.req.logPath, 'utf8')
+  const head = log.split('\n==== ')[0]
+  assert.match(head, /FAIL: shard 2\/3 @ kovo-worker-2 exited 1; siblings cancelled/)
+  assert.match(head, /FAIL tests\/shard-two-broken\.test\.ts \(1 unlisted \/ 4 cases/)
+  assert.match(log, /==== shard 1\/3 @ kovo-worker-1 \(exit \d+, cancelled\)/)
+  assert.deepEqual(h.released.sort(), ['L1', 'L2', 'L3'])
+})
+
+test('an unreachable shard node (exit 75) cancels siblings and falls back to the single-node gate', async t => {
+  const h = harness(t, { nodes: 2, modes: ['hang', 'unreachable'] })
+  assert.equal(await runShardedRemoteGate(h.req, h.deps), null)
+  assert.ok(!alive(h.pidOf('1/2')))
+  assert.match(readFileSync(h.req.logPath, 'utf8'), /shard 2\/2 node kovo-worker-2 unreachable/)
+  assert.deepEqual(h.released.sort(), ['L1', 'L2'])
+})
+
+test('a shard that exits 0 without its planned fast-test count fails closed (aggregateGateShards)', async t => {
+  const h = harness(t, {
+    nodes: 2,
+    plan: { kind: 'planned', files: 5, expected: { '1/2': 2, '2/2': 3 } },
+  })
+  const r = await runShardedRemoteGate(h.req, h.deps)
+  assert.deepEqual([r?.ok, r?.rc], [false, 1])
+  assert.match(
+    readFileSync(h.req.logPath, 'utf8'),
+    /FAIL shard 2\/2@kovo-worker-2: ran 2 of 3 planned/,
+  )
+})
+
+function gitRepo(t: TestContext) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-sharded-gate-repo-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@t',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@t',
+  }
+  const git = (...a: string[]) =>
+    spawnSync('git', ['-C', repo, ...a], { env, encoding: 'utf8' }).stdout.trim()
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'a.txt'), 'a')
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  const baseSha = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'b.txt'), 'b')
+  git('add', '.')
+  git('commit', '-qm', 'tip')
+  return { repo, baseSha, tipSha: git('rev-parse', 'HEAD') }
+}
+
+test('makeDefaultGate: unpinned gates try the sharded gate first; bisect pins and null keep the single-node gate', async t => {
+  for (const [k, v] of [
+    ['KOVO_GATE_CACHE_BYPASS', '1'],
+    ['KOVO_MERGE_BATCH_GATE_CMD', undefined],
+  ] as const) {
+    const prev = process.env[k]
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+    t.after(() => (prev === undefined ? delete process.env[k] : (process.env[k] = prev)))
+  }
+  const { repo, baseSha, tipSha } = gitRepo(t)
+  const opts = {
+    repo,
+    base: 'main',
+    remoteGate: 'auto',
+    stateDir: join(repo, '.state'),
+    dryRun: true,
+  }
+  const pick = { action: 'place', local: false, host: 'w9', leaseId: 'L9' }
+  const spawnSyncFake = (_cmd: string, argv: string[]) =>
+    argv[1] === 'pick'
+      ? { status: 0, stdout: `${JSON.stringify(pick)}\n` }
+      : { status: 0, stdout: '' }
+  const calls: ShardedGateRequest[] = []
+  const shardedGate = async (req: ShardedGateRequest) => {
+    calls.push(req)
+    return { ok: true, host: 'sharded:a+b', rc: 0, logPath: req.logPath }
+  }
+  const g = mb.makeDefaultGate(opts, {
+    spawnSync: spawnSyncFake,
+    runLogged: async () => 0,
+    shardedGate,
+  })
+  const r = await g({ baseSha, tipSha, label: 'lbl', hint: 'any' })
+  assert.deepEqual([r.ok, r.host], [true, 'sharded:a+b'])
+  assert.deepEqual([calls[0].baseSha, calls[0].tipSha, calls[0].gateCmd], [baseSha, tipSha, GATE])
+  const pinned = await g({ baseSha, tipSha, label: 'lbl', hint: 'remote', host: 'w9' })
+  assert.deepEqual([pinned.host, calls.length], ['w9', 1], 'bisect-pinned halves never shard')
+  const single = mb.makeDefaultGate(opts, {
+    spawnSync: spawnSyncFake,
+    runLogged: async () => 0,
+    shardedGate: async () => null,
+  })
+  assert.equal((await single({ baseSha, tipSha, label: 'lbl', hint: 'any' })).host, 'w9')
+})

@@ -35,6 +35,7 @@ import {
   parseKernelCosmeticTrailer,
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
+import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
 
 export const DEFAULT_PLANS_DIR = 'plans'
 
@@ -303,10 +304,13 @@ export function evaluateCommitProvenance(
   plans: ReadonlyArray<{ file: string; content: string }>,
   rootDir?: string,
 ): CommitProvenanceResult {
-  const kernelFilesTouched = commit.files
-    .map(normalizeRepoPath)
-    .filter(f => kernelFiles.has(f))
-    .sort()
+  // Format-equivalent kernel files (pinned oxfmt(base) === head + strict AST) need no Fixes: provenance.
+  const kernelFilesTouched = partitionFormatEquivalentKernelFiles({
+    rootDir: rootDir ?? resolve(join(fileURLToPath(import.meta.url), '../..')),
+    baseRef: commit.parentSha ?? null,
+    headRef: commit.sha,
+    kernelFiles: commit.files.map(normalizeRepoPath).filter(f => kernelFiles.has(f)),
+  }).behavioral
   const subjectAuditIds = extractSubjectAuditIds(commit.subject)
   const fixesIds = extractFixesTrailerIds(commit.message)
 

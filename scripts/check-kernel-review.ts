@@ -23,6 +23,9 @@
  *      added or updated in the diff (or explicitly allowed via `--allow-case-id` in unit tests).
  *
  * AST-verified exemptions (no independent review needed):
+ *   - Format-equivalent kernel files (`lib/kernel-format-equivalence.ts`: head === main's pinned oxfmt(base)
+ *     AND strict paren-tolerant AST identity) are dropped from `kernelFilesTouched` BEFORE any trailer
+ *     check — no trailer needed; the remaining behavioral files keep the full requirement below;
  *   - `Kernel-cosmetic: <reason>` — comment/format/copy-only edits (`lib/kernel-cosmetic-ast.ts`);
  *   - `Kernel-move: <ticket>` — pure within-kernel / into-kernel top-level declaration moves verified
  *     by `lib/kernel-move-ast.ts`. Any behavioral edit or D5=B demotion (declaration leaving the
@@ -63,6 +66,7 @@ import {
   parseKernelCosmeticTrailer,
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
+import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
 import {
   formatKernelMoveViolations,
   parseKernelMoveTrailer,
@@ -154,6 +158,8 @@ export interface KernelReviewEvalResult {
   corpusFilesInDiff: string[]
   expeditedOverride: ExpeditedOverrideTrailer | null
   cosmeticOverride: CosmeticOverrideInfo | null
+  /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
+  formatEquivalentFiles?: string[]
   kernelMove?: KernelMoveInfo | null
   /** Kernel-move verification failures (present when the trailer was given but did not verify). */
   kernelMoveFailures?: string[]
@@ -600,7 +606,15 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     ? [...new Set(opts.addedOrModifiedCorpusFiles.map(normalizePath).filter(isParityCorpusFile))]
     : [...new Set(parsedFiles.filter(f => !f.deleted).map(f => normalizePath(f.file)).filter(isParityCorpusFile))]
 
-  const kernelFilesTouched = changedFiles.filter(f => isKernelReviewProtectedFile(f, manifest.files))
+  // Format-equivalent kernel files never need review; only the behavioral remainder is gated below.
+  const formatSplit = partitionFormatEquivalentKernelFiles({
+    rootDir: opts.rootDir ?? REPO_ROOT,
+    baseRef: opts.baseRef ?? null,
+    headRef: opts.headRef ?? 'HEAD',
+    kernelFiles: changedFiles.filter(f => isKernelReviewProtectedFile(f, manifest.files)),
+  })
+  const kernelFilesTouched = formatSplit.behavioral
+  const fmtEq = formatSplit.formatEquivalent.length ? { formatEquivalentFiles: formatSplit.formatEquivalent } : {}
   const sourceLabel = opts.sourceLabel ?? 'diff'
 
   if (kernelFilesTouched.length === 0) {
@@ -613,6 +627,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       corpusFilesInDiff,
       expeditedOverride: null,
       cosmeticOverride: null,
+      ...fmtEq,
       authorModels: [],
       reviewedByTrailers: [],
       acceptedReview: null,
@@ -632,6 +647,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       sourceLabel,
       kernelFilesTouched,
       corpusFilesInDiff,
+      ...fmtEq,
       expeditedOverride: expedited.valid,
       cosmeticOverride: null,
       authorModels,
@@ -666,6 +682,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
           sourceLabel,
           kernelFilesTouched,
           corpusFilesInDiff,
+          ...fmtEq,
           expeditedOverride: null,
           cosmeticOverride: {
             reason: cosmetic.reason!,
@@ -692,6 +709,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       sourceLabel,
       kernelFilesTouched,
       corpusFilesInDiff,
+      ...fmtEq,
       expeditedOverride: null,
       cosmeticOverride: null,
       authorModels,
@@ -719,6 +737,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
           sourceLabel,
           kernelFilesTouched,
           corpusFilesInDiff,
+          ...fmtEq,
           expeditedOverride: null,
           cosmeticOverride: null,
           kernelMove: { ticket: move.ticket!, verifiedFiles: moveRes.checkedFiles, movedDeclarations: moveRes.movedDeclarations },
@@ -769,6 +788,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       sourceLabel,
       kernelFilesTouched,
       corpusFilesInDiff,
+      ...fmtEq,
       expeditedOverride: null,
       cosmeticOverride: null,
       ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
@@ -800,6 +820,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       sourceLabel,
       kernelFilesTouched,
       corpusFilesInDiff,
+      ...fmtEq,
       expeditedOverride: null,
       cosmeticOverride: null,
       ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
@@ -854,6 +875,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     sourceLabel,
     kernelFilesTouched,
     corpusFilesInDiff,
+    ...fmtEq,
     expeditedOverride: null,
     cosmeticOverride: null,
     ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
@@ -1278,6 +1300,11 @@ export function formatPostReviewReport(result: PostReviewScanResult): string {
 }
 
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
+  const fmtEqFiles = result.formatEquivalentFiles ?? []
+  if (!result.required && fmtEqFiles.length > 0) {
+    const proof = `head === pinned oxfmt(base) + strict AST; no review required: ${fmtEqFiles.join(', ')}`
+    return `check-kernel-review [${result.sourceLabel}]: PASS (${fmtEqFiles.length} kernel file(s) format-equivalent: ${proof})`
+  }
   if (!result.required) {
     return `check-kernel-review [${result.sourceLabel}]: PASS (0 confirmation-kernel files touched; manifest=${result.manifestSource}; ${result.durationMs}ms)`
   }
@@ -1302,6 +1329,7 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   }
   const lines = [
     `check-kernel-review [${result.sourceLabel}]: FAIL (${result.kernelFilesTouched.length} confirmation-kernel file(s) touched: ${result.kernelFilesTouched.join(', ')}):`,
+    ...(fmtEqFiles.length ? [`  (exempt, format-equivalent: ${fmtEqFiles.join(', ')})`] : []),
   ]
   for (const v of result.violations) {
     lines.push(`  - ${v}`)

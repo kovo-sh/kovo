@@ -23,7 +23,11 @@ import type {
   ProofScriptExpectedRoles,
   ProofScriptInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { ROUTE_ORACLE_SPECS, type OracleModeSpec } from './oracle-spec-registry.ts'
+import {
+  premiseMintAlternatives,
+  ROUTE_ORACLE_SPECS,
+  type OracleModeSpec,
+} from './oracle-spec-registry.ts'
 import { ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import {
   compileProveScript,
@@ -624,9 +628,9 @@ interface ContractItems {
   readonly unknown: string[]
 }
 
-const contractItemsOf = (
-  wanted: readonly string[],
-  has: (name: string) => boolean,
+const contractItemsOf = <T extends string>(
+  wanted: readonly T[],
+  has: (name: T) => boolean,
   dynamic: boolean,
 ): ContractItems => ({
   ok: wanted.filter(has),
@@ -667,7 +671,11 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
       r => roleTagsWithSynonyms([m], r).some(t => facts.roleTags.has(t)),
       facts.rolesDynamic,
     )
-    const mints = contractItemsOf(m.requiredMints, k => facts.mintKinds.has(k), facts.mintsDynamic)
+    const mints = contractItemsOf(
+      m.requiredMints,
+      k => premiseMintAlternatives(k).some(alt => facts.mintKinds.has(alt)),
+      facts.mintsDynamic,
+    )
     const params = contractItemsOf(
       m.requiredParams.map(p => p.name),
       n => argKeys.has(n) || facts.paramKeys.has(n),

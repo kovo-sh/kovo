@@ -86,7 +86,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "35422486aae56d58eb363bb7007148b9ba892e9e6512b564c332b0ee32214c4a"
+      "astFingerprint": "e8d9abe1ba6ca019585230f3fbd3c6589f5740ab469a428cf9ca01ccd8dcef77"
     },
     {
       "from": "src/server/route-template.ts",
@@ -250,7 +250,7 @@
       "wave": "W2",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "0c82a2599cb97e34066a178fcb14a140b125f6fc1318eeab9b526ec8a8e0b58a"
+      "astFingerprint": "bfea543365868c5d035d2deb1064479ad5cb5c620f282d70101e721d87dfe8f9"
     },
     {
       "from": "src/server/request-admission.ts",
@@ -458,7 +458,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "5f66a8c9f222575916af608e9fa36134bf7c48b2420eeb3e99f45887a0e83d1b"
+      "astFingerprint": "5e474fd23dec32cf4423d2753c674279c6e4530cdf5ee6d1430e9b59cd5e2e78"
     },
     {
       "from": "src/server/agent-script-proof.ts",
@@ -511,13 +511,6 @@
       "kind": "move"
     },
     {
-      "from": "src/server/experiments/coding-swarm-coordinator/coordinator-loop.ts",
-      "to": "src/server/engine/coding-swarm/coordinator-loop.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/experiments/coding-swarm-coordinator/coordinator-prompts.ts",
       "to": "src/server/engine/coding-swarm/coordinator-prompts.ts",
       "wave": "W4",
@@ -525,22 +518,8 @@
       "kind": "move"
     },
     {
-      "from": "src/server/experiments/coding-swarm-coordinator/solo-lead.ts",
-      "to": "src/server/engine/coding-swarm/solo-lead.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/experiments/coding-swarm-coordinator/swarm-worker-loop.ts",
       "to": "src/server/engine/coding-swarm/swarm-worker-loop.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
-      "from": "src/server/experiments/coordinator-host-notice.ts",
-      "to": "src/server/engine/coding-swarm/coordinator-host-notice.ts",
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
