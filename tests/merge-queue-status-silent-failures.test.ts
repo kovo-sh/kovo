@@ -295,7 +295,6 @@ describe('merge-queue --status silent failures', () => {
       `${JSON.stringify({ ts: new Date(now).toISOString(), stream, reason: 'brief_lint' })}\n`,
     )
     const env = { ...process.env, KOVO_GATE_STATE_DIR: state, KOVO_STATE_DIR: state }
-    delete env.NODE_TEST_CONTEXT
     const run = (...extra: string[]) =>
       spawnSync(process.execPath, [DAEMON, '--status', '--repo', repo, ...extra], {
         encoding: 'utf8',
