@@ -20,17 +20,18 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import * as pool from '../scripts/pool-scheduler.mjs'
-import * as leases from '../scripts/lib/pool-leases.mjs'
-import {
-  coordinatorReserveCores,
-  formatPlaceScores,
-} from '../scripts/lib/pool-coordinator-reserve.mjs'
-import { selectNodeForProfile } from '../scripts/lib/pool-headroom.mjs'
-import { leaseLocalGate } from '../scripts/lib/merge-gate-local-lease.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Untyped .mjs modules: imported by URL so the test reads them as `any` (no declaration files).
+const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, 'scripts', rel)).href)
+const pool = await load('pool-scheduler.mjs')
+const leases = await load('lib/pool-leases.mjs')
+const { coordinatorReserveCores, formatPlaceScores } = await load(
+  'lib/pool-coordinator-reserve.mjs',
+)
+const { selectNodeForProfile } = await load('lib/pool-headroom.mjs')
+const { leaseLocalGate } = await load('lib/merge-gate-local-lease.mjs')
 const SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const GB = 1024 * 1024
 const roots: string[] = []
