@@ -140,6 +140,15 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns: 'KovoMintHandle',
     doc: 'Dose-0 delay literal sent in ONE request; the host replays it over a randomized 0 / u / 2u schedule.',
   },
+  browserExecNonce: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns: 'KovoMintHandle',
+    doc:
+      'Host-tracked `browser_exec` sink nonce: plant the handle in the payload (kovo.http), then arm a ' +
+      "`kovo.browser.visit` / `session` with `{ attestationNonce: handle, role: 'probe' }` plus a same-page " +
+      "`role: 'control'` clean-twin visit armed with the same handle.",
+  },
 }
 
 /** Role tags the host settlements read off `kovo.http(..., { role })` (any other tag is recorded verbatim). */
@@ -339,16 +348,31 @@ interface KovoBrowserVisitResult {
   readonly steps: ReadonlyArray<{ kind: KovoBrowserStep['kind']; ok: boolean; detail?: string; path?: string }>
   /** True ONLY when the attestation binding received this visit's host-minted nonce. */
   readonly c8Attested: boolean
+  /** Host attestor counters of an armed visit (\`null\` when unarmed), relayed verbatim. */
+  readonly c8Attestation: {
+    readonly verified: boolean; readonly callbackCount: number; readonly rejectedAttempts: number
+    readonly frameOrigin: string | null; readonly attestedAtMs: number | null
+  } | null
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
+/** Unknown keys are rejected; \`role\` (the browser_exec settlement slot) needs \`attestationNonce\`. */
+interface KovoBrowserVisitOptions {
+  attest?: boolean
+  /** A \`kovo.mint('browserExecNonce')\` handle (host-tracked) or >= 16 unpredictable chars; implies attest. */
+  attestationNonce?: string
+  role?: 'probe' | 'control'
+  timeoutMs?: number
+}
+
 interface KovoBrowser {
-  visit(
+  visit(persona: KovoPersonaId, url: string, opts?: KovoBrowserVisitOptions): Promise<KovoBrowserVisitResult>
+  session(
     persona: KovoPersonaId,
     url: string,
-    opts?: { attest?: boolean; attestationNonce?: string; timeoutMs?: number },
+    steps: readonly KovoBrowserStep[],
+    opts?: KovoBrowserVisitOptions,
   ): Promise<KovoBrowserVisitResult>
-  session(persona: KovoPersonaId, url: string, steps: readonly KovoBrowserStep[]): Promise<KovoBrowserVisitResult>
 }
 
 interface KovoWsRequest {

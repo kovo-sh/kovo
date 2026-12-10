@@ -125,8 +125,6 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
-    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
-    "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::ECONOMIC_CONSERVATION_CLASSES",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::EMAIL_VAL_RE",
@@ -488,18 +486,6 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
-      "owner": "c48-w0-browser-exec",
-      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
-      "owner": "c48-w0-browser-exec",
-      "ticket": "C48-W0-BROWSER-EXEC-WIRING",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/verify/compiler/trace-proof-compiler-constants.ts::AUTH_QUERY_KEYS",

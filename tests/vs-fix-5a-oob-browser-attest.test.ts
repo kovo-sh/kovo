@@ -28,6 +28,7 @@ import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
@@ -315,6 +316,7 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
     })
     return { seen, runtime, api, counters }
   }
