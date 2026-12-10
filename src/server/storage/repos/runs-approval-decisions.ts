@@ -123,7 +123,63 @@ type ApprovalLeaseOptions = {
   crossPersona?: boolean | undefined
 }
 
+/** Thrown when an approval card's scope revision went stale before the operator decided it. */
+export class StaleApprovalScopeError extends Error {
+  readonly runId: string
+  readonly approvalId: string
+  constructor(runId: string, approvalId: string) {
+    super('Scope changed before this approval could be decided.')
+    this.name = 'StaleApprovalScopeError'
+    this.runId = runId
+    this.approvalId = approvalId
+  }
+}
+
+/**
+ * Run `fn`; if it throws `StaleApprovalScopeError`, durably commit the stale card's `canceled`
+ * status in a fresh transaction (the throwing transaction rolled the in-tx cancel back) before
+ * rethrowing, so a stale card never stays `pending` forever. Wrap the OUTERMOST transaction.
+ */
+export function commitStaleApprovalCancelOnThrow<T>(host: RunsFacadeHost, fn: () => T): T {
+  try {
+    return fn()
+  } catch (err) {
+    if (err instanceof StaleApprovalScopeError) cancelStaleScopeApproval(host, err)
+    throw err
+  }
+}
+
+function cancelStaleScopeApproval(host: RunsFacadeHost, stale: StaleApprovalScopeError): void {
+  host.session.transaction(
+    () => {
+      const currentRun = host.run(stale.runId)
+      const existing = host.getApprovalRequest(currentRun.id, stale.approvalId)
+      if (existing.status !== 'pending' || existing.scopeRevision === currentRun.scopeRevision)
+        return
+      host.session.db
+        .update(tables.approvalRequests)
+        .set({ status: 'canceled', decidedAt: Date.now() })
+        .where(eq(tables.approvalRequests.id, stale.approvalId))
+        .run()
+    },
+    { behavior: 'immediate' },
+  )
+}
+
 export function decideApprovalRequest(
+  host: RunsFacadeHost,
+  run: Run,
+  approvalId: string,
+  decision: 'approved' | 'denied',
+  scope?: ApprovalScope,
+  leaseOptions?: ApprovalLeaseOptions,
+): ApprovalRequest {
+  return commitStaleApprovalCancelOnThrow(host, () =>
+    decideApprovalRequestInTx(host, run, approvalId, decision, scope, leaseOptions),
+  )
+}
+
+function decideApprovalRequestInTx(
   host: RunsFacadeHost,
   run: Run,
   approvalId: string,
@@ -138,14 +194,9 @@ export function decideApprovalRequest(
       if (existing.status !== 'pending')
         throw new Error(`Approval request is already ${existing.status}.`)
       const now = Date.now()
-      if (existing.scopeRevision !== currentRun.scopeRevision) {
-        host.session.db
-          .update(tables.approvalRequests)
-          .set({ status: 'canceled', decidedAt: now })
-          .where(eq(tables.approvalRequests.id, approvalId))
-          .run()
-        throw new Error('Scope changed before this approval could be decided.')
-      }
+      // The cancel is committed by `commitStaleApprovalCancelOnThrow` after this tx rolls back.
+      if (existing.scopeRevision !== currentRun.scopeRevision)
+        throw new StaleApprovalScopeError(currentRun.id, approvalId)
 
       if (decision === 'denied')
         return denyApproval(host, currentRun, existing, approvalId, now, scope)

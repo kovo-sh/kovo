@@ -45,7 +45,9 @@ import {
 } from '../store-session.ts'
 import { NON_TERMINAL_ASSIGNMENT_STATUSES, terminalAssignmentOutcome, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsScopeRepository } from './runs-scope.ts'
-import { decideApprovalRequest, recordAutoApprovalAudit, type AutoApprovalDecisionInput } from './runs-approval-decisions.ts'
+import {
+  commitStaleApprovalCancelOnThrow, decideApprovalRequest, recordAutoApprovalAudit, type AutoApprovalDecisionInput,
+} from './runs-approval-decisions.ts'
 import { resolveBoardPost, seedRunBoardMembers, type BoardPostInput } from './runs-board.ts'
 import {
   addCandidateCommand, boardPostCommand, cancelStepCommand, injectHintCommand, operatorMessageCommand,
@@ -462,7 +464,8 @@ export class RunsRepository extends RunsScopeRepository {
       runId: run.id, assignmentId, leaseKind: 'resume_parked', approvalParkedAt: null,
       afterClaimInTx: u => { this.session.event(run.id, 'approval.worker_resumed', 'Worker resumed with a fresh slot lease.', { assignmentId, leaseExpiresAt: u.leaseExpiresAt }) },
     })
-    return claim!.assignment
+    if (!claim) throw new Error('Assignment is no longer claimable (state or live lease changed).')
+    return claim.assignment
   }
 
   decideApproval(
@@ -651,7 +654,8 @@ export class RunsRepository extends RunsScopeRepository {
   }
 
   command(input: RunCommand, canUseModel = true) {
-    return this.session.operate(input, () => {
+    // Stale-scope approval cancels must survive the `operate` tx rollback (see runs-approval-decisions.ts).
+    return commitStaleApprovalCancelOnThrow(this.host, () => this.session.operate(input, () => {
       const run = this.run(input.runId)
       switch (input.action) {
         case 'discover':
@@ -754,7 +758,7 @@ export class RunsRepository extends RunsScopeRepository {
           break
       }
       return { id: run.id }
-    })
+    }))
   }
 }
 
