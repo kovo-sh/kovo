@@ -75,6 +75,7 @@ async function jobDone(
   t: TestContext,
   s: ReturnType<typeof setup>,
   planJob: Record<string, unknown>,
+  landing: { autoMerge: boolean; deferMerge: boolean } = { autoMerge: true, deferMerge: true },
 ) {
   const dir = tmp(t, 'kovo-kg-ctx-')
   const resultsDir = join(dir, 'results')
@@ -82,8 +83,7 @@ async function jobDone(
   const ctxJob = {
     ...s.job,
     out: null,
-    autoMerge: true,
-    deferMerge: true, // a merge would only be queued: proves the guard stops the job before it
+    ...landing, // deferMerge: a merge would only be queued: proves the guard stops the job before it
     ...kg.kernelGuardJobCtx(
       { mode: 'implement', ...planJob },
       { kernelReview: false, kernelLane: false },
@@ -128,14 +128,29 @@ describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
     )
   })
 
-  test('(b) "allowKernel": true lets the kernel diff through cleanly', async t => {
+  test('(b) "allowKernel": true on a held (--hold) job lets the kernel diff through cleanly', async t => {
     const s = setup(t, [KERNEL_FILE])
-    const { result, err, preGate } = await jobDone(t, s, { allowKernel: true })
+    const held = { autoMerge: false, deferMerge: false }
+    const { result, err, preGate } = await jobDone(t, s, { allowKernel: true }, held)
     assert.equal(result.exit, 0, err)
     assert.equal(result.detail, null)
-    assert.equal(result.mergePending, true)
-    assert.deepEqual(preGate, ['feat'])
+    assert.equal(result.mergePending, undefined, 'held: never queued')
+    assert.deepEqual(preGate, [])
     assert.match(err, /KERNEL_MANIFEST_ALLOWED job=feat files=1 via=allowKernel/)
+  })
+
+  test('(b) "allowKernel": true on an auto-merge job without --kernel-review fails KERNEL_REVIEW_REQUIRED', async t => {
+    const s = setup(t, [KERNEL_FILE])
+    const { result, err, preGate } = await jobDone(t, s, { allowKernel: true })
+    assert.equal(result.exit, 1)
+    assert.equal(result.detail, `KERNEL_REVIEW_REQUIRED files=${KERNEL_FILE}`)
+    assert.equal(result.mergePending, undefined, 'never enqueued')
+    assert.deepEqual(preGate, [])
+    assert.match(
+      err,
+      /KERNEL_REVIEW_REQUIRED files=\S+ job=feat branch=agents\/feat \(preserved; not enqueued\)/,
+    )
+    assert.equal(s.git('rev-parse', 'agents/feat'), s.tip, 'branch preserved')
   })
 
   test('(b) the R3-05 lane ("kernelReview": true) allows the kernel diff and still runs the chain', t => {

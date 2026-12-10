@@ -195,6 +195,19 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   ].join('\n'),
 }
 
+/** The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). */
+const LIVE_OPENING_TAIL =
+  'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
+  'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
+  'are exhausted.'
+export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
+  root: LIVE_OPENING_TAIL,
+  child_audit:
+    'Orient from your brief and the run-shared plane, read the source for your area, and reply without a tool ' +
+    'call once its concrete leads are posted.',
+  child_verify: LIVE_OPENING_TAIL,
+}
+
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
 export type SwarmSessionKind = 'root' | 'child_audit' | 'child_verify'
 

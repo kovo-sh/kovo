@@ -74,8 +74,11 @@ function agentDocPaths(output: string): string[] {
   return output.split('\0').filter(isAgentDocPath)
 }
 
-function commitChanges(git: ReturnType<typeof gitReader>, range: string): AgentDocsChange[] {
-  const shas = git('rev-list', '--full-history', range, '--', ...AGENT_DOC_PATHS)
+function commitChanges(
+  git: ReturnType<typeof gitReader>,
+  revs: readonly string[],
+): AgentDocsChange[] {
+  const shas = git('rev-list', '--full-history', ...revs, '--', ...AGENT_DOC_PATHS)
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -101,6 +104,18 @@ function commitChanges(git: ReturnType<typeof gitReader>, range: string): AgentD
   })
 }
 
+const TRUSTED_MAINLINE_REFS = ['refs/heads/main', 'refs/remotes/origin/main']
+
+/** Resolve the dispatch base plus every present mainline ref; their history is already trusted. */
+function trustedTips(git: ReturnType<typeof gitReader>, base: string): string[] {
+  const present = git('for-each-ref', '--format=%(refname)', ...TRUSTED_MAINLINE_REFS)
+    .split('\n')
+    .filter(ref => TRUSTED_MAINLINE_REFS.includes(ref))
+  return [base, ...present].map(ref =>
+    git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim(),
+  )
+}
+
 /** Claude and Codex implement jobs have no Neon trailer or branch exemption. */
 export function checkAgentDocsDispatch(
   job: { stream: string; branch: string; baseSha?: string },
@@ -111,20 +126,29 @@ export function checkAgentDocsDispatch(
   const git = gitReader(repoRoot)
   let detail: string
   try {
-    const diff = git(
-      'diff',
-      '--name-only',
-      '-z',
-      '--no-renames',
-      '--ignore-submodules=none',
-      `${base}...${branch}`,
-      '--',
-      ...AGENT_DOC_PATHS,
+    const tips = trustedTips(git, base)
+    // A file is untrusted only if the branch differs from every trusted merge-base, so a
+    // worker that merged current main is not blamed for agent-doc commits main already landed.
+    const diffs = tips.map(
+      tip =>
+        new Set(
+          agentDocPaths(
+            git(
+              'diff',
+              '--name-only',
+              '-z',
+              '--no-renames',
+              '--ignore-submodules=none',
+              `${tip}...${branch}`,
+              '--',
+              ...AGENT_DOC_PATHS,
+            ),
+          ),
+        ),
     )
-    const files = new Set([
-      ...agentDocPaths(diff),
-      ...commitChanges(git, `${base}..${branch}`).flatMap(c => c.files),
-    ])
+    const diff = [...diffs[0]].filter(path => diffs.every(set => set.has(path)))
+    const revs = [branch, ...tips.map(tip => `^${tip}`)]
+    const files = new Set([...diff, ...commitChanges(git, revs).flatMap(c => c.files)])
     if (files.size === 0) return
     detail = `files=${[...files]
       .sort()
@@ -146,7 +170,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const git = gitReader(process.cwd())
     const base = git('rev-parse', '--verify', '--end-of-options', `${values.base}^{commit}`).trim()
     const branch = git('rev-parse', '--abbrev-ref', 'HEAD').trim()
-    const commits = commitChanges(git, `${base}..HEAD`).map(change => ({
+    const commits = commitChanges(git, [`${base}..HEAD`]).map(change => ({
       ...change,
       authorTrailers: git(
         'show',

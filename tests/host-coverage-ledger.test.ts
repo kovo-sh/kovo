@@ -2,10 +2,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  HostCompletionGate,
   HostCoverageLedger,
   paramShapeHash,
-  type CompletionDirective,
   type CoverageActor,
   type HostCoverageLedgerPorts,
   type RouteSurfaceSeed,
@@ -61,23 +59,11 @@ const sig = (
   paramOrBodyShapeHash,
 })
 
-function expectContinue(d: CompletionDirective) {
-  assert.equal(d.decision, 'continue')
-  if (d.decision !== 'continue') throw new Error('unreachable')
-  return d.work
-}
-
-/** Settle every claimable obligation for one worker until the gate stops handing out obligations. */
-function drain(
-  gate: HostCompletionGate,
-  ledger: HostCoverageLedger,
-  workerId: string,
-): CompletionDirective {
-  for (;;) {
-    const d = gate.requestYieldOrComplete(workerId)
-    if (d.decision !== 'continue' || d.work.kind !== 'obligation') return d
-    ledger.settle(d.work.obligation.key, 'enforced_control', 'control_blocked_cleanly', null)
-  }
+/** Settle every claimable obligation until none is claimable; returns the ledger's yield decision. */
+function drain(ledger: HostCoverageLedger) {
+  for (let w = ledger.openWork()[0]; w?.kind === 'obligation'; w = ledger.openWork()[0])
+    ledger.settle(w.obligation.key, 'enforced_control', 'control_blocked_cleanly', null)
+  return ledger.yieldDecision()
 }
 
 describe('impact tiers and frontier ordering', () => {
@@ -154,20 +140,13 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
     const ledger = newLedger([MEMBER])
     ledger.seedRouteIr(ORIGIN, [])
     ledger.seedSourceModules(index.modules)
-    const gate = new HostCompletionGate(ledger)
 
-    const first = expectContinue(gate.requestYieldOrComplete('w1'))
-    assert.equal(first.kind, 'source_module')
-    assert.equal(first.kind === 'source_module' && first.module.rel, 'src/server/handlers/admin.ts')
-    // Yielding without reading the module must never converge.
-    const second = expectContinue(gate.requestYieldOrComplete('w1'))
-    assert.equal(second.kind === 'source_module' && second.module.rel, 'src/server/dispatch.ts')
-    const stuck = gate.requestYieldOrComplete('w1')
-    assert.equal(
-      stuck.decision,
-      'blocked_fixed_point',
-      'zero-progress yields reach a fixed point, not convergence',
+    assert.deepEqual(
+      ledger.openWork().map(w => (w.kind === 'source_module' ? w.module.rel : w.kind)),
+      ['src/server/handlers/admin.ts', 'src/server/dispatch.ts'],
+      'handler modules are the claimable work, best tier first',
     )
+    assert.equal(ledger.yieldDecision(), 'continue', 'unread handler modules never converge')
 
     assert.equal(ledger.recordSourceInspection('/abs/checkout/src/server/handlers/admin.ts'), true)
     assert.equal(ledger.recordSourceInspection('./src/server/dispatch.ts'), true)
@@ -176,25 +155,21 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
       false,
       'already inspected',
     )
-    const done = gate.requestYieldOrComplete('w1')
-    assert.equal(done.decision, 'coverage_converged')
-    if (done.decision === 'coverage_converged') {
-      assert.equal(done.summary.sourceModules.gatesCompletion, true)
-      assert.deepEqual(
-        done.summary.sourceModules.uninspected.map(m => m.rel),
-        ['docs/readme-gen.ts'],
-        'non-handler modules are listed but never gate completion',
-      )
-    }
+    const summary = ledger.exportSummary()
+    assert.equal(summary.yieldDecision, 'coverage_converged')
+    assert.equal(summary.sourceModules.gatesCompletion, true)
+    assert.deepEqual(
+      summary.sourceModules.uninspected.map(m => m.rel),
+      ['docs/readme-gen.ts'],
+      'non-handler modules are listed but never gate completion',
+    )
   })
 
   test('the module gate does not apply once Route-IR found routes', () => {
     const ledger = newLedger([MEMBER])
     ledger.seedRouteIr(ORIGIN, [route('GET', '/health')])
     ledger.seedSourceModules(index.modules)
-    const gate = new HostCompletionGate(ledger)
-    const d = drain(gate, ledger, 'w1')
-    assert.equal(d.decision, 'coverage_converged')
+    assert.equal(drain(ledger), 'coverage_converged')
   })
 })
 
@@ -293,11 +268,10 @@ describe('multi-step anti-over-closure falsifier: exact-signature $0 witness cac
   })
 })
 
-describe('two-phase quiescence barrier', () => {
-  test('a parked worker wakes on VARIANT_SWEEP / IMPACT_ESCALATION spawned by a sibling confirm', async () => {
+describe('post-confirm expansion and progress-driven yield decisions', () => {
+  test('a confirm spawns only same-handler VARIANT_SWEEP rows and advances the epoch', () => {
     const ledger = newLedger([MEMBER, OWNER], {
       oracleFamiliesFor: s => (s.pathTemplate === '/tokens' ? ['credential_exposure'] : ['authz']),
-      impactEscalationsFor: f => (f === 'credential_exposure' ? ['privilege_escalation'] : []),
     })
     ledger.seedRouteIr(ORIGIN, [
       route('GET', '/tokens', { sourceFile: 'src/routes/tokens.ts', guardChain: ['auth'] }),
@@ -308,88 +282,46 @@ describe('two-phase quiescence barrier', () => {
       }),
       route('GET', '/admin/settings', { sourceFile: 'src/routes/admin.ts', guardChain: ['auth'] }),
     ])
-    const gate = new HostCompletionGate(ledger)
-    gate.attachWorker('w1')
-    gate.attachWorker('w2')
     // Everything but the member's credential-exposure attempt on `/tokens` is already settled.
     for (const o of ledger.frontier().pending) {
       if (o.pathTemplate === '/tokens' && o.actorRole === 'member') continue
       ledger.settle(o.key, 'enforced_control', null, null)
     }
-    const claimed = expectContinue(gate.requestYieldOrComplete('w2'))
-    assert.equal(claimed.kind === 'obligation' && claimed.obligation.pathTemplate, '/tokens')
-    const parked = gate.requestYieldOrComplete('w1')
-    assert.equal(parked.decision, 'park_quiescent')
-    if (parked.decision !== 'park_quiescent' || claimed.kind !== 'obligation') return
-    assert.deepEqual(parked.activeWorkers, ['w2'])
-
+    const claimed = ledger.openWork()[0]
+    assert.ok(claimed?.kind === 'obligation' && claimed.obligation.pathTemplate === '/tokens')
+    const before = ledger.epoch
     const confirmedKey = claimed.obligation.key
     ledger.settle(confirmedKey, 'confirmed', 'ok', 'rcpt-tok')
-    assert.equal(await parked.wake, 'new_work')
+    assert.ok(ledger.epoch > before, 'a confirmation expansion is progress')
 
     const summary = ledger.exportSummary()
     assert.ok(summary.expansions.variantSweep > 0, 'confirm spawns same-handler variant sweeps')
     const spawned = ledger.frontier().pending
-    assert.ok(spawned.length > 0)
     assert.ok(spawned.every(o => o.tier === 0 && o.parentKey === confirmedKey))
     assert.deepEqual(
-      spawned
-        .filter(o => o.kind === 'variant_sweep')
-        .map(o => `${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`),
-      ['/tokens/:id member credential_exposure', '/tokens/:id owner credential_exposure'],
-      'variant sweeps stay on the confirmed handler and family, across every actor',
-    )
-    assert.deepEqual(
-      spawned
-        .filter(o => o.kind === 'impact_escalation')
-        .map(o => `${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`)
-        .sort(), // the frontier is route-family interleaved, not alphabetical
+      spawned.map(o => `${o.kind} ${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`),
       [
-        '/admin/settings member privilege_escalation',
-        '/tokens member privilege_escalation',
-        '/tokens/:id member privilege_escalation',
+        'variant_sweep /tokens/:id member credential_exposure',
+        'variant_sweep /tokens/:id owner credential_exposure',
       ],
-      'a credential confirm escalates against guarded surfaces on the origin with the same actor',
+      'variant sweeps stay on the confirmed handler and family, across every actor; nothing else is minted',
     )
-    const woken = expectContinue(gate.requestYieldOrComplete('w1'))
-    assert.equal(woken.kind, 'obligation')
-
-    // Drain both workers to convergence: the first to run dry parks, the last one converges and releases it.
-    ledger.settle(
-      woken.kind === 'obligation' ? woken.obligation.key : '',
-      'enforced_control',
-      null,
-      null,
-    )
-    const d1 = drain(gate, ledger, 'w1')
-    const d2 = drain(gate, ledger, 'w2')
-    const [parkedLast, terminal] = d1.decision === 'park_quiescent' ? [d1, d2] : [d2, d1]
-    assert.equal(terminal.decision, 'coverage_converged')
-    assert.equal(parkedLast.decision, 'park_quiescent')
-    if (parkedLast.decision === 'park_quiescent') assert.equal(await parkedLast.wake, 'terminal')
-    assert.equal(
-      gate.requestYieldOrComplete(d1 === parkedLast ? 'w1' : 'w2').decision,
-      'coverage_converged',
-    )
-    assert.equal(gate.decision, 'coverage_converged')
-    gate.dispose()
+    assert.equal(drain(ledger), 'coverage_converged')
     ledger.dispose()
   })
 
-  test('a newly discovered dynamic endpoint wakes a parked worker', async () => {
+  test('a newly discovered dynamic endpoint becomes claimable Tier-0 work', () => {
     const ledger = newLedger([MEMBER], { whiteBox: false, dynamicDiscovery: true })
     ledger.observeDiscoveryEdges([
       { species: 'endpoint|/a', source: 'GET /', origin: ORIGIN, pathTemplate: '/a', method: null },
     ])
-    const gate = new HostCompletionGate(ledger)
-    gate.attachWorker('w2')
-    const a = expectContinue(gate.requestYieldOrComplete('w2'))
-    assert.equal(a.kind === 'obligation' && a.obligation.kind, 'blackbox_frontier')
-    const parked = gate.requestYieldOrComplete('w1')
-    assert.equal(parked.decision, 'continue', 'unsaturated discovery is itself claimable work')
-    const parkedAgain = gate.requestYieldOrComplete('w3')
-    assert.equal(parkedAgain.decision, 'park_quiescent')
-    if (parkedAgain.decision !== 'park_quiescent') return
+    const a = ledger.openWork()[0]
+    assert.equal(a?.kind === 'obligation' && a.obligation.kind, 'blackbox_frontier')
+    assert.equal(
+      ledger.openWork().at(-1)?.kind,
+      'discovery_frontier',
+      'unsaturated discovery is work',
+    )
     ledger.observeDiscoveryEdges([
       {
         species: 'endpoint|/b',
@@ -399,11 +331,12 @@ describe('two-phase quiescence barrier', () => {
         method: 'post',
       },
     ])
-    assert.equal(await parkedAgain.wake, 'new_work')
-    const b = expectContinue(gate.requestYieldOrComplete('w3'))
-    assert.equal(b.kind === 'obligation' && b.obligation.method, 'POST')
-    assert.equal(b.kind === 'obligation' && b.obligation.tier, 0)
-    gate.dispose()
+    const b = ledger
+      .openWork()
+      .find(w => w.kind === 'obligation' && w.obligation.pathTemplate === '/b')
+    assert.equal(b?.kind === 'obligation' && b.obligation.method, 'POST')
+    assert.equal(b?.kind === 'obligation' && b.obligation.tier, 0)
+    ledger.dispose()
   })
 
   test('black-box convergence requires saturation; replays never fake it', () => {
@@ -416,50 +349,27 @@ describe('two-phase quiescence barrier', () => {
       method: null,
     }
     ledger.observeDiscoveryEdges([edge, edge, edge])
-    const gate = new HostCompletionGate(ledger)
-    const d = drain(gate, ledger, 'w1')
-    assert.equal(d.decision, 'continue')
-    assert.equal(d.decision === 'continue' && d.work.kind, 'discovery_frontier')
-    assert.equal(gate.requestYieldOrComplete('w1').decision, 'blocked_fixed_point')
+    assert.equal(drain(ledger), 'continue')
+    assert.equal(ledger.openWork()[0]?.kind, 'discovery_frontier')
     ledger.observeDiscoveryEdges([{ ...edge, source: 'GET /home' }])
-    assert.equal(drain(gate, ledger, 'w1').decision, 'coverage_converged')
+    assert.equal(drain(ledger), 'coverage_converged')
   })
 
   test('only blocked prerequisites with zero progress is a blocked fixed point; progress re-opens them', () => {
     const ledger = newLedger([MEMBER])
     ledger.seedRouteIr(ORIGIN, [route('GET', '/a'), route('GET', '/b')])
-    const gate = new HostCompletionGate(ledger)
     const [a, b] = ledger.frontier().pending
-    // Settling `b` is ledger progress, so it goes first: `a` is then blocked with zero progress after it.
     ledger.settle(b!.key, 'enforced_control', null, null)
     ledger.settle(a!.key, 'blocked_missing_prereq', 'no_attacker_tenant', null)
-    const d = gate.requestYieldOrComplete('w1')
-    assert.equal(d.decision, 'blocked_fixed_point')
-    if (d.decision === 'blocked_fixed_point') assert.equal(d.summary.frontier.blocked.length, 1)
+    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
+    assert.equal(ledger.exportSummary().frontier.blocked.length, 1)
     ledger.observeDiscoveryEdges([
       { species: 'endpoint|/c', source: 'GET /', origin: ORIGIN, pathTemplate: '/c', method: null },
     ])
-    const retried = [
-      expectContinue(gate.requestYieldOrComplete('w1')),
-      expectContinue(gate.requestYieldOrComplete('w1')),
-    ]
     assert.ok(
-      retried.some(w => w.kind === 'obligation' && w.obligation.key === a!.key),
+      ledger.openWork().some(w => w.kind === 'obligation' && w.obligation.key === a!.key),
       'progress retries blocked',
     )
-  })
-
-  test('detaching an active worker hands its released claim to a parked sibling', async () => {
-    const ledger = newLedger([MEMBER])
-    ledger.seedRouteIr(ORIGIN, [route('GET', '/a')])
-    const gate = new HostCompletionGate(ledger)
-    expectContinue(gate.requestYieldOrComplete('w1'))
-    const parked = gate.requestYieldOrComplete('w2')
-    assert.equal(parked.decision, 'park_quiescent')
-    gate.detachWorker('w1')
-    if (parked.decision === 'park_quiescent') assert.equal(await parked.wake, 'new_work')
-    const work = expectContinue(gate.requestYieldOrComplete('w2'))
-    assert.equal(work.kind, 'obligation')
   })
 })
 
@@ -514,15 +424,10 @@ describe('--resume-run snapshot falsifier', () => {
     )
     assert.equal(resumed.witnessFor(sig('GET', '/docs/:id', 'owner', shape)), null)
 
-    const gate = new HostCompletionGate(resumed)
     const handed = new Set<string>()
-    for (;;) {
-      const d = gate.requestYieldOrComplete('w1')
-      if (d.decision !== 'continue' || d.work.kind !== 'obligation') break
-      handed.add(
-        `${d.work.obligation.method} ${d.work.obligation.actorRole} ${d.work.obligation.outcome}`,
-      )
-      resumed.settle(d.work.obligation.key, 'enforced_control', null, null)
+    for (let w = resumed.openWork()[0]; w?.kind === 'obligation'; w = resumed.openWork()[0]) {
+      handed.add(`${w.obligation.method} ${w.obligation.actorRole} ${w.obligation.outcome}`)
+      resumed.settle(w.obligation.key, 'enforced_control', null, null)
     }
     assert.ok(
       handed.has('DELETE owner blocked_missing_prereq'),
@@ -557,7 +462,7 @@ describe('--resume-run snapshot falsifier', () => {
 })
 
 describe('model route-family ranks are run-scoped ledger state', () => {
-  test('ranks are copied on install, order the frontier, stay out of snapshots, and clear on dispose', () => {
+  test('ranks are copied on install, order the frontier, and stay out of snapshots', () => {
     const ledger = newLedger([MEMBER])
     ledger.seedRouteIr(ORIGIN, [route('POST', '/a'), route('POST', '/b'), route('POST', '/c')])
     const families = () => ledger.frontier().pending.map(o => o.pathTemplate)
@@ -566,7 +471,7 @@ describe('model route-family ranks are run-scoped ledger state', () => {
       ['/c', 0],
       ['/b', 1],
     ])
-    new HostCompletionGate(ledger).setFamilyPriorityRanks(ranks)
+    ledger.setFamilyPriorityRanks(ranks)
     ranks.set('/a', -1) // the caller's map is not aliased
     assert.deepEqual(families(), ['/c', '/b', '/a'])
     const snap = JSON.stringify(ledger.exportSnapshot())
@@ -575,6 +480,5 @@ describe('model route-family ranks are run-scoped ledger state', () => {
       'the model ranking is never persisted into --resume-run',
     )
     ledger.dispose()
-    assert.equal(ledger.familyPriorityRanks.size, 0)
   })
 })

@@ -3,6 +3,7 @@
  * (`priority DESC`, breaker-`open` skipped), an explicit `--profile-filter` narrows it, and a coding-swarm Root
  * isolates a single sub-worker's upstream LLM outage.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -21,7 +22,7 @@ import type {
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import {
   privateModelProfiles,
   saveModelProfile,
@@ -187,6 +188,7 @@ describe('coding-swarm Root isolates single sub-worker upstream LLM outages', ()
     }
     let sends = 0
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
       llm,
       personas: [
@@ -235,7 +237,9 @@ describe('coding-swarm Root isolates single sub-worker upstream LLM outages', ()
 
   test('one worker hitting a pool-exhausted 429 is retired alone; the run degrades, not fails', async () => {
     const f = swarmRuntime(area =>
-      area?.endsWith('svc/web') ? new LlmUpstreamHttpError(429, 'HTTP 429') : null,
+      area?.endsWith('svc/web')
+        ? new ProviderFailureError('HTTP 429', { kind: 'rate_limited', status: 429 })
+        : null,
     )
     await run(f.rt)
     assert.equal(c(f.counters, 'worker.started'), 3, 'one Root-spawned sub-worker per area')
@@ -247,18 +251,22 @@ describe('coding-swarm Root isolates single sub-worker upstream LLM outages', ()
   })
 
   test('a total upstream outage (the Root itself) and a non-failover HTTP 400 still fail the run closed', async () => {
-    const outage = swarmRuntime(() => new LlmUpstreamHttpError(503, 'HTTP 503'))
+    const outage = swarmRuntime(
+      () => new ProviderFailureError('HTTP 503', { kind: 'server', status: 503 }),
+    )
     await assert.rejects(
       run(outage.rt),
       (e: unknown) =>
         e instanceof AggregateError &&
         e.errors.length === 1 &&
-        e.errors[0] instanceof LlmUpstreamHttpError,
+        e.errors[0] instanceof ProviderFailureError,
     )
     assert.equal(c(outage.counters, 'stop.root_failed'), 1)
     assert.equal(c(outage.counters, 'worker.started'), undefined, 'no sub-worker before the Root')
     const rejected = swarmRuntime(area =>
-      area?.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,
+      area?.endsWith('svc/web')
+        ? new ProviderFailureError('HTTP 400', { kind: 'context_overflow', status: 400 })
+        : null,
     )
     await assert.rejects(run(rejected.rt), AggregateError)
     assert.equal(c(rejected.counters, 'llm.failure.isolated'), undefined)

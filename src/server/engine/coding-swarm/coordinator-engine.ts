@@ -258,12 +258,12 @@ const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
 /**
  * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open frontier (tier-0
  * obligations and unattempted `$0` sink-hypothesis leads, frontier order) and inspected / seeded source modules —
- * read per turn by the Root and once at stop for the host summary. `null` for a runtime that tracks no ledger (or
- * whose summary carries no source-module progress).
+ * read per turn by the Root and once at stop for the host summary. `null` when the summary carries no source-module
+ * progress.
  */
 function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
-  const read = srt.getCoverageSummary?.bind(srt)
-  if (read === undefined || !hasSourceModuleProgress(read())) return null
+  const read = srt.getCoverageSummary.bind(srt)
+  if (!hasSourceModuleProgress(read())) return null
   const full = (): CoverageSummary => {
     const summary = read()
     if (!hasSourceModuleProgress(summary))
@@ -595,7 +595,7 @@ async function runCodingSwarmCoordinator(
       summaryError = err
     }
     try {
-      await hostRt.transcript?.flush()
+      await hostRt.transcript.flush()
     } finally {
       authNotes.unbind()
       board.dispose()

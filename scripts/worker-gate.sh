@@ -11,6 +11,8 @@
 #   scripts-only: script and test paths run static checks, incremental tsc, and selected suites.
 #   tests-only: a scripts-only diff confined to tests/**; additionally skips the strict-scope typecheck job
 #     unless a changed file falls under a tsconfig.strict.json / tsconfig.scripts.json include.
+#   graph: a MERGE gate's (KOVO_MERGE_STREAM_BASE) code diff runs every static/tsc/unwired check but only the
+#     fast suites the reverse import graph selects (scripts/lib/gate-graph-select.mts; fail-closed to full).
 #   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
@@ -30,6 +32,7 @@
 #   KOVO_GATE_TSC_CACHE=<file>   # shared incremental typecheck cache
 #                                # (default: ${KOVO_TSC_CACHE_DIR:-$HOME/.cache/kovo}/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
+#     [--shard-files <csv>]                  # the coordinator's balanced file list for this shard
 #   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
 #
 # Fail-fast (full mode): static checks, tsc, and check-unwired run concurrently with the fast
@@ -73,6 +76,7 @@ PRINT_PARALLELISM=0
 PREFLIGHT=0
 SLICE_ARGS=()
 GATE_SHARD=""
+SHARD_FILES_CSV=""
 SHARD_NODES="${KOVO_GATE_SHARD_NODES:-0}"
 ORIG_ARGS=("$@")
 GATE_SELF="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || echo "$0")"
@@ -87,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
     --shard) GATE_SHARD="${2:?--shard requires <k>/<n>}"; shift 2;;
+    --shard-files) SHARD_FILES_CSV="${2:?--shard-files requires <csv>}"; shift 2;;
     --sharded-nodes) SHARD_NODES=2; shift;;
     -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0;;
     *) echo "unknown option: $1" >&2; exit 2;;
@@ -104,6 +109,8 @@ if [[ -n "$GATE_SHARD" ]]; then
     || { echo "worker-gate: --shard needs <k>/<n> (1 <= k <= n) and no --preflight/--full/slice" >&2; exit 2; }
   SHARD_K="${BASH_REMATCH[1]}"
 fi
+[[ -z "$SHARD_FILES_CSV" || ( -n "$GATE_SHARD" && "$SHARD_FILES_CSV" =~ ^tests/[A-Za-z0-9_./,-]+$ ) ]] \
+  || { echo "worker-gate: --shard-files needs --shard and a comma-separated tests/ file list" >&2; exit 2; }
 
 cd "$ROOT"
 
@@ -395,6 +402,7 @@ RUN_STRICT_SCOPE=1
 TESTS_ONLY=0
 FAST_TEST_MODE=full
 CHANGED_FILE_COUNT=0
+FAST_TEST_TOTAL=""
 SCOPED_TEST_FILES=()
 MARKDOWN_FILES=()
 BRIEF_FILES=()
@@ -482,12 +490,23 @@ async function classify() {
       // Full-lane entry points: the dev server and the v5 reverify gate are exercised by many suites at once.
       'scripts/serve.ts', 'docs/reverify-v5.sh',
     ]);
-    const protectedPath = changedFiles.find((file) => {
+    const hardProtected = (file) => {
       const entry = stat(file);
-      return codePath.test(file) || config.test(basename(file)) || classifierFiles.has(file) ||
+      return config.test(basename(file)) || classifierFiles.has(file) ||
         /^tests\/(?:parity|kernel-prop)\//.test(file) || (entry && !entry.isFile());
-    });
-    if (protectedPath) return full('touches code/config path: ' + protectedPath, baseRef, changedFiles);
+    };
+    const protectedPath = changedFiles.find((file) => codePath.test(file) || hardProtected(file));
+    const why = 'touches code/config path: ' + protectedPath;
+    if (protectedPath && (!process.env.KOVO_MERGE_STREAM_BASE || process.env.PREFLIGHT === '1' ||
+      changedFiles.some(hardProtected))) return full(why, baseRef, changedFiles);
+    if (protectedPath) {
+      // Merge gate code diff: every check still runs; fast suites come from the fail-closed import-graph selector.
+      const { selectMergeGateTests } = await import(pathToFileURL(join(root, 'scripts/lib/gate-graph-select.mts')));
+      const graph = selectMergeGateTests(root, changedFiles, baseRef);
+      if (graph.kind !== 'graph') return full(why + '; ' + graph.reason, baseRef, changedFiles);
+      return { ...full('merge gate ' + graph.reason, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped',
+        scopedTestFiles: graph.selectedTests, fastTestCount: graph.fastTestCount };
+    }
 
     const markdown = (file) => /\.md$/i.test(file);
     const docs = changedFiles.every((file) => /^(?:\.agents|docs)\//.test(file) ||
@@ -585,6 +604,7 @@ function render(plan) {
     'RUN_TSC=' + Number(plan.runTsc), 'RUN_UNWIRED=' + Number(plan.runUnwired),
     'RUN_STRICT_SCOPE=' + Number(plan.runStrictScope), 'TESTS_ONLY=' + Number(plan.testsOnly),
     'FAST_TEST_MODE=' + sh(plan.fastTestMode), 'CHANGED_FILE_COUNT=' + plan.changedFiles.length,
+    'FAST_TEST_TOTAL=' + sh(plan.fastTestCount ?? ''),
     'SCOPED_TEST_FILES=' + array(plan.scopedTestFiles), 'REFERENCE_TEST_FILES=' + array(plan.referenceTestFiles),
     'MARKDOWN_FILES=' + array(plan.markdownFiles),
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
@@ -639,7 +659,7 @@ if (( PREFLIGHT == 1 )); then
     PREFLIGHT_TEST_REASON+="; no runnable suite after build-consumer/quarantine/tier exclusion"
     SCOPED_TEST_FILES=(); FAST_SEL_ARGS=()
   fi
-elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; then
+elif [[ "$SCOPE_MODE" =~ ^(scripts-only|graph)$ && "$FAST_TEST_MODE" == "scoped" ]]; then
   if ! fast_selection_runnable; then
     echo "worker-gate: no runnable scoped suites or invalid inventory; running the complete fast test suite"
     FAST_TEST_MODE=full
@@ -647,9 +667,15 @@ elif [[ "$SCOPE_MODE" == "scripts-only" && "$FAST_TEST_MODE" == "scoped" ]]; the
     FAST_SEL_ARGS=()
   fi
 fi
+# Coordinator-balanced shard (remote-sharded-gate.mts): run exactly its explicit file list.
+if [[ -n "$SHARD_FILES_CSV" ]]; then
+  IFS=, read -r -a SCOPED_TEST_FILES <<<"$SHARD_FILES_CSV"
+  FAST_TEST_MODE=scoped; FAST_SEL_ARGS=()
+  for tf in "${SCOPED_TEST_FILES[@]}"; do FAST_SEL_ARGS+=(--file "$tf"); done
+fi
 # Secondary gate shard: only its fast-test shard; shard 1 owns static/trailer/tsc/unwired/prod-deps (+ any scoped set).
 SKIP_WHY=""; (( SHARD_K == 1 )) || { RUN_TSC=0; RUN_UNWIRED=0; SKIP_WHY="owned by gate shard 1"; }
-(( SHARD_K == 1 )) || [[ "$FAST_TEST_MODE" == "full" ]] || FAST_TEST_MODE="skip"
+(( SHARD_K == 1 )) || [[ "$FAST_TEST_MODE" == "full" || -n "$SHARD_FILES_CSV" ]] || FAST_TEST_MODE="skip"
 
 gate_t0="$(date +%s)"
 fail=0
@@ -703,6 +729,7 @@ case "$SCOPE_MODE" in
     "(files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]})"
     (( ${#REFERENCE_TEST_FILES[@]} == 0 )) || echo "worker-gate: SCRIPT_REFERENCE_TESTS=${#REFERENCE_TEST_FILES[@]}" \
       "(suites reaching a changed script by import/spawn/path): ${REFERENCE_TEST_FILES[*]}";;
+  graph) echo "worker-gate: FAST_LANE=graph (files=$CHANGED_FILE_COUNT, tests=${#SCOPED_TEST_FILES[@]}/${FAST_TEST_TOTAL})";;
   full) echo "worker-gate: FAST_LANE=full";;
 esac
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
@@ -854,6 +881,8 @@ TSC_SEEDED=0
 TSC_PREPARE_RC=0
 # shellcheck source=lib/gate-strict-scope.sh
 [[ -f scripts/lib/gate-strict-scope.sh ]] && source scripts/lib/gate-strict-scope.sh
+# shellcheck source=lib/gate-tsc-tree-seed.sh
+[[ -f scripts/lib/gate-tsc-tree-seed.sh ]] && source scripts/lib/gate-tsc-tree-seed.sh
 
 # A usable incremental buildinfo: valid JSON with a TS `version` and a NON-EMPTY `fileNames`.
 tsc_buildinfo_valid() {
@@ -896,6 +925,10 @@ tsc_clear_buildinfo() {
 tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
   if tsc_local_warm; then return 0; fi
+  # Exact warm seed: the base tree's green buildinfo on this node (scripts/lib/gate-tsc-tree-seed.sh).
+  if declare -F tsc_tree_seed_install >/dev/null && tsc_tree_seed_install; then
+    TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; return 0
+  fi
   local gate_rejected=0
   if fixture_ships "$TSC_GATE_CACHE_FILE"; then
     if tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
@@ -1210,6 +1243,8 @@ else
       # The fast suites have exited by this point, including any nested fixture gates.
       if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
         tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
+        ! declare -F tsc_tree_seed_publish >/dev/null || tsc_tree_seed_publish \
+          || echo "typecheck: could not publish the tree seed" >&2
         git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
         if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" && -s "${TSC_LOCAL_BUILDINFO}.sha" \
           && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
@@ -1317,6 +1352,11 @@ elif (( FULL == 1 )); then
 fi
 
 phase_summary
+if fixture_ships scripts/lib/gate-timing-report.mts; then
+  printf '%s\n' "${PHASE_ROWS[@]}" >"$GATE_LOG_DIR/phase-rows.tsv"
+  node scripts/lib/gate-timing-report.mts line --rows "$GATE_LOG_DIR/phase-rows.tsv" --total "$FAST_TEST_TOTAL" \
+    --fast-log "$GATE_LOG_DIR/fast.log" --fast-log "$GATE_LOG_DIR/fast-late.log" || echo "worker-gate: GATE_TIMING unavailable" >&2
+fi
 
 gate_elapsed=$(( $(date +%s) - gate_t0 ))
 if (( PREFLIGHT == 1 )); then

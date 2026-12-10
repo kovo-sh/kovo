@@ -11,7 +11,6 @@
  * Deadline: every brokered send races the stage `AbortSignal` (`raceStageSignal`), so neither replay nor adjudication
  * can outlive the hard pre-swarm stage deadline; every anomaly that does not confirm settles as a dossier (lead).
  */
-import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { AutorizeAnomaly, AutorizeAnomalyKind } from '../engine/autorize-diff.ts'
 import { makeAutorizeDossier, type AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
@@ -199,7 +198,6 @@ export interface VerifyPlane1AnomaliesDeps {
   readonly entityFactory?: RunEntityFactory
   readonly liveRoleDenialLedger?: LiveRoleDenialLedger
   readonly onCounter?: (counter: string) => void
-  readonly credentialProvenance?: CredentialProvenanceStore | null
   /**
    * C47-MWPI W2-S1: the run quiesce barrier's verify custody. Each anomaly's verify window holds its origins
    * `EXCLUSIVE_PROVE` and every stage send inside it carries the held lease token.
@@ -433,7 +431,6 @@ async function tryFactoryMode1CrossRead(
     controlExchangeId: anonEx.exchangeId,
     hostMintLedger: [mintedRecord, ...ctx.hostMintLedger],
     scopedMintLedger: [mintedRecord],
-    credentialProvenance: deps.credentialProvenance ?? null,
     sendAsPersona: ctx.sendAsPersona,
   })
 }
@@ -517,7 +514,6 @@ export async function verifyPlane1Anomalies(
           ...(deps.hostRolePremises ? { hostRolePremises: deps.hostRolePremises } : {}),
           ...(liveDenialWitnesses ? { liveDenialWitnesses } : {}),
           onDynamicPremiseEvaluated,
-          credentialProvenance: deps.credentialProvenance ?? null,
           sendAsPersona,
         })
         // Residual gap: the shared choreographer cannot yet seed a victim object when a cross-tenant read lacks an
