@@ -899,7 +899,14 @@ export async function cli(argv) {
       o.sha ||
       gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.branch}^{commit}`]).out
     const current = readQueue().entries.find(e => e.branch === o.branch) ?? null // same-SHA bump: no re-check
-    const check = { repoRoot: repo, branch: o.branch, sha, skip: o.skipCheck === true, stream: o.stream || o.branch, ticket: current }
+    const check = {
+      repoRoot: repo,
+      branch: o.branch,
+      sha,
+      skip: o.skipCheck === true,
+      stream: o.stream || o.branch,
+      ticket: current,
+    }
     if (!preEnqueueCheckCli(check, log)) return 1
     const ticket = {
       branch: o.branch,
