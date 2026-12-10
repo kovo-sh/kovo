@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url'
 
 export const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-
 /**
  * Semantic export-name matcher for confirmation-kernel oracle, assessor, receipt verifier,
  * and prove-handler functions in `src/server/*.ts`.
@@ -65,14 +64,23 @@ export function parseKernelManifestText(raw: string, label: string): ReadonlySet
   try {
     parsed = JSON.parse(raw)
   } catch (err) {
-    throw new KernelManifestError(label, `malformed JSON (${err instanceof Error ? err.message : String(err)})`)
+    throw new KernelManifestError(
+      label,
+      `malformed JSON (${err instanceof Error ? err.message : String(err)})`,
+    )
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new KernelManifestError(label, 'expected a JSON object { "version": 1, "files": string[] }')
+    throw new KernelManifestError(
+      label,
+      'expected a JSON object { "version": 1, "files": string[] }',
+    )
   }
   const obj = parsed as { version?: unknown; files?: unknown; entries?: unknown }
   if (obj.version !== 1) {
-    throw new KernelManifestError(label, `unsupported or missing "version" (expected 1, got ${JSON.stringify(obj.version)})`)
+    throw new KernelManifestError(
+      label,
+      `unsupported or missing "version" (expected 1, got ${JSON.stringify(obj.version)})`,
+    )
   }
   if (!Array.isArray(obj.files) || obj.files.length === 0) {
     throw new KernelManifestError(label, '"files" must be a non-empty array of repo-relative paths')
@@ -92,18 +100,27 @@ export function parseKernelManifestText(raw: string, label: string): ReadonlySet
       /^[A-Za-z]:/.test(entry) ||
       entry.split('/').some(seg => seg === '..' || seg === '')
     ) {
-      throw new KernelManifestError(label, `"files" entry must be a normalized repo-relative path: ${JSON.stringify(entry)}`)
+      throw new KernelManifestError(
+        label,
+        `"files" entry must be a normalized repo-relative path: ${JSON.stringify(entry)}`,
+      )
     }
     files.add(entry)
   }
   return files
 }
 
-const strictManifestCache = new Map<string, { mtimeMs: number; size: number; files: ReadonlySet<string> }>()
+const strictManifestCache = new Map<
+  string,
+  { mtimeMs: number; size: number; files: ReadonlySet<string> }
+>()
 
 function readManifestFileStrict(manifestPath: string): ReadonlySet<string> {
   if (!existsSync(manifestPath)) {
-    throw new KernelManifestError(manifestPath, 'manifest missing; run "node scripts/gen-kernel-manifest.ts --write"')
+    throw new KernelManifestError(
+      manifestPath,
+      'manifest missing; run "node scripts/gen-kernel-manifest.ts --write"',
+    )
   }
   let mtimeMs: number
   let size: number
@@ -116,7 +133,10 @@ function readManifestFileStrict(manifestPath: string): ReadonlySet<string> {
     if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.files
     raw = readFileSync(manifestPath, 'utf8')
   } catch (err) {
-    throw new KernelManifestError(manifestPath, `unreadable (${err instanceof Error ? err.message : String(err)})`)
+    throw new KernelManifestError(
+      manifestPath,
+      `unreadable (${err instanceof Error ? err.message : String(err)})`,
+    )
   }
   const files = parseKernelManifestText(raw, manifestPath)
   strictManifestCache.set(manifestPath, { mtimeMs, size, files })
@@ -151,14 +171,20 @@ export function loadKernelManifestStrict(
     const tooling = join(REPO_ROOT, KERNEL_MANIFEST_REL_PATH)
     return { manifestPath: tooling, origin: 'tooling', files: readManifestFileStrict(tooling) }
   }
-  throw new KernelManifestError(own, 'manifest missing; run "node scripts/gen-kernel-manifest.ts --write"')
+  throw new KernelManifestError(
+    own,
+    'manifest missing; run "node scripts/gen-kernel-manifest.ts --write"',
+  )
 }
 
 /**
  * Read the manifest committed at a git ref. Returns `null` when the ref has no manifest (e.g.
  * pre-R3-04 history); throws `KernelManifestError` when it exists but is corrupt.
  */
-export function readKernelManifestAtGitRef(rootDir: string, ref: string): ReadonlySet<string> | null {
+export function readKernelManifestAtGitRef(
+  rootDir: string,
+  ref: string,
+): ReadonlySet<string> | null {
   let raw: string
   try {
     raw = execFileSync('git', ['show', `${ref}:${KERNEL_MANIFEST_REL_PATH}`], {

@@ -5,9 +5,17 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
-import { KERNEL_EXPORT_RE, loadKernelManifestStrict, normalizeRelPath, REPO_ROOT } from './kernel-manifest-membership.ts'
+import {
+  KERNEL_EXPORT_RE,
+  loadKernelManifestStrict,
+  normalizeRelPath,
+  REPO_ROOT,
+} from './kernel-manifest-membership.ts'
 
-export type VerdictTripwireRule = 'kernel-export-name' | 'confirmed-true-literal' | 'verdict-return-type'
+export type VerdictTripwireRule =
+  | 'kernel-export-name'
+  | 'confirmed-true-literal'
+  | 'verdict-return-type'
 
 export interface VerdictTripwireHit {
   file: string
@@ -37,35 +45,40 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
     rule: 'verdict-return-type',
     context: 'buildVerdict',
     maxHits: 1,
-    justification: 'UI run-summary view model (`Verdict` = page headline state); browser-only, never feeds confirmation.',
+    justification:
+      'UI run-summary view model (`Verdict` = page headline state); browser-only, never feeds confirmation.',
   },
   {
     file: 'src/components/run/data.tsx',
     rule: 'verdict-return-type',
     context: 'useVerdict',
     maxHits: 1,
-    justification: 'React hook memoizing the UI run-summary `buildVerdict` view model; browser-only.',
+    justification:
+      'React hook memoizing the UI run-summary `buildVerdict` view model; browser-only.',
   },
   {
     file: 'src/server/orchestration/assignments/exec-dispatch.ts',
     rule: 'verdict-return-type',
     context: 'ReinvestigationGuard>record',
     maxHits: 1,
-    justification: 'Scheduler re-investigation cap bookkeeping (`ReinvestigationVerdict` = allowed/capped counter); decides whether to queue work, never whether a finding is confirmed.',
+    justification:
+      'Scheduler re-investigation cap bookkeeping (`ReinvestigationVerdict` = allowed/capped counter); decides whether to queue work, never whether a finding is confirmed.',
   },
   {
     file: 'src/server/verify/script/verify-runner.ts',
     rule: 'verdict-return-type',
     context: 'verifyScript',
     maxHits: 1,
-    justification: 'W4-A3 demoted I/O runner (layer `verify`): runs the isolated script attempts and returns the kernel `evaluateScriptReplayVerdict` (`src/server/kernel/receipts/script-replay.ts`) result verbatim; relay, never a producer.',
+    justification:
+      'W4-A3 demoted I/O runner (layer `verify`): runs the isolated script attempts and returns the kernel `evaluateScriptReplayVerdict` (`src/server/kernel/receipts/script-replay.ts`) result verbatim; relay, never a producer.',
   },
   {
     file: 'src/server/retest-health.ts',
     rule: 'kernel-export-name',
     context: 'assessRetestHealth',
     maxHits: 1,
-    justification: 'Cut C2 ejected advisor: classifies patch-retest drift vs fix from already-computed kernel results; zero confirmation verdicts, zero kernel callers.',
+    justification:
+      'Cut C2 ejected advisor: classifies patch-retest drift vs fix from already-computed kernel results; zero confirmation verdicts, zero kernel callers.',
   },
 ])
 
@@ -109,7 +122,9 @@ function declarationContextName(node: ts.Node): string | null {
       ts.isFunctionExpression(node) ||
       ts.isClassExpression(node)) &&
     node.name &&
-    (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) || ts.isPrivateIdentifier(node.name))
+    (ts.isIdentifier(node.name) ||
+      ts.isStringLiteral(node.name) ||
+      ts.isPrivateIdentifier(node.name))
   ) {
     return node.name.text
   }
@@ -188,12 +203,19 @@ function isConstantBooleanTrue(expr: ts.Expression): boolean {
 }
 
 function isConfirmedPropertyName(name: ts.PropertyName): boolean {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+  if (
+    ts.isIdentifier(name) ||
+    ts.isStringLiteral(name) ||
+    ts.isNoSubstitutionTemplateLiteral(name)
+  ) {
     return name.text === 'confirmed'
   }
   if (ts.isComputedPropertyName(name)) {
     const inner = unwrapTripwireExpr(name.expression)
-    return (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) && inner.text === 'confirmed'
+    return (
+      (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) &&
+      inner.text === 'confirmed'
+    )
   }
   return false
 }
@@ -208,7 +230,13 @@ function isShorthandConfirmedConstTrue(node: ts.ShorthandPropertyAssignment): bo
         if (ts.isIdentifier(prm.name) && prm.name.text === 'confirmed') return false
       }
     }
-    if (ts.isBlock(cur) || ts.isSourceFile(cur) || ts.isModuleBlock(cur) || ts.isCaseClause(cur) || ts.isDefaultClause(cur)) {
+    if (
+      ts.isBlock(cur) ||
+      ts.isSourceFile(cur) ||
+      ts.isModuleBlock(cur) ||
+      ts.isCaseClause(cur) ||
+      ts.isDefaultClause(cur)
+    ) {
       let found: 'true' | 'other' | null = null
       for (const stmt of cur.statements) {
         if (stmt.getStart() >= pos) break
@@ -230,7 +258,11 @@ function collectVerdictTypeAliases(sf: ts.SourceFile): Set<string> {
   const aliases = new Set<string>()
   const typeAliasDecls: ts.TypeAliasDeclaration[] = []
   for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && stmt.importClause?.namedBindings && ts.isNamedImports(stmt.importClause.namedBindings)) {
+    if (
+      ts.isImportDeclaration(stmt) &&
+      stmt.importClause?.namedBindings &&
+      ts.isNamedImports(stmt.importClause.namedBindings)
+    ) {
       for (const el of stmt.importClause.namedBindings.elements) {
         const imported = (el.propertyName ?? el.name).text
         if (VERDICT_TYPE_NAME_RE.test(imported)) aliases.add(el.name.text)
@@ -253,17 +285,26 @@ function collectVerdictTypeAliases(sf: ts.SourceFile): Set<string> {
   return aliases
 }
 
-function typeReferencesVerdict(typeNode: ts.TypeNode | undefined, verdictAliases?: ReadonlySet<string>): boolean {
+function typeReferencesVerdict(
+  typeNode: ts.TypeNode | undefined,
+  verdictAliases?: ReadonlySet<string>,
+): boolean {
   if (!typeNode) return false
   let hit = false
   const visit = (n: ts.Node): void => {
     if (hit) return
     if (ts.isTypeReferenceNode(n)) {
       const name = ts.isIdentifier(n.typeName) ? n.typeName.text : n.typeName.right.text
-      if (VERDICT_TYPE_NAME_RE.test(name) || verdictAliases?.has(name)) { hit = true; return }
+      if (VERDICT_TYPE_NAME_RE.test(name) || verdictAliases?.has(name)) {
+        hit = true
+        return
+      }
     } else if (ts.isImportTypeNode(n) && n.qualifier) {
       const name = ts.isIdentifier(n.qualifier) ? n.qualifier.text : n.qualifier.right.text
-      if (VERDICT_TYPE_NAME_RE.test(name)) { hit = true; return }
+      if (VERDICT_TYPE_NAME_RE.test(name)) {
+        hit = true
+        return
+      }
     }
     ts.forEachChild(n, visit)
   }
@@ -274,13 +315,17 @@ function typeReferencesVerdict(typeNode: ts.TypeNode | undefined, verdictAliases
 function functionLikeReturnType(node: ts.Node | undefined): ts.TypeNode | undefined {
   if (!node) return undefined
   if (ts.isParenthesizedExpression(node)) return functionLikeReturnType(node.expression)
-  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return functionLikeReturnType(node.expression)
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node))
+    return functionLikeReturnType(node.expression)
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return node.type
   return undefined
 }
 
 /** Parse-only verdict tripwire scan of one source file (`rel` is repo-relative). */
-export function scanSourceForVerdictTripwires(rel: string, sourceText: string): VerdictTripwireHit[] {
+export function scanSourceForVerdictTripwires(
+  rel: string,
+  sourceText: string,
+): VerdictTripwireHit[] {
   const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   const sf = ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true, kind)
   const hits: VerdictTripwireHit[] = []
@@ -293,7 +338,12 @@ export function scanSourceForVerdictTripwires(rel: string, sourceText: string): 
   // Local export lists (`export { foo, bar as assessX }`) mark local functions/names as exported.
   const exportedLocals = new Map<string, string[]>()
   for (const stmt of sf.statements) {
-    if (ts.isExportDeclaration(stmt) && !stmt.moduleSpecifier && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+    if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.moduleSpecifier &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
       for (const spec of stmt.exportClause.elements) {
         const local = (spec.propertyName ?? spec.name).text
         const list = exportedLocals.get(local) ?? []
@@ -305,9 +355,15 @@ export function scanSourceForVerdictTripwires(rel: string, sourceText: string): 
 
   for (const stmt of sf.statements) {
     // Rule 1: kernel-shaped export names (also via `export { x as assessY }` / `export { y } from`).
-    if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+    if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.isTypeOnly &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
       for (const spec of stmt.exportClause.elements) {
-        if (!spec.isTypeOnly && KERNEL_EXPORT_RE.test(spec.name.text)) push('kernel-export-name', spec, spec.name.text)
+        if (!spec.isTypeOnly && KERNEL_EXPORT_RE.test(spec.name.text))
+          push('kernel-export-name', spec, spec.name.text)
       }
     }
     const exported = hasExportModifier(stmt)
@@ -316,7 +372,8 @@ export function scanSourceForVerdictTripwires(rel: string, sourceText: string): 
       const names = exported ? [stmt.name.text] : (exportedLocals.get(stmt.name.text) ?? [])
       if (isExp) {
         for (const n of names) if (KERNEL_EXPORT_RE.test(n)) push('kernel-export-name', stmt, n)
-        if (typeReferencesVerdict(stmt.type, verdictAliases)) push('verdict-return-type', stmt, stmt.name.text)
+        if (typeReferencesVerdict(stmt.type, verdictAliases))
+          push('verdict-return-type', stmt, stmt.name.text)
       }
     } else if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
@@ -327,30 +384,50 @@ export function scanSourceForVerdictTripwires(rel: string, sourceText: string): 
         const names = exported ? [local] : (exportedLocals.get(local) ?? [])
         for (const n of names) if (KERNEL_EXPORT_RE.test(n)) push('kernel-export-name', decl, n)
         const annotated = decl.type && ts.isFunctionTypeNode(decl.type) ? decl.type.type : undefined
-        const aliasReturnType = decl.type && !annotated && ts.isTypeReferenceNode(decl.type) ? decl.type : undefined
+        const aliasReturnType =
+          decl.type && !annotated && ts.isTypeReferenceNode(decl.type) ? decl.type : undefined
         if (
           typeReferencesVerdict(functionLikeReturnType(decl.initializer), verdictAliases) ||
           typeReferencesVerdict(annotated, verdictAliases) ||
-          (aliasReturnType && verdictAliases.has(ts.isIdentifier(aliasReturnType.typeName) ? aliasReturnType.typeName.text : aliasReturnType.typeName.right.text))
+          (aliasReturnType &&
+            verdictAliases.has(
+              ts.isIdentifier(aliasReturnType.typeName)
+                ? aliasReturnType.typeName.text
+                : aliasReturnType.typeName.right.text,
+            ))
         ) {
           push('verdict-return-type', decl, local)
         }
       }
-    } else if (ts.isClassDeclaration(stmt) && stmt.name && (exported || exportedLocals.has(stmt.name.text))) {
+    } else if (
+      ts.isClassDeclaration(stmt) &&
+      stmt.name &&
+      (exported || exportedLocals.has(stmt.name.text))
+    ) {
       for (const n of exported ? [stmt.name.text] : (exportedLocals.get(stmt.name.text) ?? [])) {
         if (KERNEL_EXPORT_RE.test(n)) push('kernel-export-name', stmt, n)
       }
       for (const member of stmt.members) {
         const mods = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined
-        const hidden = mods?.some(m => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword) ?? false
+        const hidden =
+          mods?.some(
+            m =>
+              m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword,
+          ) ?? false
         if (hidden || (member.name && ts.isPrivateIdentifier(member.name))) continue
         if (ts.isMethodDeclaration(member) && typeReferencesVerdict(member.type, verdictAliases)) {
           push('verdict-return-type', member, tripwireContext(member, true))
-        } else if (ts.isPropertyDeclaration(member) && typeReferencesVerdict(functionLikeReturnType(member.initializer), verdictAliases)) {
+        } else if (
+          ts.isPropertyDeclaration(member) &&
+          typeReferencesVerdict(functionLikeReturnType(member.initializer), verdictAliases)
+        ) {
           push('verdict-return-type', member, tripwireContext(member, true))
         }
       }
-    } else if (ts.isExportAssignment(stmt) && typeReferencesVerdict(functionLikeReturnType(stmt.expression), verdictAliases)) {
+    } else if (
+      ts.isExportAssignment(stmt) &&
+      typeReferencesVerdict(functionLikeReturnType(stmt.expression), verdictAliases)
+    ) {
       push('verdict-return-type', stmt, 'default')
     }
   }
@@ -388,7 +465,12 @@ function listTripwireSourceFiles(absRoot: string): string[] {
       if (entry.isSymbolicLink()) continue
       const full = join(dir, entry.name)
       if (entry.isDirectory()) walk(full)
-      else if (entry.isFile() && TRIPWIRE_SOURCE_RE.test(entry.name) && !TRIPWIRE_SKIP_RE.test(entry.name)) out.push(full)
+      else if (
+        entry.isFile() &&
+        TRIPWIRE_SOURCE_RE.test(entry.name) &&
+        !TRIPWIRE_SKIP_RE.test(entry.name)
+      )
+        out.push(full)
     }
   }
   walk(srcDir)
@@ -401,7 +483,10 @@ function listTripwireSourceFiles(absRoot: string): string[] {
  */
 export function runVerdictTripwire(
   rootDir: string = REPO_ROOT,
-  opts: { kernelFiles?: ReadonlySet<string>; allowlist?: readonly VerdictTripwireAllowEntry[] } = {},
+  opts: {
+    kernelFiles?: ReadonlySet<string>
+    allowlist?: readonly VerdictTripwireAllowEntry[]
+  } = {},
 ): VerdictTripwireResult {
   const absRoot = resolve(rootDir)
   const kernelFiles = opts.kernelFiles ?? loadKernelManifestStrict(absRoot).files
@@ -420,8 +505,10 @@ export function runVerdictTripwire(
   const violations: VerdictTripwireHit[] = []
   const allowlisted: VerdictTripwireHit[] = []
   for (const hit of hits) {
-    const entry = allowlist.find(e => e.file === hit.file && e.rule === hit.rule && e.context === hit.context)
-    const left = entry ? remaining.get(entry) ?? 0 : 0
+    const entry = allowlist.find(
+      e => e.file === hit.file && e.rule === hit.rule && e.context === hit.context,
+    )
+    const left = entry ? (remaining.get(entry) ?? 0) : 0
     if (entry && left > 0) {
       remaining.set(entry, left - 1)
       allowlisted.push(hit)
@@ -430,7 +517,14 @@ export function runVerdictTripwire(
     }
   }
   const staleAllowlist = allowlist.filter(e => (remaining.get(e) ?? 0) > 0)
-  return { ok: violations.length === 0, scannedFiles, hits, violations, allowlisted, staleAllowlist }
+  return {
+    ok: violations.length === 0,
+    scannedFiles,
+    hits,
+    violations,
+    allowlisted,
+    staleAllowlist,
+  }
 }
 
 export function formatVerdictTripwireViolation(hit: VerdictTripwireHit): string {
