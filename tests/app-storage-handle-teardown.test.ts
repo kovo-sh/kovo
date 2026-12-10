@@ -60,7 +60,11 @@ test('lab loopback forwarder with a held-open client closes within the bounded g
   const client = connect({ host: '127.0.0.1', port: proxy.port })
   t.after(() => client.destroy())
   await new Promise<void>(res => client.once('connect', res))
-  const outcome = await withDeadline(closeForwarderBounded(proxy.server, 50), 2_000, 'forwarder close')
+  const outcome = await withDeadline(
+    closeForwarderBounded(proxy.server, 50),
+    2_000,
+    'forwarder close',
+  )
   assert.equal(outcome, 'forced')
   assert.equal(proxy.server.listening, false)
 })
@@ -155,7 +159,9 @@ test('network-fixture transport cancels an unread response body when readBody is
     server.closeAllConnections()
     server.close()
   })
-  const env = withEnv({ KOVO_NETWORK_FIXTURE: `http://127.0.0.1:${(server.address() as AddressInfo).port}` })
+  const env = withEnv({
+    KOVO_NETWORK_FIXTURE: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  })
   t.after(() => env[Symbol.dispose]())
   const { storage } = makeStore(t, 'ht-fixture-root-db-')
   t.after(() => runAllRunDisposers('ht-fixture-root'))
