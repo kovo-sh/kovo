@@ -13,7 +13,8 @@
  *   node scripts/check-post-merge-review.mts --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]
  *                                                                       re-run (oldest first, `nice -n 10`, N at a
  *                                                                       time, default 2) every range whose latest
- *                                                                       outcome is review_error via the review child
+ *                                                                       outcome is review_error (orphaned starts are
+ *                                                                       ledgered review_orphaned first) via the child
  *                                                                       (`post-merge-review.mts run`); each landed
  *                                                                       branch sha is the closest `landed` merge-train
  *                                                                       entry by updatedAt (fallback: range head).
@@ -38,7 +39,9 @@ import {
   ledgerPath,
   readLedger,
   resolveStateDir,
+  recordOrphanedReviews,
   reviewBlindness,
+  reviewLogPath,
 } from './lib/post-merge-review-ledger.mts'
 
 const TAG = 'check-post-merge-review'
@@ -214,7 +217,7 @@ async function readReplayQueue(o: Opts, env: NodeJS.ProcessEnv): Promise<ReplayQ
 function runReplayChild(o: Opts, p: ReplayPlan, env: NodeJS.ProcessEnv): Promise<number | null> {
   const child = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'post-merge-review.mts')
   const reviewQueue = env.KOVO_REVIEW_QUEUE_FILE || join(o.stateDir, 'review-queue.json')
-  const log = join(o.stateDir, 'merge-logs', `post-merge-review-${p.review.reviewId}.log`)
+  const log = reviewLogPath(o.stateDir, p.review.reviewId)
   mkdirSync(dirname(log), { recursive: true })
   const fd = openSync(log, 'a')
   const args = [
@@ -239,7 +242,8 @@ function runReplayChild(o: Opts, p: ReplayPlan, env: NodeJS.ProcessEnv): Promise
 
 /** --replay-errors: re-run every errored range, bounded concurrency, one line per range + a summary. */
 async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
-  const plans = planReplay(readLedger(o.ledger).records, await readReplayQueue(o, env))
+  const { records } = recordOrphanedReviews(o.stateDir, Date.now())
+  const plans = planReplay(records, await readReplayQueue(o, env))
   const label = (p: ReplayPlan) =>
     `${p.review.reviewId} ${p.review.base.slice(0, 8)}..${p.review.head.slice(0, 8)} ` +
     `branches=${p.branches.map(b => `${b.name}@${b.sha.slice(0, 8)}(${b.source})`).join(',')}`
