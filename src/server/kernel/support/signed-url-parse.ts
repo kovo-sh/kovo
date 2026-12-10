@@ -103,6 +103,41 @@ export function queryParamCI(params: URLSearchParams, name: string): string | nu
   return null
 }
 
+/**
+ * Protocol-exact SigV4/GOOG4 write intent: write-scoped only when the URL signs (or hoists into its query) a header
+ * S3/GCS define solely for object writes (PutObject/UploadPart/CopyObject, XML/resumable uploads; GCS XML interop
+ * accepts both prefixes), or names the UploadPart sub-resource (`uploadId` + `partNumber`) or a GCS JSON `uploadType`.
+ * Read-compatible headers such as `x-amz-request-payer`, `x-goog-user-project`, SSE-C keys and `x-amz-checksum-mode` never count.
+ */
+const SIGNED_WRITE_HEADER_RE =
+  /^(?:content-(?:type|md5|length)|x-(?:amz|goog)-(?:acl|storage-class|copy-source|tagging|resumable|hash|encryption-kms-key-name))$/
+const SIGNED_WRITE_UPLOAD_HEADER_RE =
+  /^x-(?:amz|goog)-(?:content-length-range|decoded-content-length|sdk-checksum-algorithm|website-redirect-location|custom-time)$/
+const SIGNED_WRITE_HEADER_FAMILY_RE =
+  /^x-(?:amz|goog)-(?:meta|grant|object-lock|copy-source)-|^x-amz-(?:checksum-(?!mode$)|server-side-encryption(?:$|-(?!customer-)))/
+const isSignedWriteHeader = (nk: string): boolean =>
+  SIGNED_WRITE_HEADER_RE.test(nk) ||
+  SIGNED_WRITE_UPLOAD_HEADER_RE.test(nk) ||
+  SIGNED_WRITE_HEADER_FAMILY_RE.test(nk)
+
+export function classifySignedWriteIntent(
+  signedHeaders: readonly string[],
+  sp: URLSearchParams,
+): boolean {
+  if (signedHeaders.some(isSignedWriteHeader)) return true
+  for (const [k, v] of sp.entries()) {
+    const nk = k.trim().toLowerCase()
+    if (nk.startsWith('x-') && v.trim() && isSignedWriteHeader(nk)) return true
+  }
+  return Boolean(
+    (queryParamCI(sp, 'uploadId') && queryParamCI(sp, 'partNumber')) ||
+    queryParamCI(sp, 'uploadType'),
+  )
+}
+
+const splitSignedHeaders = (raw: string | null): string[] =>
+  (raw ?? '').split(';').map(h => h.trim().toLowerCase())
+
 export function classifyCloudStorageHost(hostname: string): SignedCloudStorageProvider | null {
   const host = hostname.toLowerCase()
   if (GCS_STORAGE_HOST_RE.test(host)) return 'gcs'
@@ -223,12 +258,8 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Goog-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      const signedHeaders = (queryParamCI(sp, 'X-Goog-SignedHeaders') ?? '').toLowerCase()
       if (
-        signedHeaders.includes('content-type') ||
-        signedHeaders.includes('x-goog-') ||
-        queryParamCI(sp, 'uploadType') ||
-        queryParamCI(sp, 'x-goog-resumable')
+        classifySignedWriteIntent(splitSignedHeaders(queryParamCI(sp, 'X-Goog-SignedHeaders')), sp)
       ) {
         writeCapable = true
         writeReason = 'gcs_signed_write_headers'
@@ -250,13 +281,8 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Amz-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      const signedHeaders = (queryParamCI(sp, 'X-Amz-SignedHeaders') ?? '').toLowerCase()
       if (
-        signedHeaders.includes('content-type') ||
-        signedHeaders.includes('x-amz-') ||
-        queryParamCI(sp, 'uploadId') ||
-        queryParamCI(sp, 'partNumber') ||
-        queryParamCI(sp, 'x-amz-acl')
+        classifySignedWriteIntent(splitSignedHeaders(queryParamCI(sp, 'X-Amz-SignedHeaders')), sp)
       ) {
         writeCapable = true
         writeReason = 's3_signed_write_headers'
