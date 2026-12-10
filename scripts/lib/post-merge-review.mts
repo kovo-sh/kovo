@@ -33,7 +33,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
-import { type P0DispatchDeps, closeLandedFixes, dispatchOpenP0s } from './post-merge-p0-dispatch.mts'
+import {
+  type P0DispatchDeps,
+  closeLandedFixes,
+  dispatchOpenP0s,
+} from './post-merge-p0-dispatch.mts'
 import {
   type FindingRecord,
   type LedgerRecord,

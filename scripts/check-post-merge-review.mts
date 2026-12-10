@@ -73,7 +73,8 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
     else throw new Error(`unknown argument: ${a}`)
   }
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
-  if (o.mode === 'dispatch' && o.ledger) throw new Error('--dispatch-open uses --state-dir, not --ledger')
+  if (o.mode === 'dispatch' && o.ledger)
+    throw new Error('--dispatch-open uses --state-dir, not --ledger')
   o.ledger ||= ledgerPath(o.stateDir)
   return o
 }
@@ -130,7 +131,9 @@ async function dispatchOpen(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
     { env, say },
   )
   if (o.json) process.stdout.write(`${JSON.stringify({ ok: true, outcomes })}\n`)
-  else for (const r of outcomes) process.stdout.write(`${r.status.toUpperCase()} ${r.id} ${r.stream}\n`)
+  else
+    for (const r of outcomes)
+      process.stdout.write(`${r.status.toUpperCase()} ${r.id} ${r.stream}\n`)
   return outcomes.some(r => r.status === 'error') ? 1 : 0
 }
 

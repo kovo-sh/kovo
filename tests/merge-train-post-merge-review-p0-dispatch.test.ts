@@ -12,7 +12,15 @@
 import assert from 'node:assert/strict'
 import { type spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -68,7 +76,10 @@ function setup(t: TestContext) {
     },
     'base',
   )
-  const head = commit({ 'src/feature.ts': 'export const f = 1\n', [KERNEL_FILE]: 'export {}\n' }, 'feat')
+  const head = commit(
+    { 'src/feature.ts': 'export const f = 1\n', [KERNEL_FILE]: 'export {}\n' },
+    'feat',
+  )
   return { repo, stateDir, git, commit, base, head }
 }
 type Env = ReturnType<typeof setup>
@@ -76,7 +87,11 @@ type Env = ReturnType<typeof setup>
 /** Injected spawn: writes the dispatcher's output to the log fd, then optionally exits with `code`. */
 function fakeSpawn(behavior: { marker?: boolean; out?: string; code?: number }) {
   const calls: Array<{ argv: string[]; cwd: string }> = []
-  const fn = ((_cmd: string, argv: string[], opts: { cwd: string; stdio: [unknown, number, number] }) => {
+  const fn = ((
+    _cmd: string,
+    argv: string[],
+    opts: { cwd: string; stdio: [unknown, number, number] },
+  ) => {
     calls.push({ argv, cwd: opts.cwd })
     if (behavior.marker) writeSync(opts.stdio[2], `${p0.START_MARKER}jobs=1 pool=auto\n`)
     if (behavior.out) writeSync(opts.stdio[2], behavior.out)
@@ -96,7 +111,11 @@ const P0 = {
   proof: 'catch {} drops the probe error',
 }
 
-async function review(env: Env, findings: Array<Record<string, unknown>>, dispatch: p0.P0DispatchDeps) {
+async function review(
+  env: Env,
+  findings: Array<Record<string, unknown>>,
+  dispatch: p0.P0DispatchDeps,
+) {
   return pmr.runPostMergeReview(
     {
       repo: env.repo,
@@ -110,7 +129,10 @@ async function review(env: Env, findings: Array<Record<string, unknown>>, dispat
   )
 }
 const records = (env: Env) => ledger.readLedger(ledger.ledgerPath(env.stateDir)).records
-const ownerKinds = (env: Env) => records(env).filter(r => r.kind.startsWith('p0_')).map(r => r.kind)
+const ownerKinds = (env: Env) =>
+  records(env)
+    .filter(r => r.kind.startsWith('p0_'))
+    .map(r => r.kind)
 const openP0Id = (env: Env) => ledger.foldLedger(records(env)).findings.find(ledger.isOpenP0)!.id
 
 describe('post-merge P0 auto-dispatch', () => {
@@ -124,7 +146,17 @@ describe('post-merge P0 auto-dispatch', () => {
     const promptFile = join(env.stateDir, 'post-merge-p0', `${id}.prompt.md`)
     assert.deepEqual(sp.calls[0]!.argv, [
       ...['scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile],
-      ...['--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--auto-merge', '--auto-repair', '1'],
+      ...[
+        '--model',
+        'opus',
+        '--mode',
+        'implement',
+        '--pool',
+        'auto',
+        '--auto-merge',
+        '--auto-repair',
+        '1',
+      ],
     ])
     assert.equal(sp.calls[0]!.cwd, env.repo)
     const brief = readFileSync(promptFile, 'utf8')
@@ -139,9 +171,14 @@ describe('post-merge P0 auto-dispatch', () => {
       assert.ok(brief.includes(want), `brief mentions ${want}`)
     assert.ok(lintWorkerBrief(brief).ok, 'generated brief passes check-worker-brief')
     assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatched'])
-    assert.ok(readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(`POST_MERGE_P0_OWNED id=${id}`))
+    assert.ok(
+      readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(`POST_MERGE_P0_OWNED id=${id}`),
+    )
     const [st] = p0.collectP0Status(env.stateDir, { isAlive: () => true })
-    assert.deepEqual([st!.owner, st!.claim, st!.pid, st!.lastDispatchError], [stream, 'live', 900_001, null])
+    assert.deepEqual(
+      [st!.owner, st!.claim, st!.pid, st!.lastDispatchError],
+      [stream, 'live', 900_001, null],
+    )
   })
 
   test('a confirmation-kernel file adds --allow-kernel --kernel-review; quoted evidence alone adds the raw-terms flag', async t => {
@@ -150,7 +187,11 @@ describe('post-merge P0 auto-dispatch', () => {
     const kernelP0 = { ...P0, file: KERNEL_FILE, proof: 'the SSRF guard is skipped' }
     await review(env, [kernelP0], { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 })
     const argv = sp.calls[0]!.argv
-    assert.deepEqual(argv.slice(-3), ['--allow-kernel', '--kernel-review', '--allow-raw-security-terms'])
+    assert.deepEqual(argv.slice(-3), [
+      '--allow-kernel',
+      '--kernel-review',
+      '--allow-raw-security-terms',
+    ])
     assert.ok(readFileSync(argv[4]!, 'utf8').includes('R3-05 independent kernel'))
   })
 
@@ -161,7 +202,11 @@ describe('post-merge P0 auto-dispatch', () => {
     await review(env, [P0], deps)
     await review(env, [P0], deps)
     const again = await p0.dispatchOpenP0s(
-      { repo: env.repo, stateDir: env.stateDir, findings: ledger.foldLedger(records(env)).findings },
+      {
+        repo: env.repo,
+        stateDir: env.stateDir,
+        findings: ledger.foldLedger(records(env)).findings,
+      },
       deps,
     )
     assert.equal(sp.calls.length, 1)
@@ -178,9 +223,15 @@ describe('post-merge P0 auto-dispatch', () => {
     const dead = { env: ON_ENV, spawn: sp.fn, isAlive: () => false, pollMs: 5, say: () => {} }
     await review(env, [P0], dead)
     const findings = ledger.foldLedger(records(env)).findings
-    const second = await p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings }, dead)
+    const second = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
     assert.equal(second[0]!.status, 'dispatched')
-    const third = await p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings }, dead)
+    const third = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
     assert.equal(third[0]!.status, 'error')
     assert.match(third[0]!.reason!, /reclaim budget already spent/)
     assert.equal(sp.calls.length, 2)
@@ -194,7 +245,10 @@ describe('post-merge P0 auto-dispatch', () => {
     env.git('branch', `agents/fix-p0-${id}`, env.head)
     env.git('checkout', '-q', `agents/fix-p0-${id}`)
     env.commit({ 'src/feature.ts': 'export const f = 2\n' }, 'wip')
-    const fourth = await p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings }, dead)
+    const fourth = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
     assert.equal(fourth[0]!.status, 'progressed')
   })
 
@@ -208,7 +262,10 @@ describe('post-merge P0 auto-dispatch', () => {
     const err = records(env).find(r => r.kind === 'p0_dispatch_error') as { reason: string }
     assert.match(err.reason, /^dispatcher exit 2: .*BRIEF_LINT_FAILED rule=x/)
     const log = readFileSync(ledger.p0LogPath(env.stateDir), 'utf8')
-    assert.ok(log.includes(`POST_MERGE_P0_UNOWNED id=${id} stream=fix-p0-${id} reason=dispatcher exit 2`), log)
+    assert.ok(
+      log.includes(`POST_MERGE_P0_UNOWNED id=${id} stream=fix-p0-${id} reason=dispatcher exit 2`),
+      log,
+    )
     assert.ok(said.some(l => l.startsWith('POST_MERGE_P0_UNOWNED')))
     assert.equal(existsSync(p0.p0ClaimPaths(env.stateDir, id).pidFile), false, 'claim released')
     const [st] = p0.collectP0Status(env.stateDir)
@@ -223,10 +280,13 @@ describe('post-merge P0 auto-dispatch', () => {
     await review(env, [P0], { env: ON_ENV, spawn: boom, say: () => {} })
     rmSync(join(env.repo, 'scripts', 'kernel-manifest.json'))
     const findings = ledger.foldLedger(records(env)).findings
-    await p0.dispatchOpenP0s({ repo: env.repo, stateDir: env.stateDir, findings }, { env: ON_ENV, say: () => {} })
-    const reasons = (records(env).filter(r => r.kind === 'p0_dispatch_error') as Array<{ reason: string }>).map(
-      r => r.reason.split(':')[0],
+    await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      { env: ON_ENV, say: () => {} },
     )
+    const reasons = (
+      records(env).filter(r => r.kind === 'p0_dispatch_error') as Array<{ reason: string }>
+    ).map(r => r.reason.split(':')[0])
     assert.deepEqual(reasons, ['spawn error', 'brief'])
   })
 
@@ -242,7 +302,10 @@ describe('post-merge P0 auto-dispatch', () => {
     const env = setup(t)
     await review(env, [P0], { env: { [p0.AUTODISPATCH_ENV]: '0' } })
     const id = openP0Id(env)
-    const fix = env.commit({ 'src/feature.ts': 'export const f = 3\n' }, `fix it\n\nFixes-post-merge: ${id}`)
+    const fix = env.commit(
+      { 'src/feature.ts': 'export const f = 3\n' },
+      `fix it\n\nFixes-post-merge: ${id}`,
+    )
     const spawned: string[][] = []
     const out = pmr.startPostMergeReview(
       {
@@ -264,7 +327,11 @@ describe('post-merge P0 auto-dispatch', () => {
     assert.equal(spawned.length, 1, 'the landed fix range is still reviewed')
     const f = ledger.foldLedger(records(env)).findings.find(x => x.id === id)!
     assert.deepEqual([f.status, f.closedBy], ['closed', fix])
-    assert.ok(readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(`POST_MERGE_P0_CLOSED id=${id} by=${fix}`))
+    assert.ok(
+      readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(
+        `POST_MERGE_P0_CLOSED id=${id} by=${fix}`,
+      ),
+    )
   })
 })
 
@@ -297,7 +364,11 @@ describe('P0 dispatch + status (real processes)', () => {
     const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
     assert.deepEqual(argv.slice(0, 2), ['--stream', `fix-p0-${id}`])
 
-    const stateEnv = { ...hermetic, KOVO_GATE_STATE_DIR: env.stateDir, KOVO_STATE_DIR: env.stateDir }
+    const stateEnv = {
+      ...hermetic,
+      KOVO_GATE_STATE_DIR: env.stateDir,
+      KOVO_STATE_DIR: env.stateDir,
+    }
     const status = (extra: string[]) =>
       spawnSync(process.execPath, [DAEMON, '--status', '--repo', env.repo, ...extra], {
         cwd: env.repo,
@@ -308,9 +379,16 @@ describe('P0 dispatch + status (real processes)', () => {
     const json = status(['--json'])
     assert.equal(json.status, 0, json.stderr)
     const [row] = JSON.parse(json.stdout).postMergeP0
-    assert.deepEqual([row.id, row.owner, row.claim], [id, `fix-p0-${id}`, 'dead'], 'the stub dispatcher exited')
+    assert.deepEqual(
+      [row.id, row.owner, row.claim],
+      [id, `fix-p0-${id}`, 'dead'],
+      'the stub dispatcher exited',
+    )
     const text = status([])
     assert.equal(text.status, 0, text.stderr)
-    assert.match(text.stdout, new RegExp(`post_merge_p0: +${id} src/feature.ts:1 age=\\d+m owner=fix-p0-${id} claim=dead`))
+    assert.match(
+      text.stdout,
+      new RegExp(`post_merge_p0: +${id} src/feature.ts:1 age=\\d+m owner=fix-p0-${id} claim=dead`),
+    )
   })
 })

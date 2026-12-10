@@ -154,7 +154,8 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
     log: null,
     lastError: null,
   }
-  if (r.kind === 'p0_dispatched') Object.assign(cur, { state: 'dispatched', pid: r.pid, log: r.log })
+  if (r.kind === 'p0_dispatched')
+    Object.assign(cur, { state: 'dispatched', pid: r.pid, log: r.log })
   else Object.assign(cur, { state: 'error', pid: null, lastError: { reason: r.reason, ts: r.ts } })
   owners.set(r.id, cur)
 }

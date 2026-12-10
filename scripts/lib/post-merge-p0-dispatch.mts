@@ -23,7 +23,15 @@
  * trailer commit). `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
@@ -158,7 +166,17 @@ export function p0DispatchArgv(
 ): string[] {
   return [
     ...['scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile],
-    ...['--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--auto-merge', '--auto-repair', '1'],
+    ...[
+      '--model',
+      'opus',
+      '--mode',
+      'implement',
+      '--pool',
+      'auto',
+      '--auto-merge',
+      '--auto-repair',
+      '1',
+    ],
     ...(kernel ? ['--allow-kernel', '--kernel-review'] : []),
     // Only the quoted reviewer evidence can trip the brief lint; the generated template must pass on its own.
     ...(rawEvidence ? [ALLOW_RAW_SECURITY_TERMS_FLAG] : []),
@@ -167,7 +185,9 @@ export function p0DispatchArgv(
 
 /** Is `file` in the repo's confirmation-kernel manifest? An unreadable manifest throws (fail closed). */
 export function isKernelFile(repo: string, file: string): boolean {
-  const manifest = JSON.parse(readFileSync(join(repo, 'scripts', 'kernel-manifest.json'), 'utf8')) as {
+  const manifest = JSON.parse(
+    readFileSync(join(repo, 'scripts', 'kernel-manifest.json'), 'utf8'),
+  ) as {
     files?: unknown
   }
   if (!Array.isArray(manifest.files)) throw new Error('scripts/kernel-manifest.json has no files[]')
@@ -232,7 +252,10 @@ function awaitStart(
       } catch (err) {
         killNote = ` (process-group kill failed: ${message(err)})`
       }
-      finish({ ok: false, reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(logFile)}` })
+      finish({
+        ok: false,
+        reason: `no start marker within ${timeoutMs}ms${killNote}: ${logTail(logFile)}`,
+      })
     }, timeoutMs)
   })
 }
@@ -240,7 +263,12 @@ function awaitStart(
 async function dispatchOne(
   f: P0Finding,
   owner: FoldedOwner | undefined,
-  ctx: { repo: string; stateDir: string; deps: Required<Omit<P0DispatchDeps, 'env'>>; env: NodeJS.ProcessEnv },
+  ctx: {
+    repo: string
+    stateDir: string
+    deps: Required<Omit<P0DispatchDeps, 'env'>>
+    env: NodeJS.ProcessEnv
+  },
 ): Promise<P0DispatchOutcome> {
   const { repo, stateDir, deps } = ctx
   const ledger = ledgerPath(stateDir)
@@ -258,9 +286,12 @@ async function dispatchOne(
   const holder = readPidLockHolder(paths.pidFile)
   const held = Number.isInteger(holder) && holder > 0
   if (held && deps.isAlive(holder)) return { id: f.id, stream, status: 'owned', pid: holder }
-  if (held && branchProgressed(repo, stream, f.head)) return { id: f.id, stream, status: 'progressed' }
+  if (held && branchProgressed(repo, stream, f.head))
+    return { id: f.id, stream, status: 'progressed' }
   if (held && (owner?.reclaims ?? 0) >= MAX_RECLAIMS)
-    return unowned(`claimant pid ${holder} is gone without branch progress; reclaim budget already spent`)
+    return unowned(
+      `claimant pid ${holder} is gone without branch progress; reclaim budget already spent`,
+    )
   const alive: IsAlive = pid => deps.isAlive(pid) || branchProgressed(repo, stream, f.head)
   if (!acquirePidLock(paths, { pid: process.pid, isAlive: alive }))
     return { id: f.id, stream, status: 'owned', pid: readPidLockHolder(paths.pidFile) }
@@ -278,7 +309,10 @@ async function dispatchOne(
       return fail(`brief lint: ${templateLint.findings.map(x => `${x.id}@${x.line}`).join(',')}`)
     const promptFile = join(p0Dir(stateDir), `${f.id}.prompt.md`)
     writeFileSync(promptFile, brief.text, { mode: 0o600 })
-    argv = p0DispatchArgv(stream, promptFile, { kernel, rawEvidence: !lintWorkerBrief(brief.text).ok })
+    argv = p0DispatchArgv(stream, promptFile, {
+      kernel,
+      rawEvidence: !lintWorkerBrief(brief.text).ok,
+    })
   } catch (err) {
     return fail(`brief: ${message(err)}`)
   }
@@ -300,7 +334,10 @@ async function dispatchOne(
   } catch (err) {
     return fail(`spawn error: ${message(err)}`)
   }
-  const started = await awaitStart(child, logFile, { timeoutMs: deps.startTimeoutMs, pollMs: deps.pollMs })
+  const started = await awaitStart(child, logFile, {
+    timeoutMs: deps.startTimeoutMs,
+    pollMs: deps.pollMs,
+  })
   child.unref()
   if (!started.ok) return fail(started.reason)
   const pid = child.pid
@@ -340,7 +377,12 @@ export async function dispatchOpenP0s(
 
 /** Close every open finding named by a `Fixes-post-merge: <id>` trailer in the landed `base..head` range. */
 export function closeLandedFixes(
-  { repo, baseSha, headSha, stateDir }: { repo: string; baseSha: string; headSha: string; stateDir: string },
+  {
+    repo,
+    baseSha,
+    headSha,
+    stateDir,
+  }: { repo: string; baseSha: string; headSha: string; stateDir: string },
   say: (m: string) => void,
 ): Array<{ id: string; by: string }> {
   const fmt = `--format=%H%x1f%(trailers:key=${FIXES_TRAILER},valueonly,separator=%x2c)%x1e`
@@ -349,13 +391,17 @@ export function closeLandedFixes(
     encoding: 'utf8',
     maxBuffer: 64 << 20,
   })
-  if (r.status !== 0) throw new Error(`git log ${baseSha}..${headSha} failed: ${oneLine(r.stderr || '')}`)
+  if (r.status !== 0)
+    throw new Error(`git log ${baseSha}..${headSha} failed: ${oneLine(r.stderr || '')}`)
   const ledger = ledgerPath(stateDir)
   const closed: Array<{ id: string; by: string }> = []
   for (const entry of r.stdout.split('\x1e')) {
     const [sha, ids] = entry.trim().split('\x1f')
     if (!sha || !ids) continue
-    for (const id of ids.split(',').map(s => s.trim()).filter(Boolean)) {
+    for (const id of ids
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)) {
       const f = foldLedger(readLedger(ledger).records).findings.find(x => x.id === id)
       if (!f || f.status !== 'open') {
         say(`POST_MERGE_P0_CLOSE_SKIPPED id=${id} by=${sha} reason=${f ? f.status : 'unknown id'}`)

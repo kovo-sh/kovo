@@ -59,7 +59,10 @@ export function acquirePidLock(
 }
 
 /** Hand a held claim to another process (e.g. the detached worker the claimant just spawned). */
-export function transferPidLock(paths: PidLockPaths, { from, to }: { from: number; to: number }): boolean {
+export function transferPidLock(
+  paths: PidLockPaths,
+  { from, to }: { from: number; to: number },
+): boolean {
   if (readPidLockHolder(paths.pidFile) !== from) return false
   writeFileSync(paths.pidFile, `${to}\n`, { mode: 0o600 })
   return true
