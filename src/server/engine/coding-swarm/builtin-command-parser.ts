@@ -582,3 +582,31 @@ function builtinChain(
   }
   return { kind: 'builtin_chain', steps: [first, second, ...rest] }
 }
+
+/** `--prove` / `--prove=<oracle>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
+export const isProveArgv = (argv: readonly string[]): boolean =>
+  argv.some(a => a === '--prove' || a.startsWith('--prove='))
+
+/** A kernel-settled builtin step: `kovo-run --prove` (and historical `kovo-prove` rows read from transcripts). */
+const isProveStep = (builtin: string, argv: readonly string[]): boolean =>
+  builtin === 'kovo-prove' || (builtin === 'kovo-run' && isProveArgv(argv))
+
+/**
+ * True when any step of a parsed call is settled by the confirmation kernel. The ONE prove classifier for the
+ * scheduler and the transcript reader; exhaustive, so a new parse variant fails typecheck instead of being dropped.
+ */
+export function hasProveStep(parsed: ParsedCodingSwarmCommand): boolean {
+  switch (parsed.kind) {
+    case 'builtin':
+      return isProveStep(parsed.builtin, parsed.argv)
+    case 'builtin_chain':
+      return parsed.steps.some(s => isProveStep(s.builtin, s.argv))
+    case 'shell':
+    case 'error':
+      return false
+    default: {
+      const unhandled: never = parsed
+      throw new Error(`unhandled coding swarm parse variant: ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
