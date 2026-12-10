@@ -610,7 +610,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
-    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(hardFailed.route(activePool), oneShotPlanner ? undefined : { sessionId: sessionKey })
+    const routable = hardFailed.route(activePool)
+    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(routable, oneShotPlanner ? undefined : { sessionId: sessionKey })
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops once (exhausting them throws the typed failure the engine isolates).

@@ -220,11 +220,11 @@ async function* runPoolCallAttempts(
   const finalError =
     state.exhaustion.surfaced ??
     new ProviderFailureError('All configured model profiles failed.', {
-          kind: 'server',
-          emitted: false,
-          retryable: false,
-          hard: false,
-        })
+      kind: 'server',
+      emitted: false,
+      retryable: false,
+      hard: false,
+    })
   if (callBox) callBox.thrown = finalError
   throw finalError
 }
