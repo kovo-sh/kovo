@@ -7,7 +7,7 @@
  *  1. `walkJsonBounded`: visits past element 32 / depth 4, reports `budget_exhausted` on either ceiling.
  *  2. `isReadOnlyDirectoryOrMetadataImpact` (P0-2): substantive content past element 32 or depth 4 is NOT
  *     directory-only (TP confirms end to end); a clean >32-item directory still rejects; an over-budget
- *     response is never proven directory-only.
+ *     catalog-only response stays directory-only (veto fails closed, R3-05) and its composite rejects.
  *  3. Victim-setup IDOR prior-visibility guard (P1-4): an attacker-visible value at index 40 of a prior read
  *     MUST reject (clean-twin FP); the clean twin without it confirms; an over-budget prior read fails closed;
  *     a victim value at index 40 of the terminal read confirms (TP).
@@ -169,13 +169,18 @@ test('@kernel DA2-K3 directory-only: substantive content past element 32 / depth
   assert.equal(isReadOnlyDirectoryOrMetadataImpact(term({ doc: nest(6, META) })), true)
 })
 
-test('@kernel DA2-K3 directory-only: an over-budget response is never proven directory-only', () => {
+test('@kernel DA2-K3 directory-only: an over-budget catalog-only response stays directory-only (veto fails closed)', () => {
   const huge = listing(Math.ceil(WITNESS_RESPONSE_MAX_JSON_LEAVES / 3) + 8, null, {})
-  assert.equal(isReadOnlyDirectoryOrMetadataImpact(term({ docs: huge })), false)
+  assert.equal(isReadOnlyDirectoryOrMetadataImpact(term({ docs: huge })), true)
   assert.equal(
     isReadOnlyDirectoryOrMetadataImpact(
       term({ doc: nest(VERIFY_PAYLOAD_MAX_LEAF_DEPTH + 2, META) }),
     ),
+    true,
+  )
+  // Non-catalog content inside the visited prefix still clears the veto.
+  assert.equal(
+    isReadOnlyDirectoryOrMetadataImpact(term({ docs: [listing(1, 0, PRIVATE)[0], ...huge] })),
     false,
   )
 })
@@ -248,6 +253,14 @@ function bacChain(json: unknown) {
 test('@kernel DA2-K3 verifyCompositeReceipt: >32-item disclosure confirms (TP); clean >32-item directory rejects at terminal_impact', () => {
   const tp = bacChain({ docs: listing(40, 35, PRIVATE) })
   assert.equal(tp.confirmed, true, `content at element 35 must confirm: ${tp.reason}`)
+  const hugeClean = bacChain({
+    docs: listing(Math.ceil(WITNESS_RESPONSE_MAX_JSON_LEAVES / 3) + 8, null, {}),
+  })
+  assert.equal(
+    hugeClean.confirmed,
+    false,
+    'R3-05: over-budget clean directory listing must not confirm',
+  )
   const clean = bacChain({ docs: listing(40, null, {}) })
   assert.equal(clean.confirmed, false, 'clean 40-item directory listing must not confirm')
   assert.equal(

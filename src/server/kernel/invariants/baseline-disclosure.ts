@@ -270,7 +270,8 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   let hasListing = Array.isArray(parsed) && parsed.length > 0
   let hasElevatedRoleOutcome = false
   let allAllowed = true
-  const walk = walkJsonBounded(
+  // Veto fails closed: a catalog-only prefix that exhausts the budget stays directory-only (unseen != private).
+  walkJsonBounded(
     parsed,
     leafVisitor(() => undefined, {
       onEntry: (k, v) => {
@@ -292,8 +293,6 @@ export function isReadOnlyDirectoryOrMetadataImpact(
       },
     }),
   )
-  // A truncated walk never proves directory-only: the unseen remainder may carry private content.
-  if (walk.kind === 'budget_exhausted') return false
   return (
     allAllowed &&
     (mutatingVerb && !stepReadsState(termEx.step)
