@@ -93,6 +93,9 @@ import {
   createRemoteRescue,
   remoteJobExitCode,
 } from './lib/kovo-dispatch-timeout-rescue.mjs'
+import { REMOTE_WORKTREE_DEPS_LINES, REMOTE_WORKTREE_TEARDOWN_LINES, SSH_KILL_GRACE_MS, execFilePromise } from './lib/pool-remote-run.mts'
+import { remoteProcessGroupRunLines, removeRemoteTmp, shellQuote, spawnStreamingPromise, sshRemoteRescue } from './lib/pool-remote-run.mts'
+export { SSH_KILL_GRACE_MS, shellQuote } from './lib/pool-remote-run.mts'
 export { HEAVY_KIND_CORES, HEAVY_PS_ARGS, HEAVY_RAMP_MS, REMOTE_HEAVY_PROC_AWK, classifyHeavyArgs } from './lib/pool-heavy-procs.mjs'
 export { countHeavyProcesses, heavyGroupCores, parseHeavyField } from './lib/pool-heavy-procs.mjs'
 export { CAPACITY_WAIT_REASONS, HEADLESS_FIRST_MIN_RATIO, HEALTHY_HEADROOM_RATIO, HEAVY_PROC_BURST_CORES } from './lib/pool-headroom.mjs'
@@ -117,15 +120,10 @@ export const BUILD_SHA_STAMP = 'build/.kovo-build-sha'
 export const SSH_KEEPALIVE_OPTS = Object.freeze(['-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3'])
 const REMOTE_PREFLIGHT_MARKER = '__KOVO_PREFLIGHT__='
 /** Remote probe hard kill = ssh timeout + this grace (ConnectTimeout only bounds the TCP connect). */
-export const SSH_KILL_GRACE_MS = 2000
 const KB_PER_GB = 1024 * 1024
 
 const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i
 const GIT_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
-
-export function shellQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`
-}
 
 /** `~/...` / absolute remote dir -> shell expression (kovo-paths remoteDirExpr: the one remote path quoting). */
 export function remotePathExpr(dir) {
@@ -410,54 +408,14 @@ export function inflightLoad(entries, { now = Date.now(), rampMs, residual } = {
 // Remote git-bundle execution (runRemoteGate + runRemoteJob)
 // ---------------------------------------------------------------------------------------------
 
-function execFilePromise(cmd, args, { cwd, env, timeoutMs } = {}) {
-  return new Promise((r) => {
-    execFile(cmd, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (!err) {
-        r({ code: 0, stdout: stdout ?? '', stderr: stderr ?? '' })
-        return
-      }
-      const code = typeof err.code === 'number' ? err.code : null
-      r({ code, stdout: stdout ?? '', stderr: stderr ?? '', error: err.killed ? 'timeout' : String(err.code ?? err.message) })
-    })
-  })
-}
-
-function spawnStreamingPromise(cmd, args, { cwd, env, stdout, stderr, onStderrLine, detached = false, onSpawn } = {}) {
-  return new Promise((r) => {
-    let child
-    try {
-      child = spawn(cmd, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] })
-      onSpawn?.(child)
-    } catch (err) {
-      r({ code: null, error: err?.code ?? 'spawn_failed' })
-      return
-    }
-    let errBuf = ''
-    child.stdout?.on('data', (chunk) => stdout?.write?.(chunk))
-    child.stderr?.on('data', (chunk) => {
-      if (!onStderrLine) {
-        stderr?.write?.(chunk)
-        return
-      }
-      errBuf += chunk.toString('utf8')
-      let nl
-      while ((nl = errBuf.indexOf('\n')) !== -1) {
-        const line = errBuf.slice(0, nl)
-        errBuf = errBuf.slice(nl + 1)
-        if (!onStderrLine(line)) stderr?.write?.(`${line}\n`)
-      }
-    })
-    child.on('error', (err) => r({ code: null, error: err?.code ?? 'spawn_failed' }))
-    child.on('close', (code, sig) => {
-      if (onStderrLine && errBuf) {
-        if (!onStderrLine(errBuf)) stderr?.write?.(errBuf)
-      }
-      const exitCode = typeof code === 'number' ? code : 128 + (sig === 'SIGKILL' ? 9 : sig === 'SIGINT' ? 2 : 15)
-      r({ code: exitCode, error: exitCode === 0 ? undefined : `exit_${exitCode}` })
-    })
-  })
-}
+/** The SIGTERM rescue (kovo-dispatch-timeout-rescue.mjs) handed to pool-remote-run's typed ssh wiring. */
+export const REMOTE_RESCUE_KIT = Object.freeze({
+  create: createRemoteRescue,
+  signalScript: buildRemoteCmdSignalScript,
+  signalPidWaitMs: REMOTE_SIGNAL_PID_WAIT_MS,
+  cmdPidLine: REMOTE_CMD_PID_LINE,
+  exitCode: remoteJobExitCode,
+})
 
 /** Build the remote preflight POSIX sh script (checks repo + existing commits + allocates 0700 temp dir). */
 export function buildRemotePreflightScript({ remoteRepoDir = DEFAULT_REMOTE_REPO_DIR, sha, baseSha, layout = {} } = {}) {
@@ -535,8 +493,7 @@ export function buildRemoteGateScript({
     'KEEP_TMP=0',
     'cleanup() {',
     '  rc=$?',
-    '  git -C "$REMOTE_REPO" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT" >/dev/null 2>&1 || true',
-    '  git -C "$REMOTE_REPO" worktree prune >/dev/null 2>&1 || true',
+    ...REMOTE_WORKTREE_TEARDOWN_LINES,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(baseTransferRef)} >/dev/null 2>&1 || true`,
     // KEEP_TMP=1 (green gate, tsc buildinfo staged for the pull-back): runRemoteGate removes the dir after the scp.
@@ -553,11 +510,7 @@ export function buildRemoteGateScript({
   }
   lines.push(
     'git -C "$REMOTE_REPO" worktree add --quiet --detach "$WT" "$SHA"',
-    // Self-heal: a nested `<dep>/node_modules` symlink is always poison (loops/dangles, ELOOPs walkers).
-    'for d in "$REMOTE_REPO/node_modules" "$REMOTE_REPO/worker/node_modules"; do' +
-      ' if [ -L "$d/node_modules" ]; then rm -f "$d/node_modules"; fi; done',
-    'if [ -e "$REMOTE_REPO/node_modules" ] && [ ! -e "$WT/node_modules" ] && [ ! -L "$WT/node_modules" ]; then ln -sfnT "$REMOTE_REPO/node_modules" "$WT/node_modules"; fi',
-    'if [ -e "$REMOTE_REPO/worker/node_modules" ] && [ -d "$WT/worker" ] && [ ! -e "$WT/worker/node_modules" ] && [ ! -L "$WT/worker/node_modules" ]; then ln -sfnT "$REMOTE_REPO/worker/node_modules" "$WT/worker/node_modules"; fi',
+    ...REMOTE_WORKTREE_DEPS_LINES,
     // BH7-11: share the remote build/ only when its `.kovo-build-sha` stamp proves which commit built it
     // (the gated SHA itself, or BASE_SHA with no UI/build-config change in BASE..SHA); no stamp -> rebuild.
     `BUILD_STAMP=$(head -n1 "$REMOTE_REPO/${BUILD_SHA_STAMP}" 2>/dev/null | tr -d '[:space:]' || true)`,
@@ -619,8 +572,7 @@ export function buildRemoteJobScript({
     'KEEP_TMP=0',
     'cleanup() {',
     '  rc=$?',
-    '  git -C "$REMOTE_REPO" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT" >/dev/null 2>&1 || true',
-    '  git -C "$REMOTE_REPO" worktree prune >/dev/null 2>&1 || true',
+    ...REMOTE_WORKTREE_TEARDOWN_LINES,
     `  git -C "$REMOTE_REPO" branch -D ${shellQuote(jobBranch)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(outRef)} >/dev/null 2>&1 || true`,
@@ -635,40 +587,11 @@ export function buildRemoteJobScript({
   }
   lines.push(
     `git -C "$REMOTE_REPO" worktree add --quiet -B ${shellQuote(jobBranch)} "$WT" "$BASE_SHA"`,
-    // Self-heal: a nested `<dep>/node_modules` symlink is always poison (loops/dangles, ELOOPs walkers).
-    'for d in "$REMOTE_REPO/node_modules" "$REMOTE_REPO/worker/node_modules"; do' +
-      ' if [ -L "$d/node_modules" ]; then rm -f "$d/node_modules"; fi; done',
-    'if [ -e "$REMOTE_REPO/node_modules" ] && [ ! -e "$WT/node_modules" ] && [ ! -L "$WT/node_modules" ]; then ln -sfnT "$REMOTE_REPO/node_modules" "$WT/node_modules"; fi',
-    'if [ -e "$REMOTE_REPO/worker/node_modules" ] && [ -d "$WT/worker" ] && [ ! -e "$WT/worker/node_modules" ] && [ ! -L "$WT/worker/node_modules" ]; then ln -sfnT "$REMOTE_REPO/worker/node_modules" "$WT/worker/node_modules"; fi',
+    ...REMOTE_WORKTREE_DEPS_LINES,
     ...envExports,
     ...(validBranch ? [`export KOVO_REMOTE_BRANCH=${shellQuote(validBranch)}`] : []),
-    // BH7-08: run the job in its own session/process group so an ssh hangup / INT / TERM terminates the
-    // whole remote tree (no orphaned workers), then exits 128+signal through the cleanup trap.
-    'CMD_PID=""',
-    'on_signal() {',
-    '  sig_rc=$1',
-    '  trap - INT TERM HUP',
-    '  if [ -n "$CMD_PID" ]; then',
-    '    kill -TERM -- "-$CMD_PID" 2>/dev/null || kill -TERM "$CMD_PID" 2>/dev/null || true',
-    '    i=0; while [ "$i" -lt 30 ] && kill -0 -- "-$CMD_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done',
-    '    kill -KILL -- "-$CMD_PID" 2>/dev/null || true',
-    '  fi',
-    '  exit "$sig_rc"',
-    '}',
-    "trap 'on_signal 130' INT",
-    "trap 'on_signal 143' TERM",
-    "trap 'on_signal 129' HUP",
-    'set +e',
-    'if command -v setsid >/dev/null 2>&1; then',
-    `  (cd "$WT" && exec setsid bash -c ${shellQuote(cmd)}) &`,
-    'else',
-    `  (cd "$WT" && exec bash -c ${shellQuote(cmd)}) &`,
-    'fi',
-    'CMD_PID=$!',
-    REMOTE_CMD_PID_LINE, // C29 S1: the local SIGTERM rescue signals this group, then pulls back a moved HEAD
-    'wait "$CMD_PID"',
-    'cmd_rc=$?',
-    'CMD_PID=""',
+    // BH7-08 process group; C29 S1: the local SIGTERM rescue signals the recorded CMD_PID, then pulls back a moved HEAD.
+    ...remoteProcessGroupRunLines(cmd, REMOTE_CMD_PID_LINE),
     'set -e',
     'OUT_SHA=""',
     'HEAD_SHA=$(git -C "$WT" rev-parse HEAD 2>/dev/null || true)',
@@ -692,16 +615,6 @@ export function buildRemoteJobScript({
     'exit "$cmd_rc"',
   )
   return lines.join('\n')
-}
-
-/**
- * Best-effort removal of a run's remote 0700 temp dir. The local caller owns the dir from preflight until the remote
- * script launches (its trap owns it from then on), so bundle / seed / pre-stream failures never leak it.
- */
-function removeRemoteTmp({ host, remoteTmp, sshTimeoutMs, sshBin, execCmd, env }) {
-  const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-  const args = ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(remoteTmp)}`]
-  return execCmd(sshBin, args, { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS })
 }
 
 async function prepareAndShipBundle({
@@ -1037,11 +950,8 @@ export async function runRemoteJob({
   const localTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-job-'))
   let cleanRemoteTmp = true // owned locally until the job script launches; again after a successful pull-back
   const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-  const signalArgs = (tmp) => ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, buildRemoteCmdSignalScript(tmp)]
-  const signalTimeoutMs = sshTimeoutMs + SSH_KILL_GRACE_MS + REMOTE_SIGNAL_PID_WAIT_MS
-  const signalRemote = (tmp) => execCmd(sshBin, signalArgs(tmp), { env, timeoutMs: signalTimeoutMs })
   const say = (l) => stderr?.write?.(`${l}\n`)
-  const rescue = createRemoteRescue({ signalRemote, say, ...(deps.rescueGraceMs ? { graceMs: deps.rescueGraceMs } : {}) })
+  const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, { host, sshTimeoutMs, sshBin, execCmd, env, say, graceMs: deps.rescueGraceMs })
   const unlisten = rescue.listen(deps.signalTarget)
   try {
     const shipped = await prepareAndShipBundle({

@@ -35,7 +35,6 @@ import {
 } from './orchestration/planner/exec-recon-planner.ts'
 import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
-export { probeCanaryClass } from './verify/inline/exec-verify.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
 import type { LabRunner } from './lab-runner.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
@@ -58,7 +57,6 @@ import {
 export { resolvePhaseAFloorWallClockMs } from './run-actor.ts'
 import type { RunDrainReport } from './run-context.ts'
 import type { ScopedBrowser } from './boundary/browser/scoped-browser.ts'
-import { bindScopedBrowserToGrant, registerScopedBrowserForRun } from './verify/script/verify-support.ts'
 import { releaseScopedBrowserForRun } from './orchestration/browser-lifecycle.ts'
 import { cloneWorkerPersona } from './session-isolation.ts'
 import {
@@ -555,10 +553,6 @@ export class Execution extends ExecutionWake {
       },
       isStateChangeApproved: this.grantStateChangeApprover(job, run, project, allowLocalLab, currentSecrets),
       audit: this.grantAuditHook(job, run, currentSecrets),
-    }
-    if (run.capabilityTier >= 1) {
-      bindScopedBrowserToGrant(grant, this.browser)
-      registerScopedBrowserForRun(run.id, this.browser)
     }
     return { grant, secrets, currentSecrets }
   }

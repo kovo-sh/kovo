@@ -19,6 +19,9 @@
  *        `resolvedBaselineExports > 0` until stale baseline entries are pruned.
  *      - `--write-baseline` is **removal-only** by default (monotone ratchet): refuses to add new
  *        entries unless `--allow-add-with-ticket` supplies per-entry `{ owner, ticket, expires }`.
+ *      - Base-relative (`KOVO_GATE_BASE_REF`, `scripts/lib/ratchet-base-compare.ts`): the committed baseline may not
+ *        add a runtime cycle, nor a `baselinedExports` key without a `ticketedAdditions` entry, relative to the base
+ *        ref's baseline, so hand-appending keys in the same diff cannot bypass the removal-only writer.
  *   2c. Move-ledger alias resolution (W0-A, `scripts/path-moves.json` via `scripts/lib/path-aliases.ts`):
  *      - `baselinedExports` / `keepUnwired` / `ticketedAdditions` keys, runtime-cycle baselines, the
  *        proof-kernel cycle pin, and hard-coded entrypoint roots resolve through ledger aliases, so a
@@ -58,6 +61,7 @@ import {
   resolveCanonicalPath,
 } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
 export interface KeepUnwiredEntry {
   key: string
@@ -1265,7 +1269,32 @@ export function loadUnwiredBaseline(baselinePath: string): UnwiredBaseline {
       baselinedExports: [],
     }
   }
-  return JSON.parse(readFileSync(baselinePath, 'utf8')) as UnwiredBaseline
+  return parseUnwiredBaseline(readFileSync(baselinePath, 'utf8'), baselinePath)
+}
+
+function parseUnwiredBaseline(text: string, label: string): UnwiredBaseline {
+  const doc = JSON.parse(text) as Partial<UnwiredBaseline>
+  const strings = (v: unknown): boolean => Array.isArray(v) && v.every(x => typeof x === 'string')
+  if (doc.version !== 1 || !strings(doc.allowedCycles) || !strings(doc.baselinedExports) || !Array.isArray(doc.keepUnwired)) {
+    throw new Error(`${label}: malformed unwired baseline (want version 1, allowedCycles/baselinedExports string[], keepUnwired[])`)
+  }
+  return doc as UnwiredBaseline
+}
+
+/**
+ * Base-relative ratchet comparator: runtime cycles the candidate allows beyond the base, and baselined exports it
+ * adds (ledger-aliased) without a `ticketedAdditions` entry (the only sanctioned way to admit a new unwired export).
+ */
+export function raisedUnwiredBaseline(base: UnwiredBaseline, candidate: UnwiredBaseline, ledger: PathMoveLedger): string[] {
+  const baseCycles = new Set(base.allowedCycles.map(c => canonicalizeCycle(c, ledger)))
+  const baseExports = new Set(base.baselinedExports)
+  const ticketed = new Set((candidate.ticketedAdditions ?? []).map(ta => ta.key))
+  return [
+    ...candidate.allowedCycles.filter(c => !baseCycles.has(canonicalizeCycle(c, ledger))).map(c => `allowedCycles + ${c}`),
+    ...candidate.baselinedExports
+      .filter(k => !hasAliasedKey(baseExports, k, ledger) && !hasAliasedKey(ticketed, k, ledger))
+      .map(k => `baselinedExports + ${k} (no ticketedAdditions entry)`),
+  ]
 }
 
 function todayIsoDate(): string {
@@ -1763,7 +1792,17 @@ function main(argv: string[] = process.argv.slice(2)): void {
     process.exit(upd.ok ? 0 : 1)
   }
 
-  const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate })
+  const ledger = loadRepoMoveLedger(rootDir)
+  const gate = enforceBaseRatchet({
+    root: rootDir,
+    baselineRel: relative(rootDir, resolvedBaselinePath),
+    candidate: existsSync(resolvedBaselinePath) ? loadUnwiredBaseline(resolvedBaselinePath) : null,
+    parse: parseUnwiredBaseline,
+    compare: (base, candidate) => raisedUnwiredBaseline(base, candidate, ledger),
+  })
+  for (const m of gate.messages) console.error(`check-unwired: ${m}`)
+  if (gate.exitCode !== 0) process.exit(gate.exitCode)
+  const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate, moveLedger: ledger })
   if (json) {
     console.log(JSON.stringify(res, null, 2))
     process.exit(res.ok ? 0 : 1)

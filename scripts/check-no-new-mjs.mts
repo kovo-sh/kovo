@@ -6,13 +6,16 @@
  * Any unlisted `.mjs` fails (exit 1). Baseline entries whose file is gone are reported so the list can shrink.
  *
  * `--update-baseline` rewrites the baseline to the current files, but ONLY to shrink it: it refuses (exit 1)
- * while any unlisted `.mjs` exists, so it can never admit a new one.
+ * while any unlisted `.mjs` exists, so it can never admit a new one. With `KOVO_GATE_BASE_REF` set, the committed
+ * baseline may not list any file the base ref's baseline does not (`scripts/lib/ratchet-base-compare.ts`), so a
+ * branch cannot admit a new `.mjs` by adding it to the baseline in the same diff.
  *
  *   node scripts/check-no-new-mjs.mts [--json] [--update-baseline] [--root <repo>]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
 const TAG = 'check-no-new-mjs'
 const DEFAULT_BASELINE = 'scripts/mjs-legacy-baseline.json'
@@ -68,15 +71,28 @@ export function evaluateMjs(current: readonly string[], baseline: readonly strin
   }
 }
 
-function loadBaseline(path: string): string[] {
-  const doc = JSON.parse(readFileSync(path, 'utf8')) as Partial<MjsBaseline>
+function parseBaseline(text: string, label: string): string[] {
+  const doc = JSON.parse(text) as Partial<MjsBaseline>
   if (
     doc.version !== 1 ||
     !Array.isArray(doc.files) ||
     !doc.files.every(f => typeof f === 'string')
   )
-    throw new Error(`${path}: malformed baseline (want { version: 1, files: string[] })`)
+    throw new Error(`${label}: malformed baseline (want { version: 1, files: string[] })`)
   return doc.files
+}
+
+function loadBaseline(path: string): string[] {
+  return parseBaseline(readFileSync(path, 'utf8'), path)
+}
+
+/** Baseline entries the candidate lists but the base ref's baseline does not (the base-relative ratchet). */
+export function addedMjsBaselineEntries(
+  base: readonly string[],
+  candidate: readonly string[],
+): string[] {
+  const known = new Set(base)
+  return candidate.filter(f => !known.has(f)).map(f => `${f} added to the legacy .mjs baseline`)
 }
 
 export function buildMjsBaseline(files: readonly string[]): MjsBaseline {
@@ -138,10 +154,21 @@ function main(): void {
     process.exit(2)
   }
   const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
+  const rootDir = resolve(opts.root ?? repoRoot)
   let report: MjsReport
   try {
+    const baselinePath = resolve(rootDir, DEFAULT_BASELINE)
+    const gate = enforceBaseRatchet({
+      root: rootDir,
+      baselineRel: DEFAULT_BASELINE,
+      candidate: existsSync(baselinePath) ? loadBaseline(baselinePath) : null,
+      parse: parseBaseline,
+      compare: addedMjsBaselineEntries,
+    })
+    for (const m of gate.messages) process.stderr.write(`${TAG}: ${m}\n`)
+    if (gate.exitCode !== 0) process.exit(gate.exitCode)
     report = runCheckNoNewMjs({
-      rootDir: opts.root ?? repoRoot,
+      rootDir,
       updateBaseline: opts.updateBaseline,
     })
   } catch (err) {

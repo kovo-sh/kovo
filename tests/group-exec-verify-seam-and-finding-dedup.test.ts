@@ -19,10 +19,7 @@ import { fileURLToPath } from 'node:url'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
-import {
-  Execution,
-  FrontierWaveController,
-} from '../src/server/execution.ts'
+import { Execution, FrontierWaveController } from '../src/server/execution.ts'
 import { runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import type {
   VerifyScriptRequest,

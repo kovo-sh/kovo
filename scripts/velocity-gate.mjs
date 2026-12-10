@@ -22,9 +22,9 @@
  * Always exits 0 (callers branch on `action`); exits 2 only on a malformed CLI flag. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { classifyGatePhases } from './lib/merge-gate-phases.mts'
 import { BOUNCE_STATUSES, isMergeStatus, MERGE_STATUS } from './lib/merge-status.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
@@ -50,8 +50,13 @@ const MEDIAN_DEFINITION =
 const POOL_RE = /\bPOOL_(?:WAIT|FLOOR)\b/
 const ISOLATED_RE = /^\s*\/\/\s*@isolated\b/m
 
-const stateDir = env =>
-  env.KOVO_STATE_DIR || env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+/**
+ * Each input is read where its writer puts it: main-red.lock under the gate dir (never follows KOVO_STATE_DIR);
+ * merge logs where merge-stream.sh writes them (`${KOVO_STATE_DIR:-<gate dir>}/merge-logs`); worker logs where
+ * dispatch-worker writes them (`$KOVO_DISPATCH_LOG_DIR`, else `<state root>/worker-logs`).
+ */
+const mergeLogRoot = env =>
+  env.KOVO_STATE_DIR?.trim() ? resolveKovoStateDir(env) : resolveKovoStatePath('gate', env)
 
 /** Files in `dir` modified at/after `since` (ms). Missing/unreadable dir → []. */
 function recentFiles(dir, since) {
@@ -244,12 +249,15 @@ export function computeVelocity(opts = {}) {
   const now = opts.now ?? Date.now()
   const windowHours = opts.windowHours ?? 6
   const since = now - windowHours * 3_600_000
-  const state = stateDir(env)
   const repoRoot = opts.repoRoot || process.cwd()
-  const mergeDir = opts.mergeLogsDir || env.KOVO_MERGE_LOG_DIR || join(state, 'merge-logs')
-  const workerDir = opts.workerLogsDir || join(state, 'worker-logs')
+  const mergeDir =
+    opts.mergeLogsDir || env.KOVO_MERGE_LOG_DIR || join(mergeLogRoot(env), 'merge-logs')
+  const workerDir =
+    opts.workerLogsDir ||
+    env.KOVO_DISPATCH_LOG_DIR?.trim() ||
+    join(resolveKovoStateDir(env), 'worker-logs')
   const timingsFile = opts.timingsFile || join(repoRoot, 'scripts', 'fast-test-timings.json')
-  const redLock = opts.redLock || join(env.KOVO_GATE_STATE_DIR || state, 'main-red.lock')
+  const redLock = opts.redLock || join(resolveKovoStatePath('gate', env), 'main-red.lock')
 
   const merges = mergeSamples(mergeDir, opts.trainQueue || queuePath(env), since)
   const passes = merges.samples.filter(s => outcomeOf(s.status) === 'pass')

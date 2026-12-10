@@ -1,7 +1,8 @@
 /**
  * `kovo scan` Dual-Role Code Auditor flags (split from `scripts/cli.ts`): parse + validate the opt-in auditor backend.
- * No flag => the default single-model auditor. Misconfiguration (unknown provider, non-loopback bridge address,
- * missing / short bridge token, conflicting flags) fails before any SQLite / engine work; the token is never echoed.
+ * No flag => the default single-model auditor. Misconfiguration (conflicting flags, bad escalation) fails before any
+ * SQLite / engine work. `--auditor-cli-*` is rejected at parse time with the engine's own run-start error: the engine
+ * has no CLI-bridge auditor consumer, so accepting it would boot the lab and create the run only to fail in prepare().
  */
 import {
   CLI_BRIDGE_PROVIDER_NAMES,
@@ -10,6 +11,7 @@ import {
 } from '../../src/server/runtime/llm/cli-bridge-client.ts'
 import { runtimeConfigEnv } from '../../src/server/core/config/index.ts'
 import {
+  CLI_BRIDGE_AUDITOR_UNSUPPORTED,
   DEFAULT_CODE_AUDITOR_BACKEND,
   type CodeAuditorBackendConfig,
   type CodeAuditorEscalation,
@@ -18,11 +20,6 @@ import {
 export const AUDITOR_BACKEND_HELP: readonly string[] = [
   '  --auditor-profile <id|name> Dual-role auditor: run Code Auditor missions on this model profile (hunters stay on',
   '                             the primary profile). Default: one model for everything',
-  '  --auditor-cli-bridge <addr> Opt-in: route auditor missions to the host read-only CLI bridge',
-  '                             (scripts/kovo-cli-bridge.mjs) at unix:///<socket> or http://127.0.0.1:<port>',
-  '  --auditor-cli-provider <p> Bridge CLI: claude|codex|gemini (default: claude)',
-  '  --auditor-cli-model <m>    Bridge CLI model override',
-  '  --auditor-cli-token-file <path> Bridge bearer token file (default: $KOVO_CLI_BRIDGE_TOKEN)',
   '  --auditor-escalation <e>   all (every mission + skeptic) | selective (Tier A/D missions + Gate-B skeptic only)',
   '                             on the auditor backend; failures always fall back to the primary model',
 ]
@@ -42,6 +39,12 @@ export const isAuditorBackendFlag = (arg: string): arg is AuditorFlag =>
   (FLAGS as readonly string[]).includes(arg)
 
 const MODEL_RE = /^[a-zA-Z0-9._:/-]{1,80}$/
+
+/** Fail fast (no filesystem / token access) on any `--auditor-cli-*` flag: the engine rejects that backend anyway. */
+export function assertAuditorBackendFlagsSupported(flags: AuditorBackendFlags): void {
+  if (FLAGS.some(f => f.startsWith('--auditor-cli-') && flags[f] !== undefined))
+    throw new Error(CLI_BRIDGE_AUDITOR_UNSUPPORTED)
+}
 
 /** Resolve the collected flags into the run's auditor backend (validates the bridge address + token up front). */
 export function resolveAuditorBackendFlags(
