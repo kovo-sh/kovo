@@ -14,9 +14,11 @@
  *      can only lower counts (or bootstrap a missing baseline).
  *
  * The incremental build info lives at `.kovo/tsc-strict.tsbuildinfo` (from the config), so warm runs
- * only re-check changed files.
+ * only re-check changed files. `--tsbuildinfo <p>` redirects it to a private file (e.g. a test seeded from the
+ * host strict cache) so a concurrent `gate-strict-scope.sh` lane never races on the shared one.
  *
  *   node scripts/check-strict-scope.ts [--json] [--update-baseline] [--root <repo>] [--config <p>] [--baseline <p>]
+ *     [--tsbuildinfo <p>]
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -134,6 +136,30 @@ function formatDiagnostic(diagnostic: ts.Diagnostic): string {
   return ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
 }
 
+/** Parsed default-lib (`lib.*.d.ts`) source files shared across programs, keyed by path + target. */
+export type StrictScopeLibCache = Map<string, ts.SourceFile>
+
+/**
+ * Wrap `host.getSourceFile` so default-lib files (immutable, inside the TypeScript lib dir) are parsed once
+ * per `cache` instead of once per program; every other file is read fresh.
+ */
+function withLibCache(host: ts.CompilerHost, cache: StrictScopeLibCache): ts.CompilerHost {
+  const libDir = host.getDefaultLibLocation?.() ?? dirname(host.getDefaultLibFileName({}))
+  const original = host.getSourceFile.bind(host)
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreate) => {
+    if (dirname(fileName) !== libDir) {
+      return original(fileName, languageVersionOrOptions, onError, shouldCreate)
+    }
+    const key = `${fileName}\0${JSON.stringify(languageVersionOrOptions)}`
+    const cached = cache.get(key)
+    if (cached && !shouldCreate) return cached
+    const parsed = original(fileName, languageVersionOrOptions, onError, shouldCreate)
+    if (parsed) cache.set(key, parsed)
+    return parsed
+  }
+  return host
+}
+
 function parseStrictConfig(configPath: string): ts.ParsedCommandLine {
   const configErrors: ts.Diagnostic[] = []
   const parsed = ts.getParsedCommandLineOfConfigFile(
@@ -162,6 +188,10 @@ export function runStrictScope(
     configPath?: string
     baselinePath?: string
     updateBaseline?: boolean
+    /** Overrides the config's `tsBuildInfoFile` (resolved against `rootDir`). */
+    tsBuildInfoFile?: string
+    /** Reuse parsed default-lib files across runs sharing this cache (same options). */
+    libCache?: StrictScopeLibCache
   } = {},
 ): StrictScopeReport {
   const started = Date.now()
@@ -172,9 +202,13 @@ export function runStrictScope(
     relative(rootDir, isAbsolute(file) ? file : resolve(rootDir, file)).replaceAll('\\', '/')
 
   const parsed = parseStrictConfig(configPath)
+  if (options.tsBuildInfoFile) {
+    parsed.options.tsBuildInfoFile = resolve(rootDir, options.tsBuildInfoFile)
+  }
   const buildInfo = parsed.options.tsBuildInfoFile
   if (buildInfo) mkdirSync(dirname(resolve(rootDir, buildInfo)), { recursive: true })
-  const host = ts.createIncrementalCompilerHost(parsed.options)
+  const incrementalHost = ts.createIncrementalCompilerHost(parsed.options)
+  const host = options.libCache ? withLibCache(incrementalHost, options.libCache) : incrementalHost
   const program = ts.createIncrementalProgram({
     rootNames: parsed.fileNames,
     options: parsed.options,
@@ -237,6 +271,7 @@ function parseArgs(argv: readonly string[]): {
   rootDir?: string
   configPath?: string
   baselinePath?: string
+  tsBuildInfoFile?: string
 } {
   const out: ReturnType<typeof parseArgs> = { json: false, updateBaseline: false, help: false }
   for (let i = 0; i < argv.length; i += 1) {
@@ -253,6 +288,7 @@ function parseArgs(argv: readonly string[]): {
     else if (arg === '--root') out.rootDir = value()
     else if (arg === '--config') out.configPath = value()
     else if (arg === '--baseline') out.baselinePath = value()
+    else if (arg === '--tsbuildinfo') out.tsBuildInfoFile = value()
     else throw new Error(`unknown argument: ${arg}`)
   }
   return out
@@ -290,7 +326,8 @@ export function main(): void {
   }
   if (opts.help) {
     console.log(
-      `Usage: node scripts/${TAG}.ts [--json] [--update-baseline] [--root <dir>] [--config <p>] [--baseline <p>]`,
+      `Usage: node scripts/${TAG}.ts [--json] [--update-baseline] [--root <dir>] [--config <p>] [--baseline <p>] ` +
+        '[--tsbuildinfo <p>]',
     )
     return
   }
