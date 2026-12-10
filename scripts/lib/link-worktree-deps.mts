@@ -112,7 +112,9 @@ function main(argv: string[]): number {
 }
 
 // realpath: node resolves a symlinked entry script, so import.meta.url never names the link itself.
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+// argv[1] is a plain argument (not a script) under `node -e` importers, so only realpath an existing path.
+const entry = process.argv[1]
+if (entry && existsSync(entry) && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
   try {
     process.exitCode = main(process.argv.slice(2))
   } catch (err) {
