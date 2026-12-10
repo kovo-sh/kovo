@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
+import { operatorTriageStatuses } from '../src/server/app/rpc/triage-vocabulary.ts'
 import { events, findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { TriagedFinding } from '../src/server/storage/repos/findings.ts'
+import { getTriageStatusMeta, TRIAGE_STATUS_OPTIONS } from '../src/components/run/views/triage-draft.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -275,6 +277,16 @@ test('updatePatchProposalReview persists status transitions and reviewNotes acro
   assert.throws(() => reopened.findingsRepo.updatePatchProposalReview(created.id, { status: 'invalid' as never }), /Invalid patch proposal review status/i)
 })
 
+test('triage status menu covers exactly the server triage vocabulary and falls back to Open', () => {
+  assert.deepEqual(TRIAGE_STATUS_OPTIONS.map(o => o.value).sort(), [...operatorTriageStatuses].sort())
+  assert.equal(TRIAGE_STATUS_OPTIONS[0]?.value, 'open')
+  assert.equal(getTriageStatusMeta('accepted_risk').label, 'Accepted risk')
+  assert.equal(getTriageStatusMeta('false_positive').tone, 'warn')
+  assert.equal(getTriageStatusMeta('fixed').label, 'Fixed')
+  assert.equal(getTriageStatusMeta('not-a-status').value, 'open')
+  assert.equal(getTriageStatusMeta(undefined).value, 'open')
+})
+
 test('actions-triage and UI views wire triage bar, list badges, and patch proposal Approve/Reject controls', () => {
   const actionsTriageSrc = readRepoFile('src', 'actions-triage.ts')
   assert.match(actionsTriageSrc, /export const triageFindingAction = createServerFn/)
@@ -301,9 +313,6 @@ test('actions-triage and UI views wire triage bar, list badges, and patch propos
 
   const findingsSrc = readRepoFile('src', 'components', 'run', 'views', 'findings.tsx')
   assert.match(findingsSrc, /FindingTriageBadges/)
-  assert.match(findingsSrc, /Accepted risk/)
-  assert.match(findingsSrc, /False positive/)
-  assert.match(findingsSrc, /Fixed/)
 
   const reportSrc = readRepoFile('src', 'components', 'run', 'views', 'report.tsx')
   // The report renders the shared PatchProposalCard, which must keep embedding the Approve/Reject review controls.
