@@ -77,11 +77,11 @@ export interface CanonicalBooleanDiffArgs {
   readonly message: string | null
 }
 
-export const INJECTION_CANONICAL_EXAMPLE =
+const INJECTION_CANONICAL_EXAMPLE =
   "await ctx.prove.injection({ method: 'GET', path: '/<route>', persona: '<p>', " +
   "control: { query: { '<f>': 'kovo' } }, probe: { query: { '<f>': '<syntax>{{expr}}<syntax>' } } })"
 
-export const BOOLEAN_DIFF_CANONICAL_EXAMPLE =
+const BOOLEAN_DIFF_CANONICAL_EXAMPLE =
   "await ctx.prove.booleanDiff({ method: 'POST', path: '/<route>', persona: '<p>', booleanBase: '<base>', " +
   "baseline: { json: { '<f>': '{{boolBase}}' } }, control: { json: { '<f>': '{{boolTrue}}' } }, " +
   "variant: { json: { '<f>': '{{boolFalse}}' } } }) | template form: { method: 'GET', path: '/<route>', " +

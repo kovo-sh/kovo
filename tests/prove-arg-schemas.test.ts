@@ -6,8 +6,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  BOOLEAN_DIFF_CANONICAL_EXAMPLE,
-  INJECTION_CANONICAL_EXAMPLE,
   canonicalArmRequest,
   encodeQueryHashInPath,
   validateBooleanDiffArgs,
@@ -85,7 +83,8 @@ describe('prove.injection canonical schema', () => {
       assert.match(msg, /^prove\.injection: unknown field/)
       assert.ok(msg.includes(JSON.stringify(alias)))
       assert.ok(msg.includes('control, probe'))
-      if (!res.ok) assert.equal(res.canonicalExample, INJECTION_CANONICAL_EXAMPLE)
+      if (!res.ok)
+        assert.match(res.canonicalExample, /^await ctx\.prove\.injection\(\{ .*control: .*probe: /)
     })
   }
 
@@ -301,7 +300,11 @@ describe('prove.booleanDiff canonical schema', () => {
       const msg = rejection(res)
       assert.match(msg, /^prove\.booleanDiff: unknown field/)
       assert.ok(msg.includes(JSON.stringify(alias)))
-      if (!res.ok) assert.equal(res.canonicalExample, BOOLEAN_DIFF_CANONICAL_EXAMPLE)
+      if (!res.ok)
+        assert.match(
+          res.canonicalExample,
+          /^await ctx\.prove\.booleanDiff\(\{ .*variant: .*template: .*slot: /,
+        )
     })
   }
 
