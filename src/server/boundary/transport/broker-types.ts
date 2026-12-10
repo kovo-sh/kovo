@@ -174,6 +174,12 @@ export interface BrokerExchangeResult {
   bodySha256: string
   bodyBytes: number
   bodyTruncated: boolean
+  /**
+   * Redacted projection of the originating request's wire body (first hop; a 307/308 re-sends it, a 301-303 rewrite
+   * drops it): `null` when the request carried no body. Evidence/display only — never a confirmation-kernel input.
+   * Absent on exchanges no H1/H2 dispatch projected (WebSocket, replayed / synthesized exchanges).
+   */
+  reqBody?: BrokerRequestBodyProjection | null
   durationMs: number
   /**
    * H-14: True wire credential provenance (header/cookie names & auth sources, never secret values).
@@ -199,6 +205,16 @@ export interface BrokerExchangeResult {
   originQuiesce?: OriginQuiesceStamp
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
+}
+
+/** Redacted request-body projection: scrubbed BEFORE clipping to the exchange's body ceiling (`maxBodyBytes`). */
+export interface BrokerRequestBodyProjection {
+  /** Secret-scrubbed UTF-8 text, clipped to `min(maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)` bytes. */
+  readonly text: string
+  /** Byte length of the body actually written on the wire (pre-redaction). */
+  readonly wireBytes: number
+  /** True when `text` was clipped at the body ceiling (truncation telemetry). */
+  readonly truncated: boolean
 }
 
 /** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
