@@ -7,9 +7,6 @@ import { and, desc, eq } from 'drizzle-orm'
 import type { Finding } from '../domain.ts'
 import { projectRunFindings } from '../findings-view.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
-import { privateModelProfiles } from './runtime/llm/model-settings.ts'
-import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
-import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
 import {
   buildPortableCompositeReceiptRecord,
   extractStoreCompositeReceipts,
@@ -19,11 +16,11 @@ import type {
   CompositeReceiptExportInput,
   PortableCompositeReceiptRecord,
 } from './receipt-export.ts'
-import { redact, redactPii } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import { brokerExchanges, facts as factsTable, findings as findingsTable, replaySpecs, reports, retestRuns } from './storage/schema.ts'
 import type { Store } from './store.ts'
 import { buildCompositeCodeFlows } from './app/export/sarif-export-code-flows.ts'
+import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { selectUnverifiedLeads } from './app/export/leads-export.ts'
 import { buildCoverageSarifResult } from './app/export/sarif-export-coverage.ts'
 import { redactDeep } from './app/export/sarif-export-redact.ts'
@@ -261,18 +258,13 @@ export function exportReportSarif(
     throw new Error('Report version not found.')
   }
 
-  // Gather ALL registered secrets (personas + model provider API keys + extraSecrets) so zero secrets leak!
-  // Fail closed: an EMPTY keyring (no personas / no model profiles) is legitimate, but a keyring that
-  // failed to LOAD throws `RedactionUnavailableError` instead of exporting with fewer secrets.
-  const allSecrets: NamedSecret[] = [
-    ...extraSecrets,
-    ...requireRedactionKeyring<NamedSecret>([
-      loadKeyring('persona_secrets', () => personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds))),
-      loadKeyring('model_keys', () => privateModelProfiles(storage)
-        .filter(profile => Boolean(profile.key))
-        .map(profile => ({ value: profile.key, placeholder: '[redacted:model-key]' }))),
-    ], 'SARIF export'),
-  ]
+  // Gather ALL registered secrets (personas + model provider API keys + extraSecrets) so zero secrets leak.
+  // Fail closed on a keyring that failed to LOAD; ZDR resolves from `KOVO_ZDR_MODE` when the caller leaves it unset.
+  const policy = loadExportRedactionPolicy(storage, run, {
+    zdr: options.zdr,
+    extraSecrets,
+    context: 'SARIF export',
+  })
 
   const approvedOrigins = report
     ? report.body.scope.map(asset => asset.origin)
@@ -350,18 +342,16 @@ export function exportReportSarif(
     approvedExchangeIds,
     executionSuccessful: run.status !== 'failed',
     generatedAtIso: new Date(report ? report.createdAt : Date.now()).toISOString(),
-    secrets: allSecrets,
-    ...(options.zdr !== undefined ? { zdr: options.zdr } : {}),
+    secrets: policy.secrets,
+    zdr: policy.zdr,
     ...(options.includeLeads === true ? { includeLeads: true } : {}),
   })
 
-  // Final defense-in-depth redaction pass on the serialized SARIF JSON string.
-  const serialized = JSON.stringify(log, null, 2)
-  const content = (options.zdr ? redactPii(serialized, { secrets: allSecrets }) : redact(serialized, allSecrets)) + '\n'
-  const finalLog = JSON.parse(content) as SarifLog
+  // `buildSarifLog` already redacted every structured leaf/key under `policy` (verified fix code kept byte-identical);
+  // serialization is the last step, never followed by a text-level pass that could corrupt code or JSON escaping.
   return {
     filename: `kovo-report-${run.id.slice(0, 8)}-v${reportVersion}.sarif.json`,
-    content,
-    log: finalLog,
+    content: JSON.stringify(log, null, 2) + '\n',
+    log,
   }
 }

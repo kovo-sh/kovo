@@ -315,8 +315,8 @@ test('R2-C-6: evaluated-expression oracle requires host-minted randomized operan
     return { status: 200, body: p.includes('music') ? '{"item":"AcousticGuitarPro"}' : '{"item":"NovelOne"}' }
   })
   const workerRes = await handleProveInjection(workerMarkerHost, {
-    control: '/api/catalog?category=books',
-    probe: '/api/catalog?category=music',
+    control: { path: '/api/catalog?category=books' },
+    probe: { path: '/api/catalog?category=music' },
     expectedOutput: 'AcousticGuitarPro',
     vulnClass: 'ssti',
   }, 'n-1') as Record<string, unknown>
@@ -333,8 +333,8 @@ test('R2-C-6: evaluated-expression oracle requires host-minted randomized operan
     return { status: 200, body: 'Rendered: benign' }
   })
   const hostEvalRes = await handleProveInjection(evalHost, {
-    control: '/api/render?name=benign',
-    probe: '/api/render?name={{' + '{{expr}}' + '}}',
+    control: { path: '/api/render?name=benign' },
+    probe: { path: '/api/render?name={{' + '{{expr}}' + '}}' },
     expressionFamily: 'ssti',
   }, 'n-2') as Record<string, unknown>
   assert.equal(hostEvalRes.ok, true)

@@ -6,7 +6,6 @@
  * and the single direct approval-row write (`settlePendingApprovalRequest`).
  */
 import { and, eq } from 'drizzle-orm'
-import { pauseAssignmentClock, resumeAssignmentClock } from './scope/active-clock.ts'
 import {
   evaluateTier3Approval,
   type Tier3ApprovalEvaluation,
@@ -22,6 +21,7 @@ import { BudgetExceededError } from '../runtime/llm/provider.ts'
 import type { NamedSecret } from '../redact.ts'
 import { findings } from '../storage/schema.ts'
 import type { Assignment, Run } from '../store.ts'
+import { computeApprovalHeadersDigest } from '../approval-pattern.ts'
 import { planTier3ApprovalTargets, registerStateChangeGrant } from '../tier3-approval.ts'
 import type { Tier3ApprovalCoordinatorHost } from './run-actor-types.ts'
 import {
@@ -73,6 +73,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     }
     const approvalPlan = planTier3ApprovalTargets(run, requests, {
       isRaceBurst: options.isRaceBurst,
+      assignmentId: job.assignment.id,
     })
     try {
       return await options.execute()
@@ -137,7 +138,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
               `Tier 3 Safety Judge denied ${options.denyLabel} probe: ${evaluation.reason}`,
             )
           }
-          approvedGrants.push(toTier3GroupGrant(target, options.isRaceBurst))
+          approvedGrants.push(toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id))
         } else {
           escalatedTargets.push({ target, idx, evaluation })
         }
@@ -175,7 +176,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           throw new BrokerDenied(tier3HumanDenialMessage(options.denyLabel, human.deniedReason))
         }
         for (const { target } of escalatedTargets) {
-          approvedGrants.push(toTier3GroupGrant(target, false, human.approvalId))
+          approvedGrants.push(toTier3GroupGrant(target, false, job.assignment.id, human.approvalId))
         }
       } else {
         for (const { target, idx, evaluation } of escalatedTargets) {
@@ -219,7 +220,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
               decision: 'approved',
               decidedBy: 'auto-review:rule',
             })
-            approvedGrants.push(toTier3GroupGrant(target, false))
+            approvedGrants.push(toTier3GroupGrant(target, false, job.assignment.id))
             continue
           }
           const targetPreview = multiTarget
@@ -250,7 +251,9 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           if (!human.approved) {
             throw new BrokerDenied(tier3HumanDenialMessage(options.denyLabel, human.deniedReason))
           }
-          approvedGrants.push(toTier3GroupGrant(target, options.isRaceBurst, human.approvalId))
+          approvedGrants.push(
+            toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id, human.approvalId),
+          )
         }
       }
 
@@ -350,9 +353,15 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       personaHandle: input.personaHandle ?? null,
       bodyHash: input.bodyHash,
       bodyPreview: input.bodyPreview ?? null,
+      ...(input.headers !== undefined ? { headers: input.headers } : {}),
+      headersDigest: computeApprovalHeadersDigest(input.headers),
       hasMultipart: facts.hasMultipart,
+      multipartKind: facts.multipartKind,
+      hasCompressedBody: facts.hasCompressedBody,
+      hasMethodOverride: facts.hasMethodOverride,
       isRaceBurst: input.isRaceBurst,
       isRceProof: input.isRceProof,
+      assignmentId: job.assignment.id,
       ...(approvalId ? { approvalId } : {}),
       instances: input.approvalInstances,
     })
@@ -453,8 +462,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     }
     this.host.pendingTier3ApprovalKeys.add(approvalKey)
     this.activeWaiters.add(job.assignment.id)
-    // Move O4: pause the worker assignment's active wall-clock budget while parked on human approval.
-    pauseAssignmentClock(job.assignment.id, 'approval_wait')
 
     let decision: Tier3ApprovalDecision
     let postedApprovalId: string | undefined
@@ -580,7 +587,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       this.terminateApprovalBlockedAssignment(run.id, job.assignment.id, decision)
       return { approved: false }
     } finally {
-      resumeAssignmentClock(job.assignment.id, 'approval_wait')
       this.activeWaiters.delete(job.assignment.id)
     }
   }

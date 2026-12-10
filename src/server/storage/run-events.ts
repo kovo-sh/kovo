@@ -16,7 +16,7 @@
 import type { EventEmitter } from 'node:events'
 import type { drizzle } from 'drizzle-orm/node-sqlite'
 import { toRunEventDtoV1, type RunEventDto } from '../../shared/run-events.ts'
-import { redact } from '../redact.ts'
+import { redact, redactJsonValue } from '../redact.ts'
 import { withBusyRetry, type DbContext } from './db-context.ts'
 import * as tables from './schema.ts'
 
@@ -46,7 +46,7 @@ export class RunEventSink {
   /** Persist one (redacted) run event and publish it after commit. */
   append(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}): EventRow {
     const inserted = withBusyRetry(() => this.db.insert(tables.events).values({
-      workspaceId: this.workspaceId, runId, kind, message: redact(message), detail, createdAt: Date.now(),
+      workspaceId: this.workspaceId, runId, kind, message: redact(message), detail: redactJsonValue(detail), createdAt: Date.now(),
     }).returning().get())
     this.publish([inserted])
     return inserted

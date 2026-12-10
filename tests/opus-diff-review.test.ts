@@ -651,7 +651,7 @@ describe('opus-diff-review prompt budget', () => {
   })
 })
 
-describe('merge-batch parallel Opus review', () => {
+describe('merge-batch Opus review', () => {
   const withStub = (t: TestContext, stub: string, mode: string, calls: string) => {
     const env = withEnv({ KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls })
     t.after(() => env[Symbol.dispose]())
@@ -718,19 +718,17 @@ describe('merge-batch parallel Opus review', () => {
     for (const r of s.results) assert.equal(r.status, 'BLOCKED_OPUS_REVIEW')
   })
 
-  test('review runs in parallel with the gate, once per branch, and DEGRADED_ASYNC still lands', async (t) => {
+  test('failed gates skip review and DEGRADED_ASYNC still lands after a passing gate', async (t) => {
     const env = branchRepo(t, { a: { 'src/a.ts': '1\n' }, b: { 'src/b.ts': '2\n' } })
     let reviews = 0
-    let overlap = false
-    let gateRunning = false
-    const gate = async () => { gateRunning = true; await new Promise((r) => setTimeout(r, 30)); gateRunning = false; return { ok: false, host: 'mock' } }
-    const opusReview = async () => { reviews += 1; await new Promise((r) => setTimeout(r, 5)); overlap ||= gateRunning; return { verdict: 'DEGRADED_ASYNC', reason: 'timeout', findings: [] } }
+    const gate = async () => ({ ok: false, host: 'mock' })
+    const opusReview = async () => { reviews += 1; return { verdict: 'DEGRADED_ASYNC', reason: 'timeout', findings: [] } }
     const s = await run(env, ['a', 'b'], { gate, opusReview })
-    assert.equal(overlap, true)
-    assert.equal(reviews, 1, 'bisect halves reuse the batch review')
+    assert.equal(reviews, 0)
     assert.deepEqual(s.failed, ['a', 'b'])
     const env2 = branchRepo(t, { c: { 'src/c.ts': '3\n' } })
     const s2 = await run(env2, ['c'], { opusReview })
+    assert.equal(reviews, 1)
     assert.match(s2.results[0].note, /opus=DEGRADED_ASYNC/)
     assert.deepEqual(s2.merged, ['c'])
   })

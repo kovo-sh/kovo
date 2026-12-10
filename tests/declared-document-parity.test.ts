@@ -73,13 +73,9 @@ const fixtures = [
   ['nested JSON', JSON.stringify(nestedDocument), nestedDocument],
   ['nested YAML', nestedYaml, nestedDocument],
   ['blank document', ' \n', null],
-  // The bounded YAML fallback tolerates malformed documents without inventing a paths mapping.
-  ['truncated JSON', '{"openapi":"3.0.3","paths":{', {}],
-  [
-    'malformed YAML paths',
-    'openapi: 3.0.3\npaths: [broken',
-    { openapi: '3.0.3', paths: '[broken' },
-  ],
+  // Malformed documents fail closed (`null`, counted as a parse failure) instead of a partially invented mapping.
+  ['truncated JSON', '{"openapi":"3.0.3","paths":{', null],
+  ['malformed YAML paths', 'openapi: 3.0.3\npaths: [broken', null],
 ] as const
 
 for (const [name, raw, expected] of fixtures) {

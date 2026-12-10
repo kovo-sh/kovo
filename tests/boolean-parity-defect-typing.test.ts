@@ -17,7 +17,7 @@ const qRef = (ref: string) => `/api/records?ref=${ref}`
 const normOf = (args: Record<string, unknown>) => normalizeBooleanDiffArgs(ORIGIN, args, 's1')
 
 describe('typed boolean parity defects (structural, never reason prose)', () => {
-  test('malformed object booleanBase is a typed invalid_boolean_base_object rejection, not missing_boolean_base', () => {
+  test('object booleanBase is a typed invalid_boolean_base_object rejection, not missing_boolean_base', () => {
     const res = normOf({
       booleanBase: { method: 'POST' },
       baseline: qRef('{{boolBase}}'),
@@ -28,8 +28,8 @@ describe('typed boolean parity defects (structural, never reason prose)', () => 
     if (res.ok) return
     assert.equal(res.parityDefect, 'invalid_boolean_base_object')
     assert.equal(res.rejectedBy, 'boolean_base_mismatch')
-    assert.equal(res.hint, booleanParityDefectHint('invalid_boolean_base_object', 'ref'))
-    assert.ok(res.reason.startsWith('Object booleanBase is not a request target'), res.reason)
+    assert.equal(res.hint, booleanParityDefectHint('invalid_boolean_base_object'))
+    assert.equal(res.reason, 'booleanBase must be a scalar string or finite number.')
   })
 
   test('checkBooleanArmBaseParity returns the kernel verdict with a structural parityDefect', () => {

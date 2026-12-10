@@ -231,7 +231,12 @@ test('worker-gate preflight enforces the checker on the docs-only lane', t => {
   const gateBase = snapshot('Install gate', base)
   write(skill, '# Unauthorized skill change\n')
   snapshot('Edit without Neon attestation', gateBase)
-  const env = { KOVO_GATE_FULL: '0', KOVO_GATE_SHARD_NODES: '0', KOVO_GATE_BASE_REF: gateBase }
+  const env = {
+    KOVO_GATE_FIXTURE_REPO: '1',
+    KOVO_GATE_FULL: '0',
+    KOVO_GATE_SHARD_NODES: '0',
+    KOVO_GATE_BASE_REF: gateBase,
+  }
   const result = run('scripts/worker-gate.sh', ['--preflight'], env, 'bash')
   assert.equal(result.status, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /FAST_LANE=docs-only/)

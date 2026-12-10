@@ -1,13 +1,12 @@
 /**
- * `ctx.prove.booleanDiff` arm shaping for REST query-string and GraphQL document requests.
+ * `ctx.prove.booleanDiff` canonical arms for REST query-string and GraphQL document requests.
  *
- * Failure class: arm shaping treated an object `query` on a GET arm as a bare JSON body (`{ json: { query } }`, a
- * body on GET), dropped top-level shared `query` / `params`, and left a GraphQL document arm
- * `{ query: '<document>', variables }` unwrapped, so the arm normalizer ignored the string `query` and sent an empty
- * body. Guards (host-minted symbolic `{{boolBase}}` / `{{boolTrue}}` / `{{boolFalse}}` placeholders only):
- *   - REST GET `query` / `params` arms stay URL query params; shared top-level `query` / `params` merge into every arm;
- *   - GraphQL `{ query: string, variables, operationName }` arms and single templates wrap into `{ json: ... }`;
- *   - a POST bare body whose `query` field is an object stays a JSON body;
+ * Failure class: an object `query` on a GET arm must stay URL query params (never a body on GET), and a GraphQL
+ * document `{ query: '<document>', variables, operationName }` rides the arm's `json` carrier intact. Guards
+ * (host-minted symbolic `{{boolBase}}` / `{{boolTrue}}` / `{{boolFalse}}` placeholders only):
+ *   - REST GET `query` arms stay URL query params; shared top-level `query` / `params` are rejected by the strict schema;
+ *   - GraphQL `json` document arms keep variables and operationName; a concrete JSON `template` + `slot` expands;
+ *   - a POST JSON body whose `query` field is an object stays a JSON body;
  *   - loopback vulnerable twin confirms through host custody; the clean twin stays 0 FP.
  */
 import assert from 'node:assert/strict'
@@ -20,8 +19,11 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
-import { shapeDifferentialArgs } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import {
+  canonicalArmRequest,
+  validateBooleanDiffArgs,
+} from '../src/server/verify/inline/prove-arg-schemas.ts'
 import { normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -37,10 +39,17 @@ const GQL_ROUTE = '/graphql'
 const GQL_DOC = 'query Items($filter: ItemFilter) { items(filter: $filter) { id } }'
 const SECRET = 'tok-qdiff-member'
 
-const shape = (args: Record<string, unknown>): Record<string, unknown> => {
-  const shaped = shapeDifferentialArgs(args)
-  if (!shaped.ok) assert.fail(shaped.error)
-  return shaped.args
+/** Strict schema -> the canonical `{ baseline?, control, variant, booleanBase? }` request arms the executor receives. */
+const canonical = (args: Record<string, unknown>): Record<string, unknown> => {
+  const res = validateBooleanDiffArgs(args, ORIGIN)
+  if (!res.ok) assert.fail(res.message)
+  const c = res.canonical
+  return {
+    ...(c.booleanBase !== null ? { booleanBase: c.booleanBase } : {}),
+    ...(c.baseline ? { baseline: canonicalArmRequest(c.baseline) } : {}),
+    control: canonicalArmRequest(c.control),
+    variant: canonicalArmRequest(c.variant),
+  }
 }
 const arm = (args: Record<string, unknown>, slot: string) =>
   normalizeArmTarget(ORIGIN, args[slot]) as { method: string; path: string; body?: unknown }
@@ -52,9 +61,9 @@ const restArgs = (extra: Record<string, unknown> = {}) => ({
   path: LIST_ROUTE,
   persona: 'member',
   booleanBase: 'name',
-  baseline: { query: { ordering: '{{boolBase}}' } },
-  control: { query: { ordering: '{{boolTrue}}' } },
-  variant: { query: { ordering: '{{boolFalse}}' } },
+  baseline: { query: { page: '2', ordering: '{{boolBase}}' } },
+  control: { query: { page: '2', ordering: '{{boolTrue}}' } },
+  variant: { query: { page: '2', ordering: '{{boolFalse}}' } },
   ...extra,
 })
 
@@ -68,54 +77,51 @@ const gqlArgs = () => ({
   path: GQL_ROUTE,
   persona: 'member',
   booleanBase: 'name',
-  baseline: gqlArm('{{boolBase}}'),
-  control: gqlArm('{{boolTrue}}'),
-  variant: gqlArm('{{boolFalse}}'),
+  baseline: { json: gqlArm('{{boolBase}}') },
+  control: { json: gqlArm('{{boolTrue}}') },
+  variant: { json: gqlArm('{{boolFalse}}') },
 })
 
-describe('REST GET query / params arm shaping', () => {
+describe('REST GET query arms', () => {
   test('object query arms stay URL query params (never a JSON body on GET)', () => {
-    const args = shape(restArgs())
+    const args = canonical(restArgs())
     for (const slot of ['baseline', 'control', 'variant']) {
       const n = arm(args, slot)
       assert.equal(n.method, 'GET', slot)
       assert.equal(n.body, undefined, `${slot} carries no body`)
       assert.equal(new URL(n.path, ORIGIN).pathname, LIST_ROUTE, slot)
+      assert.equal(queryOf(n.path).page, '2', slot)
     }
     assert.equal(queryOf(arm(args, 'control').path).ordering, '{{boolTrue}}')
     assert.equal(queryOf(arm(args, 'variant').path).ordering, '{{boolFalse}}')
   })
 
-  test('params alias arms and shared top-level query / params merge into every arm', () => {
-    for (const shared of [{ query: { page: '2' } }, { params: { page: '2' } }]) {
-      const args = shape({
-        ...restArgs(shared),
-        baseline: { params: { ordering: '{{boolBase}}' } },
-        control: { params: { ordering: '{{boolTrue}}' } },
-      })
-      for (const slot of ['baseline', 'control', 'variant']) {
-        const q = queryOf(arm(args, slot).path)
-        assert.equal(q.page, '2', `${slot} inherits the shared query`)
-        assert.ok(q.ordering?.startsWith('{{bool'), `${slot} keeps its own slot`)
-        assert.equal(arm(args, slot).body, undefined)
-      }
+  test('shared top-level query / params and params-alias arms fail with invalid_prove_args', () => {
+    for (const extra of [
+      { query: { page: '2' } },
+      { params: { page: '2' } },
+      { control: { params: { ordering: '{{boolTrue}}' } } },
+    ]) {
+      const res = validateBooleanDiffArgs(restArgs(extra), ORIGIN)
+      assert.equal(res.ok, false, JSON.stringify(extra))
+      if (!res.ok) assert.equal(res.code, 'invalid_prove_args')
     }
-    const own = shape(restArgs({ query: { ordering: 'id', page: '2' } }))
-    assert.equal(queryOf(arm(own, 'control').path).ordering, '{{boolTrue}}', 'arm keys win')
   })
 
-  test('host pair normalization accepts the shaped GET arms', () => {
-    const res = normalizeBooleanDiffArgs(ORIGIN, shape(restArgs()), 's1')
+  test('host pair normalization accepts the canonical GET arms', () => {
+    const res = normalizeBooleanDiffArgs(ORIGIN, canonical(restArgs()), 's1')
     assert.equal(res.ok, true, res.ok ? '' : res.reason)
   })
 
-  test('POST bare body whose query field is an object stays a JSON body', () => {
+  test('POST JSON body whose query field is an object stays a JSON body', () => {
     const body = (v: string) => ({ query: { match: { name: v } } })
-    const args = shape({
+    const args = canonical({
       method: 'POST',
       path: '/api/search',
-      control: body('{{boolTrue}}'),
-      variant: body('{{boolFalse}}'),
+      booleanBase: 'name',
+      baseline: { json: body('{{boolBase}}') },
+      control: { json: body('{{boolTrue}}') },
+      variant: { json: body('{{boolFalse}}') },
     })
     const n = arm(args, 'control')
     assert.deepEqual(jsonOf(n.body), body('{{boolTrue}}'))
@@ -123,48 +129,52 @@ describe('REST GET query / params arm shaping', () => {
   })
 })
 
-describe('GraphQL document arm shaping', () => {
-  test('bare document arms wrap into a JSON body with variables and operationName', () => {
-    const args = shape(gqlArgs())
+describe('GraphQL document arms', () => {
+  test('json document arms keep variables and operationName in the POST body', () => {
+    const args = canonical(gqlArgs())
     const n = arm(args, 'control')
     assert.equal(n.method, 'POST')
     assert.deepEqual(jsonOf(n.body), gqlArm('{{boolTrue}}'))
     assert.deepEqual(queryOf(n.path), {})
   })
 
-  test('request-shaped document arms (own path, no method) wrap and default to POST', () => {
-    const args = shape({
-      persona: 'member',
-      control: { path: GQL_ROUTE, ...gqlArm('{{boolTrue}}') },
-      variant: { path: GQL_ROUTE, ...gqlArm('{{boolFalse}}') },
-    })
-    const n = arm(args, 'variant')
-    assert.equal(n.method, 'POST')
-    assert.deepEqual(jsonOf(n.body), gqlArm('{{boolFalse}}'))
+  test('a GraphQL-envelope template + slot fails closed with a pointer to explicit json arms', () => {
+    const res = validateBooleanDiffArgs(
+      {
+        method: 'POST',
+        path: GQL_ROUTE,
+        persona: 'member',
+        template: { json: gqlArm('name') },
+        slot: 'body.variables.filter.f',
+      },
+      ORIGIN,
+    )
+    assert.equal(res.ok, false)
+    if (!res.ok) assert.match(res.message, /else send control\/variant arms/)
   })
 
-  test('single top-level template expands without dropping variables or operationName', () => {
-    const args = shape({
+  test('a concrete JSON template + slot expands into baseline / true / false leaves', () => {
+    const body = (v: string) => ({ match: { name: v }, page: 2 })
+    const args = canonical({
       method: 'POST',
-      path: GQL_ROUTE,
+      path: '/api/search',
       persona: 'member',
-      booleanBase: 'name',
-      ...gqlArm('{{bool}}'),
+      template: { json: body('name') },
+      slot: 'body.match.name',
     })
-    assert.deepEqual(jsonOf(arm(args, 'baseline').body), gqlArm('{{boolBase}}'))
-    assert.deepEqual(jsonOf(arm(args, 'control').body), gqlArm('{{boolTrue}}'))
-    assert.deepEqual(jsonOf(arm(args, 'variant').body), gqlArm('{{boolFalse}}'))
+    assert.equal(args.booleanBase, 'name')
+    assert.deepEqual(jsonOf(arm(args, 'baseline').body), body('{{boolBase}}'))
+    assert.deepEqual(jsonOf(arm(args, 'control').body), body('{{boolTrue}}'))
+    assert.deepEqual(jsonOf(arm(args, 'variant').body), body('{{boolFalse}}'))
   })
 
-  test('template wrapper with a document string wraps into JSON', () => {
-    const args = shape({
-      method: 'POST',
-      path: GQL_ROUTE,
-      persona: 'member',
-      booleanBase: 'name',
-      template: gqlArm('{{bool}}'),
-    })
-    assert.deepEqual(jsonOf(arm(args, 'control').body), gqlArm('{{boolTrue}}'))
+  test('bare document arms (no json carrier) fail with invalid_prove_args', () => {
+    const res = validateBooleanDiffArgs(
+      { ...gqlArgs(), control: gqlArm('{{boolTrue}}'), variant: gqlArm('{{boolFalse}}') },
+      ORIGIN,
+    )
+    assert.equal(res.ok, false)
+    if (!res.ok) assert.match(res.message, /unknown field "(query|operationName|variables)"/)
   })
 })
 
@@ -294,8 +304,8 @@ async function custodyFor(twin: 'vulnerable' | 'clean', args: Record<string, unk
 
 describe('loopback REST GET + GraphQL twins through host custody', () => {
   for (const [label, args] of [
-    ['REST GET query arms + shared params', restArgs({ params: { page: '2' } })],
-    ['GraphQL document arms', gqlArgs()],
+    ['REST GET query arms', restArgs()],
+    ['GraphQL json document arms', gqlArgs()],
   ] as const) {
     test(`${label}: vulnerable twin confirms, clean twin stays 0 FP`, async () => {
       assert.equal(await custodyFor('vulnerable', args), true, `${label} vulnerable`)

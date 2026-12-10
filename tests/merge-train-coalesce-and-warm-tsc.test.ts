@@ -121,6 +121,7 @@ printf '%s' '${buildinfo('green')}' > .kovo/tsc.tsbuildinfo
   const run = () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      KOVO_GATE_FIXTURE_REPO: '1',
       HOME: join(repo, 'home'),
       PATH: [join(repo, 'bin'), process.env.PATH].join(delimiter),
       KOVO_TMPDIR: join(repo, 'scratch'),

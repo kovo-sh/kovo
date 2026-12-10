@@ -147,6 +147,9 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
           finalUrl: url,
           title: 'dash',
           domText: '',
+          domHtml: '',
+          domHtmlTruncated: false,
+          exchangesOmitted: 0,
           exchanges: [
             { method: 'GET', url: `${APP}/api/projects?team=42`, status: 200, ...template },
           ],

@@ -12,15 +12,7 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
@@ -30,6 +22,7 @@ import {
   renderSeamWorkerRules,
 } from './seam-rules-contract.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { withScratchWorktree } from './with-scratch-worktree.mts'
 
 // --- 1. seam-contract preamble ------------------------------------------------------------------
 
@@ -345,32 +338,6 @@ export function runConcurrentChecks(checks, { cwd, env = process.env, spawnSync 
   return bad ? { ok: false, failed: bad.name } : { ok: true }
 }
 
-/**
- * Detached scratch worktree at `sha` (node_modules + worker/node_modules symlinked from `repoRoot`) ->
- * `fn(wt, runEnv)`'s result, or `{ ok: false, failed: 'worktree-add' }`. The scratch tree is always removed.
- */
-export function withScratchWorktree(
-  { repoRoot, sha, env = process.env, git = defaultSalvageGit, prefix = 'kovo-salvage-' },
-  fn,
-) {
-  const runEnv = ensureKovoTmpEnv(env)
-  const scratch = mkdtempSync(join(resolveKovoTmpDir(runEnv), prefix))
-  const wt = join(scratch, 'wt')
-  try {
-    if (git(repoRoot, ['worktree', 'add', '--detach', '-f', wt, sha]).code !== 0)
-      return { ok: false, failed: 'worktree-add' }
-    for (const rel of ['node_modules', 'worker/node_modules']) {
-      if (existsSync(join(repoRoot, rel)) && !existsSync(join(wt, rel)))
-        symlinkSync(join(repoRoot, rel), join(wt, rel))
-    }
-    return fn(wt, runEnv)
-  } finally {
-    git(repoRoot, ['worktree', 'remove', '--force', wt])
-    rmSync(scratch, { recursive: true, force: true })
-    git(repoRoot, ['worktree', 'prune'])
-  }
-}
-
 /** Scratch worktree at `sha`: `tsc --noEmit` and `bash scripts/sim-gate.sh` concurrently -> `{ ok, failed? }`. */
 export function verifySalvagedCommit({
   repoRoot,
@@ -379,7 +346,7 @@ export function verifySalvagedCommit({
   git = defaultSalvageGit,
   spawnSync = nodeSpawnSync,
 }) {
-  return withScratchWorktree({ repoRoot, sha, env, git }, (wt, runEnv) => {
+  return withScratchWorktree({ repoRoot, sha, env, git, prefix: 'kovo-salvage-' }, (wt, runEnv) => {
     const heap = `${runEnv.NODE_OPTIONS ?? ''} --max-old-space-size=8192`.trim()
     return runConcurrentChecks(SALVAGE_CHECKS, {
       cwd: wt,

@@ -842,7 +842,7 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
     assert.equal(unknown.reasonCode, 'oracle_not_routable')
     assert.match(
       unknown.hint ?? '',
-      /kernel\.runProofScript\(\{ oracle, script \}\) with one of: \[cross_tenant_read/,
+      /Use kovo-run --prove <oracle> with one of: \[cross_tenant_read/,
     )
     assert.match(unknown.hint ?? '', /Closest match for "cross_tenant_raed": cross_tenant_read/)
 

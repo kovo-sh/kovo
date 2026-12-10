@@ -4,6 +4,9 @@ import {
   pollGithubDeviceFlowAction,
   startGithubDeviceFlowAction,
 } from '../../actions.ts'
+import { backoffDelayMs, DEVICE_FLOW_POLL_BACKOFF } from '../retry-backoff.ts'
+import { classifyDeviceFlowPoll, classifyDeviceFlowPollFailure, retryingCopy } from './device-flow-poll.ts'
+import type { DeviceFlowPollStep } from './device-flow-poll.ts'
 
 /** The one-time code and polling parameters returned when a GitHub Device Flow starts. */
 export type ActiveDeviceFlow = Awaited<ReturnType<typeof startGithubDeviceFlowAction>>
@@ -65,54 +68,82 @@ export function useGithubDeviceFlow({
 
   const flowId = flow?.flowId ?? null
   const intervalSec = flow?.intervalSec ?? 5
+  const expiresInSec = flow?.expiresIn ?? 0
+
+  // Cancel the server-side flow if the screen unmounts mid-sign-in (P2-16).
+  const activeFlowIdRef = useRef<string | null>(null)
+  activeFlowIdRef.current = flowId
+  // Wall-clock start of the active flow, so a slow_down restart does not push GitHub's expiry back.
+  const flowStartedAtRef = useRef(0)
+  useEffect(() => () => {
+    const pending = activeFlowIdRef.current
+    activeFlowIdRef.current = null
+    if (pending) void cancelGithubDeviceFlowAction({ data: { flowId: pending } }).catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     if (!flowId) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
+    const deadlineMs = flowStartedAtRef.current + expiresInSec * 1000
 
-    const scheduleNext = (delaySec: number) => {
+    const scheduleNext = (delayMs: number) => {
       if (cancelled) return
-      timer = setTimeout(() => { void pollOnce() }, Math.max(1, delaySec) * 1000)
+      timer = setTimeout(() => { void pollOnce() }, Math.max(1000, delayMs))
+    }
+
+    const terminate = (message: string) => {
+      activeFlowIdRef.current = null
+      setFlow(null)
+      setError(message)
+    }
+
+    const apply = async (step: DeviceFlowPollStep) => {
+      if (step.kind === 'wait') {
+        failures = 0
+        setError('')
+        if (step.slowDown) {
+          setFlow(prev => (prev && prev.flowId === flowId ? { ...prev, intervalSec: step.intervalSec } : prev))
+        }
+        scheduleNext(step.intervalSec * 1000)
+      } else if (step.kind === 'retry') {
+        // Transient (network, 5xx, 429): keep the flow alive and back off until GitHub's own expiry.
+        if (expiresInSec > 0 && Date.now() >= deadlineMs) {
+          terminate('GitHub device code expired. Start sign-in again.')
+          return
+        }
+        setError(retryingCopy(step.message))
+        scheduleNext(Math.max(intervalSec * 1000, backoffDelayMs(failures++, DEVICE_FLOW_POLL_BACKOFF)))
+      } else if (step.kind === 'terminal') {
+        terminate(step.message)
+      } else {
+        activeFlowIdRef.current = null
+        setFlow(null)
+        setCodeCopied(false)
+        setClientIdState('')
+        setError('')
+        await callbacksRef.current.onAuthorized(step.result)
+      }
     }
 
     const pollOnce = async () => {
       if (cancelled) return
+      let step: DeviceFlowPollStep
       try {
-        const res = await pollGithubDeviceFlowAction({ data: { flowId } })
-        if (cancelled) return
-        if (res.status === 'pending') {
-          scheduleNext(res.intervalSec)
-          return
-        }
-        if (res.status === 'slow_down') {
-          setFlow(prev => (prev && prev.flowId === flowId ? { ...prev, intervalSec: res.intervalSec } : prev))
-          scheduleNext(res.intervalSec)
-          return
-        }
-        if (res.status === 'authorized') {
-          setFlow(null)
-          setCodeCopied(false)
-          setClientIdState('')
-          setError('')
-          await callbacksRef.current.onAuthorized(res)
-          return
-        }
-        setFlow(null)
-        setError(res.error || 'GitHub sign-in did not complete.')
+        step = classifyDeviceFlowPoll(await pollGithubDeviceFlowAction({ data: { flowId } }))
       } catch (err) {
-        if (cancelled) return
-        setFlow(null)
-        setError(err instanceof Error ? err.message : 'GitHub sign-in polling failed.')
+        step = classifyDeviceFlowPollFailure(err)
       }
+      if (!cancelled) await apply(step)
     }
 
-    scheduleNext(intervalSec)
+    scheduleNext(intervalSec * 1000)
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [flowId, intervalSec])
+  }, [flowId, intervalSec, expiresInSec])
 
   const setClientId = useCallback((value: string) => {
     setClientIdState(value)
@@ -140,6 +171,7 @@ export function useGithubDeviceFlow({
       const started = await startGithubDeviceFlowAction({
         data: trimmed ? { clientId: trimmed } : undefined,
       })
+      flowStartedAtRef.current = Date.now()
       setFlow(started)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start GitHub sign-in.')
@@ -150,6 +182,7 @@ export function useGithubDeviceFlow({
 
   const cancel = useCallback(async () => {
     const activeId = flow?.flowId
+    activeFlowIdRef.current = null
     setFlow(null)
     setCodeCopied(false)
     setError('')

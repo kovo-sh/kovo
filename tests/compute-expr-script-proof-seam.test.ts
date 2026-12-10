@@ -32,8 +32,11 @@ import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-auth
 import {
   INJECTION_EXAMPLE_ARGS,
   INJECTION_SCRIPT_EXAMPLE,
-  shapeInjectionArgs,
 } from '../src/server/verify/inline/differential-arg-shaping.ts'
+import {
+  canonicalArmRequest,
+  validateInjectionArgs,
+} from '../src/server/verify/inline/prove-arg-schemas.ts'
 import {
   checkArmIdentityParity,
   normalizeArmTarget,
@@ -305,8 +308,8 @@ const sharedGetArms: ScriptStep = async rpc => {
     method: 'GET',
     path: RENDER,
     persona: PERSONA,
-    control: { lang: 'en', text: 'kovo' },
-    probe: { lang: 'en', text: '[[{{expr}}]]' },
+    control: { query: { lang: 'en', text: 'kovo' } },
+    probe: { query: { lang: 'en', text: '[[{{expr}}]]' } },
   })
 }
 
@@ -385,43 +388,31 @@ describe('compute_expr hints never teach an AuthZ helper', () => {
   })
 })
 
-describe('prove.injection host arm shaping', () => {
-  const shaped = (args: Record<string, unknown>) => {
-    const out = shapeInjectionArgs(args)
-    if (!out.ok) assert.fail(out.error)
+describe('prove.injection strict canonical intake', () => {
+  const canonical = (args: Record<string, unknown>) => {
+    const out = validateInjectionArgs(args, ORIGIN)
+    if (!out.ok) assert.fail(out.message)
     return {
-      control: normalizeArmTarget(ORIGIN, out.args.control),
-      probe: normalizeArmTarget(ORIGIN, out.args.probe),
+      control: normalizeArmTarget(ORIGIN, canonicalArmRequest(out.canonical.control)),
+      probe: normalizeArmTarget(ORIGIN, canonicalArmRequest(out.canonical.probe)),
     }
   }
 
-  test('shared top-level GET request + bare scalar arms become query arms with one differing slot', () => {
+  test('shared top-level GET request + query arms validate into one differing slot', () => {
     for (const args of [
       {
         method: 'GET',
         path: RENDER,
         persona: PERSONA,
-        control: { lang: 'en', text: 'kovo' },
-        probe: { lang: 'en', text: 'P' },
-      },
-      {
-        url: RENDER,
-        as: PERSONA,
-        controlArm: { query: { lang: 'en', text: 'kovo' } },
-        variant: { query: { lang: 'en', text: 'P' } },
-      },
-      {
-        route: RENDER,
-        as_persona: PERSONA,
         control: { query: { lang: 'en', text: 'kovo' } },
-        probeArm: { query: { lang: 'en', text: 'P' } },
+        probe: { query: { lang: 'en', text: 'P' } },
       },
       {
         control: { path: RENDER, persona: PERSONA, query: { lang: 'en', text: 'kovo' } },
         probe: { path: `${RENDER}?lang=en`, persona: PERSONA, query: { text: 'P' } },
       },
     ]) {
-      const { control, probe } = shaped(args as Record<string, unknown>)
+      const { control, probe } = canonical(args)
       assert.equal(control.method, 'GET')
       assert.equal(control.persona, PERSONA)
       assert.equal(probe.persona, PERSONA)
@@ -432,43 +423,46 @@ describe('prove.injection host arm shaping', () => {
     }
   })
 
-  test('POST bare-object arms become JSON bodies; controlBody / probeBody inherit the shared route', () => {
+  test('obsolete arm / route / persona aliases and bare-body arms fail with invalid_prove_args', () => {
     for (const args of [
+      { url: RENDER, control: { query: { text: 'kovo' } }, probe: { query: { text: 'P' } } },
       {
-        method: 'POST',
-        path: BATCH,
-        persona: PERSONA,
-        control: { text: 'kovo' },
-        probe: { text: 'P' },
+        path: RENDER,
+        as: PERSONA,
+        control: { query: { text: 'kovo' } },
+        probe: { query: { text: 'P' } },
       },
-      {
-        method: 'POST',
-        endpoint: BATCH,
-        persona: PERSONA,
-        controlBody: { text: 'kovo' },
-        probeBody: { text: 'P' },
-      },
-      {
-        method: 'POST',
-        path: BATCH,
-        persona: PERSONA,
-        control: { target: BATCH, options: { body: { text: 'kovo' } } },
-        probe: { json: { text: 'P' } },
-      },
+      { path: RENDER, controlArm: { query: { text: 'kovo' } }, probe: { query: { text: 'P' } } },
+      { method: 'POST', path: BATCH, controlBody: { text: 'kovo' }, probeBody: { text: 'P' } },
+      { method: 'POST', path: BATCH, control: { text: 'kovo' }, probe: { text: 'P' } },
     ]) {
-      const { control, probe } = shaped(args as Record<string, unknown>)
-      assert.equal(control.method, 'POST')
-      assert.equal(control.path, BATCH)
-      assert.deepEqual(JSON.parse(String(control.body)), { text: 'kovo' })
-      assert.deepEqual(checkArmIdentityParity(ORIGIN, control, probe), {
-        ok: true,
-        differingParam: 'body:text',
-      })
+      const out = validateInjectionArgs(args, ORIGIN)
+      assert.equal(out.ok, false, JSON.stringify(Object.keys(args)))
+      if (out.ok) continue
+      assert.equal(out.code, 'invalid_prove_args')
+      assert.ok(out.message.includes('canonical fields'), out.message)
     }
   })
 
+  test('POST JSON arms keep the shared route and differ on one body slot', () => {
+    const { control, probe } = canonical({
+      method: 'POST',
+      path: BATCH,
+      persona: PERSONA,
+      control: { json: { text: 'kovo' } },
+      probe: { json: { text: 'P' } },
+    })
+    assert.equal(control.method, 'POST')
+    assert.equal(control.path, BATCH)
+    assert.deepEqual(JSON.parse(String(control.body)), { text: 'kovo' })
+    assert.deepEqual(checkArmIdentityParity(ORIGIN, control, probe), {
+      ok: true,
+      differingParam: 'body:text',
+    })
+  })
+
   test('JSON-array bodies flatten to body:[i] slots like the host request-param extractor', () => {
-    const { control, probe } = shaped({
+    const { control, probe } = canonical({
       method: 'POST',
       path: BATCH,
       persona: PERSONA,
@@ -494,16 +488,18 @@ describe('prove.injection host arm shaping', () => {
     assert.equal(normalizeArmTarget(ORIGIN, { path: '/s', query: 'raw-string-ignored' }).path, '/s')
   })
 
-  test('missing arms name the received keys, the aliases and the exact example', () => {
-    const out = shapeInjectionArgs({ method: 'GET', path: RENDER, payload: 'x' })
+  test('unknown fields name the canonical fields and carry the canonical example', () => {
+    const out = validateInjectionArgs({ method: 'GET', path: RENDER, payload: 'x' }, ORIGIN)
     assert.equal(out.ok, false)
     if (out.ok) return
-    assert.ok(out.error.includes('got keys [method, path, payload]'), out.error)
-    assert.ok(out.error.includes('controlArm') && out.error.includes(INJECTION_SCRIPT_EXAMPLE))
+    assert.ok(out.message.includes('"payload"'), out.message)
+    assert.ok(out.message.includes('control, probe'), out.message)
+    assert.ok(out.canonicalExample.includes('ctx.prove.injection'))
   })
 
-  test('the documented example shapes into one-slot GET arms with the host {{expr}} placeholder', () => {
-    const { control, probe } = shaped({ ...INJECTION_EXAMPLE_ARGS })
+  test('the documented example validates into one-slot GET arms with the host {{expr}} placeholder', () => {
+    assert.ok(INJECTION_SCRIPT_EXAMPLE.includes('{{expr}}'))
+    const { control, probe } = canonical({ ...INJECTION_EXAMPLE_ARGS })
     assert.equal(checkArmIdentityParity(ORIGIN, control, probe).ok, true)
     assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'))
   })
@@ -569,8 +565,8 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
         method: 'GET',
         path: RENDER,
         persona: PERSONA,
-        control: { lang: 'en', text: '' },
-        probe: { lang: 'en', text: '[[{{expr}}]]' },
+        control: { query: { lang: 'en', text: '' } },
+        probe: { query: { lang: 'en', text: '[[{{expr}}]]' } },
       })
     })
     const inj = injectionOf(results)
@@ -601,8 +597,8 @@ describe('compute_expr script proofs over the real verify RPC seam', () => {
           method: 'GET',
           path: RENDER,
           persona: PERSONA,
-          control: { text: 'kovo' },
-          probe: { text: '[[7*7]]' },
+          control: { query: { text: 'kovo' } },
+          probe: { query: { text: '[[7*7]]' } },
         })
       })
       const inj = injectionOf(results)

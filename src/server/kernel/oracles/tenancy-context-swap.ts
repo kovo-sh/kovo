@@ -3,7 +3,6 @@
  * and the tenant-context (header / arg) swapped collection baseline gate for `victim_baseline_id` reads.
  */
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
-import { AUTH_HDR_KEYS } from '../fact-graph/builder.ts'
 import {
   hasPublicAccessVeto,
   hasSubstantiveJson,
@@ -12,6 +11,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { exchangeAuthHeaderPredicate } from '../support/request-credentials.ts'
 import {
   ID_KEY_RE,
   TENANT_MARKER_RE,
@@ -116,8 +116,6 @@ export function objectBoundCanary(node: unknown, id: string, canary: string, d =
 /** `x-tenant-id` / `x-org-id` / `workspace` style header names carrying a tenant context. */
 const isTenantHeader = (k: string): boolean =>
   TENANT_MARKER_RE.test(k.replace(/^x-/, '').replace(/-/g, '_'))
-/** Credential (same persona bound) and body-length headers never count as a request difference. */
-const isIgnoredHeader = (k: string): boolean => AUTH_HDR_KEYS.has(k) || k === 'content-length'
 const lcHeaders = (h: Readonly<Record<string, string>>): Map<string, string> =>
   new Map(Object.entries(h).map(([k, v]) => [k.trim().toLowerCase(), String(v).trim()]))
 
@@ -130,6 +128,13 @@ export function tenantHeaderSwaps(
 ): number {
   const ah = lcHeaders(a.requestHeaders),
     bh = lcHeaders(b.requestHeaders)
+  const isAuthA = exchangeAuthHeaderPredicate(a),
+    isAuthB = exchangeAuthHeaderPredicate(b)
+  // Credential (canonical, or attested by every side carrying it) and body-length headers are never a request
+  // difference; a tenant-context header never counts as a credential, whatever an attestation claims.
+  const isIgnoredHeader = (k: string): boolean =>
+    k === 'content-length' ||
+    (!isTenantHeader(k) && (!ah.has(k) || isAuthA(k)) && (!bh.has(k) || isAuthB(k)))
   let n = 0
   for (const k of new Set([...ah.keys(), ...bh.keys()])) {
     const av = ah.get(k),

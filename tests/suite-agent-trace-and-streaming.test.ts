@@ -382,7 +382,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       assert.equal(deleted.deleted, true)
 
       // Resolve the deferred drain AFTER the run row is gone.
-      resolveDrain({ oobDrainMs: 25, promotedLate: 0, remaining: 1 })
+      resolveDrain({ kind: 'timed_out', remainingSubscriptions: 1, oobDrainMs: 25, promotedLate: 0, remaining: 1 })
       await waitMicrotasks(40)
 
       assert.equal(unhandled.length, 0, 'deleting a run mid-OOB-drain must never emit unhandledRejection')
@@ -475,7 +475,7 @@ describe('browser pool grants and warm-pool ownership', () => {
         relay: { pending: () => [{ id: 's1' }], promoteLate: () => [] },
         draining: new Set(),
         lastDrain: new Map(),
-        drain: async () => ({ oobDrainMs: 1, promotedLate: 0, remaining: 0 }),
+        drain: async () => ({ kind: 'drained', oobDrainMs: 1, promotedLate: 0, remaining: 0 }),
         onError: err => fkErrors.push(err),
       }
       scheduleFinalReport(fkHost, fakeRun)
@@ -506,7 +506,7 @@ describe('browser pool grants and warm-pool ownership', () => {
         relay: { pending: () => [{ id: 's1' }], promoteLate: () => [] },
         draining: new Set(),
         lastDrain: new Map(),
-        drain: async () => ({ oobDrainMs: 1, promotedLate: 0, remaining: 0 }),
+        drain: async () => ({ kind: 'drained', oobDrainMs: 1, promotedLate: 0, remaining: 0 }),
         onError: err => observedErrors.push(err),
       }
 

@@ -202,9 +202,9 @@ async function booleanDiff(
       mode: 'boolean',
       persona,
       booleanBase: '10',
-      baseline: `${ROUTE}?id={{boolBase}}`,
-      control: `${ROUTE}?id={{boolTrue}}`,
-      variant: `${ROUTE}?id={{boolFalse}}`,
+      baseline: { path: `${ROUTE}?id={{boolBase}}` },
+      control: { path: `${ROUTE}?id={{boolTrue}}` },
+      variant: { path: `${ROUTE}?id={{boolFalse}}` },
       ...extraArgs,
     })
     const log = HostFactLog.fromTranscriptStore(rpc.transcript, { runId })

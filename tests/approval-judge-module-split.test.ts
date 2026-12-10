@@ -94,9 +94,11 @@ describe('approval-judge facade surface', () => {
       pathAndQuery: '/api/items',
       body: '{"a":1}',
       headers: {},
+      headersDigest: null,
+      assignmentId: 'asg-1',
     }
     ledger.grant(req, { expiresAt: Date.now() + facade.STATE_CHANGE_APPROVAL_TTL_MS })
-    const context = { body: req.body, headers: req.headers }
+    const context = { body: req.body, headers: req.headers, assignmentId: req.assignmentId }
     const auth = (): ReturnType<typeof facade.authorizeStateChange> =>
       facade.authorizeStateChange({
         origin: ORIGIN,

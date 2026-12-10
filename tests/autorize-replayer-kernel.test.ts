@@ -420,13 +420,13 @@ describe('Council 24 Pass 1 — Autorize replay and 4-gate classifier', () => {
     assert.equal(diff.outcome, 'vetoed')
     assert.equal(diff.veto, 'SHARED_STATIC_CLEAN')
 
-    // Destructive + self-grant frames must never be replayed.
+    // Destructive (DELETE via method-override carrier) + self-grant frames must never be replayed.
     const guardVault = new CapturedWireVault()
     guardVault.record({
       origin: 'https://app.test',
       method: 'POST',
-      path: '/api/auth/logout',
-      requestHeaders: { 'content-type': 'application/json' },
+      path: '/api/projects/proj-alpha-77',
+      requestHeaders: { 'content-type': 'application/json', 'x-http-method-override': 'DELETE' },
       requestBody: JSON.stringify({ reason: 'done' }),
       responseStatus: 200,
       responseHeaders: { 'content-type': 'application/json' },

@@ -67,6 +67,7 @@ function fixture(t: TestContext) {
   git('symbolic-ref', 'HEAD', 'refs/heads/feature')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    KOVO_GATE_FIXTURE_REPO: '1',
     KOVO_GATE_FULL: '0',
     KOVO_GATE_SLICED: '1',
     KOVO_GATE_SHARD_NODES: '0',

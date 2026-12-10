@@ -610,7 +610,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
   const readOnlyDir = job.targetMirror ?? ctx.repoRoot
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
-  const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : JOB_KIND)
+  const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : codexPin ? 'codex-worker' : JOB_KIND)
   const remoteEligible = jobPool !== 'local' && !pin
   const resume = resumeFor(branch, ctx, remoteEligible)
   const remoteBaseRef = resume?.branchTipSha ?? ctx.headSha

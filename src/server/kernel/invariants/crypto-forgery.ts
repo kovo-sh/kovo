@@ -248,30 +248,45 @@ export function evaluateCryptoForgeryInvariant(
 // --- R3-05 B1 / B2 / S8 / S9: Target-bound readback & crypto scope ------------------------------------------------
 const SELF_PROFILE_READBACK_RE =
   /^\/(?:(?:api|rest)\/)?(?:v\d+\/)?(?:me|profile|whoami|session|account\/me|users\/me)(?:\/|$)/i
-const DYNAMIC_ID_SEG_RE = /^(?:\d+|[0-9a-f]{8,}|[a-z][a-z0-9]*[-_][a-z0-9_-]*\d[a-z0-9_-]*)$/i
 const TARGET_ENTITY_KEY_RE =
   /^(?:id|entity_?id|record_?id|order_?id|file_?id|doc_?id|item_?id|export_?id)$/i
 const normKey = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const guardActorOf = (e: HydratableEntry): string | null =>
   e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
 
-function cleanPathSegs(raw: string | null | undefined): string[] {
-  const path =
-    (raw ?? '')
-      .trim()
-      .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '')
-      .split(/[?#]/, 1)[0] ?? ''
-  return path
-    .split('/')
-    .filter(Boolean)
-    .map(s => {
-      try {
-        return decodeURIComponent(s).toLowerCase()
-      } catch {
-        return s.toLowerCase()
-      }
-    })
+/** Deterministic UTF-16 code-unit order (never locale-sensitive `localeCompare`). */
+export const codepointCmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** Path of `raw` normalized exactly as `routeFamily` sees it, so raw and family segments align index-for-index. */
+function familyAlignedSegs(raw: string): { raw: string[]; fam: string[] } {
+  const path = raw.split(/[?#]/, 1)[0] ?? ''
+  const norm =
+    path
+      .replace(/\/{2,}/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase() || '/'
+  return { raw: norm.split('/'), fam: routeFamily(path).split('/') }
 }
+/** Same concrete `:id` slot value (raw or percent-decoded); an undecodable mismatch is a conflict (fail closed). */
+const sameIdSlot = (a: string, b: string): boolean => {
+  if (a === b) return true
+  try {
+    return decodeURIComponent(a) === decodeURIComponent(b)
+  } catch {
+    return false
+  }
+}
+/** R3-05 review: a `.`/`..` segment (raw or `%2e`/`%2f`/`%5c`-encoded; segs are lowercased) re-targets the path (fail closed). */
+const hasDotSeg = (segs: readonly string[]): boolean =>
+  segs.some(s =>
+    s
+      .replaceAll('%2e', '.')
+      .replaceAll('%2f', '/')
+      .replaceAll('%5c', '/')
+      .replaceAll('\\', '/')
+      .split('/')
+      .some(p => p === '.' || p === '..'),
+  )
 
 function collectTargetEntityIds(target: HydratableEntry): string[] {
   const out: string[] = []
@@ -294,7 +309,7 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
     qs = q.split('#', 1)[0] ?? ''
   const pairs = [...new URLSearchParams(qs).entries()]
     .map(([k, v]) => [k.trim().toLowerCase(), v.trim().toLowerCase()] as const)
-    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+    .sort((a, b) => codepointCmp(a[0], b[0]) || codepointCmp(a[1], b[1]))
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 
@@ -380,19 +395,18 @@ export function isReadbackBoundToTarget(
     tFam &&
     (rbFam === tFam || rbFam.startsWith(`${tFam}/`) || tFam.startsWith(`${rbFam}/`))
   ) {
-    const rSegs = cleanPathSegs(rbRaw),
-      tSegs = cleanPathSegs(tRaw)
-    const minLen = Math.min(rSegs.length, tSegs.length)
-    let idConflict = false
-    for (let i = 0; i < minLen; i++) {
-      if (
-        rSegs[i] !== tSegs[i] &&
-        DYNAMIC_ID_SEG_RE.test(rSegs[i]!) &&
-        DYNAMIC_ID_SEG_RE.test(tSegs[i]!)
-      ) {
-        idConflict = true
-        break
-      }
+    // DA2 L06 P0-1: an ID conflict is any concrete-value mismatch at a segment `routeFamily` normalized to `:id`.
+    const rS = familyAlignedSegs(rbRaw),
+      tS = familyAlignedSegs(tRaw)
+    let idConflict =
+      rS.raw.length !== rS.fam.length ||
+      tS.raw.length !== tS.fam.length ||
+      hasDotSeg(rS.raw) ||
+      hasDotSeg(tS.raw)
+    const minLen = Math.min(rS.fam.length, tS.fam.length)
+    for (let i = 0; !idConflict && i < minLen; i++) {
+      if (rS.fam[i] !== ':id' && tS.fam[i] !== ':id') continue
+      idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!)
     }
     if (!idConflict) return true
   }

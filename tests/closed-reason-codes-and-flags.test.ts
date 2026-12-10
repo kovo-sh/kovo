@@ -10,10 +10,10 @@ import {
   REJECT_REASON_CODES,
 } from '../src/server/core/ports/reject-reason-codes.ts'
 import {
-  KOVO_RUN_FLAG_SPEC,
   parseKovoRunArgv,
   renderKovoRunUsage,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   CODING_SWARM_BASH_PI_TOOL,
   CODING_SWARM_TOOLS,
@@ -136,9 +136,10 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
     assert.ok(bashDescription.includes('kovo-run --prove'))
   })
 
-  test('parse errors carry the generated usage', () => {
+  test('parse errors are one actionable line pointing at kovo-run --help', () => {
     const err = parseKovoRunArgv(['--bogus', 'x'])
     assert.equal(typeof err, 'string')
-    assert.ok((err as string).endsWith(renderKovoRunUsage()))
+    assert.ok(!(err as string).includes('\n'))
+    assert.ok((err as string).endsWith('Run: kovo-run --help'))
   })
 })

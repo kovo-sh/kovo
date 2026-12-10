@@ -29,6 +29,14 @@ import type {
 
 const maxDomSnippetChars = 16_384
 
+/** Redacted DOM clipped to the registered snippet ceiling, with the clip surfaced (never a silent cut). */
+function clippedDomSnippet(html: string): { domSnippet: string; domSnippetTruncated: boolean } {
+  return {
+    domSnippet: html.slice(0, maxDomSnippetChars),
+    domSnippetTruncated: html.length > maxDomSnippetChars,
+  }
+}
+
 /** `{ shown, total }` window of one capped visit-report list (`totalIsLowerBound`: the collector itself was full). */
 function listWindow(total: number, cap: number, totalIsLowerBound: boolean): BrowserListWindow {
   return { shown: Math.min(total, cap), total, totalIsLowerBound }
@@ -541,7 +549,7 @@ export async function assembleProbeVisitResult(
     finalUrl,
     title,
     status: input.status(),
-    domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
+    ...clippedDomSnippet(egress.redactText(snapshot.domHtml, 'browser_result')),
     links,
     forms: snapshot.forms,
     xhrRequests: input.xhrRequests.slice(0, 100),
@@ -667,7 +675,7 @@ export async function assemblePooledVisitResult(
     finalUrl,
     title,
     status: navResponse ? navResponse.status() : (primaryExchange?.status ?? null),
-    domSnippet: egress.redactText(snapshot.domHtml, 'browser_result').slice(0, maxDomSnippetChars),
+    ...clippedDomSnippet(egress.redactText(snapshot.domHtml, 'browser_result')),
     links,
     forms: snapshot.forms,
     xhrRequests: state.xhrRequests.slice(0, 100),

@@ -614,27 +614,6 @@ export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<st
   return out
 }
 
-/**
- * Resolve a `body:` param in a flattened map whose object shape differs from the template's: exact key first,
- * then a unique key ending in the param's last segment (`values[0]` matches `body:values[0]` /
- * `body:a.values[0]`), then — for an array-element leaf — a unique scalar under its parent key (`body:values`).
- * Pure index leaves (`[0]`) have no parent key and never resolve by suffix. Ambiguity resolves to `undefined`.
- */
-export function resolveParamLeaf(map: Record<string, string>, param: string): string | undefined {
-  if (Object.hasOwn(map, param)) return map[param]
-  if (!param.startsWith('body:')) return undefined
-  const leaf = param.slice(5).split('.').pop() ?? ''
-  const parentKey = leaf.replace(/(?:\[\d+\])+$/, '')
-  if (!parentKey || parentKey.includes('[') || parentKey.includes(']')) return undefined
-  const unique = (suffix: string): string | undefined => {
-    const hits = Object.entries(map).filter(
-      ([k]) => k === `body:${suffix}` || (k.startsWith('body:') && k.endsWith(`.${suffix}`)),
-    )
-    return hits.length === 1 ? hits[0]![1] : undefined
-  }
-  return unique(leaf) ?? (parentKey !== leaf ? unique(parentKey) : undefined)
-}
-
 export function checkArmIdentityParity(
   defaultOrigin: string | undefined,
   controlArgs: Record<string, unknown>,

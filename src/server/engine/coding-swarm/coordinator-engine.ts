@@ -433,8 +433,9 @@ function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
 }
 
 /**
- * Post ONE host note per (persona, generation) from the broker's run-keyed persona auth health feed
- * (`broker.persona_auth.degraded` / `.healed`); returns the unsubscribe. A runtime without a run id has no feed.
+ * Post ONE host system alert (delivered to every worker's scoped view) per (persona, generation) from the broker's
+ * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`); returns the unsubscribe. A runtime
+ * without a run id has no feed.
  */
 export function bindPersonaAuthNotes(
   srt: MinimalSwarmRuntime,
@@ -451,7 +452,7 @@ export function bindPersonaAuthNotes(
     if (posted.has(key)) return
     posted.add(key)
     counter(`persona_auth.${event.kind}`)
-    board.postNote(HOST_ID, renderPersonaAuthNote(event))
+    board.postSystemAlert(HOST_ID, renderPersonaAuthNote(event))
   })
 }
 

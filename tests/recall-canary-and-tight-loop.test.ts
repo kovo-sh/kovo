@@ -588,7 +588,13 @@ describe('collectTranscriptTelemetry (worker side)', () => {
     assert.equal(t['eng-a'].proveCalls, 4)
     assert.equal(t['eng-a'].exit127, 1)
     assert.deepEqual(t['eng-a'].rejects, [
-      { oracle: 'oracle_x', failedStage: 'round2', reasonCode: 'no_diff', count: 2 },
+      {
+        target: 'formbricks',
+        oracle: 'oracle_x',
+        failedStage: 'round2',
+        reasonCode: 'no_diff',
+        count: 2,
+      },
     ])
     assert.deepEqual([t['eng-b'].sessions, t['eng-b'].proveCalls], [0, 0])
   })
@@ -1047,6 +1053,10 @@ const EXPECTED: Record<string, Rec> = {
   },
 }
 
+/** Engine-level reject tuples carry their cell `target` (+ the scheduled `role` once merged into a row). */
+const withTarget = (rejects: Rec[], role: string) =>
+  rejects.map(r => ({ target: 'formbricks', ...r, ...(role ? { role } : {}) }))
+
 describe('recall-canary-collect: every prove wire format', () => {
   it('PROVE_TOOL_NAMES covers direct prove alongside run_proof_script', () => {
     for (const n of ['run_proof_script', 'prove'])
@@ -1063,7 +1073,13 @@ describe('recall-canary-collect: every prove wire format', () => {
     })
     for (const engine of ENGINE_IDS) {
       const { proveCalls, exit127, rejects, sessions, unreadableSessions } = t[engine]
-      assert.deepEqual({ proveCalls, exit127, rejects }, EXPECTED[engine], `${engine} telemetry`)
+      const expected = { ...EXPECTED[engine], rejects: withTarget(EXPECTED[engine]!.rejects, '') }
+      assert.deepEqual({ proveCalls, exit127, rejects }, expected, `${engine} telemetry`)
+      assert.deepEqual(
+        t[engine].cells[0].rejects,
+        EXPECTED[engine]!.rejects,
+        `${engine} cell rejects`,
+      )
       assert.deepEqual([sessions, unreadableSessions], [1, 0], engine)
     }
   })
@@ -1125,7 +1141,7 @@ describe('recall-canary-collect: every prove wire format', () => {
     for (const engine of ENGINE_IDS) {
       const row = report.rows.find((r: Rec) => r.engine === engine)
       assert.equal(row.proveCalls, EXPECTED[engine].proveCalls, engine)
-      assert.deepEqual(row.topRejects, EXPECTED[engine].rejects, engine)
+      assert.deepEqual(row.topRejects, withTarget(EXPECTED[engine]!.rejects, 'vuln'), engine)
       assert.ok(row.topRejects.length > 0, `${engine} topRejects populated`)
     }
     // the coordinator's exit=127 fails its row closed; the other two engines are green.

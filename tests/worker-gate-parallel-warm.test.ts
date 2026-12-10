@@ -118,6 +118,7 @@ exec "$GATE_TEST_NODE" "$GATE_TEST_TSC" "$@"
       timeout: 4_000,
       env: {
         ...process.env,
+        KOVO_GATE_FIXTURE_REPO: '1',
         HOME: home,
         PATH: [join(repo, 'bin'), process.env.PATH].join(delimiter),
         KOVO_TMPDIR: scratchTmp,

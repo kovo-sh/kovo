@@ -99,6 +99,8 @@ interface Gate6Trial {
 interface BaselineProbe {
   readonly status: number | null
   readonly healthy: boolean
+  /** Transport error text when the probe got no HTTP response at all (`null` once any status came back). */
+  readonly probeError: string | null
 }
 
 /** Derive Gate-6 `envelopeTrust` cleanly (H-5): explicit override > DB verification when replaySpecId claimed > host_persisted. */
@@ -240,17 +242,20 @@ async function probeBaseline(
       lr.grant,
       params.signal ?? AbortSignal.timeout(30_000),
     )
-    return { status: res.status, healthy: baseline.expectStatus.includes(res.status) }
+    return {
+      status: res.status,
+      healthy: baseline.expectStatus.includes(res.status),
+      probeError: null,
+    }
   } catch (err) {
+    const probeError = err instanceof Error ? err.message : String(err)
     trial.lr.storage?.event(
       lr.runId,
       'lab.patch_baseline_probe_failed',
       'Gate-6 baseline probe failed',
-      {
-        error: err instanceof Error ? err.message : String(err),
-      },
+      { error: probeError },
     )
-    return { status: null, healthy: false }
+    return { status: null, healthy: false, probeError }
   }
 }
 
@@ -259,14 +264,18 @@ async function replayBaselineAfterPatch(trial: Gate6Trial): Promise<{
   baselineObserved: boolean
   baselineHealthyBefore: boolean
   baselineHealthy: boolean
+  baselineAfterProbeError: boolean
   afterStatus: number | null
+  afterProbeError: string | null
 }> {
   const after = trial.baseline ? await probeBaseline(trial, trial.baseline) : null
   return {
     baselineObserved: Boolean(trial.baseline && trial.baselineBefore && after),
     baselineHealthyBefore: trial.baselineBefore?.healthy ?? false,
     baselineHealthy: after?.healthy ?? false,
+    baselineAfterProbeError: after?.probeError != null,
     afterStatus: after?.status ?? null,
+    afterProbeError: after?.probeError ?? null,
   }
 }
 
@@ -494,7 +503,7 @@ async function classifyPatchedCompositeProof(
         ? `Dynamic composite fix retest inconclusive (precondition_changed): ${proof.summary}`
         : `Dynamic composite fix retest inconclusive: ${proof.summary}`,
   }
-  applyGate6Decision(trial.st, decision, summaries[decision.reasonCode]())
+  applyGate6Decision(trial.st, decision, summaries[decision.reasonCode](), replay)
 }
 
 /**
@@ -541,7 +550,7 @@ async function runProveScriptGate6Trial(
     retest_inconclusive: () =>
       `Dynamic prove-script retest inconclusive on the patched lab (${retest.reasonCode}).`,
   }
-  applyGate6Decision(st, decision, summaries[decision.reasonCode]())
+  applyGate6Decision(st, decision, summaries[decision.reasonCode](), replay)
 }
 
 /** Single replay-spec Gate 6: patched exploit replay plus the before/after benign baseline replay. */
@@ -583,15 +592,21 @@ async function runReplayGate6Trial(
     still_reproduced: () => `Vulnerability still reproduced after patch rebuild: ${observed}`,
     retest_inconclusive: () => `Dynamic fix retest inconclusive: ${observed}`,
   }
-  applyGate6Decision(st, decision, summaries[decision.reasonCode]())
+  applyGate6Decision(st, decision, summaries[decision.reasonCode](), replay)
 }
 
 /** Fold a pure Gate-4/6 decision into the trial state; a `fixed` outcome keeps the status. */
 function applyGate6Decision(
   st: Gate6State,
   decision: Gate6BaselineDecision,
-  summary: string,
+  retestSummary: string,
+  replay: { afterProbeError: string | null },
 ): void {
+  const summary =
+    decision.reasonCode === 'retest_inconclusive' && replay.afterProbeError !== null
+      ? `${retestSummary}; benign baseline caller got no HTTP response on the patched lab ` +
+        `(${replay.afterProbeError}): caller compatibility undecided (transient probe error, not breaks_callers)`
+      : retestSummary
   st.dynamicRetestVerdict = decision.dynamicRetestVerdict
   st.reasonCode = decision.reasonCode
   if (decision.outcome !== 'fixed') st.finalStatus = decision.outcome

@@ -11,7 +11,7 @@
  *   - `fkLeafPath` (JSON pointer `/a/b`, dotted `a.b` or `['a', 'b']`) names the probe body leaf carrying the other
  *     tenant's foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).
  *   - `params` (and the same keys top-level, `statePath`, `tamperKind`, ...) is the settlement-param store
- *     `kovo.configure(opts)` shares (`normalizeConfigureInput`): it overlays `--args` for settlement, and a value
+ *     `normalizeConfigureInput` builds: it overlays `--args` for settlement, and a value
  *     that disagrees with `--args` or an earlier binding fails closed.
  *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
  *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
@@ -29,7 +29,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
 
 /** Single-exchange settlement slots a script may bind (each holds at most one exchange per round). */
-const SINGLE_SLOTS: ReadonlySet<string> = new Set([
+export const SINGLE_SLOTS: ReadonlySet<string> = new Set([
   'probe',
   'variant',
   'baseline',
@@ -49,7 +49,7 @@ const SINGLE_SLOTS: ReadonlySet<string> = new Set([
 ])
 const CONTROL_SLOT = 'control'
 /** Multi-exchange slots: `kovo.bind` array key -> the role tag every listed exchange receives. */
-const ARRAY_SLOTS: ReadonlyMap<string, string> = new Map([
+export const ARRAY_SLOTS: ReadonlyMap<string, string> = new Map([
   ['controls', CONTROL_SLOT],
   ['parallel', 'parallel'],
   ['serial', 'serial'],
@@ -60,11 +60,11 @@ const EXCLUSIVE_TAGS: ReadonlySet<string> = new Set([...SINGLE_SLOTS, 'parallel'
 const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([CONTROL_SLOT, 'anon', 'unauth_control'])
 
 /**
- * Settlement parameters `kovo.bind({ params })` / `kovo.configure(opts)` (and the top-level `kovo.bind` spelling of
+ * Settlement parameters `kovo.bind({ params })` (and the top-level `kovo.bind` spelling of
  * each) set; they overlay `kovo.args` for settlement. `path` values accept an RFC 6901 pointer, a dotted path or a
  * segment array and are stored as segment arrays; any other `params` key is stored as a JSON copy.
  */
-const CONFIGURE_PARAM_KINDS: ReadonlyMap<string, 'path' | 'string' | 'object'> = new Map([
+export const CONFIGURE_PARAM_KINDS: ReadonlyMap<string, 'path' | 'string' | 'object'> = new Map([
   ['mode', 'string'],
   ['statePath', 'path'],
   ['tamperKind', 'string'],
@@ -96,10 +96,6 @@ const KOVO_BIND_USAGE =
   "guardAnchor?: 'relPath:line', guardScope?: 'target' | 'sibling', params?: { .. } }) — each slot an " +
   'exchangeId or a kovo.http response of this round; params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
-const KOVO_CONFIGURE_USAGE =
-  "kovo.configure({ statePath?: '/a/b' | 'a.b' | ['a', 'b'], tamperKind?, effect?, vulnClass?, mode?, " +
-  'handler?: { .. }, mintedUrl?, ..any JSON param }) — same store as kovo.bind({ params }); a value that ' +
-  'disagrees with --args or an earlier binding fails closed'
 const KOVO_ADOPT_USAGE =
   "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id') -> string (RFC 6901 pointer or dotted " +
   'path, relative to the parsed JSON response root; a scalar from a recorded authenticated tenant 2xx response)'
@@ -111,7 +107,7 @@ export interface ProveAdoptedValue {
   readonly pointer: string
 }
 
-/** Per-round explicit-binding state (`kovo.bind` / `kovo.configure` / `kovo.adopt`), discarded with the round. */
+/** Per-round explicit-binding state (`kovo.bind` / `kovo.adopt`), discarded with the round. */
 export interface ProveRoundBindings {
   /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
   explicit: boolean
@@ -121,7 +117,7 @@ export interface ProveRoundBindings {
   readonly adopted: ProveAdoptedValue[]
   /** The CLI `--args` of the run (frozen): script params that disagree with them fail closed. */
   readonly cliArgs: Readonly<Record<string, unknown>>
-  /** The ONE settlement-param store `kovo.bind({ params })` and `kovo.configure` write (normalized values). */
+  /** The ONE settlement-param store `kovo.bind({ params })` writes (normalized values). */
   readonly params: Map<string, unknown>
 }
 
@@ -281,20 +277,17 @@ function bindParamsOf(raw: Readonly<Record<string, unknown>>): ReadonlyMap<strin
 }
 
 /**
- * Normalize one `kovo.configure(opts)` / `kovo.bind({ params: opts })` object into settlement params: `path` params
+ * Normalize one `kovo.bind({ params: opts })` (or top-level param) object into settlement params: `path` params
  * (RFC 6901 `'/a/b'`, dotted `'a.b'` or `['a', 'b']`) become segment arrays, `string` params must be non-empty
  * strings, `object` params plain objects; every value is a host-realm JSON copy (no sandbox prototype, getter or
  * function survives). `undefined` values are skipped; anything else malformed fails closed.
  */
 export function normalizeConfigureInput(
   raw: unknown,
-  where = 'kovo.configure',
+  where = 'kovo.bind params',
 ): ReadonlyMap<string, unknown> {
   if (!isPlainObject(raw)) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected one plain object`,
-      KOVO_CONFIGURE_USAGE,
-    )
+    throw new ProveSandboxApiMisuseError(`${where}: expected one plain object`, KOVO_BIND_USAGE)
   }
   const out = new Map<string, unknown>()
   for (const [key, value] of Object.entries(raw)) {
@@ -305,15 +298,12 @@ export function normalizeConfigureInput(
 
 function normalizeParam(key: string, value: unknown, where: string): unknown {
   const kind = CONFIGURE_PARAM_KINDS.get(key)
-  if (kind === 'path') return pathSegmentsOf(value, where, KOVO_CONFIGURE_USAGE)
+  if (kind === 'path') return pathSegmentsOf(value, where, KOVO_BIND_USAGE)
   if (kind === 'string' && (typeof value !== 'string' || value.length === 0)) {
-    throw new ProveSandboxApiMisuseError(
-      `${where}: expected a non-empty string`,
-      KOVO_CONFIGURE_USAGE,
-    )
+    throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty string`, KOVO_BIND_USAGE)
   }
   if (kind === 'object' && !isPlainObject(value)) {
-    throw new ProveSandboxApiMisuseError(`${where}: expected a plain object`, KOVO_CONFIGURE_USAGE)
+    throw new ProveSandboxApiMisuseError(`${where}: expected a plain object`, KOVO_BIND_USAGE)
   }
   return jsonCopy(value, where)
 }
@@ -326,11 +316,11 @@ function jsonCopy(value: unknown, where: string): unknown {
     const why = err instanceof Error ? err.message : String(err)
     throw new ProveSandboxApiMisuseError(
       `${where}: not JSON-serializable (${why})`,
-      KOVO_CONFIGURE_USAGE,
+      KOVO_BIND_USAGE,
     )
   }
   if (text === undefined) {
-    throw new ProveSandboxApiMisuseError(`${where}: not JSON-serializable`, KOVO_CONFIGURE_USAGE)
+    throw new ProveSandboxApiMisuseError(`${where}: not JSON-serializable`, KOVO_BIND_USAGE)
   }
   return JSON.parse(text) as unknown
 }
@@ -349,7 +339,7 @@ const sameJson = (a: unknown, b: unknown): boolean => canonicalJson(a) === canon
 
 /**
  * Merge normalized params into the round's ONE param store. A key the CLI `--args` also set must normalize to the
- * same value, and a key an earlier `kovo.bind` / `kovo.configure` set must agree; every key is checked before any
+ * same value, and a key an earlier `kovo.bind` set must agree; every key is checked before any
  * is stored, so a rejected call leaves the store untouched.
  */
 function mergeProveParams(
@@ -391,7 +381,7 @@ function cliParamOf(key: string, raw: unknown, where: string, usage: string): un
   }
 }
 
-/** Settlement args of the round: the CLI `--args` overlaid with every `kovo.bind({ params })` / `kovo.configure`. */
+/** Settlement args of the round: the CLI `--args` overlaid with every `kovo.bind({ params })`. */
 export function effectiveProveArgs(
   bindings: ProveRoundBindings,
 ): Readonly<Record<string, unknown>> {
