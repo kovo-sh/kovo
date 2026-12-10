@@ -161,6 +161,7 @@ static_checks_declare() {
     static_check "port/seam optionality shrink-only ratchet" node scripts/check-port-optionality.mts
   fi
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
+  static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts
   static_check "kernel purity ratchet (strict verdict-core)" node scripts/check-kernel-purity.ts --strict-verdict-core
   static_check "layer boundary DAG ratchet" node scripts/check-layer-boundaries.ts
