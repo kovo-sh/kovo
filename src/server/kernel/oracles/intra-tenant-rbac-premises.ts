@@ -561,10 +561,27 @@ function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): 
   }
   return false
 }
+/** Primary ids of records whose subtree carries a custody anchor (bounded walk); `true` when `node` carries one. */
+function custodyRowIds(
+  node: unknown,
+  anchors: ReadonlySet<string>,
+  out: Set<string>,
+  d: number,
+): boolean {
+  if (!node || typeof node !== 'object') return anchors.has(selfIdNorm(node))
+  if (d > 6) return false
+  let hit = false
+  for (const v of Array.isArray(node) ? node : Object.values(node as Record<string, unknown>))
+    if (custodyRowIds(v, anchors, out, d + 1)) hit = true
+  const pid = hit && !Array.isArray(node) ? readOwnPrimaryId(node as Record<string, unknown>) : null
+  if (pid) out.add(pid)
+  return hit
+}
 function findExistingCollectionTarget(
   ownSib: FactExchange,
   ctx: DynamicPremiseContext,
   self: ReadonlySet<string>,
+  custody: readonly string[] | undefined,
   probeEffectRank: DynamicEffectRank,
   shared?: readonly string[],
   wantEid?: string,
@@ -572,6 +589,11 @@ function findExistingCollectionTarget(
   if (self.size === 0 || namesSelf(ctx.pf, self)) return null
   const itemIds = collectCollectionItemPrimaryIds(ownSib.responseJson)
   if (itemIds.size === 0) return null
+  // R3-05 (C50): an anchored read's own id may be a session / profile id, not the user id; a pre-probe listed row
+  // carrying the actor's custody anchor is the actor's own row (self-mutation), never a non-self target.
+  const anchors = new Set(canonicalCustodyAnchors(custody, [ctx.tenant])),
+    ownRows = new Set<string>()
+  if (anchors.size > 0) custodyRowIds(ownSib.responseJson, anchors, ownRows, 0)
   const respIds = collectResponsePrimaryIds(ctx.pf.responseJson)
   const allowEmptyDel =
     probeEffectRank === 2 &&
@@ -586,6 +608,7 @@ function findExistingCollectionTarget(
       normStr(ctx.pf.canonicalActor),
       normStr(ctx.probe.actorPersona),
       ...self,
+      ...ownRows,
       ...(shared ?? []).map(normStr),
     ].filter(Boolean),
   )
@@ -828,6 +851,7 @@ function validateDynamicSiblingDenial(
       own.fact,
       ctx,
       self,
+      p.actorCustody,
       p.probeEffectRank,
       p.sharedScopeIds,
       p.entityId,
@@ -903,7 +927,14 @@ export function verifyDynamicReadback(
     alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId),
     self = alive ? aliveSelfIds(alive, p, ctx) : null
   if (p.kind === 'server_page_gate') {
-    return !self || namesSelf(bF, self) || namesSelf(aF, self)
+    const rows = new Set<string>()
+    custodyRowIds(
+      bF.responseJson,
+      new Set(canonicalCustodyAnchors(p.actorCustody, [ctx.tenant])),
+      rows,
+      0,
+    )
+    return !self || namesSelf(bF, self) || namesSelf(aF, self) || rows.has(normStr(p.targetSubject))
       ? no('page_gate_self_mutation', 'readback must be non-self')
       : OK
   }
@@ -922,6 +953,7 @@ export function verifyDynamicReadback(
     own.fact,
     ctx,
     self,
+    p.actorCustody,
     p.probeEffectRank,
     p.sharedScopeIds,
     p.entityId,
