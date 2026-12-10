@@ -6,7 +6,6 @@
  * and the single direct approval-row write (`settlePendingApprovalRequest`).
  */
 import { and, eq } from 'drizzle-orm'
-import { pauseAssignmentClock, resumeAssignmentClock } from './scope/active-clock.ts'
 import {
   evaluateTier3Approval,
   type Tier3ApprovalEvaluation,
@@ -453,8 +452,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     }
     this.host.pendingTier3ApprovalKeys.add(approvalKey)
     this.activeWaiters.add(job.assignment.id)
-    // Move O4: pause the worker assignment's active wall-clock budget while parked on human approval.
-    pauseAssignmentClock(job.assignment.id, 'approval_wait')
 
     let decision: Tier3ApprovalDecision
     let postedApprovalId: string | undefined
@@ -580,7 +577,6 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       this.terminateApprovalBlockedAssignment(run.id, job.assignment.id, decision)
       return { approved: false }
     } finally {
-      resumeAssignmentClock(job.assignment.id, 'approval_wait')
       this.activeWaiters.delete(job.assignment.id)
     }
   }
