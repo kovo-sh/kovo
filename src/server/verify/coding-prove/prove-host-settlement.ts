@@ -78,6 +78,12 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import {
+  originQuiesceInputOf,
+  proveOriginQuiesceWindow,
+  quiesceWindowReject,
+  type ProveQuiesceWindow,
+} from './prove-prior-run-grants.ts'
 import { mintBooleanOperandsRecord, mintMathChallenge } from './prove-host-mints.ts'
 
 /** The kernel `browser_exec` vulnClasses (exhaustive over `BrowserExecVulnClass`): no route row, own settlement. */
@@ -218,6 +224,8 @@ async function settleTenancy(
   )
 
   const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
+  const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary({
     mode,
     victimCanary,
@@ -232,6 +240,7 @@ async function settleTenancy(
     anonExchanges: anonExchanges.map(toTenancyExchange),
     transcript: state.exchanges.map(toTenancyExchange),
     ...priorRunGrantsOf(core, state.exchanges),
+    ...originQuiesceInputOf(quiesce),
   })
 
   const result = tenancyVerdictResult(verdict, probe.path, state.exchanges)
@@ -278,6 +287,8 @@ async function settleIntraTenantRbac(
     scriptGuardAnchor: state.bindings.guardAnchor ?? null,
     kernelSnapshots: core.kernelSnapshots,
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
+    originQuiesce: (window: readonly RecordedRoundExchange[], mode: string) =>
+      quiesceWindowOf(core, state, window, mode, 'rbac'),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
@@ -301,10 +312,36 @@ async function settleSecondaryFk(
     return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
   // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
   await ensureAnonControl(core, state, plan.probe)
+  const quiesce = quiesceWindowOf(core, state, plan.window, 'secondary_fk_write', 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary(
-    plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants),
+    plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
   )
   return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
+}
+
+/**
+ * C47 W1-S3b: the round's proof-window origin quiescence off the run fact log (`window` = the anchor .. readback
+ * exchanges the kernel judges; absent slots skipped) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
+ * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not.
+ */
+function quiesceWindowOf(
+  core: ProveHostCore,
+  state: RoundState,
+  window: readonly (RecordedRoundExchange | undefined)[],
+  mode: string,
+  family: 'tenancy' | 'rbac',
+): ProveQuiesceWindow {
+  const members = window.filter((e): e is RecordedRoundExchange => e !== undefined)
+  const quiesce = proveOriginQuiesceWindow(core.evidence, state.exchanges, members)
+  const reject = quiesceWindowReject(quiesce, mode)
+  core.onCounter?.(
+    quiesce.kind === 'single_worker_transcript'
+      ? 'coding_prove.quiesce.single_worker_transcript'
+      : reject
+        ? `coding_prove.quiesce.rejected.${reject}`
+        : `kernel.${family}.quiesce_proof_verified`,
+  )
+  return quiesce
 }
 
 async function settleComputeExpr(

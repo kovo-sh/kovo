@@ -33,6 +33,7 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const PNG = Buffer.from([
@@ -158,6 +159,8 @@ function seamRuntime(): RuntimeUnderTest {
     ]),
   }
   let n = 0
+  // ONE run fact log: the egress records every brokered hop into it, the prove host reads its run-wide window.
+  const factLog = new HostFactLog()
   const egress = {
     host: {
       signal: new AbortController().signal,
@@ -179,7 +182,7 @@ function seamRuntime(): RuntimeUnderTest {
     principalTiers: new Map(),
     deadlineMs: Date.now() + 120_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog: { recordExchange: () => {} },
+    factLog,
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(egress)
   const sent: EngineHttpRequest[] = []
@@ -212,8 +215,8 @@ function seamRuntime(): RuntimeUnderTest {
     hostRolePremises: [],
     principals: [principal('victim', 'tenant-a'), principal('peer', 'tenant-b')],
     swarmRuntime: {
-      // Empty run log: the prove host's run-wide `priorRunGrants` read sees no sibling exchanges.
-      factLog: { size: 0, getExchange: () => undefined, orderedExchanges: () => [] },
+      // The run log the egress records into: sibling-free, so `priorRunGrants` stay empty and the window is quiesced.
+      factLog,
       personas: new Map([
         ['victim', {}],
         ['peer', {}],

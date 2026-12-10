@@ -18,6 +18,7 @@ import type {
   ProofScriptGuardAnchor,
   ProofScriptInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { buildOracleFactGraph, oracleFactId } from '../../kernel/oracles/tenancy-visibility.ts'
@@ -42,6 +43,7 @@ import type {
 } from './prove-host-core.ts'
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
+import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-sandbox-api.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -74,6 +76,14 @@ export interface ProveRbacSettlementDeps {
   /** KIS tap on the kernel evaluation (the lead tap's `premise_gap` admission replays a rejected round from it). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly onCounter: (name: string, delta?: number) => void
+  /**
+   * C47 W1-S3b: origin quiescence over the proof window (privileged control / readbacks / probe) off the run fact log.
+   * The RBAC kernel takes no quiesce proof, so the host fails a minted proof closed with the tenancy window-soundness rule.
+   */
+  readonly originQuiesce: (
+    window: readonly RecordedProveExchange[],
+    mode: 'read' | 'write',
+  ) => ProveQuiesceWindow
 }
 
 export interface ProveRbacSettlementResult {
@@ -502,6 +512,21 @@ export async function settleProveIntraTenantRbac(
     ...(tenant ? { targetTenant: tenant } : {}),
     ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
     ...(readbackField ? { readbackField } : {}),
+  }
+  const quiesceMode = isReplaySafeReadMethod(probe.method) ? 'read' : 'write'
+  const window = [privControl, beforeRead, probe, afterRead].filter(
+    (e): e is RecordedProveExchange => e !== undefined,
+  )
+  const quiesceReject = quiesceWindowReject(deps.originQuiesce(window, quiesceMode), quiesceMode)
+  if (quiesceReject) {
+    const code = machineCode('intra_tenant_rbac_rejected', quiesceReject)
+    return {
+      confirmed: false,
+      pathTemplate: normalizePathTemplate(probe.path),
+      failedStage: code,
+      reasonCode: code,
+      hint: `${quiesceReject}: origin not quiesced over the proof window (a sibling worker mutated it)`,
+    }
   }
   const verdict = deps.kernel.evaluateIntraTenantRbac(rbacInput)
   if (deps.kernelSnapshots.kind === 'bound') deps.kernelSnapshots.onRbacKernel(rbacInput, verdict)
