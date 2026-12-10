@@ -57,7 +57,6 @@
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-    "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/graphql/wire-confirmation.ts::isWireConfirmedGraphqlResponse",
@@ -241,12 +240,6 @@
     },
     {
       "key": "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"

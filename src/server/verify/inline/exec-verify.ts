@@ -56,8 +56,6 @@ import { findings, type ReplayProofReceiptRow } from '../../storage/schema.ts'
 
 export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import { isGenericSharedAuthOrUtilityEndpoint } from '../../storage/repos/findings.ts'
-import { originsEquivalentForAgentProofDedupe } from '../../core/dedup/index.ts'
-export { originsEquivalentForAgentProofDedupe }
 export { isGenericSharedAuthOrUtilityEndpoint }
 // W4-A2: pure host-origin / terminal / persistence-gate verdict logic lives in the R3-05 kernel; re-exported for API compatibility.
 export { inspectCompositeHostOrigin, resolveAgentProofPersistenceGate, resolveCompositeTerminalExchange, resolveVerifiedProofTerminal, selectCitedReceiptExchange, type HostRecordedExchangeView }
