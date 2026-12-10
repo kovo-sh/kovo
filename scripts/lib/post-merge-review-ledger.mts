@@ -9,12 +9,16 @@
  *   close          { id, by }                        (fix-forward commit; check-post-merge-review.mts --close)
  *   review_started { reviewId, base, head, landed }   (merge-batch parent, before the detached spawn)
  *   review_done    { reviewId, verdict, findings, openP0 }
- *   review_error   { reviewId, reason }               (crash, timeout, unparsable/degraded review, spawn failure)
+ *   review_error   { reviewId, reason, errorClass }   (crash, timeout, unparsable/degraded review, spawn failure;
+ *                                                     errorClass `auth_missing` = Claude CLI login prompt / no auth
+ *                                                     source before spawn, else `review_failed`)
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
+ * `reviewBlindness()` is the POST_MERGE_REVIEW_BLIND status alarm (merge-queue `--status`) + the replay selection
+ * (`check-post-merge-review.mts --replay-errors`): a range whose latest outcome is `review_error` is unreplayed.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -50,18 +54,30 @@ export interface CloseRecord {
   by: string
   ts: string
 }
-export interface ReviewEventRecord {
-  kind: 'review_started' | 'review_done' | 'review_error'
+/** `auth_missing`: the reviewer had no Claude auth (login prompt / pre-spawn probe); else `review_failed`. */
+export type ReviewErrorClass = 'auth_missing' | 'review_failed'
+interface ReviewRangeFields {
   reviewId: string
   base: string
   head: string
   landed: string[]
   ts: string
-  reason?: string
-  verdict?: string
-  findings?: number
-  openP0?: number
 }
+export interface ReviewStartedRecord extends ReviewRangeFields {
+  kind: 'review_started'
+}
+export interface ReviewDoneRecord extends ReviewRangeFields {
+  kind: 'review_done'
+  verdict: string
+  findings: number
+  openP0: number
+}
+export interface ReviewErrorRecord extends ReviewRangeFields {
+  kind: 'review_error'
+  reason: string
+  errorClass: ReviewErrorClass
+}
+export type ReviewEventRecord = ReviewStartedRecord | ReviewDoneRecord | ReviewErrorRecord
 /** Every intentional post-merge review skip path (merge-batch + startPostMergeReview). */
 export type ReviewSkipReason = 'premerge_notes' | 'opus_disabled' | 'no_prod_files'
 export interface ReviewSkippedRecord {
@@ -103,7 +119,10 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
   appendFileSync(file, records.map(r => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 })
 }
 
-/** Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). */
+/**
+ * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
+ * `review_error` written before `errorClass` existed is normalized to `review_failed` here, at the parse boundary.
+ */
 export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
   if (!existsSync(file)) return { records: [], malformed: 0 }
   const records: LedgerRecord[] = []
@@ -112,8 +131,10 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
     if (!line.trim()) continue
     try {
       const r = JSON.parse(line) as LedgerRecord
-      if (r && typeof r === 'object' && typeof r.kind === 'string') records.push(r)
-      else malformed += 1
+      if (!r || typeof r !== 'object' || typeof r.kind !== 'string') malformed += 1
+      else if (r.kind === 'review_error' && r.errorClass !== 'auth_missing')
+        records.push({ ...r, errorClass: 'review_failed' })
+      else records.push(r)
     } catch {
       malformed += 1
     }
@@ -132,7 +153,11 @@ export interface FoldedReview {
   head: string
   landed: string[]
   startedAt: string | null
+  /** ts of the latest review_done / review_error (null while pending). */
+  outcomeAt: string | null
   state: 'pending' | 'done' | 'error'
+  /** Set only while `state === 'error'` (a later review_done supersedes it). */
+  errorClass: ReviewErrorClass | null
   reason?: string
   verdict?: string
 }
@@ -205,15 +230,58 @@ export function foldLedger(records: readonly LedgerRecord[]): {
         head: r.head,
         landed: r.landed,
         startedAt: null,
+        outcomeAt: null,
         state: 'pending' as const,
+        errorClass: null,
       }
       if (r.kind === 'review_started') cur.startedAt = r.ts
-      else if (r.kind === 'review_done') Object.assign(cur, { state: 'done', verdict: r.verdict })
-      else Object.assign(cur, { state: 'error', reason: r.reason })
+      else if (r.kind === 'review_done')
+        Object.assign(cur, { state: 'done', verdict: r.verdict, outcomeAt: r.ts, errorClass: null })
+      else
+        Object.assign(cur, {
+          state: 'error',
+          reason: r.reason,
+          outcomeAt: r.ts,
+          errorClass: r.errorClass,
+        })
       reviews.set(r.reviewId, cur)
     }
   }
   return { findings: [...findings.values()], reviews: [...reviews.values()], owners }
+}
+
+/** Consecutive newest review outcomes that are all `review_error` before the alarm fires. */
+export const BLIND_ERROR_STREAK = 3
+
+export interface ReviewBlindness {
+  blind: boolean
+  /** Why the alarm fired: `error_streak` (newest >= 3 outcomes all errors) and/or `auth_missing_since_done`. */
+  why: Array<'error_streak' | 'auth_missing_since_done'>
+  /** Ranges whose latest outcome is `review_error`, oldest error first (the `--replay-errors` work list). */
+  errored: FoldedReview[]
+}
+
+/**
+ * The post-merge review blindness alarm: blind when the newest BLIND_ERROR_STREAK outcomes (review_done /
+ * review_error, ledger order) are all errors, or any `auth_missing` error is newer than the latest review_done.
+ * A replayed range's review_done supersedes its error in `errored` (fold: latest outcome per range wins).
+ */
+export function reviewBlindness(records: readonly LedgerRecord[]): ReviewBlindness {
+  const outcomes = records.filter(
+    (r): r is ReviewDoneRecord | ReviewErrorRecord =>
+      r.kind === 'review_done' || r.kind === 'review_error',
+  )
+  const why: ReviewBlindness['why'] = []
+  const tail = outcomes.slice(-BLIND_ERROR_STREAK)
+  if (tail.length === BLIND_ERROR_STREAK && tail.every(r => r.kind === 'review_error'))
+    why.push('error_streak')
+  const lastDone = outcomes.findLastIndex(r => r.kind === 'review_done')
+  if (outcomes.slice(lastDone + 1).some(r => r.kind === 'review_error' && r.errorClass === 'auth_missing'))
+    why.push('auth_missing_since_done')
+  const errored = foldLedger(records)
+    .reviews.filter(r => r.state === 'error')
+    .sort((a, b) => String(a.outcomeAt).localeCompare(String(b.outcomeAt)))
+  return { blind: why.length > 0, why, errored }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'

@@ -44,7 +44,12 @@ interface ClaudeRun {
 export function isClaudeAuthMissing({ state, violation }: ClaudeRun): boolean {
   if (typeof state?.resultText !== 'string' || Number(state.safetyStops ?? 0) !== 0) return false
   if (!(violation?.signals ?? []).some(s => s.kind === 'is_error')) return false
-  return CLAUDE_LOGIN_PROMPT_RE.test(state.resultText)
+  return isClaudeLoginPrompt(state.resultText)
+}
+
+/** True when `text` carries the Claude CLI's own unauthenticated login prompt (post-merge review error class). */
+export function isClaudeLoginPrompt(text: string): boolean {
+  return CLAUDE_LOGIN_PROMPT_RE.test(text)
 }
 
 /** One stderr WARN line when no Claude credential is visible to the worker env, else null. */
