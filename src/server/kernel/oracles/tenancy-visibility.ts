@@ -37,6 +37,10 @@ export interface OracleExchangeLike {
   readonly isShareOrGrantMutation?: boolean
   /** C10: broker credential fingerprint. */
   readonly credentialFingerprint?: string | null
+  /** C53: host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs). */
+  readonly factLogSeq?: number
+  /** C53: host cookie-jar / browser-session id the exchange ran in (scopes `Set-Cookie` redemption). */
+  readonly sessionId?: string
 }
 
 export const PUBLIC_TENANTS: ReadonlySet<string> = new Set([

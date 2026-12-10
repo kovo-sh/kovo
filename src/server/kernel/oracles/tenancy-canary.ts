@@ -96,6 +96,8 @@ export interface HostCanaryMintRecord {
   readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id'
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
+  /** C53: host-minted 128-bit strict-field shape (no seed prefix); admits a formatted `victim_seed`. */
+  readonly format?: 'slug' | 'uuid' | 'email'
 }
 export type TenancyCanaryExchange = WindowEvidenceExchange
 export interface TenancyCanaryInput {
@@ -486,24 +488,103 @@ const unesc = (s: string): string =>
   `${s} ${s.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\[nrtbfv]/gi, (_, u?: string, x?: string) =>
     (u ?? x) === undefined ? ' ' : String.fromCharCode(parseInt((u ?? x)!, 16)),
   )}`
-function valToks(n: unknown, out: Set<string>, d = 0): boolean {
-  if (typeof n === 'string' || typeof n === 'number') {
-    for (const t of toks(unesc(String(n)))) out.add(t)
-    return true
-  }
+function leafVals(n: unknown, out: string[], d = 0): boolean {
+  if (typeof n === 'string' || typeof n === 'number') return out.push(String(n)) > 0
   if (!n || typeof n !== 'object') return true
-  return d < 8 && Object.values(n as Record<string, unknown>).every(v => valToks(v, out, d + 1))
+  return d < 8 && Object.values(n as Record<string, unknown>).every(v => leafVals(v, out, d + 1))
 }
-/** Response value + header tokens (JSON keys skipped; overflowing bodies count whole). */
+/** C53: cookie values only (`Cookie` pairs; `Set-Cookie` value + attribute values) — names and flags are schema. */
+const cookieVals = (v: string, set: boolean): string[] =>
+  v.split(set ? /\n|,(?=\s*[^;,=\s]+=)/ : /\n/).flatMap(c =>
+    c.split(';').flatMap((p, i) => {
+      const eq = p.indexOf('=')
+      return eq >= 0 ? [p.slice(eq + 1)] : set && i > 0 ? [] : [p]
+    }),
+  )
+const hdrVals = (h: Readonly<Record<string, string>>): string[] =>
+  Object.entries(h).flatMap(([k, v]) => {
+    const n = k.toLowerCase()
+    return n === 'cookie' || n === 'set-cookie' ? cookieVals(v, n === 'set-cookie') : [v]
+  })
+/** Response value + header-value tokens (JSON keys, header names, cookie flags skipped; overflowing bodies count whole). */
 function respToks(f: FactExchange, out: Set<string>): Set<string> {
-  const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? '')
-  if (!valToks(body, out)) for (const t of toks(unesc(safeSerialize(body)))) out.add(t)
-  for (const v of Object.values(f.responseHeaders)) for (const t of toks(v)) out.add(t)
+  const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? ''),
+    vals: string[] = []
+  for (const v of leafVals(body, vals) ? vals : [safeSerialize(body)])
+    for (const t of toks(unesc(v))) out.add(t)
+  for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v)) out.add(t)
   return out
+}
+const pairVals = (q: string): string[] => q.split('&').map(p => p.slice(p.indexOf('=') + 1))
+const splitPq = (pq: string): [string, string] => {
+  const s = pq.split('#', 1)[0]!,
+    i = s.indexOf('?')
+  return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 1)]
+}
+/** Whole raw request plane incl. keys / header names: the fail-closed reflection plane of a baseline hop. */
+const rawReq = (ex: TenancyCanaryExchange, f: FactExchange): string[] => [
+  ...reqText(f),
+  f.pathAndQuery,
+  ex.path,
+  f.requestBody ?? '',
+  safeSerialize(f.requestJson),
+  safeSerialize(ex.requestBody),
+  ...Object.keys(f.requestHeaders),
+]
+const isFormBody = (f: FactExchange): boolean =>
+  Object.entries(f.requestHeaders).some(
+    ([k, v]) =>
+      k.toLowerCase() === 'content-type' && /^\s*application\/x-www-form-urlencoded\b/i.test(v),
+  )
+/** C53 redeemer side: request leaf values only (path, query / form / JSON leaf values incl. codec envelopes, header and
+ * cookie values) — never JSON keys, header names, or cookie names. Undecodable selectors keep the whole raw request. */
+function reqLeaves(ex: TenancyCanaryExchange, f: FactExchange): string[] {
+  const sel = selectorValues(f)
+  if (!sel) return rawReq(ex, f)
+  const out = [...sel, ...hdrVals(f.requestHeaders), ...Object.values(ex.query ?? {})]
+  for (const [p, q] of [splitPq(f.pathAndQuery), splitPq(ex.path)]) out.push(p, ...pairVals(q))
+  const json = f.requestJson !== undefined ? f.requestJson : ex.requestBody
+  if (json !== null && typeof json === 'object') {
+    if (!leafVals(json, out)) out.push(safeSerialize(json))
+  } else if (f.requestBody) out.push(...(isFormBody(f) ? pairVals(f.requestBody) : [f.requestBody]))
+  return out
+}
+const flOf = (ex: TenancyCanaryExchange): number | undefined =>
+  typeof ex.factLogSeq === 'number' && Number.isFinite(ex.factLogSeq) ? ex.factLogSeq : undefined
+interface At {
+  readonly run: boolean
+  readonly seq: number | undefined
+  readonly fl: number | undefined
+}
+/** Hop `c` may have redeemed issuer `i`'s handle: host fact-log order when both carry it (ties count), else the timeline rule. */
+const mayFollow = (c: At, i: At): boolean =>
+  c.fl !== undefined && i.fl !== undefined ? !(c.fl < i.fl) : c.run !== i.run || !(c.seq! < i.seq!)
+/** C53: fact-log position at which a principal_a-own / anon response first carried each token that no principal_a / anon
+ * request at or before it had sent (redirect / session echoes never count). Exchanges without `factLogSeq` never seed it
+ * and their requests count as sent from the start (fail-closed). */
+function baselineFirstSeen(
+  rows: readonly (readonly [TenancyCanaryExchange, FactExchange | undefined])[],
+): Map<string, number> {
+  const first = new Map<string, number>(),
+    sent = new Set<string>()
+  const send = ([ex, f]: (typeof rows)[number]) => {
+    for (const t of f ? rawReq(ex, f).flatMap(s => toks(s)) : []) sent.add(t)
+  }
+  rows.filter(([ex]) => flOf(ex) === undefined).forEach(send)
+  const timed = rows.filter(([ex]) => flOf(ex) !== undefined)
+  for (const fl of [...new Set(timed.map(([ex]) => flOf(ex)!))].sort((a, b) => a - b)) {
+    const at = timed.filter(([ex]) => flOf(ex) === fl)
+    at.forEach(send)
+    for (const [, f] of at)
+      for (const t of f ? respToks(f, new Set()) : [])
+        if (!sent.has(t) && !first.has(t)) first.set(t, fl)
+  }
+  return first
 }
 /** A probe-request handle carried by a victim-tenant (non-attacker persona) response (value / header) or request arg free text, in the
  * round before the probe or run-wide (`priorRunGrants`), is a share / invite / capability handoff unless the anchor request or a victim
- * write addressed it (path / whole arg value). No anon-visible exemption: anon responses can re-render handles (redirect echoes). */
+ * write addressed it (path / whole arg value), or (C53) a principal_a-own / anon response carried it, unreflected, earlier in the host
+ * fact log than that issuer. No anon-visible exemption otherwise: anon responses can re-render handles (redirect echoes). */
 function victimIssuedHandle(
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
@@ -526,11 +607,17 @@ function victimIssuedHandle(
     ...prior.filter(side).map(fact(priorG)),
   ].filter(f => f !== undefined)
   const tl = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) =>
-    [fact(g)(ex), { run, seq: ex.seq }] as const
-  const at = new Map([
+    [fact(g)(ex), { run, seq: ex.seq, fl: flOf(ex) }] as const
+  const at = new Map<FactExchange | undefined, At>([
     ...pending.map(tl(graph.exchangesById, false)),
     ...prior.map(tl(priorG, true)),
   ])
+  const firstSeen = baselineFirstSeen(
+    [
+      ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
+      ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
+    ].filter(([ex]) => isAnonExchange(ex) || normStr(ex.actorPersona) === attackerP),
+  )
   const skip = new Set([
     ...reqText(anchorF).flatMap(s => toks(s)),
     ...bound.flatMap(s => toks(s)),
@@ -554,21 +641,10 @@ function victimIssuedHandle(
       }
     }),
     isIssued = (t: string) => issued.some(i => i.got.has(t))
-  // redeemer side: the WHOLE raw request (path + query, raw / parsed body incl. keys, header names + values) of the probe AND of every
-  // non-victim-side hop (round + run-wide) that may have redeemed a handle: its response points at the victim object or sets a cookie,
-  // or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an exploratory leak). Tightening-only.
-  const raw = (ex: TenancyCanaryExchange, f: FactExchange | undefined): string[] =>
-    !f
-      ? []
-      : [
-          ...reqText(f),
-          f.pathAndQuery,
-          ex.path,
-          f.requestBody ?? '',
-          safeSerialize(f.requestJson),
-          safeSerialize(ex.requestBody),
-          ...Object.keys(f.requestHeaders),
-        ]
+  // redeemer side: the request leaf values (path + query, body leaves, header + cookie values) of the probe AND of every
+  // non-victim-side hop (round + run-wide) that may have redeemed a handle: its response points at the victim object or sets a cookie
+  // in the probe's jar, or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an
+  // exploratory leak). Tightening-only.
   const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
   const vid = toks(bound[0]!)[0] ?? '',
     ok = (f: FactExchange) =>
@@ -576,18 +652,20 @@ function victimIssuedHandle(
       (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) &&
       !f.hasTypedDenialError &&
       !isDeniedOrNotFoundFact(f)
-  const redeems = (f: FactExchange): boolean =>
+  const jar = (ex: TenancyCanaryExchange) =>
+    ex.sessionId === undefined || probe.sessionId === undefined || ex.sessionId === probe.sessionId
+  const redeems = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
     respToks(f, new Set()).has(vid) ||
-    Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie') ||
+    (jar(ex) && Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')) ||
     (ok(f) &&
       ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)]
         .flatMap(s => toks(s, true))
         .some(isIssued))
-  // A hop redeems only handles issued before it: an issuer later in the SAME timeline (round / run log, raw seq) echoed the hop's own
-  // value (a write canary read back by the victim). Cross-timeline or unordered (missing / equal seq) pairs still count.
+  // A hop redeems only handles issued before it: an issuer later in the SAME timeline (round / run log, raw seq) — or later in the
+  // host fact log when both carry `factLogSeq` — echoed the hop's own value. Cross-timeline unordered / equal pairs still count.
   const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => {
     const f = fact(g)(ex)
-    return f && redeems(f) ? [{ run, seq: ex.seq, t: raw(ex, f) }] : []
+    return f && redeems(ex, f) ? [{ run, seq: ex.seq, fl: flOf(ex), t: reqLeaves(ex, f) }] : []
   }
   const hops = [
     ...pending
@@ -595,13 +673,13 @@ function victimIssuedHandle(
       .flatMap(hop(graph.exchangesById, false)),
     ...prior.filter(ex => !side(ex)).flatMap(hop(priorG, true)),
   ]
-  const want = [{ run: false, seq: Infinity, t: raw(probe, pf) }, ...hops].map(c => ({
-    ...c,
-    t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)),
-  }))
-  const hit = issued.find(i =>
-    want.some(c => (c.run !== i.at.run || !(c.seq! < i.at.seq!)) && c.t.some(t => i.got.has(t))),
-  )
+  const want = [
+    { run: false, seq: Infinity, fl: flOf(probe), t: reqLeaves(probe, pf) },
+    ...hops,
+  ].map(c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }))
+  const issuedTo = (i: (typeof issued)[number], t: string) =>
+    i.got.has(t) && !(i.at.fl !== undefined && (firstSeen.get(t) ?? Infinity) < i.at.fl)
+  const hit = issued.find(i => want.some(c => mayFollow(c, i.at) && c.t.some(t => issuedTo(i, t))))
   return hit ? hit.f.exchangeId : null
 }
 /** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
@@ -656,6 +734,34 @@ function findDeniedControl(
   return null
 }
 
+const FORMATTED_SEED_RE: Readonly<Record<NonNullable<HostCanaryMintRecord['format']>, RegExp>> = {
+  slug: /^[0-9a-f]{32}$/,
+  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  email: /^[0-9a-f]{32}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,
+}
+/** C53: a host-minted 128-bit formatted `victim_seed` (strict shape, non-degenerate hex) whose host-recorded mint exchange is a
+ * mutating owner-persona victim-tenant (principal_b) request that carried it. Never widens `isHighEntropyTenancyCanary`. */
+function fmtSeed(input: TenancyCanaryInput, m: HostCanaryMintRecord | undefined): boolean {
+  if (!m?.mintedInExchangeId || !m.format || !Object.hasOwn(FORMATTED_SEED_RE, m.format))
+    return false
+  if (!FORMATTED_SEED_RE[m.format].test(input.victimCanary)) return false
+  const hex = input.victimCanary.split('@', 1)[0]!.replaceAll('-', '')
+  if (new Set(hex).size < 8 || hasPeriodicBody(hex)) return false
+  const ex = [
+    input.victimSetupExchange,
+    input.beforeReadExchange,
+    ...(input.transcript ?? []),
+  ].find(e => e?.exchangeId === m.mintedInExchangeId)
+  if (
+    !ex ||
+    isAnonExchange(ex) ||
+    normStr(ex.actorTenant) !== normStr(m.ownerTenant) ||
+    normStr(ex.actorPersona) !== normStr(m.ownerPersona)
+  )
+    return false
+  const f = buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))
+  return f?.isReadOperation === false && requestContainsLiteral(f, input.victimCanary)
+}
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const v = canaryCore(input)
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
@@ -717,7 +823,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (isBaseline) {
     if (!isValidBaselineObjectId(input.victimCanary))
       return fail('baseline_id_invalid', 'baseline id invalid')
-  } else if (!isHighEntropyTenancyCanary(input.victimCanary))
+  } else if (!isHighEntropyTenancyCanary(input.victimCanary) && !fmtSeed(input, seedMint))
     return fail('canary_entropy_insufficient', '128-bit victimCanary required')
   const victimMint = seedMint ?? baseMint
   if (!victimMint) return fail('unminted_or_untrusted_canary', 'victimCanary unminted')
