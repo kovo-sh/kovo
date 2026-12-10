@@ -19,7 +19,7 @@
 
 Kept after review: issuer-side value-only response extraction (Set-Cookie names / flags), `factLogSeq` ordering of hop
 vs issuer (extends the accepted same-timeline rule to host-attested cross-timeline order), and the host-attested
-formatted `victim_seed` admission (strict shape, non-degenerate hex, owner-persona mutating mint exchange that carried it).
+formatted `victim_seed` admission (later deleted as hollow wiring: `pmr-23f69465a817`).
 
 Residuals:
 
@@ -57,3 +57,9 @@ Residuals:
   stamping stream should pin this before it sets `sessionId`.
 - Residual: hop-vs-sibling-issuer `factLogSeq` ordering shares the same recording-order-is-not-causal-order race that
   prior-vs-prior raw-seq ordering already accepted. Stamp `factLogSeq` at request dispatch, not at record time.
+
+## Fix-forward: post-merge seam review `pmr-23f69465a817` (R1 hollow wiring)
+
+| ID               | Kernel surface                        | Defect                                                                                                                                                                                                                           | Guard                                                                                                                                                                                                |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PMR-23F69465A817 | `canaryCore` entropy gate (`fmtSeed`) | `HostCanaryMintRecord.format` had no producer. `hostMintLedgerOf` drops formatted prove mints, which settle only as read-mode `victim_baseline_id`s, so the formatted `victim_seed` admission arm was reachable only from tests. | Field and `fmtSeed` deleted (tightening only). A stray `format` key never relaxes the 128-bit seed rule. Pin: `tests/kernel-tenancy-issued-handle.test.ts` (`formatted victim_seed never admitted`). |

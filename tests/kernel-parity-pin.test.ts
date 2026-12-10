@@ -411,6 +411,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-k1-fuzz-fragment-request-target-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'k1-fuzz-ambiguous-target-opus-bypass-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-unminted-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], victimCanary: 'example-canary-value' },
+  'v10-tenancy-canary-pmr23-formatted-uuid-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '7c3e9a1f-5b2d-4e4a-af0c-1b9d3e7a5c2f', seq: { setup: 1, prb: 2, anon: 3 },
+  },
   'v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'c10-fp-tenancy-review-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], seq: { setup: 1, attacker_list: 2, prb: 3, anon_same_object: 4 } },
   'v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp': {
