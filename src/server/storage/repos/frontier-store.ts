@@ -161,16 +161,23 @@ export class FrontierStore<P = unknown> implements FrontierBacking<P> {
     this.runId = opts.runId
     this.ownsDb = typeof opts.db === 'string'
     this.db = typeof opts.db === 'string' ? new DatabaseSync(opts.db) : opts.db
-    this.dbContext = new DbContext(this.db)
-    if (this.ownsDb) this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
-    this.pullLane = opts.pullLane ?? 'lead'
-    this.pullStatus = opts.pullStatus ?? 'queued'
-    this.budgetBytes = typeof opts.hotWindowBytes === 'number' && Number.isFinite(opts.hotWindowBytes) && opts.hotWindowBytes > 0 ? Math.floor(opts.hotWindowBytes) : FRONTIER_HOT_WINDOW_BYTES
-    // Store-managed DBs (a `runs` table exists) cascade-delete frontier rows with their run; standalone DBs carry no FK.
-    const hasRuns = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get())
-    this.db.exec(frontierItemsDdl({ cascadeRuns: hasRuns }))
-    this.stmts = this.prepare()
-    this.invalidateHot()
+    try {
+      this.dbContext = new DbContext(this.db)
+      if (this.ownsDb) this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
+      this.pullLane = opts.pullLane ?? 'lead'
+      this.pullStatus = opts.pullStatus ?? 'queued'
+      const hot = opts.hotWindowBytes
+      this.budgetBytes = typeof hot === 'number' && Number.isFinite(hot) && hot > 0 ? Math.floor(hot) : FRONTIER_HOT_WINDOW_BYTES
+      // Store-managed DBs (a `runs` table exists) cascade-delete frontier rows with their run; standalone DBs carry no FK.
+      const hasRuns = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get())
+      this.db.exec(frontierItemsDdl({ cascadeRuns: hasRuns }))
+      this.stmts = this.prepare()
+      this.invalidateHot()
+    } catch (err) {
+      // A failed init (locked/corrupt file, DDL error) must not leak the handle this store opened.
+      if (this.ownsDb) this.db.close()
+      throw err
+    }
   }
 
   private prepare() {
