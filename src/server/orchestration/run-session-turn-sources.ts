@@ -2,11 +2,10 @@
  * The two `TurnSource`s of the shared `RunSession` (`run-session.ts`): the mode is ONLY who produces turns.
  *
  * - `createLlmTurnSource`: the live coding swarm (`runCodingSwarmOnSeam`; fails fast without a tactical model profile; the
- *   asset pool width is routed through the authoritative `scaleRunWorkerConcurrency` primitive).
+ *   lane fan-out is the Root Agent's `concurrencyTopology`, `sessionSeamRunFields`).
  * - `createNullTurnSource`: `--no-llm` (`$0`-LLM) — the Recall v10 matrix sweep + host confirmation kernel over the SAME
  *   session personas, catalogs, breaker, `FindingSink` and `ExchangeRecorder` the agentic engine uses.
  */
-import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
 import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
 import { assertV9ModelConfigured, buildV9LiveSeam } from '../engine/live-adapters.ts'
 import {
@@ -26,12 +25,6 @@ import { armedRunSeedSurface } from '../engine/seed-surface.ts'
 import type { Run } from '../store.ts'
 import type { RecordedRequestExchange } from '../verify/compiler/trace-proof-compiler-types.ts'
 import {
-  resolveSurfaceScaledConcurrency,
-  type SurfaceScaledConcurrency,
-  type SurfaceScaledConcurrencyInput,
-} from '../core/budgets/run-safety-budgets-swarm.ts'
-import { parseEnvPhaseBConcurrencyOverride } from './assignments/exec-dispatch.ts'
-import {
   emptyPreSwarmConfirm,
   emptyPreSwarmSweep,
   runSessionPreSwarmStage,
@@ -49,77 +42,6 @@ interface MatrixNoLlmRunSummary {
   readonly confirm: MatrixSweepConfirmResult
   readonly probesSent: number
   readonly confirmedPersisted: number
-}
-
-/** Surface counts the asset pool scales with (`resolveSurfaceScaledConcurrency`). */
-export type V9AssetSurface = Omit<
-  SurfaceScaledConcurrencyInput,
-  'explicitOverride' | 'engineCeiling'
->
-
-export interface V9AssetConcurrency {
-  readonly concurrency: number
-  readonly source: 'explicit' | 'env' | 'run' | 'surface'
-  /** Surface-density scaling (always computed for telemetry, even when an override wins). */
-  readonly surface: SurfaceScaledConcurrency
-}
-
-/**
- * Crown-Jewel Asset Owner pool width: explicit `workerConcurrencyOverride` > `KOVO_PHASE_B_CONCURRENCY` /
- * `KOVO_WORKER_CONCURRENCY` > C26 W0 surface-density scaling (`base + floor(effectiveOps / 40)`, single-origin cap 24,
- * multi-origin cap 32). `run.workerConcurrency` is never a ceiling: internal workload scaling
- * (`scaleRunWorkerConcurrency`, always >= the default) only floors the surface width, and only an operator NARROWING
- * below the default (`2 <= workerConcurrency < default`, which internal scaling never produces) wins outright. Every
- * source is clamped to `maxWorkerConcurrency`; a clamp of the surface value is reported as `surface.clampedBy`.
- */
-export function resolveV9AssetConcurrency(
-  run: Pick<Run, 'workerConcurrency'>,
-  surface: V9AssetSurface,
-  explicitOverride?: number,
-  env?: NodeJS.ProcessEnv,
-): V9AssetConcurrency {
-  const scaled = resolveSurfaceScaledConcurrency({
-    ...surface,
-    explicitOverride: explicitOverride !== undefined,
-    engineCeiling: maxWorkerConcurrency,
-  })
-  if (explicitOverride !== undefined) {
-    const concurrency = Math.max(1, Math.min(maxWorkerConcurrency, Math.floor(explicitOverride)))
-    return { concurrency, source: 'explicit', surface: scaled }
-  }
-  const fromEnv = parseEnvPhaseBConcurrencyOverride(env)
-  if (fromEnv !== undefined) return { concurrency: fromEnv, source: 'env', surface: scaled }
-  const fromRun = Number.isFinite(run.workerConcurrency) ? Math.floor(run.workerConcurrency) : 0
-  if (fromRun >= 2 && fromRun < defaultWorkerConcurrency)
-    return { concurrency: fromRun, source: 'run', surface: scaled }
-  const floor = Math.min(maxWorkerConcurrency, fromRun)
-  if (floor > scaled.slots) return { concurrency: floor, source: 'run', surface: scaled }
-  return { concurrency: scaled.slots, source: 'surface', surface: scaled }
-}
-
-/**
- * T=0 asset surface: the live catalogs may still be filling when the swarm launches, so the effective op count is
- * `max(live routes + SDL operations + Server Actions, static route IR ops)` (the route IR already spans HTTP, tRPC,
- * GraphQL and `'use server'` records, so the static excess is credited to `endpoints` instead of double counting).
- */
-export function sessionAssetSurface(
-  session: Pick<
-    RunSession,
-    'routes' | 'sdlOperations' | 'runtimeServerActions' | 'approvedOrigins'
-  > & {
-    readonly staticSurface?: { readonly routeIr: readonly unknown[] } | null
-  },
-): V9AssetSurface {
-  const sdlOperations = session.sdlOperations.length
-  const serverActions = session.runtimeServerActions.length
-  const live = session.routes.length + sdlOperations + serverActions
-  const staticExcess = Math.max(0, (session.staticSurface?.routeIr.length ?? 0) - live)
-  return {
-    endpoints: session.routes.length + staticExcess,
-    sdlOperations,
-    serverActions,
-    origins: session.approvedOrigins.length,
-  }
 }
 
 /**
@@ -216,25 +138,6 @@ async function driveLiveEngine(
   // receives as `deps.preSwarm` and settles before the session closes). A `--seed-surface-only` ablation scopes the run to its seeded lead, so it skips the floor.
   // Its exchanges close coverage with the swarm's.
   const executed: RecordedRequestExchange[] = []
-  const asset = resolveV9AssetConcurrency(
-    session.run,
-    sessionAssetSurface(session),
-    concurrency?.explicitOverride,
-    concurrency?.env,
-  )
-  sessionEventSink(session)(
-    'swarm.scaled_concurrency_slots',
-    `Swarm asset pool width ${asset.concurrency} (${asset.source}).`,
-    {
-      slots: asset.concurrency,
-      source: asset.source,
-      surfaceSlots: asset.surface.slots,
-      surfaceScaled: asset.surface.scaled,
-      effectiveOps: asset.surface.effectiveOps,
-      cap: asset.surface.cap,
-      clampedBy: asset.surface.clampedBy,
-    },
-  )
   const seam = buildV9LiveSeam(codeAuditorSeamSession(session), { executed })
   const withFloor = armedRunSeedSurface(session.run.id)?.only !== true
   const preSwarm = withFloor

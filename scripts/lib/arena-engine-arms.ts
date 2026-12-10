@@ -5,8 +5,8 @@
  *     `confirmed(1x) > confirmed(--no-llm)` compares like with like.
  *   - in-process swarm arms: the production coding swarm (`coding-swarm-coordinator`, registered under its own slug by
  *     `src/server/experiments/registry.ts`) and the `solo` baseline (`coding-swarm-solo`): the same production engine
- *     with ONE worker lane (`KOVO_WORKER_CONCURRENCY=1` pinned for the cell, so no ramp -> Solo-Lead mode) and the
- *     cell's full budget / deadline, i.e. no coordinator tax (`--engines coordinator,solo`).
+ *     as a solo Root Agent (`concurrencyTopology.explicitOverride = 1`, so `spawn_worker` refuses: no sub-workers) with
+ *     the cell's full budget / deadline, i.e. no coordinator tax (`--engines coordinator,solo`). No `process.env` pin.
  *   - reported id: the `--engines` selector stays each cell's `engineId` verbatim (`solo` reports as `solo`, never
  *     rewritten to `coding-swarm-solo`), so callers that join the `--out` JSON on the token they passed (the cluster
  *     runner's per-cell `results[].engineId` lookup) find every cell, partial wall-clock results included.
@@ -32,7 +32,6 @@ import {
   resolveExperimentEngine,
   type RegisteredExperiment,
 } from '../../src/server/experiments/registry.ts'
-import { RUN_WORKER_CONCURRENCY_ENV_KEYS } from '../../src/server/run-safety-budgets.ts'
 import { resolveEngineAlias } from './swarm-engine-aliases.ts'
 
 /** Arena slug of the single-lane production-swarm baseline (`--engines solo`). */
@@ -81,24 +80,9 @@ export function defaultBenchCommand(o: BenchArmInput): string[] {
   ]
 }
 
-const WORKER_CONCURRENCY_ENV = RUN_WORKER_CONCURRENCY_ENV_KEYS.workerConcurrency
-let soloPins = 0
-let soloPrevConcurrency: string | undefined
-
-/** Pin one worker lane for the duration of a solo run (reference-counted; the operator's value is restored). */
-export async function withSingleLane<T>(run: () => Promise<T>): Promise<T> {
-  if (soloPins === 0) soloPrevConcurrency = process.env[WORKER_CONCURRENCY_ENV]
-  soloPins += 1
-  process.env[WORKER_CONCURRENCY_ENV] = '1'
-  try {
-    return await run()
-  } finally {
-    soloPins -= 1
-    if (soloPins === 0) {
-      if (soloPrevConcurrency === undefined) delete process.env[WORKER_CONCURRENCY_ENV]
-      else process.env[WORKER_CONCURRENCY_ENV] = soloPrevConcurrency
-    }
-  }
+/** The `solo` cell's engine config: the caller's config with the topology pinned to ONE agent (the Root alone). */
+export function soloSwarmConfig(cfg: KovoEngineConfig): KovoEngineConfig {
+  return { ...cfg, concurrencyTopology: { explicitOverride: 1 } }
 }
 
 /** The `solo` arm: the production coding swarm on one lane, full cell budget / deadline, reported under its slug. */
@@ -106,7 +90,7 @@ export const soloSwarmEngine: KovoEngine = Object.freeze({
   id: SOLO_ENGINE_ID,
   experimental: true,
   run: async (rt: KovoScanRuntime, cfg: KovoEngineConfig): Promise<KovoEngineResult> => ({
-    ...(await withSingleLane(() => codingSwarmEngine.run(rt, cfg))),
+    ...(await codingSwarmEngine.run(rt, soloSwarmConfig(cfg))),
     engineId: SOLO_ENGINE_ID,
   }),
 })
