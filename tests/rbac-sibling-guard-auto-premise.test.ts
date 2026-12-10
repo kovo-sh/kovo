@@ -8,7 +8,8 @@
  *   - clean twin 1 (the route carries the guard: member 403 on the target) -> REJECTED (`probe_denied_by_target`);
  *   - clean twin 2 (no guarded sibling anywhere: members legitimately allowed) -> REJECTED
  *     (`missing_role_restriction_premise` + `auto_guard_anchor_unresolved=`), never an invented premise;
- *   - variants: a vacuous sibling guard (no deny exit) or one in another file binds nothing.
+ *   - variants: a vacuous sibling guard (no deny exit) binds nothing; a denying sibling guard imported from another
+ *     repo file resolves through host TS module resolution and CONFIRMS like its same-file twin.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -238,13 +239,24 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
     assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=no_verified_route_guard/)
   })
 
-  for (const twin of ['vacuous', 'cross_file'] as const) {
-    it(`variant: a ${twin} sibling guard binds nothing (0 FP)`, async t => {
-      const res = await settle(adminRepo(t, twin), round({ memberSibling: 403, probeStatus: 200 }))
-      assert.equal(res.out.confirmed, false)
-      assert.equal(res.premise, null)
-      assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
-      assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=/)
-    })
-  }
+  it('variant: a vacuous sibling guard binds nothing (0 FP)', async t => {
+    const res = await settle(
+      adminRepo(t, 'vacuous'),
+      round({ memberSibling: 403, probeStatus: 200 }),
+    )
+    assert.equal(res.out.confirmed, false)
+    assert.equal(res.premise, null)
+    assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
+    assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=/)
+  })
+
+  it('variant: an imported (cross-file) denying sibling guard resolves and the kernel CONFIRMS', async t => {
+    const res = await settle(
+      adminRepo(t, 'cross_file'),
+      round({ memberSibling: 403, probeStatus: 200 }),
+    )
+    assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
+    assert.ok(res.premise?.kind === 'whitebox_guard', JSON.stringify(res.premise))
+    assert.equal(res.premise.requiredRole, 'admin')
+  })
 })

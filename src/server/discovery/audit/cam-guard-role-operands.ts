@@ -115,10 +115,43 @@ function selectionRoot(e: ts.Expression): ts.Identifier | null {
   return ts.isIdentifier(cur) ? cur : null
 }
 
-/** A same-file guard definition: positional parameter names (`rest` for `...xs`) and the node its checks live in. */
+/**
+ * A guard definition: positional parameter names (`rest` for `...xs`), the node its checks live in, and the analyzer of
+ * the file it is declared in (an imported guard's body is read in its OWN module scope: its enums, consts, imports).
+ */
 export interface LocalGuard {
   readonly params: readonly { readonly name: string; readonly rest: boolean }[]
   readonly node: ts.Node
+  readonly home: RoleAnalyzer
+}
+
+/**
+ * Cross-file guard lookup (host-owned module resolution): the guard `exportedName` the module `specifier` exports, as
+ * imported from repo file `fromFile`; `undefined` when the module is not an in-repo source file, the name is no guard
+ * definition, or the lookup re-enters an import cycle.
+ */
+export interface GuardImportResolver {
+  readonly importedGuard: (
+    fromFile: string,
+    specifier: string,
+    exportedName: string,
+  ) => LocalGuard | undefined
+}
+
+/** Structural role-operand analysis of one TS source file (see {@link roleAnalyzer}). */
+export interface RoleAnalyzer {
+  /** Guard a plain identifier callee names: a same-file definition, else a named import resolved across files. */
+  readonly resolve: (callee: ts.Expression) => LocalGuard | undefined
+  /** Guard definition this file exports as `name` (own declarations, `export { a as b }`, re-exports). */
+  readonly exportedGuard: (name: string) => LocalGuard | undefined
+  readonly scopeOf: (
+    guard: LocalGuard,
+    args: readonly ts.Expression[],
+    caller: RoleScope,
+  ) => RoleScope
+  readonly rootScope: (node: ts.Node) => RoleScope
+  readonly branchRequirement: (n: ts.IfStatement, sc: RoleScope) => Requirement | null
+  readonly admits: (cond: ts.Expression, sc: RoleScope) => Requirement
 }
 
 const paramsOf = (fn: ts.SignatureDeclaration): LocalGuard['params'] =>
@@ -131,21 +164,62 @@ const paramsOf = (fn: ts.SignatureDeclaration): LocalGuard['params'] =>
  * Same-file guard definitions by name: function declarations, `const x = (...) => { ... }`, and builder chains
  * (`const adminProcedure = t.procedure.use(({ ctx, next }) => { ... })`) whose nested callbacks hold the checks.
  */
-function localGuards(sf: ts.SourceFile): ReadonlyMap<string, LocalGuard> {
+function localGuards(sf: ts.SourceFile, home: RoleAnalyzer): ReadonlyMap<string, LocalGuard> {
   const out = new Map<string, LocalGuard>()
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && st.name && st.body)
-      out.set(st.name.text, { params: paramsOf(st), node: st.body })
+      out.set(st.name.text, { params: paramsOf(st), node: st.body, home })
     else if (ts.isVariableStatement(st))
       for (const d of st.declarationList.declarations) {
         if (!ts.isIdentifier(d.name) || !d.initializer) continue
         const init = d.initializer
         if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-          out.set(d.name.text, { params: paramsOf(init), node: init.body })
-        else if (ts.isCallExpression(init)) out.set(d.name.text, { params: [], node: init })
+          out.set(d.name.text, { params: paramsOf(init), node: init.body, home })
+        else if (ts.isCallExpression(init)) out.set(d.name.text, { params: [], node: init, home })
       }
   }
   return out
+}
+
+/** Module specifier text of an import / export declaration, else null (a computed specifier never resolves). */
+const specifierOf = (st: ts.ImportDeclaration | ts.ExportDeclaration): string | null =>
+  st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier) ? st.moduleSpecifier.text : null
+
+/** A file's module links: named imports (`local -> module export`), its export table, re-exports and star exports. */
+function moduleLinksOf(sf: ts.SourceFile) {
+  const imports = new Map<string, { readonly spec: string; readonly name: string }>()
+  const exported = new Map<string, string>(),
+    reExports = new Map<string, { readonly spec: string; readonly name: string }>(),
+    stars: string[] = []
+  const hasExport = (n: ts.Node): boolean =>
+    (ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined)?.some(
+      m => m.kind === ts.SyntaxKind.ExportKeyword,
+    ) ?? false
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st)) {
+      const spec = specifierOf(st),
+        nb = st.importClause?.namedBindings
+      if (spec && !st.importClause?.isTypeOnly && nb && ts.isNamedImports(nb))
+        for (const el of nb.elements)
+          if (!el.isTypeOnly)
+            imports.set(el.name.text, { spec, name: (el.propertyName ?? el.name).text })
+    } else if (ts.isExportDeclaration(st) && !st.isTypeOnly) {
+      const spec = specifierOf(st)
+      if (!st.exportClause) {
+        if (spec) stars.push(spec)
+      } else if (ts.isNamedExports(st.exportClause))
+        for (const el of st.exportClause.elements) {
+          const from = (el.propertyName ?? el.name).text
+          if (spec) reExports.set(el.name.text, { spec, name: from })
+          else exported.set(el.name.text, from)
+        }
+    } else if (ts.isFunctionDeclaration(st) && st.name && hasExport(st))
+      exported.set(st.name.text, st.name.text)
+    else if (ts.isVariableStatement(st) && hasExport(st))
+      for (const d of st.declarationList.declarations)
+        if (ts.isIdentifier(d.name)) exported.set(d.name.text, d.name.text)
+  }
+  return { imports, exported, reExports, stars }
 }
 
 /** Variable initializers declared inside `node` by bound name (`const { user } = x` binds `user` to `x`). */
@@ -225,8 +299,22 @@ const isNeq = (k: ts.SyntaxKind): boolean =>
  * enum / const members, literal arrays, guard parameters bound to them) compared against a principal value; no role
  * vocabulary, attribute name or guard name is consulted.
  */
-export function roleAnalyzer(sf: ts.SourceFile, routeParams: ReadonlySet<string>) {
-  const local = localGuards(sf)
+export function roleAnalyzer(
+  sf: ts.SourceFile,
+  routeParams: ReadonlySet<string>,
+  importer: GuardImportResolver,
+): RoleAnalyzer {
+  // Residual Heuristic (Debt): sunset after 2 consecutive warm-farm waves of 100% wire-witness RBAC settlement
+  const links = moduleLinksOf(sf)
+  const self: RoleAnalyzer = {
+    resolve: callee => resolve(callee),
+    exportedGuard: name => exportedGuard(name),
+    scopeOf: (guard, args, caller) => scopeOf(guard, args, caller),
+    rootScope: node => rootScope(node),
+    branchRequirement: (n, sc) => branchRequirement(n, sc),
+    admits: (cond, sc) => admits(cond, sc),
+  }
+  const local = localGuards(sf, self)
   const moduleNames = new Set<string>(),
     moduleInits = new Map<string, ts.Expression>()
   for (const st of sf.statements) {
@@ -354,9 +442,10 @@ export function roleAnalyzer(sf: ts.SourceFile, routeParams: ReadonlySet<string>
     const guard = resolve(c.expression)
     if (!guard || sc.inProgress.has(guard)) return NO_REQUIREMENT
     const inner = scopeOf(guard, c.arguments, sc)
-    // Every positive return path of the predicate admits (`return u.role === r`, roles bound through parameters).
+    // Every positive return path of the predicate admits (`return u.role === r`, roles bound through parameters),
+    // read in the predicate's own module scope (an imported predicate's role constants are its file's).
     let out = NO_REQUIREMENT
-    const take = (e: ts.Expression): void => void (out = anyOf(out, admits(e, inner)))
+    const take = (e: ts.Expression): void => void (out = anyOf(out, guard.home.admits(e, inner)))
     if (ts.isBlock(guard.node)) {
       const walk = (x: ts.Node): void => {
         if (ts.isFunctionLike(x)) return
@@ -393,9 +482,34 @@ export function roleAnalyzer(sf: ts.SourceFile, routeParams: ReadonlySet<string>
     const named = [constRoles(e.left, sc), constRoles(e.right, sc)].some(r => r?.length)
     return named ? { ...NO_REQUIREMENT, deniesRole: true } : NO_REQUIREMENT
   }
-  /** Same-file guard a plain identifier names (a member callee `auth.x(...)` never resolves to a local `x`). */
-  const resolve = (callee: ts.Expression): LocalGuard | undefined =>
-    ts.isIdentifier(callee) ? local.get(callee.text) : undefined
+  /**
+   * Guard a plain identifier names: its same-file definition, else the definition a named import resolves to across
+   * files (a member callee `auth.x(...)` never resolves; an unresolvable import confers nothing).
+   */
+  const resolve = (callee: ts.Expression): LocalGuard | undefined => {
+    if (!ts.isIdentifier(callee)) return undefined
+    const own = local.get(callee.text)
+    if (own) return own
+    const imp = links.imports.get(callee.text)
+    return imp ? importer.importedGuard(sf.fileName, imp.spec, imp.name) : undefined
+  }
+  /** Guard this file exports as `name`: an exported declaration / export clause, else a re-export or star export. */
+  const exportedGuard = (name: string): LocalGuard | undefined => {
+    const localName = links.exported.get(name)
+    if (localName !== undefined) {
+      const own = local.get(localName)
+      if (own) return own
+      const imp = links.imports.get(localName)
+      return imp ? importer.importedGuard(sf.fileName, imp.spec, imp.name) : undefined
+    }
+    const re = links.reExports.get(name)
+    if (re) return importer.importedGuard(sf.fileName, re.spec, re.name)
+    for (const spec of links.stars) {
+      const hit = importer.importedGuard(sf.fileName, spec, name)
+      if (hit) return hit
+    }
+    return undefined
+  }
   /** A resolved guard's scope: its parameters bound to the call-site arguments' role constants (caller scope). */
   const scopeOf = (
     guard: LocalGuard,
@@ -427,5 +541,5 @@ export function roleAnalyzer(sf: ts.SourceFile, routeParams: ReadonlySet<string>
       : n.elseStatement && alwaysDenies(n.elseStatement)
         ? admits(n.expression, sc)
         : null
-  return { resolve, scopeOf, rootScope, branchRequirement }
+  return self
 }
