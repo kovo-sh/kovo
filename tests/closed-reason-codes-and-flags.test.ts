@@ -10,10 +10,10 @@ import {
   REJECT_REASON_CODES,
 } from '../src/server/core/ports/reject-reason-codes.ts'
 import {
-  KOVO_RUN_FLAG_SPEC,
   parseKovoRunArgv,
   renderKovoRunUsage,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   CODING_SWARM_BASH_PI_TOOL,
   CODING_SWARM_TOOLS,
@@ -118,11 +118,21 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   test('every spec flag is a flag the parser accepts (and includes --hypothesis)', () => {
     assert.ok(flags.includes('hypothesis'))
     for (const f of flags) {
-      const argv = f === 'prove' ? ['--prove', 'x'] : ['--prove', 'x', `--${f}`, ...sampleOf(f)]
-      const parsed = parseKovoRunArgv(argv)
-      assert.equal(typeof parsed, 'object', `--${f} rejected: ${String(parsed)}`)
+      const flagArgv = f === 'prove' ? [] : [`--${f}`, ...sampleOf(f)]
+      // A flag is accepted in prove mode or (explore-only switches like --json) in explore mode.
+      const prove = parseKovoRunArgv(['--prove', 'x', ...flagArgv])
+      const explore = f === 'prove' ? prove : parseKovoRunArgv(flagArgv)
+      const ok = typeof prove === 'object' || typeof explore === 'object'
+      assert.ok(ok, `--${f} rejected: ${String(prove)} / ${String(explore)}`)
     }
     assert.equal(typeof parseKovoRunArgv(['--prove', 'x', '--not-a-flag', 'v']), 'string')
+  })
+
+  test('--json is explore-only: accepted without --prove, refused with it', () => {
+    assert.equal(typeof parseKovoRunArgv(['--json']), 'object')
+    const refused = parseKovoRunArgv(['--prove', 'x', '--json'])
+    assert.equal(typeof refused, 'string')
+    assert.ok((refused as string).includes('only valid for explore runs'))
   })
 
   test('every flag appears in renderKovoRunUsage() and the offered bash tool description', () => {
@@ -136,9 +146,10 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
     assert.ok(bashDescription.includes('kovo-run --prove'))
   })
 
-  test('parse errors carry the generated usage', () => {
+  test('parse errors are one actionable line pointing at kovo-run --help', () => {
     const err = parseKovoRunArgv(['--bogus', 'x'])
     assert.equal(typeof err, 'string')
-    assert.ok((err as string).endsWith(renderKovoRunUsage()))
+    assert.ok(!(err as string).includes('\n'))
+    assert.ok((err as string).endsWith('Run: kovo-run --help'))
   })
 })

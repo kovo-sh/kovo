@@ -289,6 +289,45 @@ function writeFileNoFollow(fullPath: string, content: string, createOnly: boolea
   }
 }
 
+const stripCr = (line: string): string => (line.endsWith('\r') ? line.slice(0, -1) : line)
+
+/**
+ * Split file content into `\r`-stripped lines plus each line's original terminator (`crlf[i]`), so LF-normalized
+ * unified diffs match CRLF / mixed-ending files and patched lines are written back with the file's own endings.
+ */
+function splitLinesPreservingEol(content: string): {
+  lines: string[]
+  crlf: boolean[]
+  dominantCrlf: boolean
+} {
+  if (content === '') return { lines: [], crlf: [], dominantCrlf: false }
+  const terminated = content.endsWith('\n')
+  const raw = (terminated ? content.slice(0, -1) : content).split('\n')
+  const crlf = raw.map(line => line.endsWith('\r'))
+  const endedLines = terminated ? crlf : crlf.slice(0, -1)
+  const dominantCrlf = endedLines.filter(Boolean).length * 2 > endedLines.length
+  // An unterminated final line gains a terminator on write; give it the file's dominant ending.
+  if (!terminated) crlf[crlf.length - 1] = dominantCrlf
+  return { lines: raw.map(stripCr), crlf, dominantCrlf }
+}
+
+/** Terminators for a hunk's replacement: context lines keep their own ending, added lines use the file's dominant one. */
+function replacementEols(
+  hunkLines: readonly string[],
+  crlf: readonly boolean[],
+  matchIdx: number,
+  dominantCrlf: boolean,
+): boolean[] {
+  const out: boolean[] = []
+  let oldIdx = matchIdx
+  for (const l of hunkLines) {
+    if (l.startsWith(' ')) out.push(crlf[oldIdx++] ?? dominantCrlf)
+    else if (l.startsWith('-')) oldIdx++
+    else if (l.startsWith('+')) out.push(dominantCrlf)
+  }
+  return out
+}
+
 export function applyUnifiedDiffToDirectory(
   rootDir: string,
   diffText: string,
@@ -326,22 +365,16 @@ export function applyUnifiedDiffToDirectory(
       }
 
       const originalContent = existed ? readFileNoFollow(fullPath) : ''
-      const hadTrailingNewline = originalContent.endsWith('\n')
-      const lines =
-        originalContent === ''
-          ? []
-          : hadTrailingNewline
-            ? originalContent.slice(0, -1).split('\n')
-            : originalContent.split('\n')
+      const { lines, crlf, dominantCrlf } = splitLinesPreservingEol(originalContent)
 
       let lineOffset = 0
       for (const hunk of patch.hunks) {
         const expectedOld = hunk.lines
           .filter(l => l.startsWith(' ') || l.startsWith('-'))
-          .map(l => l.slice(1))
+          .map(l => stripCr(l.slice(1)))
         const replacement = hunk.lines
           .filter(l => l.startsWith(' ') || l.startsWith('+'))
-          .map(l => l.slice(1))
+          .map(l => stripCr(l.slice(1)))
 
         const nominalIdx = Math.max(0, hunk.oldStart - 1 + lineOffset)
         const matchesAt = (idx: number) => {
@@ -376,6 +409,11 @@ export function applyUnifiedDiffToDirectory(
           )
         }
 
+        crlf.splice(
+          matchIdx,
+          expectedOld.length,
+          ...replacementEols(hunk.lines, crlf, matchIdx, dominantCrlf),
+        )
         lines.splice(matchIdx, expectedOld.length, ...replacement)
         lineOffset += replacement.length - expectedOld.length
       }
@@ -400,7 +438,7 @@ export function applyUnifiedDiffToDirectory(
         if (!isCreate && !latestLeaf) {
           throw new Error(`Target file does not exist for patch: ${normalizedRel}`)
         }
-        const out = lines.length > 0 ? lines.join('\n') + '\n' : ''
+        const out = lines.map((line, i) => line + (crlf[i] ? '\r\n' : '\n')).join('')
         writeFileNoFollow(fullPath, out, isCreate)
       }
       filesModified.push(normalizedRel)

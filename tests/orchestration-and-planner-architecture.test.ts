@@ -44,17 +44,16 @@ import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 // Consolidated from tests/arch-w3a2-fsm-cutover.test.ts.
 describe('W3-A2 orchestration leaf moves', () => {
   /**
-   * W3-A2 — the two D3=A ledger-tracked orchestration leaf moves. Hermetic: no Docker, network, or database.
+   * W3-A2 — the D3=A ledger-tracked orchestration leaf moves (active-clock since deleted as dead). Hermetic: no Docker, network, or database.
    */
 
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
   const MOVES = [
-    { from: 'src/server/active-clock.ts', to: 'src/server/orchestration/scope/active-clock.ts', spec: './orchestration/scope/active-clock.ts' },
     { from: 'src/server/exec-exchange.ts', to: 'src/server/orchestration/exec-exchange.ts', spec: './orchestration/exec-exchange.ts' },
   ] as const
 
-  describe('1. Shim retirement for the 2 W3-A2 moves (W4-D)', () => {
+  describe('1. Shim retirement for the W3-A2 moves (W4-D)', () => {
     for (const m of MOVES) {
       test(`${m.from} D3=A shim is retired and ${m.to} carries the runtime exports`, async () => {
         assert.equal(existsSync(join(REPO_ROOT, m.from)), false, `${m.from}: D3=A shim must be deleted after W4-D`)
@@ -66,7 +65,7 @@ describe('W3-A2 orchestration leaf moves', () => {
   })
 
   describe('2. Scoped W3-A2 move-ledger entries', () => {
-    test('exactly the active-clock + exec-exchange W3 moves, fingerprinted, resolvable, shim-expiring at W4-D', () => {
+    test('exactly the exec-exchange W3 move (active-clock deleted: no live consumers), fingerprinted, resolvable, shim-expiring at W4-D', () => {
       const ledger = loadRepoMoveLedger(REPO_ROOT)
       const targets = new Set<string>(MOVES.map(m => m.to))
       const mine = ledger.moves.filter(m => targets.has(m.to))

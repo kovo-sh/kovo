@@ -51,6 +51,14 @@ export interface CounterfactualStats {
   readonly nowConfirmed: number
   readonly kernelEvaluations: number
   readonly elapsedMs: number
+  /** Rejected snapshots past `maxSnapshots` left unanalyzed (truncation telemetry; `0` when unbounded). */
+  readonly skippedOverBudget: number
+}
+
+/** Per-analysis (one run or one `kovo-why` invocation) options. */
+export interface CounterfactualOptions {
+  /** Bound on rejected snapshots analyzed (kernel-eval budget); the remainder is counted as `skippedOverBudget`. */
+  readonly maxSnapshots?: number
 }
 export interface KisRejectTuple {
   readonly oracle: string
@@ -251,6 +259,9 @@ const SAMPLE_OP_IDS = 5
 const PAIRS: ReadonlyArray<readonly [CounterfactualEdit, CounterfactualEdit]> = COUNTERFACTUAL_EDITS.flatMap((a, i) =>
   COUNTERFACTUAL_EDITS.slice(i + 1).map(b => [a, b] as const))
 
+/** Total, consistent string order (`-1 | 0 | 1`), so equal keys never swap and sorts are deterministic. */
+const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 interface Bucket { editSet: CounterfactualEdit[]; unlocked: number; ops: Set<string>; reasons: Map<string, number>; pins: Map<string, CounterfactualBypassPin> }
 
 /**
@@ -259,17 +270,21 @@ interface Bucket { editSet: CounterfactualEdit[]; unlocked: number; ops: Set<str
  */
 export function analyzeCounterfactuals(
   snapshots: readonly KernelInputSnapshotV1[], onStats?: (stats: CounterfactualStats) => void,
+  opts: CounterfactualOptions = {},
 ): CounterfactualUnlockSummary[] {
+  const maxSnapshots = opts.maxSnapshots ?? Number.POSITIVE_INFINITY
+  if (!(maxSnapshots >= 0)) throw new RangeError('analyzeCounterfactuals: maxSnapshots must be >= 0')
   const t0 = performance.now()
   const buckets = new Map<string, Bucket>()
-  let totalRejected = 0, unexplained = 0, unsupported = 0, replayDrift = 0, nowConfirmed = 0, evals = 0
+  let totalRejected = 0, skippedOverBudget = 0, unexplained = 0, unsupported = 0, replayDrift = 0, nowConfirmed = 0, evals = 0
   const evalOnce = (v: KernelInputSnapshotV1): KisKernelResult | null => { evals++; return evaluateSnapshot(v) }
   const record = (editSet: CounterfactualEdit[], s: KernelInputSnapshotV1, pins: CounterfactualBypassPin[]) => {
     const key = editSet.join('+')
     const b = buckets.get(key) ?? { editSet, unlocked: 0, ops: new Set<string>(), reasons: new Map<string, number>(), pins: new Map() }
     buckets.set(key, b)
     b.unlocked++
-    if (s.opId && b.ops.size < SAMPLE_OP_IDS) b.ops.add(s.opId)
+    // Every opId is kept; the deterministic sample is the first `SAMPLE_OP_IDS` in sorted order (input-order free).
+    if (s.opId) b.ops.add(s.opId)
     const reason = s.reasonCode ?? 'unknown'
     b.reasons.set(reason, (b.reasons.get(reason) ?? 0) + 1)
     for (const p of pins) b.pins.set(`${p.editSet.join('+')}-${p.droppedEdit}`, p)
@@ -277,6 +292,7 @@ export function analyzeCounterfactuals(
   for (const s of snapshots) {
     if (s.outcome !== 'rejected') continue
     totalRejected++
+    if (totalRejected > maxSnapshots) { skippedOverBudget++; continue }
     const base = evalOnce(s)
     if (base === null) { unsupported++; continue }
     if (base.confirmed) { nowConfirmed++; continue }
@@ -300,13 +316,13 @@ export function analyzeCounterfactuals(
     if (!explained) unexplained++
   }
   const summaries = [...buckets.values()].map((b): CounterfactualUnlockSummary => ({
-    editSet: b.editSet, unlockedCount: b.unlocked, totalRejected, sampleOpIds: [...b.ops].sort(),
-    byOriginalReason: Object.fromEntries([...b.reasons].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))),
+    editSet: b.editSet, unlockedCount: b.unlocked, totalRejected, sampleOpIds: [...b.ops].sort(cmpStr).slice(0, SAMPLE_OP_IDS),
+    byOriginalReason: Object.fromEntries([...b.reasons].sort(([x], [y]) => cmpStr(x, y))),
     candidateBypassPins: [...b.pins.values()],
   })).sort((x, y) => y.unlockedCount - x.unlockedCount || x.editSet.length - y.editSet.length
-    || (x.editSet.join('+') < y.editSet.join('+') ? -1 : 1))
+    || cmpStr(x.editSet.join('+'), y.editSet.join('+')))
   onStats?.({
-    totalRejected, unexplained, unsupported, replayDrift, nowConfirmed, kernelEvaluations: evals,
+    totalRejected, unexplained, unsupported, replayDrift, nowConfirmed, kernelEvaluations: evals, skippedOverBudget,
     elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
   })
   return summaries
@@ -321,5 +337,6 @@ export function rejectTuplesFromSnapshots(snapshots: readonly KernelInputSnapsho
     const key = `${t.oracle}|${t.opId}|${t.failedStage}|${t.reasonCode}`
     counts.set(key, { ...t, count: (counts.get(key)?.count ?? 0) + 1 })
   }
-  return [...counts.values()].sort((a, b) => b.count - a.count || (a.reasonCode < b.reasonCode ? -1 : 1))
+  return [...counts.values()].sort((a, b) => b.count - a.count || cmpStr(a.reasonCode, b.reasonCode)
+    || cmpStr(a.oracle, b.oracle) || cmpStr(a.opId, b.opId) || cmpStr(a.failedStage, b.failedStage))
 }

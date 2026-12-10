@@ -79,6 +79,7 @@ import {
   type ReplayVerificationResult,
 } from './exec-verify-finding-identity.ts'
 import { convertOobPromotionsToFindings, type OobCarrierRecord, type OobCustodyAttestation } from './exec-verify-oob.ts'
+import { OobPromotionOutbox } from './exec-verify-oob-outbox.ts'
 import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
 import {
   addReplayReceiptArtifact,
@@ -312,6 +313,8 @@ export class ExecVerifier extends ExecVerifierReplay {
   private readonly oobCarriersByRun = new Map<string, Map<string, OobCarrierRecord>>()
   /** SL2-01: K4 boundary tiers keyed by run then lower-cased OOB token (host memory only; never worker-writable). */
   private readonly oobCustodyBoundariesByRun = new Map<string, Map<string, OobReceiptCustodyBoundary>>()
+  /** DA2-L08 P0-1: claimed OOB promotions awaiting a confirmed finding write (run-scoped; cleared on run delete). */
+  private readonly oobPromotionOutbox = new OobPromotionOutbox()
 
   /** H-20: Record a host-observed request-side carrier for a canary token so late OOB callbacks promote reliably. */
   recordOobCarrier(runId: string, token: string, carrier: OobCarrierRecord): void {
@@ -334,6 +337,12 @@ export class ExecVerifier extends ExecVerifierReplay {
   clearOobCarriers(runId: string): void {
     this.oobCarriersByRun.delete(runId)
     this.oobCustodyBoundariesByRun.delete(runId)
+    this.oobPromotionOutbox.clear(runId)
+  }
+
+  /** Claimed OOB promotions whose finding write has not yet been confirmed (drain-end coverage gap when > 0). */
+  unackedOobPromotions(runId: string): number {
+    return this.oobPromotionOutbox.unacked(runId)
   }
 
   /**
@@ -385,7 +394,13 @@ export class ExecVerifier extends ExecVerifierReplay {
    */
   promoteReceiptOob(runId: string): number {
     let promotions: ReturnType<CanaryBroker['promoteLate']>
-    try { promotions = this.canaryBroker.promoteLate({ runId }) } catch { return 0 }
+    try {
+      promotions = this.canaryBroker.promoteLate({ runId })
+    } catch (error) {
+      // promoteLate failed before handing back any claim; still retry the unacked outbox and surface the failure.
+      console.warn(`[oob] promoteLate failed for run ${runId}: ${error instanceof Error ? error.message : String(error)}`)
+      promotions = []
+    }
     return this.convertOobPromotions(runId, promotions)
   }
 
@@ -396,6 +411,7 @@ export class ExecVerifier extends ExecVerifierReplay {
       getOobCarrier: (oobRunId, token) => this.getOobCarrier(oobRunId, token),
       getOobCustodyBoundary: (oobRunId, token) => this.getOobCustodyBoundary(oobRunId, token),
       persistReceiptFinding: (run, input) => this.persistReceiptFinding(run, input),
+      outbox: this.oobPromotionOutbox,
     }, runId, promotions)
   }
 

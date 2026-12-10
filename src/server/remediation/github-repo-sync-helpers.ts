@@ -1,4 +1,5 @@
 /** Repo identity and per-repo operation locks (split from `github-repo-sync.ts`). */
+import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const repoFullNamePattern = /^[a-zA-Z0-9_.-]{1,100}\/[a-zA-Z0-9_.-]{1,100}$/
@@ -7,8 +8,20 @@ const repoLockTails = new Map<string, Promise<void>>()
 /** Ref-count of holders currently inside `fn()` per key (stays > 0 until every holder finishes). */
 const activeRepoLockHolders = new Map<string, number>()
 
+/** Canonical clone-root identity: symlinked/relative aliases of one root must share a lock key. */
+function canonicalLockRoot(targetRootDir: string): string {
+  const resolved = resolve(targetRootDir)
+  try {
+    return realpathSync(resolved)
+  } catch (err) {
+    // Only a not-yet-created root may fall back to its lexical path; any other failure surfaces.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return resolved
+    throw err
+  }
+}
+
 function repoLockKey(targetRootDir: string, fullName: string): string {
-  return `${resolve(targetRootDir)}::${fullName.toLowerCase()}`
+  return `${canonicalLockRoot(targetRootDir)}::${fullName.toLowerCase()}`
 }
 
 export function isRepoOperationLocked(targetRootDir: string, repoSlug: string): boolean {

@@ -19,7 +19,7 @@ import type {
 } from '../../kernel/index.ts'
 import { credKey } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { redact } from '../../redact.ts'
-import type { KernelInputSnapshotRow } from '../../store.ts'
+import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
 /**
@@ -540,21 +540,22 @@ export function parseKernelInputSnapshot(json: string): KernelInputSnapshotV1 | 
   return v as unknown as KernelInputSnapshotV1
 }
 
-export interface KisStoreLike { insertKernelInputSnapshot(row: Omit<KernelInputSnapshotRow, 'id' | 'createdAt'>): KernelInputSnapshotRow }
+/** The store allocates the per-run `attemptIndex` atomically at insert time (never a process-memory counter). */
+export interface KisStoreLike { insertKernelInputSnapshot(row: KernelInputSnapshotInsert): KernelInputSnapshotRow }
 export type SaveKernelInputSnapshotResult =
   | { readonly saved: true; readonly row: KernelInputSnapshotRow }
   | { readonly saved: false; readonly reason: 'snapshot_over_cap'; readonly bytes: number }
 
 /** Sanitize + persist one capsule. Over-cap capsules are refused with a structured reason (never silently truncated). */
 export function saveKernelInputSnapshot(
-  store: KisStoreLike, snapshot: KernelInputSnapshotV1, at: { readonly runId: string; readonly attemptIndex: number },
+  store: KisStoreLike, snapshot: KernelInputSnapshotV1, at: { readonly runId: string },
 ): SaveKernelInputSnapshotResult {
   const clean = sanitizeKernelInputSnapshot(snapshot)
   const snapshotJson = JSON.stringify(recordKernelCall({ ...clean, codec: KIS_RECORD_CODEC }))
   const bytes = Buffer.byteLength(snapshotJson, 'utf8')
   if (bytes > KIS_SNAPSHOT_JSON_CEILING) return { saved: false, reason: 'snapshot_over_cap', bytes }
   const row = store.insertKernelInputSnapshot({
-    runId: at.runId, attemptIndex: at.attemptIndex, oracle: clean.oracle, opId: clean.opId, outcome: clean.outcome,
+    runId: at.runId, oracle: clean.oracle, opId: clean.opId, outcome: clean.outcome,
     reasonCode: clean.reasonCode, snapshotJson,
   })
   return { saved: true, row }

@@ -9,7 +9,8 @@
  *   - read-back: `read()` parses the written directory (`readCodingSurface`), fail-closed on malformed documents;
  *   - shared plane: `seedSharedPlane` writes the topology docs into the run-shared `/kovo-shared` plane and, once a
  *     projection ran its static layers, republishes them as `sink-hypotheses.jsonl` / `source-modules.jsonl`
- *     (`surface.shared_plane.*` line counters), whichever of projection / plane seeding happens first.
+ *     (`surface.shared_plane.*` line counters) and copies the projected JSON docs into `/kovo-shared/surface/`
+ *     (`surface.shared_plane.surface_docs`), whichever of projection / plane seeding happens first.
  */
 import type {
   RuntimeSurfaceSnapshot,
@@ -19,6 +20,7 @@ import type { LiveRoleDenialPair } from '../engine/live-role-denial-ledger.ts'
 import { publishPlaneJsonl } from '../engine/coding-swarm/shared-plane-surface.ts'
 import {
   projectCodingSurface,
+  publishSurfaceToSharedPlane,
   readCodingSurface,
   staticLeadJsonl,
   type ProjectCodingSurfaceResult,
@@ -61,6 +63,10 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
     if (projected === null || sharedDir === null) return
     for (const { file, layer, records } of staticLeadJsonl(projected))
       deps.bump(`surface.shared_plane.${layer}`, publishPlaneJsonl(sharedDir, file, records))
+    deps.bump(
+      'surface.shared_plane.surface_docs',
+      publishSurfaceToSharedPlane(projected, sharedDir),
+    )
   }
   return {
     async project(spec) {

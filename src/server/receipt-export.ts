@@ -17,13 +17,11 @@ import { isCurrentGoalRevisionFinding, projectRunFindings } from '../findings-vi
 import type { FindingsViewInputRow } from '../findings-view.ts'
 import { buildCoverageGapReport } from './discovery/audit/coverage-gaps.ts'
 import { FindingCodec } from './core/dedup/finding-codec.ts'
-import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
 import type { ProofReceipt } from './proof-receipt.ts'
-import { isZdrModeEnabled } from './redact.ts'
-import type { NamedSecret } from './redact.ts'
 import { brokerExchanges, facts as factsTable, findings as findingsTable, replaySpecs, retestRuns } from './storage/schema.ts'
 import { canonicalJson } from './core/scope/policy.ts'
 import type { Store } from './store.ts'
+import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { compositeRecordDigest, recordDigest, scrubText, sha256Hex } from './app/export/receipt-export-common.ts'
 import {
   VALID_EDGE_KINDS,
@@ -144,15 +142,13 @@ export function exportRunReceiptBundle(
     storage.assertRunTenantAccess(run.id, options.tenantId)
   }
 
-  const zdr = options.zdr ?? isZdrModeEnabled()
   const nowMs = options.now ?? Date.now()
-  const secrets = (() => {
-    try {
-      return personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds))
-    } catch {
-      return [] as NamedSecret[]
-    }
-  })()
+  // Fail closed on an unreadable persona/model keyring (never export with `secrets = []`).
+  const { zdr, secrets } = loadExportRedactionPolicy(storage, run, {
+    zdr: options.zdr,
+    extraSecrets: [],
+    context: 'receipt bundle export',
+  })
 
   const findingRows = storage.db.select().from(findingsTable).where(eq(findingsTable.runId, run.id)).all()
     .filter(row => isCurrentGoalRevisionFinding(row, run.goalRevision))

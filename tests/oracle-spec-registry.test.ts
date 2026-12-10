@@ -69,7 +69,7 @@ describe('ORACLE_SPEC_REGISTRY bijection', () => {
     const write = resolveOracleRoute('cross_tenant_write')!
     assert.deepEqual(
       write.dialects.map(d => d.mode),
-      ['write', 'delete'],
+      ['write', 'delete', 'secondary_fk_write'],
     )
     assert.deepEqual(
       resolveOracleRoute('tenancy_canary')!.dialects.map(d => d.mode),

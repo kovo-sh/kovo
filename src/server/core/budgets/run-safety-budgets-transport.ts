@@ -47,16 +47,18 @@ export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
 } as const)
 
 /**
- * Single GraphQL lexer + executable-document parser (`core/graphql/lexer.ts`): physical CPU/stack bounds on one
- * attacker-controlled document. `maxDocumentChars` bounds the source scanned (parity with the per-request GraphQL body
- * DoS guard), `maxTokens` the significant tokens lexed, `maxNestingDepth` the recursive-descent depth (selection sets,
- * input values, list types), and `maxFragmentExpansions` the root-selection visits while resolving fragment spreads.
- * Never silent: hitting any bound returns `{ ok: false, truncated: true }` so every caller fails closed.
+ * Single GraphQL lexer + executable-document parser bounds. Defined beside the parser (`core/graphql/lexer.ts` is
+ * kernel-reachable and may not value-import this registry); re-exported here so the run-safety registry lists it.
  */
-// kovo-cap: physical:GRAPHQL_DOCUMENT_PARSE_BUDGETS (per-document CPU/stack bounds; overflow fails closed truncated)
-export const GRAPHQL_DOCUMENT_PARSE_BUDGETS = Object.freeze({
-  maxDocumentChars: 64 * 1024,
-  maxTokens: 8_192,
-  maxNestingDepth: 24,
-  maxFragmentExpansions: 8_192,
+export { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../graphql/lexer.ts'
+
+/**
+ * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags
+ * are scanned only inside the first `maxScanChars` of the body, and the tag regexes bound each interior to
+ * 1,024 chars (`[^<>]{0,1024}`), so a hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning
+ * (`KOVO_CSRF_HTML_SCAN_TRUNCATED`) carrying the full body length.
+ */
+// kovo-cap: physical:CSRF_HTML_SCAN_BUDGETS (bounded HTML prefix + tag interior; clipped scans warn with full length)
+export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
+  maxScanChars: 64 * 1024,
 } as const)

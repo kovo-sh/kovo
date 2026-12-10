@@ -385,6 +385,29 @@ export function originMatchesAttachment(origin: string, pattern: string): boolea
   return host === suffix || host.endsWith(`.${suffix}`)
 }
 
+/**
+ * RFC 6265 §5.1.4 default-path: the request path's directory (everything before its right-most `/`), or `/` when
+ * the request path is empty, not absolute, or has no directory beyond the root.
+ */
+export function defaultCookiePath(requestPath: string): string {
+  if (!requestPath.startsWith('/')) return '/'
+  const lastSlash = requestPath.lastIndexOf('/')
+  return lastSlash <= 0 ? '/' : requestPath.slice(0, lastSlash)
+}
+
+/**
+ * RFC 6265 §5.4 step 2: longer (more specific) cookie paths first; stable for equal lengths. A rotated
+ * path-scoped cookie therefore always precedes a stale same-name root cookie in the `Cookie` header.
+ */
+export function orderCookiesByPathSpecificity<T extends { path: string }>(
+  cookies: readonly T[],
+): T[] {
+  return cookies
+    .map((cookie, index) => ({ cookie, index }))
+    .sort((a, b) => b.cookie.path.length - a.cookie.path.length || a.index - b.index)
+    .map(entry => entry.cookie)
+}
+
 function cookieAppliesToOrigin(
   cookie: PersonaCookieRecord,
   origin: URL,
@@ -464,10 +487,13 @@ export function frameForSessionOrigin(
   }
 
   const allowedCookieNames = attachment?.cookies ? new Set(attachment.cookies) : null
-  const cookies = (bundle.cookies ?? []).filter(cookie => {
-    if (allowedCookieNames && !allowedCookieNames.has(cookie.name)) return false
-    return cookieAppliesToOrigin(cookie, parsedOrigin, false)
-  })
+  // The frame serves every request path on `origin`, so path scope is ordered (never dropped) here.
+  const cookies = orderCookiesByPathSpecificity(
+    (bundle.cookies ?? []).filter(cookie => {
+      if (allowedCookieNames && !allowedCookieNames.has(cookie.name)) return false
+      return cookieAppliesToOrigin(cookie, parsedOrigin, false)
+    }),
+  )
 
   const headers = mergeHeadersCaseInsensitive(bundle.headers, attachment?.headers)
   if (cookies.length) {

@@ -251,7 +251,8 @@ export class CodingProveHost {
           confirmed: false,
           pathTemplate,
           failedStage: 'sandbox_api_misuse',
-          reasonCode: 'sandbox_api_misuse',
+          // The specific misuse (`browser_unavailable`, ...) stays the code; the coarse bucket is `errorClass`.
+          reasonCode: err.reasonCode,
           errorClass: 'script_error',
           hint: err.reasonCode === 'sandbox_api_misuse' ? msg : `${err.reasonCode}: ${msg}`,
           errorLine: scriptLineOf(err, filename),
@@ -262,9 +263,10 @@ export class CodingProveHost {
           confirmed: false,
           pathTemplate,
           failedStage: 'http_error',
-          reasonCode: 'http_error',
+          reasonCode: err.reasonCode,
           errorClass: 'http_error',
           hint: `${err.reasonCode}: ${msg}`,
+          errorLine: scriptLineOf(err, filename),
         }
       }
       const code = err instanceof ExploreStateError ? err.reasonCode : 'script_error'
@@ -301,6 +303,7 @@ export class CodingProveHost {
         failedStage: reasonCode,
         reasonCode,
         hint,
+        preflightRefused: true,
       },
     })
     if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {

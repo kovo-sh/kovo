@@ -183,7 +183,12 @@ function memoryStore(): KisStoreLike & {
     rows,
     events,
     insertKernelInputSnapshot(r) {
-      const row = { ...r, id: `kis_${rows.length + 1}`, createdAt: '2026-12-08T00:00:00.000Z' }
+      const row = {
+        ...r,
+        id: `kis_${rows.length + 1}`,
+        attemptIndex: rows.length,
+        createdAt: '2026-12-08T00:00:00.000Z',
+      }
       rows.push(row)
       return row
     },
@@ -209,7 +214,7 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
       LEGACY_RBAC_SNAPSHOT.facts[1]!,
     ],
   }
-  const saved = saveKernelInputSnapshot(store, snapshot, { runId: 'run_c', attemptIndex: 0 })
+  const saved = saveKernelInputSnapshot(store, snapshot, { runId: 'run_c' })
   assert.equal(saved.saved, true)
   const json = store.rows[0]!.snapshotJson
   assert.ok(

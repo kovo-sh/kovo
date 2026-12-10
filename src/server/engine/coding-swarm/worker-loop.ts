@@ -46,11 +46,11 @@ import {
   proveGuardAnchorOf,
   proveScriptSourceOf,
   renderExploreDifferentialFacts,
-  renderExploreRun,
   renderProveRun,
   statusBucketOf,
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
+import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { toolCallTranscriptMetadata } from './transcript-tool-calls.ts'
 import {
   dispatchCodingSwarmToolCall,
@@ -61,7 +61,12 @@ import {
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
-import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  errorSummary,
+  kovoRunHostError,
+  WorkerScratch,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { spillOversizedOutput } from './spill-output.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
@@ -210,7 +215,8 @@ class MinimalCodingWorker {
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
-    kovoRun: (argv, stdin) => this.kovoRun(argv, stdin),
+    kovoRun: async (argv, stdin) =>
+      this.scratch.stageKovoRun(await this.kovoRun(argv, stdin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.kovoBoard(argv, stdin),
     shell: (command, argv, stdin) => this.shell(command, argv, stdin),
     pipeBuiltin: (output, filterArgv) => this.pipeBuiltin(output, filterArgv),
@@ -568,12 +574,12 @@ class MinimalCodingWorker {
     return r
   }
 
-  /** `kovo-run`: explore (one zero-custody round) or `--prove` (two kernel-settled rounds). */
+  /** `kovo-run`: help (any role), explore (one zero-custody round) or `--prove` (two kernel-settled rounds). */
   private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
+    const help = kovoRunHelpOf(argv) // zero-LLM registry help, audit mode too: no parse, script, round or egress
+    if (help !== null) return help
     const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter)
     if (refused !== null) return refused
-    const help = kovoRunHelpOf(argv) // zero-LLM registry help: no parse, script or round
-    if (help !== null) return help
     const args = parseKovoRunArgv(argv)
     if (typeof args === 'string') {
       this.counter('tool.invalid_args')
@@ -600,7 +606,7 @@ class MinimalCodingWorker {
     this.progress?.noteExplore()
     let out: ExploreScriptOutcome
     try {
-      const archive = this.scratch.exploreArchive()
+      const archive = this.scratch.exploreArchive(id)
       out = await rt.kernel.runExploreScript({
         script,
         archive,
@@ -608,18 +614,17 @@ class MinimalCodingWorker {
       })
     } catch (err) {
       this.counter('kovo_run.error')
-      return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
+      return kovoRunHostError('kovo-run: host error: ', err)
     }
     const coverage = this.recordRunExchanges(out.exchanges)
     const diff = renderExploreDifferentialFacts(out.exchanges, rt.personas?.length ?? 0)
     if (diff !== undefined) rt.telemetry.recordCounter('coding_swarm.explore.delta_surfaced')
-    const text =
-      diff === undefined ? renderExploreRun(id, out) : `${renderExploreRun(id, out)}\n${diff}`
+    const text = renderExploreOutput(id, out, diff, this.scratch.shared, a.json)
     try {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
-      return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+      return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
     }
     try {
       const { appended, dropped } = appendProbeCoverage(this.scratch.shared, coverage)
@@ -628,7 +633,7 @@ class MinimalCodingWorker {
         rt.telemetry.recordCounter('coding_swarm.probe_coverage.dropped_at_ceiling', dropped)
     } catch (err) {
       this.counter('kovo_run.probe_coverage_error')
-      return { exitCode: 1, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+      return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
     }
     return { exitCode: out.exitCode, text }
   }
@@ -697,13 +702,10 @@ class MinimalCodingWorker {
     // The worker's explore `kovo.state`, frozen once for both rounds (unreadable state fails closed, never reset).
     let stateSnapshot: Readonly<Record<string, unknown>>
     try {
-      stateSnapshot = readExploreStateSnapshot(this.scratch.exploreArchive().scratchDir)
+      stateSnapshot = readExploreStateSnapshot(this.scratch.root)
     } catch (err) {
       this.counter('prove.state_snapshot_error')
-      return {
-        exitCode: 1,
-        text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}`,
-      }
+      return kovoRunHostError('kovo-run --prove: explore kovo.state unreadable: ', err)
     }
     if (!args.dryRun) this.progress?.noteProve(this.turns)
     let outcome: ProofScriptOutcome
@@ -722,7 +724,7 @@ class MinimalCodingWorker {
       })
     } catch (err) {
       this.counter('prove.error')
-      return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
+      return kovoRunHostError('kovo-run --prove: kernel error: ', err)
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const req = { oracle, dryRun: args.dryRun, ...(args.mode ? { mode: args.mode } : {}) }

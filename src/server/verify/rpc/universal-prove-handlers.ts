@@ -50,6 +50,7 @@ import {
 import type { FindingSink } from '../finding-sink.ts'
 import { agentProofAttribution } from '../inline/exec-verify-finding-identity.ts'
 import {
+  forkedQueryCarrierOf,
   ownsCapturedSlotSeed,
   resolveProveCaptures,
   type ProveCaptureTemplate,
@@ -726,6 +727,7 @@ export async function handleUniversalProve(
     id => host.capturedTemplate?.(id),
     () => host.bump('rpc.universal_prove.capture_forked'),
     ownsCapturedSlotSeed(op, rawArgs),
+    forkedQueryCarrierOf(op),
   )
   const legacy = host.legacyHost
   if (op === 'prove.isolation' || op === 'prove.accessBoundary') {

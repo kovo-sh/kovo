@@ -25,6 +25,12 @@ import { isRegExp } from 'node:util/types'
 
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
+/** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
+const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'match',
+  'maxBundles',
+  'contextChars',
+])
 const KOVO_FETCH_PAGE_BUNDLES_USAGE =
   'await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? })'
 
@@ -88,12 +94,22 @@ interface KovoPageBundleFile {
   readonly bodyTruncated: boolean
 }
 
-/** Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed. */
+/** One body to archive: what it is, where it came from (url + persona NAME) and whether the response was clipped. */
+export interface PageBundleSaveInput {
+  readonly kind: 'html' | 'js'
+  readonly body: string
+  readonly url: string
+  readonly persona: string
+  /** The fetched response body was already clipped upstream (before the archive's own ceiling). */
+  readonly upstreamTruncated: boolean
+}
+
+/**
+ * Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed, and appends
+ * its `{url, persona, path, bytes, bodyTruncated}` line to `bundles/index.jsonl`.
+ */
 export interface PageBundleArchive {
-  save(
-    kind: 'html' | 'js',
-    body: string,
-  ): { readonly path: string; readonly bytes: number; readonly clipped: boolean }
+  save(input: PageBundleSaveInput): Omit<KovoPageBundleFile, 'url'>
 }
 
 export type KovoFetchPageBundles = (
@@ -275,6 +291,14 @@ export function kovoFetchPageBundles(
         KOVO_FETCH_PAGE_BUNDLES_USAGE,
       )
     }
+    const unknownKeys = opts ? Object.keys(opts).filter(k => !PAGE_BUNDLE_OPTION_KEYS.has(k)) : []
+    if (unknownKeys.length > 0) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.fetchPageBundles: unknown opts key(s) ${unknownKeys.join(', ')}; valid keys: ` +
+          [...PAGE_BUNDLE_OPTION_KEYS].join(', '),
+        KOVO_FETCH_PAGE_BUNDLES_USAGE,
+      )
+    }
     const b = PAGE_BUNDLE_BUDGETS
     const maxBundles = boundedInt(opts?.maxBundles, b.defaultBundles, b.bundleCeiling, 'maxBundles')
     const ctxChars = boundedInt(
@@ -320,9 +344,9 @@ export function kovoFetchPageBundles(
     const bundleFiles: KovoPageBundleFile[] = []
     const persist = (url: string, kind: 'html' | 'js', view: PageResponseView) => {
       if (!archive || view.body.length === 0) return
-      const saved = archive.save(kind, view.body)
-      const bodyTruncated = saved.clipped || view.bodyTruncated === true
-      bundleFiles.push({ url, path: saved.path, bytes: saved.bytes, bodyTruncated })
+      const upstreamTruncated = view.bodyTruncated === true
+      const saved = archive.save({ kind, body: view.body, url, persona, upstreamTruncated })
+      bundleFiles.push({ url, ...saved })
     }
     persist(pagePath, 'html', page)
     for (const f of fetched) persist(f.url, 'js', f.view)

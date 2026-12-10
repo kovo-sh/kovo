@@ -439,6 +439,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
     const hostsToResolve = new Map<
       string,
       {
+        hostname: string
         origin: string
         method: string
         path: string
@@ -454,8 +455,10 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       )
       if (state.openReason) throw new BrokerCircuitOpen(origin, state.openReason)
       countsByOrigin.set(origin, (countsByOrigin.get(origin) ?? 0) + 1)
-      if (!hostsToResolve.has(prepared.url.hostname)) {
-        hostsToResolve.set(prepared.url.hostname, {
+      // Keyed by origin (scheme + host + port): every distinct port is validated (Docker control-port deny).
+      if (!hostsToResolve.has(origin)) {
+        hostsToResolve.set(origin, {
+          hostname: prepared.url.hostname,
           origin,
           method: req.method,
           path: req.pathAndQuery,
@@ -469,9 +472,9 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
     const dnsDeadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
     const resolvedByHost = new Map<string, PublicAddress[]>()
     await Promise.all(
-      [...hostsToResolve.entries()].map(async ([hostname, ctx]) => {
+      [...hostsToResolve.entries()].map(async ([originKey, ctx]) => {
         const addrs = await this.resolveAndCheckAddresses(
-          hostname,
+          ctx.hostname,
           grant,
           dnsDeadline,
           ctx.origin,
@@ -482,7 +485,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
             secrets: ctx.secrets,
           },
         )
-        resolvedByHost.set(hostname, addrs)
+        resolvedByHost.set(originKey, addrs)
       }),
     )
     signal.throwIfAborted()
@@ -516,7 +519,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
               signal,
               {
                 bypassConcurrency: false,
-                preResolvedAddresses: resolvedByHost.get(prepared.url.hostname),
+                preResolvedAddresses: resolvedByHost.get(prepared.initialOrigin),
                 raceBurst: true,
                 ...(raceBarrier ? { raceBarrier } : {}),
               },

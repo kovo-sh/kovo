@@ -101,7 +101,7 @@ async function openInteractiveCaptureResources(
   interactivePolicy: InteractiveCapturePolicy,
   onRequest: InteractiveRequestObserver['onRequest'],
 ): Promise<InteractiveCaptureResources> {
-  const { allowLocalLab, viewport } = geometry
+  const { viewport } = geometry
   let proxy: EgressLoopbackProxy | undefined
   let browser: PlaywrightBrowserLike | undefined
   let context: PlaywrightContextLike | undefined
@@ -110,8 +110,7 @@ async function openInteractiveCaptureResources(
   const launch = options.launchBrowser ?? host.launchDefaultBrowserSessionChromium
   try {
     proxy = await host.createInteractiveCaptureProxy({
-      allowLocalLab,
-      scopePolicy: options.scopePolicy,
+      policy: interactivePolicy,
       resolveHost: options.resolveHost,
     })
     browser = await launch(buildPlaywrightChromiumLaunchOptions())
@@ -364,11 +363,12 @@ export async function runInteractiveLoginCapture(
   const createdAt = Date.now()
   const expiresAt = createdAt + ttlMs
 
-  const interactivePolicy = {
-    allowLocalLab,
-    ...(options.scopePolicy ? { scopePolicy: options.scopePolicy } : {}),
-  }
   const initialAllowedOrigins = [targetUrl.origin, ...(options.allowedOrigins ?? [])]
+  const interactivePolicy: InteractiveCapturePolicy = {
+    allowLocalLab,
+    targetOrigins: [...initialAllowedOrigins, ...(options.idpOrigins ?? [])],
+    scopePolicy: options.scopePolicy,
+  }
   const visitedDocOrigins = new Set<string>()
   const recordVisitedUrl = createVisitedUrlRecorder(visitedDocOrigins, allowLocalLab)
   recordVisitedUrl(targetUrl.origin)

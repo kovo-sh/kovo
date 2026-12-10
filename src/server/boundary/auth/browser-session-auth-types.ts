@@ -18,7 +18,10 @@ import type {
 
 export type BrowserSessionChromiumLaunchOptions = Readonly<PlaywrightChromiumLaunchOptions>
 
-export type BrowserSessionRefreshBlockedCode = 'VERIFY_PATH_MODIFIED' | 'SCOPE_POLICY_REQUIRED'
+export type BrowserSessionRefreshBlockedCode =
+  | 'VERIFY_PATH_MODIFIED'
+  | 'SCOPE_POLICY_REQUIRED'
+  | 'VERIFY_PATH_REQUIRED'
 
 export class BrowserSessionRefreshBlockedError extends Error {
   readonly code: BrowserSessionRefreshBlockedCode
@@ -150,7 +153,10 @@ export interface RefreshBrowserSessionOptions {
   modifiedPaths: readonly string[] | ReadonlySet<string>
   /** Explicit flag indicating `verifyPath` was modified by the active run; refuses automated refresh (REQUIRED). */
   verifyPathModifiedByRun: boolean
-  /** Optional path on targetOrigin to visit so client JS SDK refreshes tokens (default '/'). */
+  /**
+   * Path on targetOrigin to visit so the client JS SDK refreshes tokens. When absent, the same-origin
+   * `livenessCalibration.url` is used; with neither, refresh fails with `VERIFY_PATH_REQUIRED` (never `loginUrl` / `/`).
+   */
   verifyPath?: string
   loginUrl?: string | undefined
   livenessCalibration?: BrowserLivenessCalibration | undefined

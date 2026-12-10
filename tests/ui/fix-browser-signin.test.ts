@@ -146,7 +146,7 @@ test('R3-H-3 strict refresher policy auto-admits apex <-> www. sibling while kee
 })
 
 test('Interactive capture policy allows public HTTPS SSO/CDNs while strictly blocking SSRF/metadata/loopback/private IPs', () => {
-  const publicPolicy = { allowLocalLab: false }
+  const publicPolicy = { allowLocalLab: false, targetOrigins: ['https://www.dyad.sh'], scopePolicy: undefined }
 
   assert.equal(
     evaluateInteractiveCaptureOrigin(publicPolicy, 'https://www.dyad.sh', 'GET', new URL('https://www.dyad.sh/')).allowed,
@@ -182,10 +182,8 @@ test('Interactive capture policy allows public HTTPS SSO/CDNs while strictly blo
 
   // Even in local-lab mode, cloud metadata MUST remain blocked
   const metadataUrl = new URL('http://169.254.169.254/latest/meta-data/')
-  assert.equal(
-    evaluateInteractiveCaptureOrigin({ allowLocalLab: true }, metadataUrl.origin, 'GET', metadataUrl).allowed,
-    false,
-  )
+  const labPolicy = { allowLocalLab: true, targetOrigins: [], scopePolicy: undefined }
+  assert.equal(evaluateInteractiveCaptureOrigin(labPolicy, metadataUrl.origin, 'GET', metadataUrl).allowed, false)
 })
 
 test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same-apex app origins, and IdP origins cleanly', () => {
@@ -417,6 +415,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       projectId: project.id,
       targetOrigin: apexOrigin,
       allowedOrigins: [apexOrigin, academyOrigin],
+      // B5: a local-lab IdP resolving to loopback is reachable only as an explicitly approved IdP origin.
+      idpOrigins: [idpOrigin],
       allowLocalLab: true,
       ttlMs: 60_000,
       resolveHost,

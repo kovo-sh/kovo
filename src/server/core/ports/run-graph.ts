@@ -76,6 +76,7 @@ const SEAM_COUNTERS = [
   'swarm.sibling_sweep.spawned',
   // C19 W1 review-lead escrow seam edges (C19-E1..E7).
   'seam.lead.tapped',
+  'seam.lead.kis_unbound',
   'seam.lead.flushed',
   'seam.lead.evaluated',
   'seam.lead.admitted',

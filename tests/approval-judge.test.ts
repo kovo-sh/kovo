@@ -184,10 +184,26 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
     pathAndQuery: '/graphql',
     personaHandle: 'user_a',
     bodyPreview: '{"query":"query { viewer { id } }"}',
+    confirmedGraphqlEndpoints: ['/graphql'],
     llmCall,
   })
   assert.equal(authGraphqlQuery.decision, 'approve')
   assert.equal(authGraphqlQuery.decidedBy, 'auto-review:rule')
+
+  // Cold start: the same read on an unconfirmed `/graphql` is a write and reaches the Safety Judge (no path fast path).
+  const coldGraphqlQuery = await evaluateTier3Approval({
+    policy: 'auto_review',
+    origin: 'https://api.example.com',
+    method: 'POST',
+    pathAndQuery: '/graphql',
+    personaHandle: 'user_a',
+    bodyPreview: '{"query":"query { viewer { id } }"}',
+    llmCall,
+  })
+  assert.equal(coldGraphqlQuery.decision, 'escalate_human')
+  assert.equal(coldGraphqlQuery.stage, 'safety_judge')
+  assert.equal(llmCalls, 1)
+  llmCalls = 0
 
   const patternMatch = await evaluateTier3Approval({
     policy: 'auto_review',

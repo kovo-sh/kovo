@@ -20,3 +20,9 @@ export declare function createDagMergeTrain(opts: {
   readonly lockTimeoutMs: number
   readonly lockPollMs: number
 }): MergeTrain
+/** `key=value` failed_jobs= / failed_tests= lines appended to `main-red.lock`. */
+export declare function redLockFields(diag: {
+  readonly failedJobs: readonly string[]
+  readonly failedTests: readonly string[]
+  readonly error: string
+}): string

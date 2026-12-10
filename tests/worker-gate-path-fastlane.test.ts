@@ -47,7 +47,10 @@ function fixture(t: TestContext) {
     'test-tiers.ts',
     'check-kernel-review.ts',
     'check-worker-brief.mjs',
+    'lib/preflight-test-select.ts',
+    'lib/test-impact.ts',
   ]) {
+    mkdirSync(dirname(join(repo, 'scripts', name)), { recursive: true })
     symlinkSync(join(root, 'scripts', name), join(repo, 'scripts', name))
   }
   for (const name of ['worker-gate.sh', 'check-agents-md-size.ts', 'check-skill-read-limits.ts']) {
@@ -67,6 +70,7 @@ function fixture(t: TestContext) {
   git('symbolic-ref', 'HEAD', 'refs/heads/feature')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    KOVO_GATE_FIXTURE_REPO: '1',
     KOVO_GATE_FULL: '0',
     KOVO_GATE_SLICED: '1',
     KOVO_GATE_SHARD_NODES: '0',

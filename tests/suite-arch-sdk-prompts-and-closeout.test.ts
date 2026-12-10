@@ -255,7 +255,12 @@ describe('C2 thin-client worker SDK', async () => {
         if (hardened) assert.deepEqual(boundary.missingEvidence, ['variant_crossed'])
         agree(boundary.ok, boundary.claim as unknown as VerifyClaim)
 
-        const diff = await ctx.prove_boolean_or_timing_diff({ control: '/diff?view=user', variant: '/diff?view=admin', mode: 'boolean', rounds: 3 })
+        const diff = await ctx.prove_boolean_or_timing_diff({
+          control: { path: '/diff?view=user' },
+          variant: { path: '/diff?view=admin' },
+          mode: 'boolean',
+          rounds: 3,
+        })
         assert.equal(diff.ok, !hardened, diff.missingEvidence.join(','))
         agree(diff.ok, diff.claim as unknown as VerifyClaim)
 
@@ -335,7 +340,7 @@ return ctx.result({ title: 'Mass assignment balance overwrite' })
       {
         name: 'diff.ts',
         code: `
-const proof = await ctx.prove_boolean_or_timing_diff({ control: '/diff?view=user', variant: { path: '/diff?view=admin' }, mode: 'boolean', rounds: 3 })
+const proof = await ctx.prove_boolean_or_timing_diff({ control: { path: '/diff?view=user' }, variant: { path: '/diff?view=admin' }, mode: 'boolean', rounds: 3 })
 if (!proof.ok) throw new Error(proof.missingEvidence.join(','))
 return ctx.result({ title: 'Admin view boolean differential' })
 `,

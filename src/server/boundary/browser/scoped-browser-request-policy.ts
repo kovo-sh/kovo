@@ -3,12 +3,18 @@ import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { evaluateBrowserScopeRequest, originRoleFor } from '../../core/scope/policy.ts'
+import {
+  detectMethodOverride,
+  evaluateBrowserScopeRequest,
+  originRoleFor,
+} from '../../core/scope/policy.ts'
 import {
   graphqlMutationRootFields,
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { isIpLiteralHost } from '../../public-suffix.ts'
+import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
@@ -198,6 +204,13 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   }
   const hostAndPort = parsed.host.toLowerCase()
   const hostOnly = parsed.hostname.toLowerCase()
+  // B5: host-only / wildcard patterns name a public HTTPS host: they match port 443 only (never every port) and
+  // never grant a loopback/private address (an explicit `scheme://host:port` entry or the allowlist must name it).
+  const bareHost = hostOnly.replace(/^\[|\]$/g, '')
+  const localHost =
+    isLoopbackLiteral(bareHost) ||
+    (isIpLiteralHost(bareHost) && classifyDetailedAddress(bareHost) !== 'public')
+  const hostPatternEligible = !localHost && effectiveAssetPort(parsed) === 443
   for (const raw of scope.origins ?? []) {
     const pattern = raw.trim().toLowerCase()
     if (!pattern || pattern === '*' || pattern === '*/*') continue
@@ -211,13 +224,19 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
     }
     if (pattern.startsWith('*.')) {
       const bare = pattern.slice(2)
-      if (!bare) continue
+      if (!bare || !hostPatternEligible) continue
       if (hostOnly !== bare && hostOnly.endsWith(`.${bare}`)) return true
       continue
     }
-    if (pattern === hostAndPort || pattern === hostOnly) return true
+    if (pattern === hostOnly && hostPatternEligible) return true
+    if (pattern !== hostOnly && pattern === hostAndPort && !localHost) return true
   }
   return false
+}
+
+function effectiveAssetPort(url: URL): number {
+  if (url.port) return Number(url.port)
+  return url.protocol === 'https:' ? 443 : 80
 }
 
 /** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */
@@ -267,7 +286,7 @@ export function isReadOnlyProtocolPost(input: {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Operations that end or irreversibly alter the test account's session (logout, account/org teardown, credential
+ * Body operation names that end or irreversibly alter the test account's session (logout, account/org teardown, credential
  * or MFA reset, plan cancellation, ownership transfer). Split into narrow families so no single pattern mixes
  * vocabulary; {@link isSessionDestructiveText} is the one predicate every caller uses.
  */
@@ -279,7 +298,7 @@ export const SESSION_DESTRUCTIVE_PATTERNS: readonly RegExp[] = [
   /transfer.?ownership/i,
 ]
 
-/** True when free text (URL path, operation name, control label) names a session-destructive operation. */
+/** True when an operation name or control label (never a URL path) names a session-destructive operation. */
 export function isSessionDestructiveText(text: string | null | undefined): boolean {
   if (!text) return false
   return SESSION_DESTRUCTIVE_PATTERNS.some(re => re.test(text))
@@ -312,22 +331,25 @@ function bodyOperationNames(body: string | null | undefined): string[] {
 }
 
 /**
- * Hard-abort reason for a `safe_interactive` request: every `DELETE`, and any request whose path, query, or
- * operation name is session-destructive. `null` = not destructive.
+ * Hard-abort reason for a `safe_interactive` request: every request whose effective verb is `DELETE` (the literal
+ * verb or any method-override carrier — header, `_method` query/form/JSON/multipart field, resolved by the
+ * canonical {@link detectMethodOverride}), any body the override scan cannot fully classify, and any body operation
+ * name that is session-destructive. URL paths are never matched against vocabulary. `null` = not destructive.
  */
 export function harvestDestructiveReason(input: {
   method: string
   url: URL
+  headers?: Record<string, string | string[] | undefined> | undefined
   body?: string | null
 }): string | null {
-  if (input.method.toUpperCase() === 'DELETE') return 'harvest_delete_blocked'
-  let pathAndQuery = `${input.url.pathname}${input.url.search}`
-  try {
-    pathAndQuery = decodeURIComponent(pathAndQuery)
-  } catch {
-    /* keep raw */
-  }
-  if (isSessionDestructiveText(pathAndQuery)) return 'harvest_session_destructive'
+  const override = detectMethodOverride({
+    method: input.method,
+    pathAndQuery: `${input.url.pathname}${input.url.search}`,
+    ...(input.headers ? { headers: input.headers } : {}),
+    body: input.body ?? null,
+  })
+  if (override.effectiveMethod === 'DELETE') return 'harvest_delete_blocked'
+  if (override.hasOverrideRisk && !override.hasOverride) return 'harvest_override_unscannable'
   if (bodyOperationNames(input.body).some(isSessionDestructiveText))
     return 'harvest_session_destructive'
   return null
@@ -392,7 +414,12 @@ export function classifyBrowserHttpRequest(input: {
   const harvestMode = effectiveHarvestMode(input.harvestMode, input.tier)
   if (harvestMode === 'safe_interactive') {
     // Deny-only tightening: evaluated before (and never widening) the scope-policy decision.
-    const destructive = harvestDestructiveReason({ method, url: parsed, body: input.body ?? null })
+    const destructive = harvestDestructiveReason({
+      method,
+      url: parsed,
+      headers: input.headers,
+      body: input.body ?? null,
+    })
     if (destructive) {
       return { allowed: false, assetHydration: false, readOnlyGraphql: false, reason: destructive }
     }

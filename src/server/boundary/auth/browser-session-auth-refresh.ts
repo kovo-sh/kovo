@@ -14,6 +14,7 @@ import {
   writeBrowserSessionCredentialFile,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
+import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type {
   createBrowserSessionProxy,
@@ -79,6 +80,27 @@ export interface BrowserSessionRefreshHost {
 }
 
 /**
+ * The ONE refresh verify-path resolver: an explicit operator `verifyPath`, else the path of a same-origin captured
+ * liveness calibration URL. It never falls back to `loginUrl` (a login page renders `2xx` for a dead session) or `/`:
+ * with neither, the refresh fails closed with a typed `VERIFY_PATH_REQUIRED` refusal.
+ */
+export function resolveRefreshVerifyPath(
+  explicit: string | undefined,
+  calibration: BrowserLivenessCalibration | undefined,
+  targetOrigin: string,
+): string {
+  if (explicit !== undefined && explicit.trim()) return normalizeVerifyPath(explicit)
+  const calibrated = calibration && URL.canParse(calibration.url) ? new URL(calibration.url) : null
+  if (calibrated && calibrated.origin === new URL(targetOrigin).origin) {
+    return normalizeVerifyPath(`${calibrated.pathname}${calibrated.search}`)
+  }
+  throw new BrowserSessionRefreshBlockedError(
+    'Refusing browser session refresh: no explicit verifyPath and no same-origin liveness calibration URL.',
+    'VERIFY_PATH_REQUIRED',
+  )
+}
+
+/**
  * Load a persisted Playwright `storageState` into a fresh headless Chromium context routed
  * through `EgressGateway.createLoopbackProxy`, navigate to `targetOrigin + verifyPath`, wait
  * briefly so the app's own JS SDK rotates any short-lived JWT/session cookies, persist the
@@ -101,7 +123,6 @@ export async function refreshBrowserSessionWith(
   throwIfRefreshAborted(signal, 'before start')
   const allowLocalLab = Boolean(options.allowLocalLab)
   const targetUrl = normalizeTargetOrigin(options.targetOrigin, allowLocalLab)
-  const verifyPath = normalizeVerifyPath(options.verifyPath)
   // R3-08 / R4-H-3: ScopePolicy is ALWAYS required unconditionally (zero test-only bypass flags).
   const effectiveScopePolicy = options.scopePolicy
   if (
@@ -121,6 +142,11 @@ export async function refreshBrowserSessionWith(
       'VERIFY_PATH_MODIFIED',
     )
   }
+  const verifyPath = resolveRefreshVerifyPath(
+    options.verifyPath,
+    options.livenessCalibration,
+    targetUrl.origin,
+  )
   if (
     options.verifyPathModifiedByRun ||
     isVerifyPathModifiedByRun(verifyPath, targetUrl.origin, options.modifiedPaths)
@@ -262,30 +288,30 @@ export async function refreshBrowserSessionWith(
     })
 
     // Merge newly observed headers over prior headers (fresh wins), per origin and flat.
+    // Prior bearers already expired at `nowMs` and un-re-observed CSRF headers never shadow fresh storage tokens.
+    const nowMs = Date.now()
     const { observedHeaders: mergedHeaders, observedHeadersByOrigin: mergedByOrigin } =
       mergeRefreshObservedHeaders({
         targetOrigin: targetUrl.origin,
+        nowMs,
         priorObservedHeaders: options.priorObservedHeaders,
         priorObservedHeadersByOrigin: options.priorObservedHeadersByOrigin,
         freshObservedHeaders: observedHeaders,
         freshObservedHeadersByOrigin: observedHeadersByOrigin,
-        storageJwt: () =>
+        storageJwt: priorTargetHeaders =>
           wireTruthStorageBearer({
             targetOrigin: targetUrl.origin,
             origins: observedOrigins,
             freshStorage: freshStorageState,
             priorStorage: filteredInputStorageState,
             freshHeaders: observedHeadersByOrigin[targetUrl.origin] ?? {},
-            priorHeaders:
-              options.priorObservedHeadersByOrigin?.[targetUrl.origin] ??
-              options.priorObservedHeaders,
+            priorHeaders: priorTargetHeaders,
           }),
       })
 
     // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential,
     // whether the app sends it as a header or holds it in a (scope-filtered) cookie. With no live JWT observed
     // this time, the previously captured refresh point stands.
-    const nowMs = Date.now()
     const expRefresh = deriveExpRefreshSchedule(
       [...Object.values(mergedHeaders), ...freshStorageState.cookies.map(cookie => cookie.value)],
       nowMs,

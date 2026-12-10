@@ -43,6 +43,8 @@ export interface RawFactExchangeInput {
   readonly status?: number | null
   readonly entityId?: string | null
   readonly requestHeaders?: Readonly<Record<string, string>> | null
+  /** Broker / vault-attested custody auth header names for this exchange (names only; shaping names drop fail-closed). */
+  readonly attestedAuthHeaders?: readonly string[] | null
   readonly requestBody?: string | null
   readonly requestJson?: unknown
   readonly responseHeaders?: Readonly<Record<string, string>> | null
@@ -96,6 +98,8 @@ export interface FactExchange {
   readonly entityId: string | null
   readonly objectIds: readonly string[]
   readonly requestHeaders: Readonly<Record<string, string>>
+  /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
+  readonly attestedAuthHeaders: readonly string[]
   readonly requestBody: string | null
   readonly requestJson: unknown
   readonly args: Readonly<Record<string, unknown>>

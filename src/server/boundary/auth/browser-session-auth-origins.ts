@@ -3,6 +3,8 @@
  * scoping (split from `browser-session-auth.ts`).
  */
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts'
 import {
   isIpLiteralHost,
   isMultiTenantPublicSuffix,
@@ -281,6 +283,66 @@ export function isVerifyPathModifiedByRun(
     if (canonicalEntry === canonicalVerify) return true
     const entryPathname = normalizePathnameForMatch(canonicalEntry.split('?', 1)[0] ?? '/')
     if (entryPathname === verifyPathname) return true
+  }
+  return false
+}
+
+/** Interactive-capture egress policy: `targetOrigins` are the operator-granted origins (target, allowlist, IdPs). */
+export interface InteractiveCaptureOriginPolicy {
+  readonly allowLocalLab: boolean
+  readonly targetOrigins: readonly string[]
+  /** Explicit `undefined` = no ScopePolicy layer (target grants come from `targetOrigins` alone). */
+  readonly scopePolicy: ScopePolicy | undefined
+}
+
+/**
+ * Exact operator-granted origin: an initial/allowlisted target or approved IdP origin, its apex <-> `www.` sibling,
+ * or a `target`/`auth`-role origin declared by the ScopePolicy.
+ */
+export function isInteractiveTargetOrigin(
+  policy: InteractiveCaptureOriginPolicy,
+  origin: string,
+): boolean {
+  const normalized = normalizeScopeOrigin(origin)
+  if (!normalized) return false
+  for (const raw of policy.targetOrigins) {
+    const granted = normalizeScopeOrigin(raw)
+    if (granted && (granted === normalized || wwwSiblingOrigin(granted) === normalized)) return true
+  }
+  const role = policy.scopePolicy ? scopeEvaluator.originRole(policy.scopePolicy, normalized) : null
+  return role === 'target' || role === 'auth'
+}
+
+/**
+ * B5: interactive-capture CONNECT tunnels reach 443 plus the granted target origins' ports only (never every port
+ * under local-lab), so a third-party script cannot tunnel to arbitrary localhost/LAN services.
+ */
+export function isInteractiveConnectPortAllowed(
+  policy: InteractiveCaptureOriginPolicy,
+  port: number,
+  hostname: string,
+): boolean {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return false
+  try {
+    assertAllowedBrowserHost(hostname, policy.allowLocalLab, 'Interactive sign-in browser')
+  } catch {
+    return false
+  }
+  if (port === 443) return true
+  if (!policy.allowLocalLab) return false
+  const scope = policy.scopePolicy
+  for (const raw of [
+    ...policy.targetOrigins,
+    ...(scope?.targetOrigins ?? []),
+    ...(scope?.authOrigins ?? []),
+  ]) {
+    try {
+      const parsed = new URL(raw)
+      if ((parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80) === port)
+        return true
+    } catch {
+      // Malformed entries grant nothing.
+    }
   }
   return false
 }

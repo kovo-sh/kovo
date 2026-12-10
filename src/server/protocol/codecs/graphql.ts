@@ -5,7 +5,8 @@
  * for batches; full hash for persisted queries; root fragment spreads resolved), and classifies the
  * classic `200 + errors[]` response so an authorization denial is never counted as a succeeding read.
  *
- * Pure, synchronous, zero I/O; a bounded hand-rolled tokenizer (no GraphQL library), static regex literals only (WS-20).
+ * Pure, synchronous, zero I/O; documents go through the ONE spec lexer/parser (`core/graphql/lexer.ts`), never a path
+ * guess: invalid documents are not GraphQL, over-budget or ambiguous ones fail closed as truncated mutation slots.
  */
 import type {
   ArgSlot,
@@ -25,6 +26,8 @@ import {
   parseJsonLoose,
 } from './rest.ts'
 import { multipartJsonField, slotsFromRecord, worstOutcome } from './rest.ts'
+import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import type { GraphqlToken } from '../../core/graphql/lexer.ts'
 
 type GqlOpType = 'query' | 'mutation' | 'subscription'
 export interface GraphqlSlotSelection {
@@ -39,7 +42,7 @@ export interface GraphqlSlotInfo {
   readonly persistedHash: string | null
   readonly canonicalSignature: string
   readonly operationName: string | null
-  /** Tokenizer hit `MAX_QUERY_CHARS`/`MAX_TOKENS` or fragment expansion hit `MAX_FRAG_DEPTH`/cycle (fail-closed). */
+  /** Over-budget document, ambiguous operation selection, or batch overflow (fail-closed). */
   readonly truncated: boolean
 }
 interface GqlOperation {
@@ -56,238 +59,13 @@ interface GqlEnvelope {
   readonly persistedHash?: string
 }
 
-const MAX_QUERY_CHARS = 65_536
 const MAX_TOKENS = 8_192
 const MAX_BATCH = 32
 const MAX_FRAG_DEPTH = 8
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-const NAME_START_RE = /[A-Za-z_]/
-const NAME_CHAR_RE = /[A-Za-z0-9_]/
-const GRAPHQL_PATH_SEGMENTS: ReadonlySet<string> = new Set([
-  'graphql',
-  'gql',
-  'graphiql',
-  'graphql-api',
-  'metadata',
-])
-const OP_KEYWORDS: ReadonlySet<string> = new Set(['query', 'mutation', 'subscription'])
-const PUNCT = '{}()[]:@$!=|&'
 const SHA256_RE = /^[0-9a-f]{64}$/
 /** Own-property write that never mutates a prototype on a `__proto__` key. */
 const setOwn = (o: Record<string, unknown>, k: string, value: unknown): void => {
   Object.defineProperty(o, k, { value, enumerable: true, writable: true, configurable: true })
-}
-
-function tokenize(src: string): { tokens: string[]; truncated: boolean } {
-  const out: string[] = []
-  const n = Math.min(src.length, MAX_QUERY_CHARS)
-  let i = 0,
-    badStr = false
-  while (i < n && out.length < MAX_TOKENS) {
-    const c = src[i]!
-    if (c === '#') {
-      while (i < n && src[i] !== '\n' && src[i] !== '\r') i += 1
-      continue
-    }
-    if (c === '"') {
-      if (src.startsWith('"""', i)) {
-        let j = i + 3
-        while (j < n) {
-          if (src[j] === '\\' && src.startsWith('"""', j + 1)) {
-            j += 4
-            continue
-          }
-          if (src.startsWith('"""', j)) break
-          j += 1
-        }
-        if (j >= n) {
-          badStr = true
-          i = n
-        } else i = j + 3
-      } else {
-        i += 1
-        while (i < n && src[i] !== '"' && src[i] !== '\n' && src[i] !== '\r')
-          i += src[i] === '\\' ? 2 : 1
-        if (i >= n || src[i] !== '"') {
-          badStr = true
-          i = n
-        } else i += 1
-      }
-      out.push('"s"')
-      continue
-    }
-    if (src.startsWith('...', i)) {
-      out.push('...')
-      i += 3
-      continue
-    }
-    if (PUNCT.includes(c)) {
-      out.push(c)
-      i += 1
-      continue
-    }
-    if (NAME_START_RE.test(c)) {
-      let j = i + 1
-      while (j < n && NAME_CHAR_RE.test(src[j]!)) j += 1
-      out.push(src.slice(i, j))
-      i = j
-      continue
-    }
-    i += 1
-  }
-  return { tokens: out, truncated: badStr || src.length > MAX_QUERY_CHARS || i < n }
-}
-
-function skipBalanced(t: readonly string[], i: number, open: string, close: string): number {
-  let depth = 0
-  for (let j = i; j < t.length; j += 1) {
-    if (t[j] === open) depth += 1
-    else if (t[j] === close && --depth === 0) return j + 1
-  }
-  return t.length
-}
-
-function skipDirectives(t: readonly string[], j: number): number {
-  while (t[j] === '@') {
-    j += 2
-    if (t[j] === '(') j = skipBalanced(t, j, '(', ')')
-  }
-  return j
-}
-
-/** Root selection-set fields (alias `responseKey -> field`; inline fragments flattened; spreads kept as `...Name`). */
-function readSelection(
-  t: readonly string[],
-  start: number,
-): { selections: GraphqlSlotSelection[]; next: number } {
-  const selections: GraphqlSlotSelection[] = []
-  let j = start + 1
-  while (j < t.length && t[j] !== '}') {
-    const tok = t[j]!
-    if (tok === '...') {
-      j += 1
-      if (t[j] === 'on') j += 2
-      else if (t[j] !== undefined && NAME_RE.test(t[j]!)) {
-        const sp = `...${t[j]}`
-        selections.push({ field: sp, responseKey: sp })
-        j += 1
-      }
-      j = skipDirectives(t, j)
-      if (t[j] === '{') {
-        const inner = readSelection(t, j)
-        selections.push(...inner.selections)
-        j = inner.next
-      }
-      continue
-    }
-    if (!NAME_RE.test(tok)) {
-      j += 1
-      continue
-    }
-    let field = tok
-    const responseKey = tok
-    j += 1
-    if (t[j] === ':' && t[j + 1] !== undefined && NAME_RE.test(t[j + 1]!)) {
-      field = t[j + 1]!
-      j += 2
-    }
-    if (field !== '__typename') selections.push({ field, responseKey })
-    if (t[j] === '(') j = skipBalanced(t, j, '(', ')')
-    j = skipDirectives(t, j)
-    if (t[j] === '{') j = skipBalanced(t, j, '{', '}')
-  }
-  return { selections, next: j + 1 }
-}
-
-/** Cycle-safe, depth/visit-bounded (`n <= MAX_TOKENS`) root fragment spread resolution; `state.truncated` on overflow/cycle. */
-function resolveFragmentSpreads(
-  raw: readonly GraphqlSlotSelection[],
-  fragments: ReadonlyMap<string, readonly GraphqlSlotSelection[]>,
-  state: { truncated: boolean; n: number },
-  seen: ReadonlySet<string> = new Set(),
-  depth = 0,
-): GraphqlSlotSelection[] {
-  if (depth > MAX_FRAG_DEPTH || state.n > MAX_TOKENS) {
-    state.truncated = true
-    return []
-  }
-  const out: GraphqlSlotSelection[] = []
-  for (const s of raw) {
-    if ((state.n += 1) > MAX_TOKENS) {
-      state.truncated = true
-      break
-    }
-    if (s.field.startsWith('...')) {
-      const name = s.field.slice(3)
-      const target = fragments.get(name)
-      if (target && !seen.has(name)) {
-        const nextSeen = new Set(seen)
-        nextSeen.add(name)
-        out.push(...resolveFragmentSpreads(target, fragments, state, nextSeen, depth + 1))
-      } else if (target && seen.has(name)) {
-        state.truncated = true
-      } else {
-        out.push(s)
-      }
-    } else {
-      out.push(s)
-    }
-  }
-  return out
-}
-
-function parseOperations(query: string): { ops: GqlOperation[]; truncated: boolean } {
-  const { tokens: t, truncated: tokTrunc } = tokenize(query)
-  const rawOps: Array<{ type: GqlOpType; name?: string; rawSelections: GraphqlSlotSelection[] }> =
-    []
-  const fragments = new Map<string, GraphqlSlotSelection[]>()
-  let i = 0
-  while (i < t.length) {
-    const tok = t[i]!
-    if (tok === '{') {
-      const sel = readSelection(t, i)
-      rawOps.push({ type: 'query', rawSelections: sel.selections })
-      i = sel.next
-      continue
-    }
-    if (tok === 'fragment') {
-      const fragName = t[i + 1] !== undefined && NAME_RE.test(t[i + 1]!) ? t[i + 1]! : undefined
-      i += 2
-      while (i < t.length && t[i] !== '{') i = t[i] === '(' ? skipBalanced(t, i, '(', ')') : i + 1
-      if (i < t.length) {
-        const sel = readSelection(t, i)
-        if (fragName) fragments.set(fragName, sel.selections)
-        i = sel.next
-      }
-      continue
-    }
-    if (!OP_KEYWORDS.has(tok)) {
-      i += 1
-      continue
-    }
-    const type = tok as GqlOpType
-    i += 1
-    const name = t[i] !== undefined && NAME_RE.test(t[i]!) ? t[i++] : undefined
-    while (i < t.length && t[i] !== '{') i = t[i] === '(' ? skipBalanced(t, i, '(', ')') : i + 1
-    if (i >= t.length) break
-    const sel = readSelection(t, i)
-    rawOps.push({ type, ...(name !== undefined ? { name } : {}), rawSelections: sel.selections })
-    i = sel.next
-  }
-  let spent = 0
-  const ops = rawOps.map(op => {
-    const state = { truncated: tokTrunc, n: spent }
-    const rootSelections = resolveFragmentSpreads(op.rawSelections, fragments, state)
-    spent = state.n
-    return {
-      type: op.type,
-      ...(op.name !== undefined ? { name: op.name } : {}),
-      rootSelections,
-      rootFields: rootSelections.map(s => s.field),
-      truncated: state.truncated,
-    }
-  })
-  return { ops, truncated: tokTrunc || ops.some(o => o.truncated) }
 }
 
 /** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
@@ -316,43 +94,38 @@ function envelopeOf(raw: unknown): GqlEnvelope | null {
   }
 }
 
+const TRUNCATED_OP: GqlOperation = {
+  type: 'mutation',
+  rootFields: [],
+  rootSelections: [],
+  truncated: true,
+}
+
 function selectOperation(env: GqlEnvelope): {
   op: GqlOperation | null
   multiOp: boolean
   truncated: boolean
 } {
   if (env.query === undefined) return { op: null, multiOp: false, truncated: false }
-  const { ops, truncated } = parseOperations(env.query)
-  if (ops.length === 0) {
-    // Padding-truncated before any op token: keep a synthetic truncated slot so GraphQL paths fail closed (never REST).
-    return truncated
-      ? {
-          op: { type: 'mutation', rootFields: [], rootSelections: [], truncated: true },
-          multiOp: false,
-          truncated: true,
-        }
+  const doc = parseGraphqlExecutableDocument(env.query, env.operationName ?? null)
+  // Over-budget: a synthetic truncated slot so the request fails closed (never REST); invalid documents are not GraphQL.
+  if (!doc.ok)
+    return doc.truncated
+      ? { op: TRUNCATED_OP, multiOp: false, truncated: true }
       : { op: null, multiOp: false, truncated: false }
+  const multiOp = doc.operations.length > 1
+  // Multi-op without `operationName` (or an unknown name) is a spec error: never assume an operation ran.
+  if (doc.selected.kind === 'ambiguous') return { op: TRUNCATED_OP, multiOp, truncated: true }
+  const chosen = doc.operations[doc.selected.index]!
+  const rootSelections = chosen.rootSelections.filter(sel => sel.field !== '__typename')
+  const op: GqlOperation = {
+    type: chosen.type,
+    ...(chosen.name !== null ? { name: chosen.name } : {}),
+    rootSelections,
+    rootFields: rootSelections.map(sel => sel.field),
+    truncated: false,
   }
-  if (env.operationName) {
-    const matched = ops.find(o => o.name === env.operationName)
-    if (!matched) {
-      return {
-        op: { type: 'mutation', rootFields: [], rootSelections: [], truncated: true },
-        multiOp: ops.length > 1,
-        truncated: true,
-      }
-    }
-    return { op: matched, multiOp: ops.length > 1, truncated: truncated || matched.truncated }
-  }
-  // A multi-op document without `operationName` is a spec error: never assume the first op ran.
-  if (ops.length > 1)
-    return {
-      op: { type: 'mutation', rootFields: [], rootSelections: [], truncated: true },
-      multiOp: true,
-      truncated: true,
-    }
-  const op = ops[0]!
-  return { op, multiOp: false, truncated: truncated || op.truncated }
+  return { op, multiOp, truncated: false }
 }
 
 /** Canonical opId: persisted queries ALWAYS key on full `sha256Hash` (never client-chosen `operationName`). */
@@ -375,8 +148,6 @@ interface ParsedGqlRequest {
 }
 
 function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
-  const segs = req.pathTemplate.toLowerCase().split('/').filter(Boolean)
-  const gqlPath = segs.some(s => GRAPHQL_PATH_SEGMENTS.has(s))
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
   const bodyJson = multipartJsonField(req, 'operations') ?? req.bodyJson // multipart upload
   let raws: unknown[]
@@ -402,8 +173,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
     const s = selectOperation(env)
     return { env, ...s, truncated: s.truncated || overflow }
   })
-  if (pairs.some(p => p.op === null && (p.env.persistedHash === undefined || !gqlPath))) return null
-  if (!gqlPath && pairs.some(p => p.op !== null && p.op.rootFields.length === 0)) return null
+  if (pairs.some(p => p.op === null && p.env.persistedHash === undefined)) return null
   return { isBatch: Array.isArray(bodyJson), pairs, overflow }
 }
 
@@ -676,7 +446,6 @@ const GQL_ID_LEAVES: ReadonlySet<string> = new Set(
 const GQL_LIST_WRAPPERS: ReadonlySet<string> = new Set(
   'edges node nodes items records entries results data'.split(' '),
 )
-const GQL_NUM_RE = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 const MAX_GQL_ARG_DEPTH = 6
 
 interface GqlTok {
@@ -690,87 +459,17 @@ interface GqlSelNode {
   readonly argAt?: number
   readonly ch: readonly GqlSelNode[]
 }
+const GQL_TOK_KIND: Readonly<Record<GraphqlToken['kind'], GqlTok['k']>> = {
+  name: 'n',
+  string: 's',
+  int: 'd',
+  float: 'd',
+  punct: 'p',
+}
 const isP = (tk: GqlTok | undefined, v: string): boolean => tk?.k === 'p' && tk.v === v
 const isCondDir = (ds: readonly string[]): boolean =>
   ds.some(d => /^@(?:skip|include|defer|stream|on\()/.test(d))
 
-function lexGqlValue(src: string): { t: GqlTok[]; trunc: boolean } {
-  const t: GqlTok[] = [],
-    n = Math.min(src.length, MAX_QUERY_CHARS)
-  let i = 0,
-    bad = false
-  while (i < n && t.length < 4096) {
-    const c = src[i]!
-    if (c === '#') {
-      while (i < n && src[i] !== '\n' && src[i] !== '\r') i += 1
-      continue
-    }
-    if (c === '"') {
-      if (src.startsWith('"""', i)) {
-        let j = i + 3,
-          b = ''
-        while (j < n) {
-          if (src[j] === '\\' && src.startsWith('"""', j + 1)) {
-            b += '"""'
-            j += 4
-            continue
-          }
-          if (src.startsWith('"""', j)) break
-          b += src[j]!
-          j += 1
-        }
-        if (j >= n) {
-          bad = true
-          i = n
-        } else {
-          t.push({ k: 's', v: b })
-          i = j + 3
-        }
-      } else {
-        let j = i + 1,
-          b = ''
-        while (j < n && src[j] !== '"' && src[j] !== '\n' && src[j] !== '\r') {
-          if (src[j] === '\\' && j + 1 < n) {
-            b += src[j + 1]!
-            j += 2
-          } else {
-            b += src[j]!
-            j += 1
-          }
-        }
-        if (j >= n || src[j] !== '"') {
-          bad = true
-          i = n
-        } else {
-          t.push({ k: 's', v: b })
-          i = j + 1
-        }
-      }
-      continue
-    }
-    if ('{}()[]:$@!=|&,.'.includes(c)) {
-      t.push({ k: 'p', v: c })
-      i += 1
-      continue
-    }
-    if (/[A-Za-z_]/.test(c)) {
-      let j = i + 1
-      while (j < n && /[A-Za-z0-9_]/.test(src[j]!)) j += 1
-      t.push({ k: 'n', v: src.slice(i, j) })
-      i = j
-      continue
-    }
-    if (/[0-9-]/.test(c)) {
-      let j = i + 1
-      while (j < n && /[0-9.eE+-]/.test(src[j]!)) j += 1
-      t.push({ k: 'd', v: src.slice(i, j) })
-      i = j
-      continue
-    }
-    i += 1
-  }
-  return { t, trunc: bad || src.length > MAX_QUERY_CHARS || i < n }
-}
 type LitR = { ok: boolean; has: boolean; val?: unknown; next: number }
 function parseGqlLit(
   t: readonly GqlTok[],
@@ -788,8 +487,7 @@ function parseGqlLit(
     return { ok: true, has, ...(has ? { val: vars[nm] } : {}), next: i + 2 }
   }
   if (tk.k === 's') return { ok: true, has: true, val: tk.v, next: i + 1 }
-  if (tk.k === 'd' && GQL_NUM_RE.test(tk.v))
-    return { ok: true, has: true, val: Number(tk.v), next: i + 1 }
+  if (tk.k === 'd') return { ok: true, has: true, val: Number(tk.v), next: i + 1 }
   if (tk.k === 'n')
     return {
       ok: true,
@@ -801,10 +499,6 @@ function parseGqlLit(
     const arr: unknown[] = []
     let j = i + 1
     while (j < t.length && !isP(t[j], ']')) {
-      if (isP(t[j], ',')) {
-        j += 1
-        continue
-      }
       const r = parseGqlLit(t, j, d + 1, vars)
       if (!r.ok) return r
       if (r.has) arr.push(r.val)
@@ -816,10 +510,6 @@ function parseGqlLit(
     const obj: Record<string, unknown> = {}
     let j = i + 1
     while (j < t.length && !isP(t[j], '}')) {
-      if (isP(t[j], ',')) {
-        j += 1
-        continue
-      }
       if (t[j]?.k !== 'n' || !isP(t[j + 1], ':')) return no(j)
       const r = parseGqlLit(t, j + 2, d + 1, vars)
       if (!r.ok) return r
@@ -872,21 +562,14 @@ function parseOpVars(
       const vn = t[j + 1]!.v
       j += 2
       if (hasOwn.call(raw, vn) && raw[vn] !== undefined) setOwn(eff, vn, raw[vn])
-      while (
-        j < t.length &&
-        !isP(t[j], '=') &&
-        !isP(t[j], ',') &&
-        !isP(t[j], ')') &&
-        !isP(t[j], '$')
-      )
-        j = adv(j)
+      while (j < t.length && !isP(t[j], '=') && !isP(t[j], ')') && !isP(t[j], '$')) j = adv(j)
       if (isP(t[j], '=')) {
         const dr = parseGqlLit(t, j + 1, 1, eff)
         if (!dr.ok) return null
         if (dr.has && !hasOwn.call(eff, vn)) setOwn(eff, vn, dr.val)
         j = dr.next
       }
-      while (j < t.length && !isP(t[j], ',') && !isP(t[j], ')') && !isP(t[j], '$')) j = adv(j)
+      while (j < t.length && !isP(t[j], ')') && !isP(t[j], '$')) j = adv(j)
       continue
     }
     j = adv(j)
@@ -902,8 +585,8 @@ function parseSelSet(
   const nodes: GqlSelNode[] = []
   let j = start + 1
   while (j < t.length && !isP(t[j], '}')) {
-    if (isP(t[j], '.') && isP(t[j + 1], '.') && isP(t[j + 2], '.')) {
-      j += 3
+    if (isP(t[j], '...')) {
+      j += 1
       const ex: string[] = []
       if (t[j]?.k === 'n' && t[j]!.v === 'on') {
         if (t[j + 1]?.k !== 'n') return null
@@ -997,10 +680,6 @@ function collectPathArgs(
     if (n.argAt !== undefined) {
       let j = n.argAt + 1
       while (j < t.length && !isP(t[j], ')')) {
-        if (isP(t[j], ',')) {
-          j += 1
-          continue
-        }
         if (t[j]?.k !== 'n' || !isP(t[j + 1], ':')) return false
         const vr = parseGqlLit(t, j + 2, 1, vars)
         if (!vr.ok) return false
@@ -1044,10 +723,11 @@ const sigTree = (ns: readonly GqlSelNode[]): string =>
     .sort()
     .join(',')
 
-/** Fail-closed token-level parse of top-level definitions; shorthand `{...}` is a `query`. */
+/** Fail-closed tree parse over the spec-valid token stream of the single lexer; shorthand `{...}` is a `query`. */
 export function parseGraphqlDocument(query: string) {
-  const { t, trunc } = lexGqlValue(query)
-  if (trunc) return null
+  const doc = parseGraphqlExecutableDocument(query, null)
+  if (!doc.ok) return null
+  const t: GqlTok[] = doc.tokens.map(tk => ({ k: GQL_TOK_KIND[tk.kind], v: tk.value }))
   const frags = new Map<string, { onType: string; dirs: string[]; nodes: GqlSelNode[] }>()
   const ops: Array<{
     kind: GqlOpType
@@ -1080,8 +760,8 @@ export function parseGraphqlDocument(query: string) {
       i = s[1]
       continue
     }
-    if (tk.k === 'n' && OP_KEYWORDS.has(tk.v)) {
-      const kind = tk.v as GqlOpType
+    if (tk.k === 'n' && (tk.v === 'query' || tk.v === 'mutation' || tk.v === 'subscription')) {
+      const kind: GqlOpType = tk.v
       i += 1
       const name = t[i]?.k === 'n' ? t[i++]!.v : undefined
       const varAt = isP(t[i], '(') ? i : undefined

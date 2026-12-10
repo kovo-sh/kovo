@@ -1,24 +1,25 @@
 /**
  * Worker-side pre-enqueue fast check (zero LLM): before a green implement branch enters the shared merge
  * train, run an incremental `tsc --noEmit` and the directly touched `tests/*.test.ts` files inside the
- * worker's warm checkout. A failure never reaches the merge train: job-done turns it into a `merge-failed`
- * row whose summary uses the worker-gate FAILED_PHASES format, so `--auto-repair` classifies it (`tsc` /
- * `fast-test`) and hot-resumes the stream with the exact failure tail.
+ * worker's warm checkout, or run touched tests on the pulled-back remote tip. Job-done turns a failing
+ * check into a `merge-failed` row in worker-gate FAILED_PHASES format, so `--auto-repair` can resume
+ * the stream with the exact failure tail.
  *
- * Advisory fast path only: the merge train still runs the authoritative worker-gate. Anything that cannot
- * be decided quickly and deterministically (no worktree, dirty tree, cold or missing compiler, timeouts,
- * a tsc exit without `error TS` lines) passes with `skipped=<why>` and is logged, never silently dropped.
+ * The merge train still runs the authoritative worker-gate. The warm local check reports when it skips
+ * a dirty worktree or cold compiler. The remote check requires a test verdict within its deadline.
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { withScratchWorktree } from './with-scratch-worktree.mts'
 
 const CODE_FILE_RE = /\.(?:ts|tsx|mts|js|mjs)$/
-/** Touched test files run per check (the rest are reported as `tests_truncated=<n>`). */
+/** Limit for the warm local check (the rest are reported as `tests_truncated=<n>`). */
 export const PRE_ENQUEUE_TEST_FILE_LIMIT = 8
 export const PRE_ENQUEUE_TEST_TIMEOUT_MS = 30_000
+const REMOTE_CHECK_BUDGET_MS = 25_000
 /** A warm incremental tsc is ~5s; past this the merge-train gate is the faster verdict. */
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
 const TSC_HEAP_MB = 8192
@@ -35,6 +36,7 @@ export interface PreEnqueueInput {
   baseRef: string | null | undefined
   changedFiles: readonly string[]
   skip: boolean
+  testDeadline?: number
 }
 type Env = Record<string, string | undefined>
 type SpawnText = (
@@ -42,7 +44,7 @@ type SpawnText = (
   args: string[],
   opts: Record<string, unknown>,
 ) => SpawnSyncReturns<string>
-type Git = (cwd: string, args: string[]) => { code: number; stdout: string }
+type Git = (cwd: string, args: string[], timeout?: number) => { code: number; stdout: string }
 export interface PreEnqueueJob {
   stream: string
   branch: string | null
@@ -77,10 +79,10 @@ const timedOut = (r: SpawnSyncReturns<string>): boolean =>
 /**
  * -> `{ ok: true, elapsedMs, skipped?, tests, truncatedTests }` | `{ ok: false, reason: 'tsc' | 'fast-test',
  * detail, elapsedMs }`. `changedFiles` are repo-relative paths of the branch diff against `baseRef`; `skip`
- * (`--no-pre-enqueue-check`) passes immediately. tsc runs first; the touched tests run only when it passes.
+ * (`--no-pre-enqueue-check`) passes immediately. A remote deadline selects the bounded touched-test check.
  */
 export function runPreEnqueueCheck(
-  { worktreeDir, baseRef, changedFiles, skip }: PreEnqueueInput,
+  { worktreeDir, baseRef, changedFiles, skip, testDeadline }: PreEnqueueInput,
   deps: { spawnSync?: SpawnText; env?: Env; now?: () => number } = {},
 ): PreEnqueueResult {
   const { spawnSync = nodeSpawnSync as SpawnText, env = process.env, now = Date.now } = deps
@@ -113,37 +115,106 @@ export function runPreEnqueueCheck(
       maxBuffer: 32 << 20,
     })
 
-  if (!existsSync(join(worktreeDir, 'tsconfig.json'))) return pass('no-tsconfig')
-  if (!existsSync(join(worktreeDir, TSC_BIN))) return pass('tsc-unavailable')
-  if (!existsSync(join(worktreeDir, TSC_BUILDINFO))) return pass('tsc-cold-cache')
-  const tscArgs = [
-    '--noEmit',
-    '--incremental',
-    '--tsBuildInfoFile',
-    TSC_BUILDINFO,
-    '--pretty',
-    'false',
-  ]
-  const tsc = run(
-    [`--max-old-space-size=${TSC_HEAP_MB}`, TSC_BIN, ...tscArgs],
-    PRE_ENQUEUE_TSC_TIMEOUT_MS,
-  )
-  if (timedOut(tsc)) return pass('tsc-timeout')
-  if (tsc.status !== 0) {
-    const out = `${tsc.stdout ?? ''}\n${tsc.stderr ?? ''}`
-    const errors = out.split('\n').filter(l => TSC_ERROR_RE.test(l))
-    if (errors.length === 0) return pass('tsc-indeterminate')
-    return fail('tsc', tailOf(errors.join('\n')))
+  if (testDeadline === undefined) {
+    if (!existsSync(join(worktreeDir, 'tsconfig.json'))) return pass('no-tsconfig')
+    if (!existsSync(join(worktreeDir, TSC_BIN))) return pass('tsc-unavailable')
+    if (!existsSync(join(worktreeDir, TSC_BUILDINFO))) return pass('tsc-cold-cache')
+    const tsc = run(
+      [
+        `--max-old-space-size=${TSC_HEAP_MB}`,
+        TSC_BIN,
+        '--noEmit',
+        '--incremental',
+        '--tsBuildInfoFile',
+        TSC_BUILDINFO,
+        '--pretty',
+        'false',
+      ],
+      PRE_ENQUEUE_TSC_TIMEOUT_MS,
+    )
+    if (timedOut(tsc)) return pass('tsc-timeout')
+    if (tsc.status !== 0) {
+      const out = `${tsc.stdout ?? ''}\n${tsc.stderr ?? ''}`
+      const errors = out.split('\n').filter(l => TSC_ERROR_RE.test(l))
+      if (errors.length === 0) return pass('tsc-indeterminate')
+      return fail('tsc', tailOf(errors.join('\n')))
+    }
   }
 
-  const tests = touchedTestFiles(changedFiles).filter(f => existsSync(join(worktreeDir, f)))
-  const picked = tests.slice(0, PRE_ENQUEUE_TEST_FILE_LIMIT)
+  const touched = touchedTestFiles(changedFiles)
+  const tests =
+    testDeadline === undefined ? touched.filter(f => existsSync(join(worktreeDir, f))) : touched
+  const picked = testDeadline === undefined ? tests.slice(0, PRE_ENQUEUE_TEST_FILE_LIMIT) : tests
   const truncated = tests.length - picked.length
   if (picked.length === 0) return pass(null)
-  const t = run(['--test', '--test-reporter=tap', ...picked], PRE_ENQUEUE_TEST_TIMEOUT_MS)
-  if (timedOut(t)) return pass('fast-test-timeout', picked.length, truncated)
-  if (t.status !== 0) return fail('fast-test', tailOf(`${t.stdout ?? ''}\n${t.stderr ?? ''}`))
+  const remaining = testDeadline === undefined ? PRE_ENQUEUE_TEST_TIMEOUT_MS : testDeadline - now()
+  if (remaining <= 0) return fail('fast-test', 'Remote pre-enqueue check exceeded its time budget')
+  const t = run(['--test', '--test-reporter=tap', ...picked], remaining)
+  if (timedOut(t) && testDeadline === undefined)
+    return pass('fast-test-timeout', picked.length, truncated)
+  if (t.status !== 0) {
+    const reason = timedOut(t)
+      ? 'Remote pre-enqueue tests exceeded their time budget'
+      : t.error?.message
+    return fail('fast-test', tailOf([t.stdout, t.stderr, reason].filter(Boolean).join('\n')))
+  }
   return pass(null, picked.length, truncated)
+}
+
+function checkRemoteTip(
+  job: PreEnqueueJob,
+  {
+    repoRoot,
+    git,
+    env,
+    spawnSync,
+  }: { repoRoot: string; git: Git; env: Env; spawnSync?: SpawnText },
+): PreEnqueueResult {
+  const started = Date.now()
+  const testDeadline = started + REMOTE_CHECK_BUDGET_MS
+  const remaining = () => Math.max(1, testDeadline - Date.now())
+  const tip = git(
+    repoRoot,
+    ['rev-parse', '--verify', `refs/heads/${job.branch}^{commit}`],
+    remaining(),
+  )
+  if (!job.baseSha || tip.code !== 0)
+    throw new Error(
+      `Pre-enqueue check for ${job.stream} could not resolve the base or pulled-back tip`,
+    )
+  const diff = git(
+    repoRoot,
+    ['diff', '--name-only', '-z', '--diff-filter=ACMRT', `${job.baseSha}...${tip.stdout}`],
+    remaining(),
+  )
+  if (diff.code !== 0)
+    throw new Error(`Pre-enqueue check for ${job.stream} could not diff the pulled-back tip`)
+  const changedFiles = touchedTestFiles(diff.stdout.split('\0'))
+  if (!changedFiles.length)
+    return {
+      ok: true,
+      elapsedMs: Date.now() - started,
+      skipped: 'no-touched-tests',
+      tests: 0,
+      truncatedTests: 0,
+    }
+  const result = withScratchWorktree(
+    { repoRoot, sha: tip.stdout, env, git, prefix: 'kovo-pre-enqueue-', setupTimeout: remaining() },
+    (worktreeDir, runEnv) =>
+      runPreEnqueueCheck(
+        {
+          worktreeDir,
+          baseRef: job.baseSha,
+          changedFiles,
+          skip: false,
+          testDeadline,
+        },
+        { env: runEnv, spawnSync },
+      ),
+  )
+  if ('failed' in result)
+    throw new Error(`Pre-enqueue check for ${job.stream} could not open the pulled-back tip`)
+  return { ...result, elapsedMs: Date.now() - started }
 }
 
 /**
@@ -165,12 +236,18 @@ export function formatPreEnqueueFailure(
 }
 
 /**
- * job-done entry point: run the check in `job.localWorktree` (clean, on `job.branch`) against the diff
- * from `job.baseSha`, and log `PRE_ENQUEUE_CHECK ... ok=1` or `PRE_ENQUEUE_FAIL ... reason=<r>`.
+ * job-done entry point: check the clean local worktree or the pulled-back commit against `job.baseSha`.
  */
 export function preEnqueueCheckJob(
   job: PreEnqueueJob,
-  deps: { git: Git; say: (line: string) => void; env: Env; spawnSync?: SpawnText },
+  deps: {
+    repoRoot: string
+    remote: boolean
+    git: Git
+    say: (line: string) => void
+    env: Env
+    spawnSync?: SpawnText
+  },
 ): PreEnqueueResult {
   const { git, say, env, spawnSync } = deps
   const wt = job.localWorktree
@@ -185,7 +262,8 @@ export function preEnqueueCheckJob(
       tests: 0,
       truncatedTests: 0,
     })
-    if (!wt || !existsSync(wt)) return skipped('no-worktree')
+    if (!wt || !existsSync(wt))
+      return deps.remote ? checkRemoteTip(job, deps) : skipped('no-worktree')
     if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
       return skipped('not-on-branch')
     const status = git(wt, ['status', '--porcelain'])

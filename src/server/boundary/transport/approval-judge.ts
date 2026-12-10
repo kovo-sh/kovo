@@ -89,6 +89,7 @@ export {
 export type {
   MultipartBodyPart,
   StateChangeApprovalContext,
+  ScopedStateChangeGrantInput,
   StateChangeApprovalGrant,
   StateChangeAuthorizationVia,
   StateChangeFingerprintInput,

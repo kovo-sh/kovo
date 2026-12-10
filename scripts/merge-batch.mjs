@@ -9,11 +9,12 @@
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
+ *   - a gate whose failing tests also fail on the base SHA is MAIN_RED (attempt-free; writes main-red.lock);
  *   - every branch clears the independent kernel review lane (R3-05) or is partitioned out as
  *     BLOCKED_KERNEL_REVIEW — it never poisons the rest of the batch;
- *   - every non-test/non-doc tip runs the 8-Rule seam gate on pinned Claude Opus
- *     IN PARALLEL with the gate (~0s added wall-clock); un-overridden P0 findings eject only the blamed
- *     branch(es) as BLOCKED_OPUS_REVIEW and the clean rest re-runs; timeouts degrade to DEGRADED_ASYNC.
+ *   - gate-green production landing candidates run the 8-Rule seam gate on pinned Claude Opus;
+ *     un-overridden P0 findings eject only the blamed branches as BLOCKED_OPUS_REVIEW and the clean rest
+ *     re-runs; timeouts degrade to DEGRADED_ASYNC.
  *     A branch whose `refs/notes/premerge-opus-review` PASS note is bound to its exact tree SHA AND the
  *     exact base SHA skips only that redundant seam review (any mismatch -> full review, fail-closed);
  *   - `runQueuedBatch()` (the merge-train-queue.mjs `consume` cycle) claims every ready queue ticket (pinned
@@ -64,6 +65,7 @@ import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMerge
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
+import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -87,7 +89,7 @@ until the guilty branch(es) are isolated.
   --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
                         KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
   --dry-run             gate + bisect, but never stamp notes or move <base>
-  --no-opus-review      skip the parallel 8-Rule Opus seam gate (also KOVO_NO_OPUS_REVIEW=1)
+  --no-opus-review      skip the 8-Rule Opus seam gate (also KOVO_NO_OPUS_REVIEW=1)
   --review-model opus   use pinned Claude Opus (also the default)
   --integration         integration promotion: an engine/budgets tip also runs the early Layer-1 flip gate
                         before landing (as for agents/c*-cutover refs; scripts/lib/merge-early-layer1.sh)
@@ -435,6 +437,7 @@ export function consumeMergeHookEnv(env = process.env) {
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local' }) => Promise<{ ok, unavailable?, host?, logPath? }>
  *   kernelReview({ repo, worktree, base, branch }) => { ok, note? }
+ *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -466,6 +469,8 @@ async function runBatch(rawOpts, deps, buildCache) {
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
   const kernelReview = deps.kernelReview || defaultKernelReview
+  const say = (m) => process.stderr.write(`${m}\n`)
+  const mainRed = createMainRedClassifier({ repo, rerunOnBase: deps.rerunOnBase || rerunTestsOnBase, say })
   const opusReview = deps.opusReview || defaultOpusReview
   const opusCleared = new Map() // branch sha -> 'PASS' | 'SKIP' | 'DEGRADED_ASYNC' (reviewed once; bisect/re-gates reuse it)
   const opusFindings = [] // structured P0 findings per ejected branch set, for coordinator auto-dispatch
@@ -553,40 +558,30 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (!built.included.length) return { group: [], pass: false }
     if (built.tip === baseSha) { for (const b of built.included) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`); return { group: [], pass: false } }
     gateCalls += 1
-    const review = opts.opusReview && built.included.some((b) => !opusCleared.has(b.sha))
-    // The Opus seam review runs IN PARALLEL with the gate, so it adds ~0s wall-clock.
-    const [g, rv] = await Promise.all([
-      gate({
-        baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
-        branches: built.included.map((b) => b.name),
-      }),
-      review ? opusReview({ repo, baseSha, tipSha: built.tip, queueFile: opts.queueFile,
-        branches: built.included.map((b) => b.name) }) : null,
-    ])
-    const res = { group: built.included, baseSha, tip: built.tip, pass: !!g.ok, unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
-    if (rv?.verdict === 'BLOCK') return { ...res, pass: false,
-      opusBlock: (rv.findings || []).filter((f) => f.severity === 'P0' && !f.overridden) }
-    if (rv) for (const b of built.included)
-      opusCleared.set(b.sha, rv.skipped ? 'SKIP' : rv.verdict)
-    return res
+    const g = await gate({
+      baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}),
+      branches: built.included.map((b) => b.name),
+    })
+    return { group: built.included, baseSha, tip: built.tip, pass: !!g.ok,
+      unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
   }
   /**
    * Eject only the branch(es) blamed for un-overridden P0 findings, then re-run the clean rest. When a
    * finding has null blame (external seam), the rest is isolated by per-branch bisect re-tests instead of
    * being ejected wholesale; a single-branch group is always its own culprit.
    */
-  function ejectOpus(res, retries) {
-    const blame = res.group.length > 1 && res.opusBlock.length ? blameBranches(repo, res.baseSha, res.tip, res.group, res.opusBlock) : null
-    const plan = planOpusEjection(res.group, res.opusBlock, blame)
+  function ejectOpus(res, blocking, retries) {
+    const blame = res.group.length > 1 && blocking.length ? blameBranches(repo, res.baseSha, res.tip, res.group, blocking) : null
+    const plan = planOpusEjection(res.group, blocking, blame)
     for (const { branch: b, findings: fs } of plan.ejected) {
       const detail = fs.map((f) => `${f.ruleId} ${f.file}${f.line ? `:${f.line}` : ''}`).join(', ') || 'unattributed'
       set(b.name, 'BLOCKED_OPUS_REVIEW', b.sha, `opus P0: ${detail}`)
       opusFindings.push({ branch: b.name, sha: b.sha, findings: fs })
     }
-    if (!plan.isolate) return solve(plan.rest, false, retries)
+    if (!plan.isolate) return solve(plan.rest, retries)
     process.stderr.write(`merge-batch: ${blame.unattributed.length} opus P0 finding(s) unattributable to one branch; `
       + `isolating ${plan.rest.length} branch(es) with per-branch re-tests\n`)
-    return plan.rest.length > 1 ? bisect(plan.rest, retries) : solve(plan.rest, false, retries)
+    return plan.rest.length > 1 ? bisect(plan.rest, retries) : solve(plan.rest, retries)
   }
   const opusNote = (b) => {
     const v = opusCleared.get(b.sha)
@@ -599,27 +594,33 @@ async function runBatch(rawOpts, deps, buildCache) {
       if (actual !== state.base) { state.base = actual; external = true } // someone else pushed while we gated
     }
     if (res.baseSha !== state.base) { // base moved since this tip was built: re-merge + re-gate (never land an ungated tree)
-      if (!external) return solve(res.group, false, externalRetries) // our own sibling landing
+      if (!external) return solve(res.group, externalRetries) // our own sibling landing
       if (externalRetries <= 0) { for (const b of res.group) set(b.name, 'BASE_MOVED', b.sha, `${opts.base} kept moving (${short(state.base)}); re-run`); return }
-      return solve(res.group, false, externalRetries - 1)
+      return solve(res.group, externalRetries - 1)
     }
-    const names = res.group.map((b) => b.name).join(',')
+    const branches = res.group.map((b) => b.name)
     // merge-stream.sh parity: Docker boundary fidelity + `--integration` early Layer-1 on the gated tip, pre-landing.
-    const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: res.group.map((b) => b.name),
+    const lc = await landingChecks({ repo, baseSha: res.baseSha, tipSha: res.tip, refs: branches,
       integration: opts.integration, stateDir: opts.stateDir })
     if (!lc.ok) { for (const b of res.group) set(b.name, 'GATE_FAILED', b.sha, lc.reason); return }
+    // Check for a new red lock before review. The flock'd fast-forward checks again before stamping the tip.
+    if (!opts.dryRun && existsSync(lockFile) && !isWaivedRedLock(lockFile, waivedRedLock)) {
+      blockRed(res.group, 'main became locked red while the gate ran'); return
+    }
+    if (opts.opusReview && res.group.some((b) => !opusCleared.has(b.sha))) {
+      const rv = await opusReview({ repo, baseSha: res.baseSha, tipSha: res.tip, queueFile: opts.queueFile, branches })
+      if (rv?.verdict === 'BLOCK') {
+        const blocking = (rv.findings || []).filter((f) => f.severity === 'P0' && !f.overridden)
+        return ejectOpus(res, blocking, externalRetries)
+      }
+      if (rv) for (const b of res.group) opusCleared.set(b.sha, rv.skipped ? 'SKIP' : rv.verdict)
+    }
     if (opts.dryRun) {
       state.base = res.tip
       for (const b of res.group) set(b.name, 'WOULD_MERGE', res.tip, `dry-run tip ${short(res.tip)}${opusNote(b)}`)
       return
     }
-    // BH16-02: main may have been locked red (CI failure, ci-auto-heal, --set-red-lock) while this tip
-    // gated. Never land onto red main: re-check right before the flock'd stamp + fast-forward (and again under it).
-    // --clear-red-lock waives only the preflight snapshot (BH20-02); a new or rewritten lock still blocks.
-    if (existsSync(lockFile) && !isWaivedRedLock(lockFile, waivedRedLock)) {
-      blockRed(res.group, 'main became locked red while the gate ran'); return
-    }
-    const ff = fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${names}]`, lockFile, waivedRedLock)
+    const ff = fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock)
     if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
     if (ff.ok) {
       state.base = res.tip
@@ -630,7 +631,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     }
     if (ff.status === 'BASE_MOVED' && externalRetries > 0) {
       state.base = ff.current || revParse(repo, opts.base)
-      return solve(res.group, false, externalRetries - 1)
+      return solve(res.group, externalRetries - 1)
     }
     for (const b of res.group) set(b.name, ff.status, b.sha, ff.reason || `${opts.base} moved during gate`)
   }
@@ -641,6 +642,12 @@ async function runBatch(rawOpts, deps, buildCache) {
       : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
+  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/bisect. */
+  async function settleFail(res, retries) {
+    const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
+    if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
+    return res.unavailable || res.group.length === 1 ? fail(res) : bisect(res.group, retries)
+  }
   async function bisect(group, retries) {
     const mid = Math.ceil(group.length / 2)
     const halves = [group.slice(0, mid), group.slice(mid)]
@@ -649,26 +656,17 @@ async function runBatch(rawOpts, deps, buildCache) {
     const [l, r] = await Promise.all([test(halves[0], 'remote', hosts?.[0]), test(halves[1], 'local', hosts?.[1])])
     for (const res of [l, r]) if (res.group.length && res.pass) await land(res, retries)
     for (const res of [l, r]) {
-      if (!res.group.length || res.pass) continue
-      if (res.opusBlock) await ejectOpus(res, retries)
-      else if (res.unavailable) fail(res)
-      else if (res.group.length === 1) fail(res)
-      else await bisect(res.group, retries)
+      if (res.group.length && !res.pass) await settleFail(res, retries)
     }
   }
-  async function solve(group, knownFailing, retries) {
+  async function solve(group, retries) {
     if (!group.length) return
-    if (!knownFailing) {
-      const res = await test(group, 'any')
-      if (!res.group.length) return
-      if (res.opusBlock) return ejectOpus(res, retries)
-      if (res.pass) return land(res, retries)
-      if (res.unavailable || res.group.length === 1) return fail(res)
-      group = res.group
-    }
-    return bisect(group, retries)
+    const res = await test(group, 'any')
+    if (!res.group.length) return
+    if (res.pass) return land(res, retries)
+    return settleFail(res, retries)
   }
-  await solve(candidates, false, 1)
+  await solve(candidates, 1)
 
   // --- Post-landing housekeeping ------------------------------------------------------------------
   if (landings > 0 && !opts.dryRun) {
@@ -678,6 +676,13 @@ async function runBatch(rawOpts, deps, buildCache) {
       try { spawn(process.execPath, [sync, '--async'], { cwd: repo, detached: true, stdio: 'ignore' }).unref() } catch { /* best-effort */ }
     }
     hooks = runPostLandingHooks(opts, deps)
+  }
+  // One clear signal: tests red on the CURRENT base (no green landing since) lock main until a PASS landing clears it.
+  const redBase = revParse(repo, opts.base)
+  const redTests = mainRed.redOn(redBase)
+  if (redTests.length) {
+    process.stderr.write(`MAIN_RED base=${redBase} tests=${redTests.join(',')}\n`)
+    if (!opts.dryRun) writeMainRedLock(lockFile, { base: opts.base, baseSha: redBase, tests: redTests, at: new Date(now()).toISOString() })
   }
   return summary()
 }

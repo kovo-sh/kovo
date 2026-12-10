@@ -47,8 +47,12 @@ export {
   withMergeLockReleased,
 } from './kovo-dispatch-merge-lock.mjs'
 
-export function defaultGit(cwd, args) {
-  const r = nodeSpawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
+export function defaultGit(cwd, args, timeout) {
+  const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    timeout,
+    killSignal: 'SIGKILL',
+  })
   return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() }
 }
 
@@ -130,7 +134,7 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
 
 /** Hard stops first (never auto-repaired), then mechanical gate / rebase bounces in priority order. */
 const HARD_STOPS = [
-  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|locked red/],
+  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|\bMAIN_RED\b|locked red/],
   [
     'kernel-review',
     /BLOCKED_KERNEL_REVIEW|KERNEL_REVIEW_FAILED|check-kernel-review|Reviewed-by|R3-05|kernel review lane/i,
@@ -664,7 +668,13 @@ export async function runJobDone(argv, deps = {}) {
     } else if (job.autoMerge) {
       if (!formatFirst) preGate()
       // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
-      const pre = preEnqueueCheckJob(job, { git, say, env })
+      const pre = preEnqueueCheckJob(job, {
+        repoRoot: ctx.repoRoot,
+        remote: node !== 'local',
+        git,
+        say,
+        env,
+      })
       if (!pre.ok) {
         const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
         const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`

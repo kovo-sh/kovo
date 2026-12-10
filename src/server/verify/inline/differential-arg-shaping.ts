@@ -1,46 +1,17 @@
 /**
- * Host arm shaping for `prove.boolean_or_timing_diff` (`ctx.prove.booleanDiff` / `ctx.prove.timingDiff` /
- * `prove_boolean_or_timing_diff`). This is the single place that defines which argument shapes the host accepts:
- *   - Arm aliases: `trueArm` / `falseArm` / `probe` (and object-valued `controlArm` / `probeArm`) for
- *     `control` / `variant`, and `baselineArm` for `baseline`.
- *   - Shared request: top-level `method` / `path|url|route|endpoint` / `persona` / `headers` / `origin`, a `request`
- *     object, or a request-shaped `booleanBase` object. Every arm inherits these fields unless it sets its own, so
- *     all arms share one persona, route and method.
- *   - Arm forms: a path string, a request `{ path|url, method, json|body, headers, persona }`, a `{ request }`
- *     wrapper, or just the JSON body itself when the shared request names the route.
- * Shaping only normalizes call shape. Arm identity parity, base-value parity, host pair minting and every kernel
- * check still run unchanged on the shaped arms. `BOOLEAN_DIFF_EXAMPLE_ARGS` is the documented example that the
- * hints render, and `tests/sys-contract-canary.test.ts` drives it through the host executor.
- *
- * `prove.injection` (`ctx.prove.injection` / `prove_injection_differential`) shares the same shaping primitives
- * (`shapeInjectionArgs`): arms `control` / `probe` (aliases `controlArm` / `probeArm` / `variant`, body-only
- * `controlBody` / `probeBody`), the same shared top-level request, and bare-object arm promotion. A bare arm object
- * becomes the query (`{ query }`) of a GET / HEAD route when every value is a scalar, else its JSON body.
- * `INJECTION_EXAMPLE_ARGS` is the documented compute-expression example the `compute_expr` hints render.
+ * Shared call-shape surface of the host `prove.*` differential executors:
+ *   - `prove.injection` / boolean `prove.differential` (`ctx.prove.booleanDiff`) arguments are validated strictly by
+ *     `prove-arg-schemas.ts` (one canonical shape, no alias guessing).
+ *   - Timing `prove.differential` (`ctx.prove.timingDiff`) arms are `control` + `variant` request objects (or path
+ *     strings); top-level `origin / path / method / persona / headers` are lent to both arms (`shapeTimingDiffArgs`).
+ * `BOOLEAN_DIFF_EXAMPLE_ARGS` / `INJECTION_EXAMPLE_ARGS` are the documented examples the hints render, and
+ * `tests/sys-contract-canary.test.ts` drives them through the host executor.
  */
-import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
+import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import type { ExpressionConstructFamily } from '../../proof-receipt.ts'
 import { asRecord } from '../../verify-claims.ts'
-import {
-  agreedControlVariantShared,
-  expandSingleTemplateBooleanArgs,
-} from './boolean-diff-placeholder-shaping.ts'
-import {
-  alignAbsentControlQueryParams,
-  canonicalizeExpressionPlaceholders,
-  encodeQueryHashInPath,
-  expandSingleTemplateInjectionArgs,
-  extractSharedQuery,
-  mergeSharedQuery,
-  normalizeParamsAlias,
-  resolveInjectionArmCandidates,
-} from './injection-arg-shaping.ts'
-import {
-  hasQueryObject,
-  isGetLikeMethod,
-  wrapGraphqlDocumentArm,
-} from './request-document-shaping.ts'
+import { wrapGraphqlDocumentArm } from './request-document-shaping.ts'
 import {
   cleanPersona,
   describeArgKeys,
@@ -50,45 +21,8 @@ import {
 
 export { describeArgKeys }
 
-const TARGET_KEYS: readonly string[] = [
-  'url',
-  'path',
-  'pathAndQuery',
-  'endpoint',
-  'route',
-  'target',
-  'origin',
-]
-/** Keys that make an arm object a request (target, method or body); an arm object with none of them is a bare JSON body. */
-const REQUEST_SHAPE_KEYS: readonly string[] = [
-  ...TARGET_KEYS,
-  'method',
-  'body',
-  'json',
-  'jsonBody',
-  'textBody',
-  'request',
-]
-/** Request fields a top-level call (or its `request` / request-shaped `booleanBase`) lends every arm. */
-const SHARED_KEYS: readonly string[] = [
-  ...TARGET_KEYS,
-  'method',
-  'headers',
-  'persona',
-  'as',
-  'as_persona',
-]
-const ARM_ALIASES: Readonly<Record<'control' | 'variant' | 'baseline', readonly string[]>> =
-  Object.freeze({
-    control: ['trueArm', 'true_arm'],
-    variant: ['falseArm', 'false_arm', 'probe'],
-    baseline: ['baselineArm', 'baseline_arm'],
-  })
-/** Capability-arm names in the AuthZ helpers: aliased only when they carry a request object (never a handle string). */
-const OBJECT_ONLY_ALIASES: Readonly<Record<'control' | 'variant', string>> = Object.freeze({
-  control: 'controlArm',
-  variant: 'probeArm',
-})
+/** Request fields a top-level timing call lends both arms (arm fields win, headers merge). */
+const SHARED_KEYS: readonly string[] = ['origin', 'path', 'method', 'persona', 'headers']
 
 /** Documented JSON-body POST boolean differential (host placeholders mint and stamp the pair; one field differs). */
 export const BOOLEAN_DIFF_EXAMPLE_ARGS = Object.freeze({
@@ -125,188 +59,48 @@ export const BOOLEAN_DIFF_SCRIPT_EXAMPLE = `await ctx.prove.booleanDiff(${litera
 /** `INJECTION_EXAMPLE_ARGS` rendered as the exact `ctx.prove.injection(...)` call the `compute_expr` hints teach. */
 export const INJECTION_SCRIPT_EXAMPLE = `await ctx.prove.injection(${literal(INJECTION_EXAMPLE_ARGS)})`
 
-const hasAny = (rec: Record<string, unknown>, keys: Iterable<string>): boolean => {
-  for (const k of keys) if (rec[k] !== undefined) return true
-  return false
-}
-const pick = (rec: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
-  Object.fromEntries(keys.filter(k => rec[k] !== undefined).map(k => [k, rec[k]]))
-
-function sharedRequest(args: Record<string, unknown>): Record<string, unknown> {
-  const base = asRecord(args.booleanBase)
-  const src = asRecord(args.request) ?? (base && hasAny(base, REQUEST_SHAPE_KEYS) ? base : null)
-  return { ...(src ? pick(src, SHARED_KEYS) : {}), ...pick(args, SHARED_KEYS) }
-}
-
-const isScalar = (v: unknown): boolean =>
-  typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
-
-/**
- * Bare arm object -> request fields. Injection arms may also be request-shaped by an object `query`, and a bare
- * all-scalar object on a GET / HEAD route (the default method) is that route's query instead of a JSON body.
- */
-function promoteBareArm(
-  rec: Record<string, unknown>,
-  shared: Record<string, unknown>,
-  queryArms: boolean,
-): Record<string, unknown> {
-  const getLike = isGetLikeMethod(shared.method)
-  if (hasAny(rec, REQUEST_SHAPE_KEYS) || (queryArms && asRecord(rec.query))) return rec
-  if (getLike && hasQueryObject(rec)) return rec
-  return queryArms && getLike && Object.values(rec).every(isScalar) ? { query: rec } : { json: rec }
-}
-
-function shapeArm(arm: unknown, shared: Record<string, unknown>, queryArms = false): unknown {
-  let rec = asRecord(arm)
-  const inner = rec ? asRecord(rec.request) : null
-  if (rec && inner && !hasAny(rec, TARGET_KEYS))
-    rec = { ...inner, ...Object.fromEntries(Object.entries(rec).filter(([k]) => k !== 'request')) }
-  if (Object.keys(shared).length === 0) return rec ?? arm
-  const withoutTarget = Object.fromEntries(
-    Object.entries(shared).filter(([k]) => !TARGET_KEYS.includes(k)),
-  )
-  if (typeof arm === 'string') return { ...withoutTarget, path: arm }
-  if (!rec) return arm
-  if (hasAny(shared, TARGET_KEYS)) rec = promoteBareArm(rec, shared, queryArms)
-  const base = hasAny(rec, TARGET_KEYS) ? withoutTarget : shared
-  const sharedHeaders = asRecord(base.headers)
-  const armHeaders = asRecord(rec.headers)
-  return {
-    ...base,
-    ...rec,
-    ...(sharedHeaders && armHeaders ? { headers: { ...sharedHeaders, ...armHeaders } } : {}),
-  }
-}
-
 export type ShapedDifferentialArgs =
   | { readonly ok: true; readonly args: Record<string, unknown> }
   | { readonly ok: false; readonly error: string }
 
-/** Shaped boolean arm -> `params` alias as URL query, GraphQL document as JSON body, shared top-level query merged. */
-function finishDifferentialArm(
-  shaped: unknown,
-  sharedQuery: Record<string, unknown> | null,
-): unknown {
-  const rec = asRecord(shaped)
-  if (!rec) return mergeSharedQuery(shaped, sharedQuery)
-  const arm = wrapGraphqlDocumentArm(normalizeParamsAlias(rec))
-  return typeof arm.query === 'string' ? arm : mergeSharedQuery(arm, sharedQuery)
+function shapeTimingArm(arm: unknown, shared: Record<string, unknown>): unknown {
+  if (typeof arm === 'string') return { ...shared, path: arm }
+  const rec = asRecord(arm)
+  if (!rec) return arm
+  const sharedHeaders = asRecord(shared.headers)
+  const armHeaders = asRecord(rec.headers)
+  return wrapGraphqlDocumentArm({
+    ...shared,
+    ...rec,
+    ...(sharedHeaders && armHeaders ? { headers: { ...sharedHeaders, ...armHeaders } } : {}),
+  })
 }
 
-/** Normalize a differential call to `{ control, variant, baseline? }` request arms, or explain the accepted shape. */
-export function shapeDifferentialArgs(rawArgs: Record<string, unknown>): ShapedDifferentialArgs {
-  const args = normalizeParamsAlias(rawArgs)
-  const sharedQuery = extractSharedQuery(args)
-  const present = (v: unknown): boolean => v !== undefined && v !== null
-  const armOf = (slot: 'control' | 'variant' | 'baseline'): unknown => {
-    if (present(args[slot])) return args[slot]
-    const alias = ARM_ALIASES[slot].find(k => present(args[k]))
-    if (alias) return args[alias]
-    const objectAlias = slot === 'baseline' ? undefined : OBJECT_ONLY_ALIASES[slot]
-    return objectAlias && asRecord(args[objectAlias]) ? args[objectAlias] : undefined
+/** Lend the top-level request to the timing `control` / `variant` arms, or explain the one accepted shape. */
+export function shapeTimingDiffArgs(args: Record<string, unknown>): ShapedDifferentialArgs {
+  if (!asRecord(args.control) && typeof args.control !== 'string') {
+    return { ok: false, error: timingShapeError(args) }
   }
-  const shared = sharedRequest(args)
-  let workArgs = args
-  let control = armOf('control')
-  let variant = armOf('variant')
-  if (!present(control) && !present(variant)) {
-    const expanded = expandSingleTemplateBooleanArgs(args, shared)
-    if (expanded) {
-      workArgs = expanded
-      control = expanded.control
-      variant = expanded.variant
-    }
+  if (!asRecord(args.variant) && typeof args.variant !== 'string') {
+    return { ok: false, error: timingShapeError(args) }
   }
-  if (!present(control) || !present(variant)) {
-    return {
-      ok: false,
-      error:
-        'prove_boolean_or_timing_diff (ctx.prove.booleanDiff / timingDiff) requires `control` and `variant` arms ' +
-        `(aliases trueArm / falseArm); got keys [${describeArgKeys(rawArgs)}]. Example: ${BOOLEAN_DIFF_SCRIPT_EXAMPLE}. ` +
-        'Top-level method/path/persona/headers are shared by every arm; an arm is a path, a request ' +
-        '{ path|url, method, json|body, headers, persona }, or just its JSON body.',
-    }
-  }
-  const workShared = workArgs === args ? shared : sharedRequest(workArgs)
-  const shapedControl = finishDifferentialArm(shapeArm(control, workShared), sharedQuery)
-  const shapedVariant = finishDifferentialArm(shapeArm(variant, workShared), sharedQuery)
-  const baseline = workArgs === args ? armOf('baseline') : (workArgs.baseline ?? armOf('baseline'))
-  let shapedBaseline: unknown
-  if (present(baseline)) {
-    const { shared: baseShared, agreedOrigin } = agreedControlVariantShared(
-      workShared,
-      shapedControl,
-      shapedVariant,
-      baseline,
-    )
-    shapedBaseline = finishDifferentialArm(shapeArm(baseline, baseShared), sharedQuery)
-    const sbRec = asRecord(shapedBaseline)
-    if (agreedOrigin && sbRec && sbRec.origin === undefined) {
-      const targetStr = String(
-        sbRec.url ?? sbRec.path ?? sbRec.pathAndQuery ?? sbRec.endpoint ?? sbRec.route ?? '',
-      )
-      if (!/^https?:\/\//i.test(targetStr)) shapedBaseline = { ...sbRec, origin: agreedOrigin }
-    }
-  }
-  const baseObj = asRecord(workArgs.booleanBase)
-  const shapedBooleanBase =
-    baseObj &&
-    Object.keys(baseObj).length > 0 &&
-    !hasAny(baseObj, TARGET_KEYS) &&
-    !hasAny(baseObj, ['method']) &&
-    hasAny(workShared, TARGET_KEYS)
-      ? finishDifferentialArm(shapeArm(baseObj, workShared), sharedQuery)
-      : undefined
+  const shared = Object.fromEntries(
+    SHARED_KEYS.filter(k => args[k] !== undefined).map(k => [k, args[k]]),
+  )
   return {
     ok: true,
     args: {
-      ...workArgs,
-      control: shapedControl,
-      variant: shapedVariant,
-      ...(present(baseline) ? { baseline: shapedBaseline } : {}),
-      ...(shapedBooleanBase !== undefined ? { booleanBase: shapedBooleanBase } : {}),
+      ...args,
+      control: shapeTimingArm(args.control, shared),
+      variant: shapeTimingArm(args.variant, shared),
     },
   }
 }
 
-/**
- * Normalize a `prove.injection` call to `{ control, probe }` request arms sharing the top-level request, or explain
- * the accepted shape. Body-only arms (`controlBody` / `probeBody`) inherit the shared route, method and persona.
- */
-export function shapeInjectionArgs(args: Record<string, unknown>): ShapedDifferentialArgs {
-  const present = (v: unknown): boolean => v !== undefined && v !== null
-  const normArgs = normalizeParamsAlias(args)
-  const shared = sharedRequest(normArgs)
-  const sharedQuery = extractSharedQuery(normArgs)
-  const prepArm = (arm: unknown, canon: boolean): unknown => {
-    const base = canon ? canonicalizeExpressionPlaceholders(arm) : arm
-    const pre = asRecord(base) ? normalizeParamsAlias(base as Record<string, unknown>) : base
-    const shaped = shapeArm(pre, shared, true)
-    const post = asRecord(shaped) ? normalizeParamsAlias(shaped as Record<string, unknown>) : shaped
-    return encodeQueryHashInPath(mergeSharedQuery(post, sharedQuery))
-  }
-  const { control: rawControl, probe: rawProbe } = resolveInjectionArmCandidates(normArgs)
-  const shapedProbe = present(rawProbe) ? prepArm(rawProbe, true) : undefined
-  const expanded = expandSingleTemplateInjectionArgs(
-    normArgs,
-    shared,
-    sharedQuery,
-    shapedProbe,
-    rawControl,
-  )
-  if (expanded) return { ok: true, args: { ...normArgs, ...expanded } }
-  if (!present(rawControl) || !present(rawProbe)) {
-    return {
-      ok: false,
-      error:
-        'prove_injection_differential (ctx.prove.injection) requires `control` and `probe` arms (aliases ' +
-        `controlArm / probeArm / variant, or controlBody / probeBody with a shared route); got keys ` +
-        `[${describeArgKeys(args)}]. Example: ${INJECTION_SCRIPT_EXAMPLE}.`,
-    }
-  }
-  const control = alignAbsentControlQueryParams(prepArm(rawControl, false), shapedProbe)
-  return { ok: true, args: { ...normArgs, control, probe: shapedProbe } }
-}
+const timingShapeError = (args: Record<string, unknown>): string =>
+  'invalid_prove_args: prove.timingDiff requires `control` and `variant` request arms ' +
+  `{ path, method, persona, origin, headers, query, json, body }; got keys [${describeArgKeys(args)}]. ` +
+  'Top-level origin/path/method/persona/headers are lent to both arms.'
 
 /** Class labels whose `prove.injection` proof is a host-minted compute-expression differential (`{{expr}}` required). */
 const COMPUTE_EXPR_INTENTS: ReadonlySet<string> = new Set([
@@ -384,6 +178,9 @@ export interface PlaceholderLeafLocation {
   readonly path: string
   readonly embedding: PlaceholderLeafEmbedding
 }
+
+const isScalar = (v: unknown): boolean =>
+  typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
 const hasBoolPlaceholder = (text: string): boolean =>
   BOOLEAN_PLACEHOLDERS.some(p => text.includes(p))

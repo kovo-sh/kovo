@@ -352,6 +352,34 @@ describe('runCell Stage 2a runner hooks', () => {
     assert.ok(readdirSync(outDir).includes('wire-templates.json'), readdirSync(outDir).join(','))
   })
 
+  it('seeds the coverage ledger from the projected /surface/ (adapter projectSurface parity)', async () => {
+    // A multiplexed (GraphQL) operation: wire-template seeding owes obligations for protocol rows only.
+    const seedTemplates = [{ method: 'POST', pathTemplate: '/api/graphql#gql:listItems' }]
+    const run = (surfaceOutDir?: string) =>
+      cell(
+        { kind: 'disabled_no_llm' },
+        false,
+        { seedTemplates, ...(surfaceOutDir !== undefined ? { surfaceOutDir } : {}) },
+        probeEngine(async () => {}),
+      )
+    const unprojected = await run()
+    assert.equal(unprojected.engineCounters['coverage.seeded.wire_templates'], undefined)
+    const projected = await run(join(tempDir('retire-arena-s2a5-seed-'), 'surface'))
+    assert.equal(projected.stopReason, 'completed', projected.error ?? '')
+    assert.equal(projected.surface.kind, 'projected')
+    assert.equal(projected.engineCounters['coverage.seeded.wire_templates'], 1)
+    const opRows = (r: RunCellResult) =>
+      (r.coverageSnapshot?.obligations ?? []).filter(o => o.pathTemplate.includes('gql:listItems'))
+    assert.equal(opRows(unprojected).length, 0)
+    // One open obligation per actor (anonymous + the declared persona) for the seeded operation.
+    const rows = opRows(projected)
+    assert.deepEqual(rows.map(o => o.actorRole).sort(), ['anonymous', PERSONA.id].sort())
+    assert.ok(
+      rows.every(o => o.outcome === 'open'),
+      JSON.stringify(rows),
+    )
+  })
+
   it('a malformed seed template fails the cell before any run exists', async () => {
     await assert.rejects(
       cell({ kind: 'disabled_no_llm' }, false, {

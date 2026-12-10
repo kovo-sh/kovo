@@ -4,6 +4,8 @@
  * Gate 6 passes only when the retest reports `fixed` AND the resolved baseline caller was healthy on both sides.
  * Gate 4 (caller compatibility) is decided strictly by the before/after replay: healthy -> healthy is `attacker_only`,
  * healthy -> unhealthy is `breaks_callers`, an unhealthy pre-patch baseline is `precondition_changed` (no verdict).
+ * A post-patch probe that got NO HTTP response (transport error after the container swap) decides nothing: it is
+ * `withheld` / `retest_inconclusive`, never `breaks_callers`.
  * Summary text and persistence stay caller-owned.
  */
 
@@ -28,6 +30,8 @@ export interface Gate6BaselineDecisionInput {
   readonly baselineHealthyBefore: boolean
   /** The baseline caller returned an expected status on the PATCHED lab. Ignored when not observed. */
   readonly baselineHealthy: boolean
+  /** The PATCHED-lab probe errored before any HTTP response (transient after the container swap). */
+  readonly baselineAfterProbeError: boolean
 }
 export interface Gate6BaselineDecision {
   readonly outcome: Gate6BaselineOutcome
@@ -43,7 +47,7 @@ export function evaluateGate6BaselineDecision(
   input: Gate6BaselineDecisionInput,
 ): Gate6BaselineDecision {
   const callerCompatibility =
-    !input.baselineObserved || !input.baselineHealthyBefore
+    !input.baselineObserved || !input.baselineHealthyBefore || input.baselineAfterProbeError
       ? null
       : input.baselineHealthy
         ? 'attacker_only'
@@ -61,6 +65,10 @@ export function evaluateGate6BaselineDecision(
   })
   if (input.retestVerdict === 'reproduced')
     return decide('rejected', 'reproduced', 'still_reproduced')
+  // No HTTP response after the swap is an environment outcome, not evidence the patch broke callers.
+  if (input.baselineObserved && input.baselineAfterProbeError) {
+    return decide('withheld', 'skipped', 'retest_inconclusive')
+  }
   // Gate 4 is patch-attributable whatever the exploit retest says: a caller-breaking patch can also break the
   // retest's own control (an "inconclusive" retest), which must never mask the regression as environment drift.
   if (callerCompatibility === 'breaks_callers')

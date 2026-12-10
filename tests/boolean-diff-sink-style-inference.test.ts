@@ -379,12 +379,13 @@ describe('parseExplicitBooleanStyle strict validation', () => {
     assert.equal(resp.ok, true)
     assert.equal(out.ok, false)
     assert.equal(out.confirmed, false)
-    assert.equal(out.rejectedBy, 'boolean_style_invalid')
-    assert.deepEqual(out.missingEvidence, ['valid_boolean_style'])
+    assert.equal(out.rejectedBy, 'invalid_prove_args')
+    assert.deepEqual(out.missingEvidence, ['canonical_prove_args'])
     assert.deepEqual(out.claims, [])
-    const reason = String((out.stats as Record<string, unknown>).reason)
-    assert.match(reason, /Omit booleanStyle/)
-    assert.match(reason, /'numeric' \| 'single_quote' \| 'double_quote'/)
+    assert.match(
+      String(out.reason),
+      /booleanStyle must be exactly one of numeric, single_quote, double_quote/,
+    )
     assert.equal(requests, 0)
     assert.equal(stampedCount, 0)
     assert.equal(custody.confirmed, false)
@@ -423,8 +424,8 @@ describe('normalizeBooleanStyleArg LLM synonym folding', () => {
     }
   })
 
-  test('prove.differential accepts booleanStyle "string" as single_quote (no boolean_style_invalid)', async () => {
-    const { out } = await runDiff('json_single_quoted', {
+  test('prove.differential rejects the booleanStyle synonym "string" (canonical styles only) with zero traffic', async () => {
+    const { out, requests } = await runDiff('json_single_quoted', {
       method: 'POST',
       path: FILTER_ROUTE,
       persona: 'org_a_member',
@@ -434,9 +435,9 @@ describe('normalizeBooleanStyleArg LLM synonym folding', () => {
       control: { json: filterBody('{{boolTrue}}') },
       variant: { json: filterBody('{{boolFalse}}') },
     })
-    assert.notEqual(out.rejectedBy, 'boolean_style_invalid')
-    assert.equal((out.stats as Record<string, unknown>).rounds, 3)
-    assert.equal((out.kernelCustody as { confirmed?: boolean } | undefined)?.confirmed, true)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.rejectedBy, 'invalid_prove_args')
+    assert.equal(requests, 0)
   })
 
   test('prove.differential rejects booleanStyle "arbitrary" with the omit hint and zero traffic', async () => {
@@ -451,10 +452,8 @@ describe('normalizeBooleanStyleArg LLM synonym folding', () => {
       variant: { json: filterBody('{{boolFalse}}') },
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.rejectedBy, 'boolean_style_invalid')
-    assert.ok(
-      String((out.stats as Record<string, unknown>).reason).includes(BOOLEAN_STYLE_INVALID_HINT),
-    )
+    assert.equal(out.rejectedBy, 'invalid_prove_args')
+    assert.match(String(out.reason), /booleanStyle must be exactly one of/)
     assert.equal(requests, 0)
   })
 })
@@ -492,9 +491,9 @@ describe('ctx.prove.booleanDiff bounded style ladder + non-privileged persona pr
     const queryRun = await runDiff('query_numeric', {
       persona: 'org_a_member',
       booleanBase: '10',
-      baseline: `${QUERY_ROUTE}?id={{boolBase}}`,
-      control: `${QUERY_ROUTE}?id={{boolTrue}}`,
-      variant: `${QUERY_ROUTE}?id={{boolFalse}}`,
+      baseline: { path: `${QUERY_ROUTE}?id={{boolBase}}` },
+      control: { path: `${QUERY_ROUTE}?id={{boolTrue}}` },
+      variant: { path: `${QUERY_ROUTE}?id={{boolFalse}}` },
     })
     assert.equal(queryRun.resp.ok, true, queryRun.resp.error ?? '')
     const qRes = queryRun.out.booleanPairResolution as BooleanPairResolution | undefined

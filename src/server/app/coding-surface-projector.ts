@@ -50,6 +50,12 @@ import {
 } from '../discovery/repo-topology.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
+import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../core/scratch/shared-plane-files.ts'
+import { SHARED_SURFACE_SUBDIR } from '../engine/coding-swarm/shared-plane-readme.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
@@ -169,6 +175,24 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
     })
   }
   return [...byKey.values()]
+}
+
+/**
+ * Copy the projection's JSON documents (`route-ir.json`, `role-denials.json`, `wire-templates.json`, ...) into the
+ * run-shared plane's `surface/` dir (umask-immune shared mode, atomic per file), so every worker reads them at
+ * `/kovo-shared/surface/`. Repo topology docs already live at the plane root. Returns the number of files copied.
+ */
+export function publishSurfaceToSharedPlane(
+  result: ProjectCodingSurfaceResult,
+  sharedDir: string,
+): number {
+  const docs = result.filesWritten.filter(name => name.endsWith('.json'))
+  if (docs.length === 0) return 0
+  const dir = join(sharedDir, SHARED_SURFACE_SUBDIR)
+  mkdirShared(dir)
+  for (const name of docs)
+    writeFileAtomic(join(dir, name), readFileSync(join(result.dir, name)), SHARED_FILE_MODE)
+  return docs.length
 }
 
 /** Write the secret-free `/surface/` projection (see module doc); returns structured projection telemetry. */

@@ -1,7 +1,7 @@
 /** V10-W7 intra-tenant-rbac helpers: pure, sync, fail-closed. */
-import { AUTH_HDR_KEYS } from '../fact-graph/builder.ts'
 import { hasSubstantiveJson, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import { isVolatileStateKey } from './effect-typing.ts'
 import type { IntraTenantRbacExchange } from './intra-tenant-rbac.ts'
 import { boundedContains, isAnonExchange, normStr, stableJson } from './tenancy-visibility.ts'
@@ -179,11 +179,10 @@ export const credPair = (f: FactExchange) => {
     cookie = f.requestHeaders['cookie'] ?? ''
   return { hasCred: Boolean(auth || cookie), auth, cookie }
 }
-/** C10: principal key = credential headers only, cookie pairs unordered; '' = none/masked. */
+/** C10/C49: principal key = credential headers only (canonical + attested), cookie pairs unordered; '' = none/masked. */
 export function credKey(f: FactExchange): string {
   const k = JSON.stringify(
-    Object.entries(f.requestHeaders)
-      .filter(([h, v]) => AUTH_HDR_KEYS.has(h) && v.trim())
+    credentialHeaderEntries(f)
       .map(([h, v]) => [
         h,
         h === 'cookie'

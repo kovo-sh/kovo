@@ -603,7 +603,8 @@ describe('admission, broker, and transport audit fixes', () => {
     ]) {
       assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: raw }), TransportConfigError, raw)
     }
-    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://[2001:4860:4860::8888]:1080' }).proxy
+    assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://proxy.example:1080' }), TransportConfigError)
+    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5://[2001:4860:4860::8888]:1080' }).proxy
     assert.equal(proxy?.host, '2001:4860:4860:0:0:0:0:8888')
     assert.equal(proxy?.port, 1080)
   })

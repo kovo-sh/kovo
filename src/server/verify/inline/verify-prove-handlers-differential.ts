@@ -31,6 +31,7 @@ import {
 } from './boolean-diff-arm-normalizer.ts'
 import {
   checkDifferentialArmParity,
+  fixedRoundArms,
   normalizeBooleanStyleArg,
   preflightPrivilegedPersona,
   prepareBooleanCandidate,
@@ -219,17 +220,14 @@ export function prepareTimingPlan(
     ok: true,
     plan: {
       mode: 'timing',
-      booleanPair: null,
       timingChallenge,
       boolParity: null,
-      baseControlArgs,
-      baseVariantArgs,
-      baseBaselineArgs,
       differingParam: parity.differingParam,
       controlBoolArm: 'true',
       variantBoolArm: 'false',
       targetBind: targetBindingFromArgs(host, baseVariantArgs, parity.differingParam),
-      startRound: 0,
+      armPersona: armPersonaOf(baseVariantArgs),
+      mintRound: fixedRoundArms(baseBaselineArgs, baseControlArgs, baseVariantArgs),
     },
   }
 }
@@ -312,7 +310,13 @@ export async function prepareBooleanPlan(
       explicitStyle,
     )
     if (!prep.ok) return prep
-    const privPre = preflightPrivilegedPersona(host, 'boolean', nonAuthz, prep.plan.baseVariantArgs)
+    // Preview arms only feed the persona preflight; every round mints its own fresh pair via `plan.mintRound`.
+    const privPre = preflightPrivilegedPersona(
+      host,
+      'boolean',
+      nonAuthz,
+      prep.previewArms.variantArgs,
+    )
     if (privPre) return { ok: false, response: privPre }
     return {
       ok: true,
@@ -320,7 +324,7 @@ export async function prepareBooleanPlan(
         ...prep.plan,
         booleanPairResolution: {
           style: explicitStyle,
-          persona: armPersonaOf(prep.plan.baseVariantArgs),
+          persona: prep.plan.armPersona,
           candidateMatrix: [],
         },
       },
@@ -383,17 +387,15 @@ export async function prepareBooleanPlan(
     ok: true,
     plan: {
       mode: 'boolean',
-      booleanPair: null,
       timingChallenge: null,
       boolParity,
-      baseControlArgs,
-      baseVariantArgs,
-      baseBaselineArgs,
       differingParam: parity.differingParam,
       controlBoolArm,
       variantBoolArm: controlBoolArm === 'true' ? 'false' : 'true',
       targetBind: targetBindingFromArgs(host, baseVariantArgs, parity.differingParam),
-      startRound: 0,
+      armPersona: armPersonaOf(baseVariantArgs),
+      // Caller-supplied arms carry no host pair: `finishBooleanDifferential` keeps host-pair claims fail-closed.
+      mintRound: fixedRoundArms(baseBaselineArgs, baseControlArgs, baseVariantArgs),
     },
   }
 }

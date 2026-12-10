@@ -140,6 +140,21 @@ export class AssignmentClaimRegistry {
   }
 }
 
+const CLAIMABLE_ASSIGNMENT_STATUSES: ReadonlySet<Assignment['status']> = new Set([
+  'queued',
+  'paused',
+  'waiting_approval',
+])
+
+/** Claimable = parked/queued status AND no live lease held by another owner. */
+function isClaimableAssignment(
+  row: Pick<Assignment, 'status' | 'lease' | 'leaseExpiresAt'>,
+  now: number,
+): boolean {
+  if (!CLAIMABLE_ASSIGNMENT_STATUSES.has(row.status)) return false
+  return row.lease === null || (row.leaseExpiresAt !== null && row.leaseExpiresAt <= now)
+}
+
 function buildWorkerClaimPatch(
   lease: string,
   leaseExpiresAt: number,
@@ -244,6 +259,10 @@ export function claimAssignment(
   let currentLeaseExpiresAt = Date.now() + leaseBudget.leaseMs
   const claimed = store.transaction(
     () => {
+      // Compare-and-set: only a claimable row (queued/paused/waiting_approval) whose lease is
+      // null or expired may be claimed; never resurrect a terminal row or steal a live lease.
+      const cur = store.worker(input.assignmentId)
+      if (!isClaimableAssignment(cur, Date.now())) return undefined
       const updated = store.updateWorker(
         input.assignmentId,
         buildWorkerClaimPatch(lease, currentLeaseExpiresAt, input),
@@ -331,9 +350,6 @@ export function claimAssignment(
       if (settled) {
         return { settled: false, reason: 'already_settled' }
       }
-      settled = true
-      released = true
-      input.registry?.unregister(claimed.id, lease)
       const res = settleOrReport(
         claimed.runId,
         `assignment.settle:${settleInput.status}`,
@@ -349,6 +365,14 @@ export function claimAssignment(
         reportError,
         { assignmentId: claimed.id, targetStatus: settleInput.status },
       )
+      // Finalize the handle only once the outcome is durable: a committed settlement, a clean
+      // in-tx race (`already_*` / `lease_mismatch`), or a classified store race. Unclassified
+      // (transient) errors leave the handle live + registered so the owner can retry `settle()`.
+      if (res.ok || res.race) {
+        settled = true
+        released = true
+        input.registry?.unregister(claimed.id, lease)
+      }
       return res.ok && res.value
         ? res.value
         : { settled: false, reason: res.race ?? res.error ?? 'settlement_failed' }
@@ -356,8 +380,6 @@ export function claimAssignment(
 
     release(fallbackOutcome?: string): void {
       if (released) return
-      released = true
-      input.registry?.unregister(claimed.id, lease)
       if (!settled) {
         const status = input.releaseStatus ?? 'failed'
         const outcome =
@@ -372,6 +394,10 @@ export function claimAssignment(
             : {}),
         })
       }
+      // Release is final for the owner even if settlement failed: unregister so the orphan
+      // reaper (which skips live handles) can reclaim a row the failed settle left `running`.
+      released = true
+      input.registry?.unregister(claimed.id, lease)
     },
 
     [Symbol.dispose](): void {

@@ -79,8 +79,10 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       scrub: text => text,
       onCounter: undefined,
     })
-    assert.match(archive.save('html', '<html>canary</html>').path, /^\/kovo-shared\/bundles\//)
-    archive.save('js', 'console.log("canary")')
+    const page = { url: '/', persona: 'alice', upstreamTruncated: false }
+    const saved = archive.save({ kind: 'html', body: '<html>canary</html>', ...page })
+    assert.match(saved.path, /^\/kovo-shared\/bundles\//)
+    archive.save({ kind: 'js', body: 'console.log("canary")', ...page, url: '/app.js' })
 
     // Wire index into a not-yet-existing nested plane: every ancestor the sink creates is widened too.
     const nestedPlane = join(shared, 'nested', 'plane')
@@ -104,7 +106,8 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         .sort(),
       ['nested/plane/wire-index.jsonl', 'observed-surface.jsonl', 'repo-files.txt', 'repo-tree.md'],
     )
-    assert.equal(files.filter(f => rel(f).startsWith('bundles/')).length, 2)
+    // Two content-addressed bodies + the append-only `bundles/index.jsonl`, all world-readable.
+    assert.equal(files.filter(f => rel(f).startsWith('bundles/')).length, 3)
     for (const dir of dirs) {
       assert.equal(statSync(dir).mode & 0o755, 0o755, `dir ${rel(dir)} traversable by uid 10001`)
     }

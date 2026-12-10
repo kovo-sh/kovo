@@ -415,6 +415,18 @@ describe('velocity-watchdog hung_test_process signal', () => {
     )
     assert.match(r.stdout, /cmd="\/usr\/bin\/node --test/)
   })
+
+  it('CLI end to end: ps output beyond the 1 MiB default buffer parses cleanly (no ENOBUFS)', () => {
+    const filler = Array.from({ length: 6000 }, (_, i) =>
+      psRow(20000 + i, 1, 5, `bash ${'x'.repeat(300)}`),
+    )
+    const table = `${filler.join('\n')}\n${psRow(8081, 1, 720, HUNG)}\n`
+    assert.ok(table.length > 1024 * 1024)
+    const r = runCli(healthyCluster(), [], table)
+    assert.equal(r.code, 3, r.stderr)
+    assert.doesNotMatch(r.stdout + r.stderr, /ENOBUFS|SCAN_ERROR/)
+    assert.match(r.stdout, /SIGNAL hung_test_process job=pid-8081 code=node_test_over_threshold/)
+  })
 })
 
 describe('velocity-watchdog Layer 2 triage tier', () => {

@@ -88,10 +88,11 @@ describe('egress Docker control-endpoint denylist', () => {
     withEnv('DOCKER_HOST', 'tcp://127.0.0.1:2375', async () => {
       const ok = await resolveAndValidateHost('http://127.0.0.1:3000/', labPolicy('127.0.0.1'))
       assert.equal(ok.hostname, '127.0.0.1')
-      const proxyOtherPort = await resolveAndValidateHost(
-        'http://lab-app:8080/',
-        labPolicy('172.18.0.4'),
-      )
+      // B5: a lab DNS name reaches a private address only as an explicitly granted origin.
+      const proxyOtherPort = await resolveAndValidateHost('http://lab-app:8080/', {
+        ...labPolicy('172.18.0.4'),
+        allowLocalLabOrigin: (origin: string) => origin === 'http://lab-app:8080',
+      })
       assert.equal(proxyOtherPort.addresses[0]?.address, '172.18.0.4')
     }))
 

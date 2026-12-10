@@ -27,7 +27,11 @@ import {
   isTransportOr5xx,
   type buildCompositeDag,
 } from './patch-workflow-git.ts'
-import { UNBUILDABLE_TERMINAL_REASON_RE, remapOracleInputIds } from './patch-workflow-persist.ts'
+import {
+  attestHostTerminalOracle,
+  gateTerminalImpactFailure,
+  remapOracleInputIds,
+} from './patch-workflow-persist.ts'
 import { assertNever } from '../run-status.ts'
 import {
   patchWorkflowHost,
@@ -634,15 +638,15 @@ export function runReplayedCompositeReceiptCheck(
   st: RetestTranscript,
   verifyOptions: CompositeVerifyOptions | undefined,
 ): CompositeReceiptVerification {
-  const rawVerification = patchWorkflowHost().verifyCompositeReceipt(
-    replayedReceipt,
-    {
-      entries: st.allEntries,
-      oobEvents: st.allOob,
-      browserTraces: st.allTraces,
-      asyncPollRecords: st.allPolls,
-    },
-    verifyOptions,
+  const oracle = attestHostTerminalOracle(verifyOptions)
+  const tx = {
+    entries: st.allEntries,
+    oobEvents: st.allOob,
+    browserTraces: st.allTraces,
+    asyncPollRecords: st.allPolls,
+  }
+  const rawVerification = oracle.tag(
+    patchWorkflowHost().verifyCompositeReceipt(replayedReceipt, tx, oracle.options),
   )
   return rawVerification.confirmed &&
     replayedReceipt.causalEdges.length > 0 &&
@@ -672,29 +676,47 @@ export function verdictFromReplayVerification(params: {
       `Still vulnerable: full ${receipt.hops.length}-hop DAG confirmed against patched target (${verification.reason}).`,
       { compositeVerification: verification },
     )
-  if (
-    verification.failedStage === 'schema' ||
-    verification.failedStage === 'dag_topology' ||
-    verification.failedStage === 'transcript_integrity' ||
-    verification.failedStage === 'attacker_provenance' ||
-    verification.failedStage === 'replay_mode'
-  ) {
-    return emit(
-      'inconclusive',
-      `Composite patch retest inconclusive (${verification.failedStage}): ${verification.reason}`,
-      { compositeVerification: verification },
-    )
+  const stage = verification.failedStage
+  switch (stage) {
+    case undefined:
+    case 'schema':
+    case 'dag_topology':
+    case 'transcript_integrity':
+    case 'attacker_provenance':
+    case 'replay_mode':
+      return emit(
+        'inconclusive',
+        `Composite patch retest inconclusive (${stage ?? 'untyped_failure'}): ${verification.reason}`,
+        { compositeVerification: verification },
+      )
+    case 'edge_binding':
+      return verdictFromEdgeBindingFailure(params)
+    case 'terminal_impact':
+      break
+    default:
+      return assertNever(stage)
   }
-  if (verification.failedStage === 'edge_binding') return verdictFromEdgeBindingFailure(params)
-  if (UNBUILDABLE_TERMINAL_REASON_RE.test(verification.reason)) {
-    return emit(
-      'inconclusive',
-      `Composite patch retest inconclusive (terminal_impact evidence unavailable): ${verification.reason}`,
-      { compositeVerification: verification },
-    )
-  }
+  // R6: only a host-oracle non-reproduction over a custody-complete, well-formed terminal hop reaches `fixed`.
+  const gate = gateTerminalImpactFailure(params.replayedReceipt, verification, {
+    entries: st.allEntries,
+    oobEvents: st.allOob,
+    browserTraces: st.allTraces,
+  })
   const termId = receipt.terminalImpact.terminalHopId,
     termIdx = dag.topoOrder.indexOf(termId)
+  const why =
+    gate.kind === 'fail_closed'
+      ? gate.why
+      : termIdx < 0 || params.replayedReceipt.terminalImpact.terminalHopId !== termId
+        ? `terminal_hop_unbound: ${termId}`
+        : null
+  if (why !== null) {
+    return emit(
+      'inconclusive',
+      `Composite patch retest inconclusive (terminal_impact ${why}): ${verification.reason}`,
+      { compositeVerification: verification },
+    )
+  }
   const bp =
     termIdx > 0
       ? dag.topoOrder.slice(0, termIdx).filter(id => st.priorHops[id]?.outcome === 'succeeded')

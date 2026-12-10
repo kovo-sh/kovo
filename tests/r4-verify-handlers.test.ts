@@ -421,8 +421,8 @@ test('R4-C-2: prove.injection stamps hostExpressionChallenge on transcript recor
   t.after(() => rpc.close())
 
   const resp = await rpcCall(rpc, 'prove.injection', {
-    control: '/api/eval?expr=benign',
-    probe: '/api/eval?expr=eval:{{expr}}',
+    control: { path: '/api/eval?expr=benign' },
+    probe: { path: '/api/eval?expr=eval:{{expr}}' },
     expressionFamily: 'ssti',
   })
   assert.equal(resp.ok, true, `prove.injection RPC failed: ${resp.error ?? ''}`)
@@ -517,9 +517,9 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
     mode: 'boolean',
     booleanBase: '7',
     booleanStyle: 'numeric',
-    baseline: '/api/items?id={{boolBase}}',
-    control: '/api/items?id={{boolTrue}}',
-    variant: '/api/items?id={{boolFalse}}',
+    baseline: { path: '/api/items?id={{boolBase}}' },
+    control: { path: '/api/items?id={{boolTrue}}' },
+    variant: { path: '/api/items?id={{boolFalse}}' },
     rounds: 2,
   })
   assert.equal(diffResp.ok, true, `prove.differential failed: ${diffResp.error ?? ''}`)
@@ -536,9 +536,12 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
 
   // Every baseline/control/variant transcript record carries its hostBooleanPair stamp
   const factLog = rpc.buildHostFactLog()
+  // Every round mints a fresh pair: each round's baseline carries its own challenge; `hostBooleanPair` is round 1's.
+  const roundChallenges = out.baselineIds.map(id => rpc.transcript.get(id)?.hostBooleanPair?.challengeId)
+  assert.equal(roundChallenges[0], out.hostBooleanPair.challengeId)
+  assert.equal(new Set(roundChallenges).size, out.baselineIds.length, 'no pair is replayed across rounds')
   for (const id of out.baselineIds) {
     assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.arm, 'baseline')
-    assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.challengeId, out.hostBooleanPair.challengeId)
     assert.equal(factLog.getExchange(id)?.hostBooleanPair?.arm, 'baseline')
   }
   for (const id of out.controlIds) {

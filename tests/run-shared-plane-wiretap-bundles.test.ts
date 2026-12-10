@@ -147,6 +147,9 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
           finalUrl: url,
           title: 'dash',
           domText: '',
+          domHtml: '',
+          domHtmlTruncated: false,
+          exchangesOmitted: 0,
           exchanges: [
             { method: 'GET', url: `${APP}/api/projects?team=42`, status: 200, ...template },
           ],
@@ -188,12 +191,16 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       const v = await kovo.browser.visit('alice', '/dash')
       return { files: b.bundleFiles, wireIndex: v.har.wireIndex, teamId: v.exchanges[0].requestHeaders['x-team-id'] }`
     const started = Date.now()
-    const out = await runExploreRound({ script, archive: { scratchDir, shared } }, open, {
-      timeoutMs: 2_000,
-      onCounter,
-      reasonCodeOf: () => undefined,
-      errorClassOf: () => 'script_error',
-    })
+    const out = await runExploreRound(
+      { script, archive: { scratchDir, shared, runTag: 'r1' } },
+      open,
+      {
+        timeoutMs: 2_000,
+        onCounter,
+        reasonCodeOf: () => undefined,
+        errorClassOf: () => 'script_error',
+      },
+    )
     assert.equal(out.error, undefined, JSON.stringify(out.error))
     assert.ok(Date.now() - started < 5_000)
 
@@ -211,8 +218,20 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       assert.match(f.path, /^\/kovo-shared\/bundles\/[0-9a-f]{12}\.(?:html|js)$/)
       assert.equal(f.bodyTruncated, false)
     }
-    const onDisk = readdirSync(join(shared.dir, 'bundles')).sort()
+    const onDisk = readdirSync(join(shared.dir, 'bundles'))
+      .filter(n => n !== 'index.jsonl')
+      .sort()
     assert.deepEqual(onDisk, value.files.map(f => f.path.split('/').at(-1)!).sort())
+    // One `bundles/index.jsonl` line per archived body: url + persona NAME + path + bytes + bodyTruncated.
+    const bundleIndex = readFileSync(join(shared.dir, 'bundles', 'index.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as Record<string, unknown>)
+    assert.deepEqual(
+      bundleIndex.map(r => [r.url, r.persona, r.path, r.bodyTruncated]),
+      value.files.map(f => [f.url, 'alice', f.path, false]),
+    )
+    assert.ok(!JSON.stringify(bundleIndex).includes(PERSONA_NEEDLE))
     const js = readFileSync(
       join(shared.dir, 'bundles', value.files[1]!.path.split('/').at(-1)!),
       'utf8',

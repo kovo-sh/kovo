@@ -335,7 +335,9 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
    */
   function spawnAsync(cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): Promise<SpawnResult> {
     return new Promise((resolvePromise, reject) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'] })
+      // Every gate spawn here runs in a synthetic mini-repo: opt in to fixture-only static check registration.
+      const env = { ...opts.env, KOVO_GATE_FIXTURE_REPO: '1' }
+      const child = spawn(cmd, args, { cwd: opts.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
       let stdout = ''
       let stderr = ''
       child.stdout.setEncoding('utf8').on('data', (d: string) => {

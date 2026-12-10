@@ -36,7 +36,8 @@
  *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
  *                           open mirrored frontier rows and mirrored back onto it at `close()` (`seam-coverage-frontier.ts`).
  *
- * Every per-run map / set / timer is released by `close()` (idempotent).
+ * Every per-run map / set / timer is released by `close()` (idempotent); while the run is live its counters and
+ * refusals are checkpointed to run events (`seam-counters-checkpoint.ts`) so a killed run keeps them.
  */
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
@@ -52,9 +53,15 @@ import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
   createRuntimeCoverageBinding,
+  type CoverageProjectionSeed,
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
 } from '../runtime-coverage-binding.ts'
+import {
+  COUNTERS_CHECKPOINT_EVENT,
+  COUNTERS_CHECKPOINT_INTERVAL_MS,
+  createCountersCheckpoint,
+} from './seam-counters-checkpoint.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
@@ -98,6 +105,11 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   /** The run's earned-completion ledger + completion barrier (parity with `createKovoScanRuntime`). */
   readonly coverage: HostedRuntimeCoveragePort
   getCoverageSummary(): CoverageSummary
+  /**
+   * Seed the ledger from a host-projected `/surface/` (static layers + this runtime's live wire templates), the seam
+   * counterpart of the hosted adapter's `projectSurface` seeding; returns the projection unchanged.
+   */
+  seedCoverageFromProjection<R extends CoverageProjectionSeed>(projection: R): R
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
@@ -269,13 +281,24 @@ export function buildCodingSwarmRuntimeFromSeam(
     contract.horizon,
   )
   const counters = new Map<string, number>()
+  const refusals = new Map<string, number>()
+  const checkpoint = createCountersCheckpoint({
+    intervalMs: COUNTERS_CHECKPOINT_INTERVAL_MS,
+    counters,
+    refusals,
+    emit: (msg, detail) =>
+      seam.storage.event(run.id, COUNTERS_CHECKPOINT_EVENT, msg, { ...detail }),
+  })
   const st: SeamBridgeState = {
     runId: run.id,
     seam,
     counters,
-    refusals: new Map(),
+    refusals,
     visited: new Set(),
-    bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    bump: (name, delta = 1) => {
+      counters.set(name, (counters.get(name) ?? 0) + delta)
+      checkpoint.observe(name)
+    },
   }
   for (const name of seamContractCounters(contract)) st.bump(name)
   const personas = resolvePersonas(seam)
@@ -315,6 +338,8 @@ export function buildCodingSwarmRuntimeFromSeam(
     ),
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
+    seedCoverageFromProjection: projection =>
+      coverage.seedFromProjection(projection, surface.port.read()),
     vault,
     browser: createSeamBrowserPort(st, personaIds, contract.browser),
     surface: surface.port,
@@ -348,8 +373,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     }
   }
   let closing: Promise<SeamBridgeSnapshot> | null = null
+  checkpoint.start()
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
+      checkpoint.dispose() // the terminal event reports the final counters; no timer outlives the bridge
       // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
       try {
         await transcript.close()

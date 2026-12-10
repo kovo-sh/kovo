@@ -175,7 +175,7 @@ describe('scope policy and admission (formerly v6-scope)', () => {
   })
 
   test('v6 scope: prod_readonly blocks mutations but permits verified read-only GraphQL', () => {
-    const scope = policy()
+    const scope = policy({ confirmedGraphqlEndpoints: ['/graphql'] })
     assert.equal(evaluateScopeRequest(scope, { origin: appOrigin, method: 'GET', pathAndQuery: '/items' }).allowed, true)
     const mutation = evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/api/items', body: '{"name":"x"}',
@@ -184,10 +184,15 @@ describe('scope policy and admission (formerly v6-scope)', () => {
     assert.equal(mutation.code, 'readonly_environment')
 
     const queryBody = '{"query":"query Viewer { viewer { id } }","variables":{}}'
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), true)
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody, undefined, { confirmedEndpoints: ['/graphql'] }), true)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
     }).allowed, true)
+    // Cold start: without a host-confirmed endpoint the same read is a write.
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), false)
+    assert.equal(evaluateScopeRequest(policy(), {
+      origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
+    }).allowed, false)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"mutation { nuke }"}',
     }).allowed, false)
@@ -665,6 +670,8 @@ describe('scope policy and admission (formerly v6-scope)', () => {
       isRaceBurst: false,
       isRceProof: false,
       scopeRevision: 1,
+      headersDigest: null,
+      assignmentId: 'asg-1',
     }
     ledger.grant(fingerprint, { expiresAt: Date.now() + 60_000, approvalId: 'approval-1' })
     assert.equal(ledger.consume(fingerprint), true)
@@ -1341,8 +1348,9 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'ftp://proxy.example' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'not a url' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'http://' }), TransportConfigError)
-    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://user:pass@proxy.example:1081' })
-    assert.equal(proxy.proxy?.protocol, 'socks5h:')
+    assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://proxy.example:1081' }), TransportConfigError)
+    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5://user:pass@proxy.example:1081' })
+    assert.equal(proxy.proxy?.protocol, 'socks5:')
     assert.equal(proxy.proxy?.port, 1081)
     assert.ok(proxy.proxy?.authorization?.startsWith('Basic '))
 

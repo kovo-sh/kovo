@@ -10,11 +10,17 @@
  * Push: verified landings push main to origin by default (when an `origin` remote exists); `--no-push` or
  * KOVO_MERGE_NO_PUSH=1 opts out, `--push` forces it.
  * Prints ONE `merge-stream: <STATUS> ...` line (or a JSON summary with --json) like merge-stream.sh.
- * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved, 2 usage.
+ * Enqueue-time precheck: installs the generated-JSON merge driver (repo-local config, idempotent), then runs
+ * `git merge-tree --write-tree` of the branch against main; a conflict that survives the drivers prints
+ * `merge-stream: PRECHECK_CONFLICT <files>` and exits 3 WITHOUT enqueueing (dispatch one rebase repair instead
+ * of burning the train's re-queue budget).
+ * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved / precheck error, 2 usage, 3 precheck conflict.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
 import { createDagMergeTrain } from './merge-train-queue.mjs'
 
 /** Default for KOVO_MERGE_LOCK_WAIT_SEC (merge-stream.sh's documented lock wait). */
@@ -22,6 +28,8 @@ const LAND_WAIT_SEC = 3600
 /** Re-sweep interval while another consumer holds the train lock (kovo-dispatch's MERGE_LOCK_POLL_MS). */
 const LAND_POLL_MS = 2000
 const DIGEST_LINES = 15
+const BASE_REF = 'main'
+export const PRECHECK_CONFLICT_EXIT = 3
 
 type LandOptions = {
   branch: string
@@ -95,10 +103,52 @@ function readTail(path: string | undefined): string[] {
   }
 }
 
+export type PrecheckResult =
+  | { kind: 'clean' }
+  | { kind: 'conflict'; files: string[] }
+  | { kind: 'error'; reason: string }
+
+/** `git merge-tree --write-tree` of `branch` onto BASE_REF (merge drivers apply); no worktree/ref is touched. */
+export function precheckMerge(repo: string, branch: string): PrecheckResult {
+  installGeneratedJsonMergeDriver(repo)
+  const r = spawnSync(
+    'git',
+    ['merge-tree', '--write-tree', '--name-only', '--no-messages', BASE_REF, branch],
+    { cwd: repo, encoding: 'utf8' },
+  )
+  if (r.status === 0) return { kind: 'clean' }
+  // Exit 1 is also an unresolvable ref; a real conflict always prints the (conflicted) tree OID first.
+  const [treeOid, ...rest] = r.stdout.split('\n')
+  if (r.status === 1 && /^[0-9a-f]{40,64}$/.test(treeOid ?? ''))
+    return { kind: 'conflict', files: [...new Set(rest.filter(Boolean))] }
+  const why = r.error?.message ?? (r.stderr.trim() || `exit ${r.status}`)
+  return { kind: 'error', reason: `git merge-tree ${BASE_REF} ${branch} failed: ${why}` }
+}
+
 async function landViaMergeTrain(
   o: LandOptions,
   deps: { repo: string; env: Env; say: (line: string) => void; waitMs: number },
 ): Promise<{ exit: number; out: string; err: string }> {
+  const pre = precheckMerge(deps.repo, o.branch)
+  if (pre.kind !== 'clean') {
+    const line =
+      pre.kind === 'conflict'
+        ? `merge-stream: PRECHECK_CONFLICT ${pre.files.join(' ')} (base=${BASE_REF}, stream=${o.branch})`
+        : `merge-stream: PRECHECK_ERROR — ${pre.reason} (base=${BASE_REF}, stream=${o.branch})`
+    const exit = pre.kind === 'conflict' ? PRECHECK_CONFLICT_EXIT : 1
+    if (!o.json) return { exit, out: '', err: `${line}\n` }
+    const status = pre.kind === 'conflict' ? 'PRECHECK_CONFLICT' : 'PRECHECK_ERROR'
+    const summary = {
+      ok: false,
+      status,
+      base: BASE_REF,
+      stream: o.branch,
+      via: 'precheck',
+      reason: pre.kind === 'conflict' ? `conflicting files: ${pre.files.join(' ')}` : pre.reason,
+      files: pre.kind === 'conflict' ? pre.files : [],
+    }
+    return { exit, out: `${JSON.stringify(summary)}\n`, err: '' }
+  }
   const t0 = Date.now()
   const train = createDagMergeTrain({
     repo: deps.repo,

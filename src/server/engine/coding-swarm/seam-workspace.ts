@@ -39,6 +39,7 @@ import {
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import { KOVO_SDK_DOCS } from './kovo-run-render.ts'
+import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
 
@@ -121,6 +122,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       mkdirShared(sdkDir)
       for (const [file, render] of Object.entries(KOVO_SDK_DOCS))
         writeFileAtomic(join(sdkDir, file), render(), SHARED_FILE_MODE)
+      writeSharedPlaneReadme(dir.sharedDir) // `/kovo-shared/README.md`: every plane file + schema + jq one-liner
     } catch (err) {
       dir.cleanup()
       throw err
