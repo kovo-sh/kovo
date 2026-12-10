@@ -168,8 +168,17 @@ function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): v
   mint.mintedSeq = ex.seq
 }
 
-/** Which rule picked the owner `beforeRead` (`canary` => counted `coding_prove.before_read.canary_matched`). */
-export type BeforeReadBasis = 'tagged' | 'canary' | 'probe_path' | 'latest' | 'none'
+/**
+ * Which rule picked the owner `beforeRead` (`canary` => counted `coding_prove.before_read.canary_matched`;
+ * `create_reanchored` => `coding_prove.tenancy.before_read_anchored`).
+ */
+export type BeforeReadBasis =
+  | 'create_reanchored'
+  | 'tagged'
+  | 'canary'
+  | 'probe_path'
+  | 'latest'
+  | 'none'
 
 /**
  * The owner persona whose readbacks settle a round: the explicit `ownerPersona` (the bound mint / baseline owner),
@@ -220,14 +229,21 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   const before = ownerReads.filter(e => e.seq < probe.seq)
   const after = ownerReads.filter(e => e.seq > probe.seq)
   const canary = victim.mode === 'read' ? null : victim.canary
+  const tagged = before.findLast(e => e.roleTag === 'beforeRead')
+  const echoing = canary
+    ? before.findLast(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
+    : undefined
+  // The write / delete kernel anchor IS the `beforeRead`: a tagged non-read (create) whose response never echoed the
+  // victim canary cannot carry its object id, so the owner's latest readback echoing the canary anchors instead.
+  const nonEchoingCreate =
+    canary !== null &&
+    tagged !== undefined &&
+    !decodedRequestOf(tagged).isReadOperation &&
+    !tagged.responseBody.includes(canary)
   const picks: readonly [Exclude<BeforeReadBasis, 'none'>, E | undefined][] = [
-    ['tagged', before.findLast(e => e.roleTag === 'beforeRead')],
-    [
-      'canary',
-      canary
-        ? [...before].reverse().find(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
-        : undefined,
-    ],
+    ['create_reanchored', nonEchoingCreate ? echoing : undefined],
+    ['tagged', tagged],
+    ['canary', echoing],
     [
       'probe_path',
       [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path),
@@ -335,6 +351,27 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
     return { canary: a.value, anchor, ownerPersona, ownerTenant: source.actorTenant! }
   }
   return null
+}
+
+/**
+ * Read mode with a bound seed mint: an explicit `kovo.adopt(ownerGetRes, pointer)` settles as the baseline id (instead
+ * of being shadowed by the mint) ONLY when the adopt's own source is a 2xx owner read operation of the mint owner's
+ * tenant AND the mint's create response never carried the adopted value (the create lacked a bindable id). Never
+ * forges a mint exchange: the seed mint keeps its recorded create exchange; the kernel judges the baseline read.
+ */
+export function adoptGetFallbackBinding<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  adopted: readonly { readonly value: string; readonly exchangeId: string }[],
+  mint: ProveCanaryMint,
+): VictimBaselineBinding<E> | null {
+  const create = exchanges.find(e => e.exchangeId === mint.mintedInExchangeId)
+  const binding = create ? adoptedVictimBinding(exchanges, adopted) : null
+  if (!create || !binding || binding.ownerTenant !== mint.ownerTenant) return null
+  const fromAnchor = adopted.some(
+    a => a.value === binding.canary && a.exchangeId === binding.anchor.exchangeId,
+  )
+  if (!fromAnchor || !decodedRequestOf(binding.anchor).isReadOperation) return null
+  return create.responseBody.includes(binding.canary) ? null : binding
 }
 
 /**

@@ -240,7 +240,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       script: WRITE_SCRIPT('/vuln'),
     })
     assert.equal(refused.confirmed, false)
-    assert.equal(hops, 0, 'refused at mint time, before any hop')
+    assert.equal(hops, 0, 'refused at preflight, before any hop')
     assert.match(refused.hint ?? '', /fs_sentinel_unavailable/)
     assert.match(refused.hint ?? '', /test_no_lab_mount/)
 
@@ -255,6 +255,10 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       `,
     })
     assert.equal(swallowed.confirmed, false)
-    assert.equal(swallowed.reasonCode, 'fs_sentinel_unavailable')
+    // Preflight refuses an oracle the host cannot settle before the script runs (no swallowed mint reaches a hop).
+    assert.equal(swallowed.reasonCode, 'oracle_capability_unavailable')
+    assert.match(swallowed.hint ?? '', /fs_sentinel_unavailable: test_no_lab_mount/)
+    assert.equal(hops, 0)
+    assert.ok(!host.listOracles().includes('file_boundary'))
   })
 })
