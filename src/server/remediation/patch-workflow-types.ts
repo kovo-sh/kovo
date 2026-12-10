@@ -295,23 +295,18 @@ export interface CompositePatchReplayRunner {
     receipt: CompositeProofReceipt
     transcriptSoFar: HostSignedTranscript
     signal?: AbortSignal
-  }) =>
-    | Promise<{
-        status?: 'ok' | 'transport_error' | 'precondition_changed' | 'inconclusive'
-        reason?: string
-        errorCode?: string
-        httpStatus?: number | null
-        entries?: readonly HostTranscriptEntry[]
-        postChainReadbackExchangeIds?: readonly string[]
-      }>
-    | {
-        status?: 'ok' | 'transport_error' | 'precondition_changed' | 'inconclusive'
-        reason?: string
-        errorCode?: string
-        httpStatus?: number | null
-        entries?: readonly HostTranscriptEntry[]
-        postChainReadbackExchangeIds?: readonly string[]
-      }
+  }) => Promise<CompositeTerminalReadbackResult> | CompositeTerminalReadbackResult
+}
+/** Post-chain terminal-state reads replayed by a retest runner (fresh ids per citation channel). */
+export interface CompositeTerminalReadbackResult {
+  status?: 'ok' | 'transport_error' | 'precondition_changed' | 'inconclusive'
+  reason?: string
+  errorCode?: string
+  httpStatus?: number | null
+  entries?: readonly HostTranscriptEntry[]
+  postChainReadbackExchangeIds?: readonly string[]
+  /** Fresh replays of the receipt's text-export owner-corroboration reads (kernel's dedicated channel). */
+  textExportCorroborationExchangeIds?: readonly string[]
 }
 export interface BrokerCompositeReplayContext {
   broker: RequestBroker

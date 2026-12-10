@@ -13,7 +13,10 @@ import {
   canonicalBodyBase64,
   ProveHttpBodyError,
 } from '../src/server/verify/coding-prove/prove-http-body.ts'
-import { buildProveResponseHelpers } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import {
+  buildProveResponseHelpers,
+  frameProveHttpResponse,
+} from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   normalizeProveWsCall,
@@ -81,6 +84,24 @@ test('response view: json() shares the host structured decoder (JSON, Flight, XM
     res({ body: '{broken', headers: { 'content-type': 'application/json' } }).json(),
     undefined,
   )
+})
+
+test('frameProveHttpResponse: one view, header values carry the same mint scrub as the body', () => {
+  const scrub = (t: string) => t.replaceAll('s3cret', '__KOVO_MINT_0123456789abcdef__')
+  const r = frameProveHttpResponse(
+    {
+      status: 302,
+      responseHeaders: { Location: '/r?t=s3cret', 'Set-Cookie': 'sid=s3cret; Path=/' },
+      exchangeId: 'ex-9',
+    },
+    '{"ok":true}',
+    scrub,
+  )
+  assert.equal(r.location, '/r?t=__KOVO_MINT_0123456789abcdef__')
+  assert.equal(r.cookies['sid'], '__KOVO_MINT_0123456789abcdef__')
+  assert.equal(r.ok, false)
+  assert.deepEqual(r.json(), { ok: true })
+  assert.ok(Object.isFrozen(r))
 })
 
 test('response view: match(), input() and meta() extract from HTML', () => {

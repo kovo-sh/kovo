@@ -6,7 +6,15 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { id, personaHandle, personaPrivilegeSchema, personaTenantRefSchema, scopedAssetOrigin, shortText } from './domain.ts'
+import {
+  httpHeaderNameSchema,
+  id,
+  personaHandle,
+  personaPrivilegeSchema,
+  personaTenantRefSchema,
+  scopedAssetOrigin,
+  shortText,
+} from './domain.ts'
 
 const MAX_STORAGE_STATE_JSON_CHARS = 2 * 1024 * 1024
 
@@ -38,10 +46,7 @@ const storageStatePayloadSchema = z.union([
   ),
 ])
 
-const observedHeadersSchema = z.record(
-  z.string().trim().regex(/^[A-Za-z0-9-]{1,64}$/),
-  z.string().max(8192),
-).optional()
+const observedHeadersSchema = z.record(httpHeaderNameSchema, z.string().max(8192)).optional()
 
 export const createBrowserSessionPersonaSchema = z.object({
   requestId: id,

@@ -305,9 +305,10 @@ describe('kovo-dispatch wiring', () => {
       JSON.stringify({ repoRoot: s.repo, resultsDir, jobs: { [s.job.stream]: job } }),
     )
     const env = {
-      ...GIT_ENV,
+      ...s.deps.env,
       JOB_NAME: s.job.stream,
       JOB_EXIT: '0',
+      KOVO_POOL_OFF: '1',
       KOVO_STATE_DIR: s.state,
       KOVO_OPUS_REVIEW_CMD: stub,
       KOVO_REVIEW_QUEUE_FILE: join(s.state, 'review-queue.json'),
