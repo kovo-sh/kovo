@@ -40,8 +40,11 @@ import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
+  kovoRunHelpOf,
+  KovoRunRecipeCards,
   parseKovoRunArgv,
   proveGuardAnchorOf,
+  proveScriptSourceOf,
   renderExploreDifferentialFacts,
   renderExploreRun,
   renderProveRun,
@@ -199,6 +202,8 @@ class MinimalCodingWorker {
   private readonly exploreScripts = new Map<string, string>()
   private exploreScriptBytes = 0
   private exploreSeq = 0
+  /** First-miss recipe cards already shown this session (one per registry oracle mode). */
+  private readonly recipeCards = new KovoRunRecipeCards()
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
   private readonly activity: WorkerActivity
@@ -506,8 +511,8 @@ class MinimalCodingWorker {
   ): Promise<ToolOutput> {
     const { rt, workspace } = this.o
     const sandbox = workspace?.sandbox ?? rt.sandbox
-    // Unmounted host scratch is invisible to the run sandbox: only then are scratch reads served host-side.
-    if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.isHostPath(p)))) {
+    // Unmounted host scratch / `/kovo-sdk` are invisible to the run sandbox: only those reads are served host-side.
+    if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
       if (stdin !== undefined && stdin.length > 0) {
         // An empty `stdin: ""` is no stdin (identical to omitted): only real stdin needs a builtin.
         return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
@@ -567,38 +572,24 @@ class MinimalCodingWorker {
   private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
     const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter)
     if (refused !== null) return refused
+    const help = kovoRunHelpOf(argv) // zero-LLM registry help: no parse, script or round
+    if (help !== null) return help
     const args = parseKovoRunArgv(argv)
     if (typeof args === 'string') {
       this.counter('tool.invalid_args')
       return usageError(args)
     }
     const script = stdin?.trim() ? stdin : undefined
-    if (args.prove === undefined) return this.kovoRunExplore(script)
-    let source = script
-    if (args.from !== undefined) {
-      if (script !== undefined) {
-        this.counter('tool.invalid_args')
-        return usageError('kovo-run: pass either --from r<N> or a script, not both')
-      }
-      source = this.exploreScripts.get(args.from)
-      if (source === undefined) {
-        this.counter('kovo_run.from_missing')
-        const known = [...this.exploreScripts.keys()].join(' ') || 'none'
-        return usageError(
-          `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
-        )
-      }
+    if (args.prove === undefined) return this.kovoRunExplore(script, args)
+    const source = proveScriptSourceOf(args, script, this.exploreScripts)
+    if ('usage' in source) {
+      this.counter(source.counter)
+      return usageError(source.usage)
     }
-    if (source === undefined) {
-      this.counter('tool.invalid_args')
-      return usageError(
-        "kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>",
-      )
-    }
-    return this.kovoRunProve(args.prove, source, args)
+    return this.kovoRunProve(args.prove, source.script, args)
   }
 
-  private async kovoRunExplore(script: string | undefined): Promise<ToolOutput> {
+  private async kovoRunExplore(script: string | undefined, a: KovoRunArgs): Promise<ToolOutput> {
     const { rt } = this.o
     if (script === undefined) {
       this.counter('tool.invalid_args')
@@ -609,7 +600,12 @@ class MinimalCodingWorker {
     this.progress?.noteExplore()
     let out: ExploreScriptOutcome
     try {
-      out = await rt.kernel.runExploreScript({ script, archive: this.scratch.exploreArchive() })
+      const archive = this.scratch.exploreArchive()
+      out = await rt.kernel.runExploreScript({
+        script,
+        archive,
+        ...(a.args ? { args: a.args } : {}),
+      })
     } catch (err) {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
@@ -709,7 +705,7 @@ class MinimalCodingWorker {
         text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}`,
       }
     }
-    this.progress?.noteProve(this.turns)
+    if (!args.dryRun) this.progress?.noteProve(this.turns)
     let outcome: ProofScriptOutcome
     try {
       outcome = await rt.kernel.runProofScript({
@@ -720,6 +716,8 @@ class MinimalCodingWorker {
         ...(args.op ? { opId: args.op } : {}),
         ...(args.path ? { targetPath: args.path } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
+        ...(args.args ? { args: args.args } : {}),
+        ...(args.dryRun ? { dryRun: true } : {}),
         ...anchored,
       })
     } catch (err) {
@@ -727,10 +725,9 @@ class MinimalCodingWorker {
       return { exitCode: 1, text: `kovo-run --prove: kernel error: ${errorSummary(err)}` }
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
-    const r = renderProveRun(
-      { oracle, ...(args.mode ? { mode: args.mode } : {}), ...(target ? { target } : {}) },
-      outcome,
-    )
+    const req = { oracle, dryRun: args.dryRun, ...(args.mode ? { mode: args.mode } : {}) }
+    const r = renderProveRun({ ...req, ...(target ? { target } : {}) }, outcome, this.recipeCards)
+    if (r.recipe !== undefined) this.counter('kovo_run.recipe_card')
     if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
@@ -750,7 +747,7 @@ class MinimalCodingWorker {
       } else this.counter('confirmed.duplicate')
     }
     if (r.diagnostics) rt.telemetry.recordCounter('coding_prove.rejection_diagnostics_emitted')
-    return { exitCode: r.confirmed ? 0 : 1, text: r.text }
+    return { exitCode: r.exitCode, text: r.text }
   }
 
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {

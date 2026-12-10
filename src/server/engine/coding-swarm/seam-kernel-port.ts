@@ -378,6 +378,8 @@ export function createSeamKernelPort(
       return result
     },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
+      // Static dry run: no round, no verdict event, no coverage tap.
+      if (input.dryRun === true) return proveHost.runProofScript(input, { dryRun: true })
       st.bump('kernel.prove_calls')
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
       const settled =
