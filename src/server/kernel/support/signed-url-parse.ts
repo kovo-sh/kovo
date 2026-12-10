@@ -141,6 +141,17 @@ export function classifySignedWriteIntent(
 
 const signedHeadersOf = (sp: URLSearchParams, prefix: string): string[] =>
   (queryParamCI(sp, `${prefix}-SignedHeaders`) ?? '').split(';').map(h => h.trim().toLowerCase())
+// No request carrier on the mint path: a hoisted x-* write param may be client-forwarded, so only `main`'s
+// pre-existing hoist (`kept`) counts there. Signed headers and sub-resource params are unaffected.
+const mintWriteIntent = (
+  p: SignedCloudStorageProvider,
+  sp: URLSearchParams,
+  prefix: string,
+  kept: string,
+) => {
+  const scoped = [...sp].filter(([k]) => !/^x-/i.test(k.trim()) || k.trim().toLowerCase() === kept)
+  return classifySignedWriteIntent(p, signedHeadersOf(sp, prefix), new URLSearchParams(scoped))
+}
 
 export function classifyCloudStorageHost(hostname: string): SignedCloudStorageProvider | null {
   const host = hostname.toLowerCase()
@@ -262,7 +273,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Goog-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      if (classifySignedWriteIntent(provider, signedHeadersOf(sp, 'X-Goog'), sp)) {
+      if (mintWriteIntent(provider, sp, 'X-Goog', 'x-goog-resumable')) {
         writeCapable = true
         writeReason = 'gcs_signed_write_headers'
       }
@@ -283,7 +294,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Amz-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      if (classifySignedWriteIntent(provider, signedHeadersOf(sp, 'X-Amz'), sp)) {
+      if (mintWriteIntent(provider, sp, 'X-Amz', 'x-amz-acl')) {
         writeCapable = true
         writeReason = 's3_signed_write_headers'
       }

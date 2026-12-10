@@ -31,8 +31,9 @@ Kernel stream `blk-p0-signed-url-write-intent` (R3-05 review lane). Oracles: `si
     request carrier.
   - Hoisted SDK uploads that the server generates itself still confirm.
 - **Pin.** `r305-signed-url-get-presign-forwarded-hoist-fp`.
-- **Open residual.** This was already true on `main`. `parseSignedCloudUrl` has no request carrier, so in
-  `signed_url_mint` a request-forwarded hoisted `x-amz-*` write header still counts as write intent.
+- **Open residual.** `parseSignedCloudUrl` has no request carrier, so in `signed_url_mint` a request-forwarded
+  hoisted `x-amz-acl` (S3/R2) or `x-goog-resumable` (GCS) still counts as write intent. Both were already true on
+  `main`. SUWI-04 narrows the rest of this residual.
 
 ## BLK-P0-SUWI-03 (independent R3-05 review): GCS-only `uploadType` counted for S3/R2
 
@@ -40,3 +41,13 @@ Kernel stream `blk-p0-signed-url-write-intent` (R3-05 review lane). Oracles: `si
   for S3/R2, so an S3 GET download presign carrying a client-forwarded `uploadType` confirmed as an unbounded upload.
 - **Fix.** `uploadType` counts only when the provider is `gcs`.
 - **Pin.** `r305-signed-url-s3-get-presign-uploadtype-fp`.
+
+## BLK-P0-SUWI-04 (independent R3-05 review): mint-path hoisted write headers widened beyond `main`
+
+- **Problem.** SUWI-02 called the `signed_url_mint` hoist residual pre-existing, but `main` counted only a hoisted
+  `x-amz-acl` (S3/R2) or `x-goog-resumable` (GCS). `classifySignedWriteIntent` counted every hoisted write header
+  (`x-amz-tagging`, `x-amz-meta-*`, …). As a result, an anonymous GET download presign with host-only SignedHeaders and
+  client-forwarded hoisted params confirmed as `unauth_write_mint`.
+- **Fix.** `parseSignedCloudUrl` has no request carrier, so it passes `classifySignedWriteIntent` only the hoisted
+  `x-*` param that `main` already counted. Signed headers and sub-resource params are unchanged.
+- **Pin.** `r305-signed-url-mint-get-presign-forwarded-hoist-fp`.
