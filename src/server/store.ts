@@ -323,6 +323,7 @@ export class Store {
         emitter: this.emitter, ftsMode: this.ftsMode, ftsMaxBodyBytes: this.ftsMaxBodyBytes,
         maxFullFtsDbBytes: this.maxFullFtsDbBytes, ftsAvailable: this.ftsAvailable, ftsTableExists: this.ftsTableExists,
         listProjectPersonas: projectId => listStoredProjectPersonas(this, projectId),
+        busyDeadlineMs: options.busyDeadlineMs,
       })
       this.projectsRepo = new ProjectsRepository(this.session)
       this.findingsRepo = new FindingsRepository(this.session)

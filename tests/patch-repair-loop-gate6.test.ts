@@ -68,6 +68,8 @@ function makeGrant(origin: string, handles: readonly string[]): Grant {
     origin,
     tier: 2,
     allowLocalLab: true,
+    // Loopback fixture: lift the default 10 rps pacing to the per-origin ceiling so tests do not sleep.
+    maxRpsPerOrigin: 200,
     canRead: (o: string) => o === origin,
     audit: () => {},
     personas: new Map(handles.map(h => [h, persona(h, origin)])),
