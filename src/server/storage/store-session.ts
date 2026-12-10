@@ -106,7 +106,6 @@ export type {
 } from './store-session-types.ts'
 export {
   TenantIsolationError,
-  TenantScopedSession,
   computeTenantAuditHash,
   normalizeTenantId,
 } from './store-session-tenant.ts'

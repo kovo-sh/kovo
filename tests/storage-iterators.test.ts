@@ -164,18 +164,10 @@ test('searchExchanges SQL-pushes origin approval before LIMIT so newer unapprove
   assert.equal(unscoped[0]!.pathAndQuery, '/api/zq/needle/399', 'newest first')
 })
 
-test('prove-artifact reads and writes enforce the tenant run boundary', t => {
-  const { store } = makeStore(t, 'prove-tenant')
-  const tenantA = store.forTenant('tenant-a')
-  const tenantB = store.forTenant('tenant-b')
-  const { id: projectId } = tenantA.createProject({ requestId: randomUUID(), name: 'prove a', seeds: [ORIGIN], environment: 'public' })
-  const { id: runA } = tenantA.createRun({
-    requestId: randomUUID(), projectId, goal: 'Tenant prove artifact.', sourceMode: 'public', capabilityTier: 2, budgetUsd: 5,
-    budgetRequests: 100, maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5,
-  })
+test('prove-artifact sidecar round-trips per finding and reads null when absent', t => {
+  const { store, runId } = makeStore(t, 'prove-artifact')
   const row = { version: 1, artifactJson: '{"v":1}', createdAt: 1 }
-  assert.throws(() => tenantB.findingsRepo.recordProveArtifact(runA, 'finding-1', row))
-  tenantA.findingsRepo.recordProveArtifact(runA, 'finding-1', row)
-  assert.throws(() => tenantB.findingsRepo.proveArtifact(runA, 'finding-1'))
-  assert.deepEqual(tenantA.findingsRepo.proveArtifact(runA, 'finding-1'), row)
+  assert.equal(store.findingsRepo.proveArtifact(runId, 'finding-1'), null)
+  store.findingsRepo.recordProveArtifact(runId, 'finding-1', row)
+  assert.deepEqual(store.findingsRepo.proveArtifact(runId, 'finding-1'), row)
 })

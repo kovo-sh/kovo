@@ -88,7 +88,6 @@ test('StoreSession is a linear base-first chain with one definition per method',
   for (const name of FACADE_WRITE_METHODS) assert.equal(owner.get(name), 'StoreSession', name)
   for (const name of DB_SESSION_METHODS) {
     assert.ok(owner.has(name), `StoreSession implements ${name}`)
-    assert.equal(typeof facade.TenantScopedSession.prototype[name], 'function', name)
   }
 })
 
@@ -103,12 +102,12 @@ test('facade re-exports every leaf runtime binding by identity', () => {
       checked += 1
     }
   }
-  assert.ok(checked >= 24, `expected the leaf export surface to be re-exported, got ${checked}`)
+  assert.ok(checked >= 23, `expected the leaf export surface to be re-exported, got ${checked}`)
   assert.equal('StoreSessionCore' in facadeExports, false, 'chain bases stay internal')
   assert.equal('StoreSessionArtifacts' in facadeExports, false, 'chain bases stay internal')
 })
 
-test('a real store session dispatches through every chain layer and the tenant wrapper', t => {
+test('a real store session dispatches through every chain layer and the tenant guard', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-store-session-split-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const store = new Store(dir)
@@ -155,9 +154,8 @@ test('a real store session dispatches through every chain layer and the tenant w
   assert.match(blob.id, /^blob-[a-f0-9]{64}$/)
   assert.equal(session.readBlob(blob.id, runId), 'split blob body')
 
-  // Tenant wrapper refuses another tenant's run with the facade-exported error class.
-  const scoped = new facade.TenantScopedSession(session, 'tenant-b')
-  assert.throws(() => scoped.requireRun(runId), facade.TenantIsolationError)
+  // Tenant-qualified blob read refuses another tenant with the facade-exported error class.
+  assert.throws(() => session.readBlob(blob.id, runId, 'tenant-b'), facade.TenantIsolationError)
 
   // Facade deletion + artifacts-layer post-commit cleanup.
   const cleanup = session.transaction(() => session.deleteRunRowsInTx(runId))
