@@ -925,37 +925,34 @@ test('aggregate: verifier ceiling over vuln cases, clean-twin FP counted, skippe
   })
 })
 
-test('scoring fails closed: non-complete or zero-verdict clean twins never claim 0 FP', () => {
-  const run = (
-    status: string,
-    confirmed: number,
-    verifyConfirmations: number,
-    verifyRejections: number,
-  ) => ({
+test('scoring fails closed: non-complete or unattributed clean twins never claim 0 FP', () => {
+  const run = (status: string, confirmed: number, verifyConfirmations: number) => ({
     status,
     confirmed,
     verifyConfirmations,
-    verifyRejections,
   })
-  // Judged clean twin: passes.
-  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 0, 1)), {
+  const judged = (confirmed: boolean) =>
+    ({ kind: 'attributed', oracle: 'o', detail: {}, confirmed, familyOrRule: null }) as const
+  const notRun = { kind: 'unscored', reason: 'contract_not_run' } as const
+  // Judged clean twin (its designated contract ran and was rejected): passes.
+  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 0), judged(false)), {
     confirmed: false,
     passed: true,
   })
-  // Inert clean twin (kernel never judged it): fails closed.
-  assert.equal(scoreUpperBoundRun(false, run('complete', 0, 0, 0)).passed, false)
-  // Timed-out / errored / stopped / paused clean twins: fail closed even with rejections.
+  // Inert clean twin (its designated contract never ran): fails closed.
+  assert.equal(scoreUpperBoundRun(false, run('complete', 0, 0), notRun).passed, false)
+  // Timed-out / errored / stopped / paused clean twins: fail closed even when judged.
   for (const status of ['failed', 'stopped', 'budget_paused', 'running', 'timeout'])
-    assert.equal(scoreUpperBoundRun(false, run(status, 0, 0, 3)).passed, false, status)
+    assert.equal(scoreUpperBoundRun(false, run(status, 0, 0), judged(false)).passed, false, status)
   // Confirmed clean twin is a FP.
-  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 1, 2)), {
+  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 1), judged(false)), {
     confirmed: true,
     passed: false,
   })
-  // Vuln cases: need complete + confirmed.
-  assert.equal(scoreUpperBoundRun(true, run('complete', 1, 1, 0)).passed, true)
-  assert.equal(scoreUpperBoundRun(true, run('failed', 1, 1, 0)).passed, false)
-  assert.equal(scoreUpperBoundRun(true, run('complete', 0, 0, 1)).passed, false)
+  // Vuln cases: need complete + the designated confirmation.
+  assert.equal(scoreUpperBoundRun(true, run('complete', 1, 1), judged(true)).passed, true)
+  assert.equal(scoreUpperBoundRun(true, run('failed', 1, 1), judged(true)).passed, false)
+  assert.equal(scoreUpperBoundRun(true, run('complete', 0, 0), judged(false)).passed, false)
 })
 
 test('loopback mode: real Execution + kernel reach a 100% verifier ceiling at 0 clean-twin FP', async () => {
@@ -1225,28 +1222,23 @@ test('failing-case diagnostics: allowlisted verify detail + exchange statuses, z
     client: {
       prepare(sql: string) {
         queries.push(sql)
-        return {
-          all: (...params: unknown[]) =>
-            sql.includes('FROM events')
-              ? [
-                  {
-                    detail: JSON.stringify({
-                      verified: false,
-                      failedStage: 'witness_replay',
-                      rejectedBy: 'kernel:bola',
-                      reason: 'no_victim_setup',
-                      offendingKey: `Bearer ${secret} ${jwt}`,
-                      operationKey: 'GET /api/notes/{id}',
-                      requestBody: secret,
-                    }),
-                  },
-                ]
-              : exchanges.slice(-Number(params[1])).reverse(),
-        }
+        return { all: (...params: unknown[]) => exchanges.slice(-Number(params[1])).reverse() }
       },
     },
   }
-  const diag = collectUpperBoundDiagnostics(store, 'run-1', [secret])
+  const designated = {
+    kind: 'attributed',
+    detail: {
+      verified: false,
+      failedStage: 'witness_replay',
+      rejectedBy: 'kernel:bola',
+      reason: 'no_victim_setup',
+      offendingKey: `Bearer ${secret} ${jwt}`,
+      operationKey: 'GET /api/notes/{id}',
+      requestBody: secret,
+    },
+  } as const
+  const diag = collectUpperBoundDiagnostics(store, 'run-1', [secret], designated)
   assert.ok(
     queries.every(q => !/headers|body|preview|secret_matches/.test(q)),
     'no header/body column read',

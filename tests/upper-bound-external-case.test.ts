@@ -5,18 +5,17 @@
  *
  * An external ground-truth suite keeps every case outside this repository; the runner must load a case fail-closed,
  * serve its proof script as one `kovo_prove` turn to the REAL `Execution`, and emit kernel receipt attribution
- * (`oracle` / `familyOrRule`) plus `verifyConfirmations` / `verifyRejections` on every scorecard row.
+ * (`oracle` / `familyOrRule`; rules pinned in `oracle-upper-bound-attribution.test.ts`) plus
+ * `verifyConfirmations` / `verifyRejections` on every scorecard row.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { kovoRunChain } from '../scripts/lib/kovo-run-prove-script.ts'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import { LOOPBACK_CASES } from '../scripts/lib/upper-bound-cases.ts'
 import {
-  collectReceiptAttribution,
   ExternalCaseError,
   loadExternalCases,
   parseExternalCase,
@@ -111,44 +110,6 @@ test('parseExternalCase / loadExternalCases fail closed on missing or invalid fi
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-})
-
-test('collectReceiptAttribution: decisive verdict oracle + confirmed kernel receipt rule', () => {
-  const db = new DatabaseSync(':memory:')
-  db.exec(
-    'CREATE TABLE events (id INTEGER PRIMARY KEY, run_id TEXT, kind TEXT, detail TEXT);' +
-      'CREATE TABLE replay_specs (id TEXT, run_id TEXT, proof_receipt TEXT, created_at INTEGER);',
-  )
-  const ev = db.prepare('INSERT INTO events (run_id, kind, detail) VALUES (?, ?, ?)')
-  const store = { client: db }
-  assert.deepEqual(collectReceiptAttribution(store, 'r1'), { oracle: null, familyOrRule: null })
-  ev.run('r1', 'v9.option7.verify_result', JSON.stringify({ verified: false, oracleId: 'idor' }))
-  assert.deepEqual(collectReceiptAttribution(store, 'r1'), { oracle: 'idor', familyOrRule: null })
-  ev.run(
-    'r1',
-    'v9.option7.verify_result',
-    JSON.stringify({ verified: true, oracleId: 'tenancy_canary' }),
-  )
-  ev.run(
-    'r1',
-    'v9.option7.verify_result',
-    JSON.stringify({ verified: false, oracleId: 'later_reject' }),
-  )
-  ev.run(
-    'r2',
-    'v9.option7.verify_result',
-    JSON.stringify({ verified: true, oracleId: 'other_run' }),
-  )
-  const receipt = (confirmed: boolean, rule: string) =>
-    JSON.stringify({ receipt: {}, verification: { confirmed, rule } })
-  const rs = db.prepare('INSERT INTO replay_specs VALUES (?, ?, ?, ?)')
-  rs.run('s1', 'r1', receipt(false, 'coding_prove:unconfirmed'), 1)
-  rs.run('s2', 'r1', receipt(true, 'coding_prove:tenancy_canary'), 2)
-  assert.deepEqual(collectReceiptAttribution(store, 'r1'), {
-    oracle: 'tenancy_canary',
-    familyOrRule: 'coding_prove:tenancy_canary',
-  })
-  db.close()
 })
 
 /** Personas file for a loopback twin (secret stays in the 0600 tmp file). */
