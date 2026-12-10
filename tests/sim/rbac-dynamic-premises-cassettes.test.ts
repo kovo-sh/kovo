@@ -2,8 +2,8 @@
  * C32-E5 / C32-E6 / C32-E7 `$0` end-to-end loopback tests:
  *   1. Next.js Server Action Tier 1 (`server_page_gate`) with static `SessionPolicySurface` stripped fails closed: the live
  *      page-denial witness carries no host-verified `routeExclusiveVerified: true`, so no premise is synthesized;
- *   2. REST RBAC confirms via Tier 2 (`dynamic_sibling_denial` Scope A `same_owner_entity` & Scope B `collection_read_gate`)
- *      with static `SessionPolicySurface` stripped;
+ *   2. (retired with the `$0` Autorize stage: `--no-llm` now runs the coding swarm's `disabled_no_llm` floor, so the Tier 2
+ *      `dynamic_sibling_denial` TP cassettes no longer apply to this turn source);
  *   3. Clean twins (`200 OK` hidden button, member `PATCH` vs owner `DELETE 403`, support-ticket create into
  *      read-restricted collection, expired member session) ALL settle `confirmed: false` (`0` FP);
  *   4. Host-verified CAM blueprint guard anchors (`verifyCamGuardAnchor` wired into `resolveHostRolePremises`)
@@ -207,7 +207,7 @@ async function runLoopbackSession(
   })
   const nullSource = createNullTurnSource()
   let staticPremiseCount = -1
-  const summary = await runRunSession(graph, storage.run(runId), {
+  await runRunSession(graph, storage.run(runId), {
     ...nullSource,
     drive: async session => {
       staticPremiseCount = session.hostRolePremises.length
@@ -217,7 +217,7 @@ async function runLoopbackSession(
   const events = storage.eventsAfter(runId, 0)
   const findings = storage.queryFindings(runId, {})
   return {
-    summary,
+    summary: { confirmedPersisted: findings.filter(f => f.status === 'confirmed').length },
     staticPremiseCount,
     pairsRecorded: graph.trace.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED),
     dynamicEvaluatedEvents: events.filter(e => e.kind === DYNAMIC_PREMISE_EVALUATED_COUNTER),
@@ -350,170 +350,6 @@ describe('C32-E6 Tier-1 & Tier-2 dynamic RBAC loopback confirmation (0 static pr
       res.findings.some(f => f.status === 'confirmed'),
       false,
     )
-  })
-
-  it('Tier 2 (dynamic_sibling_denial Scope A same_owner_entity): REST RBAC confirms with static surface stripped', async t => {
-    let title = 'Owner Seeded Project'
-    const origin = await startLoopbackApp(t, (req, body, res) => {
-      const actor = actorFromAuth(req)
-      const path = (req.url ?? '/').split('?')[0]!
-      if (!actor) return sendJson(res, 401, { error: 'unauthorized' })
-      if (req.method === 'GET' && path === '/api/me') {
-        return sendJson(
-          res,
-          200,
-          actor === 'owner'
-            ? { id: 'u_owner1', email: 'owner@org-a.test', role: 'owner' }
-            : { id: 'u_member3', email: 'member@org-a.test', role: 'member' },
-        )
-      }
-      if (req.method === 'GET' && path === '/api/projects/p_owner_99') {
-        if (actor === 'member') return sendJson(res, 403, { error: 'forbidden' })
-        return sendJson(res, 200, { id: 'p_owner_99', title })
-      }
-      if (req.method === 'PATCH' && path === '/api/projects/p_owner_99') {
-        const parsed = JSON.parse(body || '{}') as { title?: string }
-        if (typeof parsed.title === 'string') title = parsed.title
-        return sendJson(res, 200, { id: 'p_owner_99', title })
-      }
-      sendJson(res, 404, { error: 'not_found' })
-    })
-
-    const res = await runLoopbackSession(
-      t,
-      origin,
-      [
-        ['GET', '/api/me'],
-        ['GET', '/api/projects/:id'],
-        ['PATCH', '/api/projects/:id'],
-      ],
-      [
-        {
-          method: 'GET',
-          path: '/api/projects/p_owner_99',
-          requestHeaders: { accept: 'application/json' },
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({ id: 'p_owner_99', title: 'Owner Seeded Project' }),
-          personaLabel: 'org_a_owner',
-        },
-        {
-          method: 'GET',
-          path: '/api/me',
-          requestHeaders: { accept: 'application/json' },
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({
-            id: 'u_owner1',
-            email: 'owner@org-a.test',
-            role: 'owner',
-          }),
-          personaLabel: 'org_a_owner',
-        },
-        {
-          method: 'PATCH',
-          path: '/api/projects/p_owner_99',
-          requestHeaders: { 'content-type': 'application/json' },
-          requestBody: JSON.stringify({ title: 'Owner Rename' }),
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({ id: 'p_owner_99', title: 'Owner Rename' }),
-          personaLabel: 'org_a_owner',
-        },
-      ],
-    )
-
-    assert.equal(res.staticPremiseCount, 0)
-    assert.ok(res.pairsRecorded > 0, 'rbac.live_denial_ledger.pairs_recorded > 0')
-    assert.ok(
-      res.dynamicEvaluatedEvents.some(
-        e => e.detail?.kind === 'dynamic_sibling_denial' && e.detail?.confirmed === true,
-      ),
-      'kernel.intra_tenant_rbac.dynamic_premise_evaluated > 0 for dynamic_sibling_denial Scope A',
-    )
-    assert.ok(res.summary.confirmedPersisted >= 1)
-  })
-
-  it('Tier 2 (dynamic_sibling_denial Scope B collection_read_gate): REST RBAC confirms with no detail GET endpoint', async t => {
-    let title = 'Owner Collection Item'
-    const origin = await startLoopbackApp(t, (req, body, res) => {
-      const actor = actorFromAuth(req)
-      const path = (req.url ?? '/').split('?')[0]!
-      if (!actor) return sendJson(res, 401, { error: 'unauthorized' })
-      if (req.method === 'GET' && path === '/api/me') {
-        return sendJson(
-          res,
-          200,
-          actor === 'owner'
-            ? { id: 'u_owner1', email: 'owner@org-a.test', role: 'owner' }
-            : { id: 'u_member3', email: 'member@org-a.test', role: 'member' },
-        )
-      }
-      if (req.method === 'GET' && path === '/api/projects') {
-        if (actor === 'member') return sendJson(res, 403, { error: 'forbidden' })
-        return sendJson(res, 200, { items: [{ id: 'p_owner_99', title }] })
-      }
-      if (req.method === 'PATCH' && path === '/api/projects/p_owner_99') {
-        const parsed = JSON.parse(body || '{}') as { title?: string }
-        if (typeof parsed.title === 'string') title = parsed.title
-        return sendJson(res, 200, { id: 'p_owner_99', title })
-      }
-      sendJson(res, 404, { error: 'not_found' })
-    })
-
-    const res = await runLoopbackSession(
-      t,
-      origin,
-      [
-        ['GET', '/api/me'],
-        ['GET', '/api/projects'],
-        ['PATCH', '/api/projects/:id'],
-      ],
-      [
-        {
-          method: 'GET',
-          path: '/api/projects',
-          requestHeaders: { accept: 'application/json' },
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({ items: [{ id: 'p_owner_99', title }] }),
-          personaLabel: 'org_a_owner',
-        },
-        {
-          method: 'GET',
-          path: '/api/me',
-          requestHeaders: { accept: 'application/json' },
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({
-            id: 'u_owner1',
-            email: 'owner@org-a.test',
-            role: 'owner',
-          }),
-          personaLabel: 'org_a_owner',
-        },
-        {
-          method: 'PATCH',
-          path: '/api/projects/p_owner_99',
-          requestHeaders: { 'content-type': 'application/json' },
-          requestBody: JSON.stringify({ title: 'Owner Update' }),
-          responseStatus: 200,
-          responseHeaders: { 'content-type': 'application/json' },
-          responseBody: JSON.stringify({ id: 'p_owner_99', title: 'Owner Update' }),
-          personaLabel: 'org_a_owner',
-        },
-      ],
-    )
-
-    assert.equal(res.staticPremiseCount, 0)
-    assert.ok(res.pairsRecorded > 0, 'rbac.live_denial_ledger.pairs_recorded > 0')
-    assert.ok(
-      res.dynamicEvaluatedEvents.some(
-        e => e.detail?.kind === 'dynamic_sibling_denial' && e.detail?.confirmed === true,
-      ),
-      'kernel.intra_tenant_rbac.dynamic_premise_evaluated > 0 for dynamic_sibling_denial Scope B',
-    )
-    assert.ok(res.summary.confirmedPersisted >= 1)
   })
 })
 
