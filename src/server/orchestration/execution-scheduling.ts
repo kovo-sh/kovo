@@ -20,6 +20,7 @@ import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '
 import {
   drainPendingOob,
   scheduleFinalReport,
+  withUnackedPromotionGap,
   type OobDrainOptions,
   type OobDrainResult,
 } from './assignments/oob-drain.ts'
@@ -160,18 +161,15 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
     // Convert already-delivered callbacks first: they may have landed while verification workers
     // were finishing, before this drain started. Callbacks that arrive during the bounded wait are
     // converted by the proxy as the shared drain promotes them (a promotion is claim-once, so a
-    // post-drain call would never see them again).
+    // post-drain call would never see them again). DA2-L08 P0-1: a claimed promotion whose write
+    // fails is parked in the verifier's outbox and retried on every later pass, never swallowed.
     let promotedReceipts = this.verifier.promoteReceiptOob(runId)
     const convertingRelay = new Proxy(this.canaryBroker, {
       get: (target, prop, receiver) => {
         if (prop === 'promoteLate') {
           return (opts: { runId?: string; now?: number } = {}) => {
             const promotions = target.promoteLate(opts)
-            try {
-              promotedReceipts += this.verifier.convertOobPromotions(runId, promotions)
-            } catch {
-              /* best-effort */
-            }
+            promotedReceipts += this.verifier.convertOobPromotions(runId, promotions)
             return promotions
           }
         }
@@ -179,21 +177,24 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
         return typeof value === 'function' ? value.bind(target) : value
       },
     })
-    const result = await drainPendingOob(convertingRelay, runId, options)
+    const drained = await drainPendingOob(convertingRelay, runId, options)
+    // Final outbox retry: anything still unacked after it is a claimed callback with no confirmed finding.
+    promotedReceipts += this.verifier.convertOobPromotions(runId, [])
+    const result = withUnackedPromotionGap(drained, this.verifier.unackedOobPromotions(runId))
     this.lastOobDrain.set(runId, result)
     this.safeEvent(
       runId,
       'oob.drain_complete',
-      `OOB drain finished in ${result.oobDrainMs} ms (${result.promotedLate} late callback(s) promoted, ${promotedReceipts} confirmed by ProofReceipt, ${result.remaining} still pending).`,
+      `OOB drain ${result.kind === 'drained' ? 'finished' : 'timed out'} in ${result.oobDrainMs} ms ` +
+        `(${result.promotedLate} late callback(s) promoted, ${promotedReceipts} confirmed by ProofReceipt, ` +
+        `${result.remaining} still pending).`,
       { ...result, promotedReceipts },
     )
     return result
   }
 
   /** Read-only access to the last drain result (benchmark/test report meta). */
-  getLastOobDrain(
-    runId: string,
-  ): { oobDrainMs: number; promotedLate: number; remaining: number } | null {
+  getLastOobDrain(runId: string): OobDrainResult | null {
     return this.lastOobDrain.get(runId) ?? null
   }
 
