@@ -115,7 +115,10 @@ describe('shared turn gate', () => {
     p.noteExplore()
     p.noteProve(6)
     assert.equal(c.m.get('explore_since_prove'), 3)
-    assert.equal(c.m.get('turns_to_first_prove'), 4, 'emitted once, at the first prove')
+    assert.equal(c.m.get('turns_to_first_prove_sum'), 4, 'emitted once, at the first prove')
+    assert.equal(c.m.get('turns_to_first_prove_workers'), 1)
+    assert.equal(c.m.get('turns_to_first_prove_at.4'), 1, 'per-worker histogram bucket')
+    assert.equal(c.m.get('turns_to_first_prove'), undefined, 'no ambiguous additive name')
     const open = createTurnProgress({
       spendUsd: () => 0,
       elapsedSec: () => 1,
@@ -245,7 +248,8 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.match(sandboxResult!.content!, /^exit=1\nbash: sandbox error: .*container went away/)
     assert.equal(counters.get('coding_swarm_minimal.tool.sandbox_error'), 1)
     assert.equal(counters.get('coding_swarm_minimal.explore_since_prove'), 1)
-    assert.equal(counters.get('coding_swarm_minimal.turns_to_first_prove'), 3)
+    assert.equal(counters.get('coding_swarm_minimal.turns_to_first_prove_sum'), 3)
+    assert.equal(counters.get('coding_swarm_minimal.turns_to_first_prove_at.3'), 1)
   })
 })
 
