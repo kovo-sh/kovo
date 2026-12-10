@@ -25,8 +25,24 @@ const TRIVIAL_COMPARISON_LITERALS: ReadonlySet<string> = new Set([
   '{}',
 ])
 const COMPARISON_OP_RE = /===|!==|==|!=/g
-const LEADING_CONTROL_KW_RE =
-  /^(?:(?:else|if|elif|elsif|unless|while|return|throw|raise|assert|and|or)\b\s*)+/
+/** Statement-leading control keywords (language grammar of JS / Python / Ruby / PHP, not semantic vocabulary). */
+const CONTROL_KEYWORDS: ReadonlySet<string> = new Set(
+  'else if elif elsif unless while return throw raise assert and or'.split(' '),
+)
+/** Guard-position prefixes: control keywords minus `return` / `throw` / `raise` (a returned call is a response). */
+const GUARD_KEYWORDS: ReadonlySet<string> = new Set(
+  'else if elif elsif unless while assert and or not await'.split(' '),
+)
+/** Drop leading `keywords` (whole words) and, when `punct` is set, leading `!` / `(`; the rest is trimmed. */
+function stripLeadingKeywords(text: string, keywords: ReadonlySet<string>, punct = false): string {
+  let s = text.trim()
+  for (;;) {
+    const word = identifierAt(s, 0)
+    if (word && keywords.has(word)) s = s.slice(word.length).trimStart()
+    else if (punct && (s.startsWith('!') || s.startsWith('('))) s = s.slice(1).trimStart()
+    else return s
+  }
+}
 const TRAILING_CONTROL_KW_RE = /\b(?:and|or|then|return|throw|raise)\b/
 
 function stripOuterParens(raw: string): string {
@@ -100,7 +116,7 @@ function extractComparisonLeft(line: string, opIdx: number): string {
       }
     }
   }
-  return line.slice(start, opIdx).trim().replace(LEADING_CONTROL_KW_RE, '').trim()
+  return stripLeadingKeywords(line.slice(start, opIdx), CONTROL_KEYWORDS)
 }
 
 function extractComparisonRight(line: string, opEnd: number): string {
@@ -201,9 +217,6 @@ function hasLiveTenantComparison(l: string): boolean {
   return false
 }
 
-/** Guard-position prefixes before a statement-leading call (never `return` / `throw`: a returned call is a response). */
-const GUARD_PREFIX_RE =
-  /^(?:(?:else|if|elif|elsif|unless|while|assert|and|or|not|await)\b\s*|[!(]\s*)+/
 /** Statement-leading callee chain (`assertOwner(`, `$this->authorize(`, `Gate::allows(`, `self.check(`). */
 const CALLEE_RE = /^(\$?[A-Za-z_][\w$]*)(?:\s*(?:\.|->|::)\s*[A-Za-z_$][\w$]*)*\s*\(/
 
@@ -215,7 +228,7 @@ const CALLEE_RE = /^(\$?[A-Za-z_][\w$]*)(?:\s*(?:\.|->|::)\s*[A-Za-z_$][\w$]*)*\
  * `$this->authorize('view', $project)` binds it to `project`.
  */
 function isBindingGuardCall(line: string, target?: ReadonlySet<string>): boolean {
-  const head = line.trim().replace(GUARD_PREFIX_RE, '')
+  const head = stripLeadingKeywords(line, GUARD_KEYWORDS, true)
   const callee = CALLEE_RE.exec(head)
   if (!callee) return false
   const recv = callee[1]!.replace(/^\$/, '')

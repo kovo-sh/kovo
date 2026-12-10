@@ -29,7 +29,10 @@ function withRepo<T>(files: Readonly<Record<string, string>>, fn: (root: string)
   }
 }
 
-const bySymbol = (obs: readonly DataAccessObligation[], kind: DataAccessObligation['kind']): string[] =>
+const bySymbol = (
+  obs: readonly DataAccessObligation[],
+  kind: DataAccessObligation['kind'],
+): string[] =>
   obs
     .filter(o => o.kind === kind)
     .map(o => o.enclosingSymbol)
@@ -87,7 +90,10 @@ test('TS secondary FK: schema-owned stems only, caller taint decides, principal 
   withRepo({ 'prisma/schema.prisma': PRISMA_SCHEMA, 'src/widget.ts': WIDGET_SERVICE }, root => {
     const r = collectDataAccessObligations(root, { adapters: [tsPrismaTypeormAdapter], env: {} })
     assert.deepEqual(r.adapterErrors, [])
-    assert.deepEqual(bySymbol(r.obligations, 'unverified_secondary_fk_binding'), ['createFromInput', 'createFromLocal'])
+    assert.deepEqual(bySymbol(r.obligations, 'unverified_secondary_fk_binding'), [
+      'createFromInput',
+      'createFromLocal',
+    ])
     const fk = r.obligations.find(o => o.enclosingSymbol === 'createFromInput')!
     // `Label` declares no tenant key and is no tenant root: its FK is not a secondary tenant-owned binding.
     assert.deepEqual(fk.secondaryFkFields, ['projectId'])
@@ -97,7 +103,10 @@ test('TS secondary FK: schema-owned stems only, caller taint decides, principal 
 test('TS post-fetch guard: a statement call binding the row to another reference satisfies; vocabulary alone does not', () => {
   withRepo({ 'prisma/schema.prisma': PRISMA_SCHEMA, 'src/widget.ts': WIDGET_SERVICE }, root => {
     const r = collectDataAccessObligations(root, { adapters: [tsPrismaTypeormAdapter], env: {} })
-    assert.deepEqual(bySymbol(r.obligations, 'unscoped_entity_lookup'), ['getLogged', 'getReturned'])
+    assert.deepEqual(bySymbol(r.obligations, 'unscoped_entity_lookup'), [
+      'getLogged',
+      'getReturned',
+    ])
   })
 })
 
@@ -145,7 +154,10 @@ test('per-file maxSitesPerFile clipping is counted as dropped obligations and ma
     assert.equal(full.obligationsDropped, 0)
     assert.equal(full.truncated, false)
     const budgets = { ...resolveDataAccessObligationScanBudgets({ env: {} }), maxSitesPerFile: 1 }
-    const clipped = collectDataAccessObligations(root, { adapters: [tsPrismaTypeormAdapter], budgets })
+    const clipped = collectDataAccessObligations(root, {
+      adapters: [tsPrismaTypeormAdapter],
+      budgets,
+    })
     assert.equal(clipped.obligations.length, 1)
     assert.equal(clipped.obligationsDropped, full.obligations.length - 1)
     assert.equal(clipped.truncated, true)
