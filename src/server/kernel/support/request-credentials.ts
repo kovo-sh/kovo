@@ -39,6 +39,13 @@ const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
   'user-agent',
 ])
 
+/** Host-added volatile transport / trace header (lowercase wire name): never custody, never request identity. */
+export const isVolatileTransportHeader = (lower: string): boolean => VOLATILE_REQ_HDRS.has(lower)
+
+/** Header names that can never carry a principal credential: request-shaping or volatile transport (lowercase wire name). */
+const isKnownNonCredentialHeader = (lower: string): boolean =>
+  isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower)
+
 /**
  * Canonical broker-attested auth header names: trimmed, lowercased, RFC 9110 tokens only, deduplicated and sorted.
  * Shaping and volatile transport headers are dropped fail-closed (they stay request-identity differences).
@@ -50,8 +57,7 @@ export function canonicalAttestedAuthHeaders(
   for (const name of raw ?? []) {
     if (typeof name !== 'string') continue
     const lower = name.trim().toLowerCase()
-    if (!HEADER_TOKEN_RE.test(lower) || isNonCredentialShapingHeader(lower)) continue
-    if (VOLATILE_REQ_HDRS.has(lower)) continue
+    if (!HEADER_TOKEN_RE.test(lower) || isKnownNonCredentialHeader(lower)) continue
     out.add(lower)
   }
   return Object.freeze([...out].sort())
