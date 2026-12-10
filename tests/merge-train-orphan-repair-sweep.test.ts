@@ -146,7 +146,12 @@ describe('merge-train orphan repair sweep', () => {
     const state = tmp('kovo-orphan-slash-')
     const file = join(state, 'merge-train-queue.json')
     q.enqueueBranch({ branch: 'agents/slashy', stream: 'agents/slashy', sha: fakeSha(7) }, { file })
-    q.markFailed('agents/slashy', fakeSha(7), { file, status: 'GATE_FAILED', reason: 'r', mainSha: fakeSha(99) })
+    q.markFailed('agents/slashy', fakeSha(7), {
+      file,
+      status: 'GATE_FAILED',
+      reason: 'r',
+      mainSha: fakeSha(99),
+    })
     const launched: { args: string[] }[] = []
     const says: string[] = []
     sweep.sweepOrphanRepairs({
