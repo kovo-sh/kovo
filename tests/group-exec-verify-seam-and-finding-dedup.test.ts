@@ -20,7 +20,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution, FrontierWaveController } from '../src/server/execution.ts'
-import { runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
+import { runV8AgentScriptProof } from '../src/server/verify/inline/exec-verify.ts'
 import type {
   VerifyScriptRequest,
   VerifyScriptResult,
@@ -335,7 +335,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     })
 
     // Worker 1 executes in Round 1 and seals `cap:hop_h1:signing_salt` into the run-scoped vault.
-    const worker1Proof = await runAgentScriptProof({
+    const worker1Proof = await runV8AgentScriptProof({
       script: '// worker 1 intermediate hop',
       runtime: 'ts',
       broker,
@@ -425,7 +425,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       }
     })
 
-    const worker2Proof = await runAgentScriptProof({
+    const worker2Proof = await runV8AgentScriptProof({
       script: '// worker 2 uses cap:hop_h1:signing_salt',
       runtime: 'ts',
       broker,
@@ -641,7 +641,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       }
     })
 
-    const proof = await runAgentScriptProof({
+    const proof = await runV8AgentScriptProof({
       script: '// 3-hop composite verification script',
       runtime: 'ts',
       title: 'Multi-hop cryptographic scope replay into restricted vault export',

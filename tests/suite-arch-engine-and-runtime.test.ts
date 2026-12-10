@@ -69,6 +69,7 @@ import type {
 import { signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type { HostSignedTranscript, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { Execution } from '../src/server/execution.ts'
+import { runV8AgentScriptProof } from '../src/server/verify/inline/exec-verify.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { ExecWorkerRunner } from '../src/server/orchestration/assignments/exec-worker-runner.ts'
@@ -106,7 +107,7 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
    *  2. ESM circular `createRequire` / `loadCompositeModule` / `verifyReceiptUnified` removed from
    *     `proof-receipt.ts`, and `verifyCompositeReceipt()` dispatches `evaluateV8OracleFamily()` by
    *     default for v8 oracle families (`composite-receipt.ts <= 750 LOC`).
-   *  3. One agent-script proof runner: `runAgentScriptProof()` (the exec-verify alias is gone)
+   *  3. Copy-pasted `runV8AgentScriptProof` fork collapsed into unified `runAgentScriptProof()`
    *     (zero monkey-patching) and `retestPersistedAgentScript()` reproduces & detects fixes on
    *     multi-hop v8 `CompositeProofReceipt` proof scripts.
    */
@@ -323,8 +324,9 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
   // 3. Deliverable 3: Unified runAgentScriptProof & v8 Composite Patch Retest
   // ============================================================================
 
-  test('A1.3: runAgentScriptProof is the one agent-script proof runner (zero monkey-patch) and retestPersistedAgentScript handles v8 CompositeProofReceipt (reproduced unpatched, fail-closed inconclusive when patched)', async (t) => {
-    // Zero monkey-patching in exec-verify.ts or agent-script-proof.ts!
+  test('A1.3: runV8AgentScriptProof is collapsed into unified runAgentScriptProof (zero monkey-patch) and retestPersistedAgentScript handles v8 CompositeProofReceipt (reproduced unpatched, fail-closed inconclusive when patched)', async (t) => {
+    // Exact same function reference, zero monkey-patching in exec-verify.ts or agent-script-proof.ts!
+    assert.equal(runV8AgentScriptProof, runAgentScriptProof)
     const execVerifySrc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
     const agentProofSrc = readFileSync(join(REPO_ROOT, 'src/server/verify/script/agent-script-proof.ts'), 'utf8')
     assert.equal(execVerifySrc.includes('server.verifyComposite ='), false, 'exec-verify.ts must not monkey-patch server.verifyComposite')
