@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { publicSuffixRules } from '../src/server/public-suffix-list.ts'
 import {
   icannRegistrableDomain,
@@ -13,6 +10,7 @@ import {
   publicSuffixSection,
   registrableDomain,
 } from '../src/server/public-suffix.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const PRIVATE_MARKER = '===BEGIN PRIVATE DOMAINS==='
 
@@ -29,29 +27,32 @@ github.io
 // ===END PRIVATE DOMAINS===
 `
 
-async function withLoopback(body: string, run: (url: string) => Promise<void>): Promise<void> {
-  const server: Server = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/plain' })
-    res.end(body)
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  try {
-    await run(`http://127.0.0.1:${port}/public_suffix_list.dat`)
-  } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()))
-  }
-}
-
-function runVendor(args: string[]): Promise<{ code: number | null; stderr: string }> {
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, ['scripts/vendor-public-suffix.ts', ...args], {
+async function runVendorAgainstLoopback(
+  t: TestContext,
+  pslBody: string,
+  out: string,
+): Promise<{ code: number | null; stderr: string }> {
+  const listener = await listenDisposable(
+    t,
+    (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(pslBody)
+    },
+    { host: '127.0.0.1' },
+  )
+  const source = `${listener.origin}/public_suffix_list.dat`
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    ['scripts/vendor-public-suffix.ts', '--source', source, '--out', out],
+    {
       stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stderr = ''
-    child.stderr.on('data', chunk => (stderr += String(chunk)))
-    child.on('close', code => resolve({ code, stderr }))
-  })
+    },
+  )
+  let stderr = ''
+  child.stderr?.on('data', chunk => (stderr += String(chunk)))
+  const code = await new Promise<number | null>(resolve => child.on('close', resolve))
+  return { code, stderr }
 }
 
 function vendoredRuleLines(text: string): string[] {
@@ -62,14 +63,12 @@ function vendoredRuleLines(text: string): string[] {
     .filter(line => line && line !== '`')
 }
 
-test('vendor-public-suffix preserves the upstream PRIVATE DOMAINS marker between sorted sections', async () => {
+test('vendor-public-suffix preserves the upstream PRIVATE DOMAINS marker between sorted sections', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'psl-vendor-'))
   try {
     const out = join(dir, 'list.ts')
-    await withLoopback(FIXTURE_PSL, async url => {
-      const result = await runVendor(['--source', url, '--out', out])
-      assert.equal(result.code, 0, result.stderr)
-    })
+    const result = await runVendorAgainstLoopback(t, FIXTURE_PSL, out)
+    assert.equal(result.code, 0, result.stderr)
     assert.deepEqual(vendoredRuleLines(readFileSync(out, 'utf8')), [
       '!city.kawasaki.jp',
       '*.kawasaki.jp',
@@ -83,15 +82,13 @@ test('vendor-public-suffix preserves the upstream PRIVATE DOMAINS marker between
   }
 })
 
-test('vendor-public-suffix fails closed when the source lacks PSL section markers', async () => {
+test('vendor-public-suffix fails closed when the source lacks PSL section markers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'psl-vendor-'))
   try {
     const out = join(dir, 'list.ts')
-    await withLoopback('co.uk\ngithub.io\n', async url => {
-      const result = await runVendor(['--source', url, '--out', out])
-      assert.notEqual(result.code, 0)
-      assert.match(result.stderr, /BEGIN ICANN DOMAINS/)
-    })
+    const result = await runVendorAgainstLoopback(t, 'co.uk\ngithub.io\n', out)
+    assert.notEqual(result.code, 0)
+    assert.match(result.stderr, /BEGIN ICANN DOMAINS/)
     assert.equal(existsSync(out), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
