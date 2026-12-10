@@ -15,6 +15,7 @@ import { indexFindingFixStates, normalizeFindingSeverity, normalizeFindingSeveri
 import type { FindingFixInfo, FindingFixState } from '../../../findings-view.ts'
 import { callerCompatibilityLabels, dynamicRetestLabels, patchStatusLabels } from '../../../report-summary.ts'
 import { useRun, useRunModel } from '../data.tsx'
+import { usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, Section, Tag } from '../display.tsx'
 import { cap, fmtDate, host, operatorErrorCopy, plural } from '../format.ts'
 import { CopyMorphIcon, FIX_STATE_LABEL, SevGlyph, StatusGlyph, useCopyFlash } from '../glyphs.tsx'
@@ -958,25 +959,23 @@ function FindingFooter({ f, replay, primaryExchangeId, fix, fixLabel, prompt }: 
 function FixHistory({ f, replay }: { f: FindingRow; replay?: ReplayRow }) {
   const { detail, refresh } = useRun()
   const toast = useToast()
-  const [patching, setPatching] = useState(false)
+  const patchInFlight = usePatchInFlight(detail.run.id)
+  const patching = patchInFlight.isPatching(f.id)
   const retests = detail.retestRuns.filter(r => r.findingId === f.id).slice().sort((a, b) => b.createdAt - a.createdAt)
   const patches = (detail.patchProposals ?? []).filter(p => p.findingId === f.id)
   const compiledPredicateSha = canVerifyFix(f) ? compiledPredicateShaOf(replay?.proofReceipt) : null
   const canPatch = canGeneratePatch(f)
   if (!canPatch && !compiledPredicateSha && !retests.length && !patches.length) return null
 
-  const runGeneratePatch = async () => {
-    setPatching(true)
+  const runGeneratePatch = () => patchInFlight.run(f.id, async () => {
     try {
       await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
       await refresh()
       toast.show('Verified patch generated', { icon: 'check', sub: f.title || 'Untitled finding' })
     } catch (e) {
       toast.show(e instanceof Error ? operatorErrorCopy(e) : 'Kovo could not generate a verified patch.', { tone: 'error' })
-    } finally {
-      setPatching(false)
     }
-  }
+  })
 
   return <>
     {(canPatch || compiledPredicateSha) && <div className="mb-2.5 mt-2 flex flex-wrap items-center gap-2">

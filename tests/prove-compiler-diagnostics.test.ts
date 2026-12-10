@@ -342,7 +342,9 @@ describe('ex21 WebSocket feed: equal statuses, diverging response leaves across 
       lineOf(hint, 'wire:'),
       /roundDiff step 2 GET \/api\/realtime: status 101, leaves \[\+type,-event\.note\.body\]/,
     )
-    assert.match(hint, /verdict: fix_script/)
+    // No host-derived correction (statuses match) -> never `fix_script`; the lattice reads the code as a refutation.
+    assert.equal(lineOf(hint, 'fix:'), '')
+    assert.match(hint, /verdict: target_refuted/)
   })
 })
 
@@ -414,7 +416,7 @@ describe('disambiguation, bounds and secret hygiene', () => {
     const none = reject({ oracle: 'browser_exec' }, { reasonCode: 'x' }, r1).hint
     assert.match(none, /contract browser_exec: no ORACLE_SPEC_REGISTRY entry/)
     const multi = reject({ oracle: 'compute_expr' }, { reasonCode: 'x' }, r1).hint
-    assert.match(multi, /mode unresolved \(one of ssti\|code_eval\|stored\)/)
-    assert.match(multi, /fix: pick the script mode: --mode ssti\|code_eval\|stored/)
+    assert.match(multi, /mode unresolved \(one of ssti\|code_eval\|cmdi\|stored\)/)
+    assert.match(multi, /fix: pick the script mode: --mode ssti\|code_eval\|cmdi\|stored/)
   })
 })

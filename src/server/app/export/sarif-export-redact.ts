@@ -1,8 +1,9 @@
 /**
- * SARIF export redaction: deep scrub of every string in a SARIF fragment (ZDR-aware), plus
- * approved patch diffs -> SARIF `fixes[].artifactChanges`.
+ * SARIF export redaction: structured deep scrub of every string leaf and key in a SARIF fragment (ZDR-aware) BEFORE
+ * serialization, plus approved patch diffs -> SARIF `fixes[].artifactChanges`. Redaction never runs over serialized
+ * JSON text, so verified patch code and JSON escaping survive byte-identically and the log always re-parses.
  */
-import { redactForExport, redactPii, redactSignedUrlQueryParams } from '../../redact.ts'
+import { isSensitiveExportKey, redactExportText, scrubSensitiveSubtree } from '../../redact.ts'
 import {
   exactRedactPatchCode,
   exportablePatchDiff,
@@ -86,9 +87,7 @@ export function parseArtifactChangesFromPatch(
 }
 
 function scrubSarifText(value: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  return zdr
-    ? redactSignedUrlQueryParams(redactPii(value, { secrets }))
-    : redactForExport(value, secrets)
+  return redactExportText(value, { zdr, secrets })
 }
 
 /**
@@ -131,10 +130,18 @@ export function redactDeep<T>(value: T, secrets: readonly NamedSecret[], zdr = f
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue
-      out[k] =
+      const scrubbed =
         k === 'fixes' && Array.isArray(v)
           ? scrubSarifFixes(v as SarifFix[], secrets, zdr)
-          : redactDeep(v, secrets, zdr)
+          : isSensitiveExportKey(k)
+            ? scrubSensitiveSubtree(v)
+            : redactDeep(v, secrets, zdr)
+      Object.defineProperty(out, scrubSarifText(k, secrets, zdr), {
+        value: scrubbed,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
     }
     return out as T
   }

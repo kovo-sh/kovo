@@ -297,7 +297,8 @@
   "intra_tenant_rbac_bfla/same_principal_credential_fingerprint": [
     "c10-fp-rbac-fingerprint-alias",
     "c10-fp-rbac-review-bypass",
-    "c10-fp-rbac-same-principal-credential"
+    "c10-fp-rbac-same-principal-credential",
+    "c49-fp-rbac-unattested-token-alias"
   ],
   "proof_receipt/auth_bypass:oracle_disagreement": [
     "auth-bypass-3xx-authenticated-redirect-control-fp",
@@ -387,6 +388,7 @@
     "peer-isolation-relay-truncated-baseline-fp",
     "r3-05-auth-state-machine-fp",
     "r3-05-auth-state-machine-opus-echoed-session-fp",
+    "r3-05-da2-k1-auth-control-post-transition-fp",
     "r3-05-compute-expr-prg-store-fp",
     "r3-05-compute-expr-prg-validation-bounce-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",
@@ -479,6 +481,7 @@
     "bh6-c23-fp-multiplexed-graphql-diff-op-surface",
     "bh6-c23-fp-revocation-unrelated-post-decoy",
     "bh6-c23-fp-witness-mutated-after-brand",
+    "c10-fp-abuse-oob-c51-burst-floor-tarpit-boundary",
     "c10-fp-abuse-oob-missing-post-burst-control",
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
@@ -692,6 +695,8 @@
     "collection-path-ephemeral-query-control-fp",
     "composite-inert-echo-value-binding-fp",
     "composite-stub-decoy-fp",
+    "da2-k3-directory-listing-40-clean-fp",
+    "da2-k3-vsi-prior-visible-index-40-fp",
     "different-tenant-query-control-fp",
     "dual-tenant-bare-mutation-no-readback-fp",
     "dual-tenant-health-readback-bypass-fp",
@@ -706,6 +711,7 @@
     "fp-composite-2hop-spa-catchall-fp",
     "fp-composite-same-persona-bac-fp",
     "fp-composite-same-persona-bola-read-fp",
+    "graphql-ambiguous-multi-op-victim-read-fp",
     "k1-onf-skewed-graphql-baseline-bypass-fp",
     "k1-preseeded-persona-control-borrow-neon-fp",
     "kco-control-origin-asymmetric-missing-fp",
@@ -750,6 +756,7 @@
     "next-action-void-silent-deny-fp",
     "r2-gb-readonly-bfla-fp",
     "r2-gb-reflected-tenant-csv-fp",
+    "r3-05-da2-k3-directory-listing-over-budget-clean-fp",
     "r3-19-opaque-typed-same-tenant-fp",
     "r3-h4-junk-bearer-control-fp",
     "r305-34-refused-mutation-decoy-anchor-fp",
@@ -757,6 +764,7 @@
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
     "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
     "r305-flight-text-chunk-forged-denial-control-fp",
+    "r305-gql-string-control-char-borrowed-control-fp",
     "r305-rt-composite-review-bypass-fp",
     "r305-same-persona-bac-numeric-id-create-fp",
     "r305-same-persona-bac-peer-decoy-control-fp",

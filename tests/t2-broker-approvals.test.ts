@@ -174,8 +174,11 @@ async function makeExecutionHarness(
 // ---------------------------------------------------------------------------
 
 test('H-3: non-GraphQL POST with { query: "query { ok }" } is NOT read-only in prod_readonly or staging', async () => {
-  const prodScope = makeScopePolicy({ mode: 'prod_readonly' })
-  const stagingScope = makeScopePolicy({ mode: 'staging_isolated' })
+  // Host-confirmed GraphQL mounts (H-3): the ONLY evidence of a GraphQL endpoint; path names never are.
+  const confirmedGraphqlEndpoints = ['/graphql', '/api/graphql', '/v1/graphql']
+  const prodScope = makeScopePolicy({ mode: 'prod_readonly', confirmedGraphqlEndpoints })
+  const stagingScope = makeScopePolicy({ mode: 'staging_isolated', confirmedGraphqlEndpoints })
+  const confirmed = { confirmedEndpoints: confirmedGraphqlEndpoints }
   const gqlShapedBody = JSON.stringify({ query: 'query { ok }' })
 
   const nonGraphqlPaths = [
@@ -190,12 +193,12 @@ test('H-3: non-GraphQL POST with { query: "query { ok }" } is NOT read-only in p
 
   for (const pathAndQuery of nonGraphqlPaths) {
     assert.equal(
-      isVerifiedReadOnlyGraphqlQuery(pathAndQuery, gqlShapedBody, { 'Content-Type': 'application/json' }),
+      isVerifiedReadOnlyGraphqlQuery(pathAndQuery, gqlShapedBody, { 'Content-Type': 'application/json' }, confirmed),
       false,
       `${pathAndQuery} must NOT be classified as a read-only GraphQL route`,
     )
     assert.equal(
-      isVerifiedReadOnlyGraphqlQuery(pathAndQuery, 'query { ok }', { 'Content-Type': 'application/graphql' }),
+      isVerifiedReadOnlyGraphqlQuery(pathAndQuery, 'query { ok }', { 'Content-Type': 'application/graphql' }, confirmed),
       false,
       `${pathAndQuery} with spoofed application/graphql header must NOT bypass route check`,
     )
@@ -250,14 +253,29 @@ test('H-3: non-GraphQL POST with { query: "query { ok }" } is NOT read-only in p
     assert.equal(res.status, 200)
   }
   assert.equal(calls.length, 3)
+
+  // Cold start: without a host-confirmed endpoint even `/graphql` + a valid read is a write (fail closed).
+  for (const validPath of ['/graphql', '/api/graphql']) {
+    const read = JSON.stringify({ query: '{ viewer { id } }' })
+    assert.equal(isVerifiedReadOnlyGraphqlQuery(validPath, read, { 'Content-Type': 'application/json' }), false)
+    const cold = evaluateScopeRequest(makeScopePolicy({ mode: 'prod_readonly' }), {
+      origin: APP_ORIGIN,
+      method: 'POST',
+      pathAndQuery: validPath,
+      headers: { 'Content-Type': 'application/json' },
+      body: read,
+    })
+    assert.equal(cold.allowed, false, `cold-start POST ${validPath} must fail closed`)
+  }
 })
 
 // ---------------------------------------------------------------------------
 // H-3: Escaped/duplicate JSON key smuggling, multi-op, & alias tricks fail closed
 // ---------------------------------------------------------------------------
 
-test('H-3: escaped/duplicate GraphQL JSON keys, multi-operation smuggling, and alias tricks fail closed', async () => {
-  const prodScope = makeScopePolicy({ mode: 'prod_readonly' })
+test('H-3: escaped/duplicate GraphQL JSON keys, mutation smuggling, and ambiguous multi-op documents fail closed', async () => {
+  const confirmed = { confirmedEndpoints: ['/graphql'] }
+  const prodScope = makeScopePolicy({ mode: 'prod_readonly', confirmedGraphqlEndpoints: confirmed.confirmedEndpoints })
   const calls: Array<{ method: string; url: string }> = []
   const broker = makeRecordingBroker(calls)
   const grant = makeScopeGrant(prodScope)
@@ -296,28 +314,20 @@ test('H-3: escaped/duplicate GraphQL JSON keys, multi-operation smuggling, and a
       body: JSON.stringify({ query: 'query Safe { viewer { id } } mutation Evil { deleteAll { ok } }', operationName: 'Safe' }),
     },
     {
-      label: 'multi-operation smuggling (two queries)',
-      body: JSON.stringify({ query: 'query A { viewer { id } } query B { secrets { value } }', operationName: 'A' }),
+      label: 'ambiguous multi-operation document (two queries, no operationName)',
+      body: JSON.stringify({ query: 'query A { viewer { id } } query B { secrets { value } }' }),
+    },
+    {
+      label: 'stray top-level name before a shorthand selection',
+      body: JSON.stringify({ query: 'reset { cache }' }),
     },
     {
       label: 'subscription operation',
       body: JSON.stringify({ query: 'subscription { auditEvents { id } }' }),
     },
     {
-      label: 'field alias trick',
-      body: JSON.stringify({ query: 'query { a: viewer { id } }' }),
-    },
-    {
-      label: 'alias batching amplification',
-      body: JSON.stringify({ query: '{ a1: viewer { id } a2: viewer { id } }' }),
-    },
-    {
       label: 'operation-keyword alias confusion',
       body: JSON.stringify({ query: 'query: mutation { deleteAll }' }),
-    },
-    {
-      label: 'operation named mutation',
-      body: JSON.stringify({ query: 'query mutation { viewer { id } }' }),
     },
     {
       label: 'non-GraphQL arbitrary string inside query key',
@@ -349,7 +359,7 @@ test('H-3: escaped/duplicate GraphQL JSON keys, multi-operation smuggling, and a
   for (const tc of bypassBodies) {
     const headers = tc.headers ?? { 'Content-Type': 'application/json' }
     assert.equal(
-      isVerifiedReadOnlyGraphqlQuery('/graphql', tc.body, headers),
+      isVerifiedReadOnlyGraphqlQuery('/graphql', tc.body, headers, confirmed),
       false,
       `${tc.label} must fail closed (NOT read-only)`,
     )
@@ -377,21 +387,28 @@ test('H-3: escaped/duplicate GraphQL JSON keys, multi-operation smuggling, and a
   }
   assert.equal(calls.length, 0, 'none of the smuggled GraphQL requests may reach the wire')
 
-  // Control: valid fragment-using read-only query still works cleanly
-  const fragmentQuery = JSON.stringify({
-    query: 'query Viewer { viewer { ...UserFields } } fragment UserFields on User { id email }',
-    operationName: 'Viewer',
-  })
-  assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', fragmentQuery, { 'Content-Type': 'application/json' }), true)
-  const ok = await broker.executeHttp({
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/graphql',
-    headers: { 'Content-Type': 'application/json' },
-    body: fragmentQuery,
-  }, grant, AbortSignal.timeout(5_000))
-  assert.equal(ok.status, 200)
-  assert.equal(calls.length, 1)
+  // Controls: spec-valid read-only documents work cleanly — fragments, aliases (ordinary GraphQL, no blanket ban), a query
+  // NAMED `mutation`, and a named query selected out of an all-query document.
+  const readBodies = [
+    { query: 'query Viewer { viewer { ...UserFields } } fragment UserFields on User { id email }', operationName: 'Viewer' },
+    { query: 'query { a: viewer { id } }' },
+    { query: '{ a1: viewer { id } a2: viewer { id } }' },
+    { query: 'query mutation { viewer { id } }' },
+    { query: 'query A { viewer { id } } query B { me { id } }', operationName: 'A' },
+  ]
+  for (const read of readBodies) {
+    const body = JSON.stringify(read)
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', body, { 'Content-Type': 'application/json' }, confirmed), true, body)
+    const ok = await broker.executeHttp({
+      origin: APP_ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }, grant, AbortSignal.timeout(5_000))
+    assert.equal(ok.status, 200)
+  }
+  assert.equal(calls.length, readBodies.length)
 })
 
 // ---------------------------------------------------------------------------

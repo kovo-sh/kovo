@@ -8,6 +8,7 @@
  *   equivalent composite bundle so a Set-Cookie overlay never drops the base credential.
  */
 import type { MintedPersonaSession, PersonaCookieRecord, PersonaCredentialBundle } from '../custody/vault.ts'
+import { defaultCookiePath } from '../custody/vault-bundle.ts'
 
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
@@ -52,7 +53,8 @@ export function parseSetCookieLine(line: string, origin: URL): PersonaCookieReco
   const value = first.slice(eq + 1).trim()
   if (!name) return null
   let domain = origin.hostname.toLowerCase()
-  let path = '/'
+  // RFC 6265 §5.2.4: an omitted or non-absolute `Path` falls back to the request path's directory.
+  let path = defaultCookiePath(origin.pathname)
   let httpOnly: boolean | undefined
   let secure: boolean | undefined
   let sameSite: PersonaCookieRecord['sameSite']

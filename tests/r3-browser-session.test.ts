@@ -598,6 +598,7 @@ test('R3-H-6: Chromium launch options explicitly set chromiumSandbox: true by de
     await refreshBrowserSessionForTest({
       storageState: validState,
       targetOrigin: 'https://app.northstar.example',
+      verifyPath: '/dashboard',
       settleMs: 200,
       launchBrowser: makeMockBrowser(refreshCapture),
       resolveHost: async () => ['93.184.216.34'],
@@ -625,6 +626,7 @@ test('R3-H-6: Chromium launch options explicitly set chromiumSandbox: true by de
     await refreshBrowserSessionForTest({
       storageState: validState,
       targetOrigin: 'https://app.northstar.example',
+      verifyPath: '/dashboard',
       settleMs: 200,
       launchBrowser: makeMockBrowser(optOutCapture),
       resolveHost: async () => ['93.184.216.34'],

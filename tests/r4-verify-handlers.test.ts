@@ -432,8 +432,8 @@ test('R4-C-2: prove.injection stamps hostExpressionChallenge on transcript recor
   t.after(() => rpc.close())
 
   const resp = await rpcCall(rpc, 'prove.injection', {
-    control: '/api/eval?expr=benign',
-    probe: '/api/eval?expr=eval:{{expr}}',
+    control: { path: '/api/eval?expr=benign' },
+    probe: { path: '/api/eval?expr=eval:{{expr}}' },
     expressionFamily: 'ssti',
   })
   assert.equal(resp.ok, true, `prove.injection RPC failed: ${resp.error ?? ''}`)
@@ -528,9 +528,9 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
     mode: 'boolean',
     booleanBase: '7',
     booleanStyle: 'numeric',
-    baseline: '/api/items?id={{boolBase}}',
-    control: '/api/items?id={{boolTrue}}',
-    variant: '/api/items?id={{boolFalse}}',
+    baseline: { path: '/api/items?id={{boolBase}}' },
+    control: { path: '/api/items?id={{boolTrue}}' },
+    variant: { path: '/api/items?id={{boolFalse}}' },
     rounds: 2,
   })
   assert.equal(diffResp.ok, true, `prove.differential failed: ${diffResp.error ?? ''}`)

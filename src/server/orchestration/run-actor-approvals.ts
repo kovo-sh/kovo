@@ -28,10 +28,11 @@ export function tier3TargetRationale(
     : rationale
 }
 
-/** The single-use grant an approved broker-group target registers before the broker retry. */
+/** The single-use grant an approved broker-group target registers before the broker retry, scoped to one worker. */
 export function toTier3GroupGrant(
   target: Tier3ApprovalPlanTarget,
   isRaceBurst: boolean,
+  assignmentId: string,
   approvalId?: string,
 ): Tier3GroupGrant {
   return {
@@ -41,8 +42,14 @@ export function toTier3GroupGrant(
     personaHandle: target.personaHandle,
     bodyHash: target.bodyHash,
     bodyPreview: target.bodyPreview,
+    ...(target.headers !== undefined ? { headers: target.headers } : {}),
+    headersDigest: target.headersDigest,
     hasMultipart: target.hasMultipart,
+    multipartKind: target.multipartKind,
+    hasCompressedBody: target.hasCompressedBody,
+    hasMethodOverride: target.hasMethodOverride,
     isRaceBurst,
+    assignmentId,
     instances: target.instances,
     ...(approvalId ? { approvalId } : {}),
   }

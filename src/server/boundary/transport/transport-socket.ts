@@ -144,7 +144,7 @@ export async function destroyOnHandshakeFailure<T>(
 
 export function socks5Tunnel(
   socket: NetSocket,
-  target: { host: string; port: number; address?: string },
+  target: { port: number; address: string },
   proxy: EgressProxy,
   signal: AbortSignal,
 ): Promise<NetSocket> {
@@ -153,7 +153,7 @@ export function socks5Tunnel(
 
 async function socks5Handshake(
   socket: NetSocket,
-  target: { host: string; port: number; address?: string },
+  target: { port: number; address: string },
   proxy: EgressProxy,
   signal: AbortSignal,
 ): Promise<NetSocket> {
@@ -177,41 +177,28 @@ async function socks5Handshake(
     throw new Error(`SOCKS5 proxy selected unsupported auth method ${method}`)
   }
 
-  const useRemoteDns = proxy.protocol === 'socks5h:'
+  // B5: always dial the gateway-pinned IP (never a name the proxy would re-resolve: no `socks5h` / ATYP 0x03).
   let addressBytes: Buffer
   let atyp: number
-  if (useRemoteDns) {
-    addressBytes = Buffer.from(target.host, 'utf8')
-    if (addressBytes.length > 255) throw new Error('SOCKS5 target hostname is too long')
-    atyp = 0x03
+  const literal = target.address
+  if (literal.includes(':')) {
+    const bare = literal.replace(/^\[|\]$/g, '').split('%', 1)[0]!
+    if (!ipaddr.isValid(bare)) throw new Error('invalid IPv6 address')
+    const parsed = ipaddr.parse(bare)
+    if (parsed.kind() !== 'ipv6') throw new Error('invalid IPv6 address')
+    addressBytes = Buffer.from(parsed.toByteArray())
+    atyp = 0x04
   } else {
-    const literal = target.address ?? target.host
-    if (literal.includes(':')) {
-      const bare = literal.replace(/^\[|\]$/g, '').split('%', 1)[0]!
-      if (!ipaddr.isValid(bare)) throw new Error('invalid IPv6 address')
-      const parsed = ipaddr.parse(bare)
-      if (parsed.kind() !== 'ipv6') throw new Error('invalid IPv6 address')
-      addressBytes = Buffer.from(parsed.toByteArray())
-      atyp = 0x04
-    } else {
-      const parts = literal.split('.').map(p => Number(p))
-      if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) {
-        throw new Error('invalid IPv4 address')
-      }
-      addressBytes = Buffer.from(parts)
-      atyp = 0x01
+    const parts = literal.split('.').map(p => Number(p))
+    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) {
+      throw new Error('invalid IPv4 address')
     }
+    addressBytes = Buffer.from(parts)
+    atyp = 0x01
   }
   const portBytes = Buffer.alloc(2)
   portBytes.writeUInt16BE(target.port)
-  socket.write(
-    Buffer.concat([
-      Buffer.from([0x05, 0x01, 0x00, atyp]),
-      ...(atyp === 0x03 ? [Buffer.from([addressBytes.length])] : []),
-      addressBytes,
-      portBytes,
-    ]),
-  )
+  socket.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, atyp]), addressBytes, portBytes]))
   const head = await reader.readExactly(4, signal)
   if (head[0] !== 0x05) throw new Error('SOCKS5 proxy returned an invalid connect reply')
   if (head[1] !== 0x00) throw new Error(`SOCKS5 proxy rejected CONNECT (reply ${head[1]})`)
@@ -230,7 +217,7 @@ async function socks5Handshake(
 
 export function httpProxyTunnel(
   socket: NetSocket,
-  target: { host: string; port: number },
+  target: { address: string; port: number },
   proxy: EgressProxy,
   signal: AbortSignal,
 ): Promise<NetSocket> {
@@ -241,12 +228,14 @@ export function httpProxyTunnel(
 
 async function httpConnectHandshake(
   socket: NetSocket,
-  target: { host: string; port: number },
+  target: { address: string; port: number },
   proxy: EgressProxy,
   signal: AbortSignal,
 ): Promise<NetSocket> {
   const reader = new SocketReader(socket)
-  const authority = `${target.host}:${target.port}`
+  // B5: CONNECT to the gateway-pinned IP so the proxy cannot re-resolve (DNS-rebind) the name; the hostname stays
+  // on TLS SNI / the inner `Host` header only.
+  const authority = `${connectAuthorityHost(target.address)}:${target.port}`
   const lines = [
     `CONNECT ${authority} HTTP/1.1`,
     `Host: ${authority}`,
@@ -265,6 +254,13 @@ async function httpConnectHandshake(
   const buffered = reader.takeBuffered()
   if (buffered.length > 0) socket.unshift(buffered)
   return socket
+}
+
+/** Pinned IP literal for a CONNECT authority (IPv6 bracketed, zone id stripped). */
+function connectAuthorityHost(address: string): string {
+  const bare = address.replace(/^\[|\]$/g, '').split('%', 1)[0]!
+  if (!ipaddr.isValid(bare)) throw new Error('CONNECT target must be a pinned IP address')
+  return ipaddr.parse(bare).kind() === 'ipv6' ? `[${bare}]` : bare
 }
 
 export function tlsOptions(
@@ -298,17 +294,12 @@ export async function openStream(
   const proxy = opts.proxy
   let base: NetSocket
 
-  if (proxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:')) {
+  if (proxy && proxy.protocol === 'socks5:') {
     base = await connectTcp(proxy.host, proxy.port, signal)
-    base = await socks5Tunnel(
-      base,
-      { host: url.hostname.replace(/^\[|\]$/g, ''), port, address: address.address },
-      proxy,
-      signal,
-    )
+    base = await socks5Tunnel(base, { port, address: address.address }, proxy, signal)
   } else if (proxy && proxy.protocol === 'http:' && isHttps) {
     base = await connectTcp(proxy.host, proxy.port, signal)
-    base = await httpProxyTunnel(base, { host: url.hostname, port }, proxy, signal)
+    base = await httpProxyTunnel(base, { address: address.address, port }, proxy, signal)
   } else if (proxy && proxy.protocol === 'https:' && isHttps) {
     const raw = await connectTcp(proxy.host, proxy.port, signal)
     const proxyTls = tlsConnect({
@@ -317,7 +308,7 @@ export async function openStream(
     // A failed proxy TLS handshake must release the raw TCP socket too, not just the TLS wrapper.
     base = await destroyOnHandshakeFailure(raw, async () => {
       await waitForTls(proxyTls, signal)
-      return httpProxyTunnel(proxyTls, { host: url.hostname, port }, proxy, signal)
+      return httpProxyTunnel(proxyTls, { address: address.address, port }, proxy, signal)
     })
   } else if (proxy) {
     // Every configured proxy must carry the traffic; never silently bypass it.

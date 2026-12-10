@@ -93,8 +93,9 @@ test('SDK resolveUniversalPrimitive mirror agrees with the host resolver; decisi
     'dual_org_cache_bleed', 'cache_primed', 'parser_differential', 'over_refund', 'balance_minting', 'underpaid_fulfillment',
     'ineligible_discount', 'quantity_conservation', 'webhook_forgery', 'mass_assignment']
   for (const label of schemaIds) assert.equal(sdk.resolveUniversalPrimitive(label), resolveUniversalPrimitive(label), label)
-  for (const label of ['bola', 'ssrf', 'race_condition', 'totally_novel_policy_class']) {
-    assert.equal(sdk.resolveUniversalPrimitive(label), 'causal_dag', label)
+  for (const label of ['bola', 'ssrf', 'race_condition', 'totally_novel_policy_class', '', '__proto__']) {
+    const isUnknown = (e: Error) => e.name === 'KovoSdkPreflightError' && /unknown_primitive/.test(e.message)
+    assert.throws(() => sdk.resolveUniversalPrimitive(label), isUnknown, label)
   }
   assert.equal(evaluateV8OracleFamily('economic_conservation', { equation: 'over_refund' } as never).primitive, 'state_delta_and_conservation')
   assert.equal(evaluateV8OracleFamily('dual_tenant_abac', { mode: 'dual_org_cache_bleed', actor: { actorId: 'a', rolesByTenant: {} } } as never).primitive, 'wire_framing_and_cache_differential')
@@ -334,7 +335,7 @@ test('SDK: explicit primitive helpers name slots by role; synthOracleInput and p
   assert.deepEqual(sdk.accessDifferential({ control: 'c', variant: 'v', foreignRecordId: 'f-2', ownRecordId: 'o-1', requestedIds: ['o-1', 'f-2'] }).oracleInput, { mode: 'batch_partial_authz', singleForeignControlDeniedExchangeId: 'c', batchRequestExchangeId: 'v', ownRecordId: 'o-1', foreignRecordId: 'f-2', requestedIds: ['o-1', 'f-2'] })
   assert.deepEqual(sdk.primitives.oob_and_execution_witness(), { primitive: 'oob_and_execution_witness', oracleInput: {} })
   assert.equal(sdk.primitives.resolveUniversalPrimitive('dual_tenant_abac'), 'access_differential')
-  assert.equal(sdk.primitives.resolveUniversalPrimitive('bola'), 'causal_dag', 'free-text vuln classes are host-resolved, never SDK-guessed')
+  assert.throws(() => sdk.primitives.resolveUniversalPrimitive('bola'), /unknown_primitive/, 'free-text vuln classes are host-resolved, never SDK-guessed')
 })
 
 /* ── 5. Track A1 follow-ups ───────────────────────────────────────────────── */

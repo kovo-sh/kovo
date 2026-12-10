@@ -608,7 +608,7 @@ export function settleSignedUrlUploadPolicy(
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const probe = state.exchanges.find(e => e.roleTag === 'probe') ?? state.exchanges.at(-1)
+  const probe = roleArmOf(state, input, 'probe')
   if (!probe) {
     return rejectRound(
       pathTemplate,

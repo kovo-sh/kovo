@@ -154,6 +154,10 @@ const FACADE_RUNTIME_EXPORTS = [
   'APPROVAL_JUDGE_HEADER_MAX_ENTRIES',
   'APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS',
   'APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS',
+  // DA R2 L01 P0-1: durable approval-lease body walk ceilings (fail closed as `unscannable`)
+  'LEASE_BODY_SCAN_MAX_CHARS',
+  'LEASE_BODY_SCAN_MAX_DEPTH',
+  'LEASE_BODY_SCAN_MAX_STEPS',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

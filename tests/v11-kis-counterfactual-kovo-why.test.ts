@@ -216,12 +216,12 @@ test('store S6: request bodies persist as redacted, capped artifacts linked from
 test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot and lists per run in attempt order', () => {
   const { dir, store, run } = storeHarness()
   try {
-    const second = saveKernelInputSnapshot(store, rbacSnapshot({ priv: true }), { runId: run.id, attemptIndex: 2 })
-    const first = saveKernelInputSnapshot(store, rbacSnapshot({ premise: true }), { runId: run.id, attemptIndex: 1 })
+    const first = saveKernelInputSnapshot(store, rbacSnapshot({ premise: true }), { runId: run.id })
+    const second = saveKernelInputSnapshot(store, rbacSnapshot({ priv: true }), { runId: run.id })
     assert.ok(first.saved && second.saved)
     const rows = store.listKernelInputSnapshots(run.id)
     assert.deepEqual(rows.map(r => [r.attemptIndex, r.oracle, r.outcome, r.reasonCode]), [
-      [1, 'access_control', 'rejected', 'unverified_role_restriction_premise'], [2, 'access_control', 'rejected', 'missing_privileged_control'],
+      [0, 'access_control', 'rejected', 'unverified_role_restriction_premise'], [1, 'access_control', 'rejected', 'missing_privileged_control'],
     ])
     assert.equal(store.listKernelInputSnapshots().length, 2)
     assert.equal(store.listKernelInputSnapshots('no-such-run').length, 0)
@@ -387,7 +387,7 @@ test('kovo-why native KIS mode: ranks kernel-verified unlocks from kernel_input_
   try {
     const snaps = [rbacSnapshot({ premise: true }), rbacSnapshot({ premise: true }), rbacSnapshot({ premise: true, priv: true }),
       flowSnapshot({ probeCookie: true }), tenancySnapshot({ probeStatus: 403 }), rbacSnapshot()]
-    snaps.forEach((s, i) => assert.ok(saveKernelInputSnapshot(store, s, { runId: run.id, attemptIndex: i }).saved))
+    snaps.forEach(s => assert.ok(saveKernelInputSnapshot(store, s, { runId: run.id }).saved))
   } finally {
     store.close()
   }

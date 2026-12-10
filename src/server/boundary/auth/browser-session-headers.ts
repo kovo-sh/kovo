@@ -6,8 +6,9 @@
  * a per-origin map (`observedHeadersByOrigin`) beside the legacy flat `observedHeaders` map, which is
  * still written for backward compatibility with single-map bundles.
  */
-import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
+import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
@@ -48,36 +49,71 @@ export function buildObservedHeaderMaps(
   return { observedHeaders, ...(multiOrigin ? { observedHeadersByOrigin: byOrigin } : {}) }
 }
 
+/** A JWT bearer-class value whose `exp` claim is at or before `nowMs` (opaque / exp-less values are never "expired"). */
+function isExpiredJwtValue(value: string, nowMs: number): boolean {
+  const token = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1] ?? value.trim()
+  if (token.split('.').length !== 3) return false
+  const exp = decodeJwtPayloadObject(token)?.exp
+  return typeof exp === 'number' && Number.isFinite(exp) && exp * 1000 <= nowMs
+}
+
+/**
+ * Drop prior headers that can no longer be wire truth before they shadow fresh material: bearer-class credential
+ * headers whose JWT `exp <= nowMs`, and every prior anti-forgery replay header (a CSRF token is bound to the session
+ * that minted it: one the refresh re-observed comes back from the fresh map under its fresh spelling; one it did not
+ * re-observe is dropped). Header classes come from the shared credential-header vocabulary.
+ */
+function pruneStalePriorHeaders(prior: HeaderMap, nowMs: number): HeaderMap {
+  const out: HeaderMap = {}
+  for (const [name, value] of Object.entries(prior)) {
+    const lower = name.toLowerCase()
+    const bearerClass = lower !== 'cookie' && CREDENTIAL_HEADERS.has(lower)
+    const antiForgery = !CREDENTIAL_HEADERS.has(lower) && isSessionCaptureHeader(lower)
+    if (antiForgery || (bearerClass && isExpiredJwtValue(value, nowMs))) continue
+    out[name] = value
+  }
+  return out
+}
+
 /**
  * Refresh-time merge: fresh headers win per origin over prior ones and prior per-origin buckets for
  * origins not re-observed are preserved (never dropped on refresh). A legacy single-map prior bundle
  * upgrades to a per-origin map only when the refresh observed 2+ origins, seeding the target origin
- * from the prior flat map so it keeps its credential.
+ * from the prior flat map so it keeps its credential. Prior bearers expired at `nowMs` and prior CSRF headers
+ * not re-observed are dropped first, so a dead wire bearer never shadows a fresh storage token
+ * (`storageJwt` receives the pruned prior target headers).
  */
 export function mergeRefreshObservedHeaders(params: {
   targetOrigin: string
+  nowMs: number
   priorObservedHeaders?: HeaderMap | undefined
   priorObservedHeadersByOrigin?: HeadersByOrigin | undefined
   freshObservedHeaders: HeaderMap
   freshObservedHeadersByOrigin: HeadersByOrigin
-  storageJwt: () => string | null
+  storageJwt: (priorTargetHeaders: HeaderMap | undefined) => string | null
 }): { observedHeaders: HeaderMap; observedHeadersByOrigin?: HeadersByOrigin } {
-  const observedHeaders: HeaderMap = { ...(params.priorObservedHeaders ?? {}), ...params.freshObservedHeaders }
-  const prior = params.priorObservedHeadersByOrigin ?? {}
   const fresh = params.freshObservedHeadersByOrigin
+  const priorFlat = params.priorObservedHeaders
+    ? pruneStalePriorHeaders(params.priorObservedHeaders, params.nowMs)
+    : undefined
+  const prior: HeadersByOrigin = {}
+  for (const [origin, headers] of Object.entries(params.priorObservedHeadersByOrigin ?? {})) {
+    prior[origin] = pruneStalePriorHeaders(headers, params.nowMs)
+  }
+  const observedHeaders: HeaderMap = { ...(priorFlat ?? {}), ...params.freshObservedHeaders }
   const hadPerOrigin = Object.keys(prior).length > 0
   const perOrigin = hadPerOrigin || Object.keys(fresh).length >= 2
   const byOrigin: HeadersByOrigin = {}
   if (perOrigin) {
-    if (!hadPerOrigin && Object.keys(params.priorObservedHeaders ?? {}).length) {
-      byOrigin[params.targetOrigin] = { ...params.priorObservedHeaders }
+    if (!hadPerOrigin && Object.keys(priorFlat ?? {}).length) {
+      byOrigin[params.targetOrigin] = { ...priorFlat }
     }
     for (const [origin, headers] of Object.entries(prior)) byOrigin[origin] = { ...headers }
     for (const [origin, headers] of Object.entries(fresh)) byOrigin[origin] = { ...(byOrigin[origin] ?? {}), ...headers }
   }
   const freshTargetAuth = hasAuthorization(params.freshObservedHeaders)
   if (!freshTargetAuth) {
-    const jwt = params.storageJwt()
+    const jwt = params.storageJwt(prior[params.targetOrigin] ?? priorFlat)
     if (jwt) {
       observedHeaders.Authorization = `Bearer ${jwt}`
       if (perOrigin && !hasAuthorization(fresh[params.targetOrigin])) {

@@ -296,6 +296,7 @@ test('Gate-4/6 baseline decision truth table: before/after replay decides caller
       baselineObserved: observed,
       baselineHealthyBefore: before,
       baselineHealthy: after,
+      baselineAfterProbeError: false,
     })
   // healthy -> healthy: fixed, caller-compatible
   assert.deepEqual(d('fixed', true, true, true), {

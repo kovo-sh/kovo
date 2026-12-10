@@ -227,7 +227,7 @@ test('unrecoverable: a confirmed death posts ONE deduplicated [auth_degraded] ho
   const board = new SwarmBoard(() => undefined)
   const counters = new Map<string, number>()
   const srt = { runId } as MinimalSwarmRuntime
-  const unbindNotes = bindPersonaAuthNotes(
+  const notes = bindPersonaAuthNotes(
     srt,
     board,
     (name, d = 1) => void counters.set(name, (counters.get(name) ?? 0) + d),
@@ -253,7 +253,7 @@ test('unrecoverable: a confirmed death posts ONE deduplicated [auth_degraded] ho
     assert.equal(counters.get('persona_auth.degraded'), 1)
   } finally {
     unbind()
-    unbindNotes()
+    notes.unbind()
     board.dispose()
     t.dispose()
   }

@@ -92,7 +92,17 @@ export async function generateAndReviewPatch(
   let attempt = await evaluateAttempt(params, first, proposalId)
   const repairNotes: string[] = []
   while (attempt.repairFeedback !== null && session.repairable) {
-    const next = await session.propose(attempt.repairFeedback)
+    let next: PatchAuthorOutput | null
+    try {
+      next = await session.propose(attempt.repairFeedback)
+    } catch (err) {
+      // A failed repair round never discards the earlier evaluated attempt (aborts still propagate).
+      params.signal?.throwIfAborted()
+      repairNotes.push(
+        `Author repair round failed (${err instanceof Error ? err.message : String(err)}); kept the earlier evaluated attempt.`,
+      )
+      break
+    }
     if (!next) {
       repairNotes.push(`Author repair loop ended: ${session.endReason ?? 'unknown'}.`)
       break

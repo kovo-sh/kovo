@@ -63,10 +63,18 @@ export interface RegisteredController {
   tenantId: string | null
 }
 
+/** The implicit single-tenant id; kill-switch scope for it is the global scope (`null`). */
+const KILL_SWITCH_DEFAULT_TENANT_ID = 'default'
+
+/**
+ * Canonical kill-switch scope: blank/absent and the implicit `"default"` tenant both map to global (`null`), so a
+ * trip/reset/status for `"default"` stops default-tenant runs (registered unscoped) and closes their SSE streams.
+ */
 export function normalizeTenantId(tenantId?: string | null): string | null {
   if (typeof tenantId !== 'string') return null
   const trimmed = tenantId.trim()
-  return trimmed.length > 0 ? trimmed : null
+  if (trimmed.length === 0 || trimmed === KILL_SWITCH_DEFAULT_TENANT_ID) return null
+  return trimmed
 }
 
 export function emptyState(generation = 0, tenantId: string | null = null): KillSwitchState {

@@ -9,6 +9,7 @@
  * misuse still fails closed as `sandbox_api_misuse`). Workers open it on demand with `cat` / `rg`, so the prompt never
  * carries it.
  */
+import { renderKovoRunProveArgs, renderModeHelp } from './kovo-run-grammar.ts'
 import { describeOracles, type ProveOracleDescriptor } from './prove-oracle-routing.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
 
@@ -35,6 +36,7 @@ function oracleMember(r: ProveOracleDescriptor): string {
         ...(r.defaultMode !== undefined ? [`Default mode: \`${r.defaultMode}\`.`] : []),
         ...(r.note !== undefined ? [r.note] : []),
         ...(dialects.length > 0 ? ['Dialects:', ...dialects] : []),
+        ...r.spec.modes.flatMap(m => ['', ...renderModeHelp(r.canonical, m)]),
       ],
       '  ',
     ),
@@ -82,8 +84,9 @@ export function renderKovoSdkDts(): string {
       'Kovo proof-script SDK (generated from the host catalogs at run start; read-only).',
       '',
       'Proof / explore scripts run as async script bodies in a sandbox with exactly one global API, `kovo`, plus',
-      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa` and `atob`. Submit with',
-      '`kovo-run --prove --oracle <KovoOracleName>`; the host settles every verdict, the script never confirms.',
+      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa` and `atob`. The host settles',
+      'every verdict; the script never confirms. Submit with (oracle = `KovoOracleName`, mode = `KovoProveMode`):',
+      `  kovo-run --prove ${renderKovoRunProveArgs()}`,
     ]),
     'export {}',
     '',
@@ -92,9 +95,9 @@ export function renderKovoSdkDts(): string {
     oracles.map(oracleMember).join('\n'),
     '}',
     '',
-    '/** Canonical `--oracle` routes. */',
+    '/** Canonical `kovo-run --prove <oracle>` routes. */',
     'type KovoCanonicalOracle = keyof KovoOracleCatalog',
-    '/** Every name `--prove --oracle` routes: canonical names plus their aliases / sub-oracles. */',
+    '/** Every name `kovo-run --prove <oracle>` routes: canonical names plus their aliases / sub-oracles. */',
     `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
     '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
     `type KovoProveMode = ${unionOf(modes)}`,

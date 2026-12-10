@@ -370,7 +370,7 @@ test('BH2-09: captureFlowCanarySnapshot preserves raw facts, raw verdict and flo
   const rows: KernelInputSnapshotRow[] = []
   const store: KisStoreLike = {
     insertKernelInputSnapshot: r => {
-      const row = { ...r, id: `kis_${rows.length}`, createdAt: 'now' } as KernelInputSnapshotRow
+      const row = { ...r, id: `kis_${rows.length}`, attemptIndex: rows.length, createdAt: 'now' }
       rows.push(row)
       return row
     },
@@ -387,7 +387,7 @@ test('BH2-09: captureFlowCanarySnapshot preserves raw facts, raw verdict and flo
     factLog: flowLog(),
     personas: PERSONAS,
     hostMintLedger: [MINT],
-    kisSink: { store, runId: 'r', attemptIndex: 0 },
+    kisSink: { store, runId: 'r' },
   })
   assert.equal(
     out.evidence.flowEnvelopeAligned,
@@ -445,7 +445,7 @@ test('BH2-09: captureFlowCanarySnapshot preserves raw facts, raw verdict and flo
   )
   assert.equal(plain.flowEnvelopeAligned, false)
   assert.equal(plain.rawFacts, undefined)
-  assert.equal(saveKernelInputSnapshot(store, plain, { runId: 'r', attemptIndex: 1 }).saved, true)
+  assert.equal(saveKernelInputSnapshot(store, plain, { runId: 'r' }).saved, true)
 })
 
 // ------------------------------------------------------------------------------------------------

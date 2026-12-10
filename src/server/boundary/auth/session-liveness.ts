@@ -263,6 +263,10 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   const base = requestOrigin ?? requested?.origin ?? PROBE_BASE
   const final = httpUrl(input.finalUrl, base)
   const login = httpUrl(input.loginUrl, base)
+  // A verification route that IS the login page renders `2xx` for a dead session: it can never establish liveness.
+  const verifyTarget = login && input.verificationPath !== undefined
+    ? httpUrl(input.verificationPath, requestOrigin ?? login.origin) : null
+  if (verifyTarget && matchesLoginUrl(verifyTarget, login)) return { status: 'inconclusive', reason: 'incomplete_evidence' }
   const location = (input.location ?? (status !== undefined && REDIRECT_STATUSES.has(status) ? headers.location : undefined))?.trim()
   const landed = location ? httpUrl(location, final?.href ?? requested?.href ?? base) : final
   const moved = landed && (Boolean(location) || !requested || landed.origin !== requested.origin ||
@@ -648,7 +652,7 @@ export type KeeperRefreshTrigger = 'status' | 'soft200'
 export interface KeeperGateDecision {
   readonly refresh: boolean
   readonly reason: 'status_expiry' | 'known_good_template' | 'consecutive_failures' | 'first_seen_template' | 'paced' | 'joined_in_flight'
-  /** Consecutive auth failures of the persona since its last success / refresh. */
+  /** Consecutive auth failures of the persona since its last observed success (a refresh alone never resets it). */
   readonly consecutive: number
 }
 
@@ -734,9 +738,9 @@ export class PersonaSessionKeeper {
     this.inflight.set(personaKey, started)
     this.counters.refreshes += 1
     try {
-      const result = await started
-      if (result.ok) this.failures.delete(personaKey)
-      return { result, joined: false }
+      // A refresh is not a success: the failure streak resets only on an observed `2xx` (`noteSuccess`), so a
+      // refreshed session that immediately fails again keeps counting toward the threshold.
+      return { result: await started, joined: false }
     } finally {
       this.inflight.delete(personaKey)
     }

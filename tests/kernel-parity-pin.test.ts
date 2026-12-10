@@ -759,6 +759,12 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
     fingerprints: id.includes('alias') ? { owner_a: 'fp:shared', member_a: 'fp:shared' } : { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
   } satisfies IntraRbacPin])),
+  // R3-05 review (C49): unattested legacy token header shared by both personas must still read as one principal.
+  'c49-fp-rbac-unattested-token-alias': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['anon'],
+    readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
+    fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
+  },
   'c10-tp-rbac-role-change-capability-unlock': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
     premise: {

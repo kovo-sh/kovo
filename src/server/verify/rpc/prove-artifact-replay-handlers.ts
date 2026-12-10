@@ -5,7 +5,8 @@
  * through `resolveProveCaptures` before preflight.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
+import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
+import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import {
   evaluateRotatedArtifactReplayOracle,
@@ -169,26 +170,39 @@ function liveReadCarriesPlaceholder(spec: unknown): boolean {
   return [PLACEHOLDER_ROTATED2, PLACEHOLDER_ARTIFACT, PLACEHOLDER_TOKEN].some(p => raw.includes(p))
 }
 
-function redeemCarriesAuthPlaceholder(spec: unknown): boolean {
-  const hdrs = rec(rec(spec).headers)
-  for (const [k, v] of Object.entries(hdrs)) {
-    if (!AUTH_HDR_KEYS.has(k.trim().toLowerCase()) || typeof v !== 'string') continue
-    if (v.includes(PLACEHOLDER_ARTIFACT) || v.includes(PLACEHOLDER_TOKEN)) return true
+const REDEEM_PLACEHOLDERS: readonly string[] = [PLACEHOLDER_ARTIFACT, PLACEHOLDER_TOKEN]
+const LIVE_PLACEHOLDERS: readonly string[] = [
+  PLACEHOLDER_ROTATED2,
+  PLACEHOLDER_ARTIFACT,
+  PLACEHOLDER_TOKEN,
+]
+
+/**
+ * Lowercased spec header names the host substitutes its own minted artifact into: host-attested credential carriers
+ * for the fact graph (`attestedAuthHeaders`). Shaping headers never qualify (the kernel filter drops them anyway).
+ */
+function placeholderCredHeaderNames(spec: unknown, placeholders: readonly string[]): string[] {
+  const out: string[] = []
+  for (const [k, v] of Object.entries(rec(rec(spec).headers))) {
+    const lower = k.trim().toLowerCase()
+    if (typeof v !== 'string' || !lower || isNonCredentialShapingHeader(lower)) continue
+    if (placeholders.some(p => v.includes(p))) out.push(lower)
   }
-  return false
+  return out
+}
+
+function redeemCarriesAuthPlaceholder(spec: unknown): boolean {
+  return placeholderCredHeaderNames(spec, REDEEM_PLACEHOLDERS).length > 0
 }
 
 function stripPlaceholderAuthHeaders(spec: unknown): unknown {
   const r = rec(spec)
   const hdrs = rec(r.headers)
+  const credNames = new Set(placeholderCredHeaderNames(spec, LIVE_PLACEHOLDERS))
   const kept: Record<string, string> = {}
   for (const [k, v] of Object.entries(hdrs)) {
     if (typeof v !== 'string') continue
-    const isPh =
-      v.includes(PLACEHOLDER_ROTATED2) ||
-      v.includes(PLACEHOLDER_ARTIFACT) ||
-      v.includes(PLACEHOLDER_TOKEN)
-    if (isPh && AUTH_HDR_KEYS.has(k.trim().toLowerCase())) continue
+    if (credNames.has(k.trim().toLowerCase())) continue
     kept[k] = v
   }
   return { ...r, ...(Object.keys(kept).length > 0 ? { headers: kept } : { headers: undefined }) }
@@ -226,6 +240,7 @@ async function waitStrictlyAfter(prevEndMs: number): Promise<void> {
 function buildFactExchanges(
   host: UniversalProveHost,
   tsById: ReadonlyMap<string, number>,
+  attestedById: ReadonlyMap<string, readonly string[]>,
   unmask?: LiveCredUnmask,
 ): RawFactExchangeInput[] {
   return [...host.wireRecords()]
@@ -241,6 +256,10 @@ function buildFactExchanges(
           ? null
           : w.principal
       const ts = tsById.get(exchangeId)
+      const attested = [
+        ...(attestedById.get(exchangeId) ?? []),
+        ...(unmaskOk ? [unmask.headerKey] : []),
+      ]
       return {
         exchangeId,
         seq: w.seq,
@@ -253,6 +272,7 @@ function buildFactExchanges(
         requestHeaders: unmaskOk
           ? { ...w.requestHeaders, [unmask.headerKey]: unmask.rawValue }
           : w.requestHeaders,
+        attestedAuthHeaders: attested,
         requestBody: w.requestBody,
         responseHeaders: res.headers,
         responseBody: res.body,
@@ -322,9 +342,12 @@ async function runArtifactReplayRound(
     [PLACEHOLDER_ARTIFACT, bogusArtifact],
     [PLACEHOLDER_TOKEN, bogusArtifact],
   ])
-  const bogusSpec = replacePlaceholders(args.bogusControl ?? args.redeem, bogusVars)
+  const bogusSpecRaw = args.bogusControl ?? args.redeem
+  const bogusSpec = replacePlaceholders(bogusSpecRaw, bogusVars)
   const bogusStep = await sendSerialArm(host, bogusSpec, 'POST', redeemActorArgs, 'control', nonce)
   tsById.set(bogusStep.id, bogusStep.startedAt)
+  const attestedById = new Map<string, readonly string[]>()
+  attestedById.set(bogusStep.id, placeholderCredHeaderNames(bogusSpecRaw, REDEEM_PLACEHOLDERS))
 
   // Step 3 (serial): first redemption of X -> fresh rotated X1.
   const redeemVars = new Map([
@@ -334,6 +357,7 @@ async function runArtifactReplayRound(
   const redeemSpec = replacePlaceholders(args.redeem, redeemVars)
   const redeem1Step = await sendSerialArm(host, redeemSpec, 'POST', redeemActorArgs, 'probe', nonce)
   tsById.set(redeem1Step.id, redeem1Step.startedAt)
+  attestedById.set(redeem1Step.id, placeholderCredHeaderNames(args.redeem, REDEEM_PLACEHOLDERS))
   const redeem1DurationMs = Math.max(0, redeem1Step.endedAt - redeem1Step.startedAt)
   const rotated1 = locParam
     ? readLocationArtifact(host, redeem1Step.id, locParam)
@@ -343,6 +367,7 @@ async function runArtifactReplayRound(
   await waitStrictlyAfter(redeem1Step.endedAt)
   const redeem2Step = await sendSerialArm(host, redeemSpec, 'POST', redeemActorArgs, 'probe', nonce)
   tsById.set(redeem2Step.id, redeem2Step.startedAt)
+  attestedById.set(redeem2Step.id, placeholderCredHeaderNames(args.redeem, REDEEM_PLACEHOLDERS))
   const rotated2 = locParam
     ? readLocationArtifact(host, redeem2Step.id, locParam)
     : readUniqueLeaf(host, redeem2Step.id, rotatedLeaf)
@@ -367,6 +392,7 @@ async function runArtifactReplayRound(
       'probe',
       nonce,
     )
+    attestedById.set(liveStep.id, placeholderCredHeaderNames(liveReadSpec, LIVE_PLACEHOLDERS))
     liveCtrlStep = await sendSerialArm(
       host,
       stripPlaceholderAuthHeaders(liveReadSpec),
@@ -450,7 +476,7 @@ async function runArtifactReplayRound(
     { value: bogusArtifact, persona: null, mintExchangeId: bogusStep.id },
   ]
   const graph = buildEvidenceFactGraph({
-    exchanges: buildFactExchanges(host, tsById, unmask),
+    exchanges: buildFactExchanges(host, tsById, attestedById, unmask),
     mintedCanaries,
   })
   const verdict = evaluateRotatedArtifactReplayOracle({

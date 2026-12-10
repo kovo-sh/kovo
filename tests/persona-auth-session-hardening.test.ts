@@ -472,6 +472,7 @@ test('refresh merges observed headers per origin and never drops prior per-origi
 
   const preserved = mergeRefreshObservedHeaders({
     targetOrigin: APP,
+    nowMs: Date.now(),
     priorObservedHeaders: { Authorization: 'Bearer app_old' },
     priorObservedHeadersByOrigin: { [APP]: { Authorization: 'Bearer app_old' }, [API]: { Authorization: 'Bearer api_old' } },
     freshObservedHeaders: { Authorization: 'Bearer app_fresh' },
@@ -483,20 +484,23 @@ test('refresh merges observed headers per origin and never drops prior per-origi
     [API]: { Authorization: 'Bearer api_old' },
   })
 
-  // Legacy single-map prior + multi-origin refresh: upgrade, seeding the target from the flat map.
+  // Legacy single-map prior + multi-origin refresh: upgrade, seeding the target from the flat map (a prior CSRF
+  // header the refresh did not re-observe is session-bound and dropped).
   const upgraded = mergeRefreshObservedHeaders({
     targetOrigin: APP,
+    nowMs: Date.now(),
     priorObservedHeaders: { 'x-csrf-token': 'csrf_old', Authorization: 'Bearer app_old' },
     freshObservedHeaders: observer.observedHeaders,
     freshObservedHeadersByOrigin: observer.observedHeadersByOrigin,
     storageJwt: () => null,
   })
-  assert.deepEqual(upgraded.observedHeadersByOrigin?.[APP], { 'x-csrf-token': 'csrf_old', Authorization: 'Bearer app_fresh' })
+  assert.deepEqual(upgraded.observedHeadersByOrigin?.[APP], { Authorization: 'Bearer app_fresh' })
   assert.deepEqual(upgraded.observedHeadersByOrigin?.[API], { Authorization: 'Bearer api_fresh', 'x-api-key': 'k1' })
 
   // Legacy single-map prior + single-origin refresh keeps the legacy shape exactly.
   const legacy = mergeRefreshObservedHeaders({
     targetOrigin: APP,
+    nowMs: Date.now(),
     priorObservedHeaders: { Authorization: 'Bearer app_old' },
     freshObservedHeaders: {},
     freshObservedHeadersByOrigin: {},
