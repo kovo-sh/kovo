@@ -641,11 +641,6 @@ export abstract class BrokerRecordingBase {
     this.disposeAggregateBuckets(key, this.now())
   }
 
-  /** Alias for `disposeRun(runId)` to purge all per-run broker state cleanly. */
-  purgeRunState(runId: string): void {
-    this.disposeRun(runId)
-  }
-
   /** Read-only per-run state counts for diagnostics and disposal verification. */
   getRunStateCounts(runId: string): {
     sessionJars: number
