@@ -121,7 +121,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
     const outs = await runConcurrent(
       4,
       () =>
-        `console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, max: 7, claimant: ${process.pid} }).map((e) => e.branch)))`,
+        `console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}, max: 7, claimant: ${process.pid}, soloSlots: 4 }).map((e) => e.branch)))`,
     )
     const claimed = outs.flatMap(o => JSON.parse(o) as string[])
     assert.equal(claimed.length, 20)

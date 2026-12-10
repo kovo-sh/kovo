@@ -31,7 +31,7 @@ function queueFile(t: TestContext) {
   const enqueue = (branch: string, i: number, priority?: string) =>
     q.enqueueBranch({ branch, sha: sha(i), priority }, { file, now })
   const dequeue = (): string[] =>
-    (q.dequeueReadyBatch({ file }) as Claim[]).map(c => c.branch).sort()
+    (q.dequeueReadyBatch({ file, soloSlots: 4 }) as Claim[]).map(c => c.branch).sort()
   return { dir, file, enqueue, dequeue }
 }
 
@@ -43,7 +43,7 @@ test('a critical ticket enqueued after 10 normals is dequeued first and alone', 
   assert.equal(
     dequeue().length,
     8,
-    'adaptive normal-lane N starts at 8 (merge-train-adaptive-batch.test.ts)',
+    'adaptive normal-lane N starts at 8 (ceiling 2 x 4 solo slots)',
   )
   assert.equal(dequeue().length, 2)
   assert.deepEqual(dequeue(), [])
