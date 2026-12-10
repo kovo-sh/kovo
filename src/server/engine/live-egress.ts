@@ -35,12 +35,12 @@ import type { NamedSecret } from '../redact.ts'
 import { BudgetExceededError } from '../runtime/llm/provider.ts'
 import type { Run } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
-import { liveExchangeWallClock } from '../verify/compiler/oob-custody-trace-assembly.ts'
 import {
+  liveExchangeWallClock,
   ownScopeOfRecorded,
   registerBaselineIdsFromExchange,
   type HostCanaryMintRecord,
-} from '../verify/inline/live-tenancy-verifier.ts'
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,

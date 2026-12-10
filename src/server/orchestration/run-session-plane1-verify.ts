@@ -40,8 +40,8 @@ import {
   mergeDynamicWitnessExchanges,
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
+import { seedHostMintLedgerFromGrant } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
-  seedHostMintLedgerFromGrant,
   type LiveTenancyOracleId,
   type LiveTenancyVerifyMode,
 } from '../verify/inline/live-tenancy-verifier.ts'
