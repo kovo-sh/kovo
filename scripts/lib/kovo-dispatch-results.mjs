@@ -667,10 +667,9 @@ export async function runJobDone(argv, deps = {}) {
       result.detail = review.detail
     } else if (job.autoMerge) {
       if (!formatFirst) preGate()
-      // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
+      // Pre-enqueue check (merged with main): a conflict / tsc / impacted-test failure becomes a merge-failed row.
       const pre = preEnqueueCheckJob(job, {
         repoRoot: ctx.repoRoot,
-        remote: node !== 'local',
         git,
         say,
         env,

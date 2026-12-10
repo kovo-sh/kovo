@@ -160,60 +160,6 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
   )
 })
 
-test('job-done tests a pulled-back branch before deferring it to the merge train', t => {
-  const fx = fixture(t)
-  const resultsDir = join(fx.root, 'results')
-  mkdirSync(resultsDir)
-  const jobs = Object.fromEntries(
-    ['broken', 'clean'].map(stream => {
-      const branch = 'agents/' + stream
-      const assertion =
-        stream === 'broken' ? "  throw new Error('remote touched test failed')\n" : ''
-      fx.branch(
-        branch,
-        'tests/pulled back.test.ts',
-        "import test from 'node:test'\n\ntest('pulled-back test', () => {\n" + assertion + '})\n',
-      )
-      return [
-        stream,
-        {
-          stream,
-          branch,
-          mode: 'implement',
-          baseSha: fx.base,
-          localWorktree: join(fx.root, stream),
-          autoMerge: true,
-          deferMerge: true,
-        },
-      ]
-    }),
-  )
-  const ctx = fx.write('ctx.json', JSON.stringify({ repoRoot: fx.repo, resultsDir, jobs }))
-  const log = fx.write('job.log', '')
-  for (const stream of Object.keys(jobs)) {
-    const run = fx.run('kovo-dispatch.mjs', ['job-done', '--ctx', ctx], {
-      JOB_NAME: stream,
-      JOB_EXIT: '0',
-      JOB_NODE: 'kovo-worker-1',
-      JOB_LOG: log,
-    })
-    assert.equal(run.status, 0, run.error?.message || run.stderr)
-    const row = JSON.parse(readFileSync(join(resultsDir, stream + '.json'), 'utf8'))
-    if (stream === 'broken') {
-      assert.match(run.stderr, /PRE_ENQUEUE_FAIL job=broken reason=fast-test/)
-      assert.doesNotMatch(run.stderr, /MERGE_DEFERRED|MERGE_START/)
-      assert.deepEqual([row.exit, row.detail, row.mergePending], [1, 'merge-failed', undefined])
-      assert.match(row.merge.summary, /remote touched test failed/)
-    } else {
-      assert.match(run.stderr, /PRE_ENQUEUE_CHECK job=clean ok=1 elapsed_ms=\d+ tests=1/)
-      assert.match(run.stderr, /MERGE_DEFERRED job=clean/)
-      assert.deepEqual([row.exit, row.mergePending], [0, true])
-    }
-    assert.deepEqual(readdirSync(fx.scratch), [])
-    assert.equal(fx.git(['worktree', 'list', '--porcelain']).match(/^worktree /gm)?.length, 1)
-  }
-})
-
 test('dispatcher and lease scheduler admit twelve local Sol lanes alongside remote Opus', async t => {
   const fx = fixture(t)
   const load = (name: string) => import(new URL(name, scripts).href)

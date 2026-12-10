@@ -94,7 +94,14 @@ wait
     // The daemon consumes queue tickets only: ticket the branch whose merge-batch gate is the TERM-ignoring tree.
     execFileSync(
       process.execPath,
-      [queueScript, 'enqueue', '--branch', 'agents/gate', '--skip-preflight-review'],
+      [
+        queueScript,
+        'enqueue',
+        '--branch',
+        'agents/gate',
+        '--skip-preflight-review',
+        '--skip-check',
+      ],
       {
         cwd: repo,
         env: daemonEnv,

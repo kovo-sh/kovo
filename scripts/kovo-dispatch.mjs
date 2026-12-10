@@ -194,7 +194,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --auto-merge           accepted no-op (auto-merge is the default for implement jobs).
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
-                         PRE_ENQUEUE_CHECK (incremental tsc + touched tests in the warm worktree; a failure
+                         PRE_ENQUEUE_CHECK (tsc + graph-selected tests on the branch merged with main; a failure
                          goes straight to --auto-repair and never enters the merge train).
   --no-pre-enqueue-check Skip the PRE_ENQUEUE_CHECK (debugging / tests).
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,

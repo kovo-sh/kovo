@@ -216,7 +216,7 @@ describe('merge-batch speculative train', () => {
     assert.equal(JSON.parse(readFileSync(queue, 'utf8'))[0].status, 'merged')
     assert.ok(env.hasFile(env.git('rev-parse', 'main'), 'b1.txt'))
 
-    runCli('lib/merge-train-queue.mjs', ['enqueue', '--branch', 'b2', '--preflight-verified'])
+    runCli('lib/merge-train-queue.mjs', ['enqueue', '--branch', 'b2', '--preflight-verified', '--skip-check'])
     const train = runCli('merge-queue-daemon.mjs', ['--drain', '--branches', 'b2', '--json'])
     const summary = JSON.parse(train.stdout)
     assert.equal(summary.status, 'DRAINED')
