@@ -166,7 +166,8 @@
           "memberAliveId": "member_alive",
           "routeExclusiveVerified": true,
           "targetSubject": "org_set_1",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
@@ -303,7 +304,8 @@
           "memberAliveId": "member_alive",
           "routeExclusiveVerified": true,
           "targetSubject": "org_set_1",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",

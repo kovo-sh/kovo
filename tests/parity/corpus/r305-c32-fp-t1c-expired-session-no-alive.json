@@ -165,7 +165,8 @@
           "memberDeniedPageId": "member_page_401",
           "memberAliveId": "member_alive_missing",
           "routeExclusiveVerified": true,
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
@@ -288,7 +289,8 @@
           "memberDeniedPageId": "member_page_401",
           "memberAliveId": "member_alive_early",
           "routeExclusiveVerified": true,
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
@@ -423,7 +425,8 @@
           "memberDeniedPageId": "member_page_403",
           "memberAliveId": "member_alive_after",
           "routeExclusiveVerified": true,
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
