@@ -32,16 +32,26 @@ node scripts/bug-hunt-gate.mjs --json
 
 ## Step 2 — 4-lens cadence dispatch (`RUN_FULL`)
 
-Dispatch Claude Lenses A–C in ONE batch (`node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto`,
-zero Gemini burn on recurring cadence; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)) while
-running Lens D locally (`$0`):
+First precompute the delta files on the **host** before dispatching — `--mode research` is strictly read-only
+(`Read`/`Grep`/`Glob`, **no shell**), so lenses can never run `git log`/`git diff`:
 
-| Lens | Seat                       | Scope                                                                            |
-| :--- | :------------------------- | :------------------------------------------------------------------------------- |
-| A    | `opus`, `--mode research`  | Exact delta audit of `range` (`git diff <range> -- src scripts packages worker`) |
-| B    | `opus`, `--mode research`  | `lenses[0].lens` rotating split-brain lens (whole subsystem, delta-weighted)     |
-| C    | `fable`, `--mode research` | `lenses[1].lens` rotating split-brain lens (whole subsystem, delta-weighted)     |
-| D    | `$0` CLI                   | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)      |
+```bash
+SCRATCH="scratch/bug-hunt/<short-sha>" && mkdir -p "$SCRATCH"
+git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$SCRATCH/delta-commits.txt"
+git diff -w <range> -- src scripts packages worker ':!**/*.test.*' ':!tests' > "$SCRATCH/delta.diff"
+```
+
+Dispatch **Lens A with `--pool local`** (remote pool workers cannot see untracked local scratch files unless shipped
+with the job; `--pool` is a CLI flag, not a per-job DAG JSON field) alongside Lenses B–C in ONE `--dag` batch
+(`--pool auto`, zero Gemini burn on recurring cadence; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract))
+while running Lens D locally (`$0`). Never instruct any `--mode research` lens (A, B, or C) to run shell commands.
+
+| Lens | Seat                                      | Scope                                                                                              |
+| :--- | :---------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| A    | `opus`, `--mode research`, `--pool local` | Exact delta audit — reads host-precomputed `$SCRATCH/delta-commits.txt` & `$SCRATCH/delta.diff`    |
+| B    | `opus`, `--mode research`                 | `lenses[0].lens` rotating split-brain lens (whole subsystem; inline changed-file summary in brief) |
+| C    | `fable`, `--mode research`                | `lenses[1].lens` rotating split-brain lens (whole subsystem; inline changed-file summary in brief) |
+| D    | `$0` CLI                                  | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                        |
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
