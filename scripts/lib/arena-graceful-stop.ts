@@ -216,7 +216,7 @@ const STOP_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 const TIMEOUT_FLAG = '--timeout-sec'
 const REJECTED_PREFIX = 'kernel.rejected.'
 
-/** Host runtime surface a stopped cell is read from (the in-process `createKovoScanRuntime` result). */
+/** Host runtime surface a stopped cell is read from (the in-process `runCell` seam runtime). */
 export interface ArenaStopRuntime extends Pick<KovoScanRuntime, 'broker' | 'kernel'> {
   readonly allowedOrigins: readonly string[]
   counters(): Readonly<Record<string, number>>

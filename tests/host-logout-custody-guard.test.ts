@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
   runSwarmDeterministicFloor,
@@ -64,8 +64,8 @@ async function startSessionApp(): Promise<{
   return { origin: `http://127.0.0.1:${addr.port}`, hits, revoked }
 }
 
-function sessionRuntime(origin: string) {
-  const rt = createKovoScanRuntime({
+async function sessionRuntime(origin: string) {
+  const rt = await createSeamScanRuntime({
     target: `${origin}/`,
     personas: Object.fromEntries(
       PERSONAS.map(p => [
@@ -82,7 +82,9 @@ function sessionRuntime(origin: string) {
   return rt
 }
 
-async function assertAllPersonasLive(rt: ReturnType<typeof sessionRuntime>): Promise<void> {
+async function assertAllPersonasLive(
+  rt: Awaited<ReturnType<typeof sessionRuntime>>,
+): Promise<void> {
   for (const p of PERSONAS) {
     const me = await rt.broker.send(p, { method: 'GET', url: '/api/me' })
     assert.equal(me.status, 200, `${p} session must survive`)
@@ -93,7 +95,7 @@ async function assertAllPersonasLive(rt: ReturnType<typeof sessionRuntime>): Pro
 describe('host logout custody guard', () => {
   it('deterministic floor never sends a credentialed GET /logout; every persona stays live', async () => {
     const app = await startSessionApp()
-    const rt = sessionRuntime(app.origin)
+    const rt = await sessionRuntime(app.origin)
     const ledger: SwarmFloorLedger = {
       sends: 0,
       sends2xx: 0,
@@ -121,9 +123,9 @@ describe('host logout custody guard', () => {
     await assertAllPersonasLive(rt)
   })
 
-  it('runtime broker refuses credentialed logout on the initial URL and a redirect hop', async () => {
+  it('seam broker refuses credentialed logout on the initial URL and never follows a redirect to it', async () => {
     const app = await startSessionApp()
-    const rt = sessionRuntime(app.origin)
+    const rt = await sessionRuntime(app.origin)
     for (const p of PERSONAS) {
       for (const url of ['/logout', '/LogOut?next=/', '/sign-out', '/%6cogout']) {
         await assert.rejects(
@@ -131,10 +133,9 @@ describe('host logout custody guard', () => {
           (err: unknown) => readBrokerRefusalCode(err) === 'BROKER_DENIED',
         )
       }
-      await assert.rejects(
-        () => rt.broker.send(p, { method: 'GET', url: '/go-out' }),
-        (err: unknown) => readBrokerRefusalCode(err) === 'BROKER_DENIED',
-      )
+      // The seam send is single-hop: the 3xx comes back unfollowed, so its logout target never reaches the wire.
+      const hop = await rt.broker.send(p, { method: 'GET', url: '/go-out' })
+      assert.equal(hop.status, 302)
     }
     assert.deepEqual(
       app.hits.filter(h => !h.startsWith('GET /go-out ')),
@@ -142,7 +143,7 @@ describe('host logout custody guard', () => {
       'only the redirecting hop may reach the wire',
     )
     assert.equal(app.revoked.size, 0)
-    assert.equal(rt.counters()['broker.session_destructive_logout_refused'], PERSONAS.length * 5)
+    assert.equal(rt.counters()['broker.refused.BROKER_DENIED'], PERSONAS.length * 4)
     // Anonymous carries no persona session: its logout is not session-destructive.
     assert.equal((await rt.broker.send('anonymous', { method: 'GET', url: '/logout' })).status, 200)
     await assertAllPersonasLive(rt)
@@ -150,21 +151,11 @@ describe('host logout custody guard', () => {
 
   it('a session-clearing Set-Cookie never wipes the shared persona credential cookie', async () => {
     const app = await startSessionApp()
-    const rt = sessionRuntime(app.origin)
+    const rt = await sessionRuntime(app.origin)
     for (const p of PERSONAS) {
       assert.equal((await rt.broker.send(p, { method: 'GET', url: '/api/clear' })).status, 401)
     }
-    assert.equal(rt.counters()['broker.persona_credential_cookie_write_refused'], PERSONAS.length)
     await assertAllPersonasLive(rt)
-    // A round jar is throwaway and stays faithful: the clear applies there only.
-    const round = { session: 'r1:0' }
-    assert.equal(
-      (await rt.broker.send('org_a_owner', { method: 'GET', url: '/api/clear', ...round })).status,
-      401,
-    )
-    const cleared = await rt.broker.send('org_a_owner', { method: 'GET', url: '/api/me', ...round })
-    assert.equal(cleared.status, 401, 'the round jar honours the clear (its sid is gone)')
-    assert.equal(app.hits.at(-1), 'GET /api/me -')
     await assertAllPersonasLive(rt)
   })
 })

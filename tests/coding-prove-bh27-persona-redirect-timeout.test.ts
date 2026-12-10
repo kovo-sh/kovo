@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -30,9 +31,9 @@ async function startLoopback(
 }
 
 describe('BH27 phantom-persona identity laundering', () => {
-  it('hosted broker send fails closed on an unconfigured persona and lists valid ids', async () => {
+  it('seam broker send fails closed on an unconfigured persona and lists valid ids', async () => {
     const app = await startLoopback((_req, res) => res.writeHead(200).end('ok'))
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: app.origin,
       personas: { alice: { headers: { 'x-session': 'tok-a' }, tenant: 't-a', role: 'member' } },
     })
@@ -41,11 +42,12 @@ describe('BH27 phantom-persona identity laundering', () => {
     await assert.rejects(
       () => rt.broker.send('tenant-b-admin', { method: 'GET', url: '/api/x' }),
       (err: Error) =>
-        /unknown_persona/.test(err.message) && /valid: alice, anonymous/.test(err.message),
+        readBrokerRefusalCode(err) === 'UNKNOWN_PERSONA' &&
+        /valid personas: alice, anonymous/.test(err.message),
     )
     assert.equal(app.hits.length, 0, 'no request may go on the wire for an unknown persona')
     assert.equal(rt.broker.factLogCount(), 0, 'no exchange may be recorded for an unknown persona')
-    assert.equal(rt.counters()['broker.unknown_persona_refused'], 1)
+    assert.equal(rt.counters()['broker.refused.UNKNOWN_PERSONA'], 1)
 
     // Configured persona and explicit unauthenticated aliases still work.
     assert.equal((await rt.broker.send('alice', { method: 'GET', url: '/a' })).status, 200)
@@ -93,7 +95,7 @@ describe('BH27 redirect-hop exchange conflation', () => {
       if (req.url === '/api/admin/x') res.writeHead(302, { location: '/dashboard' }).end()
       else res.writeHead(200, { 'content-type': 'application/json' }).end('{"page":"dashboard"}')
     })
-    const rt = createKovoScanRuntime({ target: app.origin })
+    const rt = await createSeamScanRuntime({ target: app.origin })
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',

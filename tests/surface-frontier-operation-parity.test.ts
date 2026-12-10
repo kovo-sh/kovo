@@ -6,8 +6,8 @@
  *       collapsed onto a bare page POST, and a live `Next-Action` attempt settles on its `#next-action:<id>` key;
  *   (b) the response frontier extractor binds an RFC 8288 `Link` edge to its response origin + route template and
  *       never scrapes Server Action ids out of an HTML body;
- *   (c) `readCodingSurface` and the real coverage binding's open frontier both span > 4 route families (incl. the
- *       black-box `Link` route) when the vault holds only four bootstrap login templates.
+ *   (c) the real coverage binding's open frontier spans > 4 route families (incl. the black-box `Link` route) when the
+ *       vault holds only four bootstrap login templates.
  * Hermetic (temp `/surface/` dir, in-memory runtime), < 5s.
  */
 import assert from 'node:assert/strict'
@@ -16,7 +16,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { readCodingSurface } from '../src/server/app/coding-surface-projector.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
@@ -194,31 +193,7 @@ describe('surface frontier operation parity', () => {
     assert.equal(link.method, null)
   })
 
-  it('(c1) readCodingSurface merges route-IR operations (opKey kept, deduped against the wire)', () => {
-    const snap = readCodingSurface(surfaceDir())
-    const ids = snap.templates.map(t => t.opId ?? `${t.method} ${t.pathTemplate}`)
-    assert.equal(new Set(ids).size, ids.length, 'one row per operation')
-    assert.equal(
-      ids.filter(id => id === 'GET /').length,
-      1,
-      'route-IR root deduped against the wire',
-    )
-    assert.ok(ids.includes(`POST ${SETTINGS}#action:updateWidgetAction`))
-    assert.ok(ids.includes(`POST ${SETTINGS}#action:deleteWidgetAction`))
-    assert.ok(ids.includes('DELETE /api/v1/webhooks/:webhookId'))
-    const staticRows = snap.templates.filter(t => t.sources.length === 0)
-    assert.equal(staticRows.length, ROUTE_IR.length - 1, 'static rows never claim live provenance')
-    assert.ok(familyCount(snap.templates) > BOOTSTRAP.length, 'more than the bootstrap families')
-    assert.equal(snap.repoTree, REPO_TREE, 'a mounted repo serves its projected topology digest')
-  })
-
-  it('(c1) a mounted-repo projection without repo-tree.md fails closed', () => {
-    const dir = surfaceDir()
-    rmSync(join(dir, 'repo-tree.md'))
-    assert.throws(() => readCodingSurface(dir), { code: 'ENOENT' })
-  })
-
-  it('(c2) the coverage frontier spans > 4 families, incl. the black-box Link route', () => {
+  it('(c) the coverage frontier spans > 4 families, incl. the black-box Link route', () => {
     const { binding } = seededCoverage(surfaceDir())
     assert.ok(
       coverageFrontierTemplates(binding.port, []).some(

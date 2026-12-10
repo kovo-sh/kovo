@@ -17,7 +17,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { basicAuthorizationValue } from '../../src/server/app/in-process-execution-seam.ts'
-import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import type {
   RuntimeTranscriptPort,
@@ -74,8 +73,16 @@ export function isPersonaWireObject(v: unknown): v is Record<string, unknown> {
 const optString = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined
 
+/** One operator-declared arena persona wire (`--personas-json`): credential headers / cookies + attested principal. */
+export interface ArenaPersonaWire {
+  readonly headers?: Readonly<Record<string, string>>
+  readonly cookies?: Readonly<Record<string, string>>
+  readonly tenant?: string | null
+  readonly role?: string | null
+}
+
 /** Frame one warm-farm `{ authKind, secret, headerName, headers }` entry through the product's static framing. */
-function warmFarmWire(id: string, rec: Record<string, unknown>): RuntimePersonaWire {
+function warmFarmWire(id: string, rec: Record<string, unknown>): ArenaPersonaWire {
   const kind = String(rec.authKind)
   const secret = typeof rec.secret === 'string' ? rec.secret.trim() : ''
   if (!secret) throw new ArenaUsageError(`persona '${id}' (authKind=${kind}) has no secret`)
@@ -118,7 +125,7 @@ function warmFarmWire(id: string, rec: Record<string, unknown>): RuntimePersonaW
 }
 
 /** Legacy wire entry: `headers` / `authorization` / `cookies` / `cookie` + `tenant` / `role`. */
-function legacyWire(rec: Record<string, unknown>): RuntimePersonaWire {
+function legacyWire(rec: Record<string, unknown>): ArenaPersonaWire {
   const headers: Record<string, string> = { ...(toStringRecord(rec.headers) ?? {}) }
   if (typeof rec.authorization === 'string' && !headers.authorization)
     headers.authorization = rec.authorization
@@ -133,9 +140,9 @@ function legacyWire(rec: Record<string, unknown>): RuntimePersonaWire {
 }
 
 /** Parse a persona map (legacy wire entries and/or warm-farm `authKind` entries). */
-export function parsePersonaMap(raw: unknown): Record<string, RuntimePersonaWire> {
+export function parsePersonaMap(raw: unknown): Record<string, ArenaPersonaWire> {
   if (!isRecord(raw)) return {}
-  const out: Record<string, RuntimePersonaWire> = {}
+  const out: Record<string, ArenaPersonaWire> = {}
   for (const [id, entry] of Object.entries(raw)) {
     if (!isRecord(entry)) continue
     out[id] = typeof entry.authKind === 'string' ? warmFarmWire(id, entry) : legacyWire(entry)
@@ -226,14 +233,14 @@ export function resolveArenaPersonaEntries(
 export function loadArenaPersonas(
   target: string,
   src: ArenaPersonaSources,
-): Record<string, RuntimePersonaWire> {
+): Record<string, ArenaPersonaWire> {
   const resolved = resolveArenaPersonaEntries(target, src)
   return resolved ? parsePersonaMap(resolved.entries) : {}
 }
 
 /** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */
 export function personaSecrets(
-  personas: Readonly<Record<string, RuntimePersonaWire>>,
+  personas: Readonly<Record<string, ArenaPersonaWire>>,
 ): NamedSecret[] {
   const out: NamedSecret[] = []
   for (const [id, wire] of Object.entries(personas)) {

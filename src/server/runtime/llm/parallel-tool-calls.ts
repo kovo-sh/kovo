@@ -1,6 +1,6 @@
 /**
- * Parallel tool calls: the one authoritative outbound policy shared by the production provider transport
- * (`makeFetch` in `provider.ts`) and the hosted runtime wire builders (`kovo-scan-runtime-llm-wire.ts`).
+ * Parallel tool calls: the one authoritative outbound policy of the production provider transport (`makeFetch` in
+ * `provider.ts`).
  *
  * Any tool-bearing request opts into `parallel_tool_calls: true`: the swarm loops dispatch the independent
  * calls of one turn concurrently and append their results in call-index order (`runToolCallBatch`).

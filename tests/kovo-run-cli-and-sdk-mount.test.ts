@@ -3,7 +3,7 @@
  *   - `--args '<json>'` forwarding (explore + prove), `--dry-run` switch grammar;
  *   - `kovo-run --help` / `--oracle <id> --help` rendered from `ORACLE_SPEC_REGISTRY` in <5ms (no host call);
  *   - first-miss zero-turn recipe card (once per (oracle, mode) per session);
- *   - loopback: a real worker session over the real hosted runtime (`createKovoScanRuntime` -> `CodingProveHost`)
+ *   - loopback: a real worker session over the real hosted runtime (`createSeamScanRuntime` -> `CodingProveHost`)
  *     against one 127.0.0.1 app: `--args` reaches `kovo.args`, `--dry-run` sends 0 requests and never settles,
  *     `--help` never reaches the kernel;
  *   - `/kovo-sdk`: every shared plane carries `kovo-sdk/`, the worker backend mounts it read-only with `KOVO_SDK`,
@@ -17,7 +17,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   KOVO_SDK_DOCS,
@@ -188,9 +188,8 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
   after(() => close())
 
   it('--help never reaches the kernel, --args reaches kovo.args, --dry-run sends nothing', async () => {
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target,
-      browserMode: { kind: 'unavailable', reason: 'rung1_no_browser' },
       personas: {
         alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-1' } },
       },
@@ -260,7 +259,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       const counters = rt.counters()
       assert.equal(counters['kernel.prove_calls'] ?? 0, 0, 'a dry run is not a kernel prove call')
     } finally {
-      rt.dispose()
+      await rt.dispose()
     }
   })
 })

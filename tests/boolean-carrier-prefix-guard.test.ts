@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   evaluateQueryDifferentialOracle,
   type QueryDiffExchange,
@@ -152,7 +152,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
     const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-    const rt = createKovoScanRuntime({ target: origin })
+    const rt = await createSeamScanRuntime({ target: origin })
     disposers.push(() => rt.dispose())
 
     const bypass = await rt.kernel.runProofScript({

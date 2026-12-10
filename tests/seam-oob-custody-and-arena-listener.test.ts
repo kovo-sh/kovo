@@ -1,13 +1,12 @@
 /**
- * Rung-1 loopback (< 5s, no LLM, no Docker): the hosted `createKovoScanRuntime` binds a REAL `CanaryBroker` as its
- * prove host's OOB custody when `oobBroker` is passed, so `oob_custody` rounds reach the untouched kernel.
+ * Rung-1 loopback (< 5s, no LLM, no Docker): the production in-process seam binds its REAL `CanaryBroker`
+ * (`services.canaryBroker`) as the prove host's OOB custody, so `oob_custody` rounds reach the untouched kernel.
  *
  *   (a) a vulnerable 127.0.0.1 fetcher confirms `oob_custody` via `rt.kernel.runProofScript` with host-recorded
  *       `oobEventIds` on the receipt;
  *   (b) a clean twin (never fetches) and a blind fetcher (no readback echo) reject with the kernel's own `oob_*`
  *       reason, never `verify_backend_unavailable` (0 FP);
- *   (c) without `oobBroker` the round fails closed with `verify_backend_unavailable`;
- *   (d) `rt.dispose()` unsubscribes the runtime's run id from the shared broker (evicting its minted canaries).
+ *   (c) disposing the cell unsubscribes its run id from the shared broker (evicting its minted canaries).
  * Plus the arena listener resolver: `--local` binds loopback; warm-farm picks a container-reachable IPv4 or fails closed;
  * `KOVO_CANARY_PUBLIC_URL` (incl. a `{port}` relay template) wins over `--local`; `KOVO_CANARY_HOST`/`_PORT` pin the bind.
  */
@@ -16,12 +15,9 @@ import { createServer, type Server } from 'node:http'
 import { createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { containerReachableIpv4, createArenaOobBroker } from '../scripts/lib/arena-oob-broker.ts'
-import {
-  createKovoScanRuntime,
-  type KovoScanRuntimeOptions,
-} from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type TargetMode = 'vulnerable' | 'clean' | 'blind'
 
@@ -79,29 +75,24 @@ after(async () => {
   broker.closeOob()
 })
 
-function runtime(runId: string, extra: Partial<KovoScanRuntimeOptions> = {}) {
-  return createKovoScanRuntime({
-    target: targetOrigin,
-    runId,
-    personas: PERSONAS,
-    llm: null,
-    ...extra,
-  })
-}
-
-async function proveOob(runId: string, targetMode: TargetMode, withBroker = true) {
+async function proveOob(targetMode: TargetMode, onRunId: (runId: string) => void = () => {}) {
   mode = targetMode
-  const rt = runtime(runId, withBroker ? { oobBroker: broker } : {})
+  const rt = await createSeamScanRuntime({
+    target: targetOrigin,
+    personas: PERSONAS,
+    canaryBroker: broker,
+  })
+  onRunId(rt.runId)
   try {
     return await rt.kernel.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
   } finally {
-    rt.dispose()
+    await rt.dispose()
   }
 }
 
-describe('hosted runtime OOB custody through a real CanaryBroker', () => {
+describe('in-process seam OOB custody through a real CanaryBroker', () => {
   it('(a) a vulnerable fetcher confirms oob_custody with host-recorded oobEventIds', async () => {
-    const outcome = await proveOob('rt-oob-vuln', 'vulnerable')
+    const outcome = await proveOob('vulnerable')
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
     const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
       string,
@@ -113,7 +104,7 @@ describe('hosted runtime OOB custody through a real CanaryBroker', () => {
   })
 
   it('(b) clean twin and blind fetcher reject with the kernel oob reason (0 FP)', async () => {
-    const clean = await proveOob('rt-oob-clean', 'clean')
+    const clean = await proveOob('clean')
     assert.equal(clean.confirmed, false)
     assert.equal(clean.reasonCode, 'oob_no_hit')
     assert.match(
@@ -121,25 +112,20 @@ describe('hosted runtime OOB custody through a real CanaryBroker', () => {
       /already returns a complete live http:\/\/\.\.\. callback URL: pass it verbatim/,
     )
     assert.match(clean.hint ?? '', /never prepend http:\/\/oob\.test\//)
-    const blind = await proveOob('rt-oob-blind', 'blind')
+    const blind = await proveOob('blind')
     assert.equal(blind.confirmed, false)
     assert.equal(blind.reasonCode, 'oob_external_blind_webhook_only')
     for (const o of [clean, blind]) assert.notEqual(o.reasonCode, 'verify_backend_unavailable')
   })
 
-  it('(c) without oobBroker the round fails closed with verify_backend_unavailable', async () => {
-    const outcome = await proveOob('rt-oob-unbound', 'vulnerable', false)
-    assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'verify_backend_unavailable')
-  })
-
-  it('(d) dispose() unsubscribes the run id from the shared broker', async t => {
+  it('(c) dispose() unsubscribes the cell run id from the shared broker', async t => {
     const unsubscribe = t.mock.method(broker, 'unsubscribeRun')
-    const outcome = await proveOob('rt-oob-dispose', 'vulnerable')
+    let runId = ''
+    const outcome = await proveOob('vulnerable', id => (runId = id))
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
     assert.deepEqual(
       unsubscribe.mock.calls.map(c => c.arguments[0]),
-      ['rt-oob-dispose'],
+      [runId],
       'dispose() unsubscribes exactly its own run id',
     )
     const evicted = unsubscribe.mock.calls[0]!.result!.evictedCanaries
@@ -170,7 +156,7 @@ describe('arena OOB listener resolution', () => {
   it('--local binds a loopback listener; warm-farm with no reachable IPv4 fails closed', async () => {
     const local = await createArenaOobBroker({ local: true, env: {} })
     try {
-      const minted = local.runtimeOptions.oobBroker.issueReadbackToken('arena-oob-local', 'probe')
+      const minted = local.canaryBroker.issueReadbackToken('arena-oob-local', 'probe')
       assert.match(minted.httpUrl, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-/)
       assert.equal((await fetch(minted.httpUrl)).status, 200)
     } finally {
@@ -192,12 +178,12 @@ describe('arena OOB listener resolution', () => {
       env: { KOVO_CANARY_PUBLIC_URL: 'http://198.18.0.10:8080/c/{port}' },
     })
     try {
-      const info = (arena.runtimeOptions.oobBroker as CanaryBroker).listenerInfo()
+      const info = arena.canaryBroker.listenerInfo()
       assert.equal(info.host, '127.0.0.1')
       const port = info.port
       assert.ok(typeof port === 'number' && port > 0, `bound an ephemeral port (got ${port})`)
       assert.equal(info.effectiveBaseUrl, `http://198.18.0.10:8080/c/${port}`)
-      const minted = arena.runtimeOptions.oobBroker.issueReadbackToken('arena-oob-relay', 'probe')
+      const minted = arena.canaryBroker.issueReadbackToken('arena-oob-relay', 'probe')
       assert.ok(
         minted.httpUrl.startsWith(`http://198.18.0.10:8080/c/${port}/r/kovo-canary-`),
         minted.httpUrl,
@@ -222,7 +208,7 @@ describe('arena OOB listener resolution', () => {
       interfaces: { lo: [iface('127.0.0.1', true)] },
     })
     try {
-      const info = (arena.runtimeOptions.oobBroker as CanaryBroker).listenerInfo()
+      const info = arena.canaryBroker.listenerInfo()
       assert.equal(info.host, '127.0.0.1')
       assert.equal(info.port, free)
       assert.equal(info.effectiveBaseUrl, `http://127.0.0.1:${free}`)

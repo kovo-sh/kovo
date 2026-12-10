@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -32,7 +32,10 @@ for (const [name, acceptsForwardedIdentity] of [
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
     const address = server.address()
     assert.ok(address && typeof address !== 'string')
-    const rt = createKovoScanRuntime({ target: `http://127.0.0.1:${address.port}`, personas: {} })
+    const rt = await createSeamScanRuntime({
+      target: `http://127.0.0.1:${address.port}`,
+      personas: {},
+    })
     t.after(() => rt.dispose())
 
     const out = await rt.kernel.runProofScript({

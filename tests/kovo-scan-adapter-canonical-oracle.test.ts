@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-describe('kovo-scan adapter kernel.prove canonical oracle (BH28 alias-oracle-receipt-double-score)', () => {
-  const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
+describe('seam kernel.prove canonical oracle (BH28 alias-oracle-receipt-double-score)', async () => {
+  const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   after(() => rt.dispose())
 
   it('reports the resolved kernel class, never the caller alias spelling', async () => {

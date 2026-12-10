@@ -18,8 +18,6 @@ import {
 /** The path every workspace mounts the run-shared plane at (and the unmounted fallback serves). */
 export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
 export const SHARED_PLANE_README_FILE = 'README.md'
-/** Subdirectory holding a copy of the projected `/surface/` JSON documents (`publishSurfaceToSharedPlane`). */
-export const SHARED_SURFACE_SUBDIR = 'surface'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -29,7 +27,6 @@ interface SharedPlaneDoc {
 }
 
 const B = SHARED_BUNDLES_SUBDIR
-const S = SHARED_SURFACE_SUBDIR
 
 /** Every host-written plane entry (a file absent so far is listed too: it appears once its writer ran). */
 const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
@@ -63,20 +60,6 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'each session opening (broker wire templates, projected templates, live role denials)',
     schema: "{protocol, source: 'wire'|'surface'|'role_denial', ...template or denial}",
     oneLiner: `jq -c 'select(.source == "role_denial")' observed-surface.jsonl`,
-  },
-  {
-    path: `${S}/*.json`,
-    writer:
-      'the run-start /surface/ projection (route-ir.json, role-denials.json, wire-templates.json, ...)',
-    schema: "one JSON document per file, each with schema 'kovo-coding-surface/v1'",
-    oneLiner: `jq -c '.records[]? | [.method, .pathTemplate, .sourceFile, .line]' ${S}/route-ir.json`,
-  },
-  {
-    path: 'sink-hypotheses.jsonl, source-modules.jsonl',
-    writer: 'the projected static layers, one record per line',
-    schema:
-      '{id, family, kind, file, line, operationKey, suggestedOracle, ...} / ranked source modules',
-    oneLiner: `jq -c '[.family, .operationKey, .file, .line]' sink-hypotheses.jsonl`,
   },
   {
     path: `${REPO_TREE_DOC}, repo-files.txt`,

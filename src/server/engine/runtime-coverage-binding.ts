@@ -1,6 +1,6 @@
 /**
- * C39-W1-A — run-scoped earned-completion coverage binding shared by `createKovoScanRuntime` and the production
- * `Execution` seam bridge (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of ledger + gate + estimator.
+ * C39-W1-A — run-scoped earned-completion coverage binding of the production `Execution` seam bridge
+ * (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of ledger + gate + estimator.
  *
  * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and its
  * `HostCompletionGate`, and feeds them passively from the host ports — no engine ceremony:

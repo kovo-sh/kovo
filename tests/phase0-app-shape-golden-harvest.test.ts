@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { projectCodingSurface } from '../src/server/app/coding-surface-projector.ts'
 import {
   detectOperationProtocol,
   normalizeRouteShape,
@@ -37,15 +38,26 @@ const routeShape = (path: string) => normalizeRouteShape(normalizeRouteTemplate(
 async function fixture(t: TestContext, handler: Parameters<typeof startHttpFixture>[1]) {
   const server = await startHttpFixture(t, handler)
   const dir = mkdtempSync(join(tmpdir(), 'kovo-phase0-golden-'))
-  const runtime = createKovoScanRuntime({ target: server.origin, personas: PERSONAS })
-  t.after(() => {
-    runtime.dispose()
+  const runtime = await createSeamScanRuntime({ target: server.origin, personas: PERSONAS })
+  t.after(async () => {
+    await runtime.dispose()
     rmSync(dir, { recursive: true, force: true })
   })
 
   async function project(staticAssets: readonly string[] = []) {
-    // arena-race uses the minimal projector for every black-box cell, regardless of engine.
-    await runtime.projectSurface({ outDir: dir, mode: 'minimal' })
+    // runCell projects every black-box cell with the minimal projector, then seeds coverage from it.
+    runtime.seedCoverageFromProjection(
+      await projectCodingSurface({
+        outDir: dir,
+        targetUrl: server.origin,
+        allowedOrigins: [server.origin],
+        personas: [{ name: 'owner', tenant: null, role: null, cookies: PERSONAS.owner.cookies }],
+        repoDir: null,
+        mode: 'minimal',
+        capturedWireTemplates: runtime.vault.listTemplates(),
+        readRoleDenials: () => runtime.surface.read()?.roleDenials ?? [],
+      }),
+    )
     const surface = runtime.surface.read()
     assert.ok(surface)
     const wire = runtime.vault.listTemplates()
