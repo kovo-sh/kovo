@@ -20,6 +20,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Finding } from '../src/domain.ts'
@@ -36,12 +37,8 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
-import {
-  MAX_REPLAY_REGEX_HAYSTACK_LENGTH,
-  MAX_REPLAY_REGEX_PATTERN_LENGTH,
-  isSafeRegexPattern,
-  safeRegexTest,
-} from '../src/server/proof-receipt.ts'
+import { isCrossSiteSendableCsrfRequest } from '../src/server/proof-receipt.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { retestReplaySpec, verifyReplaySpec, type ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -893,39 +890,97 @@ test('H-20: buildAgentScriptReceipt builds and verifies OOB receipts via buildOo
 })
 
 // ============================================================================
-// H-32: ReDoS guard in replay-verifier.ts
+// H-13 / BL-Final-A P0-2: form-aware anti-CSRF body token scan
 // ============================================================================
 
-test('H-32: isSafeRegexPattern and safeRegexTest reject ReDoS patterns in <5ms, reject >256-char patterns, cap haystack, and allow safe patterns', () => {
-  const evilPatterns = [
-    '(a+)+$',
-    '((a*))+b',
-    '(a{1,5}){2,}b',
-    '(?:a+b?)+$',
-    '(a|aa)+$',
-    '([a-z]|[a-z0-9])+!',
-    '(a)\\1+',
-    '(?<=foo)bar',
-    'a++',
-    'a{100}',
-    '.*.*.*needle',
-    '\\w+\\w+x',
-    'a'.repeat(MAX_REPLAY_REGEX_PATTERN_LENGTH + 1),
-  ]
-  const evilHaystack = `${'a'.repeat(32)}!`
+function csrfFormLog(contentType: string, rawRequestBody: string): HostFactLog {
+  const origin = 'https://app.example.invalid'
+  const log = new HostFactLog()
+  log.recordExchange({
+    seq: 1, exchangeId: 'pre', method: 'GET', origin, pathAndQuery: '/account/email', status: 200,
+    requestHeaders: { cookie: 'sid=sess_form_1' },
+    responseHeaders: { 'set-cookie': 'sid=sess_form_1; Path=/; SameSite=None; Secure' },
+    rawResponseBody: '{"email":"old@acme.example"}', actor: 'alice', actorRoleLabel: 'member (acme)',
+  })
+  log.recordExchange({
+    seq: 2, exchangeId: 'prb', method: 'POST', origin, pathAndQuery: '/account/email', status: 200,
+    requestHeaders: { cookie: 'sid=sess_form_1', origin: 'https://other-site.invalid', 'content-type': contentType },
+    rawRequestBody, rawResponseBody: '{"email":"new@acme.example"}', actor: 'alice', actorRoleLabel: 'member (acme)',
+  })
+  log.recordExchange({
+    seq: 3, exchangeId: 'post', method: 'GET', origin, pathAndQuery: '/account/email', status: 200,
+    requestHeaders: { cookie: 'sid=sess_form_1' },
+    rawResponseBody: '{"email":"new@acme.example"}', actor: 'alice', actorRoleLabel: 'member (acme)',
+  })
+  return log
+}
+
+function csrfSendable(log: HostFactLog): { sendable: boolean; reason?: string } {
+  return isCrossSiteSendableCsrfRequest(log.toImpactStep('prb', { arm: 'probe' })!, 'https://app.example.invalid')
+}
+
+function csrfReceiptConfirms(log: HostFactLog): boolean {
+  const built = buildAgentScriptReceipt({
+    origin: 'https://app.example.invalid', title: 'form csrf', exchanges: [], factLog: log,
+    claims: [
+      { kind: 'impact', impactClass: 'csrf', vulnClass: 'csrf', beforeExchangeId: 'pre', probeExchangeId: 'prb', afterExchangeId: 'post' },
+    ],
+  })
+  assert.ok(built)
+  return verifyReceipt(built.receipt, built.transcript).confirmed
+}
+
+test('H-13 csrf form token scan: urlencoded token rejects clean twin, multipart fails closed, token-less form confirms', () => {
   const started = Date.now()
-  for (const pattern of evilPatterns) {
-    assert.equal(isSafeRegexPattern(pattern), false, `expected unsafe regex to be rejected: ${pattern.slice(0, 40)}`)
-    assert.equal(safeRegexTest(pattern, evilHaystack), false, `safeRegexTest must reject unsafe regex: ${pattern.slice(0, 40)}`)
+  const urlencoded = 'application/x-www-form-urlencoded'
+  const boundary = 'kovoFormBoundary7'
+  const multipart = `multipart/form-data; boundary=${boundary}`
+  const multipartBody = (fields: Record<string, string>) =>
+    `${Object.entries(fields)
+      .map(([k, v]) => `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`)
+      .join('')}--${boundary}--\r\n`
+
+  // Vulnerable twin: token-less urlencoded form stays sendable and confirms.
+  const vulnerable = csrfFormLog(urlencoded, 'email=new%40acme.example')
+  assert.equal(csrfSendable(vulnerable).sendable, true)
+  assert.equal(csrfReceiptConfirms(vulnerable), true, 'token-less form CSRF must still confirm')
+
+  // Clean twin: urlencoded synchronizer token must be seen (was invisible as a raw "$" string).
+  const cleanForm = csrfFormLog(urlencoded, 'email=new%40acme.example&authenticity_token=AbC123')
+  const cleanFormVerdict = csrfSendable(cleanForm)
+  assert.equal(cleanFormVerdict.sendable, false)
+  assert.match(cleanFormVerdict.reason ?? '', /anti-CSRF body token "authenticity_token"/)
+  assert.equal(csrfReceiptConfirms(cleanForm), false, 'clean-twin form with synchronizer token must not confirm')
+
+  // Undecodable declared form body fails closed (token absence cannot be proven).
+  const opaqueForm = csrfFormLog(urlencoded, 'opaque-form-payload')
+  assert.match(csrfSendable(opaqueForm).reason ?? '', /did not decode as form fields/)
+
+  // Multipart parts are not decoded by the receipt kernel: fail closed with or without a token part.
+  const cleanMultipart = csrfFormLog(multipart, multipartBody({ email: 'new@acme.example', _csrf: 'tok9' }))
+  assert.equal(csrfSendable(cleanMultipart).sendable, false)
+  assert.equal(csrfReceiptConfirms(cleanMultipart), false, 'multipart clean twin must not confirm')
+  const tokenlessMultipart = csrfFormLog(multipart, multipartBody({ email: 'new@acme.example' }))
+  assert.match(csrfSendable(tokenlessMultipart).reason ?? '', /multipart\/form-data body parts are not decoded/)
+  assert.ok(Date.now() - started < 5000)
+})
+
+test('H-13 csrf form token scan: bracket-nested form token (R3-05 corpus r305-csrf-bracket-nested-form-token-fp) rejects; token-less twin confirms', () => {
+  const corpusCase = JSON.parse(
+    readFileSync(new URL('./parity/corpus/r305-csrf-bracket-nested-form-token-fp.json', import.meta.url), 'utf8'),
+  ) as { side: string; expected: { confirmed: boolean }; exchanges: Array<{ arm: string; requestJson?: unknown }> }
+  assert.equal(corpusCase.side, 'fp')
+  assert.equal(corpusCase.expected.confirmed, false)
+  const probeBody = corpusCase.exchanges.find(ex => ex.arm === 'probe')?.requestJson
+  assert.equal(typeof probeBody, 'string')
+  const urlencoded = 'application/x-www-form-urlencoded'
+  const clean = csrfFormLog(urlencoded, probeBody as string)
+  assert.match(csrfSendable(clean).reason ?? '', /anti-CSRF body token "_csrf"/)
+  assert.equal(csrfReceiptConfirms(clean), false, 'bracket-nested synchronizer token clean twin must not confirm')
+  for (const body of ['email=x&_csrf%5B%5D=tok', 'user%5Bauthenticity_token%5D=tok&user%5Bemail%5D=x']) {
+    assert.equal(csrfSendable(csrfFormLog(urlencoded, body)).sendable, false, body)
   }
-  assert.ok(Date.now() - started < 100, 'ReDoS guard must reject all evil patterns immediately without backtracking')
-
-  // Positive: safe linear patterns match cleanly
-  assert.equal(isSafeRegexPattern('tok_[a-z0-9]{8,32}'), true)
-  assert.equal(safeRegexTest('tok_[a-z0-9]{8,32}', 'prefix tok_abcdef123456 suffix'), true)
-  assert.equal(safeRegexTest('tok_[a-z0-9]{8,32}', 'no match here'), false)
-
-  // Haystack length cap enforced: needle placed beyond 16 KiB is not matched
-  const farNeedle = `${'x'.repeat(MAX_REPLAY_REGEX_HAYSTACK_LENGTH + 128)}SECRET_MARKER_999`
-  assert.equal(safeRegexTest('SECRET_MARKER_999', farNeedle), false, 'haystack beyond max length cap must not be scanned')
+  const tokenless = csrfFormLog(urlencoded, (probeBody as string).replace(/&profile%5B_csrf%5D=[^&]*/, ''))
+  assert.equal(csrfSendable(tokenless).sendable, true)
+  assert.equal(csrfReceiptConfirms(tokenless), true, 'token-less bracket-nested form CSRF must still confirm')
 })

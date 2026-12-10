@@ -204,6 +204,7 @@
     "r305-bl3-k1-gql-fragment-spread-mutation-echo-fp",
     "r305-c31-host-fact-log-multiplex-body-drop-fp",
     "r305-c31-review-graphql-batch-third-sibling-echo-fp",
+    "r305-csrf-bracket-nested-form-token-fp",
     "r305-w0b-ambiguous-cookie-custody-samesite-none-donation-fp",
     "single-hop-own-resource-transition-business-logic-fp",
     "w1c-retry-governor-neon-fp",

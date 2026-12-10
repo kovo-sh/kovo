@@ -3842,6 +3842,35 @@ const CSRF_TOKEN_FIELD_RE =
   /^(?:_?csrf(?:_?token)?|xsrf(?:_?token)?|authenticity_token|__requestverificationtoken|anti_?forgery_?token)$/i
 
 /**
+ * BL-Final-A P0-2: scan the request body form-aware (JSON, urlencoded form) for a synchronizer
+ * token. Multipart parts and a declared form body that does not decode as fields can never prove
+ * token absence, so both fail closed.
+ */
+function csrfBodyTokenGuard(
+  step: ImpactStep,
+  mediaType: string | null,
+  entry: ReceiptTranscriptEntry | undefined,
+): string | null {
+  if (mediaType === 'multipart/form-data') {
+    return 'multipart/form-data body parts are not decoded by the receipt kernel; anti-CSRF token absence unproven'
+  }
+  const params = extractRequestParamMap(entry ?? { exchangeId: step.id, step })
+  if (mediaType === 'application/x-www-form-urlencoded' && params['body:$'] !== undefined) {
+    return 'declared form body did not decode as form fields; anti-CSRF token absence unproven'
+  }
+  for (const [k, v] of Object.entries(params)) {
+    if (!k.startsWith('body:')) continue
+    // Dotted JSON paths, array indices, and bracket-nested form keys (`f[_csrf]`, `_csrf[]`).
+    const segs = k.slice('body:'.length).split(/[.[\]]+/)
+    const leaf = segs.filter(s => s.length > 0 && !/^\d+$/.test(s)).pop() ?? ''
+    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
+      return `request carries anti-CSRF body token "${leaf}"`
+    }
+  }
+  return null
+}
+
+/**
  * H-13: is a host-recorded mutating request cross-site sendable from a browser (CSRF)?
  * Pure cookie placement (no bearer/header mix), SameSite=None (unknown = Lax),
  * simple Content-Type, no custom auth/CSRF headers or anti-forgery token,
@@ -3921,13 +3950,11 @@ export function isCrossSiteSendableCsrfRequest(
     }
   }
   const rawCt = headerValue(reqHeaders, 'content-type')
-  if (rawCt) {
-    const mediaType = rawCt.split(';')[0]!.trim().toLowerCase()
-    if (!SIMPLE_CSRF_CONTENT_TYPES.has(mediaType)) {
-      return {
-        sendable: false,
-        reason: `Content-Type "${mediaType}" requires a CORS preflight and is not cross-site sendable without CORS`,
-      }
+  const mediaType = rawCt ? rawCt.split(';')[0]!.trim().toLowerCase() : null
+  if (mediaType !== null && !SIMPLE_CSRF_CONTENT_TYPES.has(mediaType)) {
+    return {
+      sendable: false,
+      reason: `Content-Type "${mediaType}" requires a CORS preflight and is not cross-site sendable without CORS`,
     }
   }
   for (const [k, v] of Object.entries(reqHeaders)) {
@@ -3945,17 +3972,8 @@ export function isCrossSiteSendableCsrfRequest(
       return { sendable: false, reason: `request carries anti-CSRF query token "${k}"` }
     }
   }
-  const bodyEntries = collectBodyEntries(step.requestJson)
-  for (const [k, v] of Object.entries(bodyEntries)) {
-    const leaf =
-      k
-        .split('.')
-        .pop()
-        ?.replace(/\[\d+\]$/, '') ?? ''
-    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
-      return { sendable: false, reason: `request carries anti-CSRF body token "${leaf}"` }
-    }
-  }
+  const bodyTokenGuard = csrfBodyTokenGuard(step, mediaType, entry)
+  if (bodyTokenGuard) return { sendable: false, reason: bodyTokenGuard }
   const originHdr = headerValue(reqHeaders, 'origin') ?? headerValue(reqHeaders, 'referer')
   const targetHost = hostOf(targetOrigin)
   const reqHost = hostOf(originHdr)
@@ -6087,154 +6105,6 @@ export function proofReceiptMode(
     }
   }
   return requested
-}
-
-export const MAX_REPLAY_REGEX_PATTERN_LENGTH = 256
-export const MAX_REPLAY_REGEX_HAYSTACK_LENGTH = 16 * 1024
-
-/**
- * H-32: Structural ReDoS guard for worker- and model-supplied regexes running on the host event
- * loop. Rejects overly long patterns (> 256 chars), control chars, backreferences, lookbehinds,
- * nested quantifiers (including `{m,n}` and nested groups), quantified alternations, stacked
- * quantifiers, unbounded chained wildcards, and huge explicit repetition bounds.
- */
-export function isSafeRegexPattern(
-  pattern: string,
-  maxLength = MAX_REPLAY_REGEX_PATTERN_LENGTH,
-): boolean {
-  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > maxLength)
-    return false
-  if (/[\0\r\n]/.test(pattern)) return false
-  if (/\\[1-9]|\\k</.test(pattern)) return false
-  if (/\(\?<[=!]/.test(pattern)) return false
-  if (/(?:\.\*|\.\+){2,}/.test(pattern)) return false
-  if (/(\\[wsdWSD])[*+]\s*\1[*+]/.test(pattern)) return false
-
-  type Frame = { hasQuantifier: boolean; hasAlternation: boolean; isLookahead: boolean }
-  const stack: Frame[] = [{ hasQuantifier: false, hasAlternation: false, isLookahead: false }]
-  let inClass = false
-  let prevWasQuantifier = false
-  let prevTokenKind: 'none' | 'atom' | 'group' | 'lookahead' = 'none'
-  let lastClosedGroup: Frame | null = null
-
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i]!
-    if (ch === '\\') {
-      i += 1
-      if (i >= pattern.length) return false
-      if (!inClass) {
-        prevWasQuantifier = false
-        prevTokenKind = 'atom'
-        lastClosedGroup = null
-      }
-      continue
-    }
-    if (inClass) {
-      if (ch === ']') {
-        inClass = false
-        prevWasQuantifier = false
-        prevTokenKind = 'atom'
-        lastClosedGroup = null
-      }
-      continue
-    }
-    if (ch === '[') {
-      inClass = true
-      continue
-    }
-    if (ch === '(') {
-      const isLookahead =
-        pattern[i + 1] === '?' && (pattern[i + 2] === '=' || pattern[i + 2] === '!')
-      stack.push({ hasQuantifier: false, hasAlternation: false, isLookahead })
-      prevWasQuantifier = false
-      prevTokenKind = 'none'
-      lastClosedGroup = null
-      continue
-    }
-    if (ch === ')') {
-      if (stack.length <= 1) return false
-      const closed = stack.pop()!
-      if (closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true
-      lastClosedGroup = closed
-      prevWasQuantifier = false
-      prevTokenKind = closed.isLookahead ? 'lookahead' : 'group'
-      continue
-    }
-    if (ch === '|') {
-      stack[stack.length - 1]!.hasAlternation = true
-      prevWasQuantifier = false
-      prevTokenKind = 'none'
-      lastClosedGroup = null
-      continue
-    }
-    const isStarPlus = ch === '*' || ch === '+'
-    const isBrace = ch === '{'
-    if (isStarPlus || isBrace) {
-      let repeatsAtLeastTwo = isStarPlus
-      if (isBrace) {
-        const endBrace = pattern.indexOf('}', i + 1)
-        if (endBrace === -1) return false
-        const m = /^(\d+)(?:,(\d*))?$/.exec(pattern.slice(i + 1, endBrace))
-        if (!m) {
-          prevWasQuantifier = false
-          prevTokenKind = 'atom'
-          lastClosedGroup = null
-          continue
-        }
-        const min = Number(m[1])
-        const max = m[2] === undefined ? min : m[2] === '' ? Infinity : Number(m[2])
-        if (min > 64 || (Number.isFinite(max) && max > 64) || max < min) return false
-        repeatsAtLeastTwo = max >= 2
-        i = endBrace
-      }
-      if (pattern[i + 1] === '?') i += 1
-      if (prevWasQuantifier || prevTokenKind === 'lookahead') return false
-      if (
-        repeatsAtLeastTwo &&
-        prevTokenKind === 'group' &&
-        lastClosedGroup &&
-        (lastClosedGroup.hasQuantifier || lastClosedGroup.hasAlternation)
-      )
-        return false
-      if (repeatsAtLeastTwo) stack[stack.length - 1]!.hasQuantifier = true
-      prevWasQuantifier = true
-      lastClosedGroup = null
-      continue
-    }
-    if (ch === '?') {
-      if (prevWasQuantifier) return false
-      prevWasQuantifier = true
-      continue
-    }
-    prevWasQuantifier = false
-    prevTokenKind = 'atom'
-    lastClosedGroup = null
-  }
-  if (inClass || stack.length !== 1) return false
-  try {
-    new RegExp(pattern)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function safeRegexTest(
-  pattern: string,
-  haystack: string,
-  opts?: { maxPatternLength?: number; maxHaystackLength?: number },
-): boolean {
-  if (!isSafeRegexPattern(pattern, opts?.maxPatternLength ?? MAX_REPLAY_REGEX_PATTERN_LENGTH))
-    return false
-  const capped =
-    typeof haystack === 'string'
-      ? haystack.slice(0, opts?.maxHaystackLength ?? MAX_REPLAY_REGEX_HAYSTACK_LENGTH)
-      : ''
-  try {
-    return new RegExp(pattern).test(capped)
-  } catch {
-    return false
-  }
 }
 
 /**

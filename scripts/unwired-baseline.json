@@ -79,7 +79,6 @@
     "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
-    "src/server/proof-receipt.ts::safeRegexTest",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
     "src/server/public-suffix.ts::publicSuffix",
@@ -338,12 +337,6 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/proof-receipt.ts::safeRegexTest",
-      "owner": "d2-delete-jq-vm",
-      "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
-      "expires": "2026-12-12"
     },
     {
       "key": "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
