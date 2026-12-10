@@ -1,6 +1,7 @@
 import { id as evidenceId } from '../../../domain.ts'
 import type { EvidenceSummary } from '../../../domain.ts'
-import { redact, redactHeaders, redactJsonValue } from '../../redact.ts'
+import { redactJsonValue } from '../../redact.ts'
+import { scrubTranscriptSlice } from './receipt-export-common.ts'
 import { isReportSource, projectReportEvidence } from '../../report-evidence.ts'
 import type { ReportExportContext } from './report-export-context.ts'
 import { evidenceLabels, linkTo } from './report-export-markdown.ts'
@@ -96,27 +97,14 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
     if (!ex || ex.scopeRevision > body.scopeRevision || ex.createdAt > createdAt) return undefined
     const allOrigins = [ex.origin, ex.finalOrigin, ...ex.redirectOrigins]
     if (allOrigins.some(o => !approved.has(o))) return undefined
+    // ZDR/PII scrubbing happens in the whole-document export pass; the block's SHA-256 is stamped after it.
     const payload = JSON.stringify(
       redactJsonValue(
         {
           kind: 'exchange',
-          exchangeId: ex.id,
+          ...scrubTranscriptSlice(ex, secrets, false),
           assignmentId: ex.assignmentId,
-          origin: ex.origin,
-          finalOrigin: ex.finalOrigin,
           redirectOrigins: ex.redirectOrigins,
-          method: ex.method,
-          pathAndQuery: redact(ex.pathAndQuery, secrets),
-          personaHandle: ex.personaHandle,
-          status: ex.status,
-          mediaType: ex.mediaType,
-          reqHeaders: redactHeaders(ex.reqHeaders, secrets),
-          respHeaders: redactHeaders(ex.respHeaders, secrets),
-          bodySha256: ex.bodySha256,
-          // kovo-cap: render:redacted-body-preview-in-report-appendix
-          bodyPreview: redact(ex.bodyPreview.slice(0, 2048), secrets),
-          durationMs: ex.durationMs,
-          capturedAt: new Date(ex.createdAt).toISOString(),
         },
         secrets,
       ),
