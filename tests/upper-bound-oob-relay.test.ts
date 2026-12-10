@@ -172,17 +172,23 @@ test('leases on ONE relay socket path serialize: B binds only after A releases, 
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
   const a = await leaseCaseCanary(relay, null)
-  const inoA = statSync(relay.socketPath).ino
+  // Inode numbers alone are not an identity: ext4/tmpfs hand A's freed inode straight to B's bind. Pair it with the
+  // nanosecond ctime (B binds >= 50ms after A) so "same socket" means the same filesystem object.
+  const socketId = (p: string) => {
+    const st = statSync(p, { bigint: true })
+    return `${st.ino}:${st.ctimeNs}`
+  }
+  const idA = socketId(relay.socketPath)
   let bReady = false
   const pendingB = leaseCaseCanary(relay, null).then(lease => ((bReady = true), lease))
   await new Promise(res => setTimeout(res, 50))
   assert.equal(bReady, false, 'second lease on the same path waits for the first release')
-  assert.equal(statSync(relay.socketPath).ino, inoA, "A's bridge socket is not clobbered")
+  assert.equal(socketId(relay.socketPath), idA, "A's bridge socket is not clobbered")
   await a.release()
   const b = await pendingB
   try {
     assert.ok(statSync(relay.socketPath).isSocket())
-    assert.notEqual(statSync(relay.socketPath).ino, inoA, 'B bound its own socket')
+    assert.notEqual(socketId(relay.socketPath), idA, 'B bound its own socket')
     await a.release()
     assert.ok(
       statSync(relay.socketPath).isSocket(),

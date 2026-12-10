@@ -273,6 +273,13 @@ describe('pool-exec: SIGTERM cancels the remote command cleanly (remote rescue)'
       assert.ok(script.includes(run.REMOTE_WORKTREE_TEARDOWN_LINES.join('\n')))
       assert.ok(script.includes(run.REMOTE_WORKTREE_DEPS_LINES.join('\n')))
     }
+    // Remote scripts run under the host /bin/sh (dash on Debian/Ubuntu): `kill -TERM -- -PGID` is "Illegal number"
+    // there, so the group kill silently degrades to the leader and orphans hold the ssh stream open.
+    const signal = sched.REMOTE_RESCUE_KIT.signalScript('/r/tmp/kovo-remote-x')
+    for (const script of [exec, job, signal]) {
+      assert.doesNotMatch(script, /\bkill -[A-Z0-9]+ --/, 'POSIX `kill -s SIG --` only')
+      assert.match(script, /\bkill -s TERM -- "-\$/, 'remote group SIGTERM is dash-portable')
+    }
     assert.equal(
       run.signalExitCode('SIGSEGV'),
       139,
