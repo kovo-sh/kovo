@@ -18,7 +18,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RedactionUnavailableError } from '../src/server/core/result/stage-result.ts'
 import { MAX_REDACT_INPUT_BYTES } from '../src/server/core/redact/redact-heuristic.ts'
 import { redactExportText, splitForRedaction } from '../src/server/redact.ts'
-import { exportReportMarkdown } from '../src/server/report-export.ts'
+import { exportReportMarkdown, exportRunReceiptBundle } from '../src/server/report-export.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -194,7 +194,7 @@ test('P0-3: Markdown and SARIF RPC downloads share KOVO_ZDR_MODE; unset falls ba
   assert.ok(explicit.includes(PII_EMAIL))
 })
 
-test('P0-3: unreadable persona vault credential fails Markdown + SARIF exports closed', t => {
+test('P0-3: unreadable persona vault credential fails Markdown, SARIF and receipt exports closed', t => {
   const { dir, store } = makeStore(t)
   const { runId, reportId, personaId } = setupReportedRun(store, 'Assess keyring', true)
   assert.ok(exportReportMarkdown(store, runId, reportId).content.length > 0)
@@ -205,6 +205,7 @@ test('P0-3: unreadable persona vault credential fails Markdown + SARIF exports c
   for (const run of [
     () => exportReportMarkdown(store, runId, reportId),
     () => exportReportSarif(store, runId, reportId),
+    () => exportRunReceiptBundle(store, runId),
   ]) {
     assert.throws(run, (error: unknown) => {
       assert.ok(error instanceof RedactionUnavailableError)
