@@ -73,14 +73,9 @@ export async function openProxyHttp1Route(
     // CONNECT tunnel (HTTP proxy) or SOCKS5 tunnel, then TLS inside it.
     const raw = await connectTcp(proxy.host, proxy.port, signal)
     socket =
-      proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'
-        ? await socks5Tunnel(
-            raw,
-            { host: url.hostname.replace(/^\[|\]$/g, ''), port, address: address.address },
-            proxy,
-            signal,
-          )
-        : await httpProxyTunnel(raw, { host: url.hostname, port }, proxy, signal)
+      proxy.protocol === 'socks5:'
+        ? await socks5Tunnel(raw, { port, address: address.address }, proxy, signal)
+        : await httpProxyTunnel(raw, { address: address.address, port }, proxy, signal)
     const tunnel = socket
     const tlsSocket = tlsConnect(tlsOptions(url, tlsAuth.rejectUnauthorized, tlsAuth.mtls, tunnel))
     await destroyOnHandshakeFailure(tunnel, () => waitForTls(tlsSocket, signal))
@@ -89,8 +84,11 @@ export async function openProxyHttp1Route(
     requestPort = port
     headers.host = url.host
   } else if (proxy.protocol === 'http:') {
-    // Plain HTTP through an HTTP proxy: absolute-form request line.
-    requestPath = rawPath ? `${url.origin}${rawPath}` : url.href
+    // Plain HTTP through an HTTP proxy: absolute-form request line naming the PINNED IP (B5: the proxy never
+    // re-resolves the hostname); the real hostname rides the `Host` header.
+    const bare = address.address.replace(/^\[|\]$/g, '').split('%', 1)[0]!
+    const pinnedOrigin = `http://${bare.includes(':') ? `[${bare}]` : bare}${port === 80 ? '' : `:${port}`}`
+    requestPath = `${pinnedOrigin}${rawPath ?? `${url.pathname}${url.search}`}`
     headers.host = url.host
     if (proxy.authorization) extraHeaders['proxy-authorization'] = proxy.authorization
   } else if (proxy.protocol === 'https:') {
@@ -99,12 +97,7 @@ export async function openProxyHttp1Route(
     throw new TransportConfigError('HTTPS egress proxy requires an https:// target')
   } else {
     const raw = await connectTcp(proxy.host, proxy.port, signal)
-    socket = await socks5Tunnel(
-      raw,
-      { host: url.hostname.replace(/^\[|\]$/g, ''), port, address: address.address },
-      proxy,
-      signal,
-    )
+    socket = await socks5Tunnel(raw, { port, address: address.address }, proxy, signal)
     requestHost = address.address
     requestPort = port
     headers.host = url.host

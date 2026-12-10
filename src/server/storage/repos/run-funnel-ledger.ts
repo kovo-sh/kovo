@@ -72,7 +72,10 @@ export interface SwarmUnitLedgerRow {
 
 /** Outcome of one capped ledger write (structured truncation telemetry). */
 export interface FunnelLedgerWrite {
+  /** Rows SQLite actually changed (`changes`), never the attempted count. */
   readonly persisted: number
+  /** Kept rows whose primary key repeated an earlier row of the same batch (ignored / overwritten, never silent). */
+  readonly collisions: number
   readonly dropped: number
   readonly rowCap: number
   readonly truncated: boolean
@@ -207,7 +210,14 @@ export class RunFunnelLedgerRepository {
       return n
     })
     const dropped = rows.length - kept.length
-    return { persisted, dropped, rowCap, truncated: dropped > 0 }
+    // The run's rows were cleared first, so every ignored insert is an intra-batch primary-key collision.
+    return {
+      persisted,
+      collisions: kept.length - persisted,
+      dropped,
+      rowCap,
+      truncated: dropped > 0,
+    }
   }
 
   /** Upsert the run's Stage-1 unit rows (last state wins); rows past the workload-scaled cap are counted. */
@@ -227,8 +237,9 @@ export class RunFunnelLedgerRepository {
          ON CONFLICT (run_id, unit_id) DO UPDATE SET status = excluded.status, worker_id = excluded.worker_id,
            turns_spent = excluded.turns_spent, updated_at = excluded.updated_at`,
       )
-      for (const r of kept)
-        upsert.run(
+      let n = 0
+      for (const r of kept) {
+        const info = upsert.run(
           runId,
           r.unitId,
           r.hypKey,
@@ -241,10 +252,13 @@ export class RunFunnelLedgerRepository {
           r.turnsSpent,
           r.updatedAt,
         )
-      return kept.length
+        n += Number(info.changes ?? 0)
+      }
+      return n
     })
     const dropped = rows.length - kept.length
-    return { persisted, dropped, rowCap, truncated: dropped > 0 }
+    const collisions = kept.length - new Set(kept.map(r => r.unitId)).size
+    return { persisted, collisions, dropped, rowCap, truncated: dropped > 0 }
   }
 }
 
@@ -261,11 +275,17 @@ export function funnelWriteTelemetry(
 ): Record<string, unknown> {
   const res = attempt(stage, write)
   if (res.status === 'fault')
-    return { storage: 'failed', persisted: 0, truncated: false, ...stageFailureTelemetry(res) }
+    return {
+      storage: 'failed',
+      persisted: 0,
+      collisions: 0,
+      truncated: false,
+      ...stageFailureTelemetry(res),
+    }
   const out = res.value
   return out
     ? { storage: 'sqlite', ...out }
-    : { storage: 'unavailable', persisted: 0, truncated: false }
+    : { storage: 'unavailable', persisted: 0, collisions: 0, truncated: false }
 }
 
 /**

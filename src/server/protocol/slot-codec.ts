@@ -22,6 +22,7 @@ import {
   computeGraphqlJsonInlineSpans,
   decodeGraphqlJsonFraming,
   detectGraphqlFormat,
+  graphqlOperationNameOfEntries,
   patchGraphqlFraming,
   scanGraphqlInlineLiteralSpans,
 } from './slot-codec-graphql.ts'
@@ -257,7 +258,7 @@ function detectFormat(input: WireEnvelopeInput, pathOnly: string, queryEntries: 
   if (ct.includes('application/x-www-form-urlencoded')) return 'form-urlencoded'
 
   const parsedBody = parseJsonSafe(input.body)
-  const graphqlFormat = detectGraphqlFormat(input, ct, pathOnly, parsedBody)
+  const graphqlFormat = detectGraphqlFormat(input, ct, parsedBody)
   if (graphqlFormat) return graphqlFormat
 
   const jsonrpcFormat = detectJsonRpcFormat(input, parsedBody)
@@ -418,7 +419,8 @@ function decodeBodyFraming(
   if (format === 'graphql-json') return decodeGraphqlJsonFraming(method, queryEntries, body)
   if (format === 'graphql-raw') {
     const doc = body ?? ''
-    return { graphqlRaw: { document: doc, spans: scanGraphqlInlineLiteralSpans(doc) } }
+    const spans = scanGraphqlInlineLiteralSpans(doc, graphqlOperationNameOfEntries(queryEntries))
+    return { graphqlRaw: { document: doc, spans } }
   }
   if (format === 'form-urlencoded') return { formEntries: parseRawKvList(body ?? '', true) }
   if (format === 'multipart' || format === 'next-flight-multipart') {

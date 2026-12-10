@@ -433,6 +433,15 @@ export async function resolveAndValidateHost(
     )
   }
 
+  // B5 rebind guard: `allowLocalLab` admits non-public dials only for IP literals / `localhost` (no DNS to rebind)
+  // or an explicitly granted origin; an arbitrary DNS name (third-party script/asset) must resolve publicly.
+  const localLabGranted =
+    allowLocalLab &&
+    (isIpLiteralHost(hostname) ||
+      isLoopbackLiteral(hostname) ||
+      exactOriginAllowed ||
+      policy.allowLocalLabOrigin?.(url.origin) === true)
+
   const rawAddresses =
     policy.pinnedAddresses && policy.pinnedAddresses.length > 0
       ? [...policy.pinnedAddresses]
@@ -464,7 +473,7 @@ export async function resolveAndValidateHost(
     }
     if (kind === 'public') continue
     if (kind === 'loopback') {
-      if (allowLocalLab || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
+      if (localLabGranted || privateHostAllowed || loopbackOnlyHostAllowed || loopbackOriginGranted)
         continue
       denyWithAudit(
         policy,
@@ -475,7 +484,7 @@ export async function resolveAndValidateHost(
       )
     }
     if (kind === 'private') {
-      if (allowLocalLab || privateHostAllowed) continue
+      if (localLabGranted || privateHostAllowed) continue
       denyWithAudit(
         policy,
         url.href,

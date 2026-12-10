@@ -17,6 +17,7 @@ import { extractTenantMarkers } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectServerMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
@@ -269,34 +270,29 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   let hasListing = Array.isArray(parsed) && parsed.length > 0
   let hasElevatedRoleOutcome = false
   let allAllowed = true
-  let visited = 0
-  const walk = (node: unknown, depth: number): void => {
-    if (!allAllowed || depth > 4 || visited > 128 || node == null || typeof node !== 'object')
-      return
-    if (Array.isArray(node)) {
-      for (const x of node.slice(0, 32)) walk(x, depth + 1)
-      return
-    }
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      visited += 1
-      if (classifyDisclosureKey(k, v) !== 'catalog') {
-        allAllowed = false
-        return
-      }
-      const lk = k.toLowerCase()
-      if (DIRECTORY_MARKER_KEYS.has(lk)) hasDirMarker = true
-      if (metadataEnvelopeShape(lk, v) === 'plural_listing') hasListing = true
-      if (
-        (lk === 'role' || lk === 'roles') &&
-        ((typeof v === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(v)) ||
-          (Array.isArray(v) &&
-            v.some(x => typeof x === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(x))))
-      )
-        hasElevatedRoleOutcome = true
-      if (v && typeof v === 'object') walk(v, depth + 1)
-    }
-  }
-  walk(parsed, 0)
+  // Veto fails closed: a catalog-only prefix that exhausts the budget stays directory-only (unseen != private).
+  walkJsonBounded(
+    parsed,
+    leafVisitor(() => undefined, {
+      onEntry: (k, v) => {
+        if (classifyDisclosureKey(k, v) !== 'catalog') {
+          allAllowed = false
+          return 'halt'
+        }
+        const lk = k.toLowerCase()
+        if (DIRECTORY_MARKER_KEYS.has(lk)) hasDirMarker = true
+        if (metadataEnvelopeShape(lk, v) === 'plural_listing') hasListing = true
+        if (
+          (lk === 'role' || lk === 'roles') &&
+          ((typeof v === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(v)) ||
+            (Array.isArray(v) &&
+              v.some(x => typeof x === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(x))))
+        )
+          hasElevatedRoleOutcome = true
+        return 'descend'
+      },
+    }),
+  )
   return (
     allAllowed &&
     (mutatingVerb && !stepReadsState(termEx.step)

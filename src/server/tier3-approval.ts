@@ -16,6 +16,7 @@ import {
 import type {
   MultipartBodyPart,
   MultipartRequestKind,
+  ScopedStateChangeGrantInput,
   StateChangeApprovalLedger,
   StateChangeFingerprintInput,
 } from './boundary/transport/approval-judge.ts'
@@ -149,7 +150,7 @@ export interface BatchTargetAuditEntry {
 export interface BatchApprovalDecisionBinding {
   approvalId: string
   runId: string
-  assignmentId?: string
+  assignmentId: string
   targetsHash: string
   targetCount: number
   decision: 'approved' | 'denied'
@@ -308,7 +309,7 @@ export function bindBatchApprovalDecision(
   options: {
     approvalId: string
     runId: string
-    assignmentId?: string
+    assignmentId: string
     decision: 'approved' | 'denied'
     decidedBy: string
     decidedAt?: number
@@ -344,7 +345,7 @@ export function bindBatchApprovalDecision(
   return {
     approvalId: options.approvalId,
     runId: options.runId,
-    ...(options.assignmentId ? { assignmentId: options.assignmentId } : {}),
+    assignmentId: options.assignmentId,
     targetsHash: expectedHash,
     targetCount: plan.targets.length,
     decision: options.decision,
@@ -370,7 +371,7 @@ export function verifyBatchApprovalBinding(
  */
 export function grantBurstInstances(
   instances: BurstApprovalInstances,
-  input: StateChangeFingerprintInput,
+  input: ScopedStateChangeGrantInput,
   count: number,
   expiresAt: number,
 ): void {
@@ -415,7 +416,8 @@ export interface StateChangeApprovalInput {
   bodyHash?: string | null
   bodyPreview?: string | null
   headers?: Record<string, string>
-  headersDigest?: string | null
+  /** Canonical digest of the non-volatile request headers the decision saw (`null` = headerless). */
+  headersDigest: string | null
   hasMultipart?: boolean
   multipartKind?: MultipartRequestKind
   hasCompressedBody?: boolean
@@ -423,7 +425,8 @@ export interface StateChangeApprovalInput {
   isRaceBurst?: boolean
   isRceProof?: boolean
   approvalId?: string
-  assignmentId?: string
+  /** Worker assignment allowed to consume the grant (host-attested `job.assignment.id`). */
+  assignmentId: string
   /** Single-use instances covered by this decision (default 1; race bursts may register N). */
   instances?: number
 }
@@ -458,7 +461,7 @@ export function registerStateChangeGrant(
 ): void {
   const primaryBodyHash = input.bodyHash ?? computeStateChangeBodyHash(input.bodyPreview ?? null)
   const expiresAt = Date.now() + STATE_CHANGE_APPROVAL_TTL_MS
-  const fingerprint: StateChangeFingerprintInput = {
+  const fingerprint: ScopedStateChangeGrantInput = {
     runId: run.id,
     origin: input.origin,
     method: input.method,
@@ -467,14 +470,14 @@ export function registerStateChangeGrant(
     personaHandle: input.personaHandle ?? null,
     bodyHash: primaryBodyHash ?? null,
     ...(input.headers !== undefined ? { headers: input.headers } : {}),
-    ...(input.headersDigest !== undefined ? { headersDigest: input.headersDigest } : {}),
+    headersDigest: input.headersDigest,
     hasMultipart: Boolean(input.hasMultipart),
     ...(input.multipartKind !== undefined ? { multipartKind: input.multipartKind } : {}),
     ...(input.hasCompressedBody !== undefined ? { hasCompressedBody: input.hasCompressedBody } : {}),
     ...(input.hasMethodOverride !== undefined ? { hasMethodOverride: input.hasMethodOverride } : {}),
     isRaceBurst: Boolean(input.isRaceBurst),
     isRceProof: Boolean(input.isRceProof),
-    ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
+    assignmentId: input.assignmentId,
   }
   const instances = Math.max(1, input.instances ?? 1)
   if (instances > 1) {

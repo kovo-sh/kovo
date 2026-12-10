@@ -125,7 +125,8 @@ export function jsdocOpenApiDocs(text: string): unknown[] {
 }
 export const SPEC_TEXT_RE = /^\s*\{?\s*["']?(?:openapi|swagger)["']?\s*:/m
 
-const SPEC_NAME_RE = /(?:^|[._-])(?:openapi|swagger)(?:[._-][\w-]*)*\.(?:json|ya?ml)$/i
+// Case-folded by caller; no /i and `-` kept out of \w* so separators are unambiguous (no ReDoS).
+export const SPEC_NAME_RE = /(?:^|[._-])(?:openapi|swagger)(?:[._-]\w*)*\.(?:json|ya?ml)$/
 const SPEC_SKIP_DIRS: ReadonlySet<string> = new Set([
   'node_modules',
   'vendor',
@@ -179,7 +180,7 @@ export function readOpenApiSpecFiles(
         continue
       }
       if (
-        !SPEC_NAME_RE.test(name) ||
+        !SPEC_NAME_RE.test(name.toLowerCase()) ||
         !st.isFile() ||
         st.size > walk.maxFileBytes ||
         isSecretWorkspacePath(childRel)

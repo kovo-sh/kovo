@@ -377,6 +377,8 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
       allowLocalLab,
       // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),
+      // B5 rebind guard: only granted target origins (never asset/third-party names) may resolve non-public.
+      allowLocalLabOrigin: origin => grant.canRead(origin),
       ...(grant.scopePolicy ? { scopePolicy: grant.scopePolicy } : {}),
       allowConnectPort: (port, hostname) => isBrowserConnectPortAllowed({
         port,

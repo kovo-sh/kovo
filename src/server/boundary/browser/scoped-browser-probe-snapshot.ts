@@ -604,6 +604,9 @@ export interface PooledVisitResultInput {
   runtimeSecrets: NamedSecret[]
   state: PooledVisitState
   sockets: Map<string, BrowserWebSocketRecord>
+  socketAttribution:
+    | { kind: 'anonymous' }
+    | { kind: 'session'; canCarryCredentials: (socketOrigin: string) => boolean }
   initialOrigin: string
   targetHref: string
   navResponse: { status(): number } | null
@@ -613,11 +616,11 @@ export interface PooledVisitResultInput {
   startedAt: number
 }
 
-/** Egress-sanitized pooled visit result (WebSocket handshakes are folded into `allRequests`). */
+/** Egress-sanitized pooled visit result with CDP diagnostics and eligible handshake request summaries. */
 export async function assemblePooledVisitResult(
   input: PooledVisitResultInput,
 ): Promise<BrowserVisitResult> {
-  const { page, snapshot, state, initialOrigin, navResponse } = input
+  const { page, snapshot, state, initialOrigin, navResponse, socketAttribution } = input
   const finalUrlRaw = page.url()
   const egress = createEgressSanitizer({ secrets: input.runtimeSecrets })
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
@@ -636,26 +639,30 @@ export async function assemblePooledVisitResult(
   const initialRedactedUrl = egress.redactText(input.targetHref, 'browser_result')
   const webSockets = [...input.sockets.values()].map(socket => ({
     ...socket,
+    credentialed:
+      socketAttribution.kind === 'session' &&
+      socket.origin !== '' &&
+      socketAttribution.canCarryCredentials(socket.origin),
     frames: socket.frames.map(frame => ({
       ...frame,
       preview: egress.redactText(frame.preview, 'browser_result'),
     })),
   }))
   let droppedSockets = 0
-  if (webSockets.length > 0) {
-    for (const socket of webSockets) {
-      if (state.allRequests.length >= 200) {
-        droppedSockets += 1
-        continue
-      }
-      state.allRequests.push({
-        method: 'GET',
-        url: socket.url,
-        origin: socket.origin || finalOrigin,
-        resourceType: 'websocket',
-        status: socket.handshakeStatus,
-      })
+  for (const socket of webSockets) {
+    // A summary row inherits the visit's session attribution. Uncredentialed sockets remain in CDP diagnostics.
+    if (socketAttribution.kind === 'session' && !socket.credentialed) continue
+    if (state.allRequests.length >= 200) {
+      droppedSockets += 1
+      continue
     }
+    state.allRequests.push({
+      method: 'GET',
+      url: socket.url,
+      origin: socket.origin || finalOrigin,
+      resourceType: 'websocket',
+      status: socket.handshakeStatus,
+    })
   }
   const attestation = input.attestation()
   const attestedSinks = input.verifyTraceSinks({ attestation })

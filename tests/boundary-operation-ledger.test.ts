@@ -214,9 +214,15 @@ describe('boundary WireTap -> Operation Ledger', () => {
     const getPath = `/graphql?operationName=Feed&extensions=${encodeURIComponent(JSON.stringify({ persistedQuery: { version: 1, sha256Hash: hash } }))}`
     assert.equal(classifyApqTier1Negotiation({ method: 'GET', pathAndQuery: getPath, tier: 1 }).kind, 'negotiate')
     const headers = { 'content-type': 'application/json' }
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', JSON.stringify({ query, extensions: { persistedQuery: { version: 1, sha256Hash: hash } } }), headers), true)
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', JSON.stringify({ query, extensions: { persistedQuery: { version: 1, sha256Hash: sha256('mutation X { x }') } } }), headers), false)
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', JSON.stringify({ query, extensions: { persistedQuery: { version: 1, sha256Hash: hash }, other: 1 } }), headers), false)
+    const confirmed = { confirmedEndpoints: ['/graphql'] }
+    const boundRead = JSON.stringify({ query, extensions: { persistedQuery: { version: 1, sha256Hash: hash } } })
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', boundRead, headers, confirmed), true)
+    // No host-confirmed endpoint: a `/graphql` path alone is never evidence of a GraphQL read (cold start = write).
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', boundRead, headers), false)
+    const unboundHash = { persistedQuery: { version: 1, sha256Hash: sha256('mutation X { x }') } }
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', JSON.stringify({ query, extensions: unboundHash }), headers, confirmed), false)
+    const extraExt = { persistedQuery: { version: 1, sha256Hash: hash }, other: 1 }
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', JSON.stringify({ query, extensions: extraExt }), headers, confirmed), false)
   })
 
   test('readOnlyPrivileged guard: reads pass, mutations / overrides / session-destroying GETs are denied', () => {

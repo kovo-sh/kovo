@@ -1,5 +1,5 @@
 /** V10-P2 tenancy visibility + FactGraph bridge. */
-import { AUTH_HDR_KEYS, buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   connModeStripped,
@@ -16,6 +16,7 @@ import type {
   MintedCanaryInput,
   RawFactExchangeInput,
 } from '../fact-graph/types.ts'
+import { credentialHeaderEntries } from '../support/request-credentials.ts'
 
 export interface OracleExchangeLike {
   readonly exchangeId: string
@@ -1007,12 +1008,7 @@ export function serverDefaultedEnums(
     )
   const anon = on.filter(f => !isNamedTenant(normStr(f.tenant))),
     out = on.filter(f => !anon.includes(f) && normStr(f.tenant) !== vt)
-  const cred = (f: FactExchange): string =>
-    stableJson(
-      Object.entries(f.requestHeaders)
-        .filter(([h, v]) => AUTH_HDR_KEYS.has(h) && v.trim())
-        .sort(),
-    )
+  const cred = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
   // R3-05: credential-free anon refusal; authenticated outsider.
   if (!anon.some(f => isAuthDenied(f) && cred(f) === '[]')) return null
   if (anon.some(f => isHttp2xx(f.status) || f.semanticOutcome === 'ok' || f.isSubstantive))

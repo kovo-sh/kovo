@@ -62,7 +62,10 @@ export type PersonaReauth =
 /** Run-scoped persona custody: each persona's recovery ADT + the clone pool an adopted credential heals atomically. */
 export interface RunPersonaCustodyBinding {
   readonly reauth: ReadonlyMap<string, PersonaReauth>
-  readonly pool: Pick<PersonaSessionPool, 'has' | 'session' | 'rotate'>
+  readonly pool: Pick<
+    PersonaSessionPool,
+    'has' | 'session' | 'rotate' | 'generation' | 'noteSuccess'
+  >
 }
 
 export type PersonaHealVia = 'refresh' | 'remint' | 'rotation_escrow' | 'liveness_success'
@@ -437,6 +440,7 @@ export class PersonaAuthCustody {
     const pk = x.personaKey
     const ok = x.status >= 200 && x.status < 300
     if (ok) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
+    if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
       if (!this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
       this.noteOkGet(pk, x.template, host)
@@ -701,6 +705,14 @@ export class PersonaAuthCustody {
     if (!secret || !adoptable) return null
     this.adopt(x, adoptable, secret, 'remint', host)
     return secret
+  }
+
+  /** A persona `2xx` proves the pool's current credential generation (resets its refresh-failure streak). */
+  private notePoolSuccess(x: Pick<CustodyExchange, 'runKey' | 'handle'>): void {
+    const pool = this.bindings.get(x.runKey)?.pool
+    const poolRunId = x.runKey === 'default' ? undefined : x.runKey
+    if (pool?.has(x.handle, poolRunId))
+      pool.noteSuccess(x.handle, pool.generation(x.handle, poolRunId), poolRunId)
   }
 
   /** Adopt `token` atomically: redaction first (fails closed), then the grant persona + every pool clone. */

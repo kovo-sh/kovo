@@ -73,6 +73,10 @@ export interface RejectedVerifyCandidate<TSnapshot = unknown> {
   readonly exchanges: readonly LeadHostExchange[]
   /** Kernel-input snapshot of the rejected attempt (required for the premise-gap counterfactual). */
   readonly kernelSnapshot?: TSnapshot | null
+  /** Persisted KIS row id of `kernelSnapshot` (`null` = no row bound); persisted as `verification_leads.kis_snapshot_id`. */
+  readonly kisSnapshotId?: string | null
+  /** Kernel-named missing fact of the rejected attempt (`null` = none named). */
+  readonly missingFact?: string | null
   readonly staticGuards?: readonly LeadStaticGuardAsymmetry[]
   readonly custody?: LeadCustodyEvidence
   /** Role-defining effect from a structural host source (attempted premise / static extractor; never vocabulary). */
@@ -94,6 +98,10 @@ export interface VerificationLead {
   readonly reasonCode: string
   readonly probeExchangeId: string
   readonly witnesses: readonly LeadWitness[]
+  /** Persisted KIS row of the rejected attempt (`null` = none bound). */
+  readonly kisSnapshotId: string | null
+  /** Kernel-named missing fact of the rejected attempt (`null` = none named). */
+  readonly missingFact: string | null
   readonly disposition: OperatorLeadDisposition
   readonly severity?: never
   readonly replaySpecId?: never

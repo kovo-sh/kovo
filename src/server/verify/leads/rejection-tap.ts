@@ -60,8 +60,9 @@ export interface LeadTapPolicyLead {
   readonly requiredRoles: readonly string[]
 }
 
+/** Persisted KIS row; `id` is the stable row identity (attempt indices may interleave across resumed/concurrent writers). */
 interface KisRowLike {
-  readonly attemptIndex: number
+  readonly id: string
   readonly outcome: string
   readonly snapshotJson: string
 }
@@ -78,8 +79,16 @@ export interface LeadRejectionTapDeps {
   readonly runWorkload?: number
   /** Structured counter hook (`seam.lead.tapped`); never receives payloads. */
   readonly onTapped?: () => void
+  /** Structured counter hook (`seam.lead.kis_unbound`): a non-hard-drop rejection with no persisted KIS row bound. */
+  readonly onKisUnbound?: () => void
   /** Structured, secret-free tap failure (error class name only); the caller's verdict path is never affected. */
   readonly onTapFailed?: (errorName: string) => void
+}
+
+/** A rejected KIS capsule bound to its persisted row id (`verification_leads.kis_snapshot_id`). */
+interface BoundKis {
+  readonly id: string
+  readonly snapshot: KernelInputSnapshotV1
 }
 
 const OP_HINT_RE = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i
@@ -218,20 +227,22 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
   const { maxObserved } = resolveReviewLeadRunBudget(
     deps.runWorkload !== undefined ? { runWorkload: deps.runWorkload } : {},
   )
-  const rejectedKis = new Map<string, KernelInputSnapshotV1>()
-  let kisCursor = -1
+  const rejectedKis = new Map<string, BoundKis>()
+  // Seen-set by KIS row id (never an `attemptIndex` cursor): rows from a resumed or concurrent writer that land with
+  // a lower index than one already indexed are still observed. Run-scoped: released with the tap.
+  const seenKisRows = new Set<string>()
 
   /** Incrementally index newly persisted REJECTED snapshots by probe exchange id (bounded by the escrow budget). */
-  const snapshotFor = (probeIds: readonly string[]): KernelInputSnapshotV1 | null => {
+  const snapshotFor = (probeIds: readonly string[]): BoundKis | null => {
     const rows = deps.kisStore?.listKernelInputSnapshots?.(deps.runId) ?? []
     for (const row of rows) {
-      if (row.attemptIndex <= kisCursor) continue
-      kisCursor = row.attemptIndex
+      if (seenKisRows.has(row.id)) continue
+      seenKisRows.add(row.id)
       if (row.outcome !== 'rejected') continue
       const snap = parseKernelInputSnapshot(row.snapshotJson)
       if (!snap?.claims.probe) continue
       rejectedKis.delete(snap.claims.probe)
-      rejectedKis.set(snap.claims.probe, snap)
+      rejectedKis.set(snap.claims.probe, { id: row.id, snapshot: snap })
       if (rejectedKis.size > maxObserved) rejectedKis.delete(rejectedKis.keys().next().value!)
     }
     for (const id of probeIds) {
@@ -270,7 +281,9 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
       ...new Set([o.probeExchangeId, ...(o.exchangeIds ?? [])].filter((x): x is string => !!x)),
     ]
     const cls = classifyKernelRejectCode(reasonCode)
-    const snapshot = isHardDropRejectClass(cls) ? null : snapshotFor(ids)
+    const bound = isHardDropRejectClass(cls) ? null : snapshotFor(ids)
+    if (!bound && !isHardDropRejectClass(cls)) deps.onKisUnbound?.()
+    const snapshot = bound?.snapshot ?? null
     const probeId = o.probeExchangeId || snapshot?.claims.probe || ids[ids.length - 1] || null
     const probeRec = probeId ? recorded.find(e => e.exchangeId === probeId) : undefined
     const probeFact = probeId ? snapshot?.facts.find(f => f.exchangeId === probeId) : undefined
@@ -311,6 +324,8 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
       probeExchangeId: probeId,
       exchanges,
       kernelSnapshot: snapshot,
+      kisSnapshotId: bound?.id ?? null,
+      missingFact: snapshot?.verdict.missingFact ?? null,
       staticGuards: staticGuardsFor(operationKey),
       ...(hostEffect ? { hostEffect } : {}),
     }

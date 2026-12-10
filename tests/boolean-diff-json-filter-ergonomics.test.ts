@@ -1,11 +1,11 @@
 /**
  * Boolean differential ergonomics for deeply nested JSON filter arrays and `booleanStyle` sink-kind aliases.
  *
- * Defensive QA verification only: arms carry host-minted symbolic placeholders (`{{bool}}` / `{{boolBase}}` /
- * `{{boolTrue}}` / `{{boolFalse}}`); the host mints the pair and the untouched `query_differential` kernel decides.
- * Proves: (1) a depth-5 filter-array leaf survives `paramMapFromArmArgs` and resolves an object `booleanBase` by
- * parent-key + index, (2) sink-kind / embedding aliases coerce into the bounded 3-style ladder instead of failing
- * `boolean_style_invalid`, and (3) clean twins, unpaired arms and junk styles still fail closed (0 FP).
+ * Defensive QA verification only: arms carry host-minted symbolic placeholders (`{{boolBase}}` / `{{boolTrue}}` /
+ * `{{boolFalse}}`) or a concrete `template` + `slot`; the host mints the pair and the untouched `query_differential`
+ * kernel decides. Proves: (1) a depth-5 filter-array leaf survives `paramMapFromArmArgs` and resolves a scalar
+ * `booleanBase`, (2) sink-kind / embedding style hints coerce into the bounded 3-style ladder, and (3) clean twins,
+ * unpaired arms and junk styles still fail closed (0 FP, junk styles rejected by the strict schema).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -23,10 +23,7 @@ import {
   normalizeBooleanStyleArg,
 } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
-import {
-  paramMapFromArmArgs,
-  resolveParamLeaf,
-} from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
+import { paramMapFromArmArgs } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_HEADER,
@@ -217,29 +214,12 @@ describe('deep JSON filter-array leaves', () => {
     assert.equal(map['body:query.page.size'], '20')
   })
 
-  test('resolveParamLeaf matches array-element leaves by parent key + index, fail-closed on ambiguity', () => {
-    assert.equal(resolveParamLeaf({ 'body:values[0]': '10' }, LEAF), '10')
-    assert.equal(
-      resolveParamLeaf({ 'body:f.values[0]': '10', 'body:f.values[1]': '11' }, LEAF),
-      '10',
-    )
-    assert.equal(resolveParamLeaf({ 'body:values': '10' }, LEAF), '10')
-    assert.equal(
-      resolveParamLeaf({ 'body:a.values[0]': '1', 'body:b.values[0]': '2' }, LEAF),
-      undefined,
-    )
-    assert.equal(resolveParamLeaf({ 'body:x[0]': '1' }, 'body:[0]'), undefined)
-    assert.equal(resolveParamLeaf({ 'body:a.title': 'v' }, 'body:q.title'), 'v')
-    assert.equal(resolveParamLeaf({ constructor: 'v' }, 'constructor'), 'v')
-    assert.equal(resolveParamLeaf({}, 'constructor'), undefined)
-  })
-
-  test('normalizeBooleanDiffArgs extracts an object booleanBase shaped as { values: [..] }', () => {
+  test('normalizeBooleanDiffArgs resolves a scalar booleanBase on a depth-5 filter-array leaf', () => {
     const arm = (v: string) => ({ method: 'POST', path: ROUTE, json: nestedFilter(v) })
     const res = normalizeBooleanDiffArgs(
       'http://127.0.0.1:1',
       {
-        booleanBase: { values: ['10'] },
+        booleanBase: '10',
         baseline: arm('{{boolBase}}'),
         control: arm('{{boolTrue}}'),
         variant: arm('{{boolFalse}}'),
@@ -290,8 +270,8 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
       }
       for (let call = 0; call < 3; call += 1) {
         const { out, requests } = await runDiff('clean_twin', args, runId)
-        assert.equal(out.rejectedBy, 'sql_context_unsupported')
-        assert.equal(out.reason, 'Remove sqlContext from the boolean differential arguments.')
+        assert.equal(out.rejectedBy, 'invalid_prove_args')
+        assert.match(String(out.reason), /unknown field "sqlContext"/)
         assert.equal(out.confirmed, false)
         assert.equal(requests, 0)
       }
@@ -300,12 +280,12 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     }
   })
 
-  test('TP: 1-template {{bool}} leaf + style alias resolves via the ladder and the kernel confirms', async () => {
-    for (const booleanStyle of ['json_array_element', 'order_by', undefined]) {
+  test('TP: template + slot on a depth-5 filter-array leaf resolves via the ladder and the kernel confirms', async () => {
+    for (const booleanStyle of ['single_quote', undefined]) {
       const { out, kernelConfirmed } = await runDiff('quoted_sink', {
-        booleanBase: '10',
         ...(booleanStyle ? { booleanStyle } : {}),
-        json: nestedFilter('{{bool}}'),
+        template: { json: nestedFilter('10') },
+        slot: 'body.query.filters.0.values.0',
       })
       assert.notEqual(out.rejectedBy, 'boolean_style_invalid', String(booleanStyle))
       assert.notEqual(out.rejectedBy, 'boolean_base_mismatch', String(booleanStyle))
@@ -315,9 +295,9 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     }
   })
 
-  test('TP: 3-arm form with object booleanBase { values: [..] } confirms', async () => {
+  test('TP: 3-arm form with scalar booleanBase confirms', async () => {
     const { out, kernelConfirmed } = await runDiff('quoted_sink', {
-      booleanBase: { values: ['10'] },
+      booleanBase: '10',
       baseline: { json: nestedFilter('{{boolBase}}') },
       control: { json: nestedFilter('{{boolTrue}}') },
       variant: { json: nestedFilter('{{boolFalse}}') },
@@ -327,11 +307,11 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(stats(out).sharedBase, '10')
   })
 
-  test('FP: clean twin with a style alias stays unconfirmed', async () => {
+  test('FP: clean twin with an explicit style stays unconfirmed', async () => {
     const { out, kernelConfirmed, factLogConfirmed } = await runDiff('clean_twin', {
-      booleanBase: '10',
-      booleanStyle: 'jsonb_key_path',
-      json: nestedFilter('{{bool}}'),
+      booleanStyle: 'single_quote',
+      template: { json: nestedFilter('10') },
+      slot: 'body.query.filters.0.values.0',
     })
     assert.equal(out.confirmed, false)
     assert.equal(kernelConfirmed, false)
@@ -348,11 +328,12 @@ describe('prove.differential over a depth-5 nested JSON filter array', () => {
     assert.equal(unpaired.kernelConfirmed, false)
     assert.equal(unpaired.factLogConfirmed, false)
     const junk = await runDiff('quoted_sink', {
-      booleanBase: '10',
       booleanStyle: 'bogus_style',
-      json: nestedFilter('{{bool}}'),
+      template: { json: nestedFilter('10') },
+      slot: 'body.query.filters.0.values.0',
     })
-    assert.equal(junk.out.rejectedBy, 'boolean_style_invalid')
+    assert.equal(junk.out.rejectedBy, 'invalid_prove_args')
+    assert.match(String(junk.out.reason), /booleanStyle must be exactly one of/)
     assert.equal(junk.requests, 0)
     assert.equal(junk.kernelConfirmed, false)
     assert.equal(junk.factLogConfirmed, false)

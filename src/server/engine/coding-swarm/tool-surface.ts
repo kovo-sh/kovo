@@ -14,13 +14,13 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
-import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
-import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
 import {
-  renderKovoRunDiscoveryLine,
   renderKovoRunExploreArgs,
   renderKovoRunProveArgs,
-} from './kovo-run-render.ts'
+} from '../../verify/coding-prove/kovo-run-grammar.ts'
+import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
+import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
+import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 

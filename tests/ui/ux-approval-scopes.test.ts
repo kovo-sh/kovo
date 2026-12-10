@@ -200,17 +200,19 @@ test('scope=once approves ONLY the exact card, mints NO lease and NO pattern, an
     pathAndQuery: '/_actions/redeemReferralAwardAction',
     scopeRevision: store.run(runId).scopeRevision,
     body: '{"code":"ref1"}',
+    headersDigest: null,
+    assignmentId: worker.id,
   }
   ledger.grant(fp, { expiresAt: Date.now() + 60_000, approvalId: card1.id })
   const first = authorizeStateChange({
     ...fp,
-    context: { body: fp.body },
+    context: { body: fp.body, assignmentId: fp.assignmentId },
     approvedPatterns: store.run(runId).approvedEndpointPatterns,
     ledger,
   })
   const second = authorizeStateChange({
     ...fp,
-    context: { body: fp.body },
+    context: { body: fp.body, assignmentId: fp.assignmentId },
     approvedPatterns: store.run(runId).approvedEndpointPatterns,
     ledger,
   })

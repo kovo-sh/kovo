@@ -16,7 +16,9 @@
  *     input shares; all-zero without an LLM port), and a run with no attested termination metric reports
  *     `unknown_termination`, never `completed`; `v9.option7.completed` carries the typed `terminalDisposition`
  *     (`TerminalDisposition`, `null` for an engine that reported none) and the run result its measured prefix-cache
- *     hit turns and peak live-agent concurrency.
+ *     hit turns and peak live-agent concurrency; both events carry the structured measured `stopReason`
+ *     (`coding_swarm.stop.<reason>`, `null` when the engine reported none) and live counters are checkpointed
+ *     meanwhile (`v9.option7.counters_checkpoint`) so a killed run keeps them.
  */
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { isPreSwarmHandle } from '../engine-contracts.ts'
@@ -35,6 +37,7 @@ import {
   EMPTY_SWARM_ROLE_BREAKDOWN,
   PEAK_CONCURRENCY_COUNTER,
   PREFIX_CACHE_HIT_TURNS_COUNTER,
+  stopReasonOf,
   swarmRoleCostOf,
   terminalDispositionOf,
   UNKNOWN_TERMINATION_REASON,
@@ -236,6 +239,7 @@ function emitCompleted(
       elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
       terminationReason: m?.terminationReason ?? UNKNOWN_TERMINATION_REASON,
       terminalDisposition: terminalDispositionOf(snapshot.counters),
+      stopReason: stopReasonOf(snapshot.counters),
       turnsExecuted: projected.turnsExecuted,
       engineTurnsUsed: result.turnsUsed,
       repoDirResolved: Boolean(seam.v9RepoDir),
@@ -284,6 +288,7 @@ export async function runCodingSwarmOnSeam(
         elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
         probes: m?.probesSent ?? 0,
         confirmedCount: m?.confirmedPersisted ?? 0,
+        stopReason: diag.snapshot ? stopReasonOf(diag.snapshot.counters) : null,
         brokerRefusals: diag.snapshot?.brokerRefusals ?? {},
         engineCounters: diag.snapshot?.counters ?? {},
         transcriptDurability: diag.snapshot?.transcriptDurability ?? null,

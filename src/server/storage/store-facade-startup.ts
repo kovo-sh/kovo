@@ -16,7 +16,8 @@ import { sqliteMigrationContext, type FtsMode, type MigrationContext } from './s
 const KERNEL_INPUT_SNAPSHOTS_DDL = `CREATE TABLE IF NOT EXISTS kernel_input_snapshots (id TEXT PRIMARY KEY NOT NULL,
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, attempt_index INTEGER NOT NULL, oracle TEXT NOT NULL, op_id TEXT,
   outcome TEXT NOT NULL, reason_code TEXT, snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS kernel_input_snapshots_run ON kernel_input_snapshots (run_id, attempt_index);`
+CREATE INDEX IF NOT EXISTS kernel_input_snapshots_run ON kernel_input_snapshots (run_id, attempt_index);
+CREATE INDEX IF NOT EXISTS kernel_input_snapshots_run_op ON kernel_input_snapshots (run_id, op_id);`
 
 /**
  * Idempotent startup repair for existing user data directories that may have been stamped at

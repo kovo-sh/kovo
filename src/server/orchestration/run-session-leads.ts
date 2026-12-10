@@ -172,6 +172,8 @@ export function settleRunSessionLeads(
         admitClass: lead.admitClass,
         witnessKind: lead.witnesses.map(w => w.kind).join(','),
         exchangeIds: leadExchangeIds(lead),
+        kisSnapshotId: lead.kisSnapshotId,
+        missingFact: lead.missingFact,
         evidence: {
           leadId: lead.leadId,
           witnesses: lead.witnesses.map(w => ({ kind: w.kind, exchangeIds: [...w.exchangeIds] })),

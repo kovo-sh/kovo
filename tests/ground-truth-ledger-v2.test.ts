@@ -359,14 +359,23 @@ describe('recall-death-map funnel-ledger join', () => {
   const report = JSON.parse(r.stdout)
   const by = (t: string) => report.targets.find((x: { target: string }) => x.target === t)
 
-  it('always merges kernel-snapshot and lead rejections with event rejections', () => {
+  it('keeps kernel-snapshot and lead rejections in their own stages beside event rejections', () => {
     assert.equal(r.status, 0, r.stderr)
     const t = by('widget-shop')
-    assert.deepEqual(t.top3Rejections, [
-      { reasonCode: 'missing_owner_premise', count: 7 },
-      { reasonCode: 'status_mismatch', count: 4 },
-      { reasonCode: 'no_witness', count: 1 },
-    ])
+    // top3Rejections (and the cliff) read the verify stage only; other stages never inflate it.
+    assert.deepEqual(t.top3Rejections, [{ reasonCode: 'status_mismatch', count: 4 }])
+    assert.deepEqual(
+      t.rejectionHistogram.map((x: { stage: string; reasonCode: string; count: number }) => [
+        x.stage,
+        x.reasonCode,
+        x.count,
+      ]),
+      [
+        ['kernel_input', 'missing_owner_premise', 7],
+        ['verify', 'status_mismatch', 4],
+        ['lead', 'no_witness', 1],
+      ],
+    )
     assert.equal(t.durableTranscriptTurns, 2)
     assert.equal(t.transcriptSessions, 1)
     assert.equal(t.stageRows.endpoints, 1)

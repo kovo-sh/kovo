@@ -22,7 +22,7 @@ import {
   type BooleanArmParityResult,
   type BooleanParityDefect,
 } from './boolean-diff-arm-normalizer.ts'
-import { checkBaselineArmIdentityParity } from './boolean-diff-placeholder-shaping.ts'
+import { checkBaselineArmIdentityParity } from './boolean-diff-base-inference.ts'
 import { BOOLEAN_DIFF_STYLE_CATALOG } from './boolean-diff-style-catalog.ts'
 import {
   armPersonaOf,
