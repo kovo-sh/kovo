@@ -475,7 +475,14 @@ export async function runAutoRepair(
     const previous = fingerprint
     fingerprint = escalate.repairFailureFingerprint(current)
     const attemptDiff = next.attemptDiff ?? null
-    const step = escalate.nextRepairTier({ stream: row.stream, tier, previous, current: fingerprint, attemptDiff, isCodexModel })
+    const step = escalate.nextRepairTier({
+      stream: row.stream,
+      tier,
+      previous,
+      current: fingerprint,
+      attemptDiff,
+      isCodexModel,
+    })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
   }
@@ -542,7 +549,12 @@ export async function repairMergeFailedRow(row, deps) {
     const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}^{commit}`])
     return r?.code === 0 && r.stdout ? String(r.stdout).trim() : null
   }
-  const redispatch = async (_row, prompt, k, { opus = false, model = row.model, effort = null } = {}) => {
+  const redispatch = async (
+    _row,
+    prompt,
+    k,
+    { opus = false, model = row.model, effort = null } = {},
+  ) => {
     const promptFile = join(tmp, `repair-${k}.md`)
     writeFileSync(promptFile, prompt, { mode: 0o600 })
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
@@ -574,7 +586,9 @@ export async function repairMergeFailedRow(row, deps) {
     const lockDeps = { ...mergeDeps?.lockDeps, say }
     const { rows } = await withMergeLockReleased(plan.mergeLock, spawnRepair, lockDeps)
     const head = lastRebase?.head
-    const diff = head ? git(repoRoot, ['diff', '--stat', `${head}..refs/heads/${row.branch}`]) : null
+    const diff = head
+      ? git(repoRoot, ['diff', '--stat', `${head}..refs/heads/${row.branch}`])
+      : null
     if (!opus) return { ...rows[0], attemptDiff: diff ? `${diff.stdout ?? ''}`.trim() : null }
     const worker = rows[0] ?? { exit: 1, detail: 'no-result' }
     if (worker.exit !== 0) return { ...worker, merge: null }

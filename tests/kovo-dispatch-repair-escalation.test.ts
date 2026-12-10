@@ -45,19 +45,25 @@ const gateBounce = (check: string, test: string) => ({
 })
 const SHAPE = gateBounce('check-test-shape', 'tests/sys-contract-canary.test.ts')
 const FLIP = gateBounce('check-verdict-flip', 'tests/sys-contract-canary.test.ts')
-const ESCALATE_RE = /^\[kovo-dispatch\] REPAIR_ESCALATE stream=s from=(\S+) to=(\S+) fingerprint=[0-9a-f]{12}$/
+const ESCALATE_RE =
+  /^\[kovo-dispatch\] REPAIR_ESCALATE stream=s from=(\S+) to=(\S+) fingerprint=[0-9a-f]{12}$/
 
 describe('repair failure fingerprint + tier ladder', () => {
   it('fingerprints status + sorted checks / test files / conflicts, ignoring volatile timings', () => {
     const a = brief.repairFailureFingerprint(SHAPE)
-    const timing = { ...SHAPE, merge: { ...SHAPE.merge, summary: SHAPE.merge.summary.replace('4.2', '9.9') } }
+    const timing = {
+      ...SHAPE,
+      merge: { ...SHAPE.merge, summary: SHAPE.merge.summary.replace('4.2', '9.9') },
+    }
     assert.equal(brief.repairFailureFingerprint(timing).hash, a.hash)
     assert.notEqual(brief.repairFailureFingerprint(FLIP).hash, a.hash)
     assert.deepEqual(a.tests, ['tests/sys-contract-canary.test.ts'])
     assert.ok(a.checks.includes('check-test-shape'))
     const conflict = brief.repairFailureFingerprint({
       detail: 'merge-failed',
-      merge: { line: 'CONFLICT (content): Merge conflict in src/b.ts\nCONFLICT (content): Merge conflict in a.ts' },
+      merge: {
+        line: 'CONFLICT (content): Merge conflict in src/b.ts\nCONFLICT (content): Merge conflict in a.ts',
+      },
     })
     assert.deepEqual(conflict.conflicts, ['a.ts', 'src/b.ts'])
   })
@@ -86,14 +92,20 @@ describe('runAutoRepair escalation', () => {
       remerge: async () => assert.fail('a gate bounce needs a worker'),
       redispatch: async (_r: unknown, prompt: string, _k: number, o: Rec) => {
         calls.push({ prompt, model: o.model, effort: o.effort })
-        return { ...bounces[calls.length - 1], attemptDiff: ` tests/x.test.ts | 2 +-\n 1 file changed` }
+        return {
+          ...bounces[calls.length - 1],
+          attemptDiff: ` tests/x.test.ts | 2 +-\n 1 file changed`,
+        }
       },
     })
     return { out, say, calls }
   }
 
   it('same fingerprint twice -> attempt 2 runs Opus high with an escalated brief', async () => {
-    const { out, say, calls } = await run({ stream: 's', branch: 'agents/s', model: 'sol', ...SHAPE }, [SHAPE, SHAPE])
+    const { out, say, calls } = await run(
+      { stream: 's', branch: 'agents/s', model: 'sol', ...SHAPE },
+      [SHAPE, SHAPE],
+    )
     assert.equal(out.repaired, 2)
     assert.deepEqual(
       calls.map(c => [c.model, c.effort]),
@@ -103,7 +115,10 @@ describe('runAutoRepair escalation', () => {
       ],
     )
     const esc = say.map(l => ESCALATE_RE.exec(l)).filter(Boolean)
-    assert.deepEqual(esc.map(m => [m![1], m![2]]), [['sol', 'opus:high']])
+    assert.deepEqual(
+      esc.map(m => [m![1], m![2]]),
+      [['sol', 'opus:high']],
+    )
     assert.doesNotMatch(calls[0].prompt, /Escalated repair/)
     assert.match(calls[1].prompt, /## Escalated repair \(sol -> opus:high\)/)
     assert.match(calls[1].prompt, /did NOT fix this bounce/)
@@ -113,7 +128,10 @@ describe('runAutoRepair escalation', () => {
   })
 
   it('a different fingerprint keeps the same model and logs no escalation', async () => {
-    const { say, calls } = await run({ stream: 's', branch: 'agents/s', model: 'sol', ...SHAPE }, [FLIP, SHAPE])
+    const { say, calls } = await run({ stream: 's', branch: 'agents/s', model: 'sol', ...SHAPE }, [
+      FLIP,
+      SHAPE,
+    ])
     assert.deepEqual(
       calls.map(c => c.model),
       ['sol', 'sol'],
@@ -155,7 +173,13 @@ describe('repairMergeFailedRow escalation (real git rebase + diff summary)', () 
           timeoutSec: null,
           pool: 'local',
           jobs: [
-            { stream: 's', kernelReview: true, allowKernel: true, effort: 'medium', local: { worktree: wt } },
+            {
+              stream: 's',
+              kernelReview: true,
+              allowKernel: true,
+              effort: 'medium',
+              local: { worktree: wt },
+            },
           ],
         },
         attempts: 2,
@@ -207,7 +231,10 @@ describe('repairMergeFailedRow escalation (real git rebase + diff summary)', () 
         say: () => {},
         git: results.defaultGit,
         mergeDeps: {},
-        dispatchRepair: async (o: Rec) => (jobs.push(o.jobs[0]), { rows: [{ stream: 's', ...SHAPE }] }),
+        dispatchRepair: async (o: Rec) => (
+          jobs.push(o.jobs[0]),
+          { rows: [{ stream: 's', ...SHAPE }] }
+        ),
       },
     )
     assert.deepEqual(

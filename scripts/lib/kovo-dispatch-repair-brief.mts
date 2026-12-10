@@ -183,7 +183,9 @@ export function buildEscalationBrief(e: RepairEscalation): string {
     `failed again with the identical failure fingerprint ${f.hash} (status ${f.status || '-'}).`,
     'Do not repeat that approach. Unchanged failure lines:',
     '```',
-    failing.length ? failing.join('\n') : '(no structured check/test/conflict lines; see summary above)',
+    failing.length
+      ? failing.join('\n')
+      : '(no structured check/test/conflict lines; see summary above)',
     '```',
     '',
     "Previous attempt's diff summary:",
