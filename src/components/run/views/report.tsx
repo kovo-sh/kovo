@@ -19,6 +19,7 @@ import {
 import { capabilityTierMeta } from '../../run-state.ts'
 import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
+import { usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, Tag } from '../display.tsx'
 import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, short, syncRunUrlParam } from '../format.ts'
 import { CovSwatch, FixStatePill, SevGlyph, StatusGlyph, TierBars } from '../glyphs.tsx'
@@ -236,7 +237,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const [allT, setAllT] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({})
   const [expandedTags, setExpandedTags] = useState<Record<string, boolean>>({})
-  const [patching, setPatching] = useState<string | null>(null)
+  const patchInFlight = usePatchInFlight(detail.run.id)
 
   // BH1-05: same triage precedence as the Markdown/SARIF exports (live row wins, snapshot is the fallback).
   const hydratedFindings = useMemo(() => b.findings.map(f => {
@@ -395,18 +396,15 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     download(redactCredentialText(lines.join('\n')), filename, 'text/plain; charset=utf-8')
     toast.show('Exported plain text', { icon: 'download', sub: filename })
   }
-  const patch = async (f: ReportFinding) => {
-    setPatching(f.id)
+  const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
       await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
       await refresh()
       toast.show('Verified patch generated', { icon: 'check', sub: f.title })
     } catch (e) {
       toast.show(e instanceof Error ? e.message : 'Kovo could not generate a verified patch.', { tone: 'error' })
-    } finally {
-      setPatching(null)
     }
-  }
+  })
 
   usePaletteCommands([
     { id: 'rep.md', section: 'Actions', label: 'Export the report as Markdown', icon: 'download', run: () => void exportMd() },
@@ -587,7 +585,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                   </button>
                 )}
                 {rtEvidenceIds.map(id => <button key={'rt' + id} type="button" className={GHOST_MAX} onClick={() => ev(id)}><Icon name="replay" />Retest evidence</button>)}
-                {canPatch && <button type="button" className={GHOST_MAX} disabled={patching === f.id} onClick={() => void patch(f)}><Icon name="edit" />{patching === f.id ? 'Generating patch…' : 'Generate verified patch'}</button>}
+                {canPatch && <button type="button" className={GHOST_MAX} disabled={patchInFlight.isPatching(f.id)} onClick={() => void patch(f)}><Icon name="edit" />{patchInFlight.isPatching(f.id) ? 'Generating patch…' : 'Generate verified patch'}</button>}
                 {live && <button type="button" className={GHOST_MAX} onClick={() => links.finding(f.id)}>Open in Findings<Icon name="arrowR" /></button>}
               </div>
             </td>
