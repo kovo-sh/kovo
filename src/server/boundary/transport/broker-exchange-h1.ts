@@ -376,10 +376,21 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
               .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
               ?.toLowerCase() ?? ''
           if (ct.includes('application/x-www-form-urlencoded')) {
-            const fieldName = cfg.fieldName ?? csrfToken.detectedName ?? '_csrf'
+            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it.
+            const field = this.lookupCsrfFormField(jar, url)
+            const fieldName =
+              cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
+            const fieldToken = field?.detectedName === fieldName ? field : csrfToken
+            if (fieldToken !== csrfToken)
+              this.registerSecret(
+                jar.runId,
+                `csrf:${jar.session}:${fieldName}`,
+                fieldToken.value,
+                this.options.storage ?? grant.storage,
+              )
             const params = new URLSearchParams(typeof s.hopBody === 'string' ? s.hopBody : '')
             if (!params.has(fieldName)) {
-              params.set(fieldName, csrfToken.value)
+              params.set(fieldName, fieldToken.value)
               s.hopBody = params.toString()
             }
           } else if (

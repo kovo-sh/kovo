@@ -8,6 +8,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { NamedSecret } from '../../redact.ts'
+import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
 import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
@@ -237,15 +238,31 @@ function csrfPathPrefixes(pathname: string): string[] {
 const newerCsrf = (a: StoredCsrfToken | undefined, b: StoredCsrfToken): boolean =>
   !a || (b.generation ?? 0) > (a.generation ?? 0)
 
+/**
+ * CSRF custody slot of a jar token: `header` carriers (cookie / `<meta>` / response header / JSON) vs the hidden
+ * `<input>` `form_field` a urlencoded submit echoes, so a `<meta>` token never shadows the form field's name or value.
+ */
+type CsrfCustody = 'header' | 'form_field'
+const FORM_FIELD_CUSTODY_SUFFIX = '\0form_field'
+
+/** Map key of an `(origin, pathPrefix)` CSRF key in `custody` (header keys stay the bare `origin\0path`). */
+function csrfCustodyKey(mapKey: string, custody: CsrfCustody): string {
+  return custody === 'header' ? mapKey : `${mapKey}${FORM_FIELD_CUSTODY_SUFFIX}`
+}
+
+const inCsrfCustody = (key: string, custody: CsrfCustody): boolean =>
+  key.endsWith(FORM_FIELD_CUSTODY_SUFFIX) === (custody === 'form_field')
+
 /** Newest `(origin, pathPrefix)` token across `maps` (longest prefix first), else the newest same-origin token. */
 function newestCsrfToken(
   maps: readonly Map<string, StoredCsrfToken>[],
   url: URL,
+  custody: CsrfCustody,
 ): StoredCsrfToken | undefined {
   for (const prefix of csrfPathPrefixes(url.pathname)) {
     let hit: StoredCsrfToken | undefined
     for (const map of maps) {
-      const token = map.get(`${url.origin}\0${prefix}`)
+      const token = map.get(csrfCustodyKey(`${url.origin}\0${prefix}`, custody))
       if (token && newerCsrf(hit, token)) hit = token
     }
     if (hit) return hit
@@ -253,8 +270,33 @@ function newestCsrfToken(
   let latest: StoredCsrfToken | undefined
   for (const map of maps)
     for (const [key, token] of map.entries())
-      if (key.startsWith(`${url.origin}\0`) && newerCsrf(latest, token)) latest = token
+      if (
+        key.startsWith(`${url.origin}\0`) &&
+        inCsrfCustody(key, custody) &&
+        newerCsrf(latest, token)
+      )
+        latest = token
   return latest
+}
+
+/** Own-map-first, then (run-scoped jar) freshest sibling-worker CSRF token for `url` in `custody`. */
+function lookupCsrfCustody(
+  jar: SessionJar,
+  url: URL,
+  custody: CsrfCustody,
+): StoredCsrfToken | undefined {
+  const own = newestCsrfToken([jar.csrfTokens], url, custody)
+  if (own || !jar.csrfWorkers) return own
+  const siblings = [...jar.csrfWorkers].filter(([w]) => w !== jar.csrfWorker).map(([, m]) => m)
+  return newestCsrfToken(siblings, url, custody)
+}
+
+/** Redaction-binding options threaded through every CSRF jar write. */
+interface CsrfBindOpts {
+  storage?: SecondOrderStore | undefined
+  wasMutating: boolean
+  retiredSecrets: NamedSecret[]
+  transientSecrets: NamedSecret[]
 }
 
 export function parseSetCookieHeaderEntries(
@@ -511,21 +553,18 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const secretSlots = new Map<string, string>()
 
     // Only `setup` jars may seed `control` or `probe` via deep-clone on first access;
-    // `control` and `probe` remain strictly isolated from each other.
-    if (role === 'control' || role === 'probe') {
-      const setupKey = resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey
-      const setupJar = this.sessionJars.get(setupKey)
-      if (setupJar) {
-        for (const [k, v] of setupJar.cookies.entries()) cookies.set(k, { ...v })
-        for (const [k, v] of setupJar.csrfTokens.entries()) csrfTokens.set(k, { ...v })
-        const runRefs = this.redactedSecretRefsByRun.get(normalizeRunKey(runId))
-        for (const [slotId, secretVal] of setupJar.secretSlots.entries()) {
-          secretSlots.set(slotId, secretVal)
-          const ref = runRefs?.get(secretVal)
-          if (ref) ref.jarRefs += 1
-        }
-      }
-    }
+    // `control` and `probe` remain strictly isolated from each other. A persona's round-isolated jar (`explore:<n>`,
+    // `r1:<n>`, `r2:<n>` session label) starts as a read-only clone of THAT persona's run-scoped baseline jar, so
+    // harvested form tokens and rotated session cookies seed every round while one round's writes never reach the
+    // baseline or a sibling round.
+    const seedKey =
+      role === 'control' || role === 'probe'
+        ? resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey
+        : role === 'default' && persona !== undefined && req.session !== undefined
+          ? sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, role, persona, undefined)
+          : undefined
+    const seedJar = seedKey === undefined ? undefined : this.sessionJars.get(seedKey)
+    if (seedJar) this.seedJarClone(seedJar, { cookies, csrfTokens, secretSlots })
 
     const created: SessionJar = {
       jarKey,
@@ -541,6 +580,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       csrfWorkers: resolved.runScoped ? new Map() : null,
       csrfWorker: null,
       secretSlots,
+      ...(seedJar?.vaultRefreshedAt !== undefined
+        ? { vaultRefreshedAt: seedJar.vaultRefreshedAt }
+        : {}),
       lastUsedAt: Date.now(),
     }
     this.sessionJars.set(jarKey, created)
@@ -548,20 +590,71 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   }
 
   /**
-   * Single generation-stamped CSRF jar write (LRU-evicting): redaction-bind the decoded token (and its raw form when it
-   * differs) BEFORE storing it, so a redaction-cap overflow fails closed and never leaves an unredacted jar token.
+   * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, the newest CSRF token per key across every
+   * worker sub-map (oldest-first, keeping LRU order), and their secret slots re-keyed + ref-counted. Never writes `source`.
+   */
+  private seedJarClone(
+    source: SessionJar,
+    into: Pick<SessionJar, 'cookies' | 'csrfTokens' | 'secretSlots'>,
+  ): void {
+    const runRefs = this.redactedSecretRefsByRun.get(normalizeRunKey(source.runId))
+    const copySlot = (from: string, to: string): void => {
+      const secretVal = source.secretSlots.get(from)
+      if (secretVal === undefined) return
+      into.secretSlots.set(to, secretVal)
+      const ref = runRefs?.get(secretVal)
+      if (ref) ref.jarRefs += 1
+    }
+    for (const [k, v] of source.cookies.entries()) {
+      into.cookies.set(k, { ...v })
+      copySlot(`cookie:${k}`, `cookie:${k}`)
+    }
+    const newest = new Map<string, { worker: string | null; token: StoredCsrfToken }>()
+    for (const [worker, map] of csrfMapsOf(source))
+      for (const [k, token] of map.entries())
+        if (newerCsrf(newest.get(k)?.token, token)) newest.set(k, { worker, token })
+    const ordered = [...newest].sort(
+      ([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0),
+    )
+    for (const [k, { worker, token }] of ordered) {
+      into.csrfTokens.set(k, { ...token })
+      copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)
+      copySlot(`csrf_raw:${csrfSlotKey(worker, k)}`, `csrf_raw:${k}`)
+    }
+  }
+
+  /**
+   * Generation-stamped CSRF jar write: the header-carrier token lands in `mapKey`'s header custody; a body harvest's
+   * hidden `<input>` (`formField`) lands separately in the form-field custody of the same key, so a later `<meta>`
+   * token never renames or re-values the form field a urlencoded submit echoes. Returns the header-custody write.
    */
   protected writeJarCsrfToken(
     jar: SessionJar,
     mapKey: string,
-    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation'>,
-    bindOpts: {
-      storage?: SecondOrderStore | undefined
-      wasMutating: boolean
-      retiredSecrets: NamedSecret[]
-      transientSecrets: NamedSecret[]
+    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation'> & {
+      readonly formField?: CsrfFormFieldToken
     },
+    bindOpts: CsrfBindOpts,
     rawValue = token.value,
+  ): StoredCsrfToken | null {
+    const { formField, ...headerToken } = token
+    if (formField) {
+      const field = { ...formField, sourceKind: 'hidden_input' as const }
+      this.writeJarCsrfSlot(jar, csrfCustodyKey(mapKey, 'form_field'), field, bindOpts, field.value)
+    }
+    return this.writeJarCsrfSlot(jar, mapKey, headerToken, bindOpts, rawValue)
+  }
+
+  /**
+   * Single generation-stamped CSRF slot write (LRU-evicting): redaction-bind the decoded token (and its raw form when
+   * it differs) BEFORE storing it, so a redaction-cap overflow fails closed and never leaves an unredacted jar token.
+   */
+  private writeJarCsrfSlot(
+    jar: SessionJar,
+    mapKey: string,
+    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation'>,
+    bindOpts: CsrfBindOpts,
+    rawValue: string,
   ): StoredCsrfToken | null {
     const maxTokens = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
     if (!jar.csrfTokens.delete(mapKey)) {
@@ -596,10 +689,12 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
    * own map, then (run-scoped jar) the freshest sibling-worker token, so a Phase-0 harvest still serves later workers.
    */
   protected lookupCsrfToken(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
-    const own = newestCsrfToken([jar.csrfTokens], url)
-    if (own || !jar.csrfWorkers) return own
-    const siblings = [...jar.csrfWorkers].filter(([w]) => w !== jar.csrfWorker).map(([, m]) => m)
-    return newestCsrfToken(siblings, url)
+    return lookupCsrfCustody(jar, url, 'header')
+  }
+
+  /** The hidden `<input>` form-field token for a hop (same lookup order as `lookupCsrfToken`, form-field custody). */
+  protected lookupCsrfFormField(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
+    return lookupCsrfCustody(jar, url, 'form_field')
   }
 
   /** Internal helper for ScopedBrowser: non-HttpOnly jar cookies applicable to `origin` (never logged/serialized). */

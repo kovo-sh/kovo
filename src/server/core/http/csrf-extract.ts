@@ -4,11 +4,22 @@
  */
 import { CSRF_HTML_SCAN_BUDGETS } from '../budgets/run-safety-budgets-transport.ts'
 
-/** A CSRF token found in a response body (the jar stamps `updatedAt` / `generation` on write). */
+/** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
+export interface CsrfFormFieldToken {
+  value: string
+  detectedName: string
+}
+
+/**
+ * A CSRF token found in a response body (the jar stamps `updatedAt` / `generation` on write). `formField` is the
+ * hidden `<input>` harvested from the SAME body in its own custody slot, so a `<meta>` header token never renames or
+ * re-values the form field a submit echoes (absent when the body renders no hidden CSRF input).
+ */
 export interface CsrfBodyToken {
   value: string
   sourceKind: 'meta' | 'hidden_input' | 'json'
   detectedName: string
+  formField?: CsrfFormFieldToken
 }
 
 /** Double-submit cookie names whose value is replayed as the request CSRF header. */
@@ -43,7 +54,41 @@ function boundedCsrfHtmlScanWindow(body: string): string {
   return body.slice(0, maxScanChars)
 }
 
-/** First CSRF token in an HTML (`<meta>` / hidden `<input>`) or JSON (top-level / `data.*`) response body. */
+/** First `<meta>` anti-forgery header token (`csrf-token` / `xsrf-token` / …) in the scanned HTML window. */
+function firstCsrfMeta(
+  html: string,
+  extractHtmlAttr: (tag: string, attrName: string) => string | null,
+): Pick<CsrfBodyToken, 'value' | 'detectedName'> | null {
+  for (const tag of html.match(CSRF_META_TAG_RE) ?? []) {
+    const name = extractHtmlAttr(tag, 'name')
+    if (!name || !/^(?:csrf-token|xsrf-token|_csrf|csrf_token)$/i.test(name)) continue
+    const content = extractHtmlAttr(tag, 'content')
+    if (content) return { value: content, detectedName: name }
+  }
+  return null
+}
+
+/** First hidden `<input>` anti-forgery form field in the scanned HTML window. */
+function firstHiddenCsrfField(
+  html: string,
+  extractHtmlAttr: (tag: string, attrName: string) => string | null,
+): CsrfFormFieldToken | null {
+  for (const tag of html.match(CSRF_INPUT_TAG_RE) ?? []) {
+    const name = extractHtmlAttr(tag, 'name')
+    const type = extractHtmlAttr(tag, 'type')?.toLowerCase()
+    if (!name) continue
+    if (!csrfInputNameRegex.test(name) && !(type === 'hidden' && /csrf|xsrf|token/i.test(name)))
+      continue
+    const value = extractHtmlAttr(tag, 'value')
+    if (value) return { value, detectedName: name }
+  }
+  return null
+}
+
+/**
+ * First CSRF token in an HTML (`<meta>`, else hidden `<input>`) or JSON (top-level / `data.*`) response body; an HTML
+ * body's hidden `<input>` also rides separately as `formField`.
+ */
 export function extractCsrfFromBody(
   mediaType: string,
   body: string,
@@ -54,30 +99,10 @@ export function extractCsrfFromBody(
   const looksHtml = lowerMedia.includes('html') || /^\s*</.test(body)
   if (looksHtml) {
     const html = boundedCsrfHtmlScanWindow(body)
-    const metaTags = html.match(CSRF_META_TAG_RE) ?? []
-    for (const tag of metaTags) {
-      const name = extractHtmlAttr(tag, 'name')
-      if (name && /^(?:csrf-token|xsrf-token|_csrf|csrf_token)$/i.test(name)) {
-        const content = extractHtmlAttr(tag, 'content')
-        if (content) {
-          return { value: content, sourceKind: 'meta', detectedName: name }
-        }
-      }
-    }
-    const inputTags = html.match(CSRF_INPUT_TAG_RE) ?? []
-    for (const tag of inputTags) {
-      const name = extractHtmlAttr(tag, 'name')
-      const type = extractHtmlAttr(tag, 'type')?.toLowerCase()
-      if (
-        name &&
-        (csrfInputNameRegex.test(name) || (type === 'hidden' && /csrf|xsrf|token/i.test(name)))
-      ) {
-        const value = extractHtmlAttr(tag, 'value')
-        if (value) {
-          return { value, sourceKind: 'hidden_input', detectedName: name }
-        }
-      }
-    }
+    const formField = firstHiddenCsrfField(html, extractHtmlAttr)
+    const meta = firstCsrfMeta(html, extractHtmlAttr)
+    if (meta) return { ...meta, sourceKind: 'meta', ...(formField ? { formField } : {}) }
+    if (formField) return { ...formField, sourceKind: 'hidden_input', formField }
   }
   const looksJson = lowerMedia.includes('json') || /^\s*\{/.test(body)
   if (looksJson) {
