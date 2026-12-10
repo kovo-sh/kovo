@@ -22,6 +22,7 @@
 #   scripts/worker-gate.sh --print-plan  # print resolved fast-lane plan JSON and exit 0
 #   scripts/worker-gate.sh --print-static-checks  # print the static-check spec TSV and exit 0
 #   scripts/worker-gate.sh --print-parallelism    # print the resolved CPU/RAM/job/heap plan JSON and exit 0
+#   scripts/worker-gate.sh [--preflight] --print-priority  # print PREFLIGHT_PRIORITY + the re-exec argv; exit 0
 #   scripts/worker-gate.sh --preflight   # worker pre-handoff mode: every static/AST/size/contract/
 #                                        # verdict-flip/fix-provenance/unwired check + incremental tsc +
 #                                        # the nearest affected fast suites within a ~45s wall-clock budget
@@ -74,6 +75,7 @@ PRINT_PLAN=0
 PRINT_STATIC_CHECKS=0
 PRINT_PARALLELISM=0
 PREFLIGHT=0
+PRINT_PRIORITY=0
 SLICE_ARGS=()
 GATE_SHARD=""
 SHARD_FILES_CSV=""
@@ -90,6 +92,7 @@ while [[ $# -gt 0 ]]; do
     --app|--class|--seed|--split) SLICE_ARGS+=("$1" "${2:?}"); shift 2;;
     --print-static-checks) PRINT_STATIC_CHECKS=1; shift;;
     --print-parallelism) PRINT_PARALLELISM=1; shift;;
+    --print-priority) PRINT_PRIORITY=1; shift;;
     --shard) GATE_SHARD="${2:?--shard requires <k>/<n>}"; shift 2;;
     --shard-files) SHARD_FILES_CSV="${2:?--shard-files requires <csv>}"; shift 2;;
     --sharded-nodes) SHARD_NODES=2; shift;;
@@ -102,6 +105,33 @@ if (( PREFLIGHT == 1 )) && (( FULL == 1 || ${#SLICE_ARGS[@]} > 0 )); then
   echo "worker-gate: --preflight cannot be combined with --full or a targeted slice" >&2
   exit 2
 fi
+# GATE-CPU-PRIORITY: an advisory --preflight re-execs ONCE under `nice -n 10` + `ionice -c 3` (idle I/O) so merge gates
+# on the train's critical path get the CPU first; merge-batch and other non-preflight gates keep normal priority.
+# KOVO_GATE_PRIORITY_SET=1 (exported by every gate run) means the gate tree's priority is already decided: the niced
+# re-exec, or a fixture preflight nested inside a merge gate's suites, inherits it instead of dropping below the gate.
+# A tool that is missing or refuses is skipped and named in the log.
+PRIORITY_ARGV=()
+if (( PREFLIGHT == 0 )); then PRIORITY_NOTE="normal (not --preflight)"
+elif [[ "${KOVO_GATE_PRIORITY_SET:-0}" == "1" ]]; then PRIORITY_NOTE="inherited (KOVO_GATE_PRIORITY_SET=1)"
+else
+  P_NICE="skipped(nice unavailable)"; P_IONICE="skipped(ionice unavailable)"
+  command -v nice >/dev/null 2>&1 && nice -n 10 true 2>/dev/null && PRIORITY_ARGV=(nice -n 10) && P_NICE=10
+  command -v ionice >/dev/null 2>&1 && ionice -c 3 true 2>/dev/null && PRIORITY_ARGV=(ionice -c 3 "${PRIORITY_ARGV[@]}") \
+    && P_IONICE=idle
+  PRIORITY_NOTE="nice=$P_NICE ionice=$P_IONICE"
+fi
+PRIORITY_REEXEC=(env KOVO_GATE_PRIORITY_SET=1 bash "$GATE_SELF")
+for a in "${ORIG_ARGS[@]}"; do [[ "$a" == --print-priority ]] || PRIORITY_REEXEC+=("$a"); done
+if (( PRINT_PRIORITY == 1 )); then
+  echo "PREFLIGHT_PRIORITY $PRIORITY_NOTE"
+  (( ${#PRIORITY_ARGV[@]} > 0 )) && printf '%s\n' "${PRIORITY_ARGV[@]}" "${PRIORITY_REEXEC[@]}"
+  exit 0
+fi
+if (( PREFLIGHT == 1 )) && [[ "${KOVO_GATE_PRIORITY_SET:-0}" != "1" ]]; then
+  echo "worker-gate: PREFLIGHT_PRIORITY $PRIORITY_NOTE" >&2
+  (( ${#PRIORITY_ARGV[@]} > 0 )) && exec "${PRIORITY_ARGV[@]}" "${PRIORITY_REEXEC[@]}"
+fi
+export KOVO_GATE_PRIORITY_SET=1
 SHARD_K=1
 if [[ -n "$GATE_SHARD" ]]; then
   [[ "$GATE_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) \

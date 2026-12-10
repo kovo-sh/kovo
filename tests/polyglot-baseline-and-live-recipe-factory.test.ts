@@ -187,7 +187,6 @@ const liveFactory = () => {
   const live = createTestEntityFactory({
     runId: `polyglot-live-${(runSeq += 1)}`,
     personaLedger: new PersonaObjectLedger(),
-    wireCatalog: null,
     vault: null,
     allowedOrigins: [ORIGIN],
     transport,

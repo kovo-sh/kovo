@@ -220,6 +220,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
         const verificationClass = verificationClassForFinding(
           mergedFinding,
           patch.verificationClass,
+          this.replaySpecOobBinding(run.id, effectiveReplaySpecId),
         )
         assertConfirmedVerificationClass(mergedFinding.status, verificationClass)
         if (mergedFinding.status === 'confirmed') {
@@ -477,6 +478,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
         const verificationClass = verificationClassForFinding(
           input.finding,
           input.verificationClass,
+          this.replaySpecOobBinding(input.runId, input.replaySpecId),
         )
         assertConfirmedVerificationClass(input.finding.status, verificationClass)
         if (input.finding.status === 'confirmed') {

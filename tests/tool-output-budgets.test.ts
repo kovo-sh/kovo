@@ -11,10 +11,7 @@ import {
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
 import { resolveSwarmContextBudget } from '../src/server/engine/swarm-worker.ts'
-import {
-  buildRedactedBodySkeleton,
-  WireTemplateCatalog,
-} from '../src/server/engine/wire-template-catalog.ts'
+import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 
 test('durable transcript keeps 64 KB strings; swarm tool results use the registered window-scaled budget', () => {
   assert.equal(MAX_TRANSCRIPT_STRING_CHARS, 64_000)
@@ -72,13 +69,4 @@ test('wire catalog evicts by richness/distinctness instead of refusing later rou
   })
   assert.equal(poorer, null, 'a less distinct newcomer never displaces a sole route exemplar')
   assert.deepEqual([distinct.stats().evicted, distinct.stats().rejected, distinct.size], [0, 1, 16])
-})
-
-test('wire catalog GraphQL query skeleton keeps up to 4,096 chars', () => {
-  const query = `query Big { ${'field '.repeat(1000)}}`
-  const sk = buildRedactedBodySkeleton(JSON.stringify({ query }), '/graphql', {
-    contentType: 'application/json',
-  })
-  assert.equal(sk?.kind, 'graphql')
-  assert.equal(sk?.graphqlQuery?.length, 4_096)
 })

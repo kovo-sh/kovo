@@ -21,7 +21,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'buildSecretEncodingVariants',
   'compileSecretMatcher',
   'isSafeMetadataPath',
-  'isSensitiveExportKey',
   'isSyntheticProbeSentinelValue',
   'isZdrModeEnabled',
   'redact',
@@ -73,7 +72,6 @@ describe('redact facade split', () => {
       redactZdr: pii,
       redactZdrJsonValue: pii,
       scrubSensitiveSubtree: heuristic,
-      isSensitiveExportKey: exportRedact,
       redactExportText: exportRedact,
       splitForRedaction: exportRedact,
     }

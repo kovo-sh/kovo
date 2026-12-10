@@ -122,6 +122,7 @@ function placeOnLedger({
   const { decision, lease } = transactPlacement({
     ...ledger,
     now,
+    jobKind,
     weight: inflightWeight,
     select: ({ inflightByNode, lastPlacedAt, leases }) =>
       selectNode({ nodes: withContainerReservations(candidates, leases, now) }, prof, inflightByNode, { minHeadroom, lastPlacedAt }),

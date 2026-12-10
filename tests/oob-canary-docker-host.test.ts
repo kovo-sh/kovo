@@ -7,6 +7,9 @@ import '../src/server/storage/oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   applyCanaryHostResolution,
+  canaryImdsBaseUrl,
+  canaryImdsListenerConfig,
+  canaryListenerHosts,
   DOCKER_DESKTOP_CANARY_HOST,
   LOOPBACK_CANARY_HOST,
   resolveCanaryHost,
@@ -105,5 +108,35 @@ test('CanaryBroker mints the advertised host on a wildcard bind, and the bound a
     wildcard.closeOob()
     loopback.closeOob()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('canary listener resolvers read an injected env snapshot (runtimeConfigEnv by default)', () => {
+  const env = {
+    KOVO_CANARY_HOST: ' 0.0.0.0 ',
+    KOVO_CANARY_ADVERTISE_HOST: ' canary.internal ',
+    KOVO_OOB_IMDS_BASE_URL: ' http://10.0.0.5/ ',
+    KOVO_OOB_IMDS_PORT: '8099',
+  }
+  assert.deepEqual(canaryListenerHosts({}, env), {
+    host: '0.0.0.0',
+    advertiseHost: 'canary.internal',
+  })
+  assert.deepEqual(canaryListenerHosts({ host: '10.1.1.1' }, env).host, '10.1.1.1')
+  assert.deepEqual(canaryListenerHosts({}, {}), { host: LOOPBACK_CANARY_HOST, advertiseHost: '' })
+  assert.equal(canaryImdsBaseUrl(undefined, env), 'http://10.0.0.5/')
+  assert.equal(canaryImdsBaseUrl(undefined, {}), null)
+  assert.deepEqual(canaryImdsListenerConfig(undefined, env), { port: 8099 })
+  assert.throws(
+    () => canaryImdsListenerConfig(undefined, { KOVO_OOB_IMDS_PORT: 'x' }),
+    /integer TCP port/,
+  )
+  const prev = process.env.KOVO_OOB_IMDS_BASE_URL
+  try {
+    process.env.KOVO_OOB_IMDS_BASE_URL = 'http://10.0.0.9/'
+    assert.equal(canaryImdsBaseUrl(), 'http://10.0.0.9/')
+  } finally {
+    if (prev === undefined) delete process.env.KOVO_OOB_IMDS_BASE_URL
+    else process.env.KOVO_OOB_IMDS_BASE_URL = prev
   }
 })

@@ -8,6 +8,7 @@ import {
   isReadOnlyHttpMethod,
   isVerifiedReadOnlyGraphqlQuery,
 } from '../../core/scope/policy.ts'
+import { validateStrictJson } from '../../core/scope/policy-strict-json.ts'
 import type {
   JsonRpcInspection,
   RequestMutationClassification,
@@ -293,166 +294,9 @@ export function classifyRequestMutationWith(
   }
 }
 
-const MAX_JSON_NESTING_DEPTH = 32
-
-// ---------------------------------------------------------------------------
-// Strict RFC 8259 JSON validator + canonical bound classifier (H-3 parity, never regex-only)
-// ---------------------------------------------------------------------------
-
-/**
- * Strict RFC 8259 JSON validator for object or array payloads:
- *  - rejects duplicate keys at every object depth,
- *  - rejects case-insensitive duplicate keys and backslash-escaped keys at envelope depth,
- *  - enforces bounded nesting depth and rejects trailing bytes.
- */
+/** Strict object/array JSON validation bounded by the admission keyword-scan window (fails closed above it). */
 function validateStrictJsonValue(raw: string): boolean {
-  const text = raw.trim()
-  if (!text || text.length > MAX_KEYWORD_SCAN_CHARS) return false
-  let i = 0
-  const n = text.length
-
-  const skipWs = () => {
-    while (i < n) {
-      const c = text.charCodeAt(i)
-      if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) i += 1
-      else break
-    }
-  }
-
-  const parseString = (): { value: string; hasEscape: boolean } | undefined => {
-    if (text[i] !== '"') return undefined
-    const start = i
-    i += 1
-    let hasEscape = false
-    while (i < n) {
-      const ch = text[i]!
-      const code = text.charCodeAt(i)
-      if (code < 0x20) return undefined
-      if (ch === '\\') {
-        hasEscape = true
-        i += 1
-        if (i >= n) return undefined
-        const esc = text[i]!
-        if (esc === 'u') {
-          if (i + 4 >= n) return undefined
-          for (let k = 1; k <= 4; k += 1) {
-            if (!/[0-9a-fA-F]/.test(text[i + k]!)) return undefined
-          }
-          i += 5
-        } else if ('"\\/bfnrt'.includes(esc)) {
-          i += 1
-        } else {
-          return undefined
-        }
-        continue
-      }
-      if (ch === '"') {
-        i += 1
-        try {
-          const decoded = JSON.parse(text.slice(start, i)) as unknown
-          if (typeof decoded !== 'string') return undefined
-          return { value: decoded, hasEscape }
-        } catch {
-          return undefined
-        }
-      }
-      i += 1
-    }
-    return undefined
-  }
-
-  const parseValue = (depth: number, envelopeDepth: boolean): boolean => {
-    if (depth > MAX_JSON_NESTING_DEPTH) return false
-    skipWs()
-    if (i >= n) return false
-    const ch = text[i]!
-    if (ch === '{') return parseObject(depth, envelopeDepth)
-    if (ch === '[') {
-      i += 1
-      skipWs()
-      if (i < n && text[i] === ']') {
-        i += 1
-        return true
-      }
-      while (i < n) {
-        if (!parseValue(depth + 1, depth === 0)) return false
-        skipWs()
-        if (i < n && text[i] === ',') {
-          i += 1
-          continue
-        }
-        if (i < n && text[i] === ']') {
-          i += 1
-          return true
-        }
-        return false
-      }
-      return false
-    }
-    if (ch === '"') return parseString() !== undefined
-    if (text.startsWith('true', i)) {
-      i += 4
-      return true
-    }
-    if (text.startsWith('false', i)) {
-      i += 5
-      return true
-    }
-    if (text.startsWith('null', i)) {
-      i += 4
-      return true
-    }
-    const numMatch = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i))
-    if (!numMatch) return false
-    i += numMatch[0].length
-    return true
-  }
-
-  const parseObject = (depth: number, envelopeDepth: boolean): boolean => {
-    if (text[i] !== '{') return false
-    i += 1
-    skipWs()
-    if (i < n && text[i] === '}') {
-      i += 1
-      return true
-    }
-    const seenExact = new Set<string>()
-    const seenLower = envelopeDepth ? new Set<string>() : undefined
-    while (i < n) {
-      skipWs()
-      const key = parseString()
-      if (!key) return false
-      if (envelopeDepth && key.hasEscape) return false
-      if (seenExact.has(key.value)) return false
-      seenExact.add(key.value)
-      if (seenLower) {
-        const lower = key.value.toLowerCase()
-        if (seenLower.has(lower)) return false
-        seenLower.add(lower)
-      }
-      skipWs()
-      if (i >= n || text[i] !== ':') return false
-      i += 1
-      if (!parseValue(depth + 1, false)) return false
-      skipWs()
-      if (i < n && text[i] === ',') {
-        i += 1
-        continue
-      }
-      if (i < n && text[i] === '}') {
-        i += 1
-        return true
-      }
-      return false
-    }
-    return false
-  }
-
-  skipWs()
-  if (i >= n || (text[i] !== '{' && text[i] !== '[')) return false
-  if (!parseValue(0, text[i] === '{')) return false
-  skipWs()
-  return i === n
+  return raw.trim().length <= MAX_KEYWORD_SCAN_CHARS && validateStrictJson(raw)
 }
 
 const REQUEST_MUTATION_HOST: RequestMutationHost = Object.freeze({

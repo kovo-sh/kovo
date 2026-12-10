@@ -727,7 +727,8 @@ export class VerifyRpcServer extends VerifyRpcCapabilityBase {
     const terminalId = typeof ti?.terminalExchangeId === 'string' && ti.terminalExchangeId.trim()
       ? ti.terminalExchangeId.trim() : (termExIds.at(-1) ?? null)
     const exchangeIds = boundReceiptExchangeIds([...hops.flatMap(h => strIds(asRecord(h)?.exchangeIds)),
-      ...strIds(ti?.preChainControlExchangeIds), ...strIds(ti?.postChainReadbackExchangeIds)], terminalId, 'verify_rpc_composite_verify')
+      ...strIds(ti?.preChainControlExchangeIds), ...strIds(ti?.postChainReadbackExchangeIds),
+      ...strIds(ti?.textExportCorroborationExchangeIds)], terminalId, 'verify_rpc_composite_verify')
     return this.relayCompositeVerification({ verdict, rawObj, ti, hops, route, exchangeIds, termExIds })
   }
 }

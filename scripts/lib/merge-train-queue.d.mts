@@ -37,3 +37,8 @@ export declare function readQueue(file?: string): {
   readonly schema: string
   readonly entries: readonly MergeTrainTicket[]
 }
+export declare function markLanded(
+  branch: string,
+  sha: string,
+  opts?: { readonly file?: string; readonly landedSha?: string },
+): boolean

@@ -8,12 +8,8 @@ import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
-import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
-import type {
-  DataAccessObligation,
-  GraphqlSdlOperation,
-} from '../discovery/audit/data-access-obligations.ts'
+import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -86,7 +82,6 @@ export type LiveRunGraph = RunGraph<{
   readonly quarantine: V9PriorQuarantine
   readonly coverageRecorder: V9CoverageRecorder
   readonly canaryRegistry: RunCanaryRegistry
-  readonly credentialProvenance: CredentialProvenanceStore
   readonly originBudgetBreaker: OriginBudgetBreaker
   readonly personaLedger: PersonaObjectLedger
   readonly frontierStore: AssetFrontierStoreOptions
@@ -134,7 +129,6 @@ export interface LiveRunSession {
   readonly routes: GridRoute[]
   readonly repoDir: string | null
   readonly runtimeServerActions: readonly RuntimeServerAction[]
-  readonly obligations: readonly DataAccessObligation[]
   readonly sdlOperations: readonly GraphqlSdlOperation[]
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]

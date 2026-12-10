@@ -68,6 +68,7 @@ import {
 } from './lib/pool-leases.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
+import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
 import { remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'
@@ -362,7 +363,7 @@ export function resolveProfile(jobKind) {
 /** gates alone may admit into (down to 8%), so finished work drains to main instead of queueing behind new coders. */
 export const STANDARD_ADMISSION_RATIO = 0.22
 export const GATE_PRIORITY_ADMISSION_RATIO = 0.08
-export const GATE_PRIORITY_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate'])
+export const GATE_PRIORITY_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate', 'preflight-review'])
 
 /** The admission floor of one job kind (a resolved profile object has no kind: standard tier). */
 export function admissionFloor(jobKind) {
@@ -380,7 +381,10 @@ export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode
   const { requiredCap, minHeadroom = admissionFloor(jobKind), ...rest } = opts
   const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
   const tiered = { ...rest, minHeadroom }
-  const d = selectWithPlacementSpread(capable, resolveProfile(jobKind), jobKind, inflightByNode, tiered) // rank-only burst/benchmark spread
+  const pick = (ns) => selectWithPlacementSpread(ns, resolveProfile(jobKind), jobKind, inflightByNode, tiered) // rank-only spread
+  const base = pick(capable)
+  // Gate kinds score `local` minus its coordinator reserve (non-pool cores) against every admitted remote.
+  const d = GATE_PRIORITY_JOB_KINDS.includes(jobKind) ? scoreGatePlacement(capable, base, inflightByNode, pick) : base
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 
@@ -1352,7 +1356,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
   const store = leaseOpts.store ?? (fileOff ? (memoryLeaseStore ??= createMemoryLeaseStore()) : undefined)
   try {
-    return transactPlacement({ select, lease, jobKind: job, journal: !dryRun, ...leaseOpts, ...(store ? { store } : {}), now })
+    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, ...leaseOpts, ...(store ? { store } : {}), now })
+    for (const line of formatPlaceScores(res.decision, job)) process.stderr.write(`[pool-scheduler] ${line}\n`)
+    return res
   } catch (err) {
     const reason = err instanceof Error ? err.name : 'Error'
     process.stderr.write(`[pool-scheduler] POOL_LEASE_UNAVAILABLE job=${job} (${reason}: ${err?.message ?? err}); not placing\n`)

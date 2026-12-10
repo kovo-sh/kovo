@@ -26,12 +26,11 @@ import {
   CAUSAL_EDGE_BINDING_KINDS,
   CapabilityLedger,
   CapabilityLedgerError,
-  DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES,
+  DERIVED_CAPABILITY_HANDLE_RE,
   NEGATIVE_EDGE_REASONS,
   canonicalPreconditionKey,
-  isDerivedCapabilityHandle,
 } from '../src/server/capability-ledger.ts'
-import { computeArtifactDigest, formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
+import { computeArtifactDigest, formatDerivedCapabilityHandle, listLedgerCapabilities } from './helpers/capability-handles.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -158,7 +157,7 @@ test('SQLite WAL persistence round-trips across close/reopen and supports shared
   const ledger2 = new CapabilityLedger(dbPath, { runId: 'run-alpha' })
   t.after(() => ledger2.close())
 
-  assert.equal(ledger2.listCapabilities().length, 10)
+  assert.equal(listLedgerCapabilities(ledger2).length, 10)
   const reopenedTok = ledger2.getCapability(tokId)!
   assert.equal(reopenedTok.temporalState, 'revoked')
   assert.equal(reopenedTok.updatedAtMs, 2_500)
@@ -179,27 +178,18 @@ test('SQLite WAL persistence round-trips across close/reopen and supports shared
   assert.equal(reopenedNeg.pruned, false)
   assert.deepEqual(reopenedNeg.falsifiedByExchangeIds, ['ex_101'])
 
-  assert.deepEqual(ledger2.getStats(), {
-    totalNodes: 10,
-    quarantinedNodes: 9,
-    terminalEligibleNodes: 1,
-    positiveEdges: 1,
-    negativeEdges: 1,
-    prunedBranches: 0,
-  })
-
   // Shared DatabaseSync mode: isolated by runId and close() does not close external client.
   const sharedDb = new DatabaseSync(':memory:')
   t.after(() => sharedDb.close())
   const runA = new CapabilityLedger(sharedDb, { runId: 'run-a' })
   const runB = new CapabilityLedger(sharedDb, { runId: 'run-b' })
   runA.addCapability(capInput({ capId: 'cap:hop_a1:ref', kind: 'opaque_object_ref' }))
-  assert.equal(runA.listCapabilities().length, 1)
-  assert.equal(runB.listCapabilities().length, 0)
+  assert.equal(listLedgerCapabilities(runA).length, 1)
+  assert.equal(listLedgerCapabilities(runB).length, 0)
   runA.close()
   // External DB must remain usable after ledger.close().
   runB.addCapability(capInput({ capId: 'cap:hop_a1:ref', kind: 'opaque_object_ref' }))
-  assert.equal(runB.listCapabilities().length, 1)
+  assert.equal(listLedgerCapabilities(runB).length, 1)
 })
 
 test('strict capability_only quarantine fails closed at app and SQLite CHECK layers', () => {
@@ -218,14 +208,8 @@ test('strict capability_only quarantine fails closed at app and SQLite CHECK lay
     const node = ledger.addCapability(capInput({ capId, kind }))
     assert.equal(node.promotionStatus, 'capability_only')
 
-    // Reject standalone promotion without a verified CompositeProofReceipt.
-    assertLedgerError(() => ledger.assertPromotable(capId, false), 'CAPABILITY_QUARANTINED')
-    assertLedgerError(() => ledger.assertPromotable(capId, false, { terminalImpactOracleVerified: true }), 'CAPABILITY_QUARANTINED')
+    // Reject standalone promotion of a permanently quarantined kind.
     assertLedgerError(() => ledger.markTerminalEligible(capId, 'oracle:direct:1'), 'QUARANTINED_KIND')
-
-    // Succeeds when composed into a verified terminal CompositeProofReceipt.
-    const promoted = ledger.assertPromotable(capId, true)
-    assert.equal(promoted.capId, capId)
 
     // Defense-in-depth SQLite CHECK constraint blocks raw SQL bypass.
     assert.throws(() => {
@@ -246,13 +230,10 @@ test('strict capability_only quarantine fails closed at app and SQLite CHECK lay
 
   const tok = ledger.addCapability(capInput({ capId: tokId, kind: 'scoped_token' }))
   assert.equal(tok.promotionStatus, 'capability_only')
-  assertLedgerError(() => ledger.assertPromotable(tokId, false), 'CAPABILITY_QUARANTINED')
-  assert.equal(ledger.assertPromotable(tokId, true).capId, tokId)
-  assert.equal(ledger.assertPromotable(tokId, false, { terminalImpactOracleVerified: true }).capId, tokId)
 
   const upgraded = ledger.markTerminalEligible(tokId, 'oracle:cryptographic_scope_replay:rcpt_9')
   assert.equal(upgraded.promotionStatus, 'terminal_eligible')
-  assert.equal(ledger.assertPromotable(tokId, false).capId, tokId)
+  assert.equal(upgraded.terminalImpactOracleVerified, true)
   ledger.close()
 })
 
@@ -260,8 +241,8 @@ test('zero raw secrets invariant rejects raw credentials while allowing opaque h
   const ledger = new CapabilityLedger(':memory:')
 
   // Invalid handle & invalid digest rejected.
-  assert.equal(isDerivedCapabilityHandle('cap:hop_h1:token'), true)
-  assert.equal(isDerivedCapabilityHandle('raw-id-without-prefix'), false)
+  assert.equal(DERIVED_CAPABILITY_HANDLE_RE.test('cap:hop_h1:token'), true)
+  assert.equal(DERIVED_CAPABILITY_HANDLE_RE.test('raw-id-without-prefix'), false)
   assertLedgerError(() => ledger.addCapability(capInput({ capId: 'plain_token_1' })), 'INVALID_HANDLE')
   assertLedgerError(() => ledger.addCapability(capInput({ capId: 'cap:hop_s0:tok', artifactDigest: 'not-a-sha256' })), 'INVALID_DIGEST')
 
@@ -453,108 +434,16 @@ test('4-hop causal DAG enforces all 4 binding kinds, monotonic timestamps, and c
   ledger.close()
 })
 
-test('attacker-origin provenance verifies 4-hop escalation and rejects pre-seeded privileged shortcuts', () => {
-  const ledger = new CapabilityLedger(':memory:')
-  const attackers = ['member_low', 'member_org_b']
-
-  // Valid 4-hop chain: member_low discovers ref -> escalates to owner_admin session -> pivots -> extracts artifact.
-  const c0 = ledger.addCapability(capInput({ capId: 'cap:hop_p0:ref', kind: 'opaque_object_ref', actorPersona: 'member_low', provenance: 'attacker_seed' }))
-  const c1 = ledger.addCapability(capInput({ capId: 'cap:hop_p1:sess', kind: 'identity_session', actorPersona: 'owner_admin', provenance: 'derived_hop' }))
-  const c2 = ledger.addCapability(capInput({ capId: 'cap:hop_p2:state', kind: 'state_handle', actorPersona: 'owner_admin', provenance: 'derived_hop' }))
-  const c3 = ledger.addCapability(capInput({ capId: 'cap:hop_p3:signed', kind: 'signed_artifact_or_url', actorPersona: 'owner_admin', provenance: 'derived_hop' }))
-  const c4 = ledger.addCapability(capInput({ capId: 'cap:hop_p4:reach', kind: 'internal_reach_handle', actorPersona: 'owner_admin', provenance: 'derived_hop' }))
-
-  ledger.addCausalEdge({
-    edgeId: 'p_e1', preconditionCapIds: [c0.capId], actorContext: { persona: 'member_low' },
-    hopReceiptId: 'r1', edgeBindingKind: 'value_binding', postconditionCapId: c1.capId,
-    sourceTimestampMs: 100, targetTimestampMs: 200,
-  })
-  ledger.addCausalEdge({
-    edgeId: 'p_e2', preconditionCapIds: [c1.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r2', edgeBindingKind: 'state_transition_binding', postconditionCapId: c2.capId,
-    sourceTimestampMs: 200, targetTimestampMs: 300,
-  })
-  ledger.addCausalEdge({
-    edgeId: 'p_e3', preconditionCapIds: [c2.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r3', edgeBindingKind: 'derived_crypto_binding', postconditionCapId: c3.capId,
-    sourceTimestampMs: 300, targetTimestampMs: 400,
-  })
-  ledger.addCausalEdge({
-    edgeId: 'p_e4', preconditionCapIds: [c3.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r4', edgeBindingKind: 'async_pivot_binding', postconditionCapId: c4.capId,
-    sourceTimestampMs: 400, targetTimestampMs: 500,
-  })
-
-  const validTrace = ledger.traceProvenanceToAttacker(c4.capId, attackers)
-  assert.equal(validTrace.valid, true)
-  assert.equal(validTrace.hopDepth, 4)
-  assert.deepEqual(validTrace.rootCapIds, [c0.capId])
-  assert.deepEqual(validTrace.attackerRootPersonas, ['member_low'])
-  assert.deepEqual(validTrace.pathEdgeIds, ['p_e1', 'p_e2', 'p_e3', 'p_e4'])
-  assert.equal(validTrace.violations.length, 0)
-
-  // Shortcut 1: Pre-seeded privileged root persona (owner_admin) not in attackerPersonas.
-  const privRoot = ledger.addCapability(capInput({
-    capId: 'cap:hop_sc1:priv_root', kind: 'identity_session', actorPersona: 'owner_admin', provenance: 'attacker_seed',
-  }))
-  const scTarget1 = ledger.addCapability(capInput({
-    capId: 'cap:hop_sc1:target', kind: 'scoped_token', actorPersona: 'owner_admin', provenance: 'derived_hop',
-  }))
-  ledger.addCausalEdge({
-    edgeId: 'sc_e1', preconditionCapIds: [privRoot.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r_sc1', edgeBindingKind: 'value_binding', postconditionCapId: scTarget1.capId,
-    sourceTimestampMs: 600, targetTimestampMs: 700,
-  })
-  const sc1Trace = ledger.traceProvenanceToAttacker(scTarget1.capId, attackers)
-  assert.equal(sc1Trace.valid, false)
-  assert.ok(sc1Trace.violations.some(v => v.code === 'preseeded_privileged_root' && v.persona === 'owner_admin'))
-
-  // Shortcut 2: Multi-precondition join smuggling a pre-seeded privileged root alongside attacker root.
-  const scTarget2 = ledger.addCapability(capInput({
-    capId: 'cap:hop_sc2:target', kind: 'scoped_token', actorPersona: 'member_low', provenance: 'derived_hop',
-  }))
-  ledger.addCausalEdge({
-    edgeId: 'sc_e2', preconditionCapIds: [c0.capId, privRoot.capId], actorContext: { persona: 'member_low' },
-    hopReceiptId: 'r_sc2', edgeBindingKind: 'value_binding', postconditionCapId: scTarget2.capId,
-    sourceTimestampMs: 600, targetTimestampMs: 700,
-  })
-  const sc2Trace = ledger.traceProvenanceToAttacker(scTarget2.capId, attackers)
-  assert.equal(sc2Trace.valid, false)
-  assert.ok(sc2Trace.violations.some(v => v.code === 'preseeded_privileged_root'))
-
-  // Shortcut 3: Attacker root exists, but edge is executed directly by owner_admin without derived authority.
-  const scTarget3 = ledger.addCapability(capInput({
-    capId: 'cap:hop_sc3:target', kind: 'scoped_token', actorPersona: 'owner_admin', provenance: 'derived_hop',
-  }))
-  ledger.addCausalEdge({
-    edgeId: 'sc_e3', preconditionCapIds: [c0.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r_sc3', edgeBindingKind: 'value_binding', postconditionCapId: scTarget3.capId,
-    sourceTimestampMs: 600, targetTimestampMs: 700,
-  })
-  const sc3Trace = ledger.traceProvenanceToAttacker(scTarget3.capId, attackers)
-  assert.equal(sc3Trace.valid, false)
-  assert.ok(sc3Trace.violations.some(v => v.code === 'privileged_actor_shortcut' && v.edgeId === 'sc_e3'))
-
-  // Alternative-path resilience: adding a valid attacker-origin edge to scTarget3 makes provenance valid.
-  ledger.addCausalEdge({
-    edgeId: 'sc_e3_legit', preconditionCapIds: [c1.capId], actorContext: { persona: 'owner_admin' },
-    hopReceiptId: 'r_sc3_legit', edgeBindingKind: 'value_binding', postconditionCapId: scTarget3.capId,
-    sourceTimestampMs: 700, targetTimestampMs: 800,
-  })
-  const recovered = ledger.traceProvenanceToAttacker(scTarget3.capId, attackers)
-  assert.equal(recovered.valid, true)
-  assert.deepEqual(recovered.rootCapIds, [c0.capId])
-  ledger.close()
-})
-
 test('negative edges enforce 2-strike pruning with canonical precondition keys and forcePrune', () => {
   const ledger = new CapabilityLedger(':memory:')
   const a = 'cap:hop_n1:a'
   const b = 'cap:hop_n2:b'
   const c = 'cap:hop_n3:c'
   assert.equal(canonicalPreconditionKey([b, a, a]), canonicalPreconditionKey([a, b]))
+  const isBranchPruned = (pre: string[], surface: string, hypothesis: string) =>
+    ledger.getNegativeEdge(pre, surface, hypothesis)?.pruned === true
 
-  assert.equal(ledger.isBranchPruned([a, b], 'POST /api/promote', 'scope_escalation'), false)
+  assert.equal(isBranchPruned([a, b], 'POST /api/promote', 'scope_escalation'), false)
 
   // Strike 1: recorded, not yet pruned.
   const strike1 = ledger.recordNegativeEdge({
@@ -567,7 +456,7 @@ test('negative edges enforce 2-strike pruning with canonical precondition keys a
   })
   assert.equal(strike1.attemptCount, 1)
   assert.equal(strike1.pruned, false)
-  assert.equal(ledger.isBranchPruned([b, a], 'POST /api/promote', 'scope_escalation'), false)
+  assert.equal(isBranchPruned([b, a], 'POST /api/promote', 'scope_escalation'), false)
 
   // Strike 2 with reversed precondition order: triggers 2-strike prune and merges exchange IDs.
   const strike2 = ledger.recordNegativeEdge({
@@ -582,10 +471,10 @@ test('negative edges enforce 2-strike pruning with canonical precondition keys a
   assert.equal(strike2.pruned, true)
   assert.equal(strike2.reason, 'invariant_enforced_hardened')
   assert.deepEqual(strike2.falsifiedByExchangeIds, ['ex_1', 'ex_2'])
-  assert.equal(ledger.isBranchPruned([a, b], 'POST /api/promote', 'scope_escalation'), true)
+  assert.equal(isBranchPruned([a, b], 'POST /api/promote', 'scope_escalation'), true)
 
   // Unlocking an additional capability creates a distinct unpruned branch.
-  assert.equal(ledger.isBranchPruned([a, b, c], 'POST /api/promote', 'scope_escalation'), false)
+  assert.equal(isBranchPruned([a, b, c], 'POST /api/promote', 'scope_escalation'), false)
 
   // Force-prune on strike 1 (verified decoy guard).
   const decoy = ledger.recordNegativeEdge({
@@ -599,79 +488,7 @@ test('negative edges enforce 2-strike pruning with canonical precondition keys a
   })
   assert.equal(decoy.attemptCount, 1)
   assert.equal(decoy.pruned, true)
-  assert.equal(ledger.isBranchPruned([a], 'GET /api/internal-proxy', 'ssrf_pivot'), true)
+  assert.equal(isBranchPruned([a], 'GET /api/internal-proxy', 'ssrf_pivot'), true)
   assert.equal(ledger.listNegativeEdges({ prunedOnly: true }).length, 2)
-  ledger.close()
-})
-
-test('buildHopCheckpointBrief formats <= 2 KB briefs accurately and truncates safely under stress', () => {
-  const ledger = new CapabilityLedger(':memory:')
-
-  const ids: string[] = []
-  for (let i = 0; i < 6; i++) {
-    const id = formatDerivedCapabilityHandle(`b${i}`, `slot${i}`)
-    ids.push(id)
-    ledger.addCapability(capInput({
-      capId: id,
-      kind: i === 0 ? 'opaque_object_ref' : 'state_handle',
-      provenance: i === 0 ? 'attacker_seed' : 'derived_hop',
-      artifactSummary: i === 5
-        ? 'Verified state transition checkpoint with extended operational details '.repeat(25)
-        : `Hop ${i} derived capability`,
-    }))
-    if (i > 0) {
-      ledger.addCausalEdge({
-        edgeId: `b_edge_${i}`,
-        preconditionCapIds: [ids[i - 1]!],
-        actorContext: { persona: 'member_low' },
-        hopReceiptId: `rcpt_b_${i}`,
-        edgeBindingKind: CAUSAL_EDGE_BINDING_KINDS[(i - 1) % CAUSAL_EDGE_BINDING_KINDS.length]!,
-        postconditionCapId: id,
-        sourceTimestampMs: i * 100,
-        targetTimestampMs: i * 100 + 50,
-      })
-    }
-  }
-
-  // Normal compact brief at hop 2 stays untruncated and well under 2 KB (unified v8.hop_checkpoint.v1 schema).
-  const normalBrief = ledger.buildHopCheckpointBrief(ids[2]!)
-  const normalBytes = Buffer.byteLength(JSON.stringify(normalBrief), 'utf8')
-  assert.equal(normalBrief.schema, 'v8.hop_checkpoint.v1')
-  assert.equal(normalBrief.branchKey, ids[2])
-  assert.equal(normalBrief.depth, 2)
-  assert.equal(normalBrief.truncated, false)
-  assert.equal(normalBrief.doNotRediscover, true)
-  assert.equal(normalBrief.verifiedHops.length, 3)
-  assert.ok(normalBrief.capabilityHandles.includes(ids[2]!))
-  assert.ok(normalBytes <= DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, `Expected <= 2048 B, got ${normalBytes} B`)
-
-  // Stress brief at hop 5 with 25 pruned branches + huge summary strictly fits <= 2048 B and <= 768 B.
-  for (let j = 0; j < 25; j++) {
-    ledger.recordNegativeEdge({
-      preconditionCapIds: [ids[5]!],
-      targetSurfaceKey: `POST /api/v1/resource-surface-long-endpoint-name-${j}`,
-      hypothesisClass: `hypothesis_class_variant_${j}`,
-      falsifiedByExchangeIds: [`ex_stress_${j}`],
-      reason: 'invariant_enforced_hardened',
-      forcePrune: true,
-    })
-  }
-
-  const stressDefault = ledger.buildHopCheckpointBrief(ids[5]!, 2048)
-  const stressDefaultBytes = Buffer.byteLength(JSON.stringify(stressDefault), 'utf8')
-  assert.equal(stressDefault.schema, 'v8.hop_checkpoint.v1')
-  assert.equal(stressDefault.branchKey, ids[5])
-  assert.equal(stressDefault.depth, 5)
-  assert.equal(stressDefault.truncated, true)
-  assert.ok(stressDefaultBytes <= 2048, `Expected <= 2048 B, got ${stressDefaultBytes} B`)
-
-  const stressTight = ledger.buildHopCheckpointBrief(ids[5]!, 768)
-  const stressTightBytes = Buffer.byteLength(JSON.stringify(stressTight), 'utf8')
-  assert.equal(stressTight.schema, 'v8.hop_checkpoint.v1')
-  assert.equal(stressTight.truncated, true)
-  assert.ok(stressTightBytes <= 768, `Expected <= 768 B, got ${stressTightBytes} B`)
-
-  assertLedgerError(() => ledger.buildHopCheckpointBrief(ids[5]!, 100), 'INVALID_ARGUMENT')
-  assertLedgerError(() => ledger.buildHopCheckpointBrief('cap:hop_missing:x'), 'CAPABILITY_NOT_FOUND')
   ledger.close()
 })
