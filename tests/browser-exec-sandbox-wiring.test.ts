@@ -151,7 +151,11 @@ function host() {
         redirect: 'manual',
         signal,
       })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
     browserPort: { kind: 'bound', port: runtime },
   })
@@ -172,11 +176,17 @@ const HOST_MINTED = "kovo.mint('browserExecNonce')"
 describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -> recorded attestations -> kernel', () => {
   it('confirms the vulnerable twin and rejects the escaped clean twin (0 FP)', async () => {
     twin = 'vulnerable'
-    const tp = await host().runProofScript({ oracle: 'xss_stored', script: storedXssScript(HOST_MINTED) })
+    const tp = await host().runProofScript({
+      oracle: 'xss_stored',
+      script: storedXssScript(HOST_MINTED),
+    })
     assert.equal(tp.confirmed, true, JSON.stringify(tp))
 
     twin = 'clean'
-    const fp = await host().runProofScript({ oracle: 'xss_stored', script: storedXssScript(HOST_MINTED) })
+    const fp = await host().runProofScript({
+      oracle: 'xss_stored',
+      script: storedXssScript(HOST_MINTED),
+    })
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     // The kernel itself rejects: the planted payload never executed, so no isolated-binding witness exists.
     assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
@@ -193,7 +203,11 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
   })
 
   it('fails closed on unknown option keys and on a role without an armed nonce', async () => {
-    for (const opts of ["{ rol: 'probe' }", "{ role: 'probe' }", "{ attestationNonce: kovo.mint('browserExecNonce'), role: 'twin' }"]) {
+    for (const opts of [
+      "{ rol: 'probe' }",
+      "{ role: 'probe' }",
+      "{ attestationNonce: kovo.mint('browserExecNonce'), role: 'twin' }",
+    ]) {
       const r = await host().runProofScript({
         oracle: 'xss_stored',
         script: `await kovo.browser.visit('alice', '/comments/x', ${opts})`,

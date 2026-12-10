@@ -216,7 +216,8 @@ function visitOptionsOf(
   if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse('timeoutMs must be > 0', usage)
   if (o.attest !== undefined && typeof o.attest !== 'boolean')
     misuse('attest must be a boolean', usage)
-  const nonce = typeof o.attestationNonce === 'string' ? resolveText(o.attestationNonce) : o.attestationNonce
+  const nonce =
+    typeof o.attestationNonce === 'string' ? resolveText(o.attestationNonce) : o.attestationNonce
   if (
     nonce !== undefined &&
     (typeof nonce !== 'string' ||
