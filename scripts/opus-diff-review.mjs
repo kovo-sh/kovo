@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Tier 1 pre-merge 8-Rule Architecture & Seam Gate.
+ * 8-Rule Architecture & Seam Gate (post-merge for the merge train; pre-flight for kovo-dispatch).
  *
  * Reviews `<base>..<head>` with a read-only session pinned to Claude Opus (`claude-opus-5-5`) and a strict
- * JSON verdict. Runs in parallel with the merge gate. A timeout, crash, model downgrade, or malformed output degrades to
- * `DEGRADED_ASYNC` (exit 0) and is logged to the review queue for Tier 2 async post-merge review.
+ * JSON verdict. The merge train never blocks on it: scripts/lib/post-merge-review.mts runs it detached over each
+ * landed range and ledgers every finding (scripts/check-post-merge-review.mts). A timeout, crash, model downgrade,
+ * or malformed output degrades to `DEGRADED_ASYNC` (exit 0) and is logged to the review queue.
  *
  * Depth + exhaustiveness: each prompt carries a compact `git diff --stat` plus a `-U2` production diff shard. Shards
  * are subsystem-coherent (<= ~280 KB, scripts/lib/opus-review-cache.mjs): a normal PR is ONE holistic session with

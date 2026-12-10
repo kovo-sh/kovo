@@ -6,7 +6,7 @@
  *   - each leg's pass/fail (and a crashed leg subshell) propagates into the combined JSON and the exit code;
  *   - SIGTERM tears down both legs' process groups (the org-sim runner's own teardown trap runs; no orphans).
  * Hermetic: a temp copy of the runner over fake suites, a fake org-sim runner, fake `npm`/`docker` on PATH and a
- * stub kernel-review checker. No Docker, no Playwright, no network. Fakes append `<name> <start|end> <ms>` events.
+ * stub kernel-review checker, and the real post-merge review checker over a temp ledger. No Docker, no Playwright, no network. Fakes append `<name> <start|end> <ms>` events.
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -123,6 +123,8 @@ function fixture(): { dir: string; env: NodeJS.ProcessEnv; events: string } {
     join(dir, 'scripts', 'check-kernel-review.ts'),
     `process.stdout.write(JSON.stringify({ ok: true, open: [], closed: [], violations: [], window: 'fixture' }) + '\\n')\n`,
   )
+  for (const rel of ['check-post-merge-review.mts', 'lib/post-merge-review-ledger.mts'])
+    write(join(dir, 'scripts', rel), readFileSync(join(ROOT, 'scripts', rel), 'utf8'))
   write(join(dir, 'tests', 'v9-phase0-and-multi-origin.test.ts'), fakeSuite('unit0'))
   write(join(dir, 'tests', 'v9-durable-transcript.test.ts'), fakeSuite('unit1'))
   write(
@@ -188,6 +190,7 @@ case "$1" in info|compose) exit 0 ;; image) exit 1 ;; *) echo "fake docker: unex
     PATH: `${bin}:${process.env.PATH}`,
     FAKE_EVENTS: events,
     FAKE_LEG_MS: '1200',
+    KOVO_GATE_STATE_DIR: join(dir, 'state'),
   }
   return { dir, env, events }
 }
@@ -327,6 +330,37 @@ test('a failing Layer 2 runner fails only layer2 and the combined verdict (exit 
   assert.equal(r.json.layer2.passed, false)
   assert.equal(r.json.layer2.runnerExit, 1)
   assert.equal(r.json.passed, false)
+})
+
+test('an open post-merge Opus P0 fails the combined verdict closed until it is closed (exit 1)', () => {
+  const f = fixture()
+  const ledger = join(f.dir, 'state', 'post-merge-reviews.jsonl')
+  const p0 = {
+    kind: 'finding',
+    id: 'pmr-abc',
+    severity: 'P0',
+    ruleId: 'R1',
+    file: 'src/a.ts',
+    line: 3,
+    proof: 'p',
+  }
+  write(ledger, `${JSON.stringify({ ...p0, branch: 'agents/x', status: 'open', ts: 'now' })}\n`)
+  const r = runFixture(f, [], { FAKE_LEG_MS: '200' })
+  assert.equal(r.status, 1)
+  assert.equal(r.json.layer1.passed, true)
+  assert.equal(r.json.layer2.passed, true)
+  assert.equal(r.json.postMergeReview.passed, false)
+  assert.deepEqual(r.json.postMergeReview.openP0, [
+    { id: 'pmr-abc', ruleId: 'R1', branch: 'agents/x', file: 'src/a.ts', line: 3 },
+  ])
+  assert.equal(r.json.passed, false)
+  write(
+    ledger,
+    `${readFileSync(ledger, 'utf8')}${JSON.stringify({ kind: 'close', id: 'pmr-abc', by: 'f00d', ts: 'later' })}\n`,
+  )
+  const closed = runFixture(f, ['--dry-run'])
+  assert.equal(closed.json.postMergeReview.passed, true)
+  assert.equal(closed.json.postMergeReview.openP0Count, 0)
 })
 
 test('a failing Layer 1 E2E fails only layer1 and the combined verdict (exit 1)', () => {

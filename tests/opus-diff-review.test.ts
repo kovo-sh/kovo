@@ -1,5 +1,5 @@
 /**
- * scripts/opus-diff-review.mjs — 8-Rule Opus seam gate — and its parallel wiring in scripts/merge-batch.mjs.
+ * scripts/opus-diff-review.mjs — 8-Rule Opus seam gate — and its post-merge wiring in scripts/merge-batch.mjs.
  * Hermetic: temp git repos, reviewer stubs, and PATH shims. Zero network.
  */
 import { describe, test, type TestContext } from 'node:test'
@@ -651,9 +651,9 @@ describe('opus-diff-review prompt budget', () => {
   })
 })
 
-describe('merge-batch Opus review', () => {
+describe('merge-batch post-merge Opus review (detached, ledgered; never blocks the landing)', () => {
   const withStub = (t: TestContext, stub: string, mode: string, calls: string) => {
-    const env = withEnv({ KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls })
+    const env = withEnv({ KOVO_OPUS_REVIEW_CMD: `node ${stub}`, STUB_MODE: mode, STUB_CALLS: calls, KOVO_NO_OPUS_REVIEW: '0' })
     t.after(() => env[Symbol.dispose]())
   }
   const branchRepo = (t: TestContext, branches: Record<string, Record<string, string>>) => {
@@ -662,11 +662,20 @@ describe('merge-batch Opus review', () => {
     env.git('checkout', '-q', 'main')
     return env
   }
+  const stateOf = (env: ReturnType<typeof setup>) => join(env.aux, 'state')
   const run = (env: ReturnType<typeof setup>, branches: string[], deps: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
-    mb.runMergeBatch({ repo: env.repo, branches, base: 'main', remoteGate: 'off', stateDir: join(env.aux, 'state'), ...extra },
+    mb.runMergeBatch({ repo: env.repo, branches, base: 'main', remoteGate: 'off', stateDir: stateOf(env), ...extra },
       { kernelReview: () => ({ ok: true }), skipSync: true, gate: async () => ({ ok: true, host: 'mock' }), ...deps })
+  /** Wait for the detached review child's terminal ledger record (review_done / review_error). */
+  const settledLedger = async (stateDir: string) => {
+    const file = join(stateDir, 'post-merge-reviews.jsonl')
+    const read = () => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+    for (let i = 0; i < 80 && !read().some((r) => r.kind === 'review_done' || r.kind === 'review_error'); i++)
+      await new Promise((r) => setTimeout(r, 50))
+    return read()
+  }
 
-  test('rush merge-batch CLI invokes pinned Claude Opus and labels its verdict', (t) => {
+  test('rush merge-batch CLI lands first, then the detached review invokes pinned Claude Opus once', async (t) => {
     assert.equal(mb.parseArgs(['a', '--review-model=opus']).reviewModel, 'opus')
     assert.throws(() => mb.parseArgs(['a', '--review-model', 'sol-fast']), /--review-model must be opus/)
     const env = setup(t)
@@ -685,62 +694,53 @@ describe('merge-batch Opus review', () => {
     assert.equal(result.status, 0, result.stderr || result.error?.message || 'merge-batch exited without a diagnostic')
     const summary = JSON.parse(result.stdout)
     assert.deepEqual(summary.merged, ['feature'])
-    assert.match(summary.results[0].note, /opus=PASS/)
     assert.equal(env.git('rev-parse', 'review-base'), tip)
+    assert.equal(summary.postMergeReview.started, true)
+    const ledger = await settledLedger(env.aux)
+    assert.ok(ledger.some((r) => r.kind === 'review_done' && r.verdict === 'PASS'), JSON.stringify(ledger))
     const calls = reviewer.claudeCalls()
     assert.equal(calls.length, 1)
     assertPinnedClaude(calls[0])
     assert.equal(reviewer.usedCodex(), false)
   })
 
-  test('P0 ejects ONLY the blamed branch; the clean sibling still lands', async (t) => {
+  test('a P0 never ejects: both branches land and the ledger blames ONLY the offending branch', async (t) => {
     const env = branchRepo(t, { good: { 'src/good.ts': 'export const g = 1\n' }, bad: { 'src/bad.ts': 'export const b = 1\n' } })
     withStub(t, env.stub, 'blame', join(env.aux, 'calls.txt'))
     const s = await run(env, ['good', 'bad'])
-    assert.deepEqual(s.merged, ['good'])
-    const byName = Object.fromEntries(s.results.map((r: { branch: string }) => [r.branch, r]))
-    assert.equal(byName.bad.status, 'BLOCKED_OPUS_REVIEW')
-    assert.match(byName.bad.note, /R3 src\/bad\.ts:3/)
-    assert.match(byName.good.note, /opus=PASS/)
-    assert.deepEqual(s.opusFindings.map((f: { branch: string }) => f.branch), ['bad'])
-    assert.equal(s.opusFindings[0].findings[0].ruleId, 'R3')
-    assert.equal(s.gateCalls, 2)
-    const main = env.git('rev-parse', 'main')
-    assert.equal(spawnSync('git', ['cat-file', '-e', `${main}:src/good.ts`], { cwd: env.repo }).status, 0)
-    assert.notEqual(spawnSync('git', ['cat-file', '-e', `${main}:src/bad.ts`], { cwd: env.repo }).status, 0)
-    assert.match(mb.formatTable(s), /opus-review P0 findings: \[\{"branch":"bad"/)
+    assert.deepEqual(s.merged, ['good', 'bad'])
+    assert.deepEqual(s.opusFindings, [])
+    assert.equal(s.gateCalls, 1)
+    assert.equal(s.postMergeReview.started, true)
+    assert.match(mb.formatTable(s), /post-merge review started rv-/)
+    const findings = (await settledLedger(stateOf(env))).filter((r) => r.kind === 'finding')
+    assert.deepEqual(findings.map((f) => [f.severity, f.ruleId, f.file, f.branch, f.status]), [['P0', 'R3', 'src/bad.ts', 'bad', 'open']])
+    assert.equal(findings[0].proof, 'stub proof')
   })
 
-  test('unattributable P0 ejects the whole batch cleanly', async (t) => {
+  test('failed gates start no review; a crashed reviewer after a landing is a review_error record', async (t) => {
     const env = branchRepo(t, { a: { 'src/a.ts': '1\n' }, b: { 'src/b.ts': '2\n' } })
-    const s = await run(env, ['a', 'b'], { opusReview: async () => ({ verdict: 'BLOCK', findings: [{ severity: 'P0', ruleId: 'R5', file: 'src/elsewhere.ts', overridden: false }] }) })
-    assert.deepEqual(s.merged, [])
-    for (const r of s.results) assert.equal(r.status, 'BLOCKED_OPUS_REVIEW')
-  })
-
-  test('failed gates skip review and DEGRADED_ASYNC still lands after a passing gate', async (t) => {
-    const env = branchRepo(t, { a: { 'src/a.ts': '1\n' }, b: { 'src/b.ts': '2\n' } })
-    let reviews = 0
-    const gate = async () => ({ ok: false, host: 'mock' })
-    const opusReview = async () => { reviews += 1; return { verdict: 'DEGRADED_ASYNC', reason: 'timeout', findings: [] } }
-    const s = await run(env, ['a', 'b'], { gate, opusReview })
-    assert.equal(reviews, 0)
+    const postMergeReview = () => assert.fail('no landing, no review')
+    const s = await run(env, ['a', 'b'], { gate: async () => ({ ok: false, host: 'mock' }), postMergeReview })
     assert.deepEqual(s.failed, ['a', 'b'])
+    assert.equal(s.postMergeReview, undefined)
     const env2 = branchRepo(t, { c: { 'src/c.ts': '3\n' } })
-    const s2 = await run(env2, ['c'], { opusReview })
-    assert.equal(reviews, 1)
-    assert.match(s2.results[0].note, /opus=DEGRADED_ASYNC/)
+    withStub(t, env2.stub, 'crash', join(env2.aux, 'calls.txt'))
+    const s2 = await run(env2, ['c'])
     assert.deepEqual(s2.merged, ['c'])
+    const errors = (await settledLedger(stateOf(env2))).filter((r) => r.kind === 'review_error')
+    assert.equal(errors.length, 1)
+    assert.match(errors[0].reason, /exit 3/)
   })
 
   test('--no-opus-review and KOVO_NO_OPUS_REVIEW=1 disable the review', async (t) => {
     assert.equal(mb.parseArgs(['x', '--no-opus-review']).opusReview, false)
     const env = branchRepo(t, { a: { 'src/a.ts': '1\n' } })
-    const opusReview = () => { throw new Error('review must not run') }
-    assert.deepEqual((await run(env, ['a'], { opusReview }, { opusReview: false })).merged, ['a'])
+    const postMergeReview = () => { throw new Error('review must not run') }
+    assert.deepEqual((await run(env, ['a'], { postMergeReview }, { opusReview: false })).merged, ['a'])
     const env2 = branchRepo(t, { b: { 'src/b.ts': '1\n' } })
     using _env = withEnv({ KOVO_NO_OPUS_REVIEW: '1' })
-    assert.deepEqual((await run(env2, ['b'], { opusReview })).merged, ['b'])
+    assert.deepEqual((await run(env2, ['b'], { postMergeReview })).merged, ['b'])
   })
 
   test('test-only batch fast-skips in-process without spawning the reviewer', async (t) => {
@@ -749,7 +749,8 @@ describe('merge-batch Opus review', () => {
     withStub(t, env.stub, 'crash', calls)
     const s = await run(env, ['a'])
     assert.deepEqual(s.merged, ['a'])
-    assert.match(s.results[0].note, /opus=SKIP/)
+    assert.equal(s.postMergeReview.skipped, 'no_prod_files')
     assert.equal(existsSync(calls), false)
+    assert.equal(existsSync(join(stateOf(env), 'post-merge-reviews.jsonl')), false)
   })
 })
