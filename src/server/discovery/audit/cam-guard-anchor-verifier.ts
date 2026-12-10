@@ -441,7 +441,9 @@ export type CamGuardAnchorResolution =
 /**
  * Auto-resolve `operationKey`'s white-box route guard: the policy model's verified `whitebox_guard_premise` site
  * (`resolveVerifiedRolePremise`), then the SAME `file:line` AST verification an explicit `--guard-anchor` gets, so only
- * a guard whose resolved body has a live deny exit binds. Sibling / schema premises never auto-bind (fail closed).
+ * a guard whose resolved body has a live deny exit binds. OpenAPI / SDL `schema_role_annotation` premises are advisory
+ * targeting only: they are stripped BEFORE resolution, so a schema annotation can neither license a binding nor block one
+ * (by out-ranking or shadowing the operation's own verified guard, or by vetoing its multiplexed sibling group).
  */
 function resolveCamGuardAnchor(
   root: string,
@@ -449,7 +451,9 @@ function resolveCamGuardAnchor(
   operationKey: string,
   count: CountCamGuard,
 ): CamGuardAnchorResolution {
-  const hit = resolveVerifiedRolePremise(policyContext().model, operationKey)
+  const model = policyContext().model
+  const behavioral = model.rolePremises.filter(p => p.kind !== 'schema_role_annotation')
+  const hit = resolveVerifiedRolePremise({ ...model, rolePremises: behavioral }, operationKey)
   if (!hit) return { kind: 'unresolved', reason: 'no_verified_route_guard' }
   if (hit.kind === 'sibling_handler_premise')
     return resolveAttestedSiblingGuard(root, policyContext, hit, operationKey, count)

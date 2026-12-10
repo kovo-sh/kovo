@@ -15,7 +15,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { collectVacuousGuardNames, maskDeadCode } from '../src/server/discovery/audit/guard-body-liveness.ts'
+import { collectVacuousGuardNames } from '../src/server/discovery/audit/guard-body-liveness.ts'
+import { maskDeadCode } from '../src/server/discovery/audit/dead-code-mask.ts'
 import { nestGuardShape } from '../src/server/discovery/audit/policy-callee-guards.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
