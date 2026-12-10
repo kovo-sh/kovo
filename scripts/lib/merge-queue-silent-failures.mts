@@ -128,23 +128,6 @@ export interface SilentFailures {
   silentFailureCount: number
 }
 
-/** `<gate state>/dispatch-rejections.jsonl` for `env` (kovo-state-dir `gate` location, as `--status`). */
-export function dispatchRejectionsPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(resolveKovoStatePath('gate', env), DISPATCH_REJECTIONS_FILE)
-}
-
-/** Append one dated rejection record (mode 600) so `merge-queue-daemon --status` surfaces it; returns the path. */
-export function appendDispatchRejection(
-  record: Record<string, unknown>,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  const file = dispatchRejectionsPath(env)
-  mkdirSync(dirname(file), { recursive: true })
-  const ts = typeof record.ts === 'string' ? record.ts : new Date().toISOString()
-  appendFileSync(file, `${JSON.stringify({ ...record, ts })}\n`, { mode: 0o600 })
-  return file
-}
-
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 
 /** Branch-less jobs (`--out` only) are recorded under this placeholder branch. */
