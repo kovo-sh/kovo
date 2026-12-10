@@ -39,12 +39,15 @@ import { buildV9LiveSeam } from '../engine/live-adapters.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal } from '../engine/proxy-grid.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
-import { createLlmTurnSource } from '../orchestration/run-session-turn-sources.ts'
+import {
+  createLlmTurnSource,
+  sessionSeamRunFields,
+} from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
 import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { disposeRunScope } from '../run-disposers.ts'
-import { projectReposDir } from '../remediation/github-connector.ts'
+import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { runTokenTelemetrySignalCounters } from '../runtime/llm/token-telemetry.ts'
 import type { Run, Store } from '../store.ts'
@@ -539,7 +542,13 @@ export async function createInProcessExecutionSeam(
     await releaseCell()
     throw err
   }
-  const source = createLlmTurnSource()
+  // Workload scaling parity with `Execution`: the cell's real approved hosts + mounted repos (no operator override).
+  const concurrency = {
+    approvedHosts: () =>
+      new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)).size,
+    mountedRepos: () => listMountedRepos(projectReposDir(storage.directory, run.projectId)).length,
+  }
+  const source = createLlmTurnSource(concurrency)
   let session: RunSession | null = null
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
@@ -549,7 +558,10 @@ export async function createInProcessExecutionSeam(
       principals: { value: declared.principals },
       scopePolicy: { value: declared.scopePolicy },
     }) as RunSession
-    const seam = buildV9LiveSeam(bound)
+    const seam: V9Option7ExecutionSeam = {
+      ...buildV9LiveSeam(bound),
+      ...sessionSeamRunFields(bound, concurrency),
+    }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
     const contract = resolveCodingSwarmSeamContract(seam, opts.target)
     if ((opts.repo.kind === 'whitebox') !== (contract.repo.kind === 'mounted'))

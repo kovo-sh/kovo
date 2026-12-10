@@ -88,6 +88,13 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly followRedirects?: boolean
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
+  /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
+  readonly quiesce?: V9QuiesceHold
+}
+/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
+export interface V9QuiesceHold {
+  readonly workerId: string
+  readonly leaseToken: string
 }
 export interface V9WebSocketRequest {
   readonly origin: string
@@ -283,7 +290,10 @@ export function toBrokerRequest(
       ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       runId: e.run.id,
-      assignmentId: e.assignmentId,
+      // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
+      ...(req.quiesce
+        ? { assignmentId: req.quiesce.workerId, leaseToken: req.quiesce.leaseToken }
+        : { assignmentId: e.assignmentId }),
       scopeRevision: e.run.scopeRevision,
       secrets: e.secrets,
       onRawResponse: onRaw,

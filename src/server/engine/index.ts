@@ -6,6 +6,8 @@
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
+import type { RequestBroker } from '../boundary/transport/broker.ts'
+import type { KovoConcurrencyTopology } from '../core/ports/kovo-scan-runtime.ts'
 import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
 import type { DataAccessObligation, GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
@@ -82,8 +84,25 @@ export interface V9SeamLlm {
   readonly contextWindow: number
 }
 
+/**
+ * C47-MWPI W1-S5: the run broker's prove-round custody. A proof round holds an `EXCLUSIVE_PROVE` quiesce lease per
+ * origin under `workerId` (its hops carry the token) and round end releases the lease + the round's session jar.
+ */
+export interface V9ProveRoundBroker {
+  /** Barrier worker identity of the seam's prove hops (the session assignment the seam transport sends as). */
+  readonly workerId: string
+  readonly broker: Pick<
+    RequestBroker,
+    'acquireQuiesceLease' | 'releaseQuiesceLease' | 'releaseRoundSessionJar'
+  >
+}
+
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
+  /** Root Agent sub-worker topology (operator `workerConcurrencyOverride` -> `explicitOverride`); absent => scaled. */
+  readonly concurrencyTopology?: KovoConcurrencyTopology
+  /** Prove-round quiesce lease + session-jar custody on the run broker (absent => counted, per-hop leases only). */
+  readonly v9ProveRoundBroker?: V9ProveRoundBroker | null
   /** The run's live LLM port: its ONE turn driver + the tactical pool's model and effective context window. */
   readonly v9Llm?: V9SeamLlm | null
   readonly v9Transport?: Option7HttpTransport | null

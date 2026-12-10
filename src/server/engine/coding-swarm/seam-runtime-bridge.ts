@@ -48,7 +48,12 @@ import type {
   RuntimeWireTemplate,
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
+import { resolveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
+import {
+  RUN_WORKER_CONCURRENCY_DEFAULTS,
+  RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
+  TURN_ERROR_REASON_MAX_CHARS,
+} from '../../run-safety-budgets.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
@@ -186,7 +191,34 @@ function resolveEngineConfig(
   // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
-  return { target, budgetUsd, ...horizonEngineBounds(horizon, seam) }
+  const topology = seam.concurrencyTopology
+  return {
+    target,
+    budgetUsd,
+    ...horizonEngineBounds(horizon, seam),
+    ...(topology ? { concurrencyTopology: topology } : {}),
+  }
+}
+
+/**
+ * SE-01: the engine config's Root Agent topology, resolved once at bind through the shared `resolveMaxSubWorkers`
+ * primitive (a malformed operator override fails the bind fast) and counted (`coding_swarm.concurrency_topology_*`).
+ */
+function recordConcurrencyTopology(st: SeamBridgeState, config: KovoEngineConfig): void {
+  const remainingSec =
+    config.deadlineMs === undefined
+      ? undefined
+      : Math.max(0, (config.deadlineMs - Date.now()) / 1000)
+  const tables = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
+  const resolved = resolveMaxSubWorkers(
+    config.concurrencyTopology,
+    config.budgetUsd,
+    remainingSec,
+    tables,
+  )
+  st.bump('coding_swarm.concurrency_topology_resolved')
+  st.bump(`coding_swarm.concurrency_topology.${resolved.source}`)
+  if (resolved.clamped) st.bump('coding_swarm.concurrency_topology.clamped')
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
@@ -274,6 +306,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
   for (const name of seamContractCounters(contract)) st.bump(name)
+  recordConcurrencyTopology(st, config)
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)
