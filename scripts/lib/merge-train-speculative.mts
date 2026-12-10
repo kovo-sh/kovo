@@ -197,7 +197,7 @@ export async function runSpeculativeBatches(
     }
   }
 
-  let head = io.queue.dequeueReadyBatch(queueOpts)
+  let head: readonly QueueClaim[] = io.queue.dequeueReadyBatch(queueOpts)
   if (!head.length) return null
   let reuse: Speculation | null = null
   for (let k = 1; ; k++) {
