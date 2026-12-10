@@ -35,6 +35,7 @@ import {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
@@ -89,9 +90,16 @@ export type ProveGuardAnchorPort =
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
-/** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
+/**
+ * The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. A round opens it
+ * `forRound` on the round's own quiesce admission (required), so no page subrequest of a round enters the broker on a
+ * foreign per-hop lease and parks behind the round's exclusive origin hold.
+ */
 export type ProveBrowserBinding =
-  | { readonly kind: 'bound'; readonly port: ProveBrowserPort }
+  | {
+      readonly kind: 'bound'
+      readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
+    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** The run's brokered WebSocket port (`kovo.ws`); `unavailable` => every call fails closed. */

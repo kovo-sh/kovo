@@ -102,7 +102,7 @@ describe('kovo.browser anonymous persona parity with kovo.http', () => {
       targetOrigin: ORIGIN,
       personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
-      browserPort: { kind: 'bound', port },
+      browserPort: { kind: 'bound', forRound: () => port },
     })
     const ok = await host.runExploreScript({
       script: `const v = await kovo.browser.visit('anonymous', '/')

@@ -11,6 +11,7 @@ import {
   newProveRoundBindings,
 } from './prove-explicit-bindings.ts'
 import { createRoundCallGate } from './prove-round-lifecycle.ts'
+import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
@@ -136,6 +137,7 @@ export function openRoundSandbox(
       signal: state.signal,
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
       custody: roundBrowserCustody(state, core.targetOrigin),
+      quiesceOf: roundBrowserQuiesceOf(core, state),
     }),
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
     storedCompute: kovoStoredComputeApi({

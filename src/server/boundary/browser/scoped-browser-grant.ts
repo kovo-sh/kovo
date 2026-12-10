@@ -27,7 +27,7 @@ import type {
   BrowserVisitResult,
 } from './scoped-browser-types.ts'
 import { openBrowserScratchVisit, type BrowserScratchVisit } from './har-scratch-sink.ts'
-import { isXhrRecord } from './wire-tap.ts'
+import { isXhrRecord, type BrowserQuiesceOf } from './wire-tap.ts'
 
 /** Opaque wire-vault placeholders (`BROWSER_PLACEHOLDER_MARKER` family) are handles, never script-visible. */
 const WIRE_PLACEHOLDER_RE = /kovo_ph_(?:ck|auth|hdr)_[0-9a-f]+/g
@@ -40,6 +40,8 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
    * (plain `attest: true`) can never be presented by a script-planted payload.
    */
   readonly attestationNonce?: string
+  /** Origin quiesce admission of every subrequest (a proof round's held leases); see {@link withBrowserQuiesce}. */
+  readonly quiesceOf?: BrowserQuiesceOf
 }
 
 /**
@@ -292,6 +294,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(credentialed !== null ? { persona: credentialed } : {}),
           ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
           ...(attestationNonce !== null ? { attestationNonce } : {}),
+          ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
           ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
@@ -321,5 +324,25 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       steps: readonly RuntimeBrowserStep[],
       opts?: ScopedBrowserVisitOptions,
     ) => visit(persona, url, steps, opts),
+  })
+}
+
+/**
+ * `runtime` opened for one proof round: every visit's subrequests enter the broker on `quiesceOf` (the round's held
+ * origin leases), so the round's own page never queues behind the round's exclusive hold.
+ */
+export function withBrowserQuiesce(
+  runtime: ScopedBrowserRuntime,
+  quiesceOf: BrowserQuiesceOf,
+): ScopedBrowserRuntime {
+  return Object.freeze({
+    visitPage: (persona: string, url: string, opts?: ScopedBrowserVisitOptions) =>
+      runtime.visitPage(persona, url, { ...opts, quiesceOf }),
+    runSession: (
+      persona: string,
+      url: string,
+      steps: readonly RuntimeBrowserStep[],
+      opts?: ScopedBrowserVisitOptions,
+    ) => runtime.runSession(persona, url, steps, { ...opts, quiesceOf }),
   })
 }

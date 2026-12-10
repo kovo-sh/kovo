@@ -21,6 +21,7 @@ import type {
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
+  HOP_LEASE_ONLY,
   interceptBrowserRequest,
   type WireTapContext,
   type WireTapRoute,
@@ -105,6 +106,7 @@ function runtimeOf(trace: Trace) {
             pageOrigin: req.origin,
             persona: req.persona,
             brokerScope: {},
+            quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
             secrets: [],
             timeoutMs: 5_000,
             signal,
