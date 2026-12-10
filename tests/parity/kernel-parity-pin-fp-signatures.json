@@ -703,6 +703,7 @@
     "fp-composite-2hop-spa-catchall-fp",
     "fp-composite-same-persona-bac-fp",
     "fp-composite-same-persona-bola-read-fp",
+    "graphql-ambiguous-multi-op-victim-read-fp",
     "k1-onf-skewed-graphql-baseline-bypass-fp",
     "k1-preseeded-persona-control-borrow-neon-fp",
     "kco-control-origin-asymmetric-missing-fp",

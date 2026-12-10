@@ -10,11 +10,24 @@
  * set carries its exact `[start, end)` source offsets so byte-preserving patchers can splice it.
  *
  * Bounded by `GRAPHQL_DOCUMENT_PARSE_BUDGETS`; any bound hit returns `{ ok: false, truncated: true }`.
- * Pure, synchronous, zero I/O; no path regexes or mount guessing — wire confirmation is
- * `isWireConfirmedGraphqlResponse` over the response media type + spec response envelope.
+ * Pure, synchronous, zero I/O, kernel-reachable (protocol codec) so it value-imports nothing; no path regexes or mount
+ * guessing — host-side wire confirmation lives in `./wire-confirmation.ts`.
  */
-import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../budgets/run-safety-budgets-transport.ts'
-import { safeJsonParse } from '../ports/store-primitives.ts'
+
+/**
+ * Physical CPU/stack bounds on one attacker-controlled document (registered via `core/budgets/run-safety-budgets-transport.ts`).
+ * `maxDocumentChars` bounds the source scanned (parity with the per-request GraphQL body DoS guard), `maxTokens` the
+ * significant tokens lexed, `maxNestingDepth` the recursive-descent depth (selection sets, input values, list types), and
+ * `maxFragmentExpansions` the root-selection visits while resolving fragment spreads. Never silent: hitting any bound
+ * returns `{ ok: false, truncated: true }` so every caller fails closed.
+ */
+// kovo-cap: physical:GRAPHQL_DOCUMENT_PARSE_BUDGETS (per-document CPU/stack bounds; overflow fails closed truncated)
+export const GRAPHQL_DOCUMENT_PARSE_BUDGETS = Object.freeze({
+  maxDocumentChars: 64 * 1024,
+  maxTokens: 8_192,
+  maxNestingDepth: 24,
+  maxFragmentExpansions: 8_192,
+} as const)
 
 export type GraphqlOperationType = 'query' | 'mutation' | 'subscription'
 
@@ -86,17 +99,20 @@ export type GraphqlDocumentParseResult =
       readonly selected: GraphqlSelectedOp | GraphqlAmbiguousOp
       readonly anyMutation: boolean
       readonly literalSpans: readonly GraphqlLiteralSpan[]
+      /** Spec-lexed significant tokens (ignored tokens dropped) for consumers that walk the document tree. */
+      readonly tokens: readonly GraphqlToken[]
     }
   | { readonly ok: false; readonly reason: GraphqlParseFailure; readonly truncated: boolean }
 
-type TokenKind = 'name' | 'punct' | 'int' | 'float' | 'string'
-interface Token {
-  readonly kind: TokenKind
+/** One significant token; `[start, end)` are UTF-16 source offsets. */
+export interface GraphqlToken {
+  readonly kind: 'name' | 'punct' | 'int' | 'float' | 'string'
   readonly start: number
   readonly end: number
   /** Name text, punctuator (`...` for spreads), number lexeme, or decoded string value. */
   readonly value: string
 }
+type Token = GraphqlToken
 type ParseFailure = Extract<GraphqlDocumentParseResult, { ok: false }>
 type LexStep = { readonly ok: true; readonly token: Token } | ParseFailure
 
@@ -699,64 +715,6 @@ export function parseGraphqlExecutableDocument(
     selected,
     anyMutation: operations.some(op => op.type === 'mutation'),
     literalSpans: parser.literalSpans,
+    tokens: lexed.tokens,
   }
-}
-
-const NOT_JSON: unique symbol = Symbol('not-json')
-const RESPONSE_ENVELOPE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
-const GRAPHQL_RESPONSE_MEDIA_TYPES: ReadonlySet<string> = new Set([
-  'application/graphql-response+json',
-  'application/json',
-])
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const isPositiveInt = (value: unknown): boolean =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
-
-/** Spec "Errors": a map with a string `message`; `locations` / `path`, when present, are well-formed. */
-function isGraphqlErrorEntry(entry: unknown): boolean {
-  if (!isPlainRecord(entry) || typeof entry.message !== 'string') return false
-  const { locations, path } = entry
-  if (
-    locations !== undefined &&
-    !(
-      Array.isArray(locations) &&
-      locations.every(
-        loc => isPlainRecord(loc) && isPositiveInt(loc.line) && isPositiveInt(loc.column),
-      )
-    )
-  ) {
-    return false
-  }
-  return (
-    path === undefined ||
-    (Array.isArray(path) && path.every(seg => typeof seg === 'string' || Number.isSafeInteger(seg)))
-  )
-}
-
-/** Spec "Response Format": only `data` / `errors` / `extensions`; `data` is a map or null; `errors` non-empty when present. */
-function isGraphqlResponseEnvelope(value: unknown): boolean {
-  if (!isPlainRecord(value) || Object.keys(value).some(key => !RESPONSE_ENVELOPE_KEYS.has(key)))
-    return false
-  const hasData = Object.hasOwn(value, 'data')
-  const { data, errors, extensions } = value
-  if (hasData && data !== null && !isPlainRecord(data)) return false
-  if (extensions !== undefined && !isPlainRecord(extensions)) return false
-  if (errors === undefined) return hasData && data !== null
-  return Array.isArray(errors) && errors.length > 0 && errors.every(isGraphqlErrorEntry)
-}
-
-/**
- * Wire confirmation that a response came from a GraphQL execution: a JSON media type (`application/graphql-response+json`
- * or legacy `application/json`) AND a body that is a spec-shaped response envelope (or a non-empty batch of them).
- * Media type alone never confirms; neither does a path. Callers pair it with a parsed request document.
- */
-export function isWireConfirmedGraphqlResponse(contentType: string, body: string): boolean {
-  const essence = (contentType.split(';', 1)[0] ?? '').trim().toLowerCase()
-  if (!GRAPHQL_RESPONSE_MEDIA_TYPES.has(essence)) return false
-  const parsed = safeJsonParse<unknown>(body, NOT_JSON)
-  if (Array.isArray(parsed)) return parsed.length > 0 && parsed.every(isGraphqlResponseEnvelope)
-  return isGraphqlResponseEnvelope(parsed)
 }

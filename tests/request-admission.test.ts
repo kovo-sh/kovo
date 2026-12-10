@@ -212,19 +212,43 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
 
 test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly without regex bypasses', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
-  const prodGrant = makeGrant({ scopePolicy: makeScope({ mode: 'prod_readonly' }) })
+  const confirmedGraphqlEndpoints = ['/api/graphql', '/graphql']
+  const prodGrant = makeGrant({ scopePolicy: makeScope({ mode: 'prod_readonly', confirmedGraphqlEndpoints }) })
+  const readBody = JSON.stringify({ query: 'query Viewer { viewer { id } }', operationName: 'Viewer', variables: {} })
 
-  // Genuine GraphQL read-only query allowed in prod_readonly
+  // Genuine GraphQL read-only query allowed in prod_readonly on a host-confirmed endpoint
   const gqlRead = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/graphql',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: 'query Viewer { viewer { id } }', operationName: 'Viewer', variables: {} }),
+    body: readBody,
   }, prodGrant)
   assert.equal(gqlRead.outcome, 'allow')
   assert.equal(gqlRead.reasonCode, 'allowed_graphql_readonly')
   assert.equal(gqlRead.classification?.kind, 'graphql_readonly_query')
+
+  // Cold start (no confirmed endpoint): the same read on a conventional mount path fails closed as a write.
+  const coldGrant = makeGrant({ scopePolicy: makeScope({ mode: 'prod_readonly' }) })
+  const coldRead = engine.admit({
+    origin: APP_ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/api/graphql',
+    headers: { 'Content-Type': 'application/json' },
+    body: readBody,
+  }, coldGrant)
+  assert.equal(coldRead.outcome, 'deny')
+  assert.equal(coldRead.classification?.kind, 'graphql_mutation_or_unverified')
+
+  // Aliases are ordinary GraphQL: an aliased read on a confirmed endpoint is a read (no blanket alias ban).
+  const aliasRead = engine.admit({
+    origin: APP_ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/graphql',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: 'query { a: viewer { id } }' }),
+  }, prodGrant)
+  assert.equal(aliasRead.outcome, 'allow')
 
   // H-3 bypass attempts fail closed
   const bypassCases = [
@@ -232,7 +256,8 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
     { path: '/graphql', body: '{"query":"query { x }","\\u0071uery":"mutation { del }"}' },
     { path: '/graphql', body: '{"query":"mutation { del }","query":"query { x }"}' },
     { path: '/graphql', body: JSON.stringify({ query: 'query Safe { viewer { id } } mutation Evil { nuke { ok } }', operationName: 'Safe' }) },
-    { path: '/graphql', body: JSON.stringify({ query: 'query { a: viewer { id } }' }) },
+    { path: '/graphql', body: JSON.stringify({ query: 'query { a: viewer { id } } mutation { b: nuke { ok } }' }) },
+    { path: '/graphql', body: JSON.stringify({ query: 'query A { a { id } } query B { b { id } }' }) },
     { path: '/graphql', body: JSON.stringify({ query: 'query { ok }', extensions: { persistedQuery: { version: 1 } } }) },
   ]
   for (const tc of bypassCases) {
@@ -510,6 +535,7 @@ test('broker.ts and verify-rpc.ts share RequestAdmissionEngine with identical de
       targetOrigins: [h2Fixture.origin],
       routeDenylist: ['/billing/charge'],
       tenantTag: tag,
+      confirmedGraphqlEndpoints: ['/graphql'],
     },
     isStateChangeApproved: () => false,
     approvalLeases: (o, m, p) => o === h2Fixture.origin && m === 'POST' && p.startsWith('/leased/'),

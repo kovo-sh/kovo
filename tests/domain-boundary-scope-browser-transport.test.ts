@@ -175,7 +175,7 @@ describe('scope policy and admission (formerly v6-scope)', () => {
   })
 
   test('v6 scope: prod_readonly blocks mutations but permits verified read-only GraphQL', () => {
-    const scope = policy()
+    const scope = policy({ confirmedGraphqlEndpoints: ['/graphql'] })
     assert.equal(evaluateScopeRequest(scope, { origin: appOrigin, method: 'GET', pathAndQuery: '/items' }).allowed, true)
     const mutation = evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/api/items', body: '{"name":"x"}',
@@ -184,10 +184,15 @@ describe('scope policy and admission (formerly v6-scope)', () => {
     assert.equal(mutation.code, 'readonly_environment')
 
     const queryBody = '{"query":"query Viewer { viewer { id } }","variables":{}}'
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), true)
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody, undefined, { confirmedEndpoints: ['/graphql'] }), true)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
     }).allowed, true)
+    // Cold start: without a host-confirmed endpoint the same read is a write.
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), false)
+    assert.equal(evaluateScopeRequest(policy(), {
+      origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
+    }).allowed, false)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"mutation { nuke }"}',
     }).allowed, false)

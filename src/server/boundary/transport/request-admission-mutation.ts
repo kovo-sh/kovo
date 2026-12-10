@@ -16,6 +16,8 @@ import type {
 } from './request-admission-types.ts'
 import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
+import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 
 const JSONRPC_DESTRUCTIVE_METHOD_RE =
   /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
@@ -106,10 +108,23 @@ function headerLookup(headers: Record<string, string> | undefined, name: string)
   return headers?.[name.toLowerCase()] ?? ''
 }
 
-function isGraphqlPathCandidate(pathAndQuery: string): boolean {
-  const pathname = (pathAndQuery.split('?')[0] ?? pathAndQuery).split('#')[0] ?? ''
-  const segments = pathname.split('/').filter(Boolean)
-  return segments.length > 0 && segments[segments.length - 1]!.toLowerCase() === 'graphql'
+/**
+ * True when the body carries an executable GraphQL document per the single spec parser: a raw `application/graphql`
+ * document, or a JSON `{ query }` envelope / batch. The URL path is never consulted (labels only; always state-changing).
+ */
+function carriesGraphqlDocument(body: string | null | undefined, contentType: string): boolean {
+  const trimmed = (body ?? '').trim()
+  if (!trimmed || trimmed.length > MAX_KEYWORD_SCAN_CHARS) return false
+  if ((contentType.split(';', 1)[0] ?? '').trim().toLowerCase() === 'application/graphql')
+    return parseGraphqlExecutableDocument(trimmed, null).ok
+  const parsed = safeJsonParse<unknown>(trimmed, null)
+  return (Array.isArray(parsed) ? parsed : [parsed]).some(
+    item =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as { query?: unknown }).query === 'string' &&
+      parseGraphqlExecutableDocument((item as { query: string }).query, null).ok,
+  )
 }
 
 export function classifyRequestMutationWith(
@@ -230,7 +245,7 @@ export function classifyRequestMutationWith(
     }
   }
 
-  if (method === 'POST' && isGraphqlPathCandidate(input.pathAndQuery)) {
+  if (method === 'POST' && carriesGraphqlDocument(input.body, contentType)) {
     return {
       kind: 'graphql_mutation_or_unverified',
       ...overrideMeta,

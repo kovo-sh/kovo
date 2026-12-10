@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import {
-  isWireConfirmedGraphqlResponse,
-  parseGraphqlExecutableDocument,
-} from '../src/server/core/graphql/lexer.ts'
+import { parseGraphqlExecutableDocument } from '../src/server/core/graphql/lexer.ts'
+import { isWireConfirmedGraphqlResponse } from '../src/server/core/graphql/wire-confirmation.ts'
 import type { GraphqlDocumentParseResult } from '../src/server/core/graphql/lexer.ts'
 
 type Parsed = Extract<GraphqlDocumentParseResult, { ok: true }>

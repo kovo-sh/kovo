@@ -695,9 +695,11 @@ describe('acyclic store graph and leaf module isolation', () => {
         'server/protocol/operation-key-serializer.ts',
         'server/protocol/operation-key.ts',
       ],
-      // policy.ts is a facade over its pure, leaf-only `policy-*.ts` sub-modules.
+      // policy.ts is a facade over its pure, leaf-only `policy-*.ts` sub-modules; GraphQL read-only checks go through the
+      // single pure, import-free spec parser (`core/graphql/lexer.ts`).
       'server/approval-pattern.ts': [
         'domain/approval.ts',
+        'server/core/graphql/lexer.ts',
         'server/core/scope/policy.ts',
         'server/core/scope/policy-graphql.ts',
         'server/core/scope/policy-manifest.ts',

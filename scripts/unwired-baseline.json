@@ -62,8 +62,7 @@
     "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
-    "src/server/core/graphql/lexer.ts::isWireConfirmedGraphqlResponse",
-    "src/server/core/graphql/lexer.ts::parseGraphqlExecutableDocument",
+    "src/server/core/graphql/wire-confirmation.ts::isWireConfirmedGraphqlResponse",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
@@ -285,13 +284,7 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/graphql/lexer.ts::isWireConfirmedGraphqlResponse",
-      "owner": "c50-w0-graphql-single-lexer",
-      "ticket": "C50-W1-GRAPHQL-LEXER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/graphql/lexer.ts::parseGraphqlExecutableDocument",
+      "key": "src/server/core/graphql/wire-confirmation.ts::isWireConfirmedGraphqlResponse",
       "owner": "c50-w0-graphql-single-lexer",
       "ticket": "C50-W1-GRAPHQL-LEXER-WIRING",
       "expires": "2026-12-23"
