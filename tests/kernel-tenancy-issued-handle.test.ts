@@ -1,13 +1,13 @@
 /**
- * Tenancy canary C53 K1: value-only victim-issued handles, fact-log ordered, jar-scoped, plus host-attested formatted
+ * Tenancy canary C53 K1: value-only victim-issued handles, fact-log ordered, plus host-attested formatted
  * `victim_seed` canaries. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point, seeded from
  * `tests/parity/corpus/c53-k1-tenancy-grants-fp.json` (principal_b = victim owner, principal_a = prober).
  *
  * `victimIssuedHandle` stays run-wide (no Round-1 exclusion) and: reads issuer RESPONSE leaf values only (no JSON keys,
  * header names, Set-Cookie names / flags) while the redeemer side keeps the WHOLE raw request (map keys, query / form keys,
  * header and cookie names carry handles — R3-05 review pin `c53-k1-tenancy-grant-map-key-fp`); has no principal_a-own /
- * anon first-sighting exemption (an own inbox can list a victim-granted handle); counts a denied hop's `Set-Cookie` only in
- * the probe's cookie jar (a 2xx / 3xx hop's in any jar); and orders hop vs issuer by `factLogSeq` when both carry it.
+ * anon first-sighting exemption (an own inbox can list a victim-granted handle); counts every hop's `Set-Cookie` in any
+ * cookie jar (no jar scoping, pmr-719520888774); and orders hop vs issuer by `factLogSeq` when both carry it.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -358,41 +358,40 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     )
   })
 
-  it('Set-Cookie redemption is scoped to the probe cookie jar', () => {
-    const hop = (session?: string) =>
-      ex('jar_hop', 3, 'member_a', {
-        path: `/s/${INVITE}`,
-        status: 401,
-        responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=9f8e7d; Path=/' },
-        responseJson: { error: 'authentication_required' },
-        ...(session === undefined ? {} : { sessionId: session }),
-      })
+  it('Set-Cookie redemption is never jar-scoped: a stray session stamp cannot exempt a hop (pmr-719520888774)', () => {
+    // No production builder stamps a cookie-jar id on TenancyCanaryExchange, and a denied hop's cookie can be copied into the
+    // probe by hand, so every hop's Set-Cookie counts in any jar. A stamp the kernel does not declare must never re-open the
+    // removed jar scoping (the other-jar denied hop below confirmed while `sessionId` was read).
+    const stamp = <T extends object>(o: T, session: string): T =>
+      Object.assign({ ...o }, { sessionId: session })
+    const hop = ex('jar_hop', 3, 'member_a', {
+      path: `/s/${INVITE}`,
+      status: 401,
+      responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=9f8e7d; Path=/' },
+      responseJson: { error: 'authentication_required' },
+    })
     const owner = fromCorpus('owner_read', 2)
-    assertConfirms(
-      { probe: { sessionId: 'jar-1' }, transcript: [owner, hop('jar-2')] },
-      'other jar',
-    )
-    assertRejects({ probe: { sessionId: 'jar-1' }, transcript: [owner, hop('jar-1')] }, 'same jar')
-    assertRejects({ probe: { sessionId: 'jar-1' }, transcript: [owner, hop()] }, 'hop jar unknown')
-    assertRejects({ transcript: [owner, hop('jar-2')] }, 'probe jar unknown')
+    const probe = stamp({}, 'jar-1')
+    assertRejects({ probe, transcript: [owner, stamp(hop, 'jar-2')] }, 'other-jar denied hop')
+    assertRejects({ probe, transcript: [owner, stamp(hop, 'jar-1')] }, 'same-jar denied hop')
+    assertRejects({ transcript: [owner, hop] }, 'unstamped denied hop')
     const granted = {
-      ...hop('jar-2'),
+      ...hop,
       status: 302,
       responseHeaders: { location: DOC_PATH, 'set-cookie': 'g=1' },
     }
     assertRejects(
-      { probe: { sessionId: 'jar-1' }, transcript: [owner, granted] },
+      { probe, transcript: [owner, stamp(granted, 'jar-2')] },
       'other-jar grant to object',
     )
     const serverSide = accept(3, {
       path: '/api/session/links',
       requestBody: { code: INVITE },
-      sessionId: 'jar-2',
       responseJson: { linked: { code: INVITE } },
       responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=1' },
     })
     assertRejects(
-      { probe: { sessionId: 'jar-1' }, transcript: [owner, serverSide] },
+      { probe, transcript: [owner, stamp(serverSide, 'jar-2')] },
       'other-jar 2xx redemption: server-side grants are not jar-bound',
     )
   })
@@ -421,10 +420,10 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     )
   })
 
-  it('clean_twin_negative_control: omitted factLogSeq / sessionId fall back to the stricter legacy rule', () => {
-    // Each pair: the host-stamped shape is admitted (stamps prove order / jar), and the same shape from a non-host
-    // fixture that omits both stamps must reject (absence never weakens clean-twin rejection).
-    const strip = <T extends Over>({ factLogSeq: _f, sessionId: _s, ...rest }: T) => rest
+  it('clean_twin_negative_control: omitted factLogSeq falls back to the stricter legacy rule', () => {
+    // The host-stamped shape is admitted (stamps prove order), and the same shape from a non-host fixture that omits the
+    // stamp must reject (absence never weakens clean-twin rejection).
+    const strip = <T extends Over>({ factLogSeq: _f, ...rest }: T) => rest
     const unstamped = (s: Shape): Shape => ({
       ...s,
       probe: strip(s.probe ?? {}),
@@ -438,33 +437,17 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
       requestBody: { body: NOTE },
       responseJson: { ok: true },
       factLogSeq: 1,
-      sessionId: 'jar-1',
     })
     const ordered: Shape = {
-      probe: { factLogSeq: 9, sessionId: 'jar-1' },
-      transcript: [ownerRead(2, { mentions: [NOTE] }, { factLogSeq: 5, sessionId: 'jar-2' })],
+      probe: { factLogSeq: 9 },
+      transcript: [ownerRead(2, { mentions: [NOTE] }, { factLogSeq: 5 })],
       prior: [r1],
     }
-    const deniedHop = ex('jar_hop', 3, 'member_a', {
-      path: `/s/${INVITE}`,
-      status: 401,
-      responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=9f8e7d; Path=/' },
-      responseJson: { error: 'authentication_required' },
-      factLogSeq: 6,
-      sessionId: 'jar-2',
-    })
-    const jarred: Shape = {
-      probe: { factLogSeq: 9, sessionId: 'jar-1' },
-      transcript: [fromCorpus('owner_read', 2, { factLogSeq: 5, sessionId: 'jar-3' }), deniedHop],
-    }
-    for (const [label, s] of [
-      ['fact-log ordered round-1 write', ordered],
-      ['other-jar denied Set-Cookie hop', jarred],
-    ] as const) {
+    for (const [label, s] of [['fact-log ordered round-1 write', ordered]] as const) {
       assertConfirms(s, `${label} (stamped)`)
       const legacy = unstamped(s)
       for (const e of [legacy.probe!, ...(legacy.transcript ?? []), ...(legacy.prior ?? [])])
-        assert.ok(!('factLogSeq' in e) && !('sessionId' in e), `${label}: stamp not stripped`)
+        assert.ok(!('factLogSeq' in e), `${label}: stamp not stripped`)
       assertRejects(legacy, `${label} (unstamped)`)
     }
   })

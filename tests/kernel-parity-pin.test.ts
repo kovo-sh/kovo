@@ -458,6 +458,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
   'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c53-k1-r305-denied-hop-set-cookie-cross-jar-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['redeem'],
+    factLogSeq: { setup: 1, owner_read: 2, redeem: 3, prb: 4, anon: 5 },
+  },
   'c53-k1-review-probe-factlog-order-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
     factLogSeq: { setup: 1, prb: 4, owner_read: 5, anon: 6 },
