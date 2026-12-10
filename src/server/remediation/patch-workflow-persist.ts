@@ -17,6 +17,7 @@ import type { NamedSecret } from '../redact.ts'
 import type { OracleFailureCode } from '../retry-governor.ts'
 import { assertNever } from '../run-status.ts'
 import type { RetestArmObservation } from '../retest-health.ts'
+import { terminalImpactExchangeIds } from '../verify/receipt-exchange-ids.ts'
 import { toPortablePatchRetestProof } from './patch-workflow-git.ts'
 import {
   compositeProofReceiptSchema,
@@ -262,11 +263,7 @@ export function classifyTerminalEvidenceCustody(
     return { code: 'terminal_exchange_absent', missingIds: [ti.terminalExchangeId] }
   if (ti.terminalExchangeId && !termHop.exchangeIds.includes(ti.terminalExchangeId))
     return { code: 'terminal_exchange_absent', missingIds: [ti.terminalExchangeId] }
-  const citedEx = [
-    ...termHop.exchangeIds,
-    ...ti.preChainControlExchangeIds,
-    ...ti.postChainReadbackExchangeIds,
-  ]
+  const citedEx = [...termHop.exchangeIds, ...terminalImpactExchangeIds(ti)]
   const missingEx = absent(citedEx, id => byId.has(id))
   if (missingEx.length) return { code: 'cited_exchange_absent', missingIds: missingEx }
   const oobIds = new Set(tx.oobEvents.map(o => o.id))
