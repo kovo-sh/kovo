@@ -373,10 +373,12 @@ describe('browser request policy: Operation IR read-only check', () => {
       headers: { 'content-type': 'application/json' },
     })
 
-  test('read-only JSON-RPC / GraphQL POSTs pass below Tier 2; writes and non-protocol shapes fail closed', () => {
-    const read = classify('{"jsonrpc":"2.0","id":1,"method":"users.list","params":{}}')
-    assert.equal(read.allowed, true)
-    assert.equal(read.readOnlyGraphql, true)
+  test('read-only GraphQL POSTs pass below Tier 2; JSON-RPC POSTs, writes and non-protocol shapes fail closed', () => {
+    // JSON-RPC read-ness is the HTTP method's alone: an accessor-named POST call is never a Tier-1 read.
+    assert.equal(
+      classify('{"jsonrpc":"2.0","id":1,"method":"users.list","params":{}}').reason,
+      'tier_too_low',
+    )
     assert.equal(
       classify('{"jsonrpc":"2.0","id":1,"method":"users.delete","params":{}}').reason,
       'tier_too_low',

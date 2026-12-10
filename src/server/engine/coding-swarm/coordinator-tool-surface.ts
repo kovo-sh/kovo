@@ -34,8 +34,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
     'Launch one sub-worker on an area you chose. mode=audit reads and analyses source only (no target egress); ' +
-    'mode=verify probes the live target with kovo-run scripts and proves defects with kovo-run --prove (only host ' +
-    'kernel verdicts count). Areas are leases: an area overlapping a running worker area (path prefix) is refused. ' +
+    'mode=verify uses the live verification tools. Areas are leases: an area overlapping a running worker area ' +
+    '(path prefix) is refused. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
   parameters: {
     type: 'object',
@@ -81,8 +81,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
 export const MESSAGE_WORKER_PI_TOOL: Tool = {
   name: 'message_worker',
   description:
-    'Send one note to a running worker; it is appended to that worker before its next turn (its earlier history is ' +
-    'never rewritten). Refused when the worker is not running.',
+    'Post a targeted board note to a running worker. The worker reads it before its next turn. ' +
+    'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
     properties: {
@@ -98,12 +98,17 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
 export const FINISH_SCAN_PI_TOOL: Tool = {
   name: 'finish_scan',
   description:
-    'End the scan with an explicit disposition: verified (high-value areas proven or ruled out), inconclusive, ' +
-    'budget or deadline. In-flight workers are awaited first, never cut off.',
+    `End the scan with an explicit disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}). ` +
+    'While budget and time remain, the first valid call returns raw [host facts] and leaves the scan open. ' +
+    'The next valid call ends the scan and in-flight workers are awaited. A text-only reply keeps the scan open.',
   parameters: {
     type: 'object',
     properties: {
-      disposition: { type: 'string', enum: [...ROOT_TERMINAL_DISPOSITIONS] },
+      disposition: {
+        type: 'string',
+        enum: [...ROOT_TERMINAL_DISPOSITIONS],
+        description: 'Use verified when high-value areas have been proven or ruled out.',
+      },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },
     required: ['disposition', 'summary'],

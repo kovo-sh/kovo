@@ -29,7 +29,7 @@
  *     is an OR of grant paths, so the roles alone restrict nobody).
  * Language grammar only, zero target-app identifiers; every scan is bounded by the enclosing statement / file.
  */
-import { maskDeadCode } from './guard-body-liveness.ts'
+import { maskDeadCode } from './dead-code-mask.ts'
 import { deniesOnMatch } from './policy-callee-guards.ts'
 import { buildConstRoleMapIndex, type ConstRoleMapIndex } from './policy-const-role-maps.ts'
 import { allowSetRoles } from './policy-role-sets.ts' // every token privileged, else no role

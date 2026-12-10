@@ -9,7 +9,6 @@ import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordin
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
-  ROOT_CONTROL_TOOL_DOCS,
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -24,7 +23,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 
-test('the Root prompt carries its control tools and research facts; a sub-worker brief only its assignment', () => {
+test('the Root prompt carries progress and research facts; a sub-worker brief carries its assignment', () => {
   const rt = {
     allowedOrigins: ['http://127.0.0.1:9'],
     personas: [],
@@ -35,16 +34,13 @@ test('the Root prompt carries its control tools and research facts; a sub-worker
   const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root')
   assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root'), prompt)
   assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
-  assert.ok(prompt.includes(ROOT_CONTROL_TOOL_DOCS))
   assert.ok(prompt.includes(WORKER_WORKFLOW_LINE))
   assert.ok(prompt.includes('active_children, max_children, proves_run'))
   assert.ok(prompt.includes('source_modules=<inspected>/<total>'))
-  const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child')
-  assert.equal(
-    child.includes(ROOT_CONTROL_TOOL_DOCS),
-    false,
-    'children never see Root control docs',
-  )
+  for (const kind of ['child_audit', 'child_verify'] as const) {
+    const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
+    assert.doesNotMatch(child, /Every \[host progress\] line/, kind)
+  }
   const brief = renderRootWorkerBrief('worker-1', {
     mode: 'verify',
     area: 'area',

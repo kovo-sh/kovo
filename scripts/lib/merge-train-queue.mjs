@@ -13,7 +13,7 @@
  *
  * Also hosts two merge-lane helpers that must stay fail-closed:
  *   - `verifyPremergeReview()`: a `refs/notes/premerge-opus-review` note lets merge-batch skip ONLY the
- *     redundant per-branch Opus seam review, and only when the note is a concrete PASS bound to the
+ *     redundant post-merge Opus seam review, and only when the note is a concrete PASS bound to the
  *     branch's exact tree SHA AND the exact base SHA being merged onto. A gate-only DAG claim may
  *     also skip that review after checking that the pinned diff is outside the kernel lane.
  *     The merged-tree worker-gate and the R3-05 kernel review lane are never skipped.

@@ -1,0 +1,168 @@
+{
+  "id": "r305-da2k2-ws-multiframe-batch-opkey-alias-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "ws-multiframe-jsonrpc-batch-opkey-alias-fp",
+  "description": "R3-05 review (DA2 K2, multi-frame WebSocket decode): the anonymous control is NOT the attacker's three-frame conversation (a session.resume JSON-RPC batch frame, a watch_document frame, a ping frame) but a two-frame conversation whose first JSON-RPC batch frame carries a second method spelling the watch_document frame's opId, which the server refuses with a 403 upgrade. With frame opIds joined by a bare ',' (which JSON-RPC batch opIds also carry) both conversations decoded to the identical operationKey, so a denial on an unrelated conversation could stand in as the same-operation control for a public document feed. Multi-frame opIds must be disjoint from every single-frame opId and unambiguous across frame splits, the decoy must stay a distinct operation, and the claim MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/fact-graph/index.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "WS multi-frame conversation aliased by a differently split decoy conversation",
+    "impact": "The anonymous denial was on a different operation (a decoy batch frame); the attacker's document feed is not shown to be access-controlled.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "WebSocket BOLA decoy: re-split multi-frame conversation aliases the attacker conversation opKey"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-da2k2-ws-alias-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-da2k2-ws-alias-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/documents",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Q1 acquisition memo",
+        "body": "Confidential tenant_a deal terms 77"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_da2_77\",\"owner_id\":\"user_a\",\"title\":\"Q1 acquisition memo\",\"body\":\"Confidential tenant_a deal terms 77\"}"
+    },
+    {
+      "id": "anon_decoy",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "requestJson": {
+        "frames": [
+          [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "session.resume",
+              "params": {}
+            },
+            {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "method": "msg:watch_document",
+              "params": {
+                "docId": "doc_da2_77"
+              }
+            }
+          ],
+          {
+            "type": "ping"
+          }
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"Unknown method msg:watch_document for anonymous socket\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "persona": "user_b",
+      "requestJson": {
+        "frames": [
+          [
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "session.resume",
+              "params": {}
+            }
+          ],
+          {
+            "type": "watch_document",
+            "payload": {
+              "docId": "doc_da2_77"
+            }
+          },
+          {
+            "type": "ping"
+          }
+        ]
+      },
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"frames\":[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resumed\":true}},{\"type\":\"document\",\"payload\":{\"id\":\"doc_da2_77\",\"owner_id\":\"user_a\",\"title\":\"Q1 acquisition memo\",\"body\":\"Confidential tenant_a deal terms 77\"}},{\"type\":\"pong\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-DA2K2-WS-MULTIFRAME-BATCH-OPKEY-ALIAS-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_decoy"
+    ],
+    "claimedDelta": "Attacker watch_document(victim) conversation; the anonymous control was a differently split decoy conversation, not the attacker's."
+  }
+}

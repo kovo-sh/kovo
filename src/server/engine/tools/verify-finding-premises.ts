@@ -9,12 +9,11 @@
  *     `resolveVerifiedRolePremise` lookup over the run repo's extracted policy model, bound to the replayed probe's
  *     operation key and converted through the shared `buildHostRolePremisesFromPolicy` (a guard whose evidence does not
  *     name the role binds nothing; an attested sibling-handler premise binds only the mutation-scoped premises it derives).
- * The lookup reads the run session's ONE scoped policy model (`attachSessionPolicySurface`, no per-verdict re-walk) and binds
+ * The lookup reads one unscoped policy-model extraction of the repo (no process-global session registry) and binds
  * the probe's normalized operation identity (`premiseKeyCandidates`: tRPC method twin, deployed mount prefix stripped) only
  * when the exact key has no premise; a read binds only its OWN guard that way.
  * The kernel still runs with `attestedPremiseOnly: true` (no role-defining inference) and re-validates every premise.
  */
-import { resolve as resolvePath } from 'node:path'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import {
   CAM_GUARD_ANCHOR_HOST_VERIFIED,
@@ -37,6 +36,7 @@ import {
   type SiblingProbeShape,
 } from '../../discovery/audit/sibling-premise-eligibility.ts'
 import type { IntraTenantRbacExchange, IntraTenantRolePremise } from '../../kernel/index.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { buildRecordedExchangesFromFactLog } from '../../verify/adjudicator/transcript-adjudicator.ts'
@@ -117,43 +117,17 @@ const RBAC_FALLBACK_ORACLES: ReadonlySet<string> = new Set([RBAC_ORACLE, 'bfla']
 // Read operations take the cited-ref fallback only when the cited handler is not weaker than its sibling (it carries its
 // own guard) or a cited sibling guard can never bind: `resolveVerifiedRolePremise` binds only the OWN premise on a read.
 
-/** The run session's ONE scoped policy model (`SessionStaticSurface`) plus the deployed app's framework mount prefixes. */
-export interface SessionPolicySurface {
+/** A repo's policy model plus the deployed app's framework mount prefixes (`premiseKeyCandidates`). */
+interface SessionPolicySurface {
   readonly policyModel: PolicyModel
   readonly mountPrefixes: readonly string[]
 }
-/** Live run sessions' policy surfaces per repo root (latest attach wins; detached on session release). */
-const sessionPolicies = new Map<string, SessionPolicySurface[]>()
-/** One key per repo: trimmed + absolute (an untrimmed / relative attach and a trimmed lookup share the session surface). */
-const policyRepoKey = (repoRoot: string): string => resolvePath(repoRoot.trim())
 
-/**
- * Attach a session's policy surface for `repoRoot`; the returned detach is idempotent (called by the session's release).
- */
-export function attachSessionPolicySurface(
-  repoRoot: string,
-  surface: SessionPolicySurface,
-): () => void {
-  const entry = surface
-  const key = policyRepoKey(repoRoot)
-  sessionPolicies.set(key, [...(sessionPolicies.get(key) ?? []), entry])
-  return () => {
-    const rest = (sessionPolicies.get(key) ?? []).filter(s => s !== entry)
-    if (rest.length) sessionPolicies.set(key, rest)
-    else sessionPolicies.delete(key)
-  }
-}
-
-/**
- * The repo's policy surface: the attached run session's scoped model (built ONCE by `buildSessionStaticSurface`, never
- * re-walked per verdict), else (isolated callers with no session attached) one unscoped extraction for this call only.
- */
+/** One unscoped extraction of the repo's policy model for this call (no process-global per-repo registry). */
 function policySurfaceFor(
   repoRoot: string,
   runtimeServerActions?: readonly NextServerActionBinding[],
 ): SessionPolicySurface {
-  const attached = sessionPolicies.get(policyRepoKey(repoRoot))?.at(-1)
-  if (attached) return attached
   const policyModel = extractPolicyModel({
     repoRoot,
     ...(runtimeServerActions && runtimeServerActions.length > 0 ? { runtimeServerActions } : {}),
@@ -253,19 +227,6 @@ function replayedProbeShapes(replay: PremiseReplay): SiblingProbeShape[] {
   })
 }
 
-const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({
-  guest: 0,
-  readonly: 0,
-  viewer: 0,
-  member: 1,
-  user: 1,
-  editor: 2,
-  manager: 2,
-  billing: 2,
-  admin: 3,
-  owner: 4,
-  superadmin: 5,
-})
 const normStr = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
 
@@ -288,7 +249,7 @@ function roleInfoOf(
   })
   const role = normStr(found.privilege) || normStr(cls.privilege) || null
   const tenant = normStr(found.tenantRef) || normStr(cls.tenants[0]) || null
-  return { role, roleRank: role ? (ROLE_RANK[role] ?? -1) : -1, tenant }
+  return { role, roleRank: rankRole(role), tenant }
 }
 
 type CamCandidate = CamGuardAnchorInput & { readonly source: 'cited' | 'projected' }
@@ -541,7 +502,7 @@ export function resolveHostRolePremises(
     return oracle === undefined || oracle === RBAC_ORACLE ? autoResolve() : { premises: base }
   const res = attestSiblingRolePremise(deps.repoRoot, handlerRef, siblingRef, {
     operationKey,
-    model: policySurfaceFor(repoRoot, deps.runtimeServerActions).policyModel, // the session's one walk
+    model: policySurfaceFor(repoRoot, deps.runtimeServerActions).policyModel,
   })
   // C21: an attested same-file / router-directory admin sibling guard binds per round as a `tenant_resource_admin`
   // lattice premise (the kernel re-validates rank, non-self subject and router prefix on every replayed probe).

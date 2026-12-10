@@ -7,8 +7,10 @@
  * leak on a clean app. The guard refuses such a request on the host before it leaves (`0` target egress) with
  * `broker_cross_persona_membership_grant_blocked` and telemetry kind `broker.cross_tenant_self_grant_blocked`.
  *
- * Structural only: method (`POST`/`PUT`), caller tenant, and a whole-value match of a foreign scan-persona identifier
- * (JSON / form / query leaf, a quoted token inside a text leaf, or a `PUT` path segment; an email-shaped value also
+ * Structural only: method (every RFC 9110 non-replay-safe method — `POST`/`PUT`/`PATCH`/`DELETE`/extension methods; only
+ * `GET`/`HEAD`/`OPTIONS` are exempt), caller tenant, and a whole-value match of a foreign scan-persona identifier
+ * (canonical `extractWireLeaves` body leaf — JSON at any depth, form, multipart, XML, … — or query leaf, a quoted token
+ * inside a text leaf, or a `PUT`/`PATCH` path segment; an email-shaped value also
  * matches by its local-part, so `<handle>@<any-domain>` names persona `<handle>`). Free-text mentions never
  * match. Enforced for EVERY authenticated persona with a tenant, regardless of its role/privilege label (no role
  * vocabulary). Opaque object ids, the caller's own identifiers, and identifiers shared ambiguously across tenants never
@@ -19,15 +21,17 @@
  * only refuses attributed grants (zero-FP refusal), while the taint ledger fails closed on unattributed ones. A
  * caller's own identifiers never match, whether or not its tenant is resolved.
  */
-import type { ResolvedPersona } from './custody/vault-types.ts'
-import { BrokerDenied } from './transport/broker-types.ts'
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
+import { extractWireLeafSet } from '../kernel/wire-leaves.ts'
+import type { ResolvedPersona } from '../boundary/custody/vault-types.ts'
+import { BrokerDenied } from '../boundary/transport/broker-types.ts'
 
 export const CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED =
   'broker_cross_persona_membership_grant_blocked'
 export const CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT = 'broker.cross_tenant_self_grant_blocked'
 
-const GRANT_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT'])
-const PATH_GRANT_METHODS: ReadonlySet<string> = new Set(['PUT'])
+/** Create-or-replace / partial-update methods whose path segments may name the grantee (`PUT /members/<handle>`). */
+const PATH_GRANT_METHODS: ReadonlySet<string> = new Set(['PUT', 'PATCH'])
 const MIN_IDENTITY_CHARS = 4
 // @syntactic-regex: wire-grammar — double-quoted string tokens inside a text leaf (inline GraphQL literals).
 const QUOTED_TOKEN_RE = /"([^"\\\s]{4,})"/g
@@ -152,27 +156,6 @@ export function selfGrantGuardIndexFor(
   return built
 }
 
-/** Every string leaf of a parsed JSON value (iterative: no depth cap, nothing dropped on deep nesting). */
-function collectJsonLeaves(root: unknown, add: (v: string) => void): void {
-  const pending: unknown[] = [root]
-  while (pending.length > 0) {
-    const node = pending.pop()
-    if (typeof node === 'string') add(node)
-    else if (node && typeof node === 'object')
-      for (const v of Array.isArray(node) ? node : Object.values(node)) pending.push(v)
-  }
-}
-
-function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
-  const t = text.trim()
-  if (!t.startsWith('{') && !t.startsWith('[')) return { ok: false }
-  try {
-    return { ok: true, value: JSON.parse(t) }
-  } catch {
-    return { ok: false }
-  }
-}
-
 function splitUrl(url: string): { path: string; query: string } {
   let pathAndQuery = url
   if (URL.canParse(url)) {
@@ -213,16 +196,12 @@ function frameValues(method: string, url: string, body: string | null | undefine
   }
   for (const v of new URLSearchParams(query).values()) addText(v)
   if (!body) return out
-  const parsed = parseJson(body)
-  if (parsed.ok) {
-    collectJsonLeaves(parsed.value, addText)
-    return out
-  }
-  // Not JSON (or malformed JSON): scan the whole text (quoted tokens survive truncation) AND, when form-shaped, every
-  // form value — a union, so no candidate is lost to a wrong body-kind guess.
-  addText(body)
-  if (body.includes('=') && !body.includes(' '))
-    for (const v of new URLSearchParams(body).values()) addText(v)
+  // Canonical wire leaves (JSON at any nesting, form, multipart, XML, SSE, Flight): the one body grammar every layer
+  // shares. A non-JSON body (form, multipart, opaque, malformed JSON) or a walk a physical ceiling truncated ALSO
+  // scans its whole text — a union, so no candidate is lost to a wrong body-kind guess or a clipped leaf set.
+  const { leaves, bodyFormat, truncated } = extractWireLeafSet({ body })
+  for (const leaf of leaves) addText(leaf.value)
+  if (bodyFormat !== 'json' || truncated) addText(body)
   return out
 }
 
@@ -249,7 +228,7 @@ export function detectCrossTenantSelfGrant(
 ): CrossTenantSelfGrant | null {
   if (!index || index.identities.size === 0) return null
   const method = norm(req.method).toUpperCase()
-  if (!GRANT_METHODS.has(method)) return null
+  if (isReplaySafeReadMethod(method)) return null
   const handle = (req.personaHandle ?? '').trim()
   if (!handle) return null
   const caller = callerPersona(index, handle)
