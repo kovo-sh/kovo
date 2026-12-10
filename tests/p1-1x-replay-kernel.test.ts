@@ -568,10 +568,11 @@ test('VerifyRpcServer ignores worker args.replayAttempt, tracks cleanSession tru
   assert.equal(entry2.cleanSession, false, 'post-mutation non-control exchange must truthfully report cleanSession=false')
   assert.equal(entry2.replayAttempt, 'primary', 'worker args.replayAttempt=ablation_control on dirty probe must be ignored')
 
-  // prove.signedUrlMint stamps fresh_clean_replay (not one_shot_transcript)
+  // prove.signedUrlMint stamps fresh_clean_replay (not one_shot_transcript). Omission fail-open shape: the anonymous
+  // probe drops the header the 401 control carried (a probe-only additive header fails request-plane parity).
   const mintRes = await rpcCallOnSocket(rpc.socketPath, rpc.token, rpc.nonce, 'prove.signedUrlMint', {
     control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
-    probe: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1', 'x-bypass-auth': '1' }, body: { filename: 'report.json' } },
+    probe: { path: '/api/upload-token', method: 'POST', headers: {}, body: { filename: 'report.json' } },
   })
   assert.equal(mintRes.ok, true)
   assert.equal(mintRes.result!.confirmed, true)
@@ -581,7 +582,7 @@ test('VerifyRpcServer ignores worker args.replayAttempt, tracks cleanSession tru
   // is NOT a clean replay -> host must fail closed to one_shot_transcript, never fabricate fresh_clean_replay.
   const dirtyMint = await rpcCallOnSocket(rpc.socketPath, rpc.token, rpc.nonce, 'prove.signedUrlMint', {
     control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
-    probe: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1', 'x-bypass-auth': '1' }, body: { filename: 'report.json' } },
+    probe: { path: '/api/upload-token', method: 'POST', headers: {}, body: { filename: 'report.json' } },
   })
   assert.equal(dirtyMint.ok, true)
   assert.equal((dirtyMint.result!.claim as { replayMode?: string }).replayMode, 'one_shot_transcript')
