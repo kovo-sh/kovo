@@ -47,7 +47,9 @@ done
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "not inside a git repository"
 main_repo="$(cd "$common_dir/.." && pwd -P)"
 
-SCRIPT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib"
+# Resolve through a symlinked wt-new.sh (fixture repos link it in) so lib/ is the real script's sibling.
+WT_NEW_SELF="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+SCRIPT_LIB="$(cd "$(dirname "$WT_NEW_SELF")" && pwd -P)/lib"
 
 # Install the newest usable host seed via scripts/lib/tsc-seed.mts (exact `.origin.json` re-anchoring + TS version
 # check). Prints the installed seed path, kept-local, none, or invalid-seed (every candidate rejected).
