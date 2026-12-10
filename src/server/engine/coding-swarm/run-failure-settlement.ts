@@ -41,9 +41,16 @@ export interface SwarmRunVerdictProgress {
 export class SwarmRunFailedError extends AggregateError {
   readonly settlement: SwarmRunFailureSettlement
 
-  constructor(failures: readonly unknown[], settlement: SwarmRunFailureSettlement, engineId: string) {
+  constructor(
+    failures: readonly unknown[],
+    settlement: SwarmRunFailureSettlement,
+    engineId: string,
+  ) {
     const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
-    super(failures, `${engineId}: ${settlementLabel(settlement)}${failures.length} failure(s): ${reasons}`)
+    super(
+      failures,
+      `${engineId}: ${settlementLabel(settlement)}${failures.length} failure(s): ${reasons}`,
+    )
     this.name = 'SwarmRunFailedError'
     this.settlement = settlement
   }

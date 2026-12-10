@@ -53,7 +53,11 @@ function swarmRuntime(llm: SwarmLlmPort) {
       factLogCount: () => 0,
     },
     kernel: testKernelPort({
-      prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient_evidence' }),
+      prove: async i => ({
+        confirmed: false,
+        oracle: i.oracle,
+        reasonCode: 'insufficient_evidence',
+      }),
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
@@ -65,11 +69,14 @@ function swarmRuntime(llm: SwarmLlmPort) {
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
+    repo: null,
   }
   return { rt, c: (k: string) => counters.get(`coding_swarm.${k}`) }
 }
 
-async function runFailure(err: unknown): Promise<{ error: unknown; c: (k: string) => number | undefined }> {
+async function runFailure(
+  err: unknown,
+): Promise<{ error: unknown; c: (k: string) => number | undefined }> {
   const f = swarmRuntime(throwingLlm(err))
   const signal = AbortSignal.timeout(10_000)
   const error = await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>

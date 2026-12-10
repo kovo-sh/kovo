@@ -6,7 +6,6 @@
  * verdicts. The CLI cases spawn the real script; the invariant cases are pure and run in ms.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -19,6 +18,7 @@ import {
 import { emptySynthTelemetry } from '../../scripts/lib/synth-llm/server.ts'
 import type { HttpFault, SynthRunObservation } from '../../scripts/lib/synth-llm/types.ts'
 import { isHardNonRetryableHttpFault } from '../../scripts/lib/synth-llm/wire.ts'
+import { spawnDisposable } from '../helpers/disposable.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI = join(REPO, 'scripts/synth-llm.ts')
@@ -32,8 +32,12 @@ function cliRun(seed: number): Promise<{ code: number | null; card: Record<strin
   delete env.NODE_OPTIONS
   delete env.NODE_TEST_CONTEXT
   const args = [CLI, 'run', '--policy', 'chaos-fuzzer', '--seed', String(seed), '--out', out]
-  const child = spawn(process.execPath, args, { cwd: REPO, env, stdio: 'ignore' })
-  after(() => void child.kill('SIGKILL'))
+  // Process-group teardown bound to the file's `after` (the child never outlives this file).
+  const { child } = spawnDisposable({ after }, process.execPath, args, {
+    cwd: REPO,
+    env,
+    stdio: 'ignore',
+  })
   return new Promise((done, fail) => {
     child.on('error', fail)
     child.on('close', code => {

@@ -568,7 +568,10 @@ async function runCodingSwarmCoordinator(
     failures.push(...reconcile(board, ledger))
     bodyCompleted = true
     if (failures.length > 0) {
-      const progress = { provesRun: provesRun.authz + provesRun.nonAuthz, confirmed: board.confirmedCount }
+      const progress = {
+        provesRun: provesRun.authz + provesRun.nonAuthz,
+        confirmed: board.confirmedCount,
+      }
       const settlement = classifySwarmRunFailure(failures, progress)
       counter(`run_failure.${settlement.kind}`)
       throw new SwarmRunFailedError(failures, settlement, CODING_SWARM_COORDINATOR_ID)
