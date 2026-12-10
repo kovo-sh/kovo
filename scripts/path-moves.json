@@ -458,7 +458,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "9a4e7a447f558b0378b95c1545fd7da8f22c0f429d40f9d1041606f0979e9371"
+      "astFingerprint": "5e474fd23dec32cf4423d2753c674279c6e4530cdf5ee6d1430e9b59cd5e2e78"
     },
     {
       "from": "src/server/agent-script-proof.ts",
