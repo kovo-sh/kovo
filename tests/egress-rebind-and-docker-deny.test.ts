@@ -154,14 +154,22 @@ test('P1-5 interactive capture: local addresses + plaintext only on target origi
 test('interactive capture: an operator-typed IdP hop (same host, other port) is granted and stays an IdP origin', () => {
   const app = 'http://127.0.0.1:3000'
   const idp = 'http://127.0.0.1:4100'
-  const policy: InteractiveCaptureOriginPolicy = { allowLocalLab: true, targetOrigins: [app], scopePolicy: undefined }
+  const policy: InteractiveCaptureOriginPolicy = {
+    allowLocalLab: true,
+    targetOrigins: [app],
+    scopePolicy: undefined,
+  }
   const verdict = (p: InteractiveCaptureOriginPolicy, raw: string) => {
     const url = new URL(raw)
     return evaluateInteractiveCaptureOrigin(p, url.origin, 'GET', url).allowed
   }
   assert.equal(verdict(policy, `${idp}/authorize`), false, 'ungranted local IdP origin is refused')
   const granted = withInteractiveOperatorGrant(policy, idp)
-  assert.equal(verdict(granted, `${idp}/authorize`), true, 'operator navigation grants the IdP origin')
+  assert.equal(
+    verdict(granted, `${idp}/authorize`),
+    true,
+    'operator navigation grants the IdP origin',
+  )
   assert.equal(verdict(granted, 'http://127.0.0.1:6379/'), false, 'other local ports stay refused')
   assert.deepEqual(policy.targetOrigins, [app], 'grant never mutates the base policy')
   assert.equal(withInteractiveOperatorGrant(granted, idp), granted, 'repeat grant is idempotent')
