@@ -9,6 +9,7 @@
       "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/core/http/credential-headers.ts",
       "src/server/protocol/operation-ir.ts"
     ],
     "classes": [
