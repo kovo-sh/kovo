@@ -396,6 +396,8 @@ describe('non-authz 10-class twins: compute / query / timing / oob / browser (@k
           {
             mode: 'boolean',
             booleanBase: '1',
+            // Explicit style: both twins run fresh host rounds so the kernel adjudicates each (no style-probe splice).
+            booleanStyle: 'numeric',
             rounds: 2,
             baseline: { path: `/${fam}/items?id={{boolBase}}` },
             control: { path: `/${fam}/items?id={{boolTrue}}` },
