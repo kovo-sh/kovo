@@ -408,10 +408,12 @@ const CALL_SITE_RE =
 const STRING_LITERAL_RE = /'[^']*'|"[^"]*"/g
 const QUOTED_RE = /^(['"])([^'"]*)\1$/
 /** One equality / inequality between two operands (identifier paths, optionally one flat call). */
-const COMPARISON_RE = /([\w$.]+(?:\([^()]*\))?)\s*(===|!==|==|!=)\s*([\w$.]+(?:\([^()]*\))?)/g
+const COMPARISON_RE =
+  /((?:[\w$.]|->)+(?:\([^()]*\))?)\s*(===|!==|==|!=)\s*((?:[\w$.]|->)+(?:\([^()]*\))?)/g
 /** Free identifiers of a line (never a member / property name: `u.role`, `$u->role`, `A::role`). */
 const FREE_IDENT_RE = /(?<![\w$]|\.|->|::)\$?[A-Za-z_]\w*/g
-const NON_ROLE_OPERAND_RE = /^(?:nil|null|None|true|false|True|False|undefined|\d+)$/
+/** A principal value operand: a member read or call (`u.role`, `$u->role`, `RoleOf(r)`), never a bare literal / local. */
+const PRINCIPAL_OPERAND_RE = /[A-Za-z_]\w*\s*\(|(?:\.|->)[A-Za-z_]/
 const LANGUAGE_BY_EXT: Readonly<Record<string, PolicyRule['language']>> = {
   py: 'python',
   rb: 'ruby',
@@ -474,7 +476,7 @@ function paramCheckForm(bare: string, ref: string): 'asserts' | 'predicate' | nu
   if (cmps.length !== 1) return null
   const [, l = '', op = '', r = ''] = cmps[0]!
   const other = l === ref ? r : r === ref ? l : null
-  if (other === null || other === ref || NON_ROLE_OPERAND_RE.test(other)) return null
+  if (other === null || other === ref || !PRINCIPAL_OPERAND_RE.test(other)) return null
   const eq = op.startsWith('=')
   if (CONDITIONAL_HEAD_RE.test(bare))
     return /^(?:\}\s*)?unless\b/.test(bare) === eq ? 'asserts' : null
