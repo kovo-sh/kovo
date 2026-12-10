@@ -47,7 +47,10 @@ function fixture(t: TestContext) {
     'test-tiers.ts',
     'check-kernel-review.ts',
     'check-worker-brief.mjs',
+    'lib/preflight-test-select.ts',
+    'lib/test-impact.ts',
   ]) {
+    mkdirSync(dirname(join(repo, 'scripts', name)), { recursive: true })
     symlinkSync(join(root, 'scripts', name), join(repo, 'scripts', name))
   }
   for (const name of ['worker-gate.sh', 'check-agents-md-size.ts', 'check-skill-read-limits.ts']) {
