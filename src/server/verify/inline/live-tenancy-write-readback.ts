@@ -7,7 +7,7 @@
  * mismatched pair could only ever fail `missing_or_invalid_after_readback`.
  */
 import type { TenancyCanaryExchange, TenancyCanaryMode } from '../../kernel/index.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { sameConcretePathAndQuery } from './live-tenancy-baseline-helpers.ts'
 import { isOpaqueReadbackAnchor } from './live-tenancy-opaque-readback.ts'
 
@@ -21,25 +21,8 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
 const seqOf = (ex: Ex): number => ex.seq ?? 0
 const isOk = (ex: Ex): boolean => ex.status >= 200 && ex.status < 300
 
-/**
- * True when every procedure name reads as a side-effect-free accessor (`survey.getSummary`, `items.list`). Delegates to
- * the ONE authoritative RPC read-verb classifier (the JSON-RPC codec, incl. its compound-mutating veto such as
- * `getOrCreate*`) by decoding a synthetic JSON-RPC batch, so no second verb table exists here.
- */
-export function rpcProcedureNamesAreRead(names: readonly string[]): boolean {
-  if (names.length === 0) return false
-  const body = names.map((method, id) => ({ jsonrpc: '2.0', id, method }))
-  const dec = decodeProtocolRequest({
-    origin: 'http://rpc.invalid',
-    method: 'POST',
-    path: '/rpc',
-    body: names.length === 1 ? body[0] : body,
-  })
-  return dec.transport === 'jsonrpc' && dec.isReadOperation
-}
-
 export interface SemanticReadProbeInput {
-  readonly decoded: Pick<DecodedRequest, 'transport' | 'opId' | 'isReadOperation' | 'subOperations'>
+  readonly decoded: Pick<DecodedRequest, 'transport' | 'isReadOperation'>
   readonly method: string
   /** Host-minted victim `victim_seed` canaries owned by a tenant other than the probe actor's. */
   readonly victimSeedCanaries: readonly string[]
@@ -49,25 +32,22 @@ export interface SemanticReadProbeInput {
 }
 
 /**
- * Semantic read-vs-write of a tenancy probe, never from the HTTP verb alone: Next.js Server Actions, tRPC and
- * GraphQL travel over `POST` even for reads.
- * - The protocol codec's read verdict (GET/HEAD REST, GraphQL `query`, JSON-RPC accessor names) always wins.
- * - A probe carrying a host-minted attacker mutation canary is a write attempt.
- * - tRPC over POST is a read only when every procedure name is an accessor (shared RPC classifier).
- * - A Server Action id is opaque on the wire, so it is a read only on structural proof: the attacker response echoes a
- *   victim seed canary that the attacker request never carried (a lookup/ID-only call that leaked victim data).
- * - REST / GraphQL mutation / WS / JSON-RPC writes keep their codec verdict (write), so write-mode 0-FP stays intact.
+ * Semantic read-vs-write of a tenancy probe, never from the HTTP verb alone and never from procedure / method NAMES:
+ * Next.js Server Actions, tRPC and JSON-RPC travel over `POST` even for reads.
+ * - The protocol codec's read verdict (GET/HEAD REST, tRPC `query` over GET, GraphQL `query`) always wins.
+ * - A probe carrying a host-minted attacker mutation canary is a write attempt (vetoes every structural witness below).
+ * - An opaque POST RPC (Server Action id, tRPC procedure, JSON-RPC method) is a write by default (tRPC `mutation` =
+ *   POST). It is a read only on structural proof: the probe response echoes a host-minted victim seed canary that the
+ *   probe request never carried (a lookup/ID-only call that leaked victim data). A response that merely echoes a
+ *   canary the request itself carried stays a write.
+ * - REST / GraphQL mutation / WS writes keep their codec verdict (write), so write-mode 0-FP stays intact.
  */
 export function isSemanticReadProbe(p: SemanticReadProbeInput): boolean {
   if (p.decoded.isReadOperation || /^(?:GET|HEAD)$/i.test(p.method.trim())) return true
   if (p.attackerMutationCanaries.some(c => c && p.has(c, 'req'))) return false
-  if (p.decoded.transport === 'trpc') {
-    const ops = p.decoded.subOperations ?? [p.decoded.opId]
-    return rpcProcedureNamesAreRead(ops.map(op => op.replace(/^trpc:/, '')))
-  }
-  if (p.decoded.transport === 'next-action')
-    return p.victimSeedCanaries.some(c => Boolean(c) && p.has(c, 'res') && !p.has(c, 'req'))
-  return false
+  const t = p.decoded.transport
+  if (t !== 'next-action' && t !== 'trpc' && t !== 'jsonrpc') return false
+  return p.victimSeedCanaries.some(c => Boolean(c) && p.has(c, 'res') && !p.has(c, 'req'))
 }
 
 /**

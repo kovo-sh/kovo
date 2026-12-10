@@ -5,6 +5,7 @@
  */
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { encodeWsFramesJson } from '../../protocol/index.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
@@ -349,11 +350,11 @@ function recordWebsocketExchange(
     rawRequestBody: sent || undefined,
     requestHeaders: {},
     requestBody: sent || undefined,
-    requestJson: framesJsonOf(sentFrames),
+    requestJson: encodeWsFramesJson(sentFrames),
     status,
     responseHeaders: upgradeHeaders,
     responseBody: received,
-    responseJson: framesJsonOf(receivedFrames),
+    responseJson: encodeWsFramesJson(receivedFrames),
     actorPersona: persona,
     actorTenant: pInfo.tenant,
     actorRole: pInfo.role,
@@ -443,35 +444,6 @@ function wsInputsOf(state: RoundState): Map<string, CodingProveWsInput> {
   const fresh = new Map<string, CodingProveWsInput>()
   wsInputsByRound.set(state, fresh)
   return fresh
-}
-
-/**
- * JSON of one direction: a lone JSON frame -> its value. Otherwise, when every frame is one JSON document or a run
- * of newline-delimited JSON lines -> `{ frames: [...] }` (per message / line, in order: separate messages, never one
- * joined document). Any non-JSON frame or line -> `undefined`.
- */
-function framesJsonOf(texts: readonly string[]): unknown {
-  if (texts.length === 0) return undefined
-  if (texts.length === 1) {
-    const lone = tryParseJson(texts[0])
-    if (lone !== undefined) return lone
-  }
-  const values: unknown[] = []
-  for (const text of texts) {
-    const whole = tryParseJson(text)
-    if (whole !== undefined) {
-      values.push(whole)
-      continue
-    }
-    const lines = text.split('\n').filter(line => line.trim().length > 0)
-    if (lines.length === 0) return undefined
-    for (const line of lines) {
-      const value = tryParseJson(line)
-      if (value === undefined) return undefined
-      values.push(value)
-    }
-  }
-  return { frames: values }
 }
 
 /** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */

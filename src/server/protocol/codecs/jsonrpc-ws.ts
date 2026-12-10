@@ -27,6 +27,7 @@ import {
   isRecord,
   isSubstantive,
   outcomeFromHttpStatus,
+  parseJsonLoose,
   setArg,
   slotsFromRecord,
   valueTypeOf,
@@ -36,11 +37,8 @@ import {
 
 const MAX_BATCH = 32
 const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
-const READ_VERB_RE =
-  /^(?:get|list|read|fetch|find|search|query|describe|count|lookup|show|view)(?:[A-Z_.]|$)/
-const COMPOUND_MUTATING_RE =
-  /(?:(?:And|Or)[A-Z]|(?:_and_|_or_)|(?:Create|Update|Delete|Remove|Modify|Lock|Purge|Set|Write|Grant|Revoke|Transfer|Approve|Execute|Upsert|Insert|Drop|Clear|Reset|Mutate|Patch|Put|Post|Save|Publish|Share|Cancel|Close|Disable|Enable|Ban|Mint|Sign|Pay|Charge|Refund|Withdraw|Deposit)(?:[A-Z_]|$))/
-const CAMEL_TAIL_RE = /^[a-z]+[A-Z]/
+/** Declared JSON-RPC media type (`application/json-rpc`, parameters ignored). */
+const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -32700])
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
 const WS_ERROR_TYPE_RE =
@@ -48,8 +46,6 @@ const WS_ERROR_TYPE_RE =
 /** Socket.IO v4 EVENT packet: Engine.IO `4` + Socket.IO `2`, optional `/namespace,` and ack id, then a JSON array. */
 const SOCKET_IO_EVENT_RE = /^42(?:(\/[^,[]{0,64}),)?\d{0,16}(\[[\s\S]*\])$/
 const OVERFLOW_MARKER = '+overflow'
-const toPascal = (t: string): string =>
-  t.replace(/(?:^|_)([a-z])/g, (_m, c: string) => c.toUpperCase())
 const camelToSnake = (t: string): string => t.replace(/([a-z\d])([A-Z])/g, '$1_$2')
 
 /** Stable JSON-RPC id key for batch correlation (`''` = notification, i.e. no `id` member). */
@@ -62,18 +58,21 @@ interface RpcCall {
   readonly params: unknown
 }
 
-function asRpcCall(v: unknown): RpcCall | null {
-  if (!isRecord(v) || typeof v.method !== 'string' || !METHOD_RE.test(v.method)) return null
-  if (v.jsonrpc !== '2.0' && !('id' in v && 'params' in v)) return null
-  return { method: v.method, params: v.params }
+/** The request declares the JSON-RPC media type (`Content-Type: application/json-rpc`). */
+function declaresJsonRpc(req: ProtocolRequestView): boolean {
+  const ct = headerCI(req.headers, 'content-type')
+  return (ct.split(';', 1)[0] ?? '').trim().toLowerCase() === JSON_RPC_MEDIA_TYPE
 }
 
-/** True when a JSON-RPC method name reads like a side-effect-free accessor (`getUser`, `users.list`, `eth_getBalance`), excluding compound/mutating verbs (`getOrCreate*`, `findAndModify`, `fetchAndLock`, `list_and_purge`, `delete_list`)); a snake tail reads only if camelCase (not `mark_read`). */
-function isReadMethod(method: string): boolean {
-  const last = method.split(/[./:]/).pop() ?? method
-  if (COMPOUND_MUTATING_RE.test(last) || COMPOUND_MUTATING_RE.test(toPascal(last))) return false
-  const tail = last.slice(last.indexOf('_') + 1)
-  return READ_VERB_RE.test(last) || (CAMEL_TAIL_RE.test(tail) && READ_VERB_RE.test(tail))
+/**
+ * One JSON-RPC call, only under explicit protocol framing: the member `jsonrpc: "2.0"`, or (declared
+ * `application/json-rpc` media type) a JSON-RPC 1.0 `{ method, params, id }` call. A REST body that merely carries
+ * `id` / `method` members (`PUT /api/webhooks/42 {"id":42,"method":"get"}`) is never JSON-RPC.
+ */
+function asRpcCall(v: unknown, declared: boolean): RpcCall | null {
+  if (!isRecord(v) || typeof v.method !== 'string' || !METHOD_RE.test(v.method)) return null
+  if (v.jsonrpc !== '2.0' && !(declared && 'id' in v && 'params' in v)) return null
+  return { method: v.method, params: v.params }
 }
 
 function paramSlots(params: unknown, prefix: string, args: Record<string, unknown>): ArgSlot[] {
@@ -89,15 +88,17 @@ function paramSlots(params: unknown, prefix: string, args: Record<string, unknow
 }
 
 /**
- * Decode a JSON-RPC 2.0 request (single or batch); `null` when the body is not JSON-RPC-shaped. A batch over MAX_BATCH
- * fails closed: never a read, and its opId carries an overflow marker instead of silently dropping the tail calls.
+ * Decode a JSON-RPC 2.0 request (single or batch); `null` when the body is not explicitly JSON-RPC framed. Never a read:
+ * a body-carried procedure is opaque — neither its NAME nor a replay-safe HTTP method (`GET` + body) makes it a
+ * readback. A batch over MAX_BATCH carries an overflow marker instead of silently dropping the tail calls.
  */
 export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   const isBatch = Array.isArray(req.bodyJson)
   const all = isBatch ? (req.bodyJson as unknown[]) : [req.bodyJson]
   const overflow = all.length > MAX_BATCH
   const raw = all.slice(0, MAX_BATCH)
-  const calls = raw.map(asRpcCall)
+  const declared = declaresJsonRpc(req)
+  const calls = raw.map(v => asRpcCall(v, declared))
   if (calls.length === 0 || calls.some(c => c === null)) return null
   const args: Record<string, unknown> = {}
   const argSlots = (calls as RpcCall[]).flatMap((c, i) =>
@@ -109,7 +110,7 @@ export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatc
   return {
     // Position-preserving batch opId so slot swaps never collide on operationKey.
     opId: isBatch ? batchId : subOperations[0]!,
-    isReadOperation: !overflow && methods.every(isReadMethod),
+    isReadOperation: false,
     ...(isBatch ? { isBatch: true, subOperations } : {}),
     args,
     argSlots,
@@ -249,11 +250,96 @@ export function isWebSocketRequest(req: ProtocolRequestView): boolean {
   return req.method === 'WS' || headerCI(req.headers, 'upgrade').toLowerCase() === 'websocket'
 }
 
+/** Multi-frame WS envelope `{ frames: [...] }`: one JSON value per message / NDJSON line, in order. */
+interface WsFramesEnvelope {
+  readonly frames: readonly unknown[]
+}
+
+/** A JSON document frame (object / array / string): bare scalars (Engine.IO `2` / `40` packets) are never frames. */
+function parseJsonFrame(text: string | undefined): unknown {
+  const first = (text ?? '').trimStart()[0]
+  return first === '{' || first === '[' || first === '"' ? parseJsonLoose(text) : undefined
+}
+
+const isWsFramesEnvelope = (v: unknown): v is WsFramesEnvelope =>
+  isRecord(v) && Array.isArray(v.frames) && v.frames.length > 0 && Object.keys(v).length === 1
+
 /**
- * WebSocket frame -> distinct non-read sub-operation: `msg:jsonrpc:<method>`, `msg:subscribe|gql:<op>`, Socket.IO `msg:<evt>`,
- * else `msg:<type>` (`msg:handshake` for an empty upgrade body, `msg:unknown` for opaque frames).
+ * The ONE multi-frame WebSocket wire encoding (`kovo.ws` recorder and every decoder agree on it). One direction's frame
+ * texts: a lone JSON frame -> its value. Otherwise, when every frame is one JSON document or a run of newline-delimited
+ * JSON lines -> `{ frames: [...] }` (per message / line, in order: separate messages, never one joined document). Any
+ * non-JSON frame or line -> `undefined`.
+ */
+export function encodeWsFramesJson(texts: readonly string[]): unknown {
+  if (texts.length === 0) return undefined
+  if (texts.length === 1) {
+    const lone = parseJsonFrame(texts[0])
+    if (lone !== undefined) return lone
+  }
+  const values: unknown[] = []
+  for (const text of texts) {
+    const whole = parseJsonFrame(text)
+    if (whole !== undefined) {
+      values.push(whole)
+      continue
+    }
+    const lines = text.split('\n').filter(line => line.trim().length > 0)
+    if (lines.length === 0) return undefined
+    for (const line of lines) {
+      const value = parseJsonFrame(line)
+      if (value === undefined) return undefined
+      values.push(value)
+    }
+  }
+  return { frames: values }
+}
+
+/**
+ * Per-frame values of a multi-frame WS direction: the `{ frames: [...] }` envelope (parsed JSON), or the same encoding
+ * of a newline-joined frame text (the raw recorded body); `null` for a single frame.
+ */
+function wsFramesOf(json: unknown, text: string | undefined): readonly unknown[] | null {
+  if (json !== undefined) return isWsFramesEnvelope(json) ? json.frames : null
+  if (typeof text !== 'string' || !text.trim().includes('\n')) return null
+  const encoded = encodeWsFramesJson([text])
+  return isWsFramesEnvelope(encoded) ? encoded.frames : null
+}
+
+/** Escape a frame opId for the multi-frame join: batch / GraphQL opIds carry `,` themselves. */
+const escFrameOpId = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
+
+/**
+ * WebSocket conversation -> non-read operation. A multi-frame conversation decodes EVERY frame on its own and keeps
+ * each real sub-operation in order (`msg:[msg:connection_init,msg:subscribe|gql:<op>]`), its args prefixed by frame
+ * index. `msg:[` is no single-frame opId and every `,` inside a frame opId is escaped, so a single JSON-RPC batch frame
+ * (`[a, "msg:b"]`) never aliases the conversation `[[a], {type:"b"}]`, nor one frame split differently another.
  */
 export function decodeWsRequest(req: ProtocolRequestView): CodecRequestMatch {
+  const frames = wsFramesOf(req.bodyJson, req.bodyText)
+  if (frames === null) return decodeWsFrame(req)
+  const { bodyText: _joined, ...view } = req
+  const subs = frames.map(frame => decodeWsFrame({ ...view, bodyJson: frame }))
+  if (subs.length === 1) return subs[0]!
+  const args: Record<string, unknown> = {}
+  const argSlots: ArgSlot[] = []
+  subs.forEach((sub, i) => {
+    for (const [k, v] of Object.entries(sub.args)) setArg(args, `${i}.${k}`, v)
+    for (const slot of sub.argSlots) argSlots.push({ ...slot, name: `${i}.${slot.name}` })
+  })
+  return {
+    opId: `msg:[${subs.map(sub => escFrameOpId(sub.opId)).join(',')}]`,
+    isReadOperation: false,
+    args,
+    argSlots,
+    method: 'WS',
+  }
+}
+
+/**
+ * One WebSocket frame -> distinct non-read sub-operation: `msg:jsonrpc:<method>`, `msg:subscribe|gql:<op>`, Socket.IO
+ * `msg:<evt>`, else `msg:<type>` (`msg:handshake` for an empty upgrade body, `msg:unknown` for opaque frames).
+ */
+function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch {
   const frame = req.bodyJson
   const type = frameType(frame)
   const rpc = type === null ? decodeJsonRpcRequest(req) : null
@@ -305,7 +391,7 @@ function payloadErrorHit(frame: Record<string, unknown>): ReturnType<typeof wors
   return null
 }
 
-/** Classify a WebSocket reply frame (or a rejected handshake), fail-closed on unrecognized frames. */
+/** Classify a WebSocket reply (single frame, multi-frame envelope, or a rejected handshake), fail-closed. */
 export function decodeWsResponse(res: ProtocolResponseView): CodecResponseDecode {
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
@@ -317,11 +403,35 @@ export function decodeWsResponse(res: ProtocolResponseView): CodecResponseDecode
       hasSubstantiveData: false,
     }
   }
-  const frame = res.json
-  if (!isRecord(frame))
-    return res.status === 101 && frame === undefined && !res.bodyText
-      ? { outcome: 'ok', hasSubstantiveData: false }
-      : { outcome: 'error', hasSubstantiveData: false }
+  const frames = wsFramesOf(res.json, res.bodyText)
+  if (frames !== null) return decodeWsReplyFrames(frames, res.json ?? { frames })
+  if (res.status === 101 && res.json === undefined && !res.bodyText)
+    return { outcome: 'ok', hasSubstantiveData: false }
+  return decodeWsReplyFrame(res.json)
+}
+
+/**
+ * Multi-frame reply: every frame classified on its own, the worst outcome wins (a refused subscription `error` frame
+ * after an `ack` is never `ok`); substantive only when an `ok` frame carries a substantive `payload` / `data` member
+ * (a bare control frame such as `connection_ack` is protocol chatter, never data).
+ */
+function decodeWsReplyFrames(frames: readonly unknown[], payload: unknown): CodecResponseDecode {
+  const decoded = frames.map(decodeWsReplyFrame)
+  const outcome = worstOutcome(decoded.map(d => d.outcome))
+  const reason = decoded.find(d => d.outcome === outcome)?.denialReason
+  const carriesData = (frame: unknown): boolean =>
+    isRecord(frame) && isSubstantive(frame.payload ?? frame.data)
+  return {
+    outcome,
+    ...(outcome === 'denied' ? { denialReason: reason ?? 'ws_error' } : {}),
+    hasSubstantiveData: decoded.some((d, i) => d.outcome === 'ok' && carriesData(frames[i])),
+    dataPayload: payload,
+  }
+}
+
+/** Classify one WebSocket reply frame, fail-closed on unrecognized frames. */
+function decodeWsReplyFrame(frame: unknown): CodecResponseDecode {
+  if (!isRecord(frame)) return { outcome: 'error', hasSubstantiveData: false }
   const type = frameType(frame) ?? ''
   const snakeType = camelToSnake(type)
   const errLike =

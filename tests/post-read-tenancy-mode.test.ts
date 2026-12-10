@@ -13,7 +13,6 @@ import { evaluateLiveTenancyOrRbac } from '../src/server/verify/inline/live-tena
 import {
   fallbackTenancyMode,
   isSemanticReadProbe,
-  rpcProcedureNamesAreRead,
 } from '../src/server/verify/inline/live-tenancy-write-readback.ts'
 
 const ORIGIN = 'https://forms.example.test'
@@ -64,13 +63,24 @@ const jsonPost = (path: string, body: unknown, resText = '{}'): ProbeShape => ({
   resText,
 })
 
-test('rpcProcedureNamesAreRead reuses the shared RPC accessor classifier', () => {
-  assert.equal(rpcProcedureNamesAreRead(['survey.getSummary']), true)
-  assert.equal(rpcProcedureNamesAreRead(['items.list', 'user.findMany']), true)
-  assert.equal(rpcProcedureNamesAreRead(['survey.update']), false)
-  assert.equal(rpcProcedureNamesAreRead(['survey.getOrCreate']), false)
-  assert.equal(rpcProcedureNamesAreRead(['items.list', 'items.delete']), false)
-  assert.equal(rpcProcedureNamesAreRead([]), false)
+const trpcPost = (proc: string, resText: string, extra: object = {}): ProbeShape =>
+  jsonPost(`/api/trpc/${proc}`, { json: { surveyId: SURVEY_ID, ...extra } }, resText)
+const jsonRpcPost = (method: string, resText: string, extra: object = {}): ProbeShape =>
+  jsonPost(
+    '/rpc',
+    { jsonrpc: '2.0', id: 1, method, params: { surveyId: SURVEY_ID, ...extra } },
+    resText,
+  )
+
+test('opaque POST RPC transports decode as tRPC / JSON-RPC (fixture sanity)', () => {
+  assert.equal(decodeProtocolRequest(trpcPost('survey.lookup', '').req).transport, 'trpc')
+  assert.equal(decodeProtocolRequest(jsonRpcPost('survey.lookup', '').req).transport, 'jsonrpc')
+})
+
+test('clean twin: a POST tRPC / JSON-RPC mutation echoing a canary its own request carried stays write (0-FP)', () => {
+  const reflected = `{"result":{"data":{"json":{"note":"${VICTIM_SEED}"}}}}`
+  assert.equal(modeOf(trpcPost('survey.update', reflected, { note: VICTIM_SEED })), 'write')
+  assert.equal(modeOf(jsonRpcPost('survey.update', reflected, { note: VICTIM_SEED })), 'write')
 })
 
 test('POST-transported reads classify as read (never demand attacker_mutation)', () => {
@@ -81,13 +91,24 @@ test('POST-transported reads classify as read (never demand attacker_mutation)',
     variables: { id: SURVEY_ID },
   })
   assert.equal(modeOf(gqlQuery), 'read')
-  const trpcRead = jsonPost('/api/trpc/survey.getSummary', { json: { surveyId: SURVEY_ID } })
-  assert.equal(modeOf(trpcRead), 'read')
-  const trpcBatchRead = jsonPost('/api/trpc/survey.getSummary,survey.list?batch=1', {
-    0: { surveyId: SURVEY_ID },
-    1: {},
-  })
-  assert.equal(modeOf(trpcBatchRead), 'read')
+  // (i) tRPC `query` travels over GET: the codec read verdict wins with no echo needed.
+  const trpcGetQuery: ProbeShape = {
+    req: {
+      origin: ORIGIN,
+      method: 'GET',
+      path: '/api/trpc/survey.getSummary',
+      query: { input: JSON.stringify({ json: { surveyId: SURVEY_ID } }) },
+    },
+    reqText: SURVEY_ID,
+    resText: '',
+  }
+  assert.equal(decodeProtocolRequest(trpcGetQuery.req).transport, 'trpc')
+  assert.equal(modeOf(trpcGetQuery), 'read')
+  // (ii) POST tRPC / JSON-RPC is a read only on structural proof: victim seed echoed, never carried by the request.
+  const leaked = `{"result":{"data":{"json":{"name":"${VICTIM_SEED}"}}}}`
+  assert.equal(modeOf(trpcPost('survey.lookup', leaked)), 'read')
+  assert.equal(modeOf(trpcPost('survey.update', leaked)), 'read')
+  assert.equal(modeOf(jsonRpcPost('survey.lookup', leaked)), 'read')
   assert.equal(
     modeOf({
       req: { origin: ORIGIN, method: 'GET', path: `/api/surveys/${SURVEY_ID}` },
@@ -122,14 +143,15 @@ test('POST-transported writes keep write mode (0-FP guard)', () => {
     VICTIM_SEED,
   )
   assert.equal(modeOf(gqlMutation), 'write')
-  assert.equal(
-    modeOf(jsonPost('/api/trpc/survey.update', { json: { surveyId: SURVEY_ID } }, VICTIM_SEED)),
-    'write',
-  )
-  assert.equal(
-    modeOf(jsonPost('/api/trpc/survey.delete', { json: { surveyId: SURVEY_ID } }, VICTIM_SEED)),
-    'write',
-  )
+  // (iii) POST tRPC / JSON-RPC with no structural echo stays write, whatever the procedure / method name says.
+  for (const name of ['survey.getSummary', 'items.list', 'survey.update']) {
+    assert.equal(modeOf(trpcPost(name, '{"result":{"data":{"json":null}}}')), 'write', name)
+    assert.equal(modeOf(jsonRpcPost(name, '{"jsonrpc":"2.0","id":1,"result":null}')), 'write', name)
+  }
+  // (iv) the attacker mutation canary vetoes the echo witness.
+  const mutEcho = `{"result":{"name":"${VICTIM_SEED}"}}`
+  assert.equal(modeOf(trpcPost('survey.lookup', mutEcho, { name: ATTACKER_MUT })), 'write')
+  assert.equal(modeOf(jsonRpcPost('survey.lookup', mutEcho, { name: ATTACKER_MUT })), 'write')
   // REST POST stays write even when the response echoes victim data.
   assert.equal(modeOf(jsonPost('/api/items', { surveyId: SURVEY_ID }, VICTIM_SEED)), 'write')
   assert.equal(
@@ -249,4 +271,73 @@ test('live verifier: lookup-only Server Action read reaches read mode, not mutat
     `0:{"a":"$@1"}\n1:{"id":"${SURVEY_ID}"}`,
   )
   assert.equal(write.evidence.mode, 'write')
+})
+
+test('live verifier: POST tRPC read confirms only on structural echo; request-reflected canary stays write (0-FP)', () => {
+  const persona = (handle: string, tenantRef: string) =>
+    [handle, { handle, roleLabel: 'owner', privilege: 'owner', tenantRef } as never] as const
+  const personas = new Map([persona('org_a_owner', 'org-a'), persona('org_b_owner', 'org-b')])
+  const json = { 'content-type': 'application/json' }
+  const probeAt = (
+    exchangeId: string,
+    timestampMs: number,
+    body: unknown,
+    res: unknown,
+    who?: string,
+  ) => ({
+    exchangeId,
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/api/trpc/survey.lookup',
+    status: 200,
+    timestampMs,
+    ...(who ? { persona: who } : {}),
+    requestHeaders: json,
+    requestJson: body,
+    responseHeaders: json,
+    responseJson: res,
+  })
+  const run = (body: unknown, res: unknown) =>
+    evaluateLiveTenancyOrRbac({
+      oracle: 'tenancy_canary',
+      personas,
+      terminalExchangeId: 'probe',
+      hostMintLedger: [
+        {
+          canary: VICTIM_SEED,
+          ownerPersona: 'org_a_owner',
+          ownerTenant: 'org-a',
+          purpose: 'victim_seed',
+          mintedInExchangeId: 'seed',
+        },
+      ],
+      recordedExchanges: [
+        {
+          exchangeId: 'seed',
+          origin: ORIGIN,
+          method: 'POST',
+          pathAndQuery: '/api/v1/surveys',
+          status: 201,
+          timestampMs: 1,
+          persona: 'org_a_owner',
+          requestHeaders: json,
+          requestJson: { name: VICTIM_SEED },
+          responseJson: { id: SURVEY_ID, name: VICTIM_SEED },
+        },
+        probeAt('probe', 2, body, res, 'org_b_owner'),
+        probeAt('anon', 3, body, { error: { json: { code: -32001, data: { httpStatus: 401 } } } }),
+      ],
+    })
+  const leak = run(
+    { json: { surveyId: SURVEY_ID } },
+    { result: { data: { json: { id: SURVEY_ID, name: VICTIM_SEED } } } },
+  )
+  assert.equal(leak.evidence.mode, 'read', leak.reason)
+  // Clean twin: the attacker request itself carried the canary, the response merely reflects it.
+  const reflected = run(
+    { json: { surveyId: SURVEY_ID, note: VICTIM_SEED } },
+    { result: { data: { json: { id: SURVEY_ID, note: VICTIM_SEED } } } },
+  )
+  assert.equal(reflected.evidence.mode, 'write', reflected.reason)
+  assert.equal(reflected.confirmed, false, reflected.reason)
 })

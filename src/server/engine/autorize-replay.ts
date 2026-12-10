@@ -14,7 +14,7 @@ import {
   assertNoCrossTenantSelfGrant,
   CrossTenantSelfGrantBlocked,
   selfGrantGuardIndexFor,
-} from '../boundary/cross-tenant-self-grant-guard.ts'
+} from '../verify/cross-tenant-self-grant-guard.ts'
 import { isStaticAssetFrame } from '../core/discovery/harvest-route-class.ts'
 import type { CapturedWireFrame, CapturedWireVaultPort } from '../core/ports/run-graph.ts'
 import { runBoundedPool } from '../discovery/providers/phase0-concurrency.ts'
