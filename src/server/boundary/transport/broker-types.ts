@@ -8,7 +8,10 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import {
+  CREDENTIAL_HEADERS,
+  isPrincipalCredentialHeader,
+} from '../../core/http/credential-headers.ts'
 import {
   isSafeMetadataPath,
   type NamedSecret,
@@ -602,37 +605,28 @@ export function normalizeHeaders(
   return out
 }
 
-const WIRE_AUTH_HEADER_NAMES: ReadonlySet<string> = new Set([
-  ...CREDENTIAL_HEADERS,
-  'x-csrf-token',
-  'x-xsrf-token',
-])
-
-const WIRE_CRED_FP_KEYS: readonly string[] = [
-  'authorization',
-  'cookie',
-  'proxy-authorization',
-  'x-api-key',
-  'x-auth-token',
-  'x-session-id',
-  'x-session-token',
-  'x-csrf-token',
-  'x-xsrf-token',
-  ...CREDENTIAL_HEADERS, // fingerprint-stable order above; any credential header missing from it is appended
-].filter((k, i, all) => all.indexOf(k) === i)
+/**
+ * Principal fingerprint of one wire exchange: hashes only the identity projection (forwarding credentials plus the
+ * broker/vault-attested custody header names in `prov`). A broker-injected anti-forgery header is a `csrf_bind`
+ * source, never attested custody, so rotating per-request tokens never split one principal.
+ */
 export const computeWireCredentialFingerprint = (
   headers: Record<string, string>,
   persona: string | null,
   prov: WireCredentialProvenance,
 ): string => {
   const norm = normalizeHeaders(headers)
+  const attested = new Set(prov.vaultHeaderNames)
+  const identityKeys = Object.keys(norm)
+    .filter(k => isPrincipalCredentialHeader(k, attested))
+    .sort()
   return createHash('sha256')
     .update(
       JSON.stringify({
         persona: persona ?? 'anon',
         auth: prov.authenticated,
-        sources: prov.sources,
-        headers: WIRE_CRED_FP_KEYS.filter(k => k in norm).map(k => [k, norm[k]]),
+        sources: prov.sources.filter(src => src !== 'csrf_bind'),
+        headers: identityKeys.map(k => [k, norm[k]]),
       }),
     )
     .digest('hex')
@@ -673,7 +667,7 @@ export function buildWireCredentialProvenance(input: {
       headerNamesSet.add(lower)
       continue
     }
-    if (WIRE_AUTH_HEADER_NAMES.has(lower)) {
+    if (CREDENTIAL_HEADERS.has(lower)) {
       headerNamesSet.add(lower)
       callerAuthSet.add(lower)
     }
