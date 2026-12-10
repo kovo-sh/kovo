@@ -176,7 +176,11 @@ describe('oracleNotRoutableHint', () => {
 })
 
 describe('explicit --mode is authoritative', () => {
-  const oracles = { routesOracle: () => true, listOracles: () => [], tenantCount: 2 }
+  const oracles = {
+    routesOracle: () => true,
+    oracleCapabilityStatus: () => ({ available: true as const }),
+    tenantCount: 2,
+  }
   const script = "await kovo.get('anonymous', '/x', { role: 'probe' })"
 
   it('preflight rejects an unregistered mode (listing valid modes) and never falls back to the default', () => {

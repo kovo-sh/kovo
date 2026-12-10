@@ -25,7 +25,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-wire-diff.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-const ROUTES = { routesOracle: () => true, listOracles: () => [] as const }
+const ROUTES = {
+  routesOracle: () => true,
+  oracleCapabilityStatus: () => ({ available: true as const }),
+}
 const lint = (oracle: string, tenantCount: number, mode?: string) =>
   lintProofScriptBeforeRun(
     {
