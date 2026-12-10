@@ -26,6 +26,10 @@ import { listenOnFreePort, spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
+// The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
+const CONSENT_SPLIT_PATHS = ['consent.tsx', 'consent-scope-card.tsx', 'consent-scope-model.ts']
+  .map(f => join(REPO_ROOT, 'src', 'components', 'run', 'views', f))
+const readConsentSources = (): string => CONSENT_SPLIT_PATHS.map(p => readFileSync(p, 'utf8')).join('\n')
 
 function makeGrant(tenantId?: string): Grant {
   const origin = 'https://app.example.test'
@@ -485,7 +489,7 @@ test('Instant Navigation: createRun returns in < 200ms while slow async discover
 })
 
 test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), keeps default-editable & live discovery banner', () => {
-  const consentSrc = readFileSync(join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent.tsx'), 'utf8')
+  const consentSrc = readConsentSources()
   assert.match(consentSrc, /Discovering subdomains \(CT logs \+ DNS\)/, 'consent.tsx must render live discovery banner')
   assert.match(consentSrc, /useState\(!discovery\)/, 'ConsentView must default to editable state on phase === review')
   assert.match(consentSrc, /High-signal/, 'consent.tsx must include High-signal quick-select')

@@ -22,7 +22,8 @@ const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ACTIONS_PATH = join(REPO_ROOT, 'src', 'actions.ts')
 // `runData`'s handler body (scope ranking + bounded projection) lives in the app-layer rpc modules.
 const ACTIONS_RPC_PATHS = ['run-projection.ts', 'scope-ranking.ts'].map(f => join(REPO_ROOT, 'src', 'server', 'app', 'rpc', f))
-const CONSENT_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent.tsx')
+const CONSENT_MODEL_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent-scope-model.ts')
+const CONSENT_CARD_PATH = join(REPO_ROOT, 'src', 'components', 'run', 'views', 'consent-scope-card.tsx')
 
 const RANKING_DEPS = {
   rankScopeAssets,
@@ -52,10 +53,10 @@ function extractFunctionSource(fileSource: string, fnName: string): string {
 }
 
 function loadConsentScopeHelpers() {
-  const consentSrc = readFileSync(CONSENT_PATH, 'utf8')
+  const consentSrc = readFileSync(CONSENT_MODEL_PATH, 'utf8')
   const start = consentSrc.indexOf('const PSL_RULES')
   const end = consentSrc.indexOf('/** Hosts and default selection')
-  assert.ok(start > 0 && end > start, 'Expected PSL/scope helper block in consent.tsx')
+  assert.ok(start > 0 && end > start, 'Expected PSL/scope helper block in consent-scope-model.ts')
   const slice = consentSrc
     .slice(start, end)
     .replaceAll('export function ', 'function ')
@@ -352,8 +353,8 @@ test('R3-H-8: consent.tsx client fallback & outside-anchor badge classification 
     assert.equal(isSameApexOutsideAnchor(candidates[4]!, map, seeds), false)
   }
 
-  // consent.tsx renders the compact outside-anchor pill for same-apex sibling hosts
-  const consentSrc = readFileSync(CONSENT_PATH, 'utf8')
+  // The consent scope card renders the compact outside-anchor pill for same-apex sibling hosts
+  const consentSrc = readFileSync(CONSENT_CARD_PATH, 'utf8')
   assert.match(consentSrc, /data-testid="scope-apex-sibling-badge"/, 'consent.tsx must render an identifiable same-apex sibling badge')
   assert.match(consentSrc, /Same apex \(different host\)/, 'consent.tsx badge tooltip must clearly warn same-apex different host')
 })
@@ -500,7 +501,7 @@ test('R3-H-8 static regression lint: registrableApex MUST NOT be called in scope
     'computeServerScopeRanking must filter subdomains with matchesAutoAdmitAnchor',
   )
 
-  const consentSrc = readFileSync(CONSENT_PATH, 'utf8')
+  const consentSrc = readFileSync(CONSENT_MODEL_PATH, 'utf8')
   const defaultScopeFnSrc = extractFunctionSource(consentSrc, 'defaultScopeAssetIds')
   assert.equal(
     /\bregistrableApex\b/.test(defaultScopeFnSrc),

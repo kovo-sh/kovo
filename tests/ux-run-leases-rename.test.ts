@@ -187,7 +187,7 @@ test('ScopeOverlay scopeCommand preserves approvalPolicy when scopeOnly is true 
   ) => Record<string, unknown>
 
   const scopeCommand = loadExportedTsxFn<ScopeCommandFn>(
-    'src/components/run/views/consent.tsx',
+    'src/components/run/views/consent-scope-model.ts',
     'scopeCommand',
   )
 
@@ -349,9 +349,9 @@ test('DEFAULT_SCAN_MODE_GOAL_TITLES stays in sync with the New-run sheet and con
   assert.equal(sheetGoals.length, 3, 'ProjectNewRunSheet SCAN_MODES must define 3 preset goals')
   assert.deepEqual(sheetGoals.map(g => DEFAULT_SCAN_MODE_GOAL_TITLES.get(g)), sheetLabels, 'each preset goal maps to its mode label')
 
-  const consentSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/consent.tsx'), 'utf8')
+  const consentSrc = readFileSync(join(REPO_ROOT, 'src/components/run/views/consent-scope-model.ts'), 'utf8')
   const consentBlock = consentSrc.match(/DEFAULT_SCAN_MODE_GOALS[^=]*= new Set\(\[([\s\S]*?)\]\)/)
-  assert.ok(consentBlock, 'consent.tsx DEFAULT_SCAN_MODE_GOALS set must exist')
+  assert.ok(consentBlock, 'consent-scope-model.ts DEFAULT_SCAN_MODE_GOALS set must exist')
   const consentGoals = [...consentBlock[1]!.matchAll(/'([^']+)'/g)].map(m => m[1]!)
   assert.deepEqual([...consentGoals].sort(), [...DEFAULT_SCAN_MODE_GOAL_TITLES.keys()].sort())
 })
