@@ -465,7 +465,12 @@ function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1']
       }
     }
     if (sub[0] === 'inspect' && sub[1] === 'kovoid') {
-      return { code: 0, stdout: JSON.stringify([{ Mounts: [{ Source: '/var/lib/docker/volumes/kovo_data/_data', Destination: '/data' }, ...(sockMount ? [{ Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' }] : [])], HostConfig: { Privileged: false } }]) }
+      const HostConfig = { Privileged: false, SecurityOpt: ['no-new-privileges:true', 'seccomp=default'], CapDrop: ['ALL'] }
+      const Mounts = [
+        { Source: '/var/lib/docker/volumes/kovo_data/_data', Destination: '/data' },
+        ...(sockMount ? [{ Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' }] : []),
+      ]
+      return { code: 0, stdout: JSON.stringify([{ Mounts, HostConfig }]) }
     }
     if (sub[0] === 'inspect' && sub[1] === 'proxyid') return { code: 0, stdout: JSON.stringify([{ Config: { Env: proxyEnv } }]) }
     if (sub[0] === 'image') return { code: 0, stdout: 'sha256:abc\n' }
@@ -549,9 +554,20 @@ function runPayload({ status = 'complete', phase = 'report', findings = [] as un
   }
 }
 
-const HIGH_CONFIRMED = { id: 'f1', severity: 'high', status: 'confirmed', title: 'Verified issue', origin: 'http://target.test' }
-const HIGH_CANDIDATE = { id: 'f2', severity: 'critical', status: 'candidate', title: 'Unverified lead', origin: 'http://target.test' }
-const MEDIUM_CONFIRMED = { id: 'f3', severity: 'medium', status: 'confirmed', title: 'Medium issue', origin: 'http://target.test' }
+/** Server `runData` placement (`projectRunFindings`) that the CLI reads list membership + severity from. */
+const placed = (disposition: string, effectiveSeverity: string) => ({
+  projection: { disposition, effectiveSeverity, excludedReason: null },
+})
+const HIGH_CONFIRMED = {
+  id: 'f1', severity: 'high', status: 'confirmed', title: 'Verified issue', origin: 'http://target.test', ...placed('confirmed', 'high'),
+}
+const HIGH_CANDIDATE = {
+  id: 'f2', severity: 'critical', status: 'candidate', title: 'Unverified lead', origin: 'http://target.test',
+  ...placed('unverified', 'critical'),
+}
+const MEDIUM_CONFIRMED = {
+  id: 'f3', severity: 'medium', status: 'confirmed', title: 'Medium issue', origin: 'http://target.test', ...placed('confirmed', 'medium'),
+}
 
 test('rpc: session.json must be 0600; token precedence and secrets never leak into errors', async t => {
   const home = join(tempDir(t), 'home')
