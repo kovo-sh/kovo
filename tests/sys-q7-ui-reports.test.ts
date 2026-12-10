@@ -798,6 +798,7 @@ test('Q7.4: UI meta, verdict model, canVerifyFix, CompositeProofDagCard, and exp
     'src/components/run/glyphs.tsx',
     'src/components/run/model.ts',
     'src/components/run/header.tsx',
+    'src/components/run/header-popovers.tsx',
     'src/components/run/views/findings.tsx',
     'src/components/run/views/overview.tsx',
     'src/components/run/views/findings-inspector.tsx',

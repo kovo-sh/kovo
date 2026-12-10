@@ -302,7 +302,7 @@ test('defaultScopeAssetIds lets project defaultScope override !thirdParty so app
 
 test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for public vs local-lab', () => {
   const effectiveRpsCap = loadExportedTsxFn<(env: string) => number>(
-    'src/components/run/header.tsx',
+    'src/components/run/header-popovers.tsx',
     'effectiveRpsCap',
     { maxRpsPerOriginCeiling: 100, PUBLIC_MAX_RPS_CAP: 20 },
   )
@@ -316,7 +316,7 @@ test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for
   ) => Record<string, unknown> | null
 
   const buildBudgetCommand = loadExportedTsxFn<BuildBudgetFn>(
-    'src/components/run/header.tsx',
+    'src/components/run/header-popovers.tsx',
     'buildBudgetCommand',
     { maxBudgetRequests: 250_000 },
   )
