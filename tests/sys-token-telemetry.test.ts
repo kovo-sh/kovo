@@ -2,7 +2,7 @@
  * Gap #4 — Structured Cost/Token Economics & Prompt-Cache Hit Telemetry Tests:
  *  1. Prompt-cache hit rate math (`cached / (cached + uncached)`), reasoning tokens, and clamping.
  *  2. Retry, stall, and truncated-tool-call waste attribution (`retryStallWasteUsd`).
- *  3. Per-tool result byte driver ranking (`rankToolResultByteDrivers`).
+ *  3. Summary surface pin: every reported field has a live producer (no zero-filled placeholders).
  *  4. Secret-free summary guarantees and bounded per-run memory + `disposeRunTokenTelemetry` cleanup.
  *  5. End-to-end integration with `provider()` and `providerPool()` SSE streaming (Responses &
  *     Messages cache/reasoning usage, 429/503 failover retries, idle/stall timeouts, and Q1
@@ -30,7 +30,6 @@ import {
   getRunTokenTelemetrySummary,
   getTrackedRunTelemetryCount,
   hasRunTokenTelemetry,
-  rankToolResultByteDrivers,
   recordProviderUsageTelemetry,
   type ProviderUsageTelemetryInput,
 } from '../src/server/runtime/llm/token-telemetry.ts'
@@ -201,21 +200,37 @@ describe('Gap #4: Token Telemetry Accumulator & Math', () => {
     assert.ok(Math.abs(summary.retryStallWasteUsd - 0.09) < 1e-12, `expected 0.09 retryStallWasteUsd, got ${summary.retryStallWasteUsd}`)
   })
 
-  test('rankToolResultByteDrivers ranks tool-result byte drivers descending by bytes to highlight context bloat', () => {
-    const byTool = {
-      query_facts: { calls: 1, bytes: 1_200, spilledCount: 0 },
-      derive_evidence: { calls: 2, bytes: 60_000, spilledCount: 2 },
-      request_http: { calls: 2, bytes: 28_000, spilledCount: 1 },
-    }
-    assert.deepEqual(rankToolResultByteDrivers(byTool).map(d => d.toolName), [
-      'derive_evidence',
-      'request_http',
-      'query_facts',
-    ])
-    assert.deepEqual(rankToolResultByteDrivers(byTool, 2).map(d => d.toolName), [
-      'derive_evidence',
-      'request_http',
-    ])
+  test('summary exposes only producer-backed fields (no zero-filled placeholders skew diagnostics)', () => {
+    const runId = trackRun('run-summary-surface-1')
+    recordProviderUsageTelemetry({ runId, inputTokens: 10, outputTokens: 2, costUsd: 0.001 })
+    const expectedKeys = [
+      'cacheHitRate',
+      'cacheWriteInputTokens',
+      'cachedInputTokens',
+      'contentFilterFinishes',
+      'emptyResponses',
+      'http429',
+      'inputTokens',
+      'lengthFinishes',
+      'outputTokens',
+      'providerBreakdown',
+      'providerCalls',
+      'providerRetries',
+      'providerStalls',
+      'reasoningTokens',
+      'refusals',
+      'retryStallWasteUsd',
+      'retryWaitMs',
+      'runId',
+      'totalCostUsd',
+      'truncatedToolCalls',
+      'turnContext',
+      'uncachedInputTokens',
+      'workerBuckets',
+    ]
+    assert.deepEqual(Object.keys(getRunTokenTelemetrySummary(runId)).sort(), expectedKeys)
+    // Unknown runs return the identical surface so consumers never see shape drift.
+    assert.deepEqual(Object.keys(getRunTokenTelemetrySummary('run-summary-surface-missing')).sort(), expectedKeys)
   })
 })
 
@@ -240,7 +255,7 @@ describe('Gap #4: Memory Bounds, Disposal Cleanup & Secret Hygiene', () => {
     // Reading after disposal returns clean zeros and leaves tracked count unchanged
     const afterSummary = getRunTokenTelemetrySummary(runId)
     assert.equal(afterSummary.inputTokens, 0)
-    assert.deepEqual(afterSummary.toolResultBytesByTool, {})
+    assert.deepEqual(afterSummary.providerBreakdown, {})
     assert.equal(hasRunTokenTelemetry(runId), false)
     assert.equal(getTrackedRunTelemetryCount(), beforeCount - 1)
   })
