@@ -7,6 +7,7 @@
  *   - the 1st persisted `stall` was only `half_open`, so `selectProfilePool` routed sibling cells back to it;
  *   - the discarded provider wait was charged to the run's own deadline.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -387,7 +388,7 @@ describe('keepalive-only primary fails over fast (loopback)', () => {
         pool,
         secrets: [],
         metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-        deadlineMs: Date.now() + 30_000,
+        horizon: testRunHorizon(Date.now() + 30_000, 60_000),
         maxDurationMs: 60_000,
         // Accelerated switch windows: keepalives arrive every 40ms, far inside both windows.
         turnTimeouts: { firstEventTimeoutMs: 300, idleTimeoutMs: 300, totalTimeoutMs: 2_500 },
@@ -470,7 +471,7 @@ describe('keepalive-only primary fails over fast (loopback)', () => {
         pool: selectProfilePool(privateModelProfiles(store)),
         secrets: [],
         metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-        deadlineMs: Date.now() + 30_000,
+        horizon: testRunHorizon(Date.now() + 30_000),
         turnTimeouts: { firstEventTimeoutMs: 1_000, idleTimeoutMs: 1_000, totalTimeoutMs: 2_500 },
         checkRunLimit: () => null,
         assertRunLimit: () => undefined,

@@ -70,6 +70,8 @@ export interface ProviderUsageTelemetryInput {
   http429?: number | boolean
   /** Backoff (`Retry-After` / exponential) ms slept before the retry this attempt triggered. */
   retryWaitMs?: number
+  /** `responses` request bodies whose grouped tool replay was interleaved (`responses-grouped-tool-replay.ts`). */
+  groupedToolReplayInterleaved?: number
 }
 
 export interface ProviderTelemetryBreakdownEntry {

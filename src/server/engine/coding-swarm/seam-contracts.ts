@@ -18,6 +18,11 @@
 import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import {
+  createProviderStallCreditLedger,
+  type DiscardedProviderAttempt,
+  type ProviderStallCreditGrant,
+} from '../provider-stall-credit.ts'
 import type { WorkerShellPool } from '../worker-shell-pool.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
 
@@ -30,6 +35,37 @@ export function assertNever(value: never, seam: string): never {
 export type RunTimeHorizon =
   | { readonly kind: 'bounded'; readonly deadlineMs: number; readonly signal: AbortSignal }
   | { readonly kind: 'unbounded_test'; readonly reason: string }
+
+/**
+ * The live run's ONE `bounded` horizon, extended with the host-attested provider-stall credit
+ * (`provider-stall-credit.ts`): `deadlineMs` is a live read (base deadline + credited discarded provider waits), so
+ * the turn driver and every run-limit check that reads it see one clock instead of a frozen base number.
+ */
+export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { kind: 'bounded' }> {
+  /** Effective deadline right now (read at call time; never capture it). */
+  readonly deadlineMs: number
+  /** Milliseconds left before the effective deadline (negative once past it). */
+  remainingMs(nowMs?: number): number
+  /** Credit one discarded provider attempt onto the deadline (`null`: not a provider outage). */
+  creditStall(attempt: DiscardedProviderAttempt): ProviderStallCreditGrant | null
+}
+
+export function createStallCreditedRunTimeHorizon(input: {
+  readonly baseDeadlineMs: number
+  readonly maxDurationMs: number | undefined
+  readonly signal: AbortSignal
+}): StallCreditedRunTimeHorizon {
+  const ledger = createProviderStallCreditLedger(input)
+  return {
+    kind: 'bounded',
+    signal: input.signal,
+    get deadlineMs() {
+      return ledger.effectiveDeadlineMs()
+    },
+    remainingMs: (nowMs = Date.now()) => ledger.effectiveDeadlineMs() - nowMs,
+    creditStall: attempt => ledger.credit(attempt),
+  }
+}
 
 /** The run's target: source mounted beside the live target (`whitebox` / `hybrid`), or the live target alone. */
 export type TargetMode =

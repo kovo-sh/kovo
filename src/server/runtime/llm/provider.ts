@@ -93,6 +93,9 @@ export {
   type TelemetryCallback,
 } from './provider-core-options.ts'
 
+/** Turn counter key: a `responses` body whose grouped tool replay was interleaved (pre-egress or after a rejection). */
+export const GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER = 'llm.grouped_tool_replay.interleaved'
+
 /**
  * Single authoritative provider failure classifier across `makeFetch`, `providerPool`,
  * `exec-dispatch`, `exec-worker-runner`, and `approval-judge`.
@@ -191,6 +194,9 @@ function makeFetch(
     if (internal.attemptTelemetryState) internal.attemptTelemetryState.recorded = true
   }
 
+  /** One interleaved grouped tool replay (`GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER`); never counted as a call. */
+  const noteGroupedToolReplayInterleaved = (): void => emitTelemetry?.({ groupedToolReplayInterleaved: 1, countCall: false })
+
   const send: typeof fetch = async (input, init) => {
     options.beforeCall?.()
     if (chargeLogicalTurn) {
@@ -230,7 +236,9 @@ function makeFetch(
     const outboundPayload = withParallelToolCalls(settings.protocol, scrubbedPayload) // tool-bearing -> parallel_tool_calls: true
     // Known reasoning-unsupported `(endpoint, model)` pairs are stripped before egress (no repeat 400 round-trip).
     let outboundRaw = withReasoningCapability(settings, outboundPayload !== payload ? JSON.stringify(outboundPayload) : raw)
-    outboundRaw = withGroupedToolReplayCapability(settings, outboundRaw) // pairs known to reject grouped tool replays
+    const groupedReplayRaw = withGroupedToolReplayCapability(settings, outboundRaw) // pairs known to reject grouped replays
+    if (groupedReplayRaw !== outboundRaw) noteGroupedToolReplayInterleaved()
+    outboundRaw = groupedReplayRaw
     const peekGroupedReplay = hasUnprovenGroupedToolReplay(settings, outboundPayload)
     if (outboundRaw !== raw && Buffer.byteLength(outboundRaw) > maxRequestBytes) throw new Error('The model request exceeded Kovo’s size limit.')
     // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
@@ -372,7 +380,9 @@ function makeFetch(
         }
         if (peekGroupedReplay) { // in-stream `invalid_request_error` on a grouped tool replay -> one interleaved retry
           const peeked = await peekGroupedToolReplay(settings, outboundRaw, response, responseLimit)
-          if (peeked.retryBody !== null) { clearFirstEventTimer(); outboundRaw = peeked.retryBody; continue }
+          if (peeked.retryBody !== null) {
+            clearFirstEventTimer(); outboundRaw = peeked.retryBody; noteGroupedToolReplayInterleaved(); continue
+          }
           response = peeked.response
         }
 
