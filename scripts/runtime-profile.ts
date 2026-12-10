@@ -6,12 +6,16 @@
  *   - `PRODUCTION_NODE_FLAGS`: matches `package.json` (`start`/`scan`) and `scripts/cli.ts`.
  *   - `buildHermeticTestEnv(tmpDir)`: allowlisted child process environment with isolated
  *     per-file `KOVO_DATA_DIR`, `TMPDIR`, every `kovo-paths.ts` dir (`KOVO_STATE_DIR` / `KOVO_CACHE_DIR` /
- *     `KOVO_TMPDIR` / `KOVO_LAB_STATE_DIR`), and XDG data/config/state dirs, stripping ambient
+ *     `KOVO_LAB_STATE_DIR`), and XDG data/config/state dirs, stripping ambient
  *     `KOVO_*`, `OPENROUTER_*`, proxy vars, and other host leaks unless explicitly allowlisted.
+ *     `KOVO_TMPDIR` is the one exception: it is pinned to the disk-backed Kovo scratch root
+ *     (ambient `$KOVO_TMPDIR`, else `$HOME/.cache/kovo/tmp`), never the per-file sandbox, because the
+ *     sandbox is shortened onto the `/tmp` tmpfs for socket paths and the scratch contract forbids `/tmp`.
  */
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { envLayoutPath } from './lib/kovo-paths.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
   '--disable-proto=delete',
@@ -79,7 +83,9 @@ export function buildHermeticTestEnv(
   env.TMPDIR = childTmp
   env.TMP = childTmp
   env.TEMP = childTmp
-  env.KOVO_TMPDIR = childTmp
+  // Disk-backed scratch root resolved for the CHILD's HOME: the sandbox may sit on /tmp (see
+  // resolveShortHermeticTmpRoot), and Kovo scratch must never land on the /tmp tmpfs.
+  env.KOVO_TMPDIR = envLayoutPath('tmp', { KOVO_TMPDIR: baseEnv.KOVO_TMPDIR, HOME: env.HOME })
   env.KOVO_STATE_DIR = join(resolvedTmp, 's')
   env.KOVO_CACHE_DIR = join(resolvedTmp, 'c')
   env.KOVO_LAB_STATE_DIR = join(resolvedTmp, 's', 'lab-state')
