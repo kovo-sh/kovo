@@ -12,13 +12,19 @@
  *     "proveScript": "<kovo-run proof script>",
  *     "targetOrigin": "<vulnerable origin>", "cleanOrigin": "<clean-twin origin>",   // or --target-url
  *     "personasFile": "<personas.json, relative to the case file>",                 // or --personas
- *     "cleanPersonasFile"?, "proveMode"?, "title"?, "traceMode"?, "credentialHeader"?, "endpoints"?: [[method, path]]
+ *     "cleanPersonasFile"?, "proveMode"?, "title"?, "traceMode"?, "credentialHeader"?, "endpoints"?: [[method, path]],
+ *     "oobRelay"?: { "socketPath", "publicUrl" } | { "stateDir" } | { "farmDir" }      // paths relative to the case file
  *   }
+ *
+ * `oobRelay` pins the warm-farm container-to-container OOB relay (`upper-bound-oob-relay.ts`) for an `oob_custody`
+ * case: an explicit `FarmOobRelay`, a farm state dir holding `farm.json`, or a farm root (`<farmDir>/state/<app>[-clean]`).
+ * Without it, the CLI `--farm-dir` resolves the relay from the same farm state when the target declares one.
  *
  * Extra keys (an external runner's own expectations) are ignored, never interpreted.
  */
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { assertNever } from '../../src/shared/run-status.ts'
 import type { UpperBoundDiagnosticsStore } from './upper-bound-diagnostics.ts'
 import {
   UPPER_BOUND_PROTOCOLS,
@@ -28,14 +34,23 @@ import {
   type UpperBoundTraceMode,
   type UpperBoundVariant,
 } from './upper-bound-cases.ts'
+import { resolveFarmOobRelay, type FarmOobRelay } from './upper-bound-oob-relay.ts'
 
 export const PROOF_GT_CASE_SCHEMA = 'kovo.proof-gt-case/v1'
 
-/** One runnable external case variant: the spec plus where (origin) and as whom (personas file) it runs. */
+/** Where one external case's farm OOB relay comes from (`oobRelay` case field; `none` defers to `--farm-dir`). */
+export type ExternalOobRelaySource =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'explicit'; readonly relay: FarmOobRelay }
+  | { readonly kind: 'state'; readonly stateDir: string }
+  | { readonly kind: 'farm'; readonly farmDir: string }
+
+/** One runnable external case variant: the spec plus where (origin), as whom (personas), and its OOB relay source. */
 export interface ExternalUpperBoundCase {
   readonly spec: UpperBoundCaseSpec
   readonly origin: string
   readonly personasFile: string
+  readonly oobRelay: ExternalOobRelaySource
 }
 
 /** CLI overrides applied to every loaded case (`--target-url` replaces the vulnerable origin). */
@@ -88,6 +103,32 @@ function endpointsOf(c: Record<string, unknown>, where: string): UpperBoundCaseS
   return (c.endpoints as [string, string][]).map(([m, p]) => [m.toUpperCase(), p] as const)
 }
 
+const OOB_RELAY_SHAPE = '{socketPath, publicUrl} | {stateDir} | {farmDir}'
+
+/** The case's `oobRelay` source; exactly one documented shape (no extra keys), else fail closed. */
+function oobRelayOf(
+  c: Record<string, unknown>,
+  caseDir: string,
+  where: string,
+): ExternalOobRelaySource {
+  if (c.oobRelay === undefined) return { kind: 'none' }
+  const r = record(c.oobRelay)
+  const keys = r ? Object.keys(r).sort().join(',') : ''
+  const at = `${where} oobRelay`
+  if (r && keys === 'publicUrl,socketPath') {
+    const socketPath = resolve(caseDir, requiredString(r, 'socketPath', at))
+    const publicUrl = httpOrigin(requiredString(r, 'publicUrl', at), 'publicUrl', at)
+    if (!publicUrl.startsWith('http:'))
+      throw new ExternalCaseError(`${at}: \`publicUrl\` must be an http relay origin`)
+    return { kind: 'explicit', relay: { socketPath, publicUrl } }
+  }
+  if (r && keys === 'stateDir')
+    return { kind: 'state', stateDir: resolve(caseDir, requiredString(r, 'stateDir', at)) }
+  if (r && keys === 'farmDir')
+    return { kind: 'farm', farmDir: resolve(caseDir, requiredString(r, 'farmDir', at)) }
+  throw new ExternalCaseError(`${where}: \`oobRelay\` must be ${OOB_RELAY_SHAPE}`)
+}
+
 /** Validate one parsed case object (fail closed) into its vuln (+ clean twin) runnable variants. */
 export function parseExternalCase(
   raw: unknown,
@@ -116,6 +157,7 @@ export function parseExternalCase(
   const title = optionalString(c, 'title', where) ?? `${app} ${oracleRoute} (${id})`
   const credentialHeader = optionalString(c, 'credentialHeader', where)
   const endpoints = endpointsOf(c, where)
+  const oobRelay = oobRelayOf(c, caseDir, where)
   const caseTarget = optionalString(c, 'targetOrigin', where)
   const cleanTarget = optionalString(c, 'cleanOrigin', where)
   const vulnRaw = overrides.targetUrl ?? caseTarget
@@ -155,12 +197,14 @@ export function parseExternalCase(
       spec: spec('vuln'),
       origin: httpOrigin(vulnRaw, 'targetOrigin', where),
       personasFile: personas,
+      oobRelay,
     })
   if (cleanTarget)
     out.push({
       spec: spec('clean'),
       origin: httpOrigin(cleanTarget, 'cleanOrigin', where),
       personasFile: cleanPersonas,
+      oobRelay,
     })
   return out
 }
@@ -190,6 +234,65 @@ export function loadExternalCases(
   const dup = ids.find((id, i) => ids.indexOf(id) !== i)
   if (dup) throw new ExternalCaseError(`duplicate external case id '${dup}'`)
   return out
+}
+
+/** `<farmDir>/state/<app>[-clean]`: the warm-farm state dir of one case variant (holds `farm.json`). */
+export const farmStateDir = (
+  farmDir: string,
+  spec: Pick<UpperBoundCaseSpec, 'app' | 'variant'>,
+): string => join(farmDir, 'state', spec.variant === 'clean' ? `${spec.app}-clean` : spec.app)
+
+export type ExternalOobRelayResolution = { readonly relay: FarmOobRelay | null } | { readonly skip: string }
+
+const isDir = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** The relay `farm.json` in `stateDir` declares (`null`: no farm state / no relay); malformed state is a skip. */
+function relayFromFarmState(stateDir: string): ExternalOobRelayResolution {
+  const farmFile = join(stateDir, 'farm.json')
+  if (!existsSync(farmFile)) return { relay: null }
+  let farm: Record<string, unknown> | null
+  try {
+    farm = record(JSON.parse(readFileSync(farmFile, 'utf8')))
+  } catch {
+    return { skip: 'farm_state_malformed' }
+  }
+  if (!farm) return { skip: 'farm_state_malformed' }
+  return { relay: resolveFarmOobRelay(stateDir, farm) }
+}
+
+/** A case that explicitly declared its relay must resolve one (else a structured skip, never a relay-less run). */
+const declared = (r: ExternalOobRelayResolution): ExternalOobRelayResolution =>
+  'skip' in r || r.relay ? r : { skip: 'oob_relay_unresolved' }
+
+/**
+ * Resolve one external variant's OOB relay: the case's own `oobRelay` wins; otherwise the CLI `--farm-dir` farm
+ * state for the case's app (a target without a declared relay simply runs relay-less, exactly as farm mode does).
+ */
+export function resolveExternalOobRelay(
+  ext: Pick<ExternalUpperBoundCase, 'spec' | 'oobRelay'>,
+  farmDir: string | undefined,
+): ExternalOobRelayResolution {
+  const src = ext.oobRelay
+  switch (src.kind) {
+    case 'explicit':
+      return isDir(dirname(src.relay.socketPath))
+        ? { relay: src.relay }
+        : { skip: 'oob_relay_unresolved' }
+    case 'state':
+      return declared(relayFromFarmState(src.stateDir))
+    case 'farm':
+      return declared(relayFromFarmState(farmStateDir(src.farmDir, ext.spec)))
+    case 'none':
+      return farmDir ? relayFromFarmState(farmStateDir(farmDir, ext.spec)) : { relay: null }
+    default:
+      return assertNever(src, 'external oobRelay source')
+  }
 }
 
 /** Kernel receipt attribution of one run: the settled prove `oracle` and the kernel receipt's `familyOrRule`. */

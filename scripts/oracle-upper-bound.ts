@@ -11,6 +11,7 @@
  *     [--guard-anchor <relPath:line> [--guard-scope target|sibling]]
  *   npx tsx scripts/oracle-upper-bound.ts --target-url <origin> --personas <personas.json> --case <id>
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
+ *     [--farm-dir ~/warm-farm]  (resolves each case's farm OOB relay from `<farmDir>/state/<app>/farm.json`)
  *     (external `kovo.proof-gt-case/v1` cases replace the built-in catalog: `upper-bound-external-case.ts`)
  *
  * Exit codes: 0 every ran case matched `expectedConfirmed`, 1 mismatch / clean-twin FP / error, 2 usage error.
@@ -39,7 +40,9 @@ import * as oobRelay from './lib/upper-bound-oob-relay.ts'
 import {
   collectReceiptAttribution,
   ExternalCaseError,
+  farmStateDir,
   loadExternalCases,
+  resolveExternalOobRelay,
   type ExternalUpperBoundCase,
   type UpperBoundReceiptAttribution,
 } from './lib/upper-bound-external-case.ts'
@@ -373,9 +376,7 @@ export async function resolveFarmTarget(
   spec: UpperBoundCaseSpec,
   opts: FarmTargetOptions,
 ): Promise<ResolvedUpperBoundTarget | { skip: string }> {
-  const stateDir = opts.farmDir
-    ? join(opts.farmDir, 'state', spec.variant === 'clean' ? `${spec.app}-clean` : spec.app)
-    : null
+  const stateDir = opts.farmDir ? farmStateDir(opts.farmDir, spec) : null
   const farmFile = stateDir ? join(stateDir, 'farm.json') : null
   const farm =
     farmFile && existsSync(farmFile) ? (readJson(farmFile) as Record<string, unknown>) : null
@@ -396,14 +397,18 @@ export async function resolveFarmTarget(
   }
 }
 
-/** Resolve an external `kovo.proof-gt-case/v1` variant (its own origin + personas file), or a structured skip. */
+/** Resolve an external `kovo.proof-gt-case/v1` variant (origin, personas, per-case OOB relay), or a structured skip. */
 export async function resolveExternalTarget(
   ext: ExternalUpperBoundCase,
+  farmDir: string | undefined,
 ): Promise<ResolvedUpperBoundTarget | { skip: string }> {
   if (!existsSync(ext.personasFile)) return { skip: 'personas_file_missing' }
+  const oob = resolveExternalOobRelay(ext, farmDir)
+  if ('skip' in oob) return oob
   if (!(await reachable(ext.origin))) return { skip: 'target_unreachable' }
   const personas = parseFarmPersonas(readJson(ext.personasFile))
-  return { origin: ext.origin, personas, seed: {}, stop: async () => undefined }
+  const relay = oob.relay ? { oobRelay: oob.relay } : {}
+  return { origin: ext.origin, personas, seed: {}, ...relay, stop: async () => undefined }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -606,7 +611,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
       }
       const ext = external[i]
       const target = ext
-        ? await resolveExternalTarget(ext)
+        ? await resolveExternalTarget(ext, opts.farmDir)
         : opts.targetMode === 'loopback'
           ? await startLoopbackNotesTwin(spec.variant)
           : await resolveFarmTarget(spec, opts)
@@ -719,10 +724,9 @@ export async function main(
       (values['external-case'] ?? []).map(f => resolve(expandHome(f))),
       { targetUrl: values['target-url'], personasFile },
     )
-    if (externalCases.length && (mode !== 'farm' || farmDir || values.case || values.app))
-      throw new UsageError(
-        '--external-case cannot combine with --mode loopback / --farm-dir / --case / --app',
-      )
+    // `--farm-dir` stays legal: it resolves each external case's farm OOB relay (`resolveExternalOobRelay`).
+    if (externalCases.length && (mode !== 'farm' || values.case || values.app))
+      throw new UsageError('--external-case cannot combine with --mode loopback / --case / --app')
     if (
       mode === 'farm' &&
       !externalCases.length &&
