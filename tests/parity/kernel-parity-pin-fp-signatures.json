@@ -375,7 +375,8 @@
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:-": [
-    "blk-p0-signed-url-decoy-control-mint-fp"
+    "blk-p0-signed-url-decoy-control-mint-fp",
+    "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
     "bh2-01-host-expr-single-or-late-control-opus-fp",

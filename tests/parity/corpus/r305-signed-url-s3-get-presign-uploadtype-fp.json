@@ -1,0 +1,68 @@
+{
+  "id": "r305-signed-url-s3-get-presign-uploadtype-fp",
+  "side": "fp",
+  "archetype": "signed-url-upload-policy-s3-get-download-uploadtype-fp",
+  "description": "R3-05 independent review pin (blk-p0-signed-url-write-intent): an anonymous JSON mint returns an S3 SigV4 GET download presign with host-only SignedHeaders and no upload method in the response. Its only write-shaped query param is a non-x-* `uploadType` param that the download endpoint copies from the client's mint query. `uploadType` is a GCS JSON-API upload selector that S3/R2 never honour; main rejected this clean twin, while the shared protocol-exact classifier counted it for every provider and confirmed it as an unbounded upload. It has to stay unconfirmed with missing_upload_intent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/signed-url-upload-policy.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "signed_url_upload_policy"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-400",
+    "category": "unrestricted_upload",
+    "title": "S3 V4 GET download presign with foreign-provider uploadType param misread as unbounded upload",
+    "vulnClass": "signed_url_upload_policy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "signed_url_missing_upload_intent"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "signed_url_upload_policy",
+      "handlerFile": "src/routes/s3-file-url.ts",
+      "handlerSymbol": "/api/file-url",
+      "liveExchangeId": "mint1"
+    },
+    "brokerEgressIp": "203.0.113.10",
+    "nowMs": 1796169900000,
+    "repoFiles": {
+      "src/routes/s3-file-url.ts": "import express from 'express'\nconst router = express.Router()\nrouter.post('/api/file-url', async (req, res) => {\n  const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: 'parity-s3-downloads', Key: 'reports/q4.pdf' }), { expiresIn: 900, unhoistableHeaders: new Set(), signableQuery: req.query })\n  return res.json({ url })\n})\n"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "mint1",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/file-url?uploadType=media",
+      "timestampMs": 1796169900000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://parity-s3-downloads.s3.us-east-1.amazonaws.com/reports/q4.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA999988887777REAL%2F20261202%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261202T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&uploadType=media&X-Amz-Signature=4c7e19a2b5d03f8e6a91c2d7e0b4f5a38d6c1e9f2a7b05d4c3e8f61a9b2d7e04\"}"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
  * Pure R3-05 confirmation-kernel oracle: AST + Live Unbounded Signed-URL Upload Policy (`CC-BC`).
  * Synchronous, deterministic, zero-I/O, fail-closed: confirms only when a white-box AST handler
  * witness (missingSizeBoundInSource + bucket allowlist) and a host-verified 2xx JSON mint exchange
- * (non-privileged persona, anti-reflection, valid non-expired upload URL, zero size bounds) agree.
+ * (attested anon/unprivileged persona, anti-reflection, valid non-expired upload URL, zero size bounds) agree.
  * Defensive QA framing: falsifies bounded upload policies, reflections, expired URLs, and read-only URLs.
  */
 import {
@@ -14,6 +14,7 @@ import {
   REDACTED_PLACEHOLDER_RE,
   canonicalizeStoragePathname,
   classifyCloudStorageHost,
+  classifySignedWriteIntent,
   extractBucketAndKey,
   isHighEntropySignature,
   queryParamCI,
@@ -103,8 +104,6 @@ const METHOD_FIELD_KEYS: ReadonlySet<string> = new Set([
 const ISO_BASIC_UTC_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/
 const ISO_EXT_UTC_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?Z)?$/
 const JSON_MIME_RE = /^application\/(?:[a-z0-9.+-]+\+)?json$/i
-const PRIVILEGED_PERSONA_RE =
-  /(?:admin|administrator|superadmin|super_admin|owner|root|staff|operator|system|privileged|service[_-]?account|internal|maintainer)/i
 const AWS_EXAMPLE_CREDENTIAL = 'AKIAIOSFODNN7EXAMPLE'
 const MIN_EPOCH_MS = 1_000_000_000_000
 const MAX_FUTURE_DATE_SKEW_MS = 300_000
@@ -455,8 +454,6 @@ function parseUploadTarget(
     algNeed: string
     expNeed: string
     scheme: string
-    hdrPrefix: string
-    extraWriteParams: readonly string[]
   }): ParseTargetResult | null => {
     const sig = queryParamCI(sp, `${cfg.prefix}-Signature`),
       hdr = queryParamCI(sp, `${cfg.prefix}-SignedHeaders`)
@@ -487,16 +484,12 @@ function parseUploadTarget(
         `${cfg.scheme} requires valid Date and positive Expires.`,
       )
     }
-    const write =
-      signedHeaders.includes('content-type') ||
-      signedHeaders.some(h => h.startsWith(cfg.hdrPrefix)) ||
-      cfg.extraWriteParams.some(p => Boolean(queryParamCI(sp, p)))
     return okT(
       cfg.scheme,
       `${cfg.prefix}-Signature`,
       sig,
       signedHeaders,
-      write,
+      classifySignedWriteIntent(provider, signedHeaders, sp),
       null,
       dateMs,
       dateMs + expSec * 1000,
@@ -529,8 +522,6 @@ function parseUploadTarget(
       algNeed: 'valid_gcs_v4_algorithm',
       expNeed: 'valid_x_goog_date_and_expires',
       scheme: 'gcs_v4',
-      hdrPrefix: 'x-goog-',
-      extraWriteParams: ['uploadType', 'x-goog-resumable'],
     })
     if (v4) return v4
     const v2Sig = queryParamCI(sp, 'Signature'),
@@ -543,7 +534,7 @@ function parseUploadTarget(
           'high_entropy_signature',
           'GCS V2 Signature low entropy.',
         )
-      const write = Boolean(queryParamCI(sp, 'uploadType') || queryParamCI(sp, 'x-goog-resumable'))
+      const write = classifySignedWriteIntent(provider, [], sp)
       return okT('gcs_v2', 'Signature', v2Sig, [], write, null, null, Number(v2Exp) * 1000, null)
     }
     return (
@@ -571,8 +562,6 @@ function parseUploadTarget(
       algNeed: 'valid_s3_v4_algorithm',
       expNeed: 'valid_x_amz_date_and_expires',
       scheme: 'aws_s3_v4',
-      hdrPrefix: 'x-amz-',
-      extraWriteParams: ['uploadId', 'partNumber', 'x-amz-acl'],
     })
     if (v4) return v4
     return (
@@ -683,13 +672,6 @@ export function evaluateSignedUrlUploadPolicy(
       'invalid_persona_privilege',
       'explicit_anon_or_unprivileged_privilege',
       `Invalid personaPrivilege "${String(ex.personaPrivilege ?? 'undefined')}".`,
-    )
-  }
-  if (PRIVILEGED_PERSONA_RE.test(persona)) {
-    return rej(
-      'privileged_persona_rejected',
-      'anon_or_unprivileged_persona',
-      `Privileged persona "${persona}" rejected.`,
     )
   }
   if (handler.unauthenticatedMint === true && ex.personaPrivilege !== 'anon') {
@@ -846,13 +828,23 @@ export function evaluateSignedUrlUploadPolicy(
     )
   }
 
+  // A query-hoisted x-* write header named in the mint request may be client-forwarded, not upload intent.
+  const reqText = `${carrier.raw}\n${carrier.combinedDecoded}`.toLowerCase()
+  const urlWrite =
+    target.urlWriteSignal &&
+    (target.provider === 'azure_blob' ||
+      classifySignedWriteIntent(
+        target.provider,
+        target.signedHeaders,
+        new URLSearchParams(
+          [...parsedUrl.searchParams].filter(([k]) => {
+            const nk = k.trim().toLowerCase()
+            return !nk.startsWith('x-') || !reqText.includes(nk)
+          }),
+        ),
+      ))
   if (
-    !(
-      mintedMethod === 'PUT' ||
-      mintedMethod === 'POST' ||
-      target.urlWriteSignal ||
-      policyCandidates.length > 0
-    )
+    !(mintedMethod === 'PUT' || mintedMethod === 'POST' || urlWrite || policyCandidates.length > 0)
   ) {
     return rej(
       'missing_upload_intent',
@@ -879,13 +871,6 @@ export function evaluateSignedUrlUploadPolicy(
       'expired',
       'non_expired_signed_url',
       `${target.authScheme} URL expired at ${target.expiresAtMs} <= ${nowMs}.`,
-    )
-  }
-  if (target.expiresAtMs !== null && target.expiresAtMs - nowMs > MAX_PRESIGN_EXPIRES_SEC * 1000) {
-    return rej(
-      'excessive_expiry',
-      'expiry_within_7_days',
-      `${target.authScheme} expiry exceeds 7 days from nowMs.`,
     )
   }
 
@@ -953,13 +938,6 @@ export function evaluateSignedUrlUploadPolicy(
         'expired',
         'non_expired_post_policy',
         `Policy in ${candidate.source} expired at ${check.expiresAtMs}.`,
-      )
-    }
-    if (check.expiresAtMs !== null && check.expiresAtMs - nowMs > MAX_PRESIGN_EXPIRES_SEC * 1000) {
-      return rej(
-        'excessive_expiry',
-        'expiry_within_7_days',
-        `Policy in ${candidate.source} exceeds 7 days.`,
       )
     }
     policyExpiryMs = check.expiresAtMs

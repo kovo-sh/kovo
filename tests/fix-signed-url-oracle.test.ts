@@ -475,6 +475,42 @@ test('P0 #2 Positive TP (Variant B) & Negative FP controls: Azure SAS write mint
   assert.equal(receiptVerdict.confirmed, false)
 })
 
+test('Clean-twin FP: unauthenticated GET download presigns signing read-compatible headers are not write-capable', () => {
+  const origin = 'https://files-app.example.test'
+  const date = '20261126T000000Z'
+  const s3 = (hdrs: string, extra = '') =>
+    'https://tenant-assets.s3.us-east-1.amazonaws.com/reports/q3.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256' +
+    `&X-Amz-Credential=AKIAEXAMPLE/20261126/us-east-1/s3/aws4_request&X-Amz-Date=${date}&X-Amz-Expires=300` +
+    `&X-Amz-SignedHeaders=${hdrs}${extra}&X-Amz-Signature=${hexSig(`s3-${hdrs}${extra}`)}`
+  const gcs = (hdrs: string) =>
+    'https://storage.googleapis.com/tenant-assets/reports/q3.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256' +
+    `&X-Goog-Credential=svc%2F20261126%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=${date}&X-Goog-Expires=300` +
+    `&X-Goog-SignedHeaders=${hdrs}&X-Goog-Signature=${hexSig(`gcs-${hdrs}`)}`
+  const route = '/api/files/q3/download'
+  const assess = (url: string) =>
+    assessSignedUrlMintDifferential({
+      control: { origin, method: 'GET', pathAndQuery: route, status: 401, responseBody: '{"error":"authentication required"}' },
+      probe: { origin, method: 'GET', pathAndQuery: route, status: 200, responseBody: JSON.stringify({ downloadUrl: url }) },
+    })
+  for (const url of [
+    s3('host%3Bx-amz-request-payer'),
+    s3('host%3Bx-amz-server-side-encryption-customer-algorithm'),
+    s3('host', '&partNumber=3'),
+    s3('host', '&uploadType=media'),
+    gcs('host%3Bx-goog-user-project'),
+  ]) {
+    const res = assess(url)
+    assert.equal(res.confirmed, false, url)
+    assert.equal(res.rejectedBy, 'signed_url_not_write_capable', url)
+  }
+  // Twin TPs: write-only signed headers keep the unauthenticated write-mint variant confirming.
+  for (const url of [s3('host%3Bx-amz-acl'), gcs('content-type%3Bhost'), gcs('host%3Bx-goog-resumable')]) {
+    const res = assess(url)
+    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.variant, 'unauth_write_mint')
+  }
+})
+
 test('VerifyRpcServer passes through synthetic_invalid_bearer & synthetic_invalid_api_key without personaHandle', async t => {
   assert.deepEqual(parseVerifyAuthMutation({ kind: 'synthetic_invalid_bearer' }, undefined), { kind: 'synthetic_invalid_bearer' })
   assert.deepEqual(
