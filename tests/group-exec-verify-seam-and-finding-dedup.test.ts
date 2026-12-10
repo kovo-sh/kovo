@@ -44,6 +44,7 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { eq } from 'drizzle-orm'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -451,7 +452,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       ...worker1Outputs,
       ...worker2Outputs,
       JSON.stringify(worker2Proof.exchanges),
-      JSON.stringify(storage.capabilityLedger(runId).listCapabilities()),
+      JSON.stringify(listLedgerCapabilities(storage.capabilityLedger(runId))),
       JSON.stringify(storage.capabilityLedger(runId).listCausalEdges()),
     ].join('\n')
     assert.equal(allSurfaces.includes(RAW_SIGNING_SALT), false, 'Raw signing salt must NEVER leak into LLM/transcript/ledger surfaces')
