@@ -247,7 +247,8 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
     })
     if (!read.ok) {
       if (read.reason === 'too_large') skippedFiles.oversize += 1
-      else if (read.reason === 'io_error' || read.reason === 'not_regular') skippedFiles.unreadable += 1
+      else if (read.reason === 'io_error' || read.reason === 'not_regular')
+        skippedFiles.unreadable += 1
       return
     }
     const buf = read.bytes

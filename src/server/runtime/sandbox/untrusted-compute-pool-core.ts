@@ -114,7 +114,10 @@ function estimateBoundedPayloadBytes(value: unknown, limit: number): number {
  * A kind with a cooperative deadline also floors the hard kill past it (`minTimeoutMs`) so it returns partial results.
  * Kinds without host-resolved budgets cross unchanged.
  */
-function resolveHostTask(kind: string, payload: unknown): { payload: unknown; minTimeoutMs: number } {
+function resolveHostTask(
+  kind: string,
+  payload: unknown,
+): { payload: unknown; minTimeoutMs: number } {
   if (kind !== 'search_repo') return { payload, minTimeoutMs: 0 }
   const resolved = resolveSearchRepoWorkerRequest(payload)
   return { payload: resolved, minTimeoutMs: searchRepoHardTimeoutMs(resolved) }
