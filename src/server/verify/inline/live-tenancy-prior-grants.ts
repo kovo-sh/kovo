@@ -4,7 +4,7 @@
  * the kernel transcript) and unattributed exchanges are dropped here; the confirmation kernel alone decides which entries
  * are effective grants issued by an owner-tenant persona other than the prober (`priorRunGrantVeto`).
  */
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 
 export function priorRunGrantCandidates<T>(
   prior: readonly RecordedRequestExchange[] | undefined,

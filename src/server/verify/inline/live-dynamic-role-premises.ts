@@ -9,7 +9,7 @@ import {
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
 
 export const DYNAMIC_PREMISE_EVALUATED_COUNTER =
