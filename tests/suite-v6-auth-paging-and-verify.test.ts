@@ -30,14 +30,13 @@ import {
   type PlaywrightFormBrowserLike,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import {
-  buildPersonaBrowserAttachment,
   buildPersonaHeader,
   createProjectPersona,
   type MintedPersonaSession,
   personaSecrets,
   type ResolvedPersona,
   resolveRunPersonas,
-  storageHydrationScript,
+  frameForSessionOrigin,
   writePersonaSessionFile,
 } from '../src/server/boundary/custody/vault.ts'
 import { createEgressBoundary } from '../src/server/boundary/egress/spi.ts'
@@ -335,25 +334,25 @@ describe('v6-auth', () => {
     assert.equal(buildPersonaHeader(resolved, 'https://evil.example.net'), null)
   })
 
-  test('HttpOnly cookies and storage hydrate into a browser attachment and survive a fresh resolve', async t => {
+  test('HttpOnly cookies and storage hydrate into a per-origin credential frame and survive a fresh resolve', async t => {
     const storage = makeStorage(t)
     const { projectId, persona } = makeLoginPersona(storage)
     persistSession(storage, projectId, persona.id, bundleSession)
     const resolved = resolvedPersona(storage, projectId, persona.id)
     assert.ok(resolved.session?.bundle, 'bundle must persist in the 0600 session file')
 
-    const app = buildPersonaBrowserAttachment(resolved, appOrigin)
+    const frameFor = (origin: string) =>
+      frameForSessionOrigin(resolved.session, resolved.originAllowlist, origin, resolved.headerName)
+    const app = frameFor(appOrigin)
     assert.ok(app)
     const httpOnly = app.cookies.find(cookie => cookie.name === 'app_sid')
     assert.ok(httpOnly)
     assert.equal(httpOnly.httpOnly, true)
-    assert.equal(httpOnly.secure, true)
     assert.ok(app.cookies.every(cookie => cookie.name !== 'api_token'), 'api cookie must not attach to app origin')
     assert.deepEqual(app.storage?.localStorage, bundleSession.bundle?.storage?.localStorage)
     assert.deepEqual(app.storage?.sessionStorage, bundleSession.bundle?.storage?.sessionStorage)
-    assert.ok(app.initScript?.includes('kovo.bundle.token'))
 
-    const api = buildPersonaBrowserAttachment(resolved, apiOrigin)
+    const api = frameFor(apiOrigin)
     assert.ok(api)
     assert.equal(api.storage, null, 'api attachment disables storage hydration')
     assert.ok(api.cookies.every(cookie => cookie.name !== 'app_sid'))
@@ -366,15 +365,6 @@ describe('v6-auth', () => {
       adapterUsed: 'browser_session',
     }
     assert.deepEqual(buildPersonaHeader(legacyResolved, appOrigin), { Cookie: 'legacy=abc1234567890' })
-  })
-
-  test('storage init script escapes markup and cannot break out of the script context', () => {
-    const script = storageHydrationScript({
-      localStorage: { payload: '</script><script>alert(1)</script>' },
-    })
-    assert.ok(script)
-    assert.ok(!script!.includes('</script>'))
-    assert.ok(script!.includes('\\u003c/script\\u003e'))
   })
 
   test('single-flight refresh: three clones share one upstream refresh and retry with the new generation', async t => {

@@ -3,24 +3,32 @@
  * chain, the review and the pre-enqueue check start together (after the pre-gate oxfmt) and the branch is
  * enqueued ONLY when both pass on the same head. A reviewer-attested new head re-runs only the pre-enqueue
  * check on that head; any other head movement discards both results and re-runs them serially.
- * Drives the real `runJobDone` against a hermetic temp git repo; the last case runs the production
- * child-process pre-enqueue check (real git, real tsc / node --test children) beside a blocking reviewer child.
+ * Drives the real `runJobDone` against a hermetic temp git repo, including the production child-process
+ * pre-enqueue check with a typecheck child and the real fast-test runner beside a blocking reviewer child.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { PreEnqueueResult as Pre } from '../scripts/lib/pre-enqueue-check.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const rs = await load('scripts/lib/kovo-dispatch-results.mjs')
 const ov = await load('scripts/lib/kovo-dispatch-kernel-overlap.mts')
 const krv = await load('scripts/lib/kovo-dispatch-kernel-review.mjs')
-const pec = await load('scripts/lib/pre-enqueue-check.mts')
 
 const GIT_ENV = {
   ...process.env,
@@ -34,18 +42,16 @@ const GIT_ENV = {
 const BRANCH = 'agents/feat'
 
 type Review = { ok: boolean; detail?: string; head?: string | null }
-type Pre =
-  | { ok: true; elapsedMs: number; tests: number; truncatedTests: number; skipped?: string }
-  | { ok: false; reason: 'tsc' | 'fast-test'; detail: string; elapsedMs: number }
 type GitResult = { code: number; stdout: string }
-type PreDeps = { git: (cwd: string, a: string[]) => GitResult; repoRoot: string; remote: boolean }
+type PreDeps = { git: (cwd: string, a: string[]) => GitResult; repoRoot: string }
 
-const PASS: Pre = { ok: true, elapsedMs: 1, tests: 0, truncatedTests: 0 }
+const stats = { elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'scoped' }
+const PASS: Pre = { ...stats, ok: true, tsc: 'ok' }
 const TSC_FAIL: Pre = {
+  ...stats,
   ok: false,
   reason: 'tsc',
   detail: 'a.ts(1,1): error TS2322: nope',
-  elapsedMs: 1,
 }
 
 function tmp(t: TestContext, prefix: string) {
@@ -133,12 +139,12 @@ async function jobDone(
     const pre = await opts.pre!(n)
     const headEnd = ov.branchHead(d.git, d.repoRoot, job.branch)
     events.push(`pre:end:${n}`)
-    const route = pec.preEnqueueRoute(job, d.remote).kind
-    return { pre, headStart, headEnd, route, startedAt, finishedAt: Date.now() }
+    return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
   }
   const code = await rs.runJobDone(['--ctx', ctxFile], {
     env: {
       ...GIT_ENV,
+      KOVO_STATE_DIR: dir,
       JOB_NAME: 'feat',
       JOB_EXIT: '0',
       ...(opts.remote ? { JOB_NODE: 'w1' } : {}),
@@ -347,7 +353,12 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
       'tsconfig.json': '{}\n',
       'src/a.ts': 'export const a = 1\n',
       'tests/fixture.test.ts': `import { test } from 'node:test'\n${testBody}\n`,
+      'tests/QUARANTINE.json': readFileSync(join(REPO_ROOT, 'tests/QUARANTINE.json'), 'utf8'),
+      'plans/STREAM-BACKLOG.md': readFileSync(join(REPO_ROOT, 'plans/STREAM-BACKLOG.md'), 'utf8'),
     })
+    symlinkSync(join(REPO_ROOT, 'scripts'), join(s.repo, 'scripts'))
+    s.git('add', 'scripts')
+    s.git('commit', '-q', '--amend', '--no-edit')
     mkdirSync(join(s.repo, 'node_modules/typescript/bin'), { recursive: true })
     const touch = marker ? `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')\n` : ''
     writeFileSync(
@@ -361,8 +372,21 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
   const block = (ms: number) =>
     assert.equal(spawnSync(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`]).status, 0)
 
-  test('realistic fixture: child-process pre-enqueue (real tsc + node --test) overlaps a blocking reviewer', async t => {
-    const s = realFixture(t, "test('ok', () => {})")
+  test('the child-process scratch merge checks current main during a blocking review', async t => {
+    const s = realFixture(
+      t,
+      [
+        "import assert from 'node:assert/strict'",
+        "import { readFileSync } from 'node:fs'",
+        "test('sees main', () => assert.equal(readFileSync(new URL('../main-only.txt', import.meta.url), 'utf8'), 'new'))",
+      ].join('\n'),
+    )
+    const main = join(tmp(t, 'kovo-ov-main-'), 'wt')
+    s.git('worktree', 'add', '-q', main, 'main')
+    writeFileSync(join(main, 'main-only.txt'), 'new')
+    s.git('-C', main, 'add', 'main-only.txt')
+    s.git('-C', main, 'commit', '-q', '-m', 'advance main')
+    s.git('worktree', 'remove', main)
     const h = await jobDone(t, s, {
       real: true,
       // A synchronous reviewer child blocks the main thread exactly like the production chain.
@@ -373,7 +397,7 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     })
     assert.equal(h.result.exit, 0, h.log)
     assert.equal(h.merges, 1)
-    assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 elapsed_ms=\d+ tests=1/)
+    assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 selected=1 elapsed_ms=\d+ tsc=ok/)
     const m = h.log.match(
       /KERNEL_REVIEW_OVERLAP job=feat review_ms=(\d+) pre_enqueue_ms=(\d+) saved_ms=(\d+)/,
     )
@@ -388,6 +412,7 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
   test('remote job: a worktree the review chain attaches mid-review still gets the warm tsc check', async t => {
     const marker = join(tmp(t, 'kovo-ov-marker-'), 'tsc-started')
     const s = realFixture(t, "test('ok', () => {})", marker)
+    rmSync(join(s.repo, '.kovo'), { recursive: true })
     const wt = join(tmp(t, 'kovo-ov-remote-wt-'), 'wt')
     const h = await jobDone(t, s, {
       real: true,
@@ -405,11 +430,14 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     assert.equal(h.result.exit, 0, h.log)
     assert.equal(h.merges, 1)
     assert.ok(existsSync(marker), `tsc never ran on the remote job: ${h.log}`)
-    assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 elapsed_ms=\d+ tests=1\n?$/m)
+    assert.match(
+      h.log,
+      /KERNEL_REVIEW_OVERLAP_RERUN job=feat mode=pre-enqueue warm_buildinfo=available/,
+    )
+    assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 selected=1 elapsed_ms=\d+ tsc=ok/)
   })
 
-  // Reviewer P0 trace: remote, no kernel files -> the chain SKIPs before ensureWorktree, so the job's worktree is
-  // never attached; the concurrent check must still run the touched tests (remote tip), never `tsc-cold-cache`.
+  // The review can skip before attaching a remote job's worktree. The check still runs on its committed tip.
   for (const [name, body, enqueued] of [
     [
       'a failing touched test blocks the enqueue',
@@ -431,7 +459,7 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
       assert.equal(h.merges, enqueued ? 1 : 0, h.log)
       if (enqueued) {
         assert.equal(h.result.exit, 0, h.log)
-        assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 elapsed_ms=\d+ tests=1/)
+        assert.match(h.log, /PRE_ENQUEUE_CHECK job=feat ok=1 selected=1 elapsed_ms=\d+ tsc=ok/)
       } else {
         assert.equal(h.result.exit, 1)
         assert.equal(h.result.detail, 'merge-failed')
@@ -441,26 +469,24 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     })
   }
 
-  test('a cold-cache snapshot never counts as a pass: it re-runs the touched tests on the remote tip', async t => {
+  test('a cold typecheck still runs impacted tests in the scratch merge', async t => {
     const s = realFixture(t, "test('bug', () => { throw new Error('cold-bug') })")
     rmSync(join(s.repo, '.kovo'), { recursive: true })
     const h = await jobDone(t, s, { real: true, review: () => ({ ok: true }) })
-    assert.match(h.log, /PRE_ENQUEUE_REMOTE_TIP job=feat route=worktree skipped=tsc-cold-cache/)
+    assert.match(h.log, /PRE_ENQUEUE_FAIL job=feat reason=fast-test selected=1/)
+    assert.match(h.result.merge.summary, /cold-bug/)
     assert.equal(h.merges, 0, h.log)
     assert.equal(h.result.detail, 'merge-failed')
   })
 
   test('a bound pre-enqueue result without a touched-test verdict fails closed, never enqueues', async t => {
     const s = setup(t)
-    const cold: Pre = { ...PASS, skipped: 'tsc-cold-cache' }
-    const h = await jobDone(t, s, { review: () => ({ ok: true }), pre: () => cold })
+    const skipped: Pre = { ...PASS, skipped: 'no-branch' }
+    const h = await jobDone(t, s, { review: () => ({ ok: true }), pre: () => skipped })
     assert.equal(h.merges, 0)
     assert.equal(h.result.exit, 1)
-    assert.match(
-      h.log,
-      /KERNEL_REVIEW_OVERLAP_RERUN job=feat mode=pre-enqueue skipped=tsc-cold-cache/,
-    )
-    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_NO_VERDICT job=feat skipped=tsc-cold-cache/)
+    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_RERUN job=feat mode=pre-enqueue skipped=no-branch/)
+    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_NO_VERDICT job=feat skipped=no-branch/)
   })
 
   test('reviewer worktree edits never reach the concurrent check: it checks the committed head bytes', async t => {
@@ -470,14 +496,13 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     const fixture = join(s.repo, 'tests/fixture.test.ts')
     const h = await jobDone(t, s, {
       real: true,
-      // Once the check is past its clean-tree probe (tsc started), the reviewer makes an in-flight edit in
-      // the shared worktree that would mask the committed failure, then reverts it.
+      // Once tsc starts in the scratch tree, the reviewer edits the branch worktree to mask the committed failure.
       review: () => {
         for (let i = 0; i < 200 && !existsSync(marker); i++) block(50)
         assert.ok(existsSync(marker), 'pre-enqueue tsc never started')
         writeFileSync(fixture, "import { test } from 'node:test'\ntest('masked', () => {})\n")
         block(1200)
-        s.git('checkout', '--', 'tests/fixture.test.ts')
+        writeFileSync(fixture, `import { test } from 'node:test'\n${failing}\n`)
         return { ok: true }
       },
     })
@@ -505,7 +530,15 @@ describe('kovo-dispatch R3-05: the review chain attests only its own reviewer co
       return { status: 0, stdout: '', stderr: '' }
     }
     const say: string[] = []
-    const job = { stream: 'feat', branch: BRANCH, localWorktree: s.repo, baseSha: s.base }
+    const job = {
+      stream: 'feat',
+      branch: BRANCH,
+      localWorktree: s.repo,
+      baseSha: s.base,
+      postJobPool: 'local',
+      autoMerge: true,
+      kernelLane: true,
+    }
     const r = krv.runKernelReviewChain(job, {
       repoRoot: s.repo,
       env,

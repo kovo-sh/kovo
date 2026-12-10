@@ -176,7 +176,7 @@ describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
   })
 
   test('(c) a non-kernel job touching only normal files passes', async t => {
-    const s = setup(t, ['scripts/feature.mjs', 'tests/feature.test.ts'])
+    const s = setup(t, ['scripts/feature.mjs', 'scripts/lib/feature-helper.mjs'])
     const { result, err, preGate } = await jobDone(t, s, {})
     assert.equal(result.exit, 0, err)
     assert.equal(result.mergePending, true)
@@ -218,6 +218,71 @@ describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
       ...off,
       allowKernel: false,
     })
+  })
+})
+
+/** Worker branch with own non-kernel work; main then lands a kernel commit after the dispatch base. */
+function mainMovedSetup(t: TestContext) {
+  const s = setup(t, ['scripts/feature.mjs'])
+  writeFileSync(
+    join(s.repo, 'scripts/kernel-manifest.json'),
+    JSON.stringify({ files: [KERNEL_FILE] }),
+  )
+  mkdirSync(join(s.repo, 'src/server'), { recursive: true })
+  writeFileSync(join(s.repo, KERNEL_FILE), 'export const k = 1\n')
+  s.git('add', '-A')
+  s.git('commit', '-q', '-m', 'main lands a kernel change')
+  s.git('checkout', '-q', 'agents/feat')
+  return s
+}
+
+function guard(s: ReturnType<typeof setup>) {
+  return kg.runKernelGuardedPreMerge(
+    { ...s.job, allowKernel: false },
+    { repoRoot: s.repo },
+    () => ({
+      ok: true,
+    }),
+  )
+}
+
+describe("kernel guard attributes only the branch's own changes (main moved past the dispatch base)", () => {
+  test('(a) merging a main that gained a kernel commit after the base passes', t => {
+    const s = mainMovedSetup(t)
+    s.git('merge', '-q', '--no-edit', 'main')
+    assert.deepEqual(guard(s), { ok: true })
+  })
+
+  test("(b) the worker's own kernel commit after merging main still fails", t => {
+    const s = mainMovedSetup(t)
+    s.git('merge', '-q', '--no-edit', 'main')
+    writeFileSync(join(s.repo, KERNEL_FILE), 'export const k = 2\n')
+    s.git('commit', '-q', '-am', 'worker edits kernel')
+    const r = guard(s)
+    assert.equal(r.ok, false)
+    assert.equal(r.detail, `KERNEL_MANIFEST_VIOLATION files=${KERNEL_FILE}`)
+  })
+
+  test('(c) a merge commit with a hand-edited kernel resolution fails', t => {
+    const s = mainMovedSetup(t)
+    s.git('merge', '-q', '--no-commit', 'main')
+    writeFileSync(join(s.repo, KERNEL_FILE), 'export const k = 99\n')
+    s.git('add', '-A')
+    s.git('commit', '-q', '-m', 'merge main (edited)')
+    const r = guard(s)
+    assert.equal(r.ok, false)
+    assert.deepEqual(r.kernelFiles, [KERNEL_FILE])
+  })
+
+  test('an unreadable branch fails closed KERNEL_MANIFEST_GUARD_FAILED', t => {
+    const s = setup(t, ['scripts/feature.mjs'])
+    const r = kg.runKernelGuardedPreMerge(
+      { ...s.job, branch: 'agents/missing', allowKernel: false },
+      { repoRoot: s.repo },
+      () => ({ ok: true }),
+    )
+    assert.equal(r.ok, false)
+    assert.match(r.detail, /^KERNEL_MANIFEST_GUARD_FAILED cannot read own changes /)
   })
 })
 

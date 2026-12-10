@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { HANDOFF_EXIT_CODE, HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE } from '../run-batch.mjs'
-import { runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
+import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
 import {
   defaultGit,
   runKernelReviewOverlap,
@@ -33,6 +33,7 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
@@ -181,11 +182,19 @@ function mergeOutcome(r, prefix) {
 
 /**
  * Merge-failure `detail` of a job row: a red-main block is reported distinctly (`blocked-red-main`) so
- * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent.
+ * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent. A
+ * merge-train ticket still queued at the wait deadline (`still-queued`) is not landed (dependents skip) but
+ * is never `merge-failed`: auto-repair must not re-dispatch a branch the queue still owns.
  */
 export const MERGE_FAILED = 'merge-failed'
 export const BLOCKED_RED_MAIN = 'blocked-red-main'
+export const STILL_QUEUED = 'still-queued'
+/** Wire status token of a merge result line (`merge-stream: <STATUS> ...` / `merge-train: <STATUS> ...`). */
+const MERGE_LINE_STATUS = /^merge-(?:stream|train): ([A-Z_]+)\b/
 export function mergeFailureDetail(merge) {
+  // A merge-train outcome carries `status`; a merge-stream.sh result carries only its status line.
+  const status = merge?.status ?? MERGE_LINE_STATUS.exec(merge?.line ?? '')?.[1]
+  if (status === MERGE_STATUS.STILL_QUEUED) return STILL_QUEUED
   const text = `${merge?.line ?? ''}\n${merge?.summary ?? ''}`
   return classifyMergeFailure(text).reason === 'red-main' ? BLOCKED_RED_MAIN : MERGE_FAILED
 }
@@ -657,8 +666,8 @@ export async function runJobDone(argv, deps = {}) {
     const git = deps.git ?? defaultGit
     const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
-    const preDeps = { repoRoot: ctx.repoRoot, remote: node !== 'local', git, say, env }
-    // A failing pre-enqueue check (tsc / touched tests) becomes a merge-failed row for --auto-repair.
+    const preDeps = { repoRoot: ctx.repoRoot, git, say, env }
+    // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
       const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
@@ -666,15 +675,16 @@ export async function runJobDone(argv, deps = {}) {
       Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
     }
     const failReview = review => Object.assign(result, { exit: 1, detail: review.detail })
-    if (job.kernelReview && job.autoMerge && job.kernelLane) {
-      preGate()
+    const formatFirst = Boolean(job.autoMerge && job.kernelLane)
+    if (formatFirst) preGate()
+    if (job.kernelReview && formatFirst) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {
         runReview,
         startPreEnqueue: () => startPre(job, preDeps),
+        reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
         repoRoot: ctx.repoRoot,
-        remote: preDeps.remote,
         say,
       })
       failPre(both.pre)
@@ -683,7 +693,7 @@ export async function runJobDone(argv, deps = {}) {
       const review = job.kernelReview ? await runReview() : null
       if (review && !review.ok) failReview(review)
       else if (job.autoMerge) {
-        preGate()
+        if (!formatFirst) preGate()
         failPre(preEnqueueCheckJob(job, preDeps))
       }
     }

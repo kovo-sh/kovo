@@ -7,12 +7,10 @@
  *     in `spawnSync` (a stdin EOF would only reach the child once that loop resumes);
  *   - both results bind to one head: the branch head is read before, between and after the two checks, and
  *     the check reports the head it saw at its own start / end;
- *   - the check runs where the job's code lives (`preEnqueueRoute`, the selector `preEnqueueCheckJob` uses): an
- *     attached worktree is checked in a private detached snapshot of the head it binds to, so in-flight
- *     reviewer edits cannot leak into its tsc / tests; a remote job without one checks its pulled-back tip;
- *   - only a result that ran the touched tests counts: a no-verdict skip (`NO_VERDICT_SKIPS`, e.g. a cold
- *     snapshot's `tsc-cold-cache`) re-runs on the remote-tip path, and a result whose route is no longer the
- *     job's route (the review chain attached the worktree) re-runs like a stale head;
+ *   - the shared pre-enqueue check pins the observed branch head and checks it merged with current main
+ *     in a scratch worktree, so in-flight reviewer edits cannot leak into tsc or the impacted tests;
+ *   - a cold typecheck is retried if the review makes a warm buildinfo available; an unexpected skip
+ *     of the entire check cannot satisfy the overlap;
  *   - a head the review chain attests (`review.head`, e.g. a Reviewed-by or fix commit) invalidates only the
  *     concurrent pre-enqueue result -> the check re-runs on that head before enqueue;
  *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue) under
@@ -22,22 +20,14 @@
  */
 
 import { spawn, spawnSync as nodeSpawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
-import { join, resolve as resolvePath } from 'node:path'
+import { resolve as resolvePath } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   type PreEnqueueJob,
   type PreEnqueueResult,
-  type PreEnqueueRoute,
-  preEnqueueCheckRoute,
-  preEnqueueRoute,
+  preEnqueueCheckJob,
+  preEnqueueWarmBuildInfo,
 } from './pre-enqueue-check.mts'
-import { withScratchWorktree } from './with-scratch-worktree.mts'
-
-// Untyped .mjs sibling: typed dynamic import (the job-done failure detail the review chain itself reports).
-const { KERNEL_REVIEW_FAILED } = (await import(
-  new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
-)) as { KERNEL_REVIEW_FAILED: string }
 
 type Env = Record<string, string | undefined>
 type GitResult = { code: number; stdout: string; stderr: string }
@@ -49,30 +39,16 @@ export type PreEnqueueRun = {
   pre: PreEnqueueResult
   headStart: string | null
   headEnd: string | null
-  /** The route `preEnqueueRoute` selected at the check's start (before any no-verdict remote-tip re-run). */
-  route: PreEnqueueRoute['kind']
   /** Wall-clock bounds of the check itself (not the child boot), for the overlap `saved_ms`. */
   startedAt: number
   finishedAt: number
 }
-export type PreEnqueueDeps = { repoRoot: string; remote: boolean; git: Git; say: Say; env: Env }
+export type PreEnqueueDeps = { repoRoot: string; git: Git; say: Say; env: Env }
 type OverlapJob = PreEnqueueJob & { branch: string }
 
 const PRE_ENQUEUE_CHILD_FLAG = '--pre-enqueue-child'
 const OVERLAP_SCRIPT = fileURLToPath(import.meta.url)
 const STDERR_TAIL_CHARS = 2000
-const TSC_BUILDINFO = join('.kovo', 'tsc.tsbuildinfo')
-/**
- * Pre-enqueue skips that ran no touched test (transient worktree state, or a worktree without a warm
- * buildinfo): such a result never satisfies the overlap; the check re-runs on the remote-tip path.
- */
-const NO_VERDICT_SKIPS = new Set([
-  'dirty',
-  'not-on-branch',
-  'no-worktree',
-  'diff-failed',
-  'tsc-cold-cache',
-])
 
 export function defaultGit(cwd: string, args: string[], timeout?: number): GitResult {
   const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
@@ -89,81 +65,31 @@ export function branchHead(git: Git, repoRoot: string, branch: string): string |
   return r.code === 0 && r.stdout ? r.stdout : null
 }
 
-/**
- * The pre-enqueue check bracketed by the branch head it ran against, on the route `preEnqueueRoute` selects:
- * an attached worktree runs the warm tsc + touched-test check in a private detached snapshot of `headStart`
- * (never in the worktree the reviewer edits; no git probe takes its index.lock), a remote job without one
- * runs the remote-tip check. A result that ran no touched test (`NO_VERDICT_SKIPS`, e.g. a snapshot without
- * warm buildinfo -> `tsc-cold-cache`) re-runs on the remote-tip path, which requires a test verdict.
- * An unresolvable branch head / base throws (fail closed).
- */
+/** Check the committed branch head in the shared pre-enqueue scratch merge and bracket it with ref reads. */
 export function preEnqueueWithHeads(job: OverlapJob, deps: PreEnqueueDeps): PreEnqueueRun {
-  const { git, repoRoot, say } = deps
+  const { git, repoRoot } = deps
   const startedAt = Date.now()
   const headStart = branchHead(git, repoRoot, job.branch)
   if (!headStart)
     throw new Error(`pre-enqueue check for ${job.stream}: unresolvable ${job.branch} head`)
-  const route = preEnqueueRoute(job, deps.remote)
-  let pre =
-    route.kind === 'worktree'
-      ? snapshotCheck({ ...job, localWorktree: route.dir }, headStart, deps)
-      : preEnqueueCheckRoute(job, route, deps)
-  if (!ranVerdict(pre) && route.kind !== 'remote-tip') {
-    say(
-      `[kovo-dispatch] PRE_ENQUEUE_REMOTE_TIP job=${job.stream} route=${route.kind} skipped=${skippedOf(pre)}`,
-    )
-    pre = preEnqueueCheckRoute(job, { kind: 'remote-tip' }, deps)
-  }
+  const pre = preEnqueueCheckJob(job, { ...deps, sha: headStart })
   const headEnd = branchHead(git, repoRoot, job.branch)
-  return { pre, headStart, headEnd, route: route.kind, startedAt, finishedAt: Date.now() }
-}
-
-const skippedOf = (pre: PreEnqueueResult): string => (pre.ok ? (pre.skipped ?? '') : '')
-/** False for a passing result that ran no touched test; a failure is always a verdict. */
-const ranVerdict = (pre: PreEnqueueResult): boolean => !NO_VERDICT_SKIPS.has(skippedOf(pre))
-
-function snapshotCheck(
-  job: OverlapJob & { localWorktree: string },
-  sha: string,
-  deps: PreEnqueueDeps,
-): PreEnqueueResult {
-  const { git, repoRoot, env } = deps
-  const r = withScratchWorktree(
-    { repoRoot, sha, env, git, prefix: 'kovo-overlap-pre-' },
-    (snap, runEnv) => {
-      const warm = join(job.localWorktree, TSC_BUILDINFO)
-      if (existsSync(warm)) {
-        mkdirSync(join(snap, '.kovo'), { recursive: true })
-        copyFileSync(warm, join(snap, TSC_BUILDINFO))
-      }
-      // A detached snapshot reports `HEAD` for `rev-parse --abbrev-ref HEAD`; it IS the commit under check.
-      return preEnqueueCheckRoute(
-        { ...job, localWorktree: snap, branch: 'HEAD' },
-        { kind: 'worktree', dir: snap },
-        { ...deps, env: runEnv },
-      )
-    },
-  )
-  if ('failed' in r)
-    throw new Error(
-      `pre-enqueue check for ${job.stream}: could not open a snapshot of ${short(sha)}`,
-    )
-  return r
+  return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
 }
 
 /**
  * Production pre-enqueue runner: this script as an async child (`--pre-enqueue-child <job JSON>`,
  * `PreEnqueueRun` JSON on stdout, `say` lines on stderr) with the real git, so it keeps running while the
- * parent is blocked in the synchronous review chain. A failing child (e.g. an unresolvable remote tip)
+ * parent is blocked in the synchronous review chain. A failing child (e.g. an unresolvable branch tip)
  * rejects, exactly like the in-process call threw.
  */
 export function startPreEnqueueChild(
   job: OverlapJob,
   deps: PreEnqueueDeps,
 ): Promise<PreEnqueueRun> {
-  const { repoRoot, remote, env, say } = deps
+  const { repoRoot, env, say } = deps
   return new Promise((resolve, reject) => {
-    const input = JSON.stringify({ job, repoRoot, remote })
+    const input = JSON.stringify({ job, repoRoot })
     const child = spawn(process.execPath, [OVERLAP_SCRIPT, PRE_ENQUEUE_CHILD_FLAG, input], {
       cwd: repoRoot,
       env,
@@ -197,13 +123,12 @@ export function startPreEnqueueChild(
 }
 
 function runPreEnqueueChildMain(input: string): void {
-  const { job, repoRoot, remote } = JSON.parse(input) as {
+  const { job, repoRoot } = JSON.parse(input) as {
     job: OverlapJob
     repoRoot: string
-    remote: boolean
   }
   const say = (line: string) => process.stderr.write(`${line}\n`)
-  const run = preEnqueueWithHeads(job, { repoRoot, remote, git: defaultGit, say, env: process.env })
+  const run = preEnqueueWithHeads(job, { repoRoot, git: defaultGit, say, env: process.env })
   process.stdout.write(JSON.stringify(run))
 }
 
@@ -220,14 +145,13 @@ export async function runKernelReviewOverlap(
   deps: {
     runReview: () => OverlapReview | Promise<OverlapReview>
     startPreEnqueue: () => Promise<PreEnqueueRun>
+    reviewFailureDetail: string
     git: Git
     repoRoot: string
-    /** The job runs on a remote node (the `preEnqueueRoute` input the check itself uses). */
-    remote: boolean
     say: Say
   },
 ): Promise<{ review: OverlapReview; pre: PreEnqueueResult | null }> {
-  const { runReview, startPreEnqueue, git, repoRoot, remote, say } = deps
+  const { runReview, startPreEnqueue, reviewFailureDetail, git, repoRoot, say } = deps
   const head = () => branchHead(git, repoRoot, job.branch)
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
   const started = Date.now()
@@ -260,7 +184,8 @@ export async function runKernelReviewOverlap(
   const headFinal = head()
   const stable =
     head0 !== null && [headReview, headFinal, headStart, headEnd].every(h => h === head0)
-  if (stable && counts(preRun.value, head0)) return { review, pre }
+  const problem = verdictProblem(pre)
+  if (stable && !problem) return { review, pre }
   // A head the review chain attests (its own fix / Reviewed-by commit) only stales the concurrent check; any
   // third head observed by the check (or a head that left and came back) is foreign movement -> serial.
   const attested =
@@ -269,7 +194,7 @@ export async function runKernelReviewOverlap(
     vouches(review, head0, headFinal) &&
     [headStart, headEnd].every(h => h === head0 || h === headFinal)
   if (stable || attested) {
-    const why = stable ? stale(preRun.value) : `review_head=${short(headFinal)}`
+    const why = stable ? problem : `review_head=${short(headFinal)}`
     say(`${tag}_RERUN job=${job.stream} mode=pre-enqueue ${why}`)
     const again = await startPreEnqueue()
     if (boundTo(again, headFinal)) return counted(review, again)
@@ -286,7 +211,7 @@ export async function runKernelReviewOverlap(
   const last = await startPreEnqueue()
   if (!boundTo(last, reviewed))
     return headMoved(
-      `pre-enqueue ${short(last.headStart)}..${short(last.headEnd)} route=${last.route} != ${short(reviewed)}`,
+      `pre-enqueue ${short(last.headStart)}..${short(last.headEnd)} != ${short(reviewed)}`,
     )
   return counted(serial, last)
 
@@ -295,31 +220,26 @@ export async function runKernelReviewOverlap(
     if (from === null || to === null) return false
     return to === from || (r.head === to && isAncestor(git, repoRoot, from, to))
   }
-  /** The run checked exactly head `h` on the route the job has now (the route the serial order would take). */
   function boundTo(run: PreEnqueueRun, h: string | null): boolean {
-    const onHead = h !== null && run.headStart === h && run.headEnd === h && head() === h
-    return onHead && run.route === preEnqueueRoute(job, remote).kind
+    return h !== null && run.headStart === h && run.headEnd === h && head() === h
   }
-  /** Bound AND it ran the touched tests: the only result that can stand beside a passing review. */
-  function counts(run: PreEnqueueRun, h: string | null): boolean {
-    return boundTo(run, h) && ranVerdict(run.pre)
+  function verdictProblem(pre: PreEnqueueResult): string | null {
+    if (!pre.ok) return null
+    if (pre.skipped && pre.skipped !== 'disabled' && pre.skipped !== 'no-changes')
+      return `skipped=${pre.skipped}`
+    if (pre.tsc === 'skipped:tsc-cold-cache' && preEnqueueWarmBuildInfo(job, repoRoot))
+      return 'warm_buildinfo=available'
+    return null
   }
-  function stale(run: PreEnqueueRun): string {
-    return ranVerdict(run.pre)
-      ? `route=${run.route}->${preEnqueueRoute(job, remote).kind}`
-      : `skipped=${skippedOf(run.pre)}`
-  }
-  /** A bound run that still ran no touched test fails closed (never "passed"). */
   function counted(r: OverlapReview, run: PreEnqueueRun) {
-    if (ranVerdict(run.pre)) return { review: r, pre: run.pre }
-    say(
-      `${tag}_NO_VERDICT job=${job.stream} skipped=${skippedOf(run.pre)} (no touched-test verdict; failing closed)`,
-    )
-    return { review: { ok: false, detail: KERNEL_REVIEW_FAILED }, pre: null }
+    const why = verdictProblem(run.pre)
+    if (!why) return { review: r, pre: run.pre }
+    say(`${tag}_NO_VERDICT job=${job.stream} ${why} (failing closed)`)
+    return { review: { ok: false, detail: reviewFailureDetail }, pre: null }
   }
   function headMoved(why: string): { review: OverlapReview; pre: null } {
     say(`${tag}_HEAD_MOVED job=${job.stream} ${why} (serial re-run; failing closed)`)
-    return { review: { ok: false, detail: KERNEL_REVIEW_FAILED }, pre: null }
+    return { review: { ok: false, detail: reviewFailureDetail }, pre: null }
   }
 }
 

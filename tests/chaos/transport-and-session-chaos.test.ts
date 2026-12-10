@@ -42,6 +42,7 @@ import {
 import { VerifyContext } from '../../worker/kovo_verify/kovo_verify.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { listLedgerCapabilities } from '../helpers/capability-handles.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -747,7 +748,7 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
     const endpoints = storage.listEndpoints(run.id, { limit: 1000 })
     assert.equal(endpoints.length, WORKERS * ROUNDS * EP_PER_ROUND + 1, 'per-worker endpoints + exactly one shared contended row')
     assert.equal(endpoints.filter(e => e.pathTemplate === sharedPath).length, 1)
-    const caps = storage.capabilityLedger(run.id).listCapabilities()
+    const caps = listLedgerCapabilities(storage.capabilityLedger(run.id))
     assert.equal(caps.length, WORKERS * ROUNDS)
     assert.deepEqual(new Set(caps.map(c => c.capId)), new Set(capIds))
 

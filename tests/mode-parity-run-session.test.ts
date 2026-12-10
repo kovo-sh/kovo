@@ -1,8 +1,8 @@
 /**
  * Zero-flag mode parity (Council 15 C15-2A): `agentic` and `--no-llm` open the SAME `RunSession` over a composed
  * `RunGraph` — identical personas, principal custody, route catalogs, SDL/policy seams, the ONE `FindingSink` and the
- * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph with one
- * credential-provenance store, never detaches its canary registry, and closes its session exactly once.
+ * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph,
+ * never detaches its canary registry, and closes its session exactly once.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -189,11 +189,6 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
       0,
       `${mode}: canary registry never detached`,
     )
-    assert.equal(
-      graph.trace.get('seam.credprov.instances'),
-      1,
-      `${mode}: one credential-provenance store`,
-    )
     assert.equal(graph.trace.get('seam.session.closed'), 1, `${mode}: session closed exactly once`)
     assert.equal(
       graph.trace.get('seam.scope.disposed'),
@@ -211,7 +206,7 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
     1,
     "session close counts the run's durable frontier rows",
   )
-  assert.notEqual(nullGraph.credentialProvenance, agenticGraph.credentialProvenance)
+  assert.notEqual(nullGraph.personaLedger, agenticGraph.personaLedger)
 })
 
 test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, and shared $0 Autorize stage preserve mode parity', async t => {

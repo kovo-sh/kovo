@@ -1,9 +1,11 @@
 /**
- * SARIF export redaction: structured deep scrub of every string leaf and key in a SARIF fragment (ZDR-aware) BEFORE
- * serialization, plus approved patch diffs -> SARIF `fixes[].artifactChanges`. Redaction never runs over serialized
- * JSON text, so verified patch code and JSON escaping survive byte-identically and the log always re-parses.
+ * SARIF export redaction: structured deep scrub of every leaf and key in a SARIF fragment (ZDR-aware, via the shared
+ * `redactJsonTree` walk) BEFORE serialization, plus approved patch diffs -> SARIF `fixes[].artifactChanges`.
+ * Redaction never runs over serialized JSON text, so verified patch code and JSON escaping survive byte-identically
+ * and the log always re-parses.
  */
-import { isSensitiveExportKey, redactExportText, scrubSensitiveSubtree } from '../../redact.ts'
+import { redactExportJson } from '../../core/redact/redact-export.ts'
+import { redactExportText, type RedactionPolicy } from '../../redact.ts'
 import {
   exactRedactPatchCode,
   exportablePatchDiff,
@@ -86,64 +88,44 @@ export function parseArtifactChangesFromPatch(
   return changes
 }
 
-function scrubSarifText(value: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  return redactExportText(value, { zdr, secrets })
-}
-
 /**
- * `fixes[]` carry verified patch code: prose (`description`) is scrubbed, but `insertedContent.text` is kept
- * byte-identical (already exact-value clean). Under ZDR a fix whose code the scrub would alter is dropped whole.
+ * `fixes[]` carry verified patch code: prose (`description`) and locations are scrubbed, but `insertedContent.text`
+ * is kept byte-identical (already exact-value clean). Under ZDR a fix whose code the scrub would alter is dropped whole.
  */
-function scrubSarifFixes(
-  fixes: readonly SarifFix[],
-  secrets: readonly NamedSecret[],
-  zdr: boolean,
-): SarifFix[] {
-  const kept: SarifFix[] = []
-  for (const fix of fixes) {
-    const code = fix.artifactChanges.flatMap(change =>
-      change.replacements.map(r => r.insertedContent.text),
+function scrubSarifFixes(fixes: readonly SarifFix[], policy: RedactionPolicy): SarifFix[] {
+  return fixes
+    .filter(
+      fix =>
+        !policy.zdr ||
+        fix.artifactChanges.every(change =>
+          change.replacements.every(
+            r => redactExportText(r.insertedContent.text, policy) === r.insertedContent.text,
+          ),
+        ),
     )
-    if (zdr && code.some(text => scrubSarifText(text, secrets, zdr) !== text)) continue
-    kept.push({
-      description: { text: scrubSarifText(fix.description.text, secrets, zdr) },
+    .map(fix => ({
+      description: { text: redactExportText(fix.description.text, policy) },
       artifactChanges: fix.artifactChanges.map(change => ({
-        artifactLocation: redactDeep(change.artifactLocation, secrets, zdr),
+        artifactLocation: redactExportJson(change.artifactLocation, policy, null),
         replacements: change.replacements.map(r => ({
           deletedRegion: r.deletedRegion,
           insertedContent: r.insertedContent,
         })),
       })),
-    })
-  }
-  return kept
+    }))
 }
 
+/**
+ * SARIF / advisory structured redaction: one shared `redactExportJson` walk (strings, keys, numeric / boolean
+ * literals, credential- and ZDR PII-named keys) with `fixes[]` code preserved and `undefined` members omitted.
+ */
 export function redactDeep<T>(value: T, secrets: readonly NamedSecret[], zdr = false): T {
-  if (typeof value === 'string') {
-    return scrubSarifText(value, secrets, zdr) as unknown as T
-  }
-  if (Array.isArray(value)) {
-    return value.map(item => redactDeep(item, secrets, zdr)) as unknown as T
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v === undefined) continue
-      const scrubbed =
-        k === 'fixes' && Array.isArray(v)
-          ? scrubSarifFixes(v as SarifFix[], secrets, zdr)
-          : isSensitiveExportKey(k)
-            ? scrubSensitiveSubtree(v)
-            : redactDeep(v, secrets, zdr)
-      Object.defineProperty(out, scrubSarifText(k, secrets, zdr), {
-        value: scrubbed,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
-    }
-    return out as T
-  }
-  return value
+  const policy: RedactionPolicy = { zdr, secrets }
+  return redactExportJson(value, policy, (key, v) =>
+    v === undefined
+      ? 'drop'
+      : key === 'fixes' && Array.isArray(v)
+        ? { value: scrubSarifFixes(v as SarifFix[], policy) }
+        : 'walk',
+  )
 }

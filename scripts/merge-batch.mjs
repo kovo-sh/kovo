@@ -5,8 +5,8 @@
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a
  * single CAS ref update. FAIL (not MAIN_RED) gates every member SOLO on the same base in parallel, one gate per
  * eligible pool node (headless workers ahead of `local`; legacy remote/local pair when no remote is eligible), the
- * rest queued as nodes free up (scripts/lib/merge-batch-solo-fanout.mts); all solo passers then land as ONE combined
- * candidate gated once, and only if that fails does the parallel O(log N) binary bisect run over the passers.
+ * rest queued as nodes free up (scripts/lib/merge-batch-solo-fanout.mts); solo passers land on a rolling basis as
+ * slots free up (base + waiting passers gated once), and a red rolling group bisects (O(log N)) only its passers.
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
@@ -23,7 +23,10 @@
  *     to the claimed SHAs) and settles each claim from this run's verdicts (the rolling single-consumer train);
  *   - every landed SHA is exactly the gated SHA (stamped with a `refs/notes/merge-gate` PASS note so
  *     .githooks/reference-transaction accepts it). When <base> moved (our own earlier landing or an
- *     external push) the group is re-merged on the new base and re-gated before it lands.
+ *     external push) the group is re-merged on the new base and re-gated before it lands;
+ *   - with --push every landing reaches origin as it lands, BEFORE the local <base> moves (plain fast-forward push);
+ *     origin moved -> the group re-gates on origin's tip; its tickets settle `landed` at that push
+ *     (scripts/lib/merge-batch-publish.mts).
  *
  * Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...] [--base main]
  *          [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--json]
@@ -56,20 +59,25 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
+import { leaseLocalGate } from './lib/merge-gate-local-lease.mts'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
 import { startPostMergeReview } from './lib/post-merge-review.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
+import { formatGatePlacementLine, planGatePlacement } from './lib/merge-gate-load-placement.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChecks } from './lib/merge-batch-landing.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
+import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balance.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
-import { formatSoloFanoutLine, partitionSolo, runSoloFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
-export { DEFAULT_GATE_CMD, buildReusable, fastForward }
+import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
+import { createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync } from './lib/merge-batch-publish.mts'
+import { markLanded } from './lib/merge-train-queue.mjs'
+export { DEFAULT_GATE_CMD, buildReusable, fastForward, runPostLandingHooks }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const REMOTE_UNREACHABLE = 75
@@ -81,14 +89,14 @@ export const USAGE = `Usage: node scripts/merge-batch.mjs <branch1> [branch2 ...
 
 Speculative batch merge train: combines N disjoint ready branches into ONE ephemeral merge tip,
 runs ONE gate, fast-forwards <base> on PASS, and on FAIL gates every member solo in parallel
-(one gate per eligible pool node; local only when < 2 remotes are eligible), then lands all solo
-passers as one combined candidate (binary bisect over the passers if that combination fails).
+(one gate per eligible pool node; local only when < 2 remotes are eligible), landing solo passers
+in rolling groups as slots free up (binary bisect over a group's passers if that group fails).
 
   --base <ref>          branch to fast-forward (default: main)
   --remote-gate <mode>  auto (pool node, local fallback) | force (remote only) | off (local only)
   --clear-red-lock      allow running while main-red.lock exists; removed after a PASS landing
-  --push                git push origin <base> after a PASS landing (also KOVO_MERGE_AUTO_PUSH=1;
-                        a failed push only warns — the local landing stands)
+  --push                push every landing to origin <base> right as it lands (also KOVO_MERGE_AUTO_PUSH=1;
+                        origin moved -> re-gate on its tip; other push failures warn, end-of-run push retries)
   --sync-warm-farm      bash scripts/sync-warm-farm.sh --ref <base> after a PASS landing (also
                         KOVO_MERGE_AUTO_SYNC_FARM=1; offline host / sync failure only warns)
   --dry-run             gate + bisect, but never stamp notes or move <base>
@@ -161,6 +169,7 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   const pin = [...(node ? ['--node-name', node] : []), ...(excludeNode ? ['--exclude-node', excludeNode] : [])]
   const argv = [sched, 'pick', '--job', 'merge-gate', '--json', ...pin]
   const r = run(process.execPath, argv, { cwd: repo, env: ensureKovoTmpEnv(), encoding: 'utf8', timeout: 20_000 })
+  if (r?.stderr) process.stderr.write(r.stderr) // PLACE_SCORE / lease diagnostics stay in the merge log
   return parsePickDecision(r?.stdout)
 }
 
@@ -210,21 +219,28 @@ export function releasePoolLease(repo, leaseId, run = spawnSync) {
 }
 
 /**
- * Pure fan-out placement over probePool() state: EVERY eligible headless remote for a merge gate (by headroom, then
- * pool order); `local` joins only when < 2 remotes are eligible. null when no remote is eligible (the gate's own
- * remote/local placement applies). Solo fan-out uses all of them; the bisect pins its two halves to the top-2.
+ * Fan-out placement over probePool() state: EVERY eligible headless remote for a merge gate; `local` is a candidate
+ * only when < 2 remotes are eligible. Load-aware (lib/merge-gate-load-placement.mts): ranked by load per core, then
+ * headroom; a node above 1.0 load per core is skipped while a less-loaded one exists; `local` pads last. One
+ * GATE_PLACEMENT stderr line per candidate. null when no remote is eligible (the gate's own placement applies).
+ * Solo fan-out uses all picks; the bisect pins its two halves to the top-2 (one pick: both halves on it).
  */
 export function pickSoloFanoutNodes(poolState, { jobKind = 'merge-gate' } = {}) {
   const nodes = Array.isArray(poolState) ? poolState : poolState?.nodes ?? []
-  const remotes = nodes
-    .map((node, order) => ({ node, order, d: node.local ? null : selectNode([node], jobKind) }))
-    .filter((x) => x.d?.action === 'place')
-    .sort((a, b) => b.d.effectiveFreeRatio - a.d.effectiveFreeRatio || a.order - b.order)
-    .map((x) => x.node.name)
+  const cand = (n, d) => ({ name: n.local ? 'local' : n.name, local: !!n.local, load1: n.load1, nproc: n.nproc,
+    freeRatio: d?.effectiveFreeRatio ?? 0 })
+  const remotes = nodes.filter((n) => !n.local).map((n) => [n, selectNode([n], jobKind)])
+    .filter(([, d]) => d?.action === 'place').map(([n, d]) => cand(n, d))
   if (!remotes.length) return null
-  return remotes.length >= 2 ? remotes : [remotes[0], 'local']
+  const pad = remotes.length >= 2 ? [] : [cand(nodes.find((n) => n.local) ?? { local: true }, null)]
+  const plan = planGatePlacement([...remotes, ...pad])
+  for (const d of plan.decisions) process.stderr.write(`merge-batch: ${formatGatePlacementLine(d)}\n`)
+  return [...plan.hosts]
 }
-export const pickBisectNodes = (poolState, o = {}) => pickSoloFanoutNodes(poolState, o)?.slice(0, 2) ?? null
+export const pickBisectNodes = (poolState, o = {}) => {
+  const p = pickSoloFanoutNodes(poolState, o)
+  return p && (p.length >= 2 ? p.slice(0, 2) : [p[0], p[0]])
+}
 
 /** Pure: map picked pool node names to SSH host aliases (`local` stays `local`; unknown names pass through). */
 export function resolveBisectHosts(picked, nodes) {
@@ -298,6 +314,7 @@ export function makeDefaultGate(opts, io = {}) {
     }
   }
   const idEnv = identityEnv(opts.repo)
+  const timingsPath = join(opts.stateDir, GATE_TIMINGS_FILE)
   return async function gate(req) {
     const key = gateCacheKey(git, opts.repo, { baseSha: req.baseSha, tipSha: req.tipSha, gateCmd })
     const cached = lookupGateCache(git, opts.repo, key)
@@ -306,6 +323,7 @@ export function makeDefaultGate(opts, io = {}) {
       return { ok: true, host: 'cache', cached: true, rc: 0, logPath: '' }
     }
     const r = await placedGate(req)
+    harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
     if (r.ok && !opts.dryRun) recordGatePass(git, opts.repo, key, { host: r.host, env: idEnv })
     return r
   }
@@ -323,14 +341,13 @@ export function makeDefaultGate(opts, io = {}) {
     }
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
     const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local'
-      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd }) : null
+      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd, timingsPath }) : null
     if (sharded) return sharded
     let host = ''
     let pick = null
     // Bisect pins and `local` halves are leased picks on that node; a remote pin that cannot place re-picks unpinned.
     const target = mode === 'force' ? (pinned && pinned !== 'local' ? pinned : '') : pinned || (hint === 'local' ? 'local' : '')
-    if (mode === 'off') host = ''
-    else {
+    if (mode !== 'off') {
       if (target) pick = await place({ node: target }, target !== 'local')
       if (target !== 'local' && pick?.action !== 'place') pick = await place({})
       // Headless-first: the scheduler chose `local` / could not place -> any online headless node >= 10% headroom.
@@ -364,7 +381,10 @@ export function makeDefaultGate(opts, io = {}) {
         if (host) say(`merge-batch: remote gate on ${failed} unreachable; retrying ${label} on sibling ${host}`)
         else if (mode === 'force') return { ok: false, unavailable: true, host: failed, rc: r.rc, logPath }
       }
-      return { ...(await local({ baseSha, tipSha, logPath })), logPath }
+      // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mts).
+      const held = pick?.action === 'place' && !pick.host && leases.has(pick.leaseId)
+      const unlease = held ? () => {} : await leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
+      try { return { ...(await local({ baseSha, tipSha, logPath })), logPath } } finally { unlease() }
     } finally {
       for (const id of [...leases]) drop(id)
     }
@@ -412,6 +432,9 @@ export function consumeMergeHookEnv(env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
  *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
  *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
+ *   runHook(cmd, args, { cwd }) => { status, stderr } (per-landing push/fetch + post-landing hooks)
+ *   onLanded({ branches, sha }) (settle tickets once their landing is pushed; runQueuedBatch: queue markLanded)
+ *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -454,6 +477,10 @@ async function runBatch(rawOpts, deps, buildCache) {
   let postMerge = null
   const landingChecks = deps.landingChecks || runLandingChecks
   const idEnv = identityEnv(repo)
+  const warn = (m) => say(`merge-batch: warning: ${m}`)
+  const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
+    run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
+    startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)), onLanded: deps.onLanded || (() => {}) })
   const branchNames = [...new Set(rawOpts.branches || [])]
   const order = branchNames // summary rows follow input order, not landing order
   const results = new Map()
@@ -541,7 +568,7 @@ async function runBatch(rawOpts, deps, buildCache) {
       branches: built.included.map((b) => b.name),
     })
     // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
-    return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: !!g.ok,
+    return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: !!g.ok, passedAt: now(),
       unavailable: !!g.unavailable, logPath: g.logPath || '', host: g.host || '' }
   }
   const opusNote = (b) => {
@@ -573,20 +600,32 @@ async function runBatch(rawOpts, deps, buildCache) {
       for (const b of res.group) set(b.name, 'WOULD_MERGE', res.tip, `dry-run tip ${short(res.tip)}${opusNote(b)}`)
       return
     }
+    // Origin first (plain fast-forward): a rejected push re-gates on origin's tip, never a local-only landing.
+    const tickets = res.group.filter((b) => !b.carry)
+    const landing = { group: landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
+    const pushed = publisher.push(landing)
+    if (pushed?.kind === 'rejected') {
+      const carry = { name: `origin/${opts.base}`, sha: pushed.originTip, carry: true } // origin's landings ride first
+      if (externalRetries > 0) return solve([carry, ...tickets], externalRetries - 1)
+      for (const b of tickets) set(b.name, 'BASE_MOVED', b.sha, `origin/${opts.base} kept moving (${short(carry.sha)}); re-run`)
+      return
+    }
     const ff = fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock)
-    if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
+    const onOrigin = pushed?.kind === 'pushed' ? `; already pushed to origin as ${short(res.tip)}` : ''
+    if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, `main became locked red during the fast-forward${onOrigin}`); return }
     if (ff.ok) {
       state.base = res.tip
       landings += 1
       buildCache.promote(res.tip)
       for (const b of res.group) set(b.name, 'MERGED', res.tip, `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}${opusNote(b)}`)
+      publisher.landed(landing, pushed)
       return
     }
     if (ff.status === 'BASE_MOVED' && externalRetries > 0) {
       state.base = ff.current || revParse(repo, opts.base)
       return solve(res.group, externalRetries - 1)
     }
-    for (const b of res.group) set(b.name, ff.status, b.sha, ff.reason || `${opts.base} moved during gate`)
+    for (const b of res.group) set(b.name, ff.status, b.sha, `${ff.reason || `${opts.base} moved during gate`}${onOrigin}`)
   }
   function fail(res) {
     const status = res.unavailable ? 'GATE_UNAVAILABLE' : 'GATE_FAILED'
@@ -601,22 +640,24 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
     return res.unavailable || res.group.length === 1 ? fail(res) : split(res.group, retries)
   }
-  /** Red batch: every member solo on this base (one gate per pool node), then ONE combined gate over the passers. */
+  /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) {
     const t = now()
     const slots = soloFanoutSlots(await soloHosts())
-    const solos = await runSoloFanout(group, slots, (b, slot) => test([b], slot.hint, slot.host))
+    const solos = await runRollingFanout(group, slots, { now, say, gateOne: (b, slot) => test([b], slot.hint, slot.host),
+      isPass: (res) => res.group.length > 0 && res.pass,
+      roll: (passers, slot) => rollPassers(passers, slot, retries),
+      isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
     const { passed, failed } = partitionSolo(solos)
     say(formatSoloFanoutLine({ batch: group.length, nodes: slots.length, passed: passed.length, failed: failed.length, wallMs: now() - t }))
-    const members = passed.flatMap((res) => res.group)
-    if (passed.length === 1) await land(passed[0], retries)
-    // Every member passed solo: the combination IS the batch that just failed on this base -> bisect it directly.
-    else if (members.length === group.length) await bisect(members, retries)
-    else if (passed.length) {
-      const combined = await test(members, 'any')
-      if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
-    }
     for (const res of failed) await settleFail(res, retries) // exact solo log (or MAIN_RED) per failure
+  }
+  /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
+  async function rollPassers(passers, slot, retries) {
+    if (passers.length === 1 && passers[0].baseSha === state.base) return land(passers[0], retries)
+    const combined = await test(passers.flatMap((res) => res.group), slot.hint, slot.host)
+    // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
+    if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
   async function bisect(group, retries) {
     const mid = Math.ceil(group.length / 2)
@@ -641,11 +682,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   // --- Post-landing housekeeping ------------------------------------------------------------------
   if (landings > 0 && !opts.dryRun) {
     if (isWaivedRedLock(lockFile, waivedRedLock)) { try { unlinkSync(lockFile) } catch { /* already cleared */ } }
-    const sync = join(repo, 'scripts', 'sync-remote-main.mjs')
-    if (existsSync(sync) && !deps.skipSync) {
-      try { spawn(process.execPath, [sync, '--async'], { cwd: repo, detached: true, stdio: 'ignore' }).unref() } catch { /* best-effort */ }
-    }
-    hooks = runPostLandingHooks(opts, deps)
+    hooks = publisher.finish(revParse(repo, opts.base), opts, deps) // catch-up push / pool sync / warm-farm hooks
     postMerge = startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview })
   }
   // One clear signal: tests red on the CURRENT base (no green landing since) lock main until a PASS landing clears it.
@@ -674,36 +711,6 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
     process.stderr.write(`merge-batch: warning: post-merge review not started: ${err?.message ?? err}\n`)
     return { started: false, ...range, error: String(err?.message ?? err) }
   }
-}
-
-/**
- * Opt-in post-landing hooks (only after <base> fast-forwarded on a PASS gate; never on --dry-run). Both
- * are non-fatal — the landing already happened — so a rejected push or an offline warm-farm host
- * (sync-warm-farm.sh exit 75) only warns. Returns `{ push?: 'ok'|'failed', sync?: 'ok'|'offline'|'failed' }`.
- * deps.runHook(cmd, args, { cwd }) => { status, stderr } is the test seam.
- */
-export function runPostLandingHooks(opts, deps = {}) {
-  const spawnHook = (cmd, args, o) =>
-    spawnSync(cmd, args, { ...o, env: ensureKovoTmpEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  const run = deps.runHook || spawnHook
-  const warn = deps.warn || ((m) => process.stderr.write(`merge-batch: warning: ${m}\n`))
-  const out = {}
-  if (opts.push) {
-    const p = run('git', ['push', 'origin', opts.base], { cwd: opts.repo })
-    out.push = p.status === 0 ? 'ok' : 'failed'
-    const why = String(p.stderr || '').trim().split('\n').slice(-1)[0]
-    if (p.status !== 0) warn(`--push: git push origin ${opts.base} failed (rc=${p.status}): ${why}; landed locally — push manually`)
-  }
-  if (opts.syncWarmFarm) {
-    const bin = process.env.KOVO_SYNC_WARM_FARM_BIN || join(SCRIPT_DIR, 'sync-warm-farm.sh')
-    const r = run('bash', [bin, '--ref', opts.base], { cwd: opts.repo })
-    out.sync = r.status === 0 ? 'ok' : r.status === 75 ? 'offline' : 'failed'
-    const line = String(r.stdout || '').trim().split('\n').slice(-1)[0]
-    if (line) (deps.info || ((m) => process.stderr.write(`${m}\n`)))(line) // `sync-warm-farm: SYNCED ... bytes=N`
-    if (out.sync === 'offline') warn('--sync-warm-farm: warm-farm host unreachable; skipped (local merge unaffected)')
-    else if (out.sync === 'failed') warn(`--sync-warm-farm: sync-warm-farm.sh exited ${r.status}; local merge unaffected`)
-  }
-  return out
 }
 
 export function formatTable(s) {
@@ -759,7 +766,12 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     { shardedGate: runShardedRemoteGate })
   const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
   const queue = { applyBatchResults, claimableCount, dequeueReadyBatch, releaseClaims }
-  const io = { runMergeBatch, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'), ...deps.speculative }
+  // Each pass settles its tickets `landed` the moment their landing is pushed (cycle-end settlement is then a no-op).
+  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, onLanded: ({ branches, sha }) => {
+    for (const b of branches) markLanded(b, po.pins[b], { file: queueOpts.file, landedSha: sha })
+  } })
+  const io = { runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'),
+    ...deps.speculative }
   const s = await runSpeculativeBatches({ ...o, repo, base }, deps, queueOpts, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
     opusFindings: [], queue: { dequeued: 0, settled: null } }

@@ -70,7 +70,6 @@ export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
   auditNodeLease,
-  branchLeaseRange,
   branchTouchedFiles,
 } from './kovo-dispatch-dag-lease.mjs'
 

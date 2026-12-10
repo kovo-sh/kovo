@@ -63,7 +63,7 @@ function setup(t: TestContext) {
 
 /**
  * Run the real job-done hook for one R3-05 implement job. `seen` records the gate order: `oxfmt` (pre-gate),
- * `review`, `pre-enqueue` (the pre-enqueue check's first worktree probe), `merge` (merge-stream spawn).
+ * `review`, `pre-enqueue` (the pre-enqueue check's first git probe), `merge` (merge-stream spawn).
  */
 async function jobDone(
   t: TestContext,
@@ -91,7 +91,9 @@ async function jobDone(
   const seen: string[] = []
   const err: string[] = []
   const git = (cwd: string, args: string[], timeout?: number): GitResult => {
-    if (args.join(' ') === 'rev-parse --abbrev-ref HEAD') seen.push('pre-enqueue')
+    // First probe of the pre-enqueue check: resolve main to merge the branch onto it.
+    if (args.join(' ') === 'rev-parse --verify --quiet refs/heads/main^{commit}')
+      seen.push('pre-enqueue')
     return rs.defaultGit(cwd, args, timeout)
   }
   const spawn = (cmd: string, args: string[]) => {

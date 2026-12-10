@@ -1,11 +1,13 @@
-import { SENSITIVE_HTTP_HEADER_RE } from '../../../secret-redaction.ts'
 import {
+  type JsonLeafScrub,
+  type JsonSubtreeAction,
   MAX_REDACT_INPUT_BYTES,
   redactForExport,
+  redactJsonTree,
   redactSignedUrlQueryParams,
+  secretJsonScrub,
 } from './redact-heuristic.ts'
-import { redactHost } from './redact-host.ts'
-import { redactPii } from './redact-pii.ts'
+import { redactPii, zdrJsonScrub } from './redact-pii.ts'
 import type { NamedSecret } from './redact-types.ts'
 
 /**
@@ -86,7 +88,18 @@ export function redactExportText(text: string, policy: RedactionPolicy): string 
   return chunks.map(chunk => redactExportChunk(chunk, policy)).join('')
 }
 
-/** True for object keys whose whole value subtree is credential material (shared host key grammar + HTTP headers). */
-export function isSensitiveExportKey(key: string): boolean {
-  return redactHost().sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key)
+/**
+ * Structural export redaction of a JSON tree under `policy` (one `redactJsonTree` walk): string leaves and keys get
+ * chunked `redactExportText`; number / boolean literals get exact-secret (ZDR: + PII) scrub; credential-named keys
+ * scrub whole; ZDR adds PII-named keys. `subtree` lets a caller keep pre-scrubbed verified code verbatim.
+ */
+export function redactExportJson<T>(
+  value: T,
+  policy: RedactionPolicy,
+  subtree: ((key: string, value: unknown) => JsonSubtreeAction) | null,
+): T {
+  const base: JsonLeafScrub = policy.zdr
+    ? zdrJsonScrub({ secrets: policy.secrets })
+    : secretJsonScrub(policy.secrets, true)
+  return redactJsonTree(value, { ...base, text: text => redactExportText(text, policy), subtree })
 }

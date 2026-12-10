@@ -12,6 +12,10 @@ import {
   CREDENTIAL_HEADERS,
   isPrincipalCredentialHeader,
 } from '../../core/http/credential-headers.ts'
+import type {
+  WireCredentialProvenance,
+  WireCredentialSource,
+} from '../../core/ports/kernel-host-ports.ts'
 import {
   isSafeMetadataPath,
   type NamedSecret,
@@ -147,47 +151,7 @@ export type BrokerReauthHandler = (
   options?: BrokerReauthOptions,
 ) => Promise<boolean | void>
 
-export type WireCredentialSource =
-  | 'none'
-  | 'persona_vault'
-  | 'session_jar'
-  | 'caller_self_minted'
-  | 'ephemeral_observed'
-  | 'persona_and_jar'
-
-/**
- * H-14: Non-secret wire credential provenance emitted by `RequestBroker` so proof-kernel
- * callers can verify true wire authentication (header/cookie names & auth sources only,
- * NEVER secret values).
- */
-export interface WireCredentialProvenance {
-  /** Whether any authentication header or cookie was transmitted on the wire. */
-  authenticated: boolean
-  /** Primary auth source summary for the final hop. */
-  source: WireCredentialSource
-  /** Distinct contributing credential sources on the wire. */
-  sources: Array<
-    'persona_vault' | 'session_jar' | 'caller_self_minted' | 'ephemeral_observed' | 'csrf_bind'
-  >
-  /** Declared persona handle if persona credentials were transmitted on the final hop. */
-  personaHandle: string | null
-  /** Session jar label attached to this exchange, if any. */
-  session: string | null
-  /** Lowercased names of auth-bearing headers actually transmitted on the wire (never values). */
-  headerNames: string[]
-  /** Sorted names of cookies actually transmitted on the wire (names only, never values). */
-  cookieNames: string[]
-  /** Sorted names of cookies contributed by the Persona Vault (names only). */
-  vaultCookieNames: string[]
-  /** Sorted names of cookies contributed by the Session Jar (names only). */
-  jarCookieNames: string[]
-  /** Lowercased names of headers contributed by the Persona Vault (names only). */
-  vaultHeaderNames: string[]
-  /** Lowercased names of caller-supplied auth-bearing headers (e.g. self-minted alg:none Bearer). */
-  callerAuthHeaderNames: string[]
-  /** True when broker `authMutation` mutated the transmitted credential. */
-  authMutated: boolean
-}
+export type { WireCredentialProvenance, WireCredentialSource }
 
 export interface BrokerExchangeResult {
   origin: string

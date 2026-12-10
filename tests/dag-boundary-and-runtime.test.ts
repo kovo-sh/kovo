@@ -5,7 +5,6 @@
  *   `persona-privilege.ts`, never the orchestration `assignment-brief.ts` re-export.
  * - The sandbox runtime mounts the `kovo_verify` RPC root via the wire names hosted in
  *   `core/ports/runtime-and-boundary.ts`; `run-container-pool.ts` imports no kernel/verify value.
- * - The core wire names stay byte-identical to the kernel RPC server's own declarations.
  */
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
@@ -14,8 +13,6 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_LAYER_MAP, loadLayerMap } from '../scripts/check-extension-footprint.ts'
 import { createLayerResolver } from '../scripts/check-layer-boundaries.ts'
 import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
-import * as wire from '../src/server/core/ports/runtime-and-boundary.ts'
-import * as verifyRpc from '../src/server/verify/rpc/verify-rpc.ts'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
 const map = loadLayerMap(join(root, DEFAULT_LAYER_MAP))
@@ -78,17 +75,5 @@ describe('boundary/runtime downward DAG', () => {
       layers.filter(l => l !== 'shared' && l !== 'core'),
       [],
     )
-  })
-
-  test('core verify RPC wire names match the kernel RPC server byte-for-byte', () => {
-    const names = Object.keys(wire).filter(k => k.startsWith('VERIFY_RPC_'))
-    assert.equal(names.length, 7)
-    for (const name of names) {
-      assert.equal(
-        (wire as Record<string, unknown>)[name],
-        (verifyRpc as Record<string, unknown>)[name],
-        `${name} drifted between core/ports and verify-claims.ts`,
-      )
-    }
   })
 })

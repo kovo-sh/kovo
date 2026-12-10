@@ -13,6 +13,7 @@ import * as manifest from '../src/server/core/scope/policy-manifest.ts'
 import * as methodOverride from '../src/server/core/scope/policy-method-override.ts'
 import * as origins from '../src/server/core/scope/policy-origins.ts'
 import * as requestGuards from '../src/server/core/scope/policy-request-guards.ts'
+import * as strictJson from '../src/server/core/scope/policy-strict-json.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const FACADE_RUNTIME_EXPORTS = [
@@ -33,7 +34,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'evaluateSignedScopeRequest',
   'hasUnsafeAdmissionPath',
   'isAuthTokenExchangeRequest',
-  'isBenignInfrastructureOrigin',
   'isProvenanceOriginAllowed',
   'isReadOnlyHttpMethod',
   'isRouteDenylisted',
@@ -45,11 +45,9 @@ const FACADE_RUNTIME_EXPORTS = [
   'parseStrictJsonObject',
   'provenanceOriginsFor',
   'requestCarriesTenantTag',
-  'resolveEffectiveHttpMethod',
   'routePatternForPath',
   'signScopeManifest',
   'tenantTagForRun',
-  'validateStrictJsonObject',
   'verifyScopeManifest',
 ]
 
@@ -68,6 +66,7 @@ describe('scope policy module split', () => {
       ['policy-graphql', graphql],
       ['policy-request-guards', requestGuards],
       ['policy-manifest', manifest],
+      ['policy-strict-json', strictJson],
     ]
     const facade = policy as Record<string, unknown>
     let checked = 0
@@ -96,7 +95,8 @@ describe('scope policy module split', () => {
     assert.equal(overridden.allowed, false)
     assert.equal(overridden.code, 'readonly_environment')
     assert.equal(
-      policy.resolveEffectiveHttpMethod({ method: 'POST', pathAndQuery: '/x?_method=put' }),
+      policy.detectMethodOverride({ method: 'POST', pathAndQuery: '/x?_method=put' })
+        .effectiveMethod,
       'PUT',
     )
   })

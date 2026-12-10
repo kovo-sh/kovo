@@ -10,6 +10,8 @@
  *   2. A fresh independent Claude Opus 5.5 session (`scripts/dispatch-worker.mjs`, pinned
  *      `--expected-model claude-opus-5-5`, no fallback) reviews the raw diff + oracle spec on the
  *      branch worktree, authors >= 1 rejecting FP corpus pin and commits the `Reviewed-by:` trailers.
+ *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
+ *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
  *   Memoization (`scripts/lib/kernel-review-memo.mts`): a PASS records the kernel-diff fingerprint; a re-run
  *   whose fingerprint (current head vs CURRENT main merge-base) matches a memo record for the same branch
@@ -22,6 +24,7 @@ import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
+import { runPostJobSession } from './post-job-placement.mts'
 import { join } from 'node:path'
 
 export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
@@ -213,7 +216,7 @@ function branchHeadSha(repoRoot, branch, spawnSync) {
  * reviewer's `Author-model: <KERNEL_REVIEW_MODEL>` trailer (the brief's commit protocol); otherwise the reason the
  * head moved under the review (a foreign commit, a rewrite, or a git failure) -> the chain fails closed.
  */
-export function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
+function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
   if (from === to) return null
   const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
   if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
@@ -234,8 +237,8 @@ export function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
 }
 
 /**
- * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; `head` (fresh
- * review only) is the head both gates passed on, reached from the head the reviewer was spawned on only through
+ * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; for a fresh
+ * overlapping review, `head` is where both gates passed, reached from the reviewer session's start only through
  * the reviewer's own commits (anything else fails closed), so job-done can tell the reviewer's commit from any
  * other head movement while the pre-enqueue check overlapped the review.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile }.
@@ -277,25 +280,30 @@ export function runKernelReviewChain(job, deps) {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
   try {
     const promptFile = join(tmp, 'review.md')
-    writeFileSync(
-      promptFile,
-      buildKernelReviewPrompt({ stream: job.stream, branch: job.branch, kernelFiles }),
-      { mode: 0o600 },
-    )
+    const prompt = buildKernelReviewPrompt({ stream: job.stream, branch: job.branch, kernelFiles })
+    writeFileSync(promptFile, prompt, { mode: 0o600 })
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${job.stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL}`,
     )
-    const from = branchHeadSha(repoRoot, job.branch, spawnSync)
-    const rev = spawnSync(
-      process.execPath,
-      buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
-      opts,
-    )
+    // Placed like a coding worker (POST-JOB-PLACEMENT): a remote reviewer's commits are pulled back onto the
+    // branch before the gates below run on the pulled head; local only when no remote is eligible.
+    const session = {
+      prompt,
+      argv: buildReviewerArgv,
+      runLocal: () =>
+        spawnSync(
+          process.execPath,
+          buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
+          opts,
+        ),
+    }
+    const from =
+      job.autoMerge && job.kernelLane ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+    const rev = runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync })
     if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-    const to = branchHeadSha(repoRoot, job.branch, spawnSync)
-    const moved = from && to ? reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) : null
+    const head = from ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+    const moved = from && head ? reviewerHeadMoveProblem(repoRoot, from, head, spawnSync) : null
     if (moved) return fail(`branch moved during the review: ${moved}`)
-    const head = from && to ? to : null // a git failure leaves the head unattested (job-done re-checks it)
     const gateFailure = kernelGatesFailure(job, { spawnSync, opts })
     if (gateFailure) return fail(gateFailure)
     say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)

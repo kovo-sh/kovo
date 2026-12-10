@@ -12,6 +12,7 @@ import type { Assignment, Run } from '../store.ts'
 import { recordWireExchange } from '../verify/exchange-recorder.ts'
 import { calibratedConfirmedSeverity } from '../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../verify/finding-sink.ts'
+import { terminalImpactExchangeIds } from '../verify/receipt-exchange-ids.ts'
 import {
   agentProofAttribution,
   serializeCompositeProofReceiptRow,
@@ -174,8 +175,7 @@ export function citedTranscriptOf(
     ...(comp
       ? [
           ...comp.receipt.hops.flatMap(h => h.exchangeIds),
-          ...comp.receipt.terminalImpact.preChainControlExchangeIds,
-          ...comp.receipt.terminalImpact.postChainReadbackExchangeIds,
+          ...terminalImpactExchangeIds(comp.receipt.terminalImpact),
         ]
       : []),
   ])
