@@ -1,5 +1,5 @@
 /**
- * AgY (Gemini) CLI sub-agent backend for scripts/kovo-dispatch.mjs, mirroring scripts/lib/dispatch-codex.mjs so
+ * AgY (Gemini) CLI sub-agent backend for the kovo-dispatch CLI, mirroring scripts/lib/dispatch-codex.mjs so
  * Claude-hosted rooms reach Gemini through the ONE dispatch path (worktree, brief lint, gate, merge train).
  *
  *  - `--model neon` (id `gemini-4-neon`, effort `high`), `--model neon-xhigh` (`gemini-4-neon`, effort `xhigh`),
