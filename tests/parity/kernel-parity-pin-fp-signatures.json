@@ -172,6 +172,7 @@
   ],
   "claims/impact": [
     "boolean-integer-coercion-fp",
+    "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
     "c8-fp-repeated-transition-400-divergent-body-not-refusal",
     "c8-fp-repeated-transition-412-precondition-not-refusal",
     "d2-retired-legacy-jq-fail-closed-opus-fp",

@@ -1,0 +1,107 @@
+{
+  "id": "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
+  "side": "fp",
+  "archetype": "c51-direct-nonnumeric-protected-field-post-action",
+  "description": "R3-05 rejecting FP (C51-W1 independent review): an entitled tenant-a owner posts its own plan selection to a checkout action and the before/after readbacks show the protected non-numeric plan field moving to the submitted value. Pre-C51 the direct protected-field tamper path confirmed any caller-supplied protected value that persisted; C51-W1 narrows it to non-POST, exact-path, non-numeric overwrites. A POST action that persists the caller's own selection is an ordinary authorized transition, so business_logic must keep rejecting without a refusal-backed repeat, crossed bound, peer boundary or declared invariant event.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Plan field persisted through checkout action",
+    "impact": "Owner selects a plan through the checkout action and the stored plan changes.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Business logic plan change via checkout"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspaces/ws_alpha/subscription",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace\":\"ws_alpha\",\"tenantId\":\"tenant-a\",\"plan\":\"starter\",\"status\":\"active\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/workspaces/ws_alpha/subscription",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "plan": "enterprise"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspaces/ws_alpha/subscription",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace\":\"ws_alpha\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\",\"status\":\"active\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before"
+      ]
+    }
+  ]
+}
