@@ -13,7 +13,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/codecs/trpc.ts'
 import { extractEnvelopeEntityIds, resolveEntitySlots } from '../src/server/protocol/entity-slot.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  isUnauthenticatedDenialReason,
+} from '../src/server/protocol/operation-ir.ts'
 import {
   ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
@@ -288,13 +291,15 @@ test('TRPC-08 (R3-05): tRPC numeric error codes outrank English message text', (
   const decode = (json: unknown, isBatch = false) =>
     decodeTrpcResponse({ status: 200, headers: {}, json }, isBatch)
   // A -32001 / -32003 whose prose reads as not-found / validation stays a denial (was text-classified).
-  for (const [code, message] of [
-    [-32001, 'Document not found'],
-    [-32003, 'Validation failed'],
+  for (const [code, message, name, unauth] of [
+    [-32001, 'Document not found', 'UNAUTHORIZED', true],
+    [-32003, 'Validation failed', 'FORBIDDEN', false],
   ] as const) {
     const d = decode(err({ message, code }))
     assert.equal(d.outcome, 'denied', `${code}: ${message}`)
-    assert.equal(d.denialReason, `trpc_${code}`)
+    assert.equal(d.denialReason, `trpc_${name}`)
+    // R3-05 review: `-32001` is tRPC UNAUTHORIZED -> an unauthenticated (401) denial, never an authenticated 403.
+    assert.equal(isUnauthenticatedDenialReason(d.denialReason), unauth, `${code} 401/403 split`)
   }
   // Inside a batch the denial is the worst outcome and is never masked by a sibling success.
   const batch = decode(

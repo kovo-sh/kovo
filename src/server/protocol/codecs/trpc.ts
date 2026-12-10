@@ -24,15 +24,16 @@ import {
 
 const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
 const MAX_BATCH = 32
-/** tRPC's JSON-RPC-style numeric error codes. */
-const NUMERIC_CODES: ReadonlyMap<number, SemanticOutcome> = new Map([
-  [-32001, 'denied'],
-  [-32003, 'denied'],
-  [-32004, 'not_found'],
-  [-32600, 'invalid'],
-  [-32700, 'invalid'],
-  [-32022, 'invalid'],
-  [-32012, 'invalid'],
+/** tRPC's JSON-RPC-style numeric error codes -> outcome + tRPC code name (the denial reason: `-32001` is
+ *  `UNAUTHORIZED`, so it folds unauthenticated / 401, never an authenticated 403 refusal). */
+const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = new Map([
+  [-32001, ['denied', 'UNAUTHORIZED']],
+  [-32003, ['denied', 'FORBIDDEN']],
+  [-32004, ['not_found', 'NOT_FOUND']],
+  [-32600, ['invalid', 'BAD_REQUEST']],
+  [-32700, ['invalid', 'PARSE_ERROR']],
+  [-32022, ['invalid', 'UNPROCESSABLE_CONTENT']],
+  [-32012, ['invalid', 'PRECONDITION_FAILED']],
 ])
 
 /** Strip a SuperJSON `{ json, meta? }` wrapper; any other value passes through. */
@@ -162,7 +163,7 @@ function decodeOne(item: unknown, status: number): OneDecode {
       typeof code === 'number' && (!hit || hit.reason === 'message')
         ? NUMERIC_CODES.get(code)
         : undefined
-    if (numeric) return { outcome: numeric, reason: `trpc_${code}`, substantive: false }
+    if (numeric) return { outcome: numeric[0], reason: `trpc_${numeric[1]}`, substantive: false }
     if (hit) return { outcome: hit.outcome, reason: hit.reason, substantive: false }
     return {
       outcome: httpBase === 'ok' ? 'error' : httpBase,
