@@ -170,9 +170,18 @@ function localHeadroom(c: Ctx): number | null {
 const ratio2 = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(2))
 
 /**
+ * `localRatio` as a `pick --min-headroom` value: clamped to 0..1 and rounded DOWN to 4 decimals, so a remote whose
+ * measured headroom is >= local's never fails the floor on rounding.
+ */
+const pinnedFloorArg = (localRatio: number): string =>
+  String(Math.floor(Math.min(1, Math.max(0, localRatio)) * 1e4) / 1e4)
+
+/**
  * A `pool_saturated` remote-only pick: the least-loaded remote still beats a dispatcher host with less headroom.
- * Place on `bestNode` (lease-recording pinned pick) when its headroom >= local's; else, or when local's headroom is
- * unknown or the pinned pick declines, place local as before.
+ * Place on `bestNode` when its headroom >= local's: a lease-recording pinned pick whose admission floor is the
+ * dispatcher host's headroom (`--min-headroom`), since `bestNode` already failed the job's own tier floor and would
+ * be declined again by it. The transaction re-checks the node's headroom (and cores/RAM fit) against that bar. Else,
+ * or when local's headroom is unknown or the pinned pick declines, place local as before.
  */
 function placeSaturated(kind: PostJobKind, c: Ctx, bestNode: string, best: number): Placed {
   const localRatio = localHeadroom(c)
@@ -180,7 +189,8 @@ function placeSaturated(kind: PostJobKind, c: Ctx, bestNode: string, best: numbe
   const stayLocal = local(`pick: pool_saturated; ${ratios}`)
   if (localRatio === null || best < localRatio) return stayLocal
   const leasePid = String(process.pid)
-  const pinned = ['pick', '--job', kind, '--node-name', bestNode, '--lease-pid', leasePid, '--json']
+  const pinned = ['pick', '--job', kind, '--node-name', bestNode, '--lease-pid', leasePid]
+  pinned.push('--min-headroom', pinnedFloorArg(localRatio), '--json')
   const p = remoteOf(lastJsonLine(scheduler(c, pinned).stdout))
   if (p === null) return local(`pick: pool_saturated; ${ratios}; pinned ${bestNode} declined`)
   return { p, remoteReason: `saturated_least_loaded (${ratios})` }
