@@ -37,13 +37,19 @@ function loadBaseBaseline<T>(
   baselineRel: string,
   parse: (text: string, label: string) => T,
 ): BaseBaselineLoad<T> {
-  if (git(root, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') return { kind: 'not-a-checkout' }
+  if (git(root, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true')
+    return { kind: 'not-a-checkout' }
   const ref = git(root, 'rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`)
-  if (ref.status !== 0) return { kind: 'error', message: `${GATE_BASE_REF_ENV} ${baseRef} does not resolve to a commit` }
+  if (ref.status !== 0)
+    return {
+      kind: 'error',
+      message: `${GATE_BASE_REF_ENV} ${baseRef} does not resolve to a commit`,
+    }
   const spec = `${ref.stdout.trim()}:./${baselineRel.split('\\').join('/')}`
   if (git(root, 'cat-file', '-e', spec).status !== 0) return { kind: 'absent' }
   const shown = git(root, 'show', spec)
-  if (shown.status !== 0) return { kind: 'error', message: `git show ${spec} failed: ${shown.stderr.trim()}` }
+  if (shown.status !== 0)
+    return { kind: 'error', message: `git show ${spec} failed: ${shown.stderr.trim()}` }
   try {
     return { kind: 'ok', baseline: parse(shown.stdout, `${baseRef}:${baselineRel}`) }
   } catch (err) {
@@ -62,7 +68,11 @@ export function raisedCountTables(
 ): string[] {
   const raised: string[] = []
   for (const metric of Object.keys(candidate).sort()) {
-    for (const v of evaluateAliasedCountBaseline(candidate[metric] ?? {}, base[metric] ?? {}, ledger)) {
+    for (const v of evaluateAliasedCountBaseline(
+      candidate[metric] ?? {},
+      base[metric] ?? {},
+      ledger,
+    )) {
       raised.push(`${metric} ${v.group.join(' + ')} ${v.allowed} -> ${v.actual}`)
     }
   }
