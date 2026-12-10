@@ -125,7 +125,7 @@ process.exit(42)
   const codex = join(env.aux, 'codex-call')
   return {
     env: { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CALLS: claude, CODEX_CALL: codex, KOVO_RUSH_MODE: '1',
-      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache') },
+      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_LOCAL: '1', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache') },
     claudeCalls: (): string[][] => existsSync(claude) ? readFileSync(claude, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
     usedCodex: () => existsSync(codex),
   }
@@ -261,6 +261,7 @@ describe('opus-diff-review CLI', () => {
     const reviewerEnv = {
       PATH: `${env.aux}:${process.env.PATH}`,
       KOVO_OPUS_REVIEW_CMD: '',
+      KOVO_OPUS_REVIEW_LOCAL: '1',
       KOVO_RUSH_MODE: '0',
       KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache'),
     }

@@ -21,15 +21,20 @@
  * updateReviewQueue (lock + atomic rename + bounded history); legacy bare arrays and partial objects are
  * normalized, corrupt files are never overwritten.
  *
+ * Reviewer placement (scripts/lib/opus-diff-review-remote.mjs): online remote headless `claude` pool nodes in
+ * pool-scheduler headroom order over BatchMode ssh (prompt on stdin, node's own login), then local `claude` only when
+ * this host shows a credential; `--local` / KOVO_OPUS_REVIEW_LOCAL=1 forces local.
+ *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
- *          [--stall-sec 300] [--queue-file <path>] [--json]
+ *          [--stall-sec 300] [--queue-file <path>] [--json] [--local]
  * Env:   KOVO_OPUS_REVIEW_CMD     hermetic stub run via `bash -c` instead of `claude` (gets
  *                                KOVO_REVIEW_PROMPT_FILE / KOVO_REVIEW_BASE / KOVO_REVIEW_HEAD /
  *                                KOVO_REVIEW_SHARD=<i>/<n>), once per shard
  *        KOVO_REVIEW_QUEUE_FILE   audit queue (default ~/.config/kovo/review-queue.json)
  *        KOVO_OPUS_REVIEW_CACHE_DIR  verdict + delta cache (default ~/.cache/kovo/opus-review; stub runs cache
  *                                only into an explicit dir)
- * Exit:  0 PASS / DEGRADED_ASYNC / skipped, 1 BLOCK (un-overridden P0), 2 usage error.
+ * Exit:  0 PASS / DEGRADED_ASYNC / skipped, 1 BLOCK (un-overridden P0), 2 usage error, 77 no authenticated reviewer
+ *        reachable (DEGRADED_ASYNC + `authMissing`, still printed and queued).
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -41,6 +46,8 @@ import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
+import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
+import { AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason } from './lib/opus-diff-review-remote.mjs'
 import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS, renderSeamReviewerRules } from './lib/seam-rules-contract.mts'
 import { writeFileAtomic } from './sync-priorities.mjs'
 
@@ -120,11 +127,11 @@ const QUEUE_LOCK_WAIT_MS = 2_000
 const QUEUE_LOCK_STALE_MS = 30_000
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
-         [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
+         [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json] [--local]
 
-8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}).
+8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}); --local skips remote pool reviewers.
 Exit 0 PASS / DEGRADED_ASYNC,
-1 BLOCK (un-overridden P0 finding), 2 usage error. --timeout-sec is the per-shard runaway ceiling,
+1 BLOCK (un-overridden P0 finding), 2 usage error, 77 no authenticated reviewer reachable. --timeout-sec is the per-shard runaway ceiling,
 --stall-sec the per-shard no-output watchdog. Override a rule with a commit trailer:
   Review-override: R2 <concrete reason, >= ${MIN_OVERRIDE_REASON_CHARS} chars>
 `
@@ -498,13 +505,60 @@ export function runReviewDriver(args, { cwd, env, backstopMs, graceMs = DRIVER_K
 }
 
 /**
- * Run the reviewer (claude or the KOVO_OPUS_REVIEW_CMD stub) under the per-shard watchdog: `stallSec` without any
- * stdout/stderr output, or `ceilingSec` in total, kills the process group. `stream-json` frames are inspected live
- * (pinned model, error / refusal results) and the final `result` text is returned; a stub's plain stdout is
- * returned as-is.
+ * Spawn one reviewer process under the per-shard watchdog: `stallSec` without any stdout/stderr output, or
+ * `ceilingSec` in total, kills the process group. `stream-json` frames are inspected live (pinned model, error /
+ * refusal results) and the final `result` text is returned; a stub's plain stdout is returned as-is. `failover` is
+ * 'auth' (the CLI login prompt), 'transport' (spawn error, non-zero exit with no output), or null.
  */
-export function runReviewer({
+function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
+  return new Promise((done) => {
+    let settled = false
+    let out = ''
+    let sawOutput = false
+    let overflow = false
+    let watchdog = null
+    const stream = createStreamParser(REVIEW_MODEL)
+    const finish = (result, failover = null) => { if (!settled) { settled = true; watchdog?.clear(); done({ result, failover }) } }
+    const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    if (child.pid) liveReviewerGroups.add(child.pid)
+    watchdog = armReviewWatchdog({ child, stallSec, ceilingSec, onTimeout: (reason) => finish({ ok: false, reason }) })
+    child.stdout.on('data', (c) => {
+      watchdog.touch()
+      sawOutput = true
+      stream.push(c)
+      if (out.length + c.length > MAX_REVIEW_STDOUT_BYTES) overflow = true
+      else out += c
+    })
+    child.stderr.on('data', () => watchdog.touch())
+    child.stdin.on('error', () => { /* reviewer stub that never reads stdin: EPIPE is expected */ })
+    child.on('error', (err) => finish({ ok: false, reason: `spawn-error: ${err.code || err.message}` }, 'transport'))
+    child.on('close', (code, signal) => {
+      liveReviewerGroups.delete(child.pid)
+      const violation = stream.end()
+      const { sawResult, resultText } = stream.state
+      const authReason = `${AUTH_MISSING_REASON}: ${resultText}`
+      const exitReason = `reviewer exit ${code ?? signal}${violation ? ` (${violation.reason})` : ''}`
+      if (isClaudeAuthMissing({ state: stream.state, violation })) finish({ ok: false, reason: authReason }, 'auth')
+      else if (code !== 0) finish({ ok: false, reason: exitReason }, !sawOutput && code !== null ? 'transport' : null)
+      else if (violation) finish({ ok: false, reason: `reviewer stream violation: ${violation.reason}` })
+      else if (sawResult && typeof resultText === 'string') finish({ ok: true, stdout: resultText })
+      else if (sawResult) finish({ ok: false, reason: 'reviewer result frame has no text' })
+      else if (overflow) finish({ ok: false, reason: `reviewer stdout exceeded ${MAX_REVIEW_STDOUT_BYTES} bytes` })
+      else finish({ ok: true, stdout: out })
+    })
+    child.stdin.end(prompt)
+  })
+}
+
+/**
+ * Run the reviewer: the KOVO_OPUS_REVIEW_CMD stub (`bash -c`), else each route of the run's reviewer router in order
+ * (remote headless `claude` nodes, then an authenticated local `claude`; scripts/lib/opus-diff-review-remote.mjs).
+ * A login failure (any route) or a remote transport failure fails over to the next route; when none is left the
+ * shard fails closed `authMissing`. A local crash stays a plain reviewer failure.
+ */
+export async function runReviewer({
   cwd, prompt, promptFile, base, head, stallSec = DEFAULT_STALL_SEC, ceilingSec = DEFAULT_TIMEOUT_SEC, env = process.env, shard = '1/1',
+  router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV }),
 }) {
   const stub = env.KOVO_OPUS_REVIEW_CMD || ''
   const childEnv = {
@@ -515,39 +569,20 @@ export function runReviewer({
     KOVO_REVIEW_HEAD: head,
     KOVO_REVIEW_SHARD: shard,
   }
-  const [cmd, args] = stub ? ['bash', ['-c', stub]] : ['claude', claudeReviewArgs()]
-  return new Promise((done) => {
-    let settled = false
-    let out = ''
-    let overflow = false
-    let watchdog = null
-    const stream = createStreamParser(REVIEW_MODEL)
-    const finish = (r) => { if (!settled) { settled = true; watchdog?.clear(); done(r) } }
-    const child = spawn(cmd, args, { cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-    if (child.pid) liveReviewerGroups.add(child.pid)
-    watchdog = armReviewWatchdog({ child, stallSec, ceilingSec, onTimeout: (reason) => finish({ ok: false, reason }) })
-    child.stdout.on('data', (c) => {
-      watchdog.touch()
-      stream.push(c)
-      if (out.length + c.length > MAX_REVIEW_STDOUT_BYTES) overflow = true
-      else out += c
-    })
-    child.stderr.on('data', () => watchdog.touch())
-    child.stdin.on('error', () => { /* reviewer stub that never reads stdin: EPIPE is expected */ })
-    child.on('error', (err) => finish({ ok: false, reason: `spawn-error: ${err.code || err.message}` }))
-    child.on('close', (code, signal) => {
-      liveReviewerGroups.delete(child.pid)
-      const violation = stream.end()
-      const { sawResult, resultText } = stream.state
-      if (code !== 0) finish({ ok: false, reason: `reviewer exit ${code ?? signal}${violation ? ` (${violation.reason})` : ''}` })
-      else if (violation) finish({ ok: false, reason: `reviewer stream violation: ${violation.reason}` })
-      else if (sawResult && typeof resultText === 'string') finish({ ok: true, stdout: resultText })
-      else if (sawResult) finish({ ok: false, reason: 'reviewer result frame has no text' })
-      else if (overflow) finish({ ok: false, reason: `reviewer stdout exceeded ${MAX_REVIEW_STDOUT_BYTES} bytes` })
-      else finish({ ok: true, stdout: out })
-    })
-    child.stdin.end(prompt)
-  })
+  const run = (cmd, args) => spawnReviewer({ cmd, args, cwd, env: childEnv, prompt, stallSec, ceilingSec })
+  if (stub) return (await run('bash', ['-c', stub])).result
+  const { routes, notes } = await router.plan()
+  const failures = []
+  for (const route of routes) {
+    if (router.hasFailed(route.id)) { failures.push(`${route.id}: failed earlier this run`); continue }
+    process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id}\n`)
+    const { result, failover } = await run(route.cmd, route.args)
+    if (result.ok || !(failover === 'auth' || (failover === 'transport' && route.remote))) return result
+    router.markFailed(route.id)
+    failures.push(`${route.id}: ${result.reason}`)
+    process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id} unavailable (${result.reason})\n`)
+  }
+  return { ok: false, authMissing: true, reason: noReviewerReason(notes, failures) }
 }
 
 /** `git merge-base --is-ancestor a b`; an unknown / pruned commit is "not an ancestor" (full review), with a note. */
@@ -563,7 +598,7 @@ function isAncestor(cwd, a, b) {
  * of this lineage exists, else a full shard review. Returns `{ shard, label, parsed, reason, source }`.
  */
 async function reviewShard({ shard, i, shardCount, ctx }) {
-  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env } = ctx
+  const { cwd, baseSha, headSha, files, diffStat, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env, router } = ctx
   const label = `${i + 1}/${shardCount}`
   const commitMessages = shard.files.some(inFrameworkHeuristicScope) ? ctx.commitMessages : ''
   // Commit-only evidence can change the R7 verdict even when the production diff stays the same.
@@ -592,13 +627,13 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   })
   writeFileSync(promptFile, prompt, { mode: 0o600 })
   let rr = await runReviewer({
-    cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label,
+    cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label, router,
   })
   let parsed
   try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd }) } catch (err) {
     rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
   }
-  if (!rr.ok) return { shard, label, parsed: null, reason: rr.reason, source: 'review' }
+  if (!rr.ok) return { shard, label, parsed: null, reason: rr.reason, authMissing: rr.authMissing === true, source: 'review' }
   parsed.findings = parsed.findings.filter((f) => f.ruleId !== 'R7' || inFrameworkHeuristicScope(f.file))
   // A P0-free verdict (full or delta) means the whole shard content is clean: reusable next round.
   writeShardCache(cacheDir, key, { parsed, files: shard.files })
@@ -627,7 +662,9 @@ export async function runReview({
     const shards = collectDiffShards(cwd, baseSha, headSha, files)
     const diffStat = collectDiffStat(cwd, baseSha, headSha)
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
-    const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env }
+    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV })
+    const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
+      router }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
     const results = await Promise.all(shards.map((shard, i) => reviewShard({ shard, i, shardCount: shards.length, ctx })))
     const ok = results.filter((r) => r.parsed)
@@ -648,7 +685,9 @@ export async function runReview({
       : []
     if (!ok.length) {
       appendQueue(queueFile, degradedEntries)
-      return done({ verdict: 'DEGRADED_ASYNC', reason, findings: [], overrides, ...stats })
+      // No authenticated reviewer anywhere: fail closed (CLI exit AUTH_MISSING_EXIT_CODE), never a silent clean diff.
+      const authMissing = failed.every((r) => r.authMissing)
+      return done({ verdict: 'DEGRADED_ASYNC', reason, ...(authMissing ? { authMissing } : {}), findings: [], overrides, ...stats })
     }
     const applied = applyOverrides(mergeShardFindings(ok.map((r) => r.parsed.findings)), overrides)
     const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overridden && f.ruleId === o.ruleId))
@@ -681,7 +720,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', json: false, help: false,
+    queueFile: '', json: false, local: false, help: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -699,6 +738,7 @@ export function parseArgs(argv) {
       o.stallSec = Number(val())
       if (!Number.isFinite(o.stallSec) || o.stallSec <= 0) throw new Error('--stall-sec must be a positive number')
     } else if (flag === '--json') o.json = true
+    else if (flag === '--local') o.local = true
     else throw new Error(`unknown argument: ${a}`)
   }
   if (!o.help && !o.base) throw new Error('--base <sha> is required')
@@ -721,14 +761,15 @@ async function main(argv) {
   if (o.help) { process.stdout.write(USAGE); return 0 }
   let r
   const { base, head, cwd, timeoutSec, stallSec } = o
+  const env = o.local ? { ...process.env, [LOCAL_REVIEW_ENV]: '1' } : process.env
   try {
-    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile() })
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile(), env })
   } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2
   }
   process.stdout.write(o.json ? `${JSON.stringify(r)}\n` : formatText(r))
-  return r.verdict === 'BLOCK' ? 1 : 0
+  return r.verdict === 'BLOCK' ? 1 : r.authMissing ? AUTH_MISSING_EXIT_CODE : 0
 }
 
 /** SIGTERM (merge-batch backstop / operator): kill every reviewer group (they are detached), then exit 143. */
