@@ -128,7 +128,7 @@ function tmp(t: TestContext, prefix: string): string {
 }
 
 /** Temp repo on `main` with the real oxfmt pin + config + node_modules, a 2-file kernel manifest. */
-function kernelRepo(t: TestContext) {
+function kernelRepo(t: TestContext, opts: { nodeModules?: boolean; pin?: string } = {}) {
   const repo = tmp(t, 'kovo-fmt-eq-')
   const git = (...args: string[]) =>
     execFileSync('git', args, {
@@ -143,15 +143,18 @@ function kernelRepo(t: TestContext) {
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'fmt-eq-test@example.invalid')
   git('config', 'user.name', 'Fmt Eq Tester')
-  const pin = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).devDependencies
-    .oxfmt
+  const pin =
+    opts.pin ??
+    JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).devDependencies.oxfmt
   write(
     'package.json',
     `${JSON.stringify({ name: 'fx', private: true, devDependencies: { oxfmt: pin } })}\n`,
   )
   write('.oxfmtrc.json', readFileSync(join(REPO_ROOT, '.oxfmtrc.json'), 'utf8'))
   write('.gitignore', 'node_modules\n')
-  symlinkSync(join(REPO_ROOT, 'node_modules'), join(repo, 'node_modules'))
+  if (opts.nodeModules !== false) {
+    symlinkSync(join(REPO_ROOT, 'node_modules'), join(repo, 'node_modules'))
+  }
   write('scripts/kernel-manifest.json', `${JSON.stringify({ version: 1, files: [ALPHA, BETA] })}\n`)
   write(ALPHA, NON_CANONICAL)
   write(BETA, 'export function beta(n: number): boolean {\n  return n > 0\n}\n')
@@ -242,5 +245,60 @@ describe('format-equivalence gate wiring (real git + real oxfmt)', () => {
       kernelFiles: ['src/server/kernel/gamma.ts'],
     })
     assert.match(added.failures[0]!.reason, /status A/)
+  })
+})
+
+describe('pinned oxfmt lookup from a merge-slot root without node_modules', () => {
+  test('resolves the trusted script checkout binary; still fails closed on a semantic edit', t => {
+    const r = kernelRepo(t, { nodeModules: false })
+    r.write(ALPHA, fmt(NON_CANONICAL, ALPHA))
+    r.write(BETA, 'export function beta(n: number): boolean {\n  return n >= 0\n}\n')
+    r.commit('style: oxfmt alpha + widen beta')
+    const split = partitionFormatEquivalentKernelFiles({
+      rootDir: r.repo,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      kernelFiles: [ALPHA, BETA],
+    })
+    assert.deepEqual(split.formatEquivalent, [ALPHA], JSON.stringify(split.failures))
+    assert.deepEqual(split.behavioral, [BETA])
+    assert.match(split.failures[0]!.reason, /not byte-identical to pinned oxfmt/)
+
+    const kr = spawnSync(
+      process.execPath,
+      [KERNEL_REVIEW_CLI, '--root', r.repo, '--base', 'main'],
+      { encoding: 'utf8' },
+    )
+    assert.equal(kr.status, 1, kr.stdout)
+  })
+
+  test('a format-only branch passes the CLI; a semver-mismatched main pin fails closed with a 1-line reason', t => {
+    const ok = kernelRepo(t, { nodeModules: false })
+    ok.write(ALPHA, fmt(NON_CANONICAL, ALPHA))
+    ok.commit('style: oxfmt alpha')
+    const kr = spawnSync(
+      process.execPath,
+      [KERNEL_REVIEW_CLI, '--root', ok.repo, '--base', 'main'],
+      { encoding: 'utf8' },
+    )
+    assert.equal(kr.status, 0, `${kr.stdout}${kr.stderr}`)
+    assert.match(kr.stdout, /1 kernel file\(s\) format-equivalent.*no review required/)
+
+    const drift = kernelRepo(t, { nodeModules: false, pin: '0.0.1' })
+    drift.write(ALPHA, fmt(NON_CANONICAL, ALPHA))
+    drift.commit('style: oxfmt alpha')
+    const cli = spawnSync(
+      process.execPath,
+      [FMT_EQ_CLI, '--root', drift.repo, '--base', 'main', '--json', ALPHA],
+      { encoding: 'utf8' },
+    )
+    assert.equal(cli.status, 1)
+    const res = JSON.parse(cli.stdout)
+    assert.deepEqual(res.formatEquivalent, [])
+    assert.match(res.failures[0].reason, /oxfmt version drift: binary=\S+ pinned=0\.0\.1/)
+    assert.match(
+      cli.stderr,
+      /^kernel-format-equivalence: fail-closed \(formatter\): oxfmt version drift/m,
+    )
   })
 })

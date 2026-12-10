@@ -4,7 +4,9 @@
  * A touched kernel file is FORMAT-EQUIVALENT (exempt from the independent R3-05 review) only when BOTH hold:
  *   1. Exact formatter proof: the head bytes are byte-identical to `main`'s pinned oxfmt
  *      (`node_modules/.bin/oxfmt` at the exact version `main:package.json` pins) run with `main:.oxfmtrc.json`
- *      on the base bytes.
+ *      on the base bytes. The binary is looked up in `--root` first, then in the trusted script checkout
+ *      (merge-slot worktrees have no `node_modules`), then beside the git common dir; whichever is found
+ *      must still report the exact pinned semver.
  *   2. Strict paren-tolerant AST identity (`verifyFormatEquivalentTsAst` in `kernel-cosmetic-ast.ts`).
  *
  * Every doubt keeps the file BEHAVIORAL (normal review): added / deleted / renamed / type-changed files,
@@ -26,8 +28,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { verifyFormatEquivalentTsAst } from './kernel-cosmetic-ast.ts'
 
 /** The formatter pin (binary version + config) is always read from this ref, never from the branch. */
@@ -37,6 +39,9 @@ const RANGE_GUARD_FILES = new Set(['scripts/kernel-manifest.json', '.oxfmtrc.jso
 const TS_FILE_RE = /\.(?:ts|tsx|mts|cts)$/i
 const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+$/
 const GIT_MAX_BUFFER = 64 << 20
+const OXFMT_BIN_REL = join('node_modules', '.bin', 'oxfmt')
+/** The checkout this (trusted) script runs from: `scripts/lib/` -> repo root. */
+const SCRIPT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 export interface KernelFormatEquivalenceOptions {
   rootDir: string
@@ -64,6 +69,26 @@ function git(rootDir: string, args: string[]): Outcome<string> {
   }
 }
 
+/**
+ * Candidate oxfmt binaries in trust order: the checked root, the trusted script checkout, then the parent
+ * of the git common dir (the primary checkout of a linked worktree). The first existing one wins; the
+ * caller still enforces the exact semver pin, so a fallback can never widen what is accepted.
+ */
+function locateOxfmtBinary(rootDir: string): Outcome<string> {
+  const candidates = [join(rootDir, OXFMT_BIN_REL), join(SCRIPT_REPO_ROOT, OXFMT_BIN_REL)]
+  const common = git(rootDir, ['rev-parse', '--git-common-dir'])
+  if (common.ok && common.value.trim()) {
+    const dir = common.value.trim()
+    candidates.push(join(dirname(isAbsolute(dir) ? dir : resolve(rootDir, dir)), OXFMT_BIN_REL))
+  }
+  const found = candidates.find(c => existsSync(c))
+  if (found) return { ok: true, value: found }
+  return {
+    ok: false,
+    reason: `pinned formatter missing: looked in ${[...new Set(candidates)].join(', ')}`,
+  }
+}
+
 /** `main`'s pinned oxfmt: exact-semver pin in `main:package.json`, matching local binary, `main` config. */
 function loadPinnedFormatter(rootDir: string): Outcome<{ bin: string; config: string }> {
   const pkg = git(rootDir, ['show', `${FORMATTER_REF}:package.json`])
@@ -80,12 +105,16 @@ function loadPinnedFormatter(rootDir: string): Outcome<{ bin: string; config: st
       reason: `${FORMATTER_REF}:package.json must pin oxfmt to an exact version (got ${String(pin)})`,
     }
   }
-  const bin = join(rootDir, 'node_modules', '.bin', 'oxfmt')
-  if (!existsSync(bin)) return { ok: false, reason: `pinned formatter missing: ${bin}` }
+  const located = locateOxfmtBinary(rootDir)
+  if (!located.ok) return located
+  const bin = located.value
   const ver = spawnSync(bin, ['--version'], { encoding: 'utf8' })
   const got = /(\d+\.\d+\.\d+)/.exec(`${ver.stdout ?? ''}`)?.[1] ?? null
   if (ver.status !== 0 || got !== pin) {
-    return { ok: false, reason: `oxfmt version drift: binary=${got ?? 'unknown'} pinned=${pin}` }
+    return {
+      ok: false,
+      reason: `oxfmt version drift: binary=${got ?? 'unknown'} pinned=${pin} (${bin})`,
+    }
   }
   const config = git(rootDir, ['show', `${FORMATTER_REF}:.oxfmtrc.json`])
   if (!config.ok) return config
@@ -197,6 +226,12 @@ export function partitionFormatEquivalentKernelFiles(
         candidates.map(c => ({ path: c.path, content: c.base })),
       )
     : { ok: true as const, value: [] }
+  if (!formatted.ok) {
+    // Infrastructure failure (lookup / pin / formatter): surface one diagnosable line, never silently.
+    process.stderr.write(
+      `kernel-format-equivalence: fail-closed (formatter): ${formatted.reason}\n`,
+    )
+  }
   const formatEquivalent: string[] = []
   candidates.forEach((c, i) => {
     const verdict = formatted.ok
