@@ -29,7 +29,8 @@
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
  *                                                  [--priority critical|normal] [--skip-check]
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
- *     current main) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for already-gated tickets.
+ *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
+ *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
@@ -897,7 +898,8 @@ export async function cli(argv) {
     const sha =
       o.sha ||
       gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.branch}^{commit}`]).out
-    const check = { repoRoot: repo, branch: o.branch, sha, skip: o.skipCheck === true }
+    const current = readQueue().entries.find(e => e.branch === o.branch) ?? null // same-SHA bump: no re-check
+    const check = { repoRoot: repo, branch: o.branch, sha, skip: o.skipCheck === true, stream: o.stream || o.branch, ticket: current }
     if (!preEnqueueCheckCli(check, log)) return 1
     const ticket = {
       branch: o.branch,

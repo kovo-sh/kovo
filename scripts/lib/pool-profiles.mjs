@@ -56,6 +56,8 @@ export const JOB_PROFILES = Object.freeze({
   'kernel-review': profile(4, 8, 5, { requiresClaude: true }),
   /** kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate. */
   'preflight-review': profile(8, 20, 10),
+  /** Pre-enqueue tsc + impacted tests on the branch merged with main (scripts/lib/pre-enqueue-check.mts): a gate. */
+  'pre-enqueue-check': profile(8, 20, 10),
   generic: profile(1, 2, 1),
 })
 export const DEFAULT_JOB_KIND = 'generic'
@@ -83,6 +85,7 @@ export const LEASE_TTL_MS = Object.freeze({
   /** Post-job steps run under a blocking spawnSync (no heartbeat): the TTL covers the whole session / gate. */
   'kernel-review': 45 * MIN,
   'preflight-review': 20 * MIN,
+  'pre-enqueue-check': 20 * MIN,
   generic: 10 * MIN,
 })
 export const DEFAULT_LEASE_TTL_MS = 10 * MIN
