@@ -62,7 +62,7 @@
  *
  *  - Memory caps (scripts/lib/worker-memcap.mjs): every worker child (claude + the opencode fallback)
  *    runs in its own transient `systemd-run --user --scope` unit (`kovo-worker-<slug>-<ts>-<pid>`)
- *    under `kovo-workers.slice` with MemoryMax (default 18G on >= 64 GiB hosts, else 12G; `--mem-tier heavy`
+ *    under `kovo-workers.slice` with MemoryMax (default 18G on >= 56 GiB hosts, else 12G; `--mem-tier heavy`
  *    32G; slice total 48G local / 56G headless, worker-memcap SLICE_CAPS) and MemorySwapMax=0, so one runaway kills only its own scope — never the room pane's scope.
  *    A cap kill reports `status=oom exit=137` (no handoff/escalation; worktree preserved); every
  *    DONE line carries `mem_peak=<bytes|-> mem_cap=<size|off>`. No user bus -> warn once, run uncapped.
@@ -86,6 +86,9 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { kovoStateDir } from './sync-priorities.mjs'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
+import { HEAVY_WORKER_MEM_MAX, HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, resolveDefaultWorkerMemMax } from './lib/worker-memcap.mjs'
+import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './lib/kovo-dispatch-timeout-rescue.mjs'
+import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDeadlineCheckpoint } from './lib/dispatch-safeguards.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import {
   HANDOFF_EXIT_CODE,
@@ -221,7 +224,7 @@ Options:
                                        [dispatch-worker] DONE status=<clean|handoff[-postcommit]|opencode|oom|auth-missing|error> ...
                                        mem_peak=<bytes|-> mem_cap=<size|off> log=<path>
   --mem-tier <standard|heavy>          heavy = 32G for benchmark / VM / dogfood jobs (default: standard:
-                                       \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 64 GiB RAM, 12G on smaller hosts).
+                                       \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 56 GiB RAM, 12G on smaller hosts).
   --title <str> / --why <str>          Display-only job title + 1-line purpose (default \$KOVO_WORKER_TITLE /
                                        \$KOVO_WORKER_WHY): echoed on the start line + stored in worker-registry.json.
   --dry-run                            Print the JSON plan (incl. the systemd-run wrapper); spawn nothing.
@@ -236,7 +239,8 @@ KOVO_STATE_DIR (worker-registry.json + priorities.md dir, default ~/.config/kovo
 KOVO_WORKER_REGISTRY=0 (skip the worker registry + priorities.md auto-sync),
 KOVO_DISPATCH_TRANSIENT_RETRY_MS (backoff before the ONE retry of a transient claude failure —
 is_error / no result frame / spawn error / non-zero exit with safety_stops=0 — default ${TRANSIENT_RETRY_DELAY_MS}),
-KOVO_WORKER_MEM_MAX (per-worker cap, default 18G on >= 64 GiB hosts, else 12G), KOVO_WORKERS_MEM_MAX (${WORKERS_SLICE} total, default 48G local / 56G headless),
+KOVO_WORKER_MEM_MAX (per-worker cap, default 18G on >= 56 GiB hosts, else 12G),
+KOVO_WORKERS_MEM_MAX (${WORKERS_SLICE} total, default 48G local / 56G headless),
 KOVO_WORKER_MEM_CAP=0 (run uncapped; capping also falls back to uncapped, with one warning, when
 systemd-run --user is unavailable: no user bus, CI, macOS).
 Exit codes: 0 clean (incl. status=${CLEAN_FALLBACK_STATUS}), ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} handoff to ${NEXT_TIER}, ${OOM_EXIT_CODE} worker
@@ -339,17 +343,8 @@ export function parseArgs(argv) {
   return opts.help ? opts : validateOptions(opts)
 }
 
-/** Host RAM at/above which the default per-worker cap rises to HIGH_RAM_WORKER_MEM_MAX (92 GB pool nodes). */
-export const HIGH_RAM_HOST_BYTES = 64 * 1024 ** 3
-export const HIGH_RAM_WORKER_MEM_MAX = '18G'
-
-/**
- * Host-sized default per-worker MemoryMax: 18G on >= 64 GiB hosts (12G OOM-killed sim-gate.sh runs on
- * 92 GB nodes), else the worker-memcap default (12G). Unknown / non-finite RAM keeps the 12G floor.
- */
-export function resolveDefaultWorkerMemMax(totalMemBytes) {
-  return Number.isFinite(totalMemBytes) && totalMemBytes >= HIGH_RAM_HOST_BYTES ? HIGH_RAM_WORKER_MEM_MAX : DEFAULT_WORKER_MEM_MAX
-}
+// One host-RAM threshold (worker-memcap: 56 GiB, so 60 GiB pool nodes get 18G); re-exported for callers.
+export { HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, resolveDefaultWorkerMemMax }
 
 /**
  * resolveMemCapConfig + the host-sized default. Precedence is unchanged: `--mem-tier heavy`
@@ -363,7 +358,7 @@ export function resolveDispatchMemCapConfig(flags, env = process.env, { totalMem
   const hostBytes = totalMemBytes ?? (env?.NODE_TEST_CONTEXT ? undefined : totalmem())
   const memMax = resolveDefaultWorkerMemMax(hostBytes)
   if (memMax === config.memMax) return config
-  return { ...config, memMax, memMaxBytes: parseMemSize(memMax), source: 'default:host-ram>=64GiB' }
+  return { ...config, memMax, memMaxBytes: parseMemSize(memMax), source: `default:host-ram>=${HIGH_RAM_HOST_BYTES / 1024 ** 3}GiB` }
 }
 
 /** Validate a (possibly programmatic) options object; returns it with defaults applied. */
@@ -1081,6 +1076,27 @@ function runClaude({ worktree, prompt, opts, env, claudeBin, spawnImpl, stderr, 
  * `onWorkerStart({ worktree, opts })` fires once a real (non-dry-run) worker lifecycle begins.
  */
 export async function runDispatch(options, deps = {}) {
+  const say = (line) => writeLine(deps.stderr ?? process.stderr, line)
+  const hostTotalBytes = deps.totalMemBytes ?? totalmem()
+  const heavy = { memMax: HEAVY_WORKER_MEM_MAX, bytes: parseMemSize(HEAVY_WORKER_MEM_MAX) }
+  const aborted = () => Boolean(deps.signal?.aborted)
+  const plan = (res, escalated) => planOomEscalation({ res, escalated, aborted: aborted(), hostTotalBytes, heavy })
+  const first = await runDispatchOnce(options, deps)
+  const step = plan(first, false)
+  if (step.line) say(step.line)
+  if (!step.retry) return first
+  // Commit the OOM-killed worker's WIP so the heavy retry resumes from a clean, recoverable tree.
+  if (first.mode === 'implement') {
+    say(checkpointBeforeOomRetry({ worktree: first.worktree, stream: first.stream, checkpoint: checkpointWip }))
+  }
+  const retry = await runDispatchOnce(options, { ...deps, memTierOverride: 'heavy' })
+  const last = plan(retry, true)
+  if (last.line) say(last.line)
+  return { ...retry, oomEscalatedFrom: first.memMax }
+}
+
+/** One dispatch attempt (runDispatch adds the single OOM -> `--mem-tier heavy` escalation around it). */
+async function runDispatchOnce(options, deps) {
   const env = deps.env ?? process.env
   const stdout = deps.stdout ?? process.stdout
   const stderr = deps.stderr ?? process.stderr
@@ -1107,7 +1123,7 @@ export async function runDispatch(options, deps = {}) {
     prompt = resolvePrompt(opts)
     retryDelayMs = deps.transientRetryDelayMs ?? resolveTransientRetryDelayMs(env)
     try {
-      memConfig = resolveDispatchMemCapConfig({ memTier: opts.memTier }, env, { totalMemBytes: deps.totalMemBytes })
+      memConfig = resolveDispatchMemCapConfig({ memTier: deps.memTierOverride ?? opts.memTier }, env, { totalMemBytes: deps.totalMemBytes })
     } catch (err) {
       throw new DispatchUsageError(err.message) // invalid KOVO_WORKER_MEM_MAX / KOVO_WORKERS_MEM_MAX
     }
@@ -1145,11 +1161,19 @@ export async function runDispatch(options, deps = {}) {
     apply: !opts.dryRun, // dry-run never mutates the shared slice
     warn: (text) => writeLine(stderr, text),
   })
+  // Worker children get a cgroup-aware heap (scope/slice MemoryMax or this cgroup), never more than the cap allows.
+  const readCgroupLimit = deps.readCgroupLimit ? { readCgroupLimit: deps.readCgroupLimit } : {}
+  const heap = resolveWorkerHeap({ memCap, env, hostTotalBytes: deps.totalMemBytes ?? totalmem(), ...readCgroupLimit })
+  const childEnv = { ...env, ...heap.env }
+  const workerHeap = { heapMb: heap.heapMb, limitBytes: heap.limitBytes, source: heap.source }
+  const stream = branch && branch !== 'HEAD' ? branch.replace(/^agents\//, '') : basename(worktree)
 
   if (opts.dryRun) {
     const opencodeAvailable = opts.autoFallback === 'opencode' ? Boolean(resolveExecutable(opencodeBin, env)) : null
-    const plan = buildPlan(opts, { worktree, prompt, workerPrompt, velocity, claudeBin, opencodeBin, baseEnv: env, memCap, opencodeAvailable })
-    const labelled = { ...plan, ...(opts.title ? { title: opts.title } : {}), ...(opts.why ? { why: opts.why } : {}) }
+    const plan = buildPlan(opts, {
+      worktree, prompt, workerPrompt, velocity, claudeBin, opencodeBin, baseEnv: childEnv, memCap, opencodeAvailable,
+    })
+    const labelled = { ...plan, workerHeap, ...(opts.title ? { title: opts.title } : {}), ...(opts.why ? { why: opts.why } : {}) }
     stdout.write(`${JSON.stringify(labelled, null, 2)}\n`)
     return { exitCode: 0, action: 'dry-run', plan: labelled }
   }
@@ -1166,7 +1190,7 @@ export async function runDispatch(options, deps = {}) {
   writeLine(
     stderr,
     `[dispatch-worker] start tier=${opts.tier} mode=${opts.mode} model=${startModel(opts)} ` +
-      `mem_cap=${memCapToken(memCap)} log=${log?.path ?? '-'}${quiet ? '' : ' (stream)'}${labelLogFields(opts)}`,
+      `mem_cap=${memCapToken(memCap)} heap_mb=${heap.heapMb} log=${log?.path ?? '-'}${quiet ? '' : ' (stream)'}${labelLogFields(opts)}`,
   )
 
   // Raw JSONL stays untouched in the log; only the summary/verifier read the parsed assistant text.
@@ -1206,7 +1230,8 @@ export async function runDispatch(options, deps = {}) {
     const beforeDirty = gitDirtyLines(worktree)
     writeLine(stderr, `[dispatch-worker] auto-fallback: ${stopClass} on ${opts.expectedModel}; running opencode on the preserved worktree (this job only)`)
     const oc = await runOpencode({
-      worktree, prompt: buildAutoFallbackPrompt(workerPrompt, { mode: opts.mode, stopClass }), mode: opts.mode, env, opencodeBin, spawnImpl, stderr, rawOut, rawErr, onOutput: captureOpencode, signal: deps.signal, memCap,
+      worktree, prompt: buildAutoFallbackPrompt(workerPrompt, { mode: opts.mode, stopClass }), mode: opts.mode, env: childEnv,
+      opencodeBin, spawnImpl, stderr, rawOut, rawErr, onOutput: captureOpencode, signal: deps.signal, memCap,
     })
     const mem = memCap.finish(oc.scope, oc)
     memPeak = maxPeak(memPeak, mem.memPeak)
@@ -1240,7 +1265,8 @@ export async function runDispatch(options, deps = {}) {
     if (opts.fallback === 'opencode') {
       onWorkerModel(OPENCODE_MODEL)
       const oc = await runOpencode({
-        worktree, prompt: workerPrompt, mode: opts.mode, env, opencodeBin, spawnImpl, stderr, rawOut, rawErr, onOutput: captureOpencode, signal: deps.signal, memCap,
+        worktree, prompt: workerPrompt, mode: opts.mode, env: childEnv,
+        opencodeBin, spawnImpl, stderr, rawOut, rawErr, onOutput: captureOpencode, signal: deps.signal, memCap,
       })
       const mem = memCap.finish(oc.scope, oc)
       const out = { exitCode: oc.exitCode, action: 'handoff+opencode', reason: record.reason, handoffPath, memPeak: maxPeak(memPeak, mem.memPeak) }
@@ -1273,14 +1299,15 @@ export async function runDispatch(options, deps = {}) {
     }
     const attempt = async (role) => {
       const r = await runClaude({
-        memCap, worktree, prompt: workerPrompt, opts, env, claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal: deps.signal, role,
+        memCap, worktree, prompt: workerPrompt, opts, env: childEnv,
+        claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal: deps.signal, role,
       })
       claudeState = r.state
       const m = memCap.finish(r.scope, { exitCode: r.exitCode, signal: r.signal })
       memPeak = maxPeak(memPeak, m.memPeak)
       return { ...r, mem: m }
     }
-    let run = await attempt(undefined)
+    let run = await attempt(deps.memTierOverride ? 'oom-heavy' : undefined) // distinct scope unit for the OOM retry
     if (authMissing(run)) return authMissingResult()
     let retriedReason = null
     // Transient CLI/network failures (never safety stops / refusals) get ONE retry after a backoff
@@ -1328,15 +1355,17 @@ export async function runDispatch(options, deps = {}) {
   let res
   const beat = { write: (l) => stdout.write(l), probe: progress, startedAt, intervalMs: deps.progressIntervalMs }
   const heartbeat = startProgressHeartbeat(beat)
+  const deadlineArgs = { env, mode: opts.mode, worktree, stream, checkpoint: checkpointWip }
+  const deadline = startDeadlineCheckpoint({ ...deadlineArgs, say: (l) => writeLine(stderr, l) })
   try {
     res = await lifecycle()
   } finally {
     heartbeat.stop()
+    deadline.stop()
     log?.close()
   }
   if (postCommit && res.exitCode === HANDOFF_EXIT_CODE) res = { ...res, postCommit }
   if (res.exitCode === HANDOFF_EXIT_CODE && res.reason !== SECURITY_ADJACENT_REASON) {
-    const stream = branch && branch !== 'HEAD' ? branch.replace(/^agents\//, '') : basename(worktree)
     const node = env.KOVO_POOL_NODE || 'local'
     try {
       const entry = { stream, mode: opts.mode, model: startModel(opts), node, reason: res.reason, stopKind, prompt }
@@ -1363,7 +1392,8 @@ export async function runDispatch(options, deps = {}) {
     subagents,
   })
   stdout.write(summary)
-  return { ...res, logPath: log?.path ?? null, summary, subagents }
+  const attempt = { mode: opts.mode, worktree, stream, memTier: memCap.config.memTier, memMax: memCap.config.memMax }
+  return { ...res, ...attempt, logPath: log?.path ?? null, summary, subagents }
 }
 
 // Worker registry + live priorities sync live in scripts/lib/worker-registry.mjs (re-exported for callers).
@@ -1376,6 +1406,15 @@ const registerWorkerStart = (info, deps) => {
 }
 export { registerWorkerExit, registerWorkerModel, registerWorkerStart, registryExitStatus, upsertWorkerRegistry }
 export { SYNC_PRIORITIES_SCRIPT, workerRegistryKey, workerRegistryPath }
+
+/** dispatch-safeguards CheckpointFn: the shared worktree checkpoint primitive (node_modules / .kovo* excluded). */
+function checkpointWip(worktree, subject) {
+  const git = (cwd, args) => {
+    const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30_000 })
+    return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
+  }
+  return checkpointWorktree(worktree, { subject, git, excludes: WORKTREE_CHECKPOINT_EXCLUDES })
+}
 
 function gitOut(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000 })

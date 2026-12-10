@@ -167,6 +167,19 @@ export function timeoutKillGraceMs(job, killGraceMs) {
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Worktree checkpoint excludes (`git add -A -- . :(exclude)<p>`). Every pattern STARTS with a wildcard: an exclude
+ * whose literal prefix names a gitignored path (the `node_modules` symlinks, `/.kovo/`) makes `git add` exit 1 even
+ * though it staged everything else. Covers node_modules at any depth plus every `.kovo*` run-state path (handoff
+ * file, tsc buildinfo, scratch) at the repo root and in any subdirectory.
+ */
+export const WORKTREE_CHECKPOINT_EXCLUDES = Object.freeze([
+  '*node_modules',
+  '*node_modules/*',
+  '[.]kovo*',
+  '*/.kovo*',
+])
+
+/**
  * Stage everything except `excludes` and commit it as `subject` (`--no-verify`, fallback identity).
  * `git(cwd, args) -> { code, stdout }`. -> `{ committed, error }` (error null when nothing to commit).
  */

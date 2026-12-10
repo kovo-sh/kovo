@@ -33,7 +33,10 @@ import { withDefensiveQaBanner } from '../check-worker-brief.mjs'
 import { createLogSink, resolveWorkerLogPath } from '../dispatch-worker.mjs'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
-import { checkpointWorktree } from './kovo-dispatch-timeout-rescue.mjs'
+import {
+  checkpointWorktree,
+  WORKTREE_CHECKPOINT_EXCLUDES,
+} from './kovo-dispatch-timeout-rescue.mjs'
 import {
   CODEX_BIN_ENV,
   CODEX_CAPABILITY,
@@ -42,6 +45,7 @@ import {
   localCodexAvailable,
 } from './pool-capabilities.mts'
 
+export { WORKTREE_CHECKPOINT_EXCLUDES }
 export const CODEX_BACKEND = 'codex'
 export const CODEX_PASSTHROUGH_TIER = 'priority'
 export const CODEX_DONE_PREFIX = '[dispatch-codex] DONE'
@@ -105,18 +109,6 @@ const MODE_DIRECTIVES = Object.freeze({
   [OPS_MODE]: OPS_OPENCODE_DIRECTIVE,
   implement: IMPLEMENT_DIRECTIVE,
 })
-/**
- * Worktree checkpoint excludes (`git add -A -- . :(exclude)<p>`). Every pattern STARTS with a wildcard: an exclude
- * whose literal prefix names a gitignored path (the `node_modules` symlinks, `/.kovo/`) makes `git add` exit 1 even
- * though it staged everything else. Covers node_modules at any depth plus every `.kovo*` run-state path (handoff
- * file, tsc buildinfo, scratch) at the repo root and in any subdirectory.
- */
-export const WORKTREE_CHECKPOINT_EXCLUDES = Object.freeze([
-  '*node_modules',
-  '*node_modules/*',
-  '[.]kovo*',
-  '*/.kovo*',
-])
 
 export function isCodexModel(model) {
   return (
