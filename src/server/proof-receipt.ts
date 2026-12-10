@@ -27,7 +27,6 @@ import {
   constructHostEvidence,
   deriveHostObservedDeletionTenant,
   deriveHostObservedRequiredRole,
-  isAdminDisclosureSurfaceForLowerRole,
   isHostEvidence,
   type ArmProvenance,
   type HostEvidence,
@@ -2594,16 +2593,11 @@ export function verifyReceipt(
         }),
     )
     const authEvidence = assessment.evidence as
-      | { crossTenant?: boolean; roleDifferential?: boolean; credentialPatternMatched?: boolean }
+      | { crossTenant?: boolean; roleDifferential?: boolean }
       | undefined
+    // C53-K2: URL wording never stands in for a verified boundary differential (credential shapes included).
     const hasVerifiedBoundaryDiff =
-      authEvidence?.crossTenant === true ||
-      authEvidence?.roleDifferential === true ||
-      Boolean(
-        impactClass === 'disclosure' &&
-        authEvidence?.credentialPatternMatched === true &&
-        okAuthProbes.some(isAdminDisclosureSurfaceForLowerRole),
-      )
+      authEvidence?.crossTenant === true || authEvidence?.roleDifferential === true
     if (
       deniedCtrls.length > 0 &&
       !hasAuthDeniedCtrl &&

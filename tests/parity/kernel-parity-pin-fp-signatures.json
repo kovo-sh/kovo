@@ -102,6 +102,7 @@
     "c4-p2-retire-1hop-label-normalization-opus-bypass-fp",
     "c42-w1-09-multitenant-wrapper-query-read-fp",
     "c42-w1-09-r305b-head-bodiless-read-fp",
+    "c53-k2-collection-bfla-fp",
     "cross-tenant-bola-public-fp",
     "d1-disclosure-owner-as-probe-lower-role-denied-opus-fp",
     "derived-capability-entitled-collection-read-fp",
