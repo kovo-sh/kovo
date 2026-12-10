@@ -27,6 +27,7 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
+ *                                                  [--priority critical|normal]
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
@@ -49,6 +50,7 @@ import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
+import * as lane from './merge-train-priority.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -190,6 +192,7 @@ export function enqueueBranch(
   if (!branch || typeof branch !== 'string') throw new Error('enqueueBranch: branch is required')
   if (!SHA_RE.test(String(sha || '')))
     throw new Error(`enqueueBranch: ${branch} needs a 40-hex sha`)
+  const priority = lane.parseTicketPriority(ticket.priority) // null = keep previous (default normal)
   return withQueue(file, q => {
     const at = now()
     const fields = {
@@ -205,6 +208,7 @@ export function enqueueBranch(
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
+      cur.priority = priority ?? lane.entryPriority(cur)
       const mainMoved =
         SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
       if (cur.state !== 'failed' || !mainMoved) return { ...cur, enqueued: false }
@@ -216,6 +220,7 @@ export function enqueueBranch(
       branch,
       sha,
       ...fields,
+      priority: priority ?? (cur ? lane.entryPriority(cur) : 'normal'),
       state: 'queued',
       attempts: 0,
       enqueuedAt: at,
@@ -233,7 +238,8 @@ export function enqueueBranch(
 
 /**
  * Atomically claim up to `max` queued tickets (oldest first) for ONE rolling cycle. In-flight claims held
- * by a dead consumer are reclaimed first. Returns the claimed tickets (copies).
+ * by a dead consumer are reclaimed first. A ready critical ticket is claimed ALONE (merge-train-priority.mts
+ * lane rules). Returns the claimed tickets (copies).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -246,10 +252,20 @@ export function dequeueReadyBatch({
       if (e.state === 'in_flight' && !pidAlive(e.claimedBy))
         Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at })
     }
-    const ready = q.entries
+    const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
-      .slice(0, max)
+    const { lane: picked, picked: ready } = lane.selectPriorityBatch(
+      queued,
+      lane.queueLastLane(q),
+      max,
+    )
+    if (ready.length) {
+      q.lastLane = picked
+      log(
+        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
+      )
+    }
     for (const e of ready) {
       Object.assign(e, {
         state: 'in_flight',
@@ -285,17 +301,20 @@ export function countFeederLeases(opts = {}) {
 
 /** Tickets the next dequeueReadyBatch() would claim (queued + in-flight claims of a dead consumer). */
 export function claimableCount(file = queuePath()) {
-  return readQueue(file).entries.filter(
-    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
-  ).length
+  return claimable(file).length
 }
+const claimable = file =>
+  readQueue(file).entries.filter(
+    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+  )
 
 /**
  * Hold a lone claimable ticket for up to `windowMs` while feeder leases are live, so concurrently finishing
  * branches batch into one gate. Ends early once no feeder lease remains or `stopped()`. A ledger read error
  * ends the wait (logged): coalescing only ever delays, it never blocks a landing.
- * Returns `{ waitedMs, queued, feeders, reason }` (reason: disabled | not_single | no_feeders | feeders_done |
- * window_elapsed | stopped | lease_ledger_error).
+ * A lone CRITICAL ticket never waits (solo priority lane).
+ * Returns `{ waitedMs, queued, feeders, reason }` (reason: disabled | not_single | critical | no_feeders |
+ * feeders_done | window_elapsed | stopped | lease_ledger_error).
  */
 export async function coalesceSingleTicket({
   file = queuePath(),
@@ -306,10 +325,12 @@ export async function coalesceSingleTicket({
   now = Date.now,
   stopped = () => false,
 } = {}) {
-  let queued = claimableCount(file)
+  const lone = claimable(file)
+  let queued = lone.length
   const done = (reason, waitedMs, active) => ({ waitedMs, queued, feeders: active, reason })
   if (!(windowMs > 0)) return done('disabled', 0, null)
   if (queued !== 1) return done('not_single', 0, null)
+  if (lane.entryPriority(lone[0]) === 'critical') return done('critical', 0, null)
   const readFeeders = () => {
     try {
       return feeders()
@@ -867,7 +888,9 @@ export async function cli(argv) {
     return 0
   }
   if (cmd === 'status') {
-    process.stdout.write(`${JSON.stringify(readQueue())}\n`)
+    const queue = readQueue()
+    process.stderr.write(lane.formatStatusLines(queue.entries)) // stdout stays the JSON document
+    process.stdout.write(`${JSON.stringify(queue)}\n`)
     return 0
   }
   if (cmd === 'enqueue') {
@@ -882,6 +905,7 @@ export async function cli(argv) {
       preflightVerified: o.preflightVerified,
       skipPreflightReview: o.skipPreflightReview,
       opusReviewSha: o['opus-review-sha'],
+      priority: o.priority,
       mainSha: mainHead(repo),
     }
     const r = enqueueBranch(ticket)
@@ -890,6 +914,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
+      ' [--priority critical|normal]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2
