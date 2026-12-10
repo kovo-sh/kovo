@@ -349,6 +349,42 @@ describe('SE-53-09 cross-verb publicness', () => {
     })
   }
 
+  for (const id of ['v8:dual_tenant_abac', 'v8:temporal_revocation']) {
+    test(`${id}: R3-05 an anonymous same-verb mutation 2xx (different payload) dismisses a mutating probe`, () => {
+      const probe = step({ id: 'prb', method: 'PUT', json: PROBE_JSON, requestJson: { q: 'x' } })
+      const anonGet = step({
+        id: 'anon-get',
+        arm: 'control',
+        method: 'GET',
+        actor: anon,
+        json: { status: 'ok', version: 3 },
+      })
+      const anonPut = step({
+        id: 'anon-put',
+        arm: 'control',
+        method: 'PUT',
+        actor: anon,
+        json: { id: 'doc_anon_02', state: 'queued' },
+        requestJson: { q: 'x' },
+      })
+      const res = evaluateMustBeNonPublicStage({
+        spec: specOf(id),
+        steps: [anonGet, anonPut, probe],
+        probe,
+      })
+      assert.equal(res.passed, false, res.reason)
+      assert.equal(res.public, true)
+      assert.equal(res.referenceId, 'anon-put')
+      // Clean twin: only the anonymous GET (public read, not public write) stays non-public.
+      const twin = evaluateMustBeNonPublicStage({
+        spec: specOf(id),
+        steps: [anonGet, probe],
+        probe,
+      })
+      assert.equal(twin.passed, true, twin.reason)
+    })
+  }
+
   test('v8:cryptographic_scope_replay: an anonymous same-verb POST 2xx still dismisses (unauth-bypass surface)', () => {
     const probe = step({
       id: 'prb',
@@ -407,6 +443,21 @@ describe('SE-53-09 parity corpus pin', () => {
       ...(e.requestHeaders ?? {}),
       ...(extra ?? {}),
     },
+  })
+
+  test('R3-05 anon-write corpus case is a rejecting v8 dual_tenant_abac FP pin', () => {
+    const r = JSON.parse(
+      readFileSync(
+        new URL('./parity/corpus/c53-k3-r305-anon-write-publicness-fp.json', import.meta.url),
+        'utf8',
+      ),
+    ) as typeof c
+    assert.equal(r.side, 'fp')
+    assert.equal(r.expected.confirmed, false)
+    const anonPut = r.exchanges.find(e => e.id === 'anon_put')
+    assert.ok(
+      anonPut && anonPut.persona === null && anonPut.method === 'PUT' && anonPut.status === 200,
+    )
   })
 
   test('c53-k3 corpus case is a rejecting v8 dual_tenant_abac FP pin', () => {
