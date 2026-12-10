@@ -1221,7 +1221,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
