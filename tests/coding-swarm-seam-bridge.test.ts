@@ -804,7 +804,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     const h = harness({
       preSwarm: preSwarm(order, {
         ok: true,
-        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+        handoff: { matrixSweep: null, confirmed: [] },
       }),
     })
     const ok = await runCodingSwarmOnSeam(
@@ -937,7 +937,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     const h = harness({
       preSwarm: preSwarm(order, {
         ok: true,
-        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+        handoff: { matrixSweep: null, confirmed: [] },
       }),
     })
     const ok = await runCodingSwarmOnSeam(

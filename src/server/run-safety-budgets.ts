@@ -46,15 +46,14 @@ export type {
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
 export {
-  PREPASS_REQUEST_CEILING_STOP_REASON, PREPASS_REQUEST_SHARE_DEFAULTS,
+  PREPASS_REQUEST_SHARE_DEFAULTS,
   RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
   RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_ENV_KEYS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
   V9_GLOBAL_TURN_BUDGET_DEFAULTS, V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS,
   resolvePrepassRequestCeiling, resolveRunWallClockBudget, resolveRunWorkerConcurrency, resolveSwarmTurnWindow,
-  resolveV9GlobalTurnBudget, withPrepassRequestCeiling,
+  resolveV9GlobalTurnBudget,
 } from './core/budgets/run-safety-budgets-workload.ts'
 export type {
-  PrepassRequestStopInput,
   ResolvedPrepassRequestCeiling,
   ResolvedRunWallClockBudget,
   ResolvedRunWorkerConcurrency,
@@ -279,18 +278,6 @@ export const DISCOVERY_PARSE_CEILINGS = {
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-/**
- * Matrix-sweep confirmation grace: sweep slots stop `reserve` ms BEFORE the run deadline so kernel confirmation of the
- * anomalies they already found starts on a live run (the run transport refuses sends past the deadline). The reserve is
- * `min(graceMs, share * lane window)`, so short runs keep most of their window for the sweep; no deadline => no reserve.
- */
-export const MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS = { graceMs: 45_000, share: 0.25 } as const
-/** Stop reason the sweep slots record when they yield the reserved confirmation window. */
-export const MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON = 'confirm_grace_reserved'
-export function resolveMatrixSweepConfirmReserveMs(laneWindowMs: number): number {
-  const d = MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS
-  return Number.isFinite(laneWindowMs) && laneWindowMs > 0 ? Math.min(d.graceMs, Math.floor(laneWindowMs * d.share)) : 0
-}
 
 // ---- C24 Autorize: Plane-1 CapturedWireVault, browser harvest navigation & tenant-header swap ceilings ----
 

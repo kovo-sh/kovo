@@ -426,7 +426,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
 
 /**
  * Window custody belongs to the `sendAsPersona` owner: it holds the window's origins on the run quiesce barrier and its
- * hops carry their held lease token (`withVerifyQuiesceCustody`); adjudication itself sends nothing.
+ * hops carry their held lease token; adjudication itself sends nothing.
  */
 export interface AdjudicateWithChoreographyInput extends AdjudicateTranscriptInput {
   readonly sendAsPersona?: ChoreographSendAsPersona; readonly privilegedWitnessCandidates?: readonly ExperimentArm[]
