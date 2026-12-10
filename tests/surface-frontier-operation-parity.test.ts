@@ -1,13 +1,11 @@
 /**
- * Surface starvation guard: repo-discovered operations (route IR REST routes + statically extracted Server Actions) and
- * black-box wire-standard link edges reach every engine's surface and coverage frontier, not only the bootstrap wire
- * templates.
- *   (a) the coverage binding seeds route-IR Server Actions on their full `opKey` path (`<page>#action:<export>`), never
- *       collapsed onto a bare page POST, and a live `Next-Action` attempt settles on its `#next-action:<id>` key;
+ * Surface frontier guard: black-box wire-standard link edges reach the coverage frontier, while the projected advisory
+ * declared-spec routes (`openapi-routes.jsonl`) stay leads and never become undrainable obligations.
+ *   (a) a live `Next-Action` attempt settles on its own `#next-action:<id>` key, never collapsed onto a bare page POST,
+ *       and HTML-embedded action ids are never scraped into obligations;
  *   (b) the response frontier extractor binds an RFC 8288 `Link` edge to its response origin + route template and
  *       never scrapes Server Action ids out of an HTML body;
- *   (c) the real coverage binding's open frontier spans > 4 route families (incl. the black-box `Link` route) when the
- *       vault holds only four bootstrap login templates.
+ *   (c) the real coverage binding's open frontier lists the black-box `Link` route and none of the advisory routes.
  * Hermetic (temp `/surface/` dir, in-memory runtime), < 5s.
  */
 import assert from 'node:assert/strict'
@@ -16,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
 import { extractResponseDiscoveryEdges } from '../src/server/discovery/blackbox/response-frontier-extractor.ts'
@@ -71,7 +68,7 @@ after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
-/** A projected accelerated white-box `/surface/` dir: 4 bootstrap wire templates + the repo route IR. */
+/** A projected accelerated white-box `/surface/` dir: 4 bootstrap wire templates + the advisory declared routes. */
 function surfaceDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-surface-frontier-'))
   dirs.push(dir)
@@ -86,8 +83,10 @@ function surfaceDir(): string {
     templates: BOOTSTRAP.map(t => ({ ...t, sources: ['captured'] })),
   })
   write('role-denials.json', { pairs: [] })
-  write('route-ir.json', { records: ROUTE_IR })
-  write('sink-hypotheses.json', { hypotheses: [] })
+  writeFileSync(
+    join(dir, 'openapi-routes.jsonl'),
+    ROUTE_IR.map(r => `${JSON.stringify(r)}\n`).join(''),
+  )
   writeFileSync(join(dir, 'repo-tree.md'), REPO_TREE)
   return dir
 }
@@ -111,7 +110,7 @@ function seededCoverage(
     factLog,
     bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
   })
-  binding.seedFromProjection({ dir, routeIr: {}, sourceModules: null }, { templates: [] })
+  binding.seedFromProjection({ dir, sourceModules: null }, { templates: [] })
   binding.observeExchange({
     url: `${ORIGIN}${LIVE_PAGE}`,
     method: 'GET',
@@ -123,14 +122,11 @@ function seededCoverage(
   return { binding, counters }
 }
 
-const familyCount = (rows: readonly { readonly pathTemplate: string; readonly opId?: string }[]) =>
-  new Set(rows.map(r => extractRouteFamily(r.pathTemplate, r.opId))).size
-
 const livePage = normalizeRouteTemplate(LIVE_PAGE)
 const actionPath = `${livePage}#next-action:${ACTION_ID}`
 
 describe('surface frontier operation parity', () => {
-  it('(a) route-IR Server Actions keep their opKey identity; a Next-Action attempt settles its keyed obligation', () => {
+  it('(a) a Next-Action attempt settles its own keyed obligation; advisory Server Action rows are never seeded', () => {
     const attempt: Partial<HostExchangeFact> = {
       url: `${ORIGIN}${LIVE_PAGE}`,
       origin: ORIGIN,
@@ -146,18 +142,8 @@ describe('surface frontier operation parity', () => {
         .obligations.filter(o => o.method === 'POST')
         .map(o => o.pathTemplate)
     const seeded = posts()
-    for (const path of [
-      `${SETTINGS}#action:updateWidgetAction`,
-      `${SETTINGS}#action:deleteWidgetAction`,
-      '/#action:createTeamAction',
-    ])
-      assert.ok(seeded.includes(path), `obligation seeded on ${path}`)
-    assert.ok(
-      !seeded.includes(actionPath),
-      'HTML-embedded action ids are not scraped into obligations',
-    )
-    assert.ok(!seeded.includes('/'), 'no Server Action collapsed onto a bare root POST')
-    assert.ok(!seeded.includes(SETTINGS), 'no Server Action collapsed onto a bare page POST')
+    // No advisory route and no HTML-embedded action id is seeded: the attempt below mints its own exact key.
+    assert.deepEqual(seeded, [], 'advisory declared routes never seed POST obligations')
 
     binding.observeProofScript(
       {
@@ -193,7 +179,7 @@ describe('surface frontier operation parity', () => {
     assert.equal(link.method, null)
   })
 
-  it('(c) the coverage frontier spans > 4 families, incl. the black-box Link route', () => {
+  it('(c) the coverage frontier lists the black-box Link route and no advisory declared route', () => {
     const { binding } = seededCoverage(surfaceDir())
     assert.ok(
       coverageFrontierTemplates(binding.port, []).some(
@@ -203,16 +189,13 @@ describe('surface frontier operation parity', () => {
     const { pending, blocked } = binding.port.frontier()
     const open = [...pending, ...blocked]
     assert.ok(
-      familyCount(open) > BOOTSTRAP.length,
-      'frontier spans more than the bootstrap families',
-    )
-    assert.ok(
       open.some(o => o.pathTemplate === LINKED),
       'frontier black-box Link route listed',
     )
+    const advisory = new Set(ROUTE_IR.map(r => r.pathTemplate))
     assert.ok(
-      open.some(o => o.pathTemplate.startsWith('/api/v1/webhooks')),
-      'route-IR REST family listed',
+      open.every(o => !advisory.has(o.pathTemplate)),
+      'advisory declared routes stay leads, never open obligations',
     )
   })
 })
