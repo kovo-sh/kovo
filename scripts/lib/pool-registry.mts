@@ -92,6 +92,12 @@ export interface KovoStateLocationSpec {
   env: string
   /** Path relative to the state root used when the override is unset (`.` = the root itself). */
   rel: string
+  /**
+   * Whether the unset-override fallback follows `$KOVO_STATE_DIR`. `false` pins it under the canonical
+   * `$HOME/.config/kovo`, matching writers that never read `KOVO_STATE_DIR` (merge-batch, merge-stream.sh,
+   * merge-queue-daemon write `gate` state at `KOVO_GATE_STATE_DIR || ~/.config/kovo`).
+   */
+  followsStateRoot: boolean
 }
 
 /**
@@ -100,12 +106,24 @@ export interface KovoStateLocationSpec {
  */
 export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateLocationSpec>> =
   Object.freeze({
-    gate: { env: 'KOVO_GATE_STATE_DIR', rel: '.' },
-    ciHeal: { env: 'KOVO_CI_HEAL_STATE_DIR', rel: '.' },
-    reviewQueue: { env: 'KOVO_REVIEW_QUEUE_FILE', rel: 'review-queue.json' },
-    recallQueue: { env: 'KOVO_RECALL_QUEUE_PATH', rel: 'recall-queue.json' },
-    warmFarmState: { env: 'KOVO_WARM_FARM_STATE_DIR', rel: 'warm-farm-state' },
-    labState: { env: 'KOVO_LAB_STATE_DIR', rel: 'lab-state' },
+    gate: { env: 'KOVO_GATE_STATE_DIR', rel: '.', followsStateRoot: false },
+    ciHeal: { env: 'KOVO_CI_HEAL_STATE_DIR', rel: '.', followsStateRoot: true },
+    reviewQueue: {
+      env: 'KOVO_REVIEW_QUEUE_FILE',
+      rel: 'review-queue.json',
+      followsStateRoot: true,
+    },
+    recallQueue: {
+      env: 'KOVO_RECALL_QUEUE_PATH',
+      rel: 'recall-queue.json',
+      followsStateRoot: true,
+    },
+    warmFarmState: {
+      env: 'KOVO_WARM_FARM_STATE_DIR',
+      rel: 'warm-farm-state',
+      followsStateRoot: true,
+    },
+    labState: { env: 'KOVO_LAB_STATE_DIR', rel: 'lab-state', followsStateRoot: true },
   })
 
 /** Env that points the state root and every location override into `dir` (each at its fallback path). */

@@ -87,7 +87,10 @@ export type LedgerRecord =
   | P0OwnerRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord => r.kind.startsWith('p0_')
 
-/** Gate state dir: KOVO_GATE_STATE_DIR, else KOVO_STATE_DIR, else ~/.config/kovo (scripts/lib/kovo-state-dir.mts). */
+/**
+ * Gate state dir: KOVO_GATE_STATE_DIR, else ~/.config/kovo -- never KOVO_STATE_DIR, the same precedence the ledger
+ * writers use (merge-batch stateDirOf -> postMergeReview), so the --fail-on-open backstop reads the live ledger.
+ */
 export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
   resolveKovoStatePath('gate', env)
 export const ledgerPath = (stateDir: string): string => join(stateDir, LEDGER_FILE)
