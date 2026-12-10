@@ -7,8 +7,10 @@
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
  *   - Live-adapter binding: `bindSwarmLeadPersistence` writes ONE `board_messages` row with run secrets scrubbed.
- *   - Markup excerpts: leads quoting `<form>` / `<a>` / `<script>` are encoded as inert text at emission and persist
- *     through the real `Store` (no `persist_failed`), while a raw-HTML `postBoardMessage` still rejects.
+ *   - Markup excerpts: leads quoting `<form>` / `<a>` / `<script>` are encoded as inert text by the persistence binding
+ *     and persist through the real `Store` (no `persist_failed`), while a raw-HTML `postBoardMessage` still rejects.
+ *   - Redaction order: the binding redacts RAW worker text before encoding, so quoted unregistered credential shapes
+ *     (JSON key, double- / single-quoted assignment) are scrubbed, not hidden from the heuristic layer by entities.
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
@@ -309,5 +311,45 @@ describe('coding-swarm source leads persist at emission time', () => {
     assert.ok(row.body.includes('[board_lead w1 (audit) @ src/api -> src/orders]'))
     assert.ok(!row.body.includes(synthetic), 'run secret scrubbed before the row is written')
     assert.ok(row.body.includes('[persona:a:token]'))
+  })
+})
+
+describe('source-lead inert encoding keeps heuristic credential redaction custody', () => {
+  it('quoted unregistered credential shapes in an emitted lead are redacted before markup encoding', t => {
+    const { store, runId } = storeWithRun(t)
+    const seam = {
+      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      browser: null,
+      swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
+    } as unknown as V9Option7ExecutionSeam
+    const kernel = createSeamKernelPort(
+      { runId, seam, bump: () => {} },
+      async () => assert.fail('no send expected'),
+      [ORIGIN],
+      [],
+    )
+    const emitter = new SourceLeadEmitter({
+      rt: { kernel } as unknown as MinimalSwarmRuntime,
+      board: new SwarmBoard(() => {}),
+      workerId: 'w1',
+      area: 'src/views',
+      role: { kind: 'child', mode: 'audit', brief: 'read config' },
+    })
+    const json = 'fixturejsonvalueQ1'
+    const dq = 'fixturedqvalueQ2'
+    const sq = 'fixturesqvalueQ3'
+    emitter.finalReply(
+      `response leaked {"api_key": "${json}"} and password="${dq}" and secret='${sq}' near <form>`,
+    )
+    const bodies = store
+      .listBoardMessages(runId, {})
+      .filter(r => r.kind === 'lead')
+      .map(r => r.body)
+    assert.equal(bodies.length, 1)
+    const body = bodies[0]!
+    for (const value of [json, dq, sq])
+      assert.ok(!body.includes(value), `${value} persisted: ${body}`)
+    assert.ok(body.includes('[redacted]'), body)
+    assert.ok(body.includes('&lt;form&gt;'), 'markup excerpt still encoded as inert text')
   })
 })

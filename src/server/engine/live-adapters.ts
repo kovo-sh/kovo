@@ -6,7 +6,8 @@
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
-import type { NamedSecret } from '../redact.ts'
+import { type NamedSecret, redact } from '../redact.ts'
+import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
@@ -277,8 +278,9 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
 
 /**
  * Worker source leads (`kovo-board lead` posts, child final replies) -> the run's durable `board_messages` at emission
- * time, under the storage's own redaction custody (`postBoardMessage(run, input, secrets)`): run secrets are scrubbed
- * before the row is written. A system-authored `lead` post with no mentions (worker text never pings roster handles).
+ * time: worker strings are redacted raw, then encoded as inert HTML text, then re-scrubbed by the storage's own custody
+ * (`postBoardMessage(run, input, secrets)`) before the row is written. A system-authored `lead` post with no mentions
+ * (worker text never pings roster handles).
  */
 export function bindSwarmLeadPersistence(
   storage: Pick<Store, 'postBoardMessage'>,
@@ -286,11 +288,21 @@ export function bindSwarmLeadPersistence(
   secrets: readonly NamedSecret[],
 ): (lead: RuntimeSourceLead) => void {
   return lead => {
-    const target = lead.targetArea === null ? '' : ` -> ${lead.targetArea}`
-    const header = `[${lead.source} ${lead.workerId} (${lead.mode}) @ ${lead.area}${target}]`
+    // Worker strings may quote markup excerpts (`<form>`, `<script>`): encode them as inert text so the board's raw-markup
+    // rejection never drops a lead. Redact the RAW text first — the heuristic key/value credential shapes key on raw
+    // quotes, which encoding turns into entities (`postBoardMessage` re-scrubs the encoded body).
+    const inert = (value: string): string => encodeInertHtmlText(redact(value, secrets))
+    const target = lead.targetArea === null ? '' : ` -> ${inert(lead.targetArea)}`
+    const header = `[${lead.source} ${lead.workerId} (${lead.mode}) @ ${inert(lead.area)}${target}]`
     storage.postBoardMessage(
       run,
-      { authorHandle: 'system', authorRole: 'system', kind: 'lead', mentions: [], body: `${header}\n${lead.text}` },
+      {
+        authorHandle: 'system',
+        authorRole: 'system',
+        kind: 'lead',
+        mentions: [],
+        body: `${header}\n${inert(lead.text)}`,
+      },
       secrets,
     )
   }

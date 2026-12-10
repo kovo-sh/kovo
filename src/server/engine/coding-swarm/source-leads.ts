@@ -14,7 +14,6 @@ import type { SwarmSessionRole } from './root-session.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { runKovoBoardCommand } from './worker-activity.ts'
-import { encodeInertHtmlText } from '../../core/redact/redact-variants.ts'
 
 export interface SourceLeadEmitterOptions {
   readonly rt: MinimalSwarmRuntime
@@ -74,15 +73,7 @@ export class SourceLeadEmitter {
     text: string,
   ): void {
     const { rt, workerId, area, role } = this.o
-    // Worker-authored strings may quote markup excerpts (`<form>`, `<script>`); encode them as inert text so the
-    // durable board's raw-markup rejection never drops a lead, without loosening that rejection for other posts.
-    rt.kernel.postSourceLead({
-      workerId,
-      mode: modeOf(role),
-      area: encodeInertHtmlText(area),
-      targetArea: targetArea === null ? null : encodeInertHtmlText(targetArea),
-      text: encodeInertHtmlText(text),
-      source,
-    })
+    // Raw worker text: the persistence binding (`bindSwarmLeadPersistence`) redacts it, then encodes it as inert text.
+    rt.kernel.postSourceLead({ workerId, mode: modeOf(role), area, targetArea, text, source })
   }
 }
