@@ -21,7 +21,8 @@ import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declare
 /** OpenAPI YAML with `n` paths, 3 lines each (header adds 4). */
 function bigOpenApiYaml(n: number): string {
   const lines = ['openapi: 3.0.0', 'info:', '  title: t', 'paths:']
-  for (let i = 0; i < n; i += 1) lines.push(`  /items${i}/{itemId}:`, '    get:', '      responses: {}')
+  for (let i = 0; i < n; i += 1)
+    lines.push(`  /items${i}/{itemId}:`, '    get:', '      responses: {}')
   return lines.join('\n')
 }
 
@@ -31,7 +32,10 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
     assert.ok(yaml.split('\n').length > 7000)
     const doc = parseJsonOrYaml(yaml) as { paths: Record<string, unknown> }
     assert.equal(Object.keys(doc.paths).length, 2500)
-    const ir = extractDeclaredRouteIR({ source: { kind: 'files', files: [{ path: 'api.yaml', content: yaml }] }, signal: null })
+    const ir = extractDeclaredRouteIR({
+      source: { kind: 'files', files: [{ path: 'api.yaml', content: yaml }] },
+      signal: null,
+    })
     assert.equal(ir.records.length, 2500)
     assert.equal(ir.diagnostics.parseFailures, 0)
     assert.deepEqual(ir.truncated, [])
@@ -42,7 +46,10 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
     const yaml = `${bigOpenApiYaml(3)}\n${pad}`
     assert.ok(Buffer.byteLength(yaml) > MAX_YAML_DOCUMENT_BYTES)
     assert.equal(parseJsonOrYaml(yaml), null)
-    const ir = extractDeclaredRouteIR({ source: { kind: 'files', files: [{ path: 'api.yaml', content: yaml }] }, signal: null })
+    const ir = extractDeclaredRouteIR({
+      source: { kind: 'files', files: [{ path: 'api.yaml', content: yaml }] },
+      signal: null,
+    })
     assert.equal(ir.records.length, 0)
     const counted = ir.diagnostics.parseFailures + ir.truncated.reduce((n, t) => n + t.dropped, 0)
     assert.equal(counted, 1, `cut must be recorded: ${JSON.stringify(ir)}`)
@@ -52,16 +59,21 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
 describe('surface classifier stores structural facts only', () => {
   test('non-identifier names are never object ids or anti-forgery tokens', () => {
     for (const name of ['valid', 'paid', 'android', 'id', 'userId', '_csrf'])
-      for (const c of [PHASE0_SURFACE_CLASSIFIER.isObjectId, PHASE0_SURFACE_CLASSIFIER.isCsrf]) assert.equal(c(name), false, name)
+      for (const c of [PHASE0_SURFACE_CLASSIFIER.isObjectId, PHASE0_SURFACE_CLASSIFIER.isCsrf])
+        assert.equal(c(name), false, name)
   })
 
   test('a declared path slot is the identifier fact; query/body slots are not', () => {
     assert.equal(isDeclaredPathSlot('path'), true)
-    for (const loc of ['query', 'json', 'form', 'header', 'cookie'] as const) assert.equal(isDeclaredPathSlot(loc), false, loc)
+    for (const loc of ['query', 'json', 'form', 'header', 'cookie'] as const)
+      assert.equal(isDeclaredPathSlot(loc), false, loc)
   })
 
   test('endpoint rank is neutral regardless of method or path shape', () => {
-    assert.equal(PHASE0_SURFACE_CLASSIFIER.riskOf('DELETE', '/v1/paid/{valid}'), NEUTRAL_ENDPOINT_RISK)
+    assert.equal(
+      PHASE0_SURFACE_CLASSIFIER.riskOf('DELETE', '/v1/paid/{valid}'),
+      NEUTRAL_ENDPOINT_RISK,
+    )
     assert.equal(PHASE0_SURFACE_CLASSIFIER.riskOf('GET', '/'), NEUTRAL_ENDPOINT_RISK)
   })
 })

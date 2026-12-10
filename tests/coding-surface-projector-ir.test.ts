@@ -73,7 +73,10 @@ function assertSecretFree(
 describe('projectCodingSurface multi-layer discovery (route IR, source modules)', () => {
   it('route-ir.json projects spec documents that failed to parse (never a silent drop)', async () => {
     const repo = writeRepo({
-      'openapi.json': JSON.stringify({ openapi: '3.0.0', paths: { '/a': { get: { responses: {} } } } }),
+      'openapi.json': JSON.stringify({
+        openapi: '3.0.0',
+        paths: { '/a': { get: { responses: {} } } },
+      }),
       'broken.yaml': 'openapi: 3.0.0\ninfo:\n  title: no paths here\n',
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
