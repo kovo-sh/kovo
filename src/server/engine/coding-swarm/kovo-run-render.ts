@@ -475,7 +475,9 @@ export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string
     `roles ${roles}${optional}`,
     ...(m.requiresAnonControl ? ['+anon denied control'] : []),
     ...(m.requiredParams.length > 0
-      ? [`--args '${JSON.stringify(Object.fromEntries(m.requiredParams.map(x => [x.name, `<${x.type}>`])))}'`]
+      ? [
+          `--args '${JSON.stringify(Object.fromEntries(m.requiredParams.map(x => [x.name, `<${x.type}>`])))}'`,
+        ]
       : []),
   ]
   return parts.join(' | ')
@@ -483,7 +485,8 @@ export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string
 
 const syntaxLine = (m: OracleModeSpec): string | undefined => {
   const { syntax } = m
-  if (syntax.kind === 'delimiters') return `syntax: delimiters ${syntax.openDelim} ${syntax.closeDelim}`
+  if (syntax.kind === 'delimiters')
+    return `syntax: delimiters ${syntax.openDelim} ${syntax.closeDelim}`
   if (syntax.kind === 'boolean_style') return `syntax: boolean style ${syntax.booleanStyle}`
   return undefined
 }

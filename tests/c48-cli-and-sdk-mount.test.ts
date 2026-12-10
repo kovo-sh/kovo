@@ -108,7 +108,10 @@ describe('zero-LLM registry help', () => {
       assert.ok(help.text.includes(`--prove cross_tenant_write --mode ${m.mode} | mint `), m.mode)
       assert.ok(help.text.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
     }
-    assert.match(help.text, /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/)
+    assert.match(
+      help.text,
+      /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/,
+    )
     assert.deepEqual(kovoRunHelpOf(['--prove', 'bola', '--help'])!.exitCode, 0)
     assert.equal(kovoRunHelpOf(['--oracle', 'no_such_oracle', '--help'])!.exitCode, 2)
     assert.equal(kovoRunHelpOf(['--help', '--mode', 'read'])!.exitCode, 2)
@@ -135,7 +138,10 @@ describe('first-miss zero-turn recipe card', () => {
     const req = { oracle: 'bola', dryRun: false }
     const first = renderProveRun(req, rejection(['victimSetup']), cards)
     assert.equal(first.exitCode, 1)
-    assert.match(first.recipe ?? '', /^kovo-run --prove cross_tenant_read --mode read \| mint victimCanary/)
+    assert.match(
+      first.recipe ?? '',
+      /^kovo-run --prove cross_tenant_read --mode read \| mint victimCanary/,
+    )
     assert.equal((JSON.parse(first.text) as { recipe?: string }).recipe, first.recipe)
     assert.equal(renderProveRun(req, rejection(['victimSetup']), cards).recipe, undefined)
     // No contract miss (all roles present): no card, even on a fresh session.
@@ -192,7 +198,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       { command: 'kovo-run --oracle bola --help' },
       { command: `kovo-run --args '{"base":"/fixture-a"}'`, stdin: 'return kovo.args.base' },
       {
-        command: "kovo-run --prove bola --dry-run --args '{\"base\":\"/fixture-a\"}'",
+        command: 'kovo-run --prove bola --dry-run --args \'{"base":"/fixture-a"}\'',
         stdin: "await kovo.get('alice', kovo.args.base + '/items/1', { role: 'probe' })",
       },
     ].map((args, i) => ({

@@ -176,7 +176,10 @@ export class WorkerScratch {
     if (this.isUnmountedSdkPath(p)) {
       const name = relative(KOVO_SDK_DIR, resolve(p))
       if (!Object.hasOwn(KOVO_SDK_DOCS, name)) throw new Error(`no such SDK doc: ${p}`)
-      return KOVO_SDK_DOCS[name]!().split('\n').slice(start - 1, end).join('\n')
+      return KOVO_SDK_DOCS[name]!()
+        .split('\n')
+        .slice(start - 1, end)
+        .join('\n')
     }
     if (this.isHostPath(p)) {
       const lines = (await readFile(resolve(p), 'utf8')).split('\n')

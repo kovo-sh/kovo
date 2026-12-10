@@ -357,11 +357,7 @@ function resolveSdkMountArgs(shared: string, env: NodeJS.ProcessEnv): string[] {
   if (!st.isDirectory() || !isWithinDir(shared, resolved) || resolved === shared) {
     throw new Error('Worker SDK mount must be a real directory inside the shared plane.')
   }
-  return [
-    ...toMountArg(MOUNTS.sdk, resolved, env),
-    '--env',
-    `KOVO_SDK=${WORKER_SDK_MOUNT_TARGET}`,
-  ]
+  return [...toMountArg(MOUNTS.sdk, resolved, env), '--env', `KOVO_SDK=${WORKER_SDK_MOUNT_TARGET}`]
 }
 
 /**

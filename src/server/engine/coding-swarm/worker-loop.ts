@@ -601,7 +601,11 @@ class MinimalCodingWorker {
     let out: ExploreScriptOutcome
     try {
       const archive = this.scratch.exploreArchive()
-      out = await rt.kernel.runExploreScript({ script, archive, ...(a.args ? { args: a.args } : {}) })
+      out = await rt.kernel.runExploreScript({
+        script,
+        archive,
+        ...(a.args ? { args: a.args } : {}),
+      })
     } catch (err) {
       this.counter('kovo_run.error')
       return { exitCode: 1, text: `kovo-run: host error: ${errorSummary(err)}` }
