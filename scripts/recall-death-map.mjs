@@ -6,9 +6,8 @@
  *        [--ground-truth <ledger.jsonl>] [--corpus-manifest <path>] [--json]
  *
  * Opens every `kovo.sqlite` READ-ONLY (node:sqlite) and projects ONLY structured, secret-free funnel
- * counters per target: confirmed findings, harvested 2xx operations, paired vs source-only server
- * actions, observed tenant headers, agentic 2xx rate, turn spend by tool, and the top rejection reason
- * codes. It never selects request/response bodies, headers, cookies, paths, or event `message` text;
+ * counters per target: confirmed findings, harvested 2xx operations, observed tenant headers,
+ * agentic 2xx rate, turn spend by tool, and the top rejection reason codes. It never selects request/response bodies, headers, cookies, paths, or event `message` text;
  * every emitted string is a sanitized code (`[A-Za-z0-9_.:-]`, <= 64 chars) or `redacted`.
  * All SQLite access goes through the shared read-only `scripts/lib/sqlite-funnel-reader.mjs`. Rejections are a
  * `(stage, oracle, reasonCode)` histogram (`rejectionHistogram`): `events` verify verdicts, kernel-input snapshots
@@ -30,8 +29,8 @@
  * turns only (`null` when no turn source exists) — the two units are never substituted for each other.
  *
  * Objective Recall-Council triggers (see `.agents/skills/council-plan/SKILL.md`):
- *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR pairedActionRatio < 0.5 OR any
- *                     single rejection reason count >= 10)
+ *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR any single rejection reason
+ *                     count >= 10)
  *   LOW_CONVERSION    max(ubCeiling, groundTruthCeiling) > confirmed (needs --ub-json from
  *                     scripts/oracle-upper-bound.ts and/or --ground-truth)
  *   RANKED_BOTTLENECK the #1 highest-leverage funnel cliff across all scanned targets
@@ -55,7 +54,6 @@ export { sanitizeCode } from './lib/sqlite-funnel-reader.mjs'
 export const SCHEMA = 'kovo.recall-death-map/v1'
 export const SQLITE_NAME = 'kovo.sqlite'
 export const LOW_2XX_RATE = 0.25
-export const LOW_PAIRED_RATIO = 0.5
 export const REJECTION_CLIFF_COUNT = 10
 export const TOP_N = 3
 export const MAX_MARKDOWN_LINES = 45
@@ -109,16 +107,12 @@ export async function extractTarget(target, path) {
   const transcripts = await readAgentSessions(dirname(path))
   const ex = f.exchanges
   const toolCalls = [...f.tools.values()].reduce((a, b) => a + b, 0)
-  const actions = (f.paired ?? 0) + (f.sourceOnly ?? 0)
   return {
     target: sanitizeLabel(target),
     confirmed: f.confirmed,
     findingsStatus: f.findings.status,
     findingsUnavailableReason: f.findings.status === 'ok' ? null : f.findings.reason,
     harvested2xxOps: ex?.ops ?? f.harvestEvent ?? f.lifecycle.distinct2xxOps ?? 0,
-    pairedActions: f.paired,
-    sourceOnlyActions: f.sourceOnly,
-    pairedActionRatio: actions > 0 ? round3((f.paired ?? 0) / actions) : null,
     tenantHeadersObserved: f.tenantHeaders,
     http2xx: ex?.ok ?? null,
     httpTotal: ex?.total ?? null,
@@ -211,10 +205,6 @@ export function evaluateTriggers(m) {
     if (m.agentic2xxRate !== null && m.agentic2xxRate < LOW_2XX_RATE) {
       reasons.push('low_2xx_rate')
       cliffScore += (LOW_2XX_RATE - m.agentic2xxRate) / LOW_2XX_RATE
-    }
-    if (m.pairedActionRatio !== null && m.pairedActionRatio < LOW_PAIRED_RATIO) {
-      reasons.push('low_paired_action_ratio')
-      cliffScore += (LOW_PAIRED_RATIO - m.pairedActionRatio) / LOW_PAIRED_RATIO
     }
     const topRej = m.top3Rejections[0]
     if (topRej && topRej.count >= REJECTION_CLIFF_COUNT) {
@@ -313,8 +303,8 @@ export function renderMarkdown(report) {
   const lines = [
     `### Recall death-map (${report.targets.length} targets, $0 LLM)`,
     '',
-    '| target | conf | ub | 2xx ops | 2xx rate | paired/src-only | tenant hdrs | turns | top tools | top rejections | triggers |',
-    '|---|---|---|---|---|---|---|---|---|---|---|',
+    '| target | conf | ub | 2xx ops | 2xx rate | tenant hdrs | turns | top tools | top rejections | triggers |',
+    '|---|---|---|---|---|---|---|---|---|---|',
   ]
   for (const t of report.targets) {
     const tools = t.toolCallsByTool.map(x => `${x.tool}:${x.count}`).join(' ') || '-'
@@ -323,7 +313,7 @@ export function renderMarkdown(report) {
       t.agentic2xxRate === null ? '-' : `${t.agentic2xxRate} (${t.http2xx}/${t.httpTotal})`
     lines.push(
       `| ${roleTag(t)}${t.target} | ${fmt(t.confirmed)} | ${fmt(t.ubCeiling)}${gtCell(t)} | ${t.harvested2xxOps} | ${rate} | ` +
-        `${fmt(t.pairedActions)}/${fmt(t.sourceOnlyActions)} | ${fmt(t.tenantHeadersObserved)} | ${fmt(t.turnsTotal)} | ` +
+        `${fmt(t.tenantHeadersObserved)} | ${fmt(t.turnsTotal)} | ` +
         `${tools} | ${rej} | ${t.triggers.join(' ') || '-'} |`,
     )
   }
