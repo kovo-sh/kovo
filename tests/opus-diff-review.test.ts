@@ -312,7 +312,8 @@ describe('opus-diff-review CLI', () => {
     assert.deepEqual(overrides, [{ ruleId: 'R2', reason: 'protocol framing parser', commit: a, files: ['src/a.ts'] }])
     const p0 = (file: string) => ({ severity: 'P0', ruleId: 'R2', file, line: 1, proof: 'p' })
     const applied = odr.applyOverrides([p0('./src/a.ts'), p0('src/b.ts')], overrides)
-    assert.deepEqual(applied.findings.map((f: { file: string; overridden: boolean }) => [f.file, f.overridden]), [['./src/a.ts', true], ['src/b.ts', false]])
+    const covered = applied.findings.map((f: { file: string; overridden: boolean }) => [f.file, f.overridden])
+    assert.deepEqual(covered, [['./src/a.ts', true], ['src/b.ts', false]])
     assert.equal(applied.findings[0].overrideCommit, a)
     assert.equal(applied.verdict, 'BLOCK')
   })
@@ -525,7 +526,8 @@ describe('opus-diff-review shared review queue', () => {
     t.after(() => { if (fd >= 0) closeSync(fd) })
     assert.equal(spawnSync('flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] }).status, 0)
     utimesSync(lock, 0, 0)
-    const src = `import(${JSON.stringify(pathToFileURL(SCRIPT).href)}).then((m) => { console.log('ready'); m.appendQueue(${JSON.stringify(file)}, [{ type: 'P1_FINDING' }]) })`
+    const append = `m.appendQueue(${JSON.stringify(file)}, [{ type: 'P1_FINDING' }])`
+    const src = `import(${JSON.stringify(pathToFileURL(SCRIPT).href)}).then((m) => { console.log('ready'); ${append} })`
     const child = spawn(process.execPath, ['--input-type=module', '-e', src], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stderr = ''
     child.stderr.on('data', (c) => { stderr += c })

@@ -269,7 +269,13 @@ describe('post-merge review: failures are review_error records', () => {
     const { errored } = ledger.reviewBlindness(all)
     assert.deepEqual(
       errored.map(r => [r.reviewId, r.errorClass, r.reason]),
-      [[ledger.reviewIdFor(range(env).baseSha, range(env).headSha), 'review_failed', `partial: ${reason}`]],
+      [
+        [
+          ledger.reviewIdFor(range(env).baseSha, range(env).headSha),
+          'review_failed',
+          `partial: ${reason}`,
+        ],
+      ],
     )
     assert.equal(readFolded(env.stateDir).findings[0]!.status, 'open', 'the found P0 still counts')
   })
@@ -427,8 +433,17 @@ describe('check-post-merge-review backstop (real process)', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-pmr-blind-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const file = ledger.ledgerPath(stateDir)
-    const ctx = { reviewId: 'rv-blind', base: 'a'.repeat(40), head: 'b'.repeat(40), landed: ['agents/x'] }
-    const started = { kind: 'review_started' as const, ...ctx, backstopSec: pmr.REVIEW_BACKSTOP_SEC }
+    const ctx = {
+      reviewId: 'rv-blind',
+      base: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      landed: ['agents/x'],
+    }
+    const started = {
+      kind: 'review_started' as const,
+      ...ctx,
+      backstopSec: pmr.REVIEW_BACKSTOP_SEC,
+    }
     ledger.appendLedger(file, [{ ...started, ts: new Date().toISOString() }])
     const pending = cli(stateDir, ['--fail-on-open', '--json'])
     assert.equal(pending.status, 1, pending.stderr)
@@ -453,7 +468,14 @@ describe('check-post-merge-review backstop (real process)', () => {
       [false, 0, ['rv-blind']],
     )
     ledger.appendLedger(file, [
-      { kind: 'review_done', ...ctx, ts: new Date().toISOString(), verdict: 'PASS', findings: 0, openP0: 0 },
+      {
+        kind: 'review_done',
+        ...ctx,
+        ts: new Date().toISOString(),
+        verdict: 'PASS',
+        findings: 0,
+        openP0: 0,
+      },
     ])
     const replayed = cli(stateDir, ['--fail-on-open', '--json'])
     assert.equal(replayed.status, 0, replayed.stderr)
@@ -471,13 +493,20 @@ describe('check-post-merge-review backstop (real process)', () => {
         stateDir: env.stateDir,
         queueFile: join(env.stateDir, 'q.json'),
       },
-      { review: async () => ({ verdict: 'BLOCK', findings: [{ ...P0, file: 'src/x.ts' }] }), say: () => {} },
+      {
+        review: async () => ({ verdict: 'BLOCK', findings: [{ ...P0, file: 'src/x.ts' }] }),
+        say: () => {},
+      },
     )
     // The temp repo has no dispatcher inputs (scripts/kernel-manifest.json), so the dispatch errors.
     const r = spawnSync(
       process.execPath,
       [CHECK, '--dispatch-open', '--json', '--state-dir', env.stateDir, '--root', env.repo],
-      { encoding: 'utf8', env: { ...process.env, KOVO_POST_MERGE_P0_AUTODISPATCH: '1' }, timeout: 4000 },
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_POST_MERGE_P0_AUTODISPATCH: '1' },
+        timeout: 4000,
+      },
     )
     assert.equal(r.status, 1, r.stderr)
     const out = JSON.parse(r.stdout)

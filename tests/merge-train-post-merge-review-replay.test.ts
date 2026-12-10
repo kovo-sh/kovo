@@ -169,11 +169,7 @@ describe('post-merge review: typed auth_missing errors', () => {
       if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|KOVO_OPUS_REVIEW_CMD$)/.test(k))
         delete process.env[k]
     Object.assign(process.env, { HOME: home, KOVO_POOL_OFF: '1' })
-    assert.notEqual(
-      claudeAuthWarning(process.env),
-      null,
-      'fixture env has no local credential',
-    )
+    assert.notEqual(claudeAuthWarning(process.env), null, 'fixture env has no local credential')
     const spawned: string[][] = []
     const out = pmr.startPostMergeReview(env.range, {
       spawnChild: ((_c: string, args: string[]) => {
