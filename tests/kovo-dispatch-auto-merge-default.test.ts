@@ -268,6 +268,10 @@ const SPAWNERS: Record<
     decision: 'auto-merge',
     reason: 'single-owner repairs of orphaned branches re-enter the merge train',
   },
+  'scripts/lib/post-merge-p0-dispatch.mts': {
+    decision: 'auto-merge',
+    reason: 'post-merge P0 fix-forward workers land through the merge train',
+  },
   'scripts/merge-stream.sh': { decision: 'none', reason: 'shares the merge lock path (comment)' },
   'scripts/mjs-legacy-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
 }
