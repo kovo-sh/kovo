@@ -15,6 +15,14 @@
 | C53-K1-OWN-FIRST-SIGHTING | `victimIssuedHandle` baseline subtraction  | A principal_a-own / anon response that carried a token earlier in the host fact log erased it from later victim issuers. principal_a's own inbox can list an invite the victim granted it, so the later redemption confirmed.                                            | Exemption deleted, the same class as the anon-visible exemption FP-08 removed. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                                                |
 | C53-K1-JAR-SCOPE          | `victimIssuedHandle` Set-Cookie redemption | Jar scoping dropped a 2xx redemption in another cookie jar that echoed the code and set a cookie. Server-side grants are not jar-bound.                                                                                                                                  | Only a denied hop's Set-Cookie is jar-scoped. A non-denied 2xx / 3xx hop's Set-Cookie counts in any jar. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                      |
 
+## Author change ID
+
+- C53-K1-ISSUED-HANDLE-SCOPE: the author commit (C53 Move 2). `victimIssuedHandle` reads leaf values on the issuer side
+  (Set-Cookie names and flags no longer count as victim-issued handles), orders hop vs issuer by host `factLogSeq`,
+  scopes denied-hop Set-Cookie redemption to the probe's jar (`sessionId`), and admits a host-attested formatted
+  `victim_seed` (`slug | uuid | email`). Pins: `c53-k1-tenancy-grants-fp` (corpus) and
+  `tests/kernel-tenancy-issued-handle.test.ts`. Review fixes on top: the IDs above and C53-K1-PROBE-FACTLOG-ORDER.
+
 ## Review
 
 Kept after review: issuer-side value-only response extraction (Set-Cookie names / flags), `factLogSeq` ordering of hop
@@ -57,6 +65,14 @@ Residuals:
   stamping stream should pin this before it sets `sessionId`.
 - Residual: hop-vs-sibling-issuer `factLogSeq` ordering shares the same recording-order-is-not-causal-order race that
   prior-vs-prior raw-seq ordering already accepted. Stamp `factLogSeq` at request dispatch, not at record time.
+
+## Post-merge seam review fix-forward (pmr-719520888774, 2026-12-10)
+
+| ID                      | Kernel surface                             | Defect (R1 hollow wiring)                                                                                                                                                                                                                                | Guard                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C53-K1-JAR-SCOPE-HOLLOW | `victimIssuedHandle` Set-Cookie redemption | `TenancyCanaryExchange.sessionId` had no producer (`toTenancyExchange`, `toKernelExchange`, `toOracleExchange`, `toPriorRunGrant`), so `jar()` always returned true. If wired, a denied hop in another jar would stop vetoing (the open residual above). | Field and `jar()` deleted: every hop's `Set-Cookie` counts in any jar again (tightening-only). Pin: `Set-Cookie redemption is never jar-scoped` in `tests/kernel-tenancy-issued-handle.test.ts`. |
+
+Jar scoping can come back only with a live host stamp and a pin for the denied-hop cookie-copy residual.
 
 ## Fix-forward: post-merge seam review `pmr-23f69465a817` (R1 hollow wiring)
 

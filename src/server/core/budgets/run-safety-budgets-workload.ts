@@ -98,9 +98,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
  */
 export const PREPASS_REQUEST_SHARE_DEFAULTS = { share: 0.5 } as const
 
-/** Stop reason a pre-investigator stage records when the run-share ceiling halts it. */
-export const PREPASS_REQUEST_CEILING_STOP_REASON = 'prepass_request_ceiling'
-
 export type RunWorkerConcurrencyInput = {
   approvedHosts?: number
   mountedRepos?: number
@@ -461,61 +458,6 @@ export function resolvePrepassRequestCeiling(
     share = PREPASS_REQUEST_SHARE_DEFAULTS.share
   const ceiling = Math.floor(runBudgetRequests * share)
   return { ceiling, runBudgetRequests, share, reservedForAgent: runBudgetRequests - ceiling }
-}
-
-export interface PrepassRequestStopInput<R extends string = string> {
-  /** Stage label for telemetry (`matrix_sweep`, ...). */
-  readonly stage: string
-  readonly runBudgetRequests?: number | undefined
-  /** Live run-total request counter (includes Phase-0 and every earlier stage). */
-  readonly spentRequests?: (() => number) | undefined
-  /** Host stop seam; an upstream stop always wins. */
-  readonly shouldStop?: (() => R | null) | undefined
-  readonly onEvent?:
-    | ((kind: string, message: string, detail: Record<string, unknown>) => void)
-    | undefined
-}
-
-/**
- * Compose a stage's `shouldStop` with the pre-investigator run-share ceiling. Spreadable: returns `{}` when there is
- * neither a host stop seam nor a ceiling. Emits ONE structured `run.prepass_request_ceiling` event when it trips.
- */
-export function withPrepassRequestCeiling<R extends string>(
-  input: PrepassRequestStopInput<R>,
-): {
-  readonly shouldStop?: () => R | typeof PREPASS_REQUEST_CEILING_STOP_REASON | null
-} {
-  const resolved = resolvePrepassRequestCeiling({
-    runBudgetRequests: input.runBudgetRequests,
-  })
-  const spent = input.spentRequests,
-    upstream = input.shouldStop
-  if (!resolved || !spent) return upstream ? { shouldStop: upstream } : {}
-  let reported = false
-  return {
-    shouldStop: () => {
-      const hostStop = upstream?.() ?? null
-      if (hostStop !== null) return hostStop
-      const used = spent()
-      if (!Number.isFinite(used) || used < resolved.ceiling) return null
-      if (!reported) {
-        reported = true
-        input.onEvent?.(
-          'run.prepass_request_ceiling',
-          `${input.stage} stopped at ${used}/${resolved.runBudgetRequests} run requests; ${resolved.reservedForAgent} reserved for agentic investigation.`,
-          {
-            stage: input.stage,
-            spentRequests: used,
-            ceiling: resolved.ceiling,
-            runBudgetRequests: resolved.runBudgetRequests,
-            share: resolved.share,
-            reservedForAgent: resolved.reservedForAgent,
-          },
-        )
-      }
-      return PREPASS_REQUEST_CEILING_STOP_REASON
-    },
-  }
 }
 
 // ---- C26 W0: unified repo-walk file ceiling ----

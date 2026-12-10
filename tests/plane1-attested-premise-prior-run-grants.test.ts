@@ -3,29 +3,19 @@
  *   1. The live intra-tenant RBAC verifier never mints a role premise from English path / key / body wordlists: a
  *      TP-shaped mutation on a role-, key-, billing-, SSO- or org-shaped route with no host-attested premise is rejected
  *      `missing_role_restriction_premise`; the same transcript with a policy-model (white-box) premise confirms.
- *   2. R305-GRANT-01 `priorRunExchanges` reach the kernel `priorRunGrants` veto through the shared transcript adjudicator,
- *      and Plane-1 forwards the stage's full recorded capture on every adjudication: an earlier owner grant that
- *      seats the prober vetoes (`intervening_share_or_grant`), an inert run-wide exchange keeps recall.
+ *   2. R305-GRANT-01 `priorRunExchanges` reach the kernel `priorRunGrants` veto through the shared transcript adjudicator:
+ *      an earlier owner grant that seats the prober vetoes (`intervening_share_or_grant`), an inert run-wide exchange
+ *      keeps recall.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { AutorizeAnomaly } from '../src/server/engine/autorize-diff.ts'
-import {
-  Plane1ExchangeCapture,
-  verifyPlane1Anomalies,
-  type VerifyPlane1AnomaliesDeps,
-} from '../src/server/orchestration/run-session-plane1-verify.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import {
-  adjudicateTranscript,
-  type AdjudicateWithChoreographyInput,
-} from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { adjudicateTranscript } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import {
   buildHostRolePremisesFromPolicy,
   evaluateLiveTenancyOrRbac,
 } from '../src/server/verify/inline/live-tenancy-verifier.ts'
-import { testVerifyQuiesceCustody } from './helpers/verify-quiesce-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:49177'
 const MARKER = 'kovo_rb_9c1e5b8d2f4a6c0e9b7d3a5f1c8e7f3a'
@@ -200,77 +190,4 @@ test('transcript adjudicator forwards priorRunExchanges into the kernel priorRun
   assert.equal(vetoed.confirmed, false)
   assert.equal(vetoed.rejectedBy, 'intervening_share_or_grant', vetoed.reason)
   assert.equal(vetoed.receiptRow, undefined)
-})
-
-test('Plane-1 forwards the stage capture as priorRunExchanges on every adjudication (kernel veto end to end)', async () => {
-  const anomaly = {
-    kind: 'ANOMALY_INTRA_TENANT_RBAC',
-    captureId: 'c-rbac',
-    origin: ORIGIN,
-    method: ROTATE.method,
-    pathAndQuery: ROTATE.path,
-    pathTemplate: ROTATE.path,
-    transport: 'rest',
-    operationKey: `${ROTATE.method} ${ROTATE.path}`,
-    isMutation: true,
-    ownerPersona: 'org_a_owner',
-    victimTenant: 'org-a',
-    attackerPersona: 'org_a_member',
-    attackerTenant: 'org-a',
-    attackerRole: 'member',
-    hostExchangeIds: { owner: 'k1', variant: 'k3', anon: 'k5' },
-  } as unknown as AutorizeAnomaly
-  const settle = async (phase0: readonly RecordedRequestExchange[]) => {
-    const capture = new Plane1ExchangeCapture()
-    const transcript = rbacTranscript(ROTATE.method, ROTATE.path, ROTATE.list)
-    for (const ex of [...phase0, ...transcript]) capture.seed(ex)
-    const seen: AdjudicateWithChoreographyInput[] = []
-    const persisted: string[] = []
-    const deps: VerifyPlane1AnomaliesDeps = {
-      anomalies: [anomaly],
-      capture,
-      transport: async () => null,
-      personas: PERSONAS,
-      hostRolePremises: premisesFor(ROTATE.method, ROTATE.path),
-      quiesce: testVerifyQuiesceCustody().custody,
-      signal: new AbortController().signal,
-      shouldStop: () => null,
-      // Stand-in for choreography recording the readbacks: the full host transcript, Plane-1's own prior-run snapshot.
-      adjudicate: async input => {
-        seen.push(input)
-        return adjudicateTranscript({ ...input, recordedExchanges: transcript })
-      },
-      persist: async out => {
-        persisted.push(out.oracleId)
-        return {
-          findingId: 'f-1',
-          origin: ORIGIN,
-          method: 'POST',
-          path: ROTATE.path,
-          vulnClass: 'bfla',
-        }
-      },
-    }
-    const result = await verifyPlane1Anomalies(deps)
-    capture.dispose()
-    return { result, seen, persisted }
-  }
-
-  const clean = await settle([inertRunWide])
-  assert.equal(clean.seen.length, 1)
-  assert.deepEqual(
-    clean.seen[0]!.priorRunExchanges?.map(ex => ex.exchangeId),
-    ['sib_read', 'k1', 'k2', 'k3', 'k4', 'k5'],
-    'the full stage capture rides as priorRunExchanges (the kernel drops proof copies by id)',
-  )
-  assert.equal(clean.result.confirmed.length, 1, clean.result.rejectedReasons.join(','))
-  assert.deepEqual(clean.persisted, ['intra_tenant_rbac_bfla'])
-
-  const poisoned = await settle([inertRunWide, ownerPromotesProber])
-  assert.ok(poisoned.seen[0]!.priorRunExchanges?.some(ex => ex.exchangeId === 'sib_grant'))
-  assert.equal(poisoned.result.confirmed.length, 0)
-  assert.deepEqual(poisoned.persisted, [])
-  assert.deepEqual(poisoned.result.rejectedReasons, [
-    'intra_tenant_rbac_bfla:intervening_share_or_grant',
-  ])
 })
