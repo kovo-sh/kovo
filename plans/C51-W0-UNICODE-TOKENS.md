@@ -19,16 +19,24 @@
 
 ## Binding spec (oracle-facing)
 
-- **Interleaving soundness argument.** With overlapping arm spans, a monotone value (clock, counter) cannot stay
-  constant within each arm while differing between arms: a control read after a variant read would carry a value at
-  least the variant's. So it drifts inside some arm, and that arm's slot explains the cross difference.
-- **query_differential.** Noise is the union of (a) JSON leaf paths that differ between pair1 and pair2 of the same
-  polarity and (b) text drift slots of each arm read against its same-polarity repeat. The baseline is a lone read
-  and has no slots. `identical_error_envelopes` now uses the same noise (not an empty mask). Any comparison over the
-  alignment ceiling rejects with `input_over_cap`.
-- **structural_diff.** Delta tokens are the unexplained hunks minus positions inside either side's drift slots.
-  Equality is hunk-level: a hunk wider than its slot is unequal. Similarity is the share of first-read tokens outside
-  the delta.
+- **Send order (R3-05 review round 1).** Drift only sees noise that varies within an arm, so noise that is constant
+  per arm (a clock ticking between batched arms, a period-2 round-robin backend id under `t f t f`) must be made to
+  vary inside some arm by the send order:
+  - `query_differential`: every exchange carries the host `seq`; the arms must be nested ABBA (`t1 < f1 < f2 < t2` or
+    `f1 < t1 < t2 < f2`), else `arms_not_nested`. Nesting makes a per-polarity-constant monotone value constant
+    overall, and the inner same-polarity pair defeats alternating noise. The lone baseline read must still equal the
+    true arms outside their slots, which also catches period-2 noise across the live `b t f | b f t` rounds.
+  - `structural_diff`: >= 2 reads per arm, overlapping arm spans AND at least one back-to-back same-arm pair
+    (`c v v c`; never `c c v v` or `c v c v`), else `not_interleaved`.
+- **Explained vs ambiguous vs evidence.** A hunk inside a slot (no wider than its drift) is explained. A slot is only a
+  lower bound on the dynamic region (repeats can agree on part of a rotating value), so an unexplained hunk that
+  overlaps or touches a slot is ambiguous: it is never equality and never evidence. Equality needs every hunk
+  explained; a delta (`true ≠ false`, structural delta tokens) needs an evidence hunk that touches no slot.
+- **query_differential.** Noise = JSON leaf paths that differ between pair1 and pair2 of one polarity, plus each arm
+  read's text slots against its same-polarity repeat. The baseline is a lone read (no slots). `identical_error_envelopes`
+  uses the same noise. Any comparison over the alignment ceiling rejects with `input_over_cap`.
+- **structural_diff.** Each read is annotated with slots against every other read of its arm; round `i` compares the
+  `i`-th control and variant reads (send order); the delta is the evidence common to EVERY round.
 
 ## Pins
 
@@ -36,8 +44,21 @@
   equal-length CJK / Arabic, per-minute localized clock drift incl. every tick position and the batched-read veto).
 - Corpus: `tests/parity/corpus/c13-fp-compute-query-c51-unicode-clock-drift.json` (`side: fp`; 3 rejecting pins + 2
   confirming twins, run by `tests/kernel-c13-compute-query.test.ts`).
+- R3-05 review round 1 (REJECT -> fixed): `tests/parity/corpus/c13-fp-compute-query-r305-c51-review-arm-constant-noise.json`
+  (polarity-batched clock, period-2 round-robin text + JSON, slot-straddling banner; ABBA round-robin guard; banner
+  twin). Structural-only pins (ABAB round-robin, ABBA clock carry, split-slot banner) in the rung-1 test.
+- Order migration: existing c13 corpus pins carry nested `seq`; `structural_diff` corpus cases that recorded `c v c v`
+  are re-ordered ABBA (every FP still rejects at its original stage, every TP confirms).
 
 ## Residual
+
+- A real delta directly contiguous with a rotating value (no stable token between them, e.g.
+  `<body data-request-id=N><p>…`) is ambiguous and no longer confirms (recall loss accepted for the slot-boundary
+  FP class; the SDK fixtures gained a stable separator).
+- Period-k noise phase-locked to the exact nested send pattern AND to the baseline position is not excluded by order
+  alone.
+- Agent-recorded coding-prove pair-2 arms in `t f t f` order now reject (`arms_not_nested`); host replays mirror the
+  recorded pair-1 order.
 
 - `boolean-diff-style-ladder.ts` still compares single reads per style (no repeat read); without key-name masking a
   rotating nonce makes its baseline-vs-true equality fail, so it picks no style (fail closed, recall loss). Needs one

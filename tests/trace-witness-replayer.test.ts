@@ -655,8 +655,9 @@ test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via
   rec('ex_b', '/items?id=10', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'baseline')
   rec('ex_t1', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true')
   rec('ex_f1', '', '{"items":[]}', 'false')
-  rec('ex_t2', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true')
+  // Nested (ABBA) host send order: the kernel rejects true/false rounds that are not t1 f1 f2 t2.
   rec('ex_f2', '', '{"items":[]}', 'false')
+  rec('ex_t2', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true')
 
   const events: VerifyFindingSeamEvent[] = []
   const persisted: unknown[] = []

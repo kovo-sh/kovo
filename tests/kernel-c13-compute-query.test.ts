@@ -19,6 +19,7 @@ import {
   type QueryDiffExchange,
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -282,6 +283,7 @@ const qx = (
   status = 200,
 ): QueryDiffExchange => ({
   exchangeId,
+  seq: nestedArmSeq(exchangeId),
   method: 'GET',
   pathAndQuery: `${QR}?id=7&kovo_arm=${arm}`,
   status,

@@ -28,6 +28,7 @@ import {
   renderedExpressionCarrier,
   type CustodyExchange,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 // ===== compute-expr (BH6-02) =====
 
@@ -229,7 +230,8 @@ function qx(
   traceSeq += 1
   return {
     exchangeId: id,
-    seq: traceSeq,
+    // Nested (ABBA) host send order by arm id; the trace-id header still rotates per request.
+    seq: nestedArmSeq(id),
     origin: 'http://127.0.0.1:1',
     method: 'GET',
     pathAndQuery,

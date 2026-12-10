@@ -30,6 +30,7 @@ import {
   evaluateWorkerStructuralDiff,
   type StructuralRead,
 } from '../src/server/kernel/support/structural-diff.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 type Arm = StructuralRead['arm']
 const reads = (...arms: ReadonlyArray<readonly [Arm, string]>): StructuralRead[] =>
@@ -40,6 +41,7 @@ const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const JSON_H = { 'content-type': 'application/json' }
 const qx = (exchangeId: string, responseBody: string, html = false): QueryDiffExchange => ({
   exchangeId,
+  seq: nestedArmSeq(exchangeId),
   method: 'GET',
   pathAndQuery: `/api/v1/catalog/items?id=7&kovo_arm=${exchangeId}`,
   status: 200,
@@ -178,7 +180,7 @@ describe('(b) equal-length CJK / Arabic bodies never score 1.0', () => {
 
   it('kernel comparisons see CJK / Arabic deltas (twins confirm, a lone CJK swap of baseline is rejected)', () => {
     const sd = assessStructuralDifferential(
-      reads(['control', '東京'], ['variant', '大阪'], ['control', '東京'], ['variant', '大阪']),
+      reads(['control', '東京'], ['variant', '大阪'], ['variant', '大阪'], ['control', '東京']),
     )
     assert.equal(sd.kind === 'compared' && !sd.normalizedEqual && sd.similarity < 1, true)
     assert.equal(qdCode(['東京', '東京', '大阪', '東京', '大阪'], true), 'confirmed')
@@ -205,7 +207,7 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       tokens: unicodeTokens(page('14時05分')),
       slots: [],
     })
-    assert.deepEqual(later, { kind: 'compared', unexplained: [] })
+    assert.deepEqual(later, { kind: 'compared', unexplained: [], evidence: [] })
     const wider = unexplainedDrift(drift.reference, {
       tokens: unicodeTokens(page('14時05分 追加 注記')),
       slots: [],
@@ -219,31 +221,27 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
     )
   })
 
-  it('structural: every tick position in an interleaved run is drift (FP pins); batched reads fail closed', () => {
+  it('structural: every tick position in an ABBA run is drift (FP pins); batched and ABAB reads fail closed', () => {
+    const [m3, m4] = [page('14時03分'), page('14時04分')]
+    // c v v c with the minute ticking after each of the three read positions.
     const ticks: ReadonlyArray<readonly [Arm, string]>[] = [
       [
-        ['control', page('14時03分')],
-        ['variant', page('14時04分')],
-        ['control', page('14時04分')],
-        ['variant', page('14時04分')],
+        ['control', m3],
+        ['variant', m4],
+        ['variant', m4],
+        ['control', m4],
       ],
       [
-        ['control', page('14時03分')],
-        ['variant', page('14時03分')],
-        ['control', page('14時04分')],
-        ['variant', page('14時04分')],
+        ['control', m3],
+        ['variant', m3],
+        ['variant', m4],
+        ['control', m4],
       ],
       [
-        ['control', page('14時03分')],
-        ['variant', page('14時03分')],
-        ['variant', page('14時03分')],
-        ['control', page('14時04分')],
-      ],
-      [
-        ['control', page('14時03分')],
-        ['variant', page('14時03分')],
-        ['control', page('14時03分')],
-        ['variant', page('14時04分')],
+        ['control', m3],
+        ['variant', m3],
+        ['variant', m3],
+        ['control', m4],
       ],
     ]
     for (const seq of ticks) {
@@ -251,14 +249,45 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       assert.equal(res.outcome, 'compared')
       assert.equal(res.passed, false, JSON.stringify(seq.map(([a, b]) => [a, b.slice(-12)])))
     }
-    const batched = reads(
-      ['control', page('14時03分')],
-      ['control', page('14時03分')],
-      ['variant', page('14時04分')],
-      ['variant', page('14時04分')],
-    )
+    const batched = reads(['control', m3], ['control', m3], ['variant', m4], ['variant', m4])
     assert.equal(evaluateWorkerStructuralDiff(batched, KEY).outcome, 'not_interleaved')
     assert.equal(evaluateWorkerStructuralDiff(batched, KEY).passed, false)
+    // ABAB has overlapping spans but no back-to-back same-arm pair: period-2 noise could stay arm-constant.
+    const abab = reads(['control', m3], ['variant', m4], ['control', m3], ['variant', m4])
+    assert.equal(evaluateWorkerStructuralDiff(abab, KEY).outcome, 'not_interleaved')
+  })
+
+  it('structural R3-05 review pins: round-robin, clock carry and slot-straddling banners never pass', () => {
+    const shell = (x: string) => page(`<span>${x}</span>`)
+    const rr = reads(
+      ['control', shell('served by 9f8e7d6c5b4a3f21')],
+      ['variant', shell('served by 1a2b3c4d5e6f7a8b')],
+      ['control', shell('served by 9f8e7d6c5b4a3f21')],
+      ['variant', shell('served by 1a2b3c4d5e6f7a8b')],
+    )
+    assert.equal(evaluateWorkerStructuralDiff(rr, KEY).passed, false, 'ABAB period-2 backend id')
+    const carry = reads(
+      ['control', shell('12:34:58')],
+      ['variant', shell('12:35:00')],
+      ['variant', shell('12:35:02')],
+      ['control', shell('12:35:58')],
+    )
+    assert.equal(evaluateWorkerStructuralDiff(carry, KEY).passed, false, 'ABBA clock carry')
+    const banner = reads(
+      ['control', shell('Tip: alpha the beta')],
+      ['variant', shell('Tip: red of blue')],
+      ['variant', shell('Tip: green of pink')],
+      ['control', shell('Tip: gamma the delta')],
+    )
+    assert.equal(evaluateWorkerStructuralDiff(banner, KEY).passed, false, 'slot-straddling banner')
+    // Twin: a stable separator keeps a real delta next to a rotating banner as evidence.
+    const twin = reads(
+      ['control', shell('Tip: alpha the beta') + '<p>stock: yes</p>'],
+      ['variant', shell('Tip: red of blue') + '<p>stock: no</p>'],
+      ['variant', shell('Tip: green of pink') + '<p>stock: no</p>'],
+      ['control', shell('Tip: gamma the delta') + '<p>stock: yes</p>'],
+    )
+    assert.equal(evaluateWorkerStructuralDiff(twin, KEY).passed, true, 'separated real delta')
   })
 
   it('structural twin: a real row delta still confirms while the clock ticks', () => {
@@ -266,8 +295,8 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       reads(
         ['control', page('14時03分')],
         ['variant', page('14時04分', '在庫なし')],
-        ['control', page('14時04分')],
         ['variant', page('14時04分', '在庫なし')],
+        ['control', page('14時04分')],
       ),
       KEY,
     )

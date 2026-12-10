@@ -17,6 +17,7 @@ import {
   hunkTokens,
   unexplainedDrift,
   unicodeTokens,
+  type DriftRead,
 } from '../../core/text/unicode-tokens.ts'
 
 const STRUCTURAL_REDACTED_RE = /\[redacted(?::[^\]]{1,160})?\]/gi
@@ -61,12 +62,9 @@ export function structuralDiffNormalized(
   }
   const a = unicodeTokens(normalizedA)
   const b = unicodeTokens(normalizedB)
-  const left = { tokens: a, slots: [] }
-  const right = { tokens: b, slots: [] }
-  const delta = unexplainedDrift(left, right)
+  const delta = unexplainedDrift({ tokens: a, slots: [] }, { tokens: b, slots: [] })
   // Over the alignment ceiling every token of both sides is reported (fail toward "changed", never "equal").
-  const changed =
-    delta.kind === 'compared' ? hunkTokens(left, right, delta.unexplained) : [...a, ...b]
+  const changed = delta.kind === 'compared' ? hunkTokens(a, b, delta.unexplained) : [...a, ...b]
   const limit = Number.isFinite(maxTokens) ? Math.max(0, Math.floor(maxTokens)) : 32
   return {
     similarity: responseSimilarity(normalizedA, normalizedB),
@@ -95,25 +93,39 @@ export type StructuralDifferentialAssessment =
   /** Non-integer or duplicate `seq`: send order is unknown. */
   | { readonly kind: 'malformed_reads' }
   | { readonly kind: 'insufficient_reads'; readonly control: number; readonly variant: number }
-  /** Every read of one arm precedes every read of the other, so a moving clock can fake the delta. */
+  /** Arm spans do not overlap, or no arm has two back-to-back reads: per-arm-constant noise could fake the delta. */
   | { readonly kind: 'not_interleaved' }
   /** A drift or cross alignment exceeded `RESPONSE_DIFF_MAX_TOKENS` (fail closed). */
   | { readonly kind: 'over_ceiling' }
   | {
       readonly kind: 'compared'
       readonly rounds: number
-      /** No difference survives the drift slots of either arm. */
+      /** No round has a difference outside drift slots. */
       readonly normalizedEqual: boolean
-      /** Share of first-read tokens that match or sit in drift-explained hunks. */
+      /** Round-0 share of tokens outside evidence hunks. */
       readonly similarity: number
-      /** Distinct tokens of the unexplained hunks (sorted). */
+      /** Distinct evidence tokens present in EVERY round (sorted). */
       readonly delta: readonly string[]
     }
 
+/** Each read annotated with the slots where it drifted against every other read of the same arm. */
+function annotateArm(bodies: readonly string[]): DriftRead[] | null {
+  const tokens = bodies.map(b => unicodeTokens(normalizeStructuralTokens(b)))
+  const out: DriftRead[] = []
+  for (let i = 0; i < tokens.length; i += 1) {
+    const drift = deriveRepeatDrift([tokens[i]!, ...tokens.filter((_, j) => j !== i)])
+    if (drift.kind === 'over_ceiling') return null
+    out.push(drift.reference)
+  }
+  return out
+}
+
 /**
- * Drift-masked control-vs-variant comparison. Requires >= 2 reads per arm whose send-order spans overlap
- * (`c v v c`, `c v c v`, never `c c v v`): with overlapping spans a monotone clock cannot stay constant within each arm
- * while differing between them, so it drifts inside an arm and its slot explains the cross difference.
+ * Drift-masked control-vs-variant comparison. Requires >= 2 reads per arm in host send order with overlapping arm
+ * spans AND at least one pair of back-to-back same-arm reads (`c v v c`; never `c c v v` or `c v c v`). Overlap means
+ * a monotone clock cannot stay constant within each arm while differing between them; the back-to-back pair defeats
+ * alternating (period-2, round-robin) noise. Each round's control/variant reads (by send order) are compared with
+ * their own drift slots, and the delta is the evidence (hunks not touching any slot) common to every round.
  */
 export function assessStructuralDifferential(
   reads: readonly StructuralRead[],
@@ -134,28 +146,28 @@ export function assessStructuralDifferential(
   ]
   const [firstC, lastC] = span('control')
   const [firstV, lastV] = span('variant')
-  if (!(firstC < lastV && firstV < lastC)) return { kind: 'not_interleaved' }
-  const tokensOf = (rs: readonly StructuralRead[]): string[][] =>
-    rs.map(r => unicodeTokens(normalizeStructuralTokens(r.body)))
-  const controlDrift = deriveRepeatDrift(tokensOf(controls))
-  const variantDrift = deriveRepeatDrift(tokensOf(variants))
-  if (controlDrift.kind === 'over_ceiling' || variantDrift.kind === 'over_ceiling') {
-    return { kind: 'over_ceiling' }
+  const backToBack = ordered.some((r, i) => i > 0 && ordered[i - 1]!.arm === r.arm)
+  if (!(firstC < lastV && firstV < lastC) || !backToBack) return { kind: 'not_interleaved' }
+  const c = annotateArm(controls.map(r => r.body))
+  const v = annotateArm(variants.map(r => r.body))
+  if (!c || !v) return { kind: 'over_ceiling' }
+  const rounds = Math.min(c.length, v.length)
+  let delta: string[] | null = null
+  let normalizedEqual = true
+  let similarity = 1
+  for (let i = 0; i < rounds; i += 1) {
+    const cross = unexplainedDrift(c[i]!, v[i]!)
+    if (cross.kind === 'over_ceiling') return { kind: 'over_ceiling' }
+    if (cross.unexplained.length > 0) normalizedEqual = false
+    const evidence = hunkTokens(c[i]!.tokens, v[i]!.tokens, cross.evidence)
+    if (i === 0) {
+      const total = c[0]!.tokens.length + v[0]!.tokens.length
+      similarity = total === 0 ? 1 : Number(((total - evidence.length) / total).toFixed(4))
+    }
+    const round = uniqueSorted(evidence)
+    delta = delta === null ? round : delta.filter(t => round.includes(t))
   }
-  const c0 = controlDrift.reference.tokens
-  const v0 = variantDrift.reference.tokens
-  const cross = unexplainedDrift(controlDrift.reference, variantDrift.reference)
-  if (cross.kind === 'over_ceiling') return { kind: 'over_ceiling' }
-  // Delta tokens exclude drift-slot positions; equality stays hunk-level (a hunk wider than its slot is unequal).
-  const changed = hunkTokens(controlDrift.reference, variantDrift.reference, cross.unexplained)
-  const total = c0.length + v0.length
-  return {
-    kind: 'compared',
-    rounds: Math.min(controls.length, variants.length),
-    normalizedEqual: cross.unexplained.length === 0,
-    similarity: total === 0 ? 1 : Number(((total - changed.length) / total).toFixed(4)),
-    delta: uniqueSorted(changed),
-  }
+  return { kind: 'compared', rounds, normalizedEqual, similarity, delta: delta ?? [] }
 }
 
 /**

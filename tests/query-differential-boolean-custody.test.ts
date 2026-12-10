@@ -55,9 +55,13 @@ function stampedTwin(opts: TwinOpts = {}) {
   }
   record('b', 'baseline', ROWS)
   const ids = ['b']
+  // ABBA host send order (t f | f t | ...), as the live prove loop sends; the kernel rejects non-nested rounds.
   for (let r = 1; r <= (opts.rounds ?? 2); r += 1) {
-    record(`t${r}`, 'true', ROWS)
-    record(`f${r}`, 'false', opts.hardened ? ROWS : EMPTY)
+    const arms = [
+      () => record(`t${r}`, 'true', ROWS),
+      () => record(`f${r}`, 'false', opts.hardened ? ROWS : EMPTY),
+    ]
+    for (const send of r % 2 ? arms : arms.reverse()) send()
     ids.push(`t${r}`, `f${r}`)
   }
   return { log, ids, runId, pair }

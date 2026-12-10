@@ -108,12 +108,14 @@ describe('C2 thin-client worker SDK', async () => {
       return json(res, 200, { ok: true })
     }
     if (url.pathname === '/diff') {
+      // A stable element separates the rotating nonce attribute from the content: a delta contiguous with a drift
+      // slot is ambiguous (never evidence) under the drift-only kernel.
       const nonce = randomUUID()
       const admin = !state.hardened && url.searchParams.get('view') === 'admin'
       res.writeHead(200, { 'content-type': 'text/html' })
       return res.end(admin
-        ? `<html><body data-request-id="${nonce}"><h1>Welcome administrator</h1><table id="panel"><tr><td>ledger</td></tr></table></body></html>`
-        : `<html><body data-request-id="${nonce}"><p>Access denied</p></body></html>`)
+        ? `<html><body data-request-id="${nonce}"><nav>Home</nav><h1>Welcome administrator</h1><table id="panel"><tr><td>ledger</td></tr></table></body></html>`
+        : `<html><body data-request-id="${nonce}"><nav>Home</nav><p>Access denied</p></body></html>`)
     }
     // Race fixture (conserved-balance contract): prove.race needs a host-executed `readRoute` for the
     // baseline/post/serial conservation check, and a mutating (non-GET) burst.

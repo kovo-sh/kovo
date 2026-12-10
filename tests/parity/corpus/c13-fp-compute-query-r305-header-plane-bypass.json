@@ -371,6 +371,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items?q=widget",
           "status": 200,
@@ -386,6 +387,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -400,6 +402,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -416,6 +419,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -430,6 +434,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -458,6 +463,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items?q=widget",
           "status": 200,
@@ -473,6 +479,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -487,6 +494,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -503,6 +511,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -517,6 +526,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?q=widget%20pred-same",
             "status": 200,
@@ -545,6 +555,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items",
           "status": 200,
@@ -561,6 +572,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items",
             "status": 200,
@@ -576,6 +588,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items",
             "status": 200,
@@ -593,6 +606,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items",
             "status": 200,
@@ -608,6 +622,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items",
             "status": 200,

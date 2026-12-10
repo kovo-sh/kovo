@@ -24,6 +24,8 @@ export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
 export interface QueryDiffExchange extends OutcomeExchange {
   readonly exchangeId: string
+  /** Host transcript send order; the four arms must be nested (ABBA) so per-polarity noise drifts. */
+  readonly seq: number
   readonly method: string
   readonly pathAndQuery: string
 }
@@ -48,6 +50,8 @@ const REASONS = {
   input_over_cap: 'response exceeds node/depth/byte cap or the token alignment ceiling',
   duplicate_exchange: 'baseline and all four arms must be distinct exchanges',
   route_mismatch: 'all arms must share method and path',
+  arms_not_nested:
+    'true/false arms must carry host send order nested ABBA (t1<f1<f2<t2 or f1<t1<t2<f2)',
   same_request_arms: 'true and false arms sent identical requests',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier arg is absent or a query-DSL expression',
@@ -182,7 +186,12 @@ interface Noise {
 }
 
 /** Equal modulo noise, a real difference, or past the token alignment ceiling (fail closed by the caller). */
-type Equivalence = 'equal' | 'differs' | 'over_cap'
+/**
+ * `equal` modulo noise; `differs` on a structural / JSON-leaf difference or a text hunk that touches no drift slot;
+ * `ambiguous` when every remaining text hunk touches a slot (neither equal nor evidence); `over_cap` past the token
+ * alignment ceiling (fail closed by the caller).
+ */
+type Equivalence = 'equal' | 'ambiguous' | 'differs' | 'over_cap'
 
 function equivalent(
   a: Fingerprint & { readonly id: string },
@@ -195,7 +204,18 @@ function equivalent(
   for (const k of b.leaves.keys()) if (!noise.paths.has(k) && !a.leaves.has(k)) return 'differs'
   const delta = unexplainedDrift(noise.text(a.id), noise.text(b.id))
   if (delta.kind === 'over_ceiling') return 'over_cap'
-  return delta.unexplained.length === 0 ? 'equal' : 'differs'
+  if (delta.unexplained.length === 0) return 'equal'
+  return delta.evidence.length > 0 ? 'differs' : 'ambiguous'
+}
+
+/**
+ * Nested (ABBA) send order: the inner same-polarity pair sits between the outer one, so a monotone value constant per
+ * polarity is constant overall, and alternating noise drifts inside the back-to-back inner pair.
+ */
+function nestedArms(p1: QueryDiffPair, p2: QueryDiffPair): boolean {
+  const [t1, f1, t2, f2] = [p1.trueStep, p1.falseStep, p2.trueStep, p2.falseStep].map(e => e.seq)
+  if (![t1, f1, t2, f2].every(n => Number.isSafeInteger(n))) return false
+  return (t1! < f1! && f1! < f2! && f2! < t2!) || (f1! < t1! && t1! < t2! && t2! < f2!)
 }
 
 /** Serialized view; unserializable -> per-arm unique sentinel. */
@@ -288,6 +308,7 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (!all.every(wellFormed)) return verdict('malformed_input', null, vc)
   if (new Set(all.map(e => e.exchangeId)).size !== all.length)
     return no('duplicate_exchange', p2.trueStep)
+  if (!nestedArms(p1, p2)) return no('arms_not_nested', p2.trueStep)
   const off = all.find(e => routeKey(e) !== routeKey(base))
   if (off) return no('route_mismatch', off)
   const pairs = [p1, p2]

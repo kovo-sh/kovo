@@ -250,8 +250,17 @@ export type DriftDelta =
       readonly kind: 'compared'
       /** Hunks neither side's drift slots explain (empty = equal modulo drift). */
       readonly unexplained: readonly TokenHunk[]
+      /**
+       * Unexplained hunks that neither overlap nor touch a drift slot on their side. A slot is only a lower bound on
+       * the drifting region (repeats can agree on part of a dynamic value), so a hunk contiguous with a slot is
+       * ambiguous: it is never equality, and never evidence of a delta either.
+       */
+      readonly evidence: readonly TokenHunk[]
     }
   | { readonly kind: 'over_ceiling' }
+
+const touchesSlot = (slots: readonly DriftSlot[], start: number, end: number): boolean =>
+  slots.some(s => s.start <= end && start <= s.end)
 
 /**
  * Differences between two drift-annotated reads that drift does not explain. A hunk is explained when it lies inside
@@ -268,27 +277,23 @@ export function unexplainedDrift(left: DriftRead, right: DriftRead): DriftDelta 
       !slotExplains(right.slots, h.rightStart, h.rightEnd, leftWidth)
     )
   })
-  return { kind: 'compared', unexplained }
+  const evidence = unexplained.filter(
+    h =>
+      !touchesSlot(left.slots, h.leftStart, h.leftEnd) &&
+      !touchesSlot(right.slots, h.rightStart, h.rightEnd),
+  )
+  return { kind: 'compared', unexplained, evidence }
 }
 
-const inSlot = (slots: readonly DriftSlot[], at: number): boolean =>
-  slots.some(s => s.start <= at && at < s.end)
-
-/**
- * Tokens of `hunks` (left side first, in order) minus positions inside either side's drift slots: an unexplained
- * hunk that merged a drifting value with an adjacent real change reports only the real change.
- */
+/** Tokens on both sides of `hunks` (left side first), in order. */
 export function hunkTokens(
-  left: DriftRead,
-  right: DriftRead,
+  left: readonly string[],
+  right: readonly string[],
   hunks: readonly TokenHunk[],
 ): string[] {
   const out: string[] = []
   for (const h of hunks) {
-    for (let i = h.leftStart; i < h.leftEnd; i += 1)
-      if (!inSlot(left.slots, i)) out.push(left.tokens[i]!)
-    for (let j = h.rightStart; j < h.rightEnd; j += 1)
-      if (!inSlot(right.slots, j)) out.push(right.tokens[j]!)
+    out.push(...left.slice(h.leftStart, h.leftEnd), ...right.slice(h.rightStart, h.rightEnd))
   }
   return out
 }

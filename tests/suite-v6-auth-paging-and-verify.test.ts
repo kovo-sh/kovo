@@ -829,11 +829,13 @@ describe('v6-sdk-helpers', () => {
       return json(res, 200, { ok: true })
     }
     if (url.pathname === '/diff') {
+      // A stable element separates the rotating nonce attribute from the content: a delta contiguous with a drift
+      // slot is ambiguous (never evidence) under the drift-only kernel.
       const view = url.searchParams.get('view') ?? 'user'
       if (fixtureState.diffHardened || view !== 'admin') {
-        return html(res, 200, `<html><body data-request-id="${nonce}"><p>Access denied</p></body></html>`)
+        return html(res, 200, `<html><body data-request-id="${nonce}"><nav>Home</nav><p>Access denied</p></body></html>`)
       }
-      return html(res, 200, `<html><body data-request-id="${nonce}"><h1>Welcome administrator</h1><table id="admin-panel"><tr><td>ledger-secret</td></tr></table></body></html>`)
+      return html(res, 200, `<html><body data-request-id="${nonce}"><nav>Home</nav><h1>Welcome administrator</h1><table id="admin-panel"><tr><td>ledger-secret</td></tr></table></body></html>`)
     }
     if (url.pathname === '/timing') {
       const requested = Number(url.searchParams.get('ms') ?? '0')
@@ -3027,10 +3029,14 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
 
   test('drift-masked structural differential ignores rotating tokens but detects a real field delta', () => {
     const reads = (control: readonly string[], variant: readonly string[]) =>
-      control.flatMap((c, i) => [
-        { arm: 'control' as const, seq: 4 * i + 1, body: c },
-        { arm: 'variant' as const, seq: 4 * i + 2, body: variant[i]! },
-      ])
+      // ABBA host send order (c v v c ...), as the live prove loop sends.
+      control.flatMap((c, i) => {
+        const pair = [
+          { arm: 'control' as const, body: c },
+          { arm: 'variant' as const, body: variant[i]! },
+        ]
+        return (i % 2 ? pair.reverse() : pair).map((r, j) => ({ ...r, seq: 2 * i + j + 1 }))
+      })
     const shells = (role: string, n: number) => Array.from({ length: n }, () => bigShell(randomUUID(), role))
     // No key-name / shape masking: a lone pair of reads keeps the rotating nonce + request id as changed tokens.
     assert.notEqual(structuralSimilarity(bigShell(randomUUID(), 'admin'), bigShell(randomUUID(), 'admin')), 1)

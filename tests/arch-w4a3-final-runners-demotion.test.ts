@@ -195,7 +195,7 @@ const seqReads = (...arms: ReadonlyArray<readonly ['control' | 'variant', string
 test('W4-A3.2: rotating request ids / timestamps never fake a structural differential', () => {
   const bodies = ['w4a3_sd_ctl_1', 'w4a3_sd_var_1', 'w4a3_sd_ctl_2', 'w4a3_sd_var_2']
     .map(id => corpusCase.exchanges.find(e => e.id === id)!.body)
-  const reads = seqReads(['control', bodies[0]!], ['variant', bodies[1]!], ['control', bodies[2]!], ['variant', bodies[3]!])
+  const reads = seqReads(['control', bodies[0]!], ['variant', bodies[1]!], ['variant', bodies[3]!], ['control', bodies[2]!])
   const assessed = assessStructuralDifferential(reads)
   assert.equal(assessed.kind, 'compared')
   assert.equal(assessed.kind === 'compared' && assessed.normalizedEqual, true, 'rotating values sit in drift slots')
@@ -551,13 +551,13 @@ test('W4-A3.6 (R3-05 review): composite script verdict rejects empty nonces, exe
 test('W4-A3.6 (R3-05 review): structural-diff and response-similarity fail closed on NaN/Infinity thresholds, empty digestKey, and prototype keys', () => {
   const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
   const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
-  const reads = seqReads(['control', ctl], ['variant', vrt], ['control', ctl], ['variant', vrt])
+  const reads = seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl])
   assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k' }).passed, true, 'the twin with sane thresholds confirms')
   assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: '' }).passed, false)
   assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
   assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
   assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
-  const same = seqReads(['control', ctl], ['variant', ctl], ['control', ctl], ['variant', ctl])
+  const same = seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl])
   assert.equal(evaluateWorkerStructuralDiff(same, { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
   const single = seqReads(['control', ctl], ['variant', vrt])
   assert.equal(evaluateWorkerStructuralDiff(single, { digestKey: 'k' }).outcome, 'insufficient_reads')

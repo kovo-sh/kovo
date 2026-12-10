@@ -215,8 +215,8 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   const htmlB = '<form><input type="hidden" name="csrf_token" value="rot-beta-222"><span>Hello</span></form>'
   // No key-name masking: a lone pair keeps the rotated hidden value; interleaved repeat reads explain it as drift.
   assert.equal(structuralDiff(htmlA, htmlB).normalizedEqual, false)
-  const driftReads = [htmlA, htmlB, htmlB, htmlA].map((body, i) => ({
-    arm: i % 2 ? ('variant' as const) : ('control' as const),
+  const driftReads = [htmlA, htmlB, htmlA, htmlB].map((body, i) => ({
+    arm: i === 1 || i === 2 ? ('variant' as const) : ('control' as const),
     seq: i,
     body,
   }))

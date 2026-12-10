@@ -645,20 +645,15 @@ async function settleQueryDifferential(
   let pair2TrueEx = resolved.pair2TrueEx
   let pair2FalseEx = resolved.pair2FalseEx
   if (!pair2TrueEx || !pair2FalseEx) {
-    if (resolved.freshOperandReplay) {
-      const prev = resolved.freshOperandReplay
-      const fresh = mintBooleanOperandsRecord(state, usedPlaintexts, prev.format)
-      pair2TrueEx = await replayArm(trueEx, [
-        [prev.aHandle, fresh.aHandle],
-        [prev.bEqualHandle, fresh.bEqualHandle],
-      ])
-      pair2FalseEx = await replayArm(falseEx, [
-        [prev.aHandle, fresh.aHandle],
-        [prev.bUnequalHandle, fresh.bUnequalHandle],
-      ])
-    } else {
-      ;[pair2TrueEx, pair2FalseEx] = [await replayArm(trueEx), await replayArm(falseEx)]
-    }
+    const prev = resolved.freshOperandReplay
+    const fresh = prev && mintBooleanOperandsRecord(state, usedPlaintexts, prev.format)
+    const swaps = (key: 'bEqualHandle' | 'bUnequalHandle'): [string, string][] =>
+      prev && fresh ? (['aHandle', key] as const).map(k => [prev[k], fresh[k]]) : []
+    const t = () => replayArm(trueEx, swaps('bEqualHandle'))
+    const f = () => replayArm(falseEx, swaps('bUnequalHandle'))
+    // Nested (ABBA) send order: pair 2 mirrors pair 1 (the kernel rejects `arms_not_nested`).
+    if (trueEx.seq < falseEx.seq) [pair2FalseEx, pair2TrueEx] = [await f(), await t()]
+    else [pair2TrueEx, pair2FalseEx] = [await t(), await f()]
   }
 
   const baseline = toQueryDiffExchange(baselineEx)
@@ -746,10 +741,11 @@ async function* untriedBooleanStyleReplays(
       [rec.trueHandle, fresh.trueHandle],
       [rec.falseHandle, fresh.falseHandle],
     ] as const
-    const arms: RecordedRoundExchange[] = []
-    for (const src of [trueEx, falseEx, trueEx, falseEx])
-      arms.push(await replayExchange(ctx.core, state, src, swaps))
-    yield { style, arms }
+    const sent: RecordedRoundExchange[] = []
+    // Sent nested (t f f t); settled as [t1, f1, t2, f2].
+    for (const src of [trueEx, falseEx, falseEx, trueEx])
+      sent.push(await replayExchange(ctx.core, state, src, swaps))
+    yield { style, arms: [sent[0]!, sent[1]!, sent[3]!, sent[2]!] }
   }
 }
 
