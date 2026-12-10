@@ -342,7 +342,9 @@ describe('ex21 WebSocket feed: equal statuses, diverging response leaves across 
       lineOf(hint, 'wire:'),
       /roundDiff step 2 GET \/api\/realtime: status 101, leaves \[\+type,-event\.note\.body\]/,
     )
-    assert.match(hint, /verdict: fix_script/)
+    // No host-derived correction (statuses match) -> never `fix_script`; the lattice reads the code as a refutation.
+    assert.equal(lineOf(hint, 'fix:'), '')
+    assert.match(hint, /verdict: target_refuted/)
   })
 })
 

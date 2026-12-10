@@ -42,10 +42,9 @@ import {
   proveWireDiffOf,
   renderProveWireDiff,
   scriptPathOf,
-  type VisibilityLeaf,
   visibilityLeafOf,
-  PUBLIC_ANCHOR_PIVOT,
 } from './prove-wire-diff.ts'
+import { proveVerdictOf, type ProveVerdict } from './prove-verdict-category.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -616,18 +615,16 @@ function roundObservationOf(record: RejectedRoundRecord): string {
   ].join(', ')
 }
 
-/** Raw factual signal for the author's next move (never a forced stop). */
-type ProveVerdictCategory = 'fix_script' | 'target_enforced_pivot' | 'wrong_oracle_pivot'
-
 /**
  * `ProveDiagnosticV2`: the 3-part diagnostic plus the registry `contractChecklist`, the secret-free `wireDiff`
- * and a `verdictCategory`. `fix` is empty (and not rendered) when the host cannot establish a concrete correction.
+ * and a lattice-driven `verdict`. `fix` is empty (and not rendered) when the host cannot establish a concrete correction.
  */
 interface ProveDiagnosticV2 extends ProveDiagnostic {
   readonly contractChecklist: ContractChecklist
   /** Rendered, bounded wire diff (`''` when no section applies). */
   readonly wireDiff: string
-  readonly verdictCategory: ProveVerdictCategory
+  /** Lattice-driven next-move verdict (`prove-verdict-category.ts`). */
+  readonly verdict: ProveVerdict
 }
 
 /** Fix lines derived from the structured rejection facts (never from reason-code text). */
@@ -685,22 +682,6 @@ function fixLinesOf(
   return lines
 }
 
-/**
- * `fix_script` whenever the host holds a concrete script correction; else `wrong_oracle_pivot` (rendered with
- * `PUBLIC_ANCHOR_PIVOT`) when the kernel's publicness predicates flag an anchor key (public/shared, not tenant-
- * private), else `target_enforced_pivot` when the probe was denied (401 / 403 / 404); otherwise `fix_script`.
- */
-function verdictCategoryOf(
-  fix: readonly string[],
-  visibility: VisibilityLeaf | null,
-  probe: RecordedProveExchange | undefined,
-): ProveVerdictCategory {
-  if (fix.length > 0) return 'fix_script'
-  if (visibility) return 'wrong_oracle_pivot'
-  if (probe && [401, 403, 404].includes(probe.status)) return 'target_enforced_pivot'
-  return 'fix_script'
-}
-
 /** The `hint`-embedded text of a `ProveDiagnostic`, each line clipped to the console line budget. */
 function renderProveDiagnostic(
   d: ProveDiagnostic,
@@ -721,7 +702,7 @@ function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
-    `verdict: ${d.verdictCategory === 'wrong_oracle_pivot' ? PUBLIC_ANCHOR_PIVOT : d.verdictCategory}`,
+    `verdict: ${d.verdict.line}`,
   ])
 }
 
@@ -776,7 +757,7 @@ function proveDiagnosticV2Of(
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
-    verdictCategory: verdictCategoryOf(fix, visibility, probe),
+    verdict: proveVerdictOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
   }
 }
 
