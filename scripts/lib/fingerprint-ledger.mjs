@@ -75,9 +75,16 @@ export function fingerprintOf(f, flag = '--record-finding') {
   throw fail(`${flag}: needs a non-empty \`id\` or \`file\` + \`symbol\` + \`class\``)
 }
 
-const FINDING_FIELDS = Object.freeze(
-  ['file', 'symbol', 'class', 'line', 'severity', 'lens', 'summary', 'fixBranch'],
-)
+const FINDING_FIELDS = Object.freeze([
+  'file',
+  'symbol',
+  'class',
+  'line',
+  'severity',
+  'lens',
+  'summary',
+  'fixBranch',
+])
 
 /** Upsert one finding by fingerprint; status / fixBranch transitions append to its `history`. */
 export function recordFinding({ ledgerPath, finding }) {
@@ -85,7 +92,8 @@ export function recordFinding({ ledgerPath, finding }) {
   const id = fingerprintOf(explicit ? { ...finding, id: explicit } : finding)
   const status = finding.status ?? 'open'
   const statuses = [...OPEN_STATUSES, ...CLOSED_STATUSES]
-  if (!statuses.includes(status)) throw fail(`--record-finding: status must be ${statuses.join('|')}`)
+  if (!statuses.includes(status))
+    throw fail(`--record-finding: status must be ${statuses.join('|')}`)
   const ledger = loadLedger(ledgerPath)
   const prev = isObj(ledger.findings[id]) ? ledger.findings[id] : null
   const at = new Date().toISOString()
@@ -98,7 +106,13 @@ export function recordFinding({ ledgerPath, finding }) {
   if (transitioned) entry.history.push({ at, status, fixBranch: entry.fixBranch })
   ledger.findings[id] = entry
   saveLedger(ledgerPath, ledger)
-  return { action: 'RECORDED_FINDING', fingerprint: id, created: !prev, transitioned, finding: entry }
+  return {
+    action: 'RECORDED_FINDING',
+    fingerprint: id,
+    created: !prev,
+    transitioned,
+    finding: entry,
+  }
 }
 
 /** Runs git; returns stdout, or `null` on failure when `soft` (else throws an exit-2 error). */

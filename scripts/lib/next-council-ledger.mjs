@@ -264,7 +264,9 @@ export function countCouncils(prioritiesState, ledger, nowMs = Date.now()) {
       isDeliberating(p) && nowMs - (isoMs(p.updatedAt) ?? isoMs(p.createdAt) ?? nowMs) <= windowMs,
   )
   const codingCouncils = prioritiesState.activePlanIds.length + launched.length
-  const stale = launched.filter(p => nowMs - (isoMs(p.updatedAt) ?? isoMs(p.createdAt) ?? nowMs) > windowMs)
+  const stale = launched.filter(
+    p => nowMs - (isoMs(p.updatedAt) ?? isoMs(p.createdAt) ?? nowMs) > windowMs,
+  )
   const staleLaunchedCouncils = stale.map(p => String(p.planId ?? p.id)).sort(cmpStr)
   return { codingCouncils, deliberatingCouncils: deliberating.length, staleLaunchedCouncils }
 }

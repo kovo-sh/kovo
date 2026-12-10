@@ -628,7 +628,8 @@ export function renderSummary(r) {
     lines.push(`  refresh: ${r.refreshPlan.map(p => `${p.app}@${p.node ?? '?'}`).join(' ')}`)
   }
   const staleLaunched = r.signals?.staleLaunchedCouncils ?? []
-  if (staleLaunched.length) lines.push(`  stale launched (not in priorities.md): ${staleLaunched.join(' ')}`)
+  if (staleLaunched.length)
+    lines.push(`  stale launched (not in priorities.md): ${staleLaunched.join(' ')}`)
   if (r.action === 'AUTO_BL_AUDIT')
     lines.push(`  bl-audit: src/server/${r.recommendedCluster} -> ${r.researchRoom}`)
   if (r.action === 'RECOMMEND_TRAJECTORY_AUDIT')
