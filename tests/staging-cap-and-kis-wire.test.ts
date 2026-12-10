@@ -82,7 +82,7 @@ function memoryStore(): KisStoreLike & { rows: KernelInputSnapshotRow[] } {
   return {
     rows,
     insertKernelInputSnapshot(r) {
-      const row = { ...r, id: `kis_${rows.length + 1}`, createdAt: '2026-12-04T00:00:00.000Z' } as KernelInputSnapshotRow
+      const row = { ...r, id: `kis_${rows.length + 1}`, attemptIndex: rows.length, createdAt: '2026-12-04T00:00:00.000Z' }
       rows.push(row)
       return row
     },
@@ -96,7 +96,7 @@ test('flow_canary: kisSink persists one redacted, hydratable KernelInputSnapshot
   const results: V11KisPersistResult[] = []
   const baseline = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog()))
   const wired = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), {
-    store, runId: 'run_kis', attemptIndex: 7, opId: 'GET /api/docs/{id}', onResult: r => results.push(r),
+    store, runId: 'run_kis', opId: 'GET /api/docs/{id}', onResult: r => results.push(r),
   }))
   assert.equal(baseline.confirmed, true, baseline.reason)
   assert.deepEqual(wired, baseline, 'diagnostic capture must never change the adjudication')
@@ -104,7 +104,7 @@ test('flow_canary: kisSink persists one redacted, hydratable KernelInputSnapshot
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!
   assert.equal(row.runId, 'run_kis')
-  assert.equal(row.attemptIndex, 7)
+  assert.equal(row.attemptIndex, 0, 'the store allocates the per-run attempt index')
   assert.equal(row.oracle, 'flow_canary')
   assert.equal(row.outcome, 'confirmed')
   assert.equal(row.opId, 'GET /api/docs/{id}')
@@ -132,7 +132,7 @@ test('intra_tenant_rbac_bfla: kisSink persists an access_control snapshot for a 
     { seq: 1, exchangeId: 'ex_rbac_probe', actor: 'org_a_owner', status: 200, method: 'DELETE', pathAndQuery: '/api/members/m_2',
       requestHeaders: authed, rawRequestBody: null, rawResponseBody: '{"ok":true}' },
   ])
-  const out = evaluateV11Claim({ oracle: 'intra_tenant_rbac', probeExchangeId: 'ex_rbac_probe' }, ctxOf(log, { store, runId: 'run_rbac', attemptIndex: 0 }))
+  const out = evaluateV11Claim({ oracle: 'intra_tenant_rbac', probeExchangeId: 'ex_rbac_probe' }, ctxOf(log, { store, runId: 'run_rbac' }))
   assert.equal(out.confirmed, false)
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!
@@ -147,7 +147,7 @@ test('KIS persistence is best-effort: a throwing store or callback never fails t
   const baseline = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog()))
   const results: V11KisPersistResult[] = []
   const broken: KisStoreLike = { insertKernelInputSnapshot() { throw new TypeError('database is locked') } }
-  const out = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), { store: broken, runId: 'run_x', attemptIndex: 1, onResult: r => results.push(r) }))
+  const out = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), { store: broken, runId: 'run_x', onResult: r => results.push(r) }))
   assert.deepEqual(out, baseline)
   assert.deepEqual(results, [{ saved: false, oracle: 'flow_canary', reason: 'persist_failed', errorName: 'TypeError' }])
 
@@ -156,10 +156,10 @@ test('KIS persistence is best-effort: a throwing store or callback never fails t
   const onWarning = (w: Error & { code?: string }): void => { warnings.push(`${w.code}:${w.message}`) }
   process.on('warning', onWarning)
   try {
-    assert.deepEqual(evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), { store: broken, runId: 'run_x', attemptIndex: 2 })), baseline)
+    assert.deepEqual(evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), { store: broken, runId: 'run_x' })), baseline)
     const store = memoryStore()
     const throwingCb = evaluateV11Claim(FLOW_CLAIM, ctxOf(flowLog(), {
-      store, runId: 'run_x', attemptIndex: 3, onResult: () => { throw new RangeError('callback bug') },
+      store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') },
     }))
     assert.deepEqual(throwingCb, baseline)
     assert.equal(store.rows.length, 1)

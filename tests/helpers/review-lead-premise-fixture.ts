@@ -88,7 +88,7 @@ export function strippedSnapshotRow() {
     })),
   })
   return {
-    attemptIndex: 0,
+    id: 'kis-premise-0',
     outcome: 'rejected',
     snapshotJson: JSON.stringify(snap),
     reasonCode: verdict.rejectedBy,

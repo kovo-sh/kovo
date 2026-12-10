@@ -98,7 +98,6 @@ export type V11KisPersistResult =
 export interface V11KisSink {
   readonly store: KisStoreLike
   readonly runId: string
-  readonly attemptIndex: number
   readonly opId?: string | null
   /** Structured persist outcome; when absent, failures surface as a secret-free `process.emitWarning`. */
   readonly onResult?: (result: V11KisPersistResult) => void
@@ -118,7 +117,7 @@ export function persistV11Kis(
     const personas: KisPersona[] = [...ctx.personas].map(([handle, p]) => ({
       handle, tenantRef: p.tenantRef ?? null, role: typeof p.privilege === 'string' && p.privilege.trim() ? p.privilege : null,
     }))
-    const saved = saveKernelInputSnapshot(sink.store, capture(personas), { runId: sink.runId, attemptIndex: sink.attemptIndex })
+    const saved = saveKernelInputSnapshot(sink.store, capture(personas), { runId: sink.runId })
     result = saved.saved
       ? { saved: true, oracle, snapshotId: saved.row.id }
       : { saved: false, oracle, reason: saved.reason, bytes: saved.bytes }
