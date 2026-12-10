@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createServer as createH2Server, type ServerHttp2Session } from 'node:http2'
+import { createServer as createH2Server, type ServerHttp2Session, type ServerHttp2Stream } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import test, { after, before, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -46,7 +46,7 @@ h2Server.on('session', s => {
   h2Sessions.add(s)
   s.once('close', () => h2Sessions.delete(s))
 })
-h2Server.on('stream', stream => {
+h2Server.on('stream', (stream: ServerHttp2Stream) => {
   stream.resume()
   stream.on('end', () => {
     stream.respond({ ':status': 200, 'content-type': 'application/json' })
