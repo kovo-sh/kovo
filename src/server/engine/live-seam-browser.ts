@@ -9,17 +9,26 @@ import {
   bindScopedBrowserGrant,
   type ScopedBrowserRuntime,
 } from '../boundary/browser/scoped-browser-grant.ts'
-import type { Grant } from '../boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../boundary/transport/broker.ts'
 
-/** The run's ONE `ScopedBrowser`, grant-bound to the approved origins; leases never close it (the run releases it). */
+/**
+ * The run's ONE `ScopedBrowser`, grant-bound to the approved origins; leases never close it (the run releases it).
+ * `recordExchange` is the run's canonical exchange recorder: every rendered-visit exchange persists through it.
+ */
 export function bindLiveSeamBrowser(
   browser: ScopedBrowser | null,
   grant: Grant,
   origins: readonly string[],
+  recordExchange: (exchange: BrokerExchangeResult) => string,
 ): ScopedBrowserRuntime | null {
   if (!browser) return null
   const port = createBrowserPort({
     openBrowser: async () => ({ browser, close: async () => undefined }),
   })
-  return bindScopedBrowserGrant({ port, grant, allowedOrigins: origins })
+  return bindScopedBrowserGrant({
+    port,
+    grant,
+    allowedOrigins: origins,
+    onExchange: recordExchange,
+  })
 }

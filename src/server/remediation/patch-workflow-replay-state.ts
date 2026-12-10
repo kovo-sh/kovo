@@ -10,6 +10,7 @@ import type { CompositeProofReceipt, HostTranscriptEntry } from '../composite-re
 import type { HostExchangeFact } from '../host-fact-log.ts'
 import type { ImpactStep } from '../proof-receipt.ts'
 import type { BrokerExchange } from '../storage/store-session.ts'
+import { recordWireExchange } from '../verify/exchange-recorder.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../verify/replay/composite-grant-helpers.ts'
 import {
   extractResponseSlotTokens,
@@ -176,22 +177,12 @@ export function createBrokerReplayRunnerState(
     if (typeof customId === 'string' && customId.trim()) return customId
     if (ctx.storage && ctx.runId && ctx.assignmentId) {
       try {
-        const saved = ctx.storage.recordExchange({
-          runId: ctx.runId,
+        // Canonical row shape (request-body projection, principal fingerprint, quiesce stamp) via the ONE recorder.
+        const saved = recordWireExchange(ctx.storage, {
+          run: { id: ctx.runId, scopeRevision: runScopeRev },
           assignmentId: ctx.assignmentId,
-          scopeRevision: runScopeRev,
-          origin: res.origin,
-          finalOrigin: res.finalOrigin,
-          redirectOrigins: res.redirectOrigins,
-          method: res.method,
-          pathAndQuery: res.pathAndQuery,
-          personaHandle: res.personaHandle ?? null,
-          status: res.status,
-          mediaType: res.mediaType,
-          reqHeaders: res.reqHeaders,
-          respHeaders: res.respHeaders,
-          body: res.body,
-          durationMs: res.durationMs,
+          exchange: res,
+          secrets: ctx.grant.secrets ?? [],
         })
         return saved.id
       } catch {
