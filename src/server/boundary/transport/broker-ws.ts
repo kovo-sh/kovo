@@ -48,6 +48,12 @@ export interface BrokerWebsocketRequest {
    * caller offer; the init + subscribe frames pass the same admission as `sendMessages`.
    */
   graphqlSubscription?: GraphqlWsSubscriptionPlan
+  /**
+   * C47-MWPI: the caller's held `EXCLUSIVE_PROVE` quiesce lease (`acquireQuiesceLease` worker + token) on `origin`: the
+   * upgrade re-enters it rather than waiting out its own hold (`BrokerHttpRequest.leaseToken` parity). Absent = a
+   * broker-owned per-hop lease that waits out any exclusive hold (explore / non-prove callers).
+   */
+  quiesceHold?: { readonly workerId: string; readonly leaseToken: string }
 }
 
 export interface BrokerWebsocketFrame {
@@ -205,6 +211,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   try {
     session = await WebSocketSession.connect(url, address, {
       egress: options.egress,
+      maxBufferedBytes: options.maxBytes,
       headers: options.headers,
       subprotocols: options.subprotocols,
       rejectUnauthorized: options.rejectUnauthorized,
@@ -471,14 +478,15 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
       },
       'rate-limit-lease': async ctx => {
         // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
-        // and counts as an in-flight origin mutation until its hop releases.
+        // and counts as an in-flight origin mutation until its hop releases; a caller-held lease is re-entered.
+        const hold = req.quiesceHold
         const quiesce = await this.enterOriginQuiesce({
           runKey: wsScopeRunKey,
           origins: [initialOrigin],
           mode: 'EXPLORE_MUTATION',
           mutating: true,
-          leaseToken: null,
-          workerId: 'broker:ws',
+          leaseToken: hold ? hold.leaseToken : null,
+          workerId: hold ? hold.workerId : 'broker:ws',
           signal: deadline,
           event: {
             kind: 'broker.quiesce.ws_gated',

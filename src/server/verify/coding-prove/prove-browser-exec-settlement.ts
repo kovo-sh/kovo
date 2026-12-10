@@ -77,13 +77,15 @@ export function recordBrowserAttestation(
 const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
 const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
 
-/** Kernel navigation of one recorded attestation; only a verified callback with the armed nonce is a witness. */
+/**
+ * Kernel navigation of one recorded attestation; only a verified callback with the armed nonce AND its host-observed
+ * source-frame provenance is a witness (the frame origin is never inferred from the page URL).
+ */
 function attestedNavigationOf(
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
 ): CustodyAttestedNavigation {
-  const frameOrigin = originOf(rec.finalUrl)
-  const verified = rec.attested && rec.attestedAtMs !== null && frameOrigin !== null
+  const cb = rec.callback
   return {
     navigationId: rec.navigationId,
     // One scoped-browser lease per navigation: its context never served the HTTP write.
@@ -99,13 +101,13 @@ function attestedNavigationOf(
     attestation: {
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
-      verified,
+      verified: cb !== null,
       // The host binding's own counters, never synthesised from `verified`.
       callbackCount: rec.callbackCount,
       rejectedAttempts: rec.rejectedAttempts,
       attestedSinks: [],
-      frameOrigin: verified ? frameOrigin : null,
-      attestedAt: verified ? rec.attestedAtMs : null,
+      frameOrigin: cb?.frameOrigin ?? null,
+      attestedAt: cb?.attestedAtMs ?? null,
     },
   }
 }
@@ -140,6 +142,10 @@ export function settleBrowserExecRound(
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
   if (twin !== null && twin.attestationNonce !== mint.nonce) {
     return reject('browser_exec_clean_twin_nonce_mismatch')
+  }
+  // Counted callbacks without the verified callback's frame provenance cannot be placed in a frame: fail closed.
+  if (probe.callbackCount > 0 && probe.callback === null) {
+    return reject('browser_exec_callback_provenance_missing')
   }
 
   const write = state.exchanges

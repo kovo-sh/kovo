@@ -123,6 +123,8 @@ function runHook(
     JOB_EXIT: '0',
     JOB_LOG: log,
     JOB_NODE: 'local',
+    // The check is pool-placed (post-job-placement): pin it here so a dev host never ships fixtures to a node.
+    KOVO_POOL_OFF: '1',
     ...extraEnv,
   }
   const r = spawnSync(process.execPath, [SCRIPT, 'job-done', '--ctx', ctxFile], {

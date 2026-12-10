@@ -14,7 +14,8 @@
  * `git merge-tree --write-tree` of the branch against main; a conflict that survives the drivers prints
  * `merge-stream: PRECHECK_CONFLICT <files>` and exits 3 WITHOUT enqueueing (dispatch one rebase repair instead
  * of burning the train's re-queue budget).
- * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved / precheck error, 2 usage, 3 precheck conflict.
+ * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved / STILL_QUEUED (ticket not landed by the
+ * KOVO_MERGE_LOCK_WAIT_SEC deadline) / precheck error, 2 usage, 3 precheck conflict.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

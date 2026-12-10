@@ -20,10 +20,10 @@ import {
   type RawFactExchangeInput,
   verifyControlBeforeProbe,
 } from '../src/server/kernel/fact-graph/index.ts'
-import { encodeWsFramesJson } from '../src/server/protocol/index.ts'
 import {
   decodeProtocolRequest,
   decodeProtocolResponse,
+  encodeWsFramesJson,
 } from '../src/server/protocol/operation-ir.ts'
 import {
   buildSelfGrantGuardIndex,

@@ -70,7 +70,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "5b81ae4a501462748299b5486b0c198b48ac362d1485b83763b13903cc2ade2b"
+      "astFingerprint": "c05b673b04afdf11275150bb46866a43a1b793d7aa38bcec46b4c884d67a3e8d"
     },
     {
       "from": "src/server/subdomain-discovery.ts",
@@ -370,7 +370,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f969b40cdaa178ee2e86987b89dbf5a99f5931b4a855e301132489c5c6264276"
+      "astFingerprint": "08ba17d2c34a4462422262ee7b49b9cc4bf0d1ae50fd6ef1cefc158c37566d43"
     },
     {
       "from": "src/server/exec-board.ts",
@@ -386,7 +386,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "982c2b4ac26807f5c16f795e43480bc03666fa4b2bc7c63228d9012038ff2df8"
+      "astFingerprint": "97d460878256fe00b1f36402f2f0884bfb70b985a42a77406091f1fd7f00985c"
     },
     {
       "from": "src/server/exec-worker-runner.ts",

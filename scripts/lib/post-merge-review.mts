@@ -42,6 +42,8 @@ import {
   type FindingRecord,
   type LedgerRecord,
   type ReviewEventRecord,
+  type ReviewSkippedRecord,
+  type ReviewSkipReason,
   type Severity,
   appendLedger,
   ledgerPath,
@@ -248,6 +250,24 @@ export async function runPostMergeReview(
   return { reviewId, records: [...findings, done] }
 }
 
+/** Ledger an intentional skip so `--status` never reports the landing as a silent review gap. */
+export function recordReviewSkipped(
+  stateDir: string,
+  range: { base: string; head: string; landed: string[] },
+  reason: ReviewSkipReason,
+): void {
+  const rec: ReviewSkippedRecord = {
+    kind: 'review_skipped',
+    reviewId: reviewIdFor(range.base, range.head),
+    base: range.base,
+    head: range.head,
+    landed: range.landed,
+    reason,
+    ts: nowIso(),
+  }
+  appendLedger(ledgerPath(stateDir), [rec])
+}
+
 export interface StartResult {
   started: boolean
   reviewId: string
@@ -284,8 +304,10 @@ export function startPostMergeReview(
   }
   const ctx = { reviewId, base: range.baseSha, head: range.headSha, landed }
   const out = { ...ctx, closed, ...(closeError ? { closeError } : {}) }
-  if (!opus.changedProdFiles(range.repo, range.baseSha, range.headSha).length)
+  if (!opus.changedProdFiles(range.repo, range.baseSha, range.headSha).length) {
+    recordReviewSkipped(range.stateDir, ctx, 'no_prod_files')
     return { started: false, ...out, skipped: 'no_prod_files' }
+  }
   const ledger = ledgerPath(range.stateDir)
   const logPath = join(range.stateDir, 'merge-logs', `post-merge-review-${reviewId}.log`)
   appendLedger(ledger, [{ kind: 'review_started', ...ctx, ts: nowIso() }])

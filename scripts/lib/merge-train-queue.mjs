@@ -29,7 +29,8 @@
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
  *                                                  [--priority critical|normal] [--skip-check]
  *     Runs the pre-enqueue check (pre-enqueue-check.mts: graph-selected tests + tsc on the branch merged with
- *     current main) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for already-gated tickets.
+ *     current main, placed on the pool) first; a failure exits 1 without a ticket. `--skip-check` (logged) is for
+ *     already-gated tickets; a same-SHA re-enqueue of a queued / in-flight ticket skips it (`same_sha_ticket`).
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
@@ -50,6 +51,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { waitForTicket } from './merge-train-dag-wait.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
@@ -377,8 +379,8 @@ export async function coalesceSingleTicket({
 function settle(q, branch, sha, patch) {
   const e = q.entries.find(x => x.branch === branch)
   if (!e || e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
-  Object.assign(e, patch, { claimedBy: null, updatedAt: new Date().toISOString() })
-  return true
+  if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
+  return !!Object.assign(e, patch, { claimedBy: null, updatedAt: new Date().toISOString() })
 }
 
 export function markLanded(branch, sha, { file = queuePath(), landedSha = '' } = {}) {
@@ -690,6 +692,7 @@ export function spawnMergeBatchCycle(opts) {
 /**
  * Sweep cycles until the queue has nothing claimable: each cycle claims EVERY ready ticket into one
  * merge-batch pass; tickets that arrived while the gate ran are picked up by the very next cycle.
+ * Stops with CODE_STALE when merge-train code changed since load (lib/merge-train-code-freshness.mts).
  */
 export async function drainRollingTrain(opts, deps) {
   const cycles = []
@@ -697,6 +700,10 @@ export async function drainRollingTrain(opts, deps) {
     if (deps.stopped()) return { status: 'STOPPED', cycles }
     if (existsSync(deps.redLock))
       return { status: 'BLOCKED_RED_LOCK', redLock: describeRedLock(deps.redLock), cycles }
+    // Cycle boundary (flock released, claims settled): never claim with merge-train code that is now stale.
+    const code = (deps.codeFreshness ?? processCodeFreshness).check()
+    if (code.stale)
+      return { status: 'CODE_STALE', codeStale: { old: code.old, new: code.new }, cycles }
     for (const e of deps.discover ? deps.discover() : [])
       enqueueBranch(
         { branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) },
@@ -898,7 +905,15 @@ export async function cli(argv) {
     const sha =
       o.sha ||
       gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.branch}^{commit}`]).out
-    const check = { repoRoot: repo, branch: o.branch, sha, skip: o.skipCheck === true }
+    const current = readQueue().entries.find(e => e.branch === o.branch) ?? null // same-SHA bump: no re-check
+    const check = {
+      repoRoot: repo,
+      branch: o.branch,
+      sha,
+      skip: o.skipCheck === true,
+      stream: o.stream || o.branch,
+      ticket: current,
+    }
     if (!preEnqueueCheckCli(check, log)) return 1
     const ticket = {
       branch: o.branch,

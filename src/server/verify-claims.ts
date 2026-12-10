@@ -2650,6 +2650,13 @@ export function inferInjectionFamily(
   return matched.length === 0 ? null : matched.length === 1 ? matched[0]! : 'ambiguous'
 }
 
+/** Control noise matched on the response alone: a fail-closed stripped `null` must never hide it. */
+const ctrlFpNoise = (k: ImpactStep, f: InjectionFamily): boolean =>
+  matchStrippedInjectionFingerprint(
+    { ...k, pathAndQuery: '', requestJson: undefined, requestBody: '', requestHeaders: null },
+    f,
+  ) !== null
+
 function claimHasStrippedFingerprint(
   store: TranscriptStore,
   check: VerifyClaimCheck,
@@ -2678,12 +2685,7 @@ function claimHasStrippedFingerprint(
       step && !stepHasRedactedRequestPlane(step)
         ? matchStrippedInjectionFingerprint(step, family)
         : null
-    return Boolean(
-      fp &&
-      !ctrls.some(
-        k => k.route === step!.route && matchStrippedInjectionFingerprint(k, fp.family) !== null,
-      ),
-    )
+    return Boolean(fp && !ctrls.some(k => k.route === step!.route && ctrlFpNoise(k, fp.family)))
   })
 }
 
@@ -2913,12 +2915,7 @@ export function evaluateClaims(
       ctrls.length > 0 &&
       prbs.some(p => {
         const fp = matchStrippedInjectionFingerprint(p, null)
-        return Boolean(
-          fp &&
-          ctrls.some(
-            c => c.route === p.route && matchStrippedInjectionFingerprint(c, fp.family) !== null,
-          ),
-        )
+        return Boolean(fp && ctrls.some(c => c.route === p.route && ctrlFpNoise(c, fp.family)))
       })
     effClaimed =
       family || hasSelfEcho || hasFpNoise

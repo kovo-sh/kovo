@@ -19,6 +19,8 @@ export const MERGE_STATUS = Object.freeze({
   NOOP: 'NOOP',
   PASS: 'PASS',
   PASS_DRY_RUN: 'PASS_DRY_RUN',
+  /** Merge-train ticket still queued / in flight at the dispatcher's wait deadline: not landed. */
+  STILL_QUEUED: 'STILL_QUEUED',
   TRAIN_ABORTED: 'TRAIN_ABORTED',
   TRAIN_FAILED: 'TRAIN_FAILED',
   TRAIN_PARTIAL: 'TRAIN_PARTIAL',
