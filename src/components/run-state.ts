@@ -1,5 +1,6 @@
 import type { runData } from '../actions.ts'
-import type { ApprovalPolicy, BoardMemberState, BoardMessageKind, CapabilityTier, OwaspCategory, Phase, RunStatus } from '../domain.ts'
+import type { ApprovalPolicy, BoardMemberState, CapabilityTier, OwaspCategory, Phase, RunStatus } from '../domain.ts'
+import { toCanonicalRunStatus } from '../shared/run-status.ts'
 import type { IconName } from './run/icons.tsx'
 import { OWASP_CATEGORY_LABELS } from '../vuln-taxonomy.ts'
 
@@ -125,12 +126,10 @@ const LIFECYCLE_BY_STATUS: Record<RunStatus, RunLifecycle> = {
   failed: 'failed',
   complete: 'complete',
 }
-const LEGACY_LIFECYCLE: Record<string, RunLifecycle> = { queued: 'paused', completed: 'complete', canceled: 'stopped', cancelled: 'stopped' }
 
-/** Map any run status string (canonical or legacy alias) onto the six-state lifecycle. */
+/** Map any run status string (canonical or legacy alias, via `toCanonicalRunStatus`) onto the six-state lifecycle. */
 export function runLifecycleOf(status: string | null | undefined): RunLifecycle {
-  const s = String(status ?? '').trim().toLowerCase()
-  return (LIFECYCLE_BY_STATUS as Record<string, RunLifecycle>)[s] ?? LEGACY_LIFECYCLE[s] ?? 'stopped'
+  return LIFECYCLE_BY_STATUS[toCanonicalRunStatus(status)]
 }
 
 /** Canonical label for a run status ("waiting" → "Awaiting approval", "budget_paused" → "Paused"). */
@@ -232,18 +231,6 @@ export function formatUsd(amount: number) {
 /** Grouped integer counts for run metadata ("999,999"). Non-finite values read as 0. */
 export function formatCount(n: number) {
   return countFormatter.format(Number.isFinite(n) ? n : 0)
-}
-
-export const boardKindLabels: Record<BoardMessageKind, string> = {
-  brief: 'BRIEF',
-  claim: 'CLAIM',
-  handoff: 'HANDOFF',
-  lead: 'LEAD',
-  blocker: 'BLOCKER',
-  approval: 'APPROVAL',
-  verdict: 'VERDICT',
-  status: 'STATUS',
-  note: 'NOTE',
 }
 
 export const boardStateMeta: Record<BoardMemberState, { label: string; symbol: string; className: string }> = {
