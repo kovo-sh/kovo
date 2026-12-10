@@ -126,6 +126,27 @@ function normalizePublicBaseUrl(raw: string | undefined): string | null {
   }
 }
 
+/** `{port}` bind-time template as it survives `new URL()` (path percent-encoding; hex case varies). */
+const PUBLIC_URL_PORT_TEMPLATE = /%7bport%7d/i
+const PUBLIC_URL_PORT_TEMPLATE_ALL = /%7bport%7d/gi
+
+/** True when a normalized public base URL carries the `{port}` template awaiting the bound HTTP port. */
+function hasPublicBaseUrlPortTemplate(baseUrl: string): boolean {
+  return PUBLIC_URL_PORT_TEMPLATE.test(baseUrl)
+}
+
+/**
+ * Substitute the `{port}` template with the concrete bound HTTP port. Fails closed (throws) without a
+ * bound port so no callback URL is ever minted with a literal `{port}` / `%7Bport%7D` segment.
+ */
+function resolvePublicBaseUrlPortTemplate(baseUrl: string, boundPort: number | null): string {
+  if (!hasPublicBaseUrlPortTemplate(baseUrl)) return baseUrl
+  if (boundPort === null || !Number.isInteger(boundPort) || boundPort <= 0 || boundPort > 65_535) {
+    throw new Error('Canary public URL has a {port} template but no HTTP listener port is bound.')
+  }
+  return baseUrl.replace(PUBLIC_URL_PORT_TEMPLATE_ALL, String(boundPort))
+}
+
 export function resolveOobRelayProfile(
   config: OobPublicRelayConfig = {},
   env: Record<string, string | undefined> = process.env,
@@ -321,6 +342,8 @@ const oobRelayModule = {
   resolveOobRelayProfile,
   assertPublicProfileStartable,
   normalizePublicBaseUrl,
+  hasPublicBaseUrlPortTemplate,
+  resolvePublicBaseUrlPortTemplate,
 }
 registerOobRelayModule(oobRelayModule)
 

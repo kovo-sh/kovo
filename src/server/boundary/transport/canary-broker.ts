@@ -104,6 +104,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   protected readonly defaultStorage: Store | SecondOrderStore | undefined
   protected readonly now: () => number
   protected readonly oobRelayInstance: OobRelay
+  /** Configured public base still carrying the `{port}` template; resolved once the HTTP listener binds. */
+  private publicBaseUrlTemplate: string | null = null
 
   constructor(options: CanaryRelayOptions & {
     storage?: Store | SecondOrderStore
@@ -112,16 +114,29 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     super()
     this.defaultStorage = options.storage
     this.now = options.now ?? (() => Date.now())
-    this.publicBaseUrl = oobRelayModulePort().normalizePublicBaseUrl(
+    const configuredPublic = oobRelayModulePort().normalizePublicBaseUrl(
       process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
-    this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrl)
+    this.adoptPublicBaseUrl(configuredPublic)
+    this.dnsDomain = inferDnsDomain(options.dnsDomain, configuredPublic)
     this.configuredImdsBaseUrl = canaryImdsBaseUrl()
     const directory = options.oobDirectory ?? (isFullStore(options.storage) ? options.storage.directory : undefined)
     if (options.oobRelay) this.oobRelayInstance = options.oobRelay
     else {
       const { OobRelay } = oobRelayModulePort()
       this.oobRelayInstance = new OobRelay(canaryOobRelayOptions(options, directory))
+    }
+  }
+
+  /** Static bases apply as-is; a `{port}` template stays unresolved (no public base) until a port binds. */
+  private adoptPublicBaseUrl(base: string | null): void {
+    if (!base) return
+    if (oobRelayModulePort().hasPublicBaseUrlPortTemplate(base)) {
+      this.publicBaseUrlTemplate = base
+      this.publicBaseUrl = this.server ? oobRelayModulePort().resolvePublicBaseUrlPortTemplate(base, this.boundPort) : null
+    } else {
+      this.publicBaseUrlTemplate = null
+      this.publicBaseUrl = base
     }
   }
 
@@ -262,7 +277,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
   async startDnsListener(options: CanaryDnsListenerOptions = {}): Promise<CanaryListenerInfo> {
     if (options.dnsDomain) {
-      this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrl)
+      this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrlTemplate ?? this.publicBaseUrl)
     }
     if (this.dnsSocket) {
       return this.listenerInfo()
@@ -299,10 +314,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const resolvedPublic = oobRelayModulePort().normalizePublicBaseUrl(
       options.publicBaseUrl ?? process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
-    if (resolvedPublic) this.publicBaseUrl = resolvedPublic
+    this.adoptPublicBaseUrl(resolvedPublic)
     const imdsBase = canaryImdsBaseUrl(options.imdsBaseUrl)
     if (imdsBase) this.configuredImdsBaseUrl = imdsBase
-    this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrl)
+    this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrlTemplate ?? this.publicBaseUrl)
 
     const shouldStartDns = Boolean(
       options.enableDns ||
@@ -321,6 +336,9 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       this.boundHost = bound.address
       this.boundPort = bound.port
       this.localBaseUrl = bound.baseUrl
+    }
+    if (this.publicBaseUrlTemplate) {
+      this.publicBaseUrl = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(this.publicBaseUrlTemplate, this.boundPort)
     }
 
     if (shouldStartDns && !this.dnsSocket) {
@@ -385,6 +403,13 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     options?: { storage?: Store | SecondOrderStore; assignmentId?: string },
   ): MintedCanary {
     const validRunId = assertValidRunId(runId, 'CanaryBroker.mintCanary')
+    if (this.publicBaseUrlTemplate) {
+      // Fail closed: re-resolve against the live bind so a stopped/unbound listener never mints `{port}`.
+      this.publicBaseUrl = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(
+        this.publicBaseUrlTemplate,
+        this.server ? this.boundPort : null,
+      )
+    }
     const id = randomUUID()
     const digest = createHmac('sha256', this.secret)
       .update(validRunId)
