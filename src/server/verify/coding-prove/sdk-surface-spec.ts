@@ -95,7 +95,11 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns:
       '{ readonly challengeId: string; readonly a: KovoMintHandle; readonly bEqual: KovoMintHandle; ' +
       'readonly bUnequal: KovoMintHandle }',
-    doc: 'Open-ended operand triple for script-composed comparison arms (byte-parity checked by the host).',
+    doc:
+      'Open-ended operand triple for script-composed comparison arms (byte-parity checked by the host); ' +
+      'satisfies the `booleanPair` premise of `query_differential`. Each arm carries TWO handles: ' +
+      '`trueArm` = `ops.a` AND `ops.bEqual`; `falseArm` = `ops.a` AND `ops.bUnequal` (one handle per arm is ' +
+      'rejected `missing_minted_operand_handle`).',
   },
   oobCanary: {
     opts: `{ carrier?: ${unionOf(['live', 'json', 'inert'])} }`,

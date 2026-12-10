@@ -58,6 +58,18 @@ export type ProveMintKind = {
   [K in SdkMintKind]: (typeof SDK_MINT_SPECS)[K]['dialectPremise'] extends true ? K : never
 }[SdkMintKind]
 
+/**
+ * Record mints that discharge a dialect premise in its place: `booleanOperands` composes the same host-minted
+ * true/false comparison arms as `booleanPair` (byte-parity checked by the host), so either satisfies it.
+ */
+const PREMISE_MINT_SUBSTITUTES: Readonly<Partial<Record<ProveMintKind, readonly SdkMintKind[]>>> =
+  Object.freeze({ booleanPair: Object.freeze(['booleanOperands'] as const) })
+
+/** Every mint kind that satisfies the premise `kind` (the premise itself first). */
+export function premiseMintAlternatives(kind: ProveMintKind): readonly SdkMintKind[] {
+  return [kind, ...(PREMISE_MINT_SUBSTITUTES[kind] ?? [])]
+}
+
 /** RFC 6901 pointer (`/a/0/b`), dotted path (`a.0.b`) or segment array; malformed input throws `TypeError`. */
 const unescapePointer = (x: string): string => x.replace(/~1/g, '/').replace(/~0/g, '~')
 
