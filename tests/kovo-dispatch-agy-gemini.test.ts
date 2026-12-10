@@ -48,8 +48,9 @@ const VALID_HANDOFF = JSON.stringify({
 
 /**
  * Temp repo whose `scripts` is a symlink to this checkout (worker-exec, run-batch and wt-new.sh run for real), a
- * stub `agy` that logs `{ cwd, argv, stdinHasMarker }` and prints one JSON result document (editing its cwd only
- * when the stdin prompt carries the IMPLEMENT directive), and a `claude` stub that fails loudly if ever spawned.
+ * stub `agy` that parses print mode like the real CLI (`-p`/`--print` TAKES the prompt: a following `--flag` or a
+ * missing value exits 2), logs `{ cwd, argv, promptHasMarker }` and prints one JSON result document (editing its cwd
+ * only when the prompt carries the IMPLEMENT directive), and a `claude` stub that fails loudly if ever spawned.
  */
 function makeRepo() {
   const root = tmp()
@@ -69,14 +70,25 @@ function makeRepo() {
     `#!/usr/bin/env node
 const fs = require('node:fs'); const path = require('node:path')
 const argv = process.argv.slice(2)
-let stdin = ''
-process.stdin.on('data', c => (stdin += c)).on('end', () => {
-  const cwd = process.cwd()
-  fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ cwd, argv, stdinHasMarker: stdin.includes('MARKER-9a2') }) + '\\n')
-  if (/(^|\\n)IMPLEMENT TASK/.test(stdin)) fs.writeFileSync(path.join(cwd, 'agy-edit.txt'), 'edit\\n')
-  const usage = { input_tokens: 7, output_tokens: 3 }
-  process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'GEMINI OK', usage }))
-})
+let prompt = null
+for (let i = 0; i < argv.length; i++) {
+  const m = /^(-p|--print)(?:=([\\s\\S]*))?$/.exec(argv[i])
+  if (!m) continue
+  if (m[2] !== undefined) { prompt = m[2]; continue }
+  const next = argv[i + 1]
+  if (next === undefined || next.startsWith('-')) {
+    process.stderr.write('Error: ' + m[1] + ' took ' + JSON.stringify(String(next)) + ' as its prompt\\n')
+    process.exit(2)
+  }
+  prompt = next
+  i++
+}
+if (!prompt) { process.stderr.write('Error: print mode needs a prompt\\n'); process.exit(2) }
+const cwd = process.cwd()
+fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ cwd, argv, promptHasMarker: prompt.includes('MARKER-9a2') }) + '\\n')
+if (/(^|\\n)IMPLEMENT TASK/.test(prompt)) fs.writeFileSync(path.join(cwd, 'agy-edit.txt'), 'edit\\n')
+const usage = { input_tokens: 7, output_tokens: 3 }
+process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'GEMINI OK', usage }))
 `,
   )
   chmodSync(stub, 0o755)
@@ -101,7 +113,7 @@ process.stdin.on('data', c => (stdin += c)).on('end', () => {
       ? readFileSync(env.FAKE_AGY_LOG, 'utf8')
           .trim()
           .split('\n')
-          .map(l => JSON.parse(l) as { cwd: string; argv: string[]; stdinHasMarker: boolean })
+          .map(l => JSON.parse(l) as { cwd: string; argv: string[]; promptHasMarker: boolean })
       : []
   return { root, repo, env, brief: join(root, 'brief.md'), calls }
 }
@@ -152,10 +164,9 @@ describe('agy model resolution + argv', () => {
   })
 
   it('research is read-only plan mode; ops / implement run auto + skip-permissions; review is forbidden', () => {
-    const base = { model: 'gemini-4-neon', effort: 'high', printTimeoutSec: 600 }
+    const base = { model: 'gemini-4-neon', effort: 'high', printTimeoutSec: 600, prompt: 'P' }
     const research = agy.buildAgyArgv({ ...base, mode: 'research' })
     assert.deepEqual(research, [
-      '-p',
       '--model',
       'gemini-4-neon',
       '--effort',
@@ -167,6 +178,7 @@ describe('agy model resolution + argv', () => {
       'json',
       '--print-timeout',
       '600s',
+      '--print=P',
     ])
     for (const mode of ['ops', 'implement']) {
       const argv = agy.buildAgyArgv({ ...base, mode })
@@ -176,6 +188,21 @@ describe('agy model resolution + argv', () => {
     assert.throws(() => agy.buildAgyArgv({ ...base, mode: 'review' }), /R3-05/)
     assert.match(String(agy.localCliModeError('carbon', 'review')), /fresh Claude Opus/)
     assert.equal(agy.localCliModeError('opus', 'review'), null)
+  })
+
+  it('print-mode argv order: every flag precedes --print=<prompt>, which is last and never followed by a flag', () => {
+    const base = { model: 'gemini-4-neon', effort: 'xhigh', printTimeoutSec: 60 }
+    for (const mode of ['research', 'ops', 'implement'])
+      for (const prompt of ['brief', '--model trap\n-p x', agy.AGY_PROMPT_PLACEHOLDER]) {
+        const argv = agy.buildAgyArgv({ ...base, mode, prompt })
+        const printAt = argv.findIndex(a => /^(-p|--print)(=|$)/.test(a))
+        assert.equal(printAt, argv.length - 1, `${mode}: the print flag is the final element`)
+        assert.equal(argv[printAt], `--print=${prompt}`, 'prompt attached with =, never a separate token')
+        assert.equal(argv.filter(a => /^(-p|--print)(=|$)/.test(a)).length, 1)
+        for (const flag of ['--model', '--effort', '--mode', '--output-format', '--print-timeout'])
+          assert.ok(argv.indexOf(flag) > -1 && argv.indexOf(flag) < printAt, `${flag} precedes --print`)
+      }
+    assert.throws(() => agy.buildAgyArgv({ ...base, mode: 'ops', prompt: '' }), /empty prompt/)
   })
 
   it('--print-timeout follows the job deadline, else the dispatcher job-timeout ceiling', () => {
@@ -318,8 +345,7 @@ describe('AGY-LOCAL-ONLY placement (dry-run)', () => {
     assert.equal(j.placement.pinnedLocal, agy.AGY_LOCAL_ONLY_REASON)
     assert.equal(j.remote, null)
     assert.equal(j.kind, 'codex-worker', 'light local-CLI profile, never the Claude quota lanes')
-    assert.deepEqual(j.agyArgv.slice(0, 7), [
-      '-p',
+    assert.deepEqual(j.agyArgv.slice(0, 6), [
       '--model',
       'gemini-4-neon',
       '--effort',
@@ -329,7 +355,8 @@ describe('AGY-LOCAL-ONLY placement (dry-run)', () => {
     ])
     assert.ok(!j.agyArgv.includes('--dangerously-skip-permissions'))
     assert.ok(j.agyArgv.includes('--disable-slash-commands'))
-    assert.doesNotMatch(JSON.stringify(j.agyArgv), /MARKER-9a2/, 'brief rides stdin only')
+    assert.equal(j.agyArgv.at(-1), `--print=${agy.AGY_PROMPT_PLACEHOLDER}`)
+    assert.doesNotMatch(JSON.stringify(j), /MARKER-9a2/, 'the plan never carries the brief')
   })
 
   it('mixed --dag --pool remote: opus stays remote, neon splits onto local', () => {
@@ -391,8 +418,8 @@ describe('real-process kovo-dispatch + stub agy', () => {
     assert.equal(flagValue(call.argv, '--model'), 'gemini-4-carbon')
     assert.equal(flagValue(call.argv, '--mode'), 'auto')
     assert.ok(call.argv.includes('--dangerously-skip-permissions'))
-    assert.ok(call.stdinHasMarker, 'brief arrives on stdin')
-    assert.doesNotMatch(call.argv.join(' '), /MARKER-9a2/)
+    assert.ok(call.promptHasMarker, 'brief arrives as the --print value')
+    assert.match(String(call.argv.at(-1)), /^--print=[\s\S]*MARKER-9a2/)
     assert.match(r.stdout, /gem-ops \| ops \| carbon \| local \| 0/)
     assert.equal(git(repo, 'status', '--porcelain'), '')
   })
