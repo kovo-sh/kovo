@@ -1,6 +1,6 @@
 /**
  * Bounded run-detail projection + cursor-paged event history for the run workspace (`runData`,
- * `readRunEventsPage`, `readRunDetailSlice`, `runShellData` in `src/actions.ts`).
+ * `readRunEventsPage`, `runShellData` in `src/actions.ts`).
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
@@ -348,49 +348,6 @@ function readRunEventsPage(
   )
 }
 
-interface RunDetailSliceInput {
-  runId: string
-  section: 'exchanges' | 'messages' | 'facts' | 'evidence' | 'endpoints' | 'boardMessages'
-  offset: number
-  limit: number
-}
-
-function readRunDetailSlice({ store }: ActionContext, data: RunDetailSliceInput) {
-  const db = store()
-  const page = { offset: data.offset, limit: data.limit }
-  const detail = db.runDetail(data.runId, {
-    includeTotals: true,
-    evidence: data.section === 'evidence' ? page : { limit: 1 },
-    facts: data.section === 'facts' ? page : { limit: 1 },
-    exchanges: data.section === 'exchanges' ? page : { limit: 1 },
-    endpoints: data.section === 'endpoints' ? page : { limit: 1 },
-    messages: data.section === 'messages' ? page : { limit: 1 },
-    boardMessages: data.section === 'boardMessages' ? page : { limit: 1 },
-  })
-  const totals = detail.paging?.totals
-  const items = data.section === 'exchanges'
-    ? detail.exchangesSummary
-    : data.section === 'messages'
-      ? detail.messages
-      : data.section === 'facts'
-        ? detail.facts
-        : data.section === 'evidence'
-          ? detail.evidence
-          : data.section === 'endpoints'
-            ? detail.endpoints
-            : detail.boardMessages
-  const totalCount = totals ? totals[data.section] : items.length
-  const nextOffset = data.offset + items.length
-  return {
-    section: data.section,
-    items,
-    totalCount,
-    offset: data.offset,
-    nextOffset,
-    hasMore: nextOffset < totalCount,
-  }
-}
-
 // Run workspace shell: the run switcher (every run in the workspace, newest first, with
 // project names) and true totals for lists the run detail caps (exchanges, events).
 function runShellData({ store }: ActionContext, data: { runId: string }) {
@@ -401,6 +358,5 @@ function runShellData({ store }: ActionContext, data: { runId: string }) {
 export const runProjectionRpc = Object.freeze({
   runData,
   readRunEventsPage,
-  readRunDetailSlice,
   runShellData,
 })

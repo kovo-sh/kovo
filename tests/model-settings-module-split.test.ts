@@ -49,7 +49,6 @@ const FACADE_VALUE_EXPORTS = [
   'normalizeModelEndpoint',
   'privateModelProfiles',
   'privateModelSettings',
-  'publicModelSettings',
   'recordProfileFailure',
   'recordProfileSuccess',
   'resolveCredentialsDir',
