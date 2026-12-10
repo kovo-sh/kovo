@@ -1814,7 +1814,7 @@ describe('R2-WS18 DooD worker and repo staging', () => {
   // ============================================================================
 
   test('consent.tsx uses browser-safe PSL registrableApex & rankScopeAssets with zero Node builtins', async () => {
-    const consentPath = join(import.meta.dirname, '..', 'src', 'components', 'run', 'views', 'consent.tsx')
+    const consentPath = join(import.meta.dirname, '..', 'src', 'components', 'run', 'views', 'consent-scope-model.ts')
     const consentSrc = readFileSync(consentPath, 'utf8')
     assert.doesNotMatch(consentSrc, /from\s+['"]node:/, 'consent.tsx must never import Node builtins')
 
