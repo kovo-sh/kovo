@@ -24,7 +24,7 @@ import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type IntraTenantRolePremise,
-} from '../verify/inline/live-tenancy-verifier.ts'
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 
 /**
  * Structural subset of the run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) the live
