@@ -7,8 +7,9 @@
  * - `recoverAll` discovers network/volume-only runs by label once they are older than the foreign-owner TTL.
  */
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import type { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -181,9 +182,9 @@ describe('lab exit-time sync reap', () => {
     return log
   }
 
-  function registerRun(t: TestContext, supervisor: ContainerSupervisor, runId: string): void {
-    const forwarder = createServer()
-    t.after(() => forwarder.close())
+  function registerRun(supervisor: ContainerSupervisor, runId: string): void {
+    // Never-bound forwarder stand-in: the exit reaper only tracks its `connection` events.
+    const forwarder = new EventEmitter() as unknown as Server
     supervisor.registerActiveRun(runId, {
       handle: {
         runId,
@@ -208,7 +209,7 @@ describe('lab exit-time sync reap', () => {
       const stateDir = tempDir(t, 'kovo-exit-reap-')
       const supervisor = new ContainerSupervisor({ stateDir, env: {}, ownerPidNs: LOCAL_NS })
       const runId = `run-exit-${failNetworkRm ? 'fail' : 'ok'}`
-      registerRun(t, supervisor, runId)
+      registerRun(supervisor, runId)
       assert.ok(readLabRunRecord(stateDir, runId))
 
       supervisor.reapSyncAll()
