@@ -10,21 +10,18 @@ import type { Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../../core/budgets/run-safety-budgets-bounds.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
-import { isIpLiteralHost } from '../../public-suffix.ts'
 import {
-  createPinnedLookup,
   isLoopbackOriginGranted,
   matchesOriginList,
   resolveAndValidateHost,
 } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
   HOP_BY_HOP_HEADERS,
   parseRawHeadersNullProto,
   RESERVED_PROTO_HEADER_KEYS,
 } from './gateway-headers.ts'
+import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError } from './gateway-types.ts'
 import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
@@ -274,11 +271,7 @@ export async function handleLoopbackHttpRequest(
   }
 
   const pinned = validated.addresses[0]!
-  policy.onAllow?.({
-    url: validated.url.href,
-    origin: validated.url.origin,
-    pinnedAddress: pinned.address,
-  })
+  announcePinnedDial(policy, validated.url, pinned)
 
   let forwardHeaders = Object.create(null) as Record<string, string>
   for (const [k, v] of Object.entries(parseRawHeadersNullProto(req.rawHeaders))) {
@@ -299,27 +292,16 @@ export async function handleLoopbackHttpRequest(
     return
   }
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const maxResponseBytes = Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-  const requestFn =
-    validated.url.protocol === 'https:' ? runtime.host.httpsRequest : runtime.host.httpRequest
-  const upstream = requestFn(
+  const { timeoutMs, maxResponseBytes, rejectUnauthorized } = resolveEgressDialFloors(policy)
+  const upstream = requestPinnedHttp1(
+    runtime.host,
     {
-      protocol: validated.url.protocol,
-      hostname: validated.hostname,
-      port: validated.url.port || undefined,
-      path: `${validated.url.pathname}${validated.url.search}`,
+      ...validated,
       method,
       headers: forwardHeaders,
-      agent: false,
-      timeout: timeoutMs, // connect-phase deadline (see dialSinglePinnedHttp1)
-      lookup: createPinnedLookup(validated.hostname, validated.addresses) as never,
-      ...(validated.url.protocol === 'https:'
-        ? {
-            servername: !isIpLiteralHost(validated.hostname) ? validated.hostname : undefined,
-            rejectUnauthorized: policy.rejectUnauthorized ?? true,
-          }
-        : {}),
+      body: undefined,
+      timeoutMs,
+      rejectUnauthorized,
     },
     upRes =>
       relayLoopbackUpstreamResponse({
@@ -648,11 +630,7 @@ export async function handleLoopbackConnect(
   }
 
   const pinned = validated.addresses[0]!
-  policy.onAllow?.({
-    url: validated.url.href,
-    origin: validated.url.origin,
-    pinnedAddress: pinned.address,
-  })
+  announcePinnedDial(policy, validated.url, pinned)
 
   const flowTarget = { url: validated.url.href, origin: validated.url.origin }
   const ksBound = bindLoopbackFlowKillSwitch(ks, tenantId, policy, flowTarget)
@@ -661,7 +639,7 @@ export async function handleLoopbackConnect(
     return
   }
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  const { timeoutMs } = resolveEgressDialFloors(policy)
   const upstream = netConnect({
     host: pinned.address,
     port: parsed.port,

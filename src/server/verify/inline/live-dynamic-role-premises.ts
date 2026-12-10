@@ -2,6 +2,11 @@
 import { createHash } from 'node:crypto'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { DynamicRolePremise, IntraTenantRbacExchange } from '../../kernel/index.ts'
+import {
+  canonicalCustodyAnchors,
+  differentialSelfIdentity,
+} from '../../kernel/oracles/intra-tenant-rbac-principal.ts'
+import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
@@ -28,6 +33,15 @@ export interface LiveDynamicDenialWitness {
   readonly ownerExchange: RecordedRequestExchange
   readonly memberExchange: RecordedRequestExchange
   readonly memberAliveExchange: RecordedRequestExchange | null
+  /** C50: the member's broker/vault-attested custody identifiers (email, JWT `sub`, provisioning ids). */
+  readonly memberCustody: readonly string[]
+  /** C49 Move 1: canonical broker-attested custody header names carried by the witness exchanges. */
+  readonly attestedAuthHeaders: readonly string[]
+  /**
+   * Audit #1 P0-2: `memberAlive` rode the denial's own known session generation and the denial was no detected expiry
+   * (a 401 / redirect denial is a role witness only then; refresh / re-login never bridges generations).
+   */
+  readonly aliveSameGeneration: boolean
   readonly routeModuleId?: string
   readonly routeExclusiveVerified?: boolean
   readonly sharedScopeIds?: readonly string[]
@@ -142,54 +156,73 @@ function samePathAndQueryStr(a: string, b: string): boolean {
   return canon(a) === canon(b)
 }
 
-function readPrincipalIds(rec: Record<string, unknown>, out: Set<string>): void {
-  const add = (v: unknown) => {
-    if (typeof v !== 'string' && typeof v !== 'number') return
-    const s = norm(String(v))
-    if (s.length >= 2 && s.length <= 128) out.add(s)
-  }
-  let explicit = false
-  for (const k of ['userId', 'memberId']) {
-    const n = out.size
-    add(rec[k])
-    if (out.size > n) explicit = true
-  }
-  const hasAttr = ['email', 'username'].some(
-    k => typeof rec[k] === 'string' && norm(rec[k] as string).length > 0,
+/**
+ * C50 host gate for the live ledger: `responseJson` is custody-anchored for a principal (the shared kernel owner,
+ * custody-only: the ledger has no same-endpoint peers at record time; the kernel re-checks with peers).
+ */
+export function isCustodyAnchoredRead(
+  responseJson: unknown,
+  custody: readonly string[],
+  tenant: string,
+): boolean {
+  if (custody.length === 0) return false
+  const excluded = tenant ? [tenant] : []
+  return (
+    differentialSelfIdentity({ own: responseJson, peers: [], custody, excluded }).kind ===
+    'anchored'
   )
-  const fk = Object.entries(rec).some(
-    ([k, v]) =>
-      k !== 'id' &&
-      k !== '_id' &&
-      k !== 'uuid' &&
-      k !== 'userId' &&
-      k !== 'memberId' &&
-      ((k.length > 2 && k.endsWith('Id')) || (k.length > 3 && k.toLowerCase().endsWith('_id'))) &&
-      (typeof v === 'string' || typeof v === 'number') &&
-      norm(String(v)).length > 0,
-  )
-  if (hasAttr && (explicit || !fk)) add(rec.id)
 }
 
-/** Single attested self-subject id from a `memberAlive` GET 2xx exchange (mirrors kernel `extractPrincipalSelfIds`). */
-export function extractActorSubjectFromAlive(ex: {
-  readonly responseJson?: unknown
-  readonly responseBody?: string
-}): string | null {
-  const raw = ex.responseJson ?? parseJsonBody(ex.responseBody)
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>,
-    ids = new Set<string>()
-  readPrincipalIds(rec, ids)
-  for (const wk of ['user', 'data']) {
-    const inner = rec[wk]
-    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) continue
-    const ir = inner as Record<string, unknown>
-    readPrincipalIds(ir, ids)
-    if (wk === 'data' && ir.user && typeof ir.user === 'object' && !Array.isArray(ir.user))
-      readPrincipalIds(ir.user as Record<string, unknown>, ids)
-  }
-  return ids.size === 1 ? [...ids][0]! : null
+/** C49 Move 1: canonical broker-attested custody header names (kernel predicate; shaping / volatile names dropped). */
+export const attestedAuthHeaderNames = (
+  raw: readonly unknown[] | null | undefined,
+): readonly string[] => canonicalAttestedAuthHeaders(raw)
+
+/**
+ * C50: the member's self-identity from its `memberAlive` read via the shared kernel owner (`differentialSelfIdentity`).
+ * Peers are same-endpoint 2xx reads by other same-tenant principals; custody echoed by the alive request is dropped.
+ * `actorSubject` is the smallest injective custody anchor; `null` = unanchored (fail closed).
+ */
+function aliveSelfIdentity(
+  alive: RecordedRequestExchange,
+  custody: readonly string[],
+  all: readonly IntraTenantRbacExchange[],
+  tenant: string,
+): { readonly actorSubject: string; readonly selfIds: ReadonlySet<string> } | null {
+  const excluded = [tenant, ...all.map(e => norm(e.actorRole))],
+    aliveActor = norm(alive.persona),
+    echo = new Set(pathSegs(alive.pathAndQuery))
+  const qi = alive.pathAndQuery.indexOf('?')
+  if (qi >= 0)
+    for (const [, v] of new URLSearchParams(alive.pathAndQuery.slice(qi + 1))) echo.add(norm(v))
+  const peers = all
+    .filter(e => {
+      const pq =
+        e.query && Object.keys(e.query).length > 0
+          ? `${e.path}?${new URLSearchParams(e.query).toString()}`
+          : e.path
+      return (
+        normOrigin(e.origin) === normOrigin(alive.origin) &&
+        e.method.toUpperCase() === alive.method.toUpperCase() &&
+        samePathAndQueryStr(pq, alive.pathAndQuery) &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        norm(e.actorPersona).length > 0 &&
+        norm(e.actorPersona) !== aliveActor &&
+        norm(e.actorTenant) === tenant
+      )
+    })
+    .map(e => e.responseJson ?? parseJsonBody(e.responseBody))
+  const anchors = canonicalCustodyAnchors(custody, excluded).filter(c => !echo.has(c))
+  const sid = differentialSelfIdentity({
+    own: alive.responseJson ?? parseJsonBody(alive.responseBody),
+    peers,
+    custody: anchors,
+    excluded,
+  })
+  if (sid.kind !== 'anchored') return null
+  const actorSubject = [...sid.anchors].sort()[0]
+  return actorSubject ? { actorSubject, selfIds: new Set([...sid.ids, ...anchors]) } : null
 }
 
 function collectItemIds(node: unknown, out = new Set<string>(), d = 0): Set<string> {
@@ -305,9 +338,10 @@ export function resolveLiveDynamicRolePremise(
     if (!ownerInfo?.role || ownerInfo.roleRank <= probeRank || ownerInfo.tenant !== tenant)
       return failAt(2, 'owner_does_not_outrank_probe')
     if (!alive) return failAt(3, 'missing_member_active_exchange')
-    const actorSubject = extractActorSubjectFromAlive(alive)
-    if (!actorSubject) return failAt(4, 'missing_actor_subject')
-    return [{ w, ownerRole: ownerInfo.role, alive, actorSubject }]
+    const self = aliveSelfIdentity(alive, w.memberCustody, input.allExchanges, tenant)
+    if (!self) return failAt(4, 'missing_actor_subject')
+    const { actorSubject, selfIds } = self
+    return [{ w, ownerRole: ownerInfo.role, alive, actorSubject, selfIds }]
   })
   if (eligible.length === 0) return unresolvedOutcome(furthest.reason)
   // First sibling-shape check that failed across eligible witnesses (diagnostic only).
@@ -327,11 +361,28 @@ export function resolveLiveDynamicRolePremise(
     ).toLowerCase()
     return !ct || ct.includes('html') || ct.includes('x-component') || ct.includes('text/plain')
   }
-  const strictAuthz = (ex: RecordedRequestExchange) =>
-    ex.status === 403 || (ex.status >= 200 && ex.status < 300)
+  // Audit #1 P0-2: 403 / typed 2xx denials stand alone; a 401 (Tier 2) or a 401 / redirect page denial (Tier 1) is a
+  // role witness only when the same session generation provably survived it (expiry / login redirect never pass).
+  const strictAuthz = (w: LiveDynamicDenialWitness, tier1: boolean): boolean => {
+    const s = w.memberExchange.status
+    if (s === 403) return true
+    if (tier1) return w.aliveSameGeneration
+    return (s >= 200 && s < 300) || (s === 401 && w.aliveSameGeneration)
+  }
+  const custodyOf = (w: LiveDynamicDenialWitness, actorSubject: string) => ({
+    actorSubject,
+    actorCustody: [...w.memberCustody],
+    ...(w.attestedAuthHeaders.length > 0
+      ? { attestedAuthHeaders: [...w.attestedAuthHeaders] }
+      : {}),
+  })
   // 1) Tier 1: server_page_gate (Next.js Server Actions or HTML/RSC page gate on exact same route)
-  for (const { w, ownerRole, alive, actorSubject } of eligible) {
+  for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
     if (w.kind !== 'page_denial') continue
+    if (!strictAuthz(w, true)) {
+      miss('member_sibling_not_403_or_2xx')
+      continue
+    }
     if (w.method.toUpperCase() !== 'GET' || !samePathAndQueryStr(w.pathAndQuery, probePq)) {
       miss('page_route_not_probe_route')
       continue
@@ -348,7 +399,7 @@ export function resolveLiveDynamicRolePremise(
     const targetSubject = [...probeToks].find(
       t =>
         t.length >= 2 &&
-        t !== actorSubject &&
+        !selfIds.has(t) &&
         t !== tenant &&
         t !== probeActor &&
         !probeSegs.includes(t),
@@ -366,18 +417,18 @@ export function resolveLiveDynamicRolePremise(
         routeExclusiveVerified: true,
         probeEffectRank,
         ...(targetSubject ? { targetSubject } : {}),
-        actorSubject,
+        ...custodyOf(w, actorSubject),
       },
       injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
     }
   }
   if (probeReq.transport === 'rest') {
-    for (const { w, ownerRole, alive, actorSubject } of eligible) {
+    for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
       if (w.method.toUpperCase() !== 'GET') {
         miss('sibling_not_get')
         continue
       }
-      if (!strictAuthz(w.memberExchange)) {
+      if (!strictAuthz(w, false)) {
         miss('member_sibling_not_403_or_2xx')
         continue
       }
@@ -405,7 +456,7 @@ export function resolveLiveDynamicRolePremise(
         eid.length > 128 ||
         !isConcreteIdValue(eid) ||
         eid === tenant ||
-        eid === actorSubject ||
+        selfIds.has(eid) ||
         eid === probeActor
       ) {
         miss('sibling_entity_id_ineligible')
@@ -432,14 +483,14 @@ export function resolveLiveDynamicRolePremise(
           sibEffectRank: 0,
           probeEffectRank,
           entityId: eid,
-          actorSubject,
+          ...custodyOf(w, actorSubject),
         },
         injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
       }
     }
   }
-  for (const { w, ownerRole, alive, actorSubject } of eligible) {
-    if (!strictAuthz(w.memberExchange)) {
+  for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
+    if (!strictAuthz(w, false)) {
       miss('member_sibling_not_403_or_2xx')
       continue
     }
@@ -472,7 +523,7 @@ export function resolveLiveDynamicRolePremise(
         miss('sibling_path_not_prefix')
         continue
       }
-      if (!itemIds.has(cand) || cand === actorSubject || cand === tenant || cand === probeActor) {
+      if (!itemIds.has(cand) || selfIds.has(cand) || cand === tenant || cand === probeActor) {
         miss('sibling_collection_missing_probe_id')
         continue
       }
@@ -480,7 +531,7 @@ export function resolveLiveDynamicRolePremise(
       if (!routeModuleId && sc.length === 1 && sc[0]!.length >= 4) routeModuleId = sc[0]!
     } else {
       matchedId = [...itemIds].find(
-        id => id !== actorSubject && id !== tenant && id !== probeActor && probeToks.has(id),
+        id => !selfIds.has(id) && id !== tenant && id !== probeActor && probeToks.has(id),
       )
       if (!matchedId) {
         miss('sibling_collection_missing_probe_id')
@@ -501,7 +552,7 @@ export function resolveLiveDynamicRolePremise(
         sibEffectRank: 0,
         probeEffectRank,
         entityId: matchedId,
-        actorSubject,
+        ...custodyOf(w, actorSubject),
         ...(routeModuleId ? { routeModuleId } : {}),
         ...(w.sharedScopeIds?.length ? { sharedScopeIds: w.sharedScopeIds } : {}),
       },

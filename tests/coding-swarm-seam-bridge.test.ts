@@ -1258,7 +1258,8 @@ const RBAC_SCRIPT = `
 describe('coding swarm seam bridge: live role-denial premises and rejection leads', () => {
   it('resolves intra_tenant_rbac premises from the live role-denial ledger (vault count included)', async () => {
     const run = async (enforce: boolean, withLedger: boolean) => {
-      const ledger = new LiveRoleDenialLedger()
+      // C50: vault custody (each principal's login identifier) anchors the member `/api/me` read.
+      const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@a.test`] })
       const leads: LeadRejectionObservation[] = []
       const live = custodyHarness(`rbac-${enforce}-${withLedger}`, false, {
         app: projectApp(enforce),

@@ -140,7 +140,8 @@
           "sibEffectRank": 0,
           "probeEffectRank": 1,
           "routeModuleId": "webhook",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",
@@ -252,7 +253,8 @@
           "sibEffectRank": 0,
           "probeEffectRank": 1,
           "routeModuleId": "webhook",
-          "actorSubject": "u_member3"
+          "actorSubject": "u_member3",
+          "actorCustody": ["member@example.test"]
         },
         "privilegedControlExchange": {
           "exchangeId": "priv",

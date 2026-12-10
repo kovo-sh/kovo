@@ -9,8 +9,10 @@ import { test } from 'node:test'
 import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
+  personaCustodyIdentifiers,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -40,6 +42,7 @@ const withCounter = (maxPairs?: number) => {
   const counts = new Map<string, number>()
   const ledger = new LiveRoleDenialLedger({
     count: c => counts.set(c, (counts.get(c) ?? 0) + 1),
+    custodyOf: () => [],
     ...(maxPairs !== undefined ? { maxPairs } : {}),
   })
   return { ledger, counts }
@@ -163,29 +166,34 @@ test('page denial: GET owner 200 vs member 302 to a different path; self-redirec
   assert.equal(ledger.pairs()[0]?.memberStatus, 302)
 })
 
-test('memberAlive: the first principal-shaped GET 2xx by the member after its denial back-fills its pairs', () => {
-  const { ledger } = withCounter()
+test('memberAlive: the first custody-anchored GET 2xx by the member after its denial back-fills its pairs', () => {
+  const ledger = new LiveRoleDenialLedger({ custodyOf: k => (k === 'member' ? ['m@x.test'] : []) })
   ledger.recordExchange(ex({}))
   ledger.recordExchange(member())
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
-  // Not principal-shaped (no identity field pair): ignored.
+  // C50: no custody anchor in the body (any key names): ignored.
   ledger.recordExchange(
-    ex({ credKey: 'member', pathAndQuery: '/api/me', responseBody: JSON.stringify({ id: 7 }) }),
+    ex({
+      credKey: 'member',
+      pathAndQuery: '/api/me',
+      responseBody: JSON.stringify({ id: 7, email: 'other@x.test' }),
+    }),
   )
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, null)
   const alive = ex({
     credKey: 'member',
     pathAndQuery: '/api/me',
-    responseBody: JSON.stringify({ user: { id: 7, email: 'm@x.test' } }),
+    responseBody: JSON.stringify({ user: { id: 7, contact: 'm@x.test' } }),
   })
   ledger.recordExchange(alive)
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
-  // A later principal-shaped read never overwrites the first one.
+  assert.deepEqual(ledger.witnesses()[0]?.memberCustody, ['m@x.test'])
+  // A later anchored read never overwrites the first one.
   ledger.recordExchange(
     ex({
       credKey: 'member',
       pathAndQuery: '/api/me',
-      responseBody: JSON.stringify({ userId: 'u7', username: 'm' }),
+      responseBody: JSON.stringify({ userId: 'u7', username: 'm@x.test' }),
     }),
   )
   assert.equal(ledger.pairs()[0]?.memberAliveExchangeId, alive.exchangeId)
@@ -201,4 +209,39 @@ test('pair ceiling drops further pairs and emits truncation telemetry; dispose c
   ledger.dispose()
   assert.equal(ledger.pairsRecorded, 0)
   assert.equal(ledger.pairs().length, 0)
+})
+
+test('run persona custody: JWT `sub` of the vault secret / minted session; opaque tokens attest none', () => {
+  const jwt = (sub: string): string =>
+    [{ alg: 'none', typ: 'JWT' }, { sub }]
+      .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+      .concat('sig')
+      .join('.')
+  const persona = (over: Partial<ResolvedPersona>): ResolvedPersona => ({
+    id: 'member',
+    handle: 'member',
+    roleLabel: 'member',
+    originAllowlist: [ORIGIN],
+    authKind: 'bearer',
+    headerName: null,
+    secret: 'opaque-member-token',
+    canaryMarkers: [],
+    ...over,
+  })
+  assert.deepEqual(personaCustodyIdentifiers(undefined), [])
+  assert.deepEqual(personaCustodyIdentifiers(persona({})), [])
+  assert.deepEqual(personaCustodyIdentifiers(persona({ secret: jwt('u_m1') })), ['u_m1'])
+  assert.deepEqual(personaCustodyIdentifiers(persona({ secret: `Bearer ${jwt('u_m2')}` })), [
+    'u_m2',
+  ])
+  assert.deepEqual(
+    personaCustodyIdentifiers(
+      persona({
+        authKind: 'login',
+        secret: jwt('u_s2'),
+        session: { headerType: 'bearer', value: jwt('u_s3'), adapterUsed: 'json' },
+      }),
+    ),
+    ['u_s2', 'u_s3'],
+  )
 })

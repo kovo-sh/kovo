@@ -50,14 +50,18 @@ import {
 } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
   headersToRecord,
   isRedirectStatus,
   killSwitchAwareEgressError,
   normalizeRequestBody,
 } from './gateway-headers.ts'
-import { dialPinnedRawHttp1, dialSinglePinnedHttp1 } from './gateway-http1.ts'
+import {
+  announcePinnedDial,
+  dialPinnedRawHttp1,
+  dialSinglePinnedHttp1,
+  resolveEgressDialFloors,
+  urlDialPort,
+} from './gateway-http1.ts'
 import { dialPinnedHttp2 } from './gateway-http2.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { dialPinnedFetchStream } from './gateway-stream.ts'
@@ -237,7 +241,7 @@ function collectAllowedPortsFromPolicy(policy: EgressPolicy, scopePolicy?: Scope
     for (const raw of origins ?? []) {
       try {
         const parsed = new URL(raw)
-        const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
+        const port = urlDialPort(parsed)
         if (Number.isInteger(port) && port >= 1 && port <= 65_535) ports.add(port)
       } catch {
         // Ignore malformed entries.
@@ -330,9 +334,7 @@ export async function egressFetch(
   const { ks, tenantId } = resolveEgressKillSwitch(policy)
   ks.assertAllowed(tenantId)
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const maxResponseBytes = Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-  const rejectUnauthorized = policy.rejectUnauthorized ?? true
+  const floors = resolveEgressDialFloors(policy)
   const followRedirects = Boolean(policy.followRedirects && init.redirect !== 'manual')
   const maxRedirects = Math.max(0, Math.min(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS, HARD_MAX_REDIRECTS))
 
@@ -350,22 +352,13 @@ export async function egressFetch(
       const hopPolicy: EgressPolicy = hop === 0 ? policy : freshHopPolicy
       const validated = await resolveAndValidateHost(currentUrl, hopPolicy, method)
       ks.assertAllowed(tenantId)
-      policy.onAllow?.({
-        url: validated.url.href,
-        origin: validated.url.origin,
-        pinnedAddress: validated.addresses[0]!.address,
-      })
-
+      announcePinnedDial(policy, validated.url, validated.addresses[0]!)
       const response = await dialSinglePinnedHttp1(GATEWAY_HOST, {
-        url: validated.url,
-        hostname: validated.hostname,
-        addresses: validated.addresses,
+        ...validated,
+        ...floors,
         method,
         headers,
         body,
-        timeoutMs,
-        maxResponseBytes,
-        rejectUnauthorized,
         signal: ksBound.signal,
       })
 

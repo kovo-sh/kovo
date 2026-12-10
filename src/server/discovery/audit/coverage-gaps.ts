@@ -81,12 +81,12 @@ const oobGapEventKinds: ReadonlySet<string> = new Set(['canary.stage_degraded'])
 type RunEvent = RunCoverageTelemetry['events'][number]
 
 /**
- * A mutation refused by the read-only environment: a structured `readonly_environment` scope-decision code on the
- * event, or a v9 state-change denial in a `prod_readonly` run (whose denial is always the read-only refusal).
+ * A mutation refused by the read-only environment: a persisted `broker.denied` audit whose structured admission
+ * `reasonCode` is `readonly_environment`, or a v9 state-change denial in a `prod_readonly` run (whose denial is always
+ * the read-only refusal).
  */
 function isReadonlyRefusal(ev: RunEvent, environmentMode: string): boolean {
-  const detail = ev.detail ?? {}
-  if (detail.code === 'readonly_environment' || detail.reasonCode === 'readonly_environment') return true
+  if (ev.kind === 'broker.denied' && ev.detail?.reasonCode === 'readonly_environment') return true
   return ev.kind === 'v9.state_change_denied' && environmentMode === 'prod_readonly'
 }
 

@@ -145,7 +145,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'isOriginExclusivelyHeld',
   'isRouteCircuitOpen',
   'probeWebsocket',
-  'purgeRunState',
   'purgeSessionJars',
   'resetCircuit',
   'resolveEffectiveLoadPolicy',

@@ -177,7 +177,7 @@ function resultInput(snapshot: ProbeSnapshot): ProbeVisitResultInput {
     allRequests: [],
     blockedOrigins: new Set(),
     consoleMessages: [],
-    actions: { actionResults: [], builtinResults: {} },
+    actions: { actionResults: [] },
     startedAt: Date.now(),
   }
 }

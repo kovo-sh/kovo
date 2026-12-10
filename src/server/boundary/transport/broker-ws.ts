@@ -573,6 +573,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
           const reason = 'Invalid GraphQL-over-WebSocket subscription plan.'
           const path = req.pathAndQuery
           const audit = {
+            reasonCode: 'broker_denied' as const,
             reason,
             method: 'WS',
             path,
@@ -586,6 +587,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             grant,
             req.origin,
             {
+              reasonCode: 'broker_denied',
               reason: 'Invalid WebSocket subprotocol offer.',
               method: 'WS',
               path: req.pathAndQuery,
@@ -600,6 +602,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             grant,
             req.origin,
             {
+              reasonCode: 'broker_denied',
               reason: 'WebSocket turn payload blocked by the destructive denylist.',
               method: 'WS',
               path: req.pathAndQuery,
@@ -661,6 +664,7 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
             grant,
             initialOrigin,
             {
+              reasonCode: 'broker_denied',
               reason: 'Invalid WebSocket Origin header.',
               method: 'WS',
               path: req.pathAndQuery,

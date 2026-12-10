@@ -26,7 +26,7 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(meta ?? {})) {
     const c = typeof v === 'string' ? redact(v, secrets).replace(/[\r\n\0]+/g, ' ').trim() : ''; if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c }
-  if (out.reason && !out.code && /approval required/i.test(out.reason)) out.code = V9_STATE_CHANGE_DENIAL_CODE
+  if (!out.code && meta?.reasonCode === 'approval_required') out.code = V9_STATE_CHANGE_DENIAL_CODE
   return out
 }
 

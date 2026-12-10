@@ -213,6 +213,10 @@ describe('coverage-gap template join', () => {
     )
     storage.event(run.runId, 'broker.target_throttled', 'Target returned HTTP 429.', detail)
     storage.event(run.runId, 'scope.denied', 'refused', { ...detail, code: 'readonly_environment' })
+    storage.event(run.runId, 'broker.denied', 'refused', {
+      ...detail,
+      reasonCode: 'readonly_environment',
+    })
     storage.event(run.runId, 'canary.stage_degraded', 'Advisory stage degraded.', detail)
     storage.flushNow()
     const report = buildCoverageGapReport(storage, run.runId)
@@ -223,7 +227,7 @@ describe('coverage-gap template join', () => {
     assert.deepEqual(
       byKind('prod_readonly_skipped'),
       [[ORIGIN, 2, 2]],
-      'code-keyed refusal + v9 denial in a prod_readonly run',
+      'reasonCode-keyed broker.denied + v9 denial; the unemitted scope.denied code shape never counts',
     )
     assert.deepEqual(byKind('oob_unreachable'), [[ORIGIN, 1, 1]])
   })
