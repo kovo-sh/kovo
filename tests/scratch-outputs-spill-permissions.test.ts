@@ -5,6 +5,7 @@
  * any container runs, parallel calls of one turn land in distinct host-namespaced files without touching
  * container-written ones, and an unwritable `outputs/` is a reported `spill_failed`, never a crash.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import {
   chmodSync,
@@ -59,6 +60,7 @@ const bigOutput = (command: string) => `${command}:`.padEnd(INLINE_MAX * 4, comm
 
 function runtime(counters: Map<string, number>): MinimalSwarmRuntime {
   return {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },

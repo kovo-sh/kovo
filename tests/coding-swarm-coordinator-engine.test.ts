@@ -13,6 +13,7 @@
  *   (f) the one `finish_scan` reflection while a child is active, then the accepted finish (child awaited);
  * plus `--no-llm` and registry / alias registration (the arena registry in-process, the real `recall-canary.mjs`).
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -24,7 +25,6 @@ import type {
   ProofScriptInput,
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { LlmUpstreamHttpError } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   CODING_SWARM_COORDINATOR_ID,
   codingSwarmEngine,
@@ -157,6 +157,7 @@ function runtime(llm: SwarmLlmPort | null) {
   const turns: RuntimeTranscriptTurn[] = []
   let receipts = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c43-w1',
     allowedOrigins: [ORIGIN],
     llm,
@@ -287,7 +288,11 @@ describe('coding-swarm-coordinator: sub-worker pool', () => {
   it('classifies isolatable provider outages structurally', () => {
     const e502 = new ProviderFailureError('upstream', { kind: 'server', status: 502 })
     assert.equal(isolatableOutageStatus(e502), 502)
-    assert.equal(isolatableOutageStatus(new LlmUpstreamHttpError(503, 'x')), 503)
+    assert.equal(
+      isolatableOutageStatus(Object.assign(new Error('x'), { status: 503 })),
+      null,
+      'untyped status is fatal',
+    )
     const overflow = new ProviderFailureError('ctx', { kind: 'context_overflow', status: 400 })
     assert.equal(isolatableOutageStatus(overflow), null)
     assert.equal(isolatableOutageStatus(new Error('boom')), null)

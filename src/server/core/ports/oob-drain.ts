@@ -43,20 +43,28 @@ export function cancelOobDrainForRun(runId: string): void {
   registry.cancel(runId)
 }
 
+/** Thrown by storage when a run row is gone (deleted concurrently); classified by type, never by message text. */
+export class RunNotFoundError extends Error {
+  constructor() {
+    super('Run not found.')
+    this.name = 'RunNotFoundError'
+  }
+}
+
+/** SQLite extended result code `SQLITE_CONSTRAINT_FOREIGNKEY` (node:sqlite surfaces it on `errcode`). */
+const SQLITE_CONSTRAINT_FOREIGNKEY = 787
+
 /**
  * Identify benign race errors raised when a run is deleted concurrently while async finalization
- * or OOB drain is completing. Genuine unexpected storage failures (e.g. disk I/O, corruption)
+ * or OOB drain is completing: a typed {@link RunNotFoundError} or a SQLite foreign-key violation
+ * (structured result code). Genuine unexpected storage failures (e.g. disk I/O, corruption)
  * return `false` so they are never silently swallowed.
  */
 export function isDeletedRunRaceError(error: unknown): boolean {
+  if (error instanceof RunNotFoundError) return true
   if (!error || typeof error !== 'object') return false
-  const err = error as { message?: unknown; code?: unknown; errstr?: unknown; cause?: unknown }
-  const message = typeof err.message === 'string' ? err.message : ''
-  const errstr = typeof err.errstr === 'string' ? err.errstr : ''
-  const code = typeof err.code === 'string' ? err.code : ''
-  if (/\brun not found\b/i.test(message)) return true
-  if (/FOREIGN KEY constraint failed/i.test(message) || /FOREIGN KEY constraint failed/i.test(errstr)) return true
-  if (code === 'SQLITE_CONSTRAINT_FOREIGNKEY') return true
+  const err = error as { code?: unknown; errcode?: unknown; cause?: unknown }
+  if (err.errcode === SQLITE_CONSTRAINT_FOREIGNKEY || err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') return true
   if (err.cause && err.cause !== error) return isDeletedRunRaceError(err.cause)
   return false
 }

@@ -13,6 +13,7 @@
  *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,6 +114,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'kovo-cutover-repo-'))
   roots.push(repoRoot)
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c44-cutover',
     allowedOrigins: [ORIGIN],
     llm,

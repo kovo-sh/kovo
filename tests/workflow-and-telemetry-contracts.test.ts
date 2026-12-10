@@ -706,9 +706,11 @@ describe('provenance and advisory report contract', () => {
       /never as confirmed/,
     )
     assert.equal(
-      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' }),
-      'pending_oob',
+      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' } as never),
+      'open_proof_gap',
+      'prose never flips the persisted class',
     )
+    assert.equal(verificationClassForFinding({ status: 'pending' }, 'pending_oob'), 'pending_oob')
   })
 
   test('v6 provenance: confirmed + static verification class is rejected by the store', async t => {
