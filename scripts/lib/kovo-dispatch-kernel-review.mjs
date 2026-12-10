@@ -200,8 +200,8 @@ function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
   return false
 }
 
-/** The branch head the post-review gates run against (after any reviewer commit), or null when git fails. */
-function reviewedHead(repoRoot, branch, spawnSync) {
+/** Commit SHA of `refs/heads/<branch>`, or null when git fails. */
+function branchHeadSha(repoRoot, branch, spawnSync) {
   const args = ['-C', repoRoot, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`]
   const r = spawnSync('git', args, { encoding: 'utf8' })
   const sha = String(r.stdout ?? '').trim()
@@ -209,8 +209,34 @@ function reviewedHead(repoRoot, branch, spawnSync) {
 }
 
 /**
+ * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
+ * reviewer's `Author-model: <KERNEL_REVIEW_MODEL>` trailer (the brief's commit protocol); otherwise the reason the
+ * head moved under the review (a foreign commit, a rewrite, or a git failure) -> the chain fails closed.
+ */
+export function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
+  if (from === to) return null
+  const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
+  if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
+    return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
+  const log = git([
+    'log',
+    '--format=%H %(trailers:key=Author-model,valueonly,separator=%x2C)',
+    `${from}..${to}`,
+  ])
+  if (log.status !== 0) return `cannot list ${from.slice(0, 12)}..${to.slice(0, 12)}`
+  const foreign = String(log.stdout ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .filter(l => l.slice(l.indexOf(' ') + 1).trim() !== KERNEL_REVIEW_MODEL)
+  return foreign.length
+    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(l => l.slice(0, 12)).join(',')}`
+    : null
+}
+
+/**
  * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; `head` (fresh
- * review only) is the head both gates passed on, so job-done can tell the reviewer's own commit from any
+ * review only) is the head both gates passed on, reached from the head the reviewer was spawned on only through
+ * the reviewer's own commits (anything else fails closed), so job-done can tell the reviewer's commit from any
  * other head movement while the pre-enqueue check overlapped the review.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile }.
  */
@@ -259,13 +285,17 @@ export function runKernelReviewChain(job, deps) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${job.stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL}`,
     )
+    const from = branchHeadSha(repoRoot, job.branch, spawnSync)
     const rev = spawnSync(
       process.execPath,
       buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
       opts,
     )
     if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-    const head = reviewedHead(repoRoot, job.branch, spawnSync)
+    const to = branchHeadSha(repoRoot, job.branch, spawnSync)
+    const moved = from && to ? reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) : null
+    if (moved) return fail(`branch moved during the review: ${moved}`)
+    const head = from && to ? to : null // a git failure leaves the head unattested (job-done re-checks it)
     const gateFailure = kernelGatesFailure(job, { spawnSync, opts })
     if (gateFailure) return fail(gateFailure)
     say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)

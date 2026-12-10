@@ -8,7 +8,7 @@
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -19,6 +19,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const rs = await load('scripts/lib/kovo-dispatch-results.mjs')
 const ov = await load('scripts/lib/kovo-dispatch-kernel-overlap.mts')
+const krv = await load('scripts/lib/kovo-dispatch-kernel-review.mjs')
 
 const GIT_ENV = {
   ...process.env,
@@ -272,6 +273,64 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     assert.deepEqual([h.result.exit, h.result.detail, h.merges], [1, 'kernel-review-failed', 0])
   })
 
+  test('serial re-run: a head that moves again after the serial review fails closed, never enqueues', async t => {
+    const s = setup(t)
+    const h = await jobDone(t, s, {
+      // The serial review passes but a foreign commit lands before the serial check (no review attestation).
+      review: n => (n === 2 && s.commit('foreign: second move'), { ok: true }),
+      pre: n => (n === 1 && s.commit('foreign: first move'), PASS),
+    })
+    assert.deepEqual([h.result.exit, h.result.detail, h.merges], [1, 'kernel-review-failed', 0])
+    assert.equal(h.preHeads.length, 1, 'no serial check runs on an unreviewed head')
+    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_HEAD_MOVED job=feat review /)
+  })
+
+  test('serial re-run: a head that moves during the serial check fails closed, never enqueues', async t => {
+    const s = setup(t)
+    const h = await jobDone(t, s, {
+      review: () => ({ ok: true }),
+      pre: n => (s.commit(`foreign: move ${n}`), PASS),
+    })
+    assert.deepEqual([h.result.exit, h.result.detail, h.merges], [1, 'kernel-review-failed', 0])
+    assert.equal(h.reviews(), 2)
+    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_HEAD_MOVED job=feat pre-enqueue /)
+  })
+
+  test("serial re-run: the serial reviewer's own commit is checked on its head, then enqueued once", async t => {
+    const s = setup(t)
+    let reviewed = ''
+    const h = await jobDone(t, s, {
+      review: n => {
+        if (n === 1) return { ok: true }
+        reviewed = s.commit('review: pin fp case')
+        return { ok: true, head: reviewed }
+      },
+      pre: n => (n === 1 && s.commit('foreign: first move'), PASS),
+    })
+    assert.equal(h.result.exit, 0, h.log)
+    assert.equal(h.preHeads[1], reviewed)
+    assert.equal(h.merges, 1)
+  })
+
+  test('a review-attested head that does not descend from the checked head is foreign -> serial', async t => {
+    const s = setup(t)
+    const h = await jobDone(t, s, {
+      review: n => {
+        if (n === 2) return { ok: true }
+        // The branch is rewritten to a sibling commit (not a descendant) that the chain reports as its head.
+        s.git('checkout', '-q', '--detach', s.base)
+        const sibling = s.commit('rewritten history')
+        s.git('checkout', '-q', '-B', BRANCH, sibling)
+        return { ok: true, head: sibling }
+      },
+      pre: () => PASS,
+    })
+    assert.equal(h.result.exit, 0, h.log)
+    assert.equal(h.reviews(), 2, 'the non-descendant head is re-reviewed serially')
+    assert.match(h.log, /KERNEL_REVIEW_OVERLAP_RERUN job=feat mode=serial/)
+    assert.doesNotMatch(h.log, /mode=pre-enqueue/)
+  })
+
   /** Repo with a fake 700ms tsc (touches `marker` when set), a warm buildinfo and `tests/fixture.test.ts`. */
   function realFixture(t: TestContext, testBody: string, marker?: string) {
     const s = setup(t, {
@@ -339,5 +398,67 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     assert.match(h.log, /PRE_ENQUEUE_FAIL job=feat reason=fast-test/)
     const worktrees = s.git('worktree', 'list', '--porcelain').split('\n')
     assert.equal(worktrees.filter(l => l.startsWith('worktree ')).length, 1, 'snapshot removed')
+  })
+})
+
+describe('kovo-dispatch R3-05: the review chain attests only its own reviewer commits', () => {
+  /** Real chain on a kernel-touching branch; the reviewer spawn runs `reviewerCommits` in the worktree. */
+  function chain(t: TestContext, reviewerCommits: (s: Repo) => void) {
+    const s = setup(t, {
+      'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/k.ts'] }),
+      'src/k.ts': 'export const k = 1\n',
+    })
+    const env = { ...GIT_ENV, KOVO_GATE_STATE_DIR: tmp(t, 'kovo-ov-state-') }
+    const spawn = (cmd: string, args: string[], opts: SpawnSyncOptions) => {
+      const line = [cmd, ...args].join(' ')
+      if (cmd === 'git') return spawnSync(cmd, args, { ...opts, env })
+      if (line.includes('kernel-format-equivalence.ts'))
+        return { status: 1, stdout: '', stderr: '' }
+      if (line.includes('scripts/dispatch-worker.mjs')) reviewerCommits(s)
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const say: string[] = []
+    const job = { stream: 'feat', branch: BRANCH, localWorktree: s.repo, baseSha: s.base }
+    const r = krv.runKernelReviewChain(job, {
+      repoRoot: s.repo,
+      env,
+      say: (l: string) => say.push(l),
+      spawnSync: spawn,
+      exists: () => true,
+    })
+    return { r, s, log: say.join('\n') }
+  }
+  const TRAILERS = 'Reviewed-by: claude-opus-5-5 fp-case\nAuthor-model: claude-opus-5-5'
+
+  test("the reviewer's trailer-bearing descendant commits -> pass with that head", t => {
+    let own = ''
+    const c = chain(t, s => {
+      s.commit(`review: fix\n\n${TRAILERS}`)
+      own = s.commit(`review: pin fp case\n\n${TRAILERS}`)
+    })
+    assert.equal(c.r.ok, true, c.log)
+    assert.equal(c.r.head, own)
+  })
+
+  test('a foreign commit landing during the reviewer session fails the chain closed', t => {
+    const c = chain(t, s => {
+      s.commit('foreign: lands mid-review')
+      s.commit(`review: pin fp case\n\n${TRAILERS}`)
+    })
+    assert.deepEqual([c.r.ok, c.r.detail], [false, 'kernel-review-failed'])
+    assert.match(
+      c.log,
+      /KERNEL_REVIEW_FAILED job=feat branch moved during the review: commit\(s\) without/,
+    )
+  })
+
+  test('a rewritten (non-descendant) head during the reviewer session fails the chain closed', t => {
+    const c = chain(t, s => {
+      s.git('checkout', '-q', '--detach', s.base)
+      const sibling = s.commit(`review: rewritten\n\n${TRAILERS}`)
+      s.git('checkout', '-q', '-B', BRANCH, sibling)
+    })
+    assert.deepEqual([c.r.ok, c.r.detail], [false, 'kernel-review-failed'])
+    assert.match(c.log, /branch moved during the review: head \w+ -> \w+ is not a descendant/)
   })
 })

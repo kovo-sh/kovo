@@ -12,7 +12,9 @@
  *     git probes never contend for the reviewer's index.lock;
  *   - a head the review chain attests (`review.head`, e.g. a Reviewed-by or fix commit) invalidates only the
  *     concurrent pre-enqueue result -> the check re-runs on that head before enqueue;
- *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue).
+ *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue) under
+ *     the same binding: the serial check must run on exactly the head the serial review passed on (unchanged,
+ *     or the reviewer's own descendant commit); a head that moves again fails the job closed.
  * Logs `KERNEL_REVIEW_OVERLAP job=<s> review_ms=<n> pre_enqueue_ms=<n> saved_ms=<n>`.
  */
 
@@ -26,6 +28,11 @@ import {
   preEnqueueCheckJob,
 } from './pre-enqueue-check.mts'
 import { withScratchWorktree } from './with-scratch-worktree.mts'
+
+// Untyped .mjs sibling: typed dynamic import (the job-done failure detail the review chain itself reports).
+const { KERNEL_REVIEW_FAILED } = (await import(
+  new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
+)) as { KERNEL_REVIEW_FAILED: string }
 
 type Env = Record<string, string | undefined>
 type GitResult = { code: number; stdout: string; stderr: string }
@@ -224,20 +231,51 @@ export async function runKernelReviewOverlap(
     head0 !== null && [headReview, headFinal, headStart, headEnd].every(h => h === head0)
   const skipped = pre.ok ? (pre.skipped ?? '') : ''
   if (stable && !WORKTREE_STATE_SKIPS.has(skipped)) return { review, pre }
-  // A head the review chain attests (its own fix / Reviewed-by commit) only stales the concurrent check.
-  const attested = headFinal !== null && headReview === headFinal && review.head === headFinal
+  // A head the review chain attests (its own fix / Reviewed-by commit) only stales the concurrent check; any
+  // third head observed by the check (or a head that left and came back) is foreign movement -> serial.
+  const attested =
+    headReview === headFinal &&
+    headFinal !== head0 &&
+    vouches(review, head0, headFinal) &&
+    [headStart, headEnd].every(h => h === head0 || h === headFinal)
   if (stable || attested) {
     const why = stable ? `skipped=${skipped}` : `review_head=${short(headFinal)}`
     say(`${tag}_RERUN job=${job.stream} mode=pre-enqueue ${why}`)
     const again = await startPreEnqueue()
-    if ([again.headStart, again.headEnd, head()].every(h => h === headFinal))
-      return { review, pre: again.pre }
+    if (boundTo(again, headFinal)) return { review, pre: again.pre }
   }
   const heads = `head=${short(head0)} review_head=${short(headReview)} pre_heads=${short(headStart)}..${short(headEnd)}`
   say(`${tag}_RERUN job=${job.stream} mode=serial ${heads} final=${short(head())}`)
+  // Serial fallback, held to the same binding: the check must run on exactly the head the review passed on.
+  const serialFrom = head()
   const serial = await runReview()
   if (!serial.ok) return { review: serial, pre: null }
-  return { review: serial, pre: (await startPreEnqueue()).pre }
+  const reviewed = head()
+  if (!vouches(serial, serialFrom, reviewed))
+    return headMoved(`review ${short(serialFrom)} -> ${short(reviewed)}`)
+  const last = await startPreEnqueue()
+  if (!boundTo(last, reviewed))
+    return headMoved(
+      `pre-enqueue ${short(last.headStart)}..${short(last.headEnd)} != ${short(reviewed)}`,
+    )
+  return { review: serial, pre: last.pre }
+
+  /** `to` is the head the passing review stands for: unchanged since `from`, or its own descendant commit. */
+  function vouches(r: OverlapReview, from: string | null, to: string | null): boolean {
+    if (from === null || to === null) return false
+    return to === from || (r.head === to && isAncestor(git, repoRoot, from, to))
+  }
+  function boundTo(run: PreEnqueueRun, h: string | null): boolean {
+    return h !== null && run.headStart === h && run.headEnd === h && head() === h
+  }
+  function headMoved(why: string): { review: OverlapReview; pre: null } {
+    say(`${tag}_HEAD_MOVED job=${job.stream} ${why} (serial re-run; failing closed)`)
+    return { review: { ok: false, detail: KERNEL_REVIEW_FAILED }, pre: null }
+  }
+}
+
+function isAncestor(git: Git, repoRoot: string, from: string, to: string): boolean {
+  return git(repoRoot, ['merge-base', '--is-ancestor', from, to]).code === 0
 }
 
 if (
