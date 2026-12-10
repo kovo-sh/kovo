@@ -222,8 +222,10 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
     assert.equal(board.claimArea('w1', 'items'), true)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
     pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'brief' })
-    // Let the worker run its explore + prove turns and block on the gate (still active).
-    for (let i = 0; i < 200 && (pool.activeFacts()[0]?.proveCalls ?? 0) === 0; i++)
+    // Let the worker run its explore + prove turns and block on the gate (still active). Wait for the prove
+    // VERDICT (`lastReject`), not the attempt: `proveCalls` ticks before the async kernel outcome lands.
+    const waitUntil = Date.now() + 10_000
+    while ((pool.activeFacts()[0]?.lastReject ?? null) === null && Date.now() < waitUntil)
       await new Promise(r => setImmediate(r))
     const facts = pool.activeFacts()[0]!
     assert.deepEqual(
