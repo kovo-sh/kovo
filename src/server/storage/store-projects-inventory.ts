@@ -3,7 +3,7 @@
  * and the single authoritative discovery reclassification path.
  */
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, type SQL } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { importAccessPolicy } from '../../access-policy.ts'
 import type { importDnsInventory } from '../../domain.ts'
@@ -18,7 +18,34 @@ import {
 } from './store-projects-classification.ts'
 import { ProjectsRepositoryAssets } from './store-projects-assets.ts'
 
+/** SQLite bound-parameter batch size for asset-id `IN (...)` lists (batching, never truncation). */
+const SQLITE_ID_BATCH = 500
+
 export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAssets {
+  /** Batched `IN (...)` filter over the project's asset ids (batching only; every id is processed). */
+  private assetIdBatches(projectId: string, ids: readonly string[]) {
+    const batches: SQL[] = []
+    for (let offset = 0; offset < ids.length; offset += SQLITE_ID_BATCH) {
+      const batch = ids.slice(offset, offset + SQLITE_ID_BATCH)
+      batches.push(
+        and(
+          eq(tables.projectAssets.projectId, projectId),
+          inArray(tables.projectAssets.id, batch),
+        )!,
+      )
+    }
+    return batches
+  }
+
+  private matchProjectAssets(projectId: string, assetIds: readonly string[]) {
+    const uniqueIds = [...new Set(assetIds.filter(Boolean))]
+    const matched = this.assetIdBatches(projectId, uniqueIds).flatMap(where =>
+      this.session.db.select().from(tables.projectAssets).where(where).all(),
+    )
+    const matchedIds = new Set(matched.map(a => a.id))
+    return { matched, ignoredIds: uniqueIds.filter(assetId => !matchedIds.has(assetId)) }
+  }
+
   bulkUpdateProjectAssetScope(input: {
     requestId: string
     projectId: string
@@ -28,33 +55,7 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const uniqueIds = [...new Set(input.assetIds.filter(Boolean))]
-      if (uniqueIds.length === 0) {
-        return {
-          id: project.id,
-          updatedCount: 0,
-          updatedIds: [] as string[],
-          ignoredIds: [] as string[],
-          defaultScope: [...project.defaultScope],
-        }
-      }
-      const matched: (typeof tables.projectAssets.$inferSelect)[] = []
-      for (let offset = 0; offset < uniqueIds.length; offset += 500) {
-        matched.push(
-          ...this.session.db
-            .select()
-            .from(tables.projectAssets)
-            .where(
-              and(
-                eq(tables.projectAssets.projectId, project.id),
-                inArray(tables.projectAssets.id, uniqueIds.slice(offset, offset + 500)),
-              ),
-            )
-            .all(),
-        )
-      }
-      const matchedIds = new Set(matched.map(a => a.id))
-      const ignoredIds = uniqueIds.filter(assetId => !matchedIds.has(assetId))
+      const { matched, ignoredIds } = this.matchProjectAssets(project.id, input.assetIds)
       if (matched.length === 0) {
         return {
           id: project.id,
@@ -74,46 +75,26 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
         const idsToDisable = nextFlag
           ? matched.filter(a => a.thirdParty || project.environment !== 'public').map(a => a.id)
           : matched.map(a => a.id)
-        for (let offset = 0; offset < idsToEnable.length; offset += 500) {
-          this.session.db
-            .update(tables.projectAssets)
-            .set({ includeSubdomains: true })
-            .where(
-              and(
-                eq(tables.projectAssets.projectId, project.id),
-                inArray(tables.projectAssets.id, idsToEnable.slice(offset, offset + 500)),
-              ),
-            )
-            .run()
-        }
-        for (let offset = 0; offset < idsToDisable.length; offset += 500) {
-          this.session.db
-            .update(tables.projectAssets)
-            .set({ includeSubdomains: false })
-            .where(
-              and(
-                eq(tables.projectAssets.projectId, project.id),
-                inArray(tables.projectAssets.id, idsToDisable.slice(offset, offset + 500)),
-              ),
-            )
-            .run()
+        for (const [includeSubdomains, ids] of [
+          [true, idsToEnable],
+          [false, idsToDisable],
+        ] as const) {
+          for (const where of this.assetIdBatches(project.id, ids)) {
+            this.session.db
+              .update(tables.projectAssets)
+              .set({ includeSubdomains })
+              .where(where)
+              .run()
+          }
         }
       }
 
       let nextDefaultScope = [...project.defaultScope]
       if (input.approveInDefaultScope !== undefined) {
         const matchedOrigins = new Set(matched.map(a => a.origin))
-        if (input.approveInDefaultScope) {
-          const existingSet = new Set(nextDefaultScope)
-          for (const asset of matched) {
-            if (!existingSet.has(asset.origin)) {
-              existingSet.add(asset.origin)
-              nextDefaultScope.push(asset.origin)
-            }
-          }
-        } else {
-          nextDefaultScope = nextDefaultScope.filter(origin => !matchedOrigins.has(origin))
-        }
+        nextDefaultScope = input.approveInDefaultScope
+          ? [...new Set([...nextDefaultScope, ...matched.map(a => a.origin)])]
+          : nextDefaultScope.filter(origin => !matchedOrigins.has(origin))
         this.session.db
           .update(tables.projects)
           .set({ defaultScope: nextDefaultScope })
@@ -157,33 +138,7 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
   bulkRemoveProjectAssets(input: { requestId: string; projectId: string; assetIds: string[] }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const uniqueIds = [...new Set(input.assetIds.filter(Boolean))]
-      if (uniqueIds.length === 0) {
-        return {
-          id: project.id,
-          removedCount: 0,
-          removedIds: [] as string[],
-          ignoredIds: [] as string[],
-          defaultScope: [...project.defaultScope],
-        }
-      }
-      const matched: (typeof tables.projectAssets.$inferSelect)[] = []
-      for (let offset = 0; offset < uniqueIds.length; offset += 500) {
-        matched.push(
-          ...this.session.db
-            .select()
-            .from(tables.projectAssets)
-            .where(
-              and(
-                eq(tables.projectAssets.projectId, project.id),
-                inArray(tables.projectAssets.id, uniqueIds.slice(offset, offset + 500)),
-              ),
-            )
-            .all(),
-        )
-      }
-      const matchedIds = new Set(matched.map(a => a.id))
-      const ignoredIds = uniqueIds.filter(assetId => !matchedIds.has(assetId))
+      const { matched, ignoredIds } = this.matchProjectAssets(project.id, input.assetIds)
       if (matched.length === 0) {
         return {
           id: project.id,
@@ -196,16 +151,8 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
 
       const removedIds = matched.map(a => a.id)
       const removedOrigins = new Set(matched.map(a => a.origin))
-      for (let offset = 0; offset < removedIds.length; offset += 500) {
-        this.session.db
-          .delete(tables.projectAssets)
-          .where(
-            and(
-              eq(tables.projectAssets.projectId, project.id),
-              inArray(tables.projectAssets.id, removedIds.slice(offset, offset + 500)),
-            ),
-          )
-          .run()
+      for (const where of this.assetIdBatches(project.id, removedIds)) {
+        this.session.db.delete(tables.projectAssets).where(where).run()
       }
 
       const nextDefaultScope = project.defaultScope.filter(origin => !removedOrigins.has(origin))
