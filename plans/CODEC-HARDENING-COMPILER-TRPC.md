@@ -19,6 +19,7 @@
 | TRPC-05 | `decodeTrpcRequest` / `decodeTrpcResponse` batch bounds | A `> 32` batch was silently sliced (a denied tail could be dropped) and v10 numeric-keyed streaming batch objects decoded as one envelope. | Oversized batches keep their exact identity, expose no arg slots and decode `error`; streaming objects expand in key order with gaps as non-envelopes. |
 | TRPC-06 | batch inference | A single procedure with array / numeric-key input was read as a batch. | Batch only on `batch=1|true` or comma procedures. |
 | TRPC-07 | `decodeTrpcRequest` inputs | Bare JSON primitive inputs (`42` / `true` / `null`) were dropped. | They decode as the procedure `input`. |
+| TRPC-08 | `decodeTrpcResponse` error precedence (BL-AUDIT-R2-C3) | English message text outranked tRPC's numeric code: a `-32001` / `-32003` whose prose read "not found" / "validation failed" decoded `not_found` / `invalid`, not `denied`. | Structured `data.code` / status keep precedence and reason; unmapped numeric codes still fall back to text. |
 
 ## Review
 

@@ -23,7 +23,6 @@ import {
 } from './rest.ts'
 
 const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
-const PRIMITIVE_RE = /^(?:-?\d[\d.eE+-]*|true|false|null)$/
 const MAX_BATCH = 32
 /** tRPC's JSON-RPC-style numeric error codes. */
 const NUMERIC_CODES: ReadonlyMap<number, SemanticOutcome> = new Map([
@@ -58,16 +57,6 @@ export function trpcProceduresOf(path: string): string[] | null {
   return procs.length > 0 && procs.every(p => PROC_RE.test(p)) ? procs : null
 }
 
-/** JSON input incl. bare primitives (`42`, `true`, `null`); `undefined` when absent / malformed. */
-function parseInput(text: string | undefined): unknown {
-  const t = text?.trim() ?? ''
-  try {
-    return PRIMITIVE_RE.test(t) ? JSON.parse(t) : parseJsonLoose(t)
-  } catch {
-    return undefined
-  }
-}
-
 /** Custom-mount tRPC by wire shape (only `batch` / `input` query keys): `batch=1|true` with an index-keyed input / body,
  *  or a GET `input` that is a SuperJSON `{ json, meta? }` document; the last segment is the procedure list. */
 function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
@@ -78,7 +67,7 @@ function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
     Object.keys(req.query).some(k => k !== 'batch' && k !== 'input')
   )
     return null
-  const input = req.method === 'GET' ? parseInput(req.query.input) : req.bodyJson
+  const input = req.method === 'GET' ? parseJsonLoose(req.query.input) : req.bodyJson
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
   if (req.query.batch === '1' || req.query.batch === 'true')
@@ -109,8 +98,11 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch |
   // Position-preserving batch pathTemplate & opId so slot-swapped batches never bind across different procedures.
   const pathTemplate = `/${[...segs.slice(0, idx + 1), procs.join(',')].join('/')}`
   const location: ArgSlot['location'] = req.method === 'GET' ? 'query' : 'body'
+  // JSON input incl. bare primitives (`42`, `true`, `null`); `undefined` when absent / malformed.
   const rawInput =
-    req.method === 'GET' ? parseInput(req.query.input) : (req.bodyJson ?? parseInput(req.bodyText))
+    req.method === 'GET'
+      ? parseJsonLoose(req.query.input)
+      : (req.bodyJson ?? parseJsonLoose(req.bodyText))
   // An oversized batch keeps its exact identity but exposes no arg slots (fail closed, never truncated).
   const inputs: unknown[] =
     procs.length > MAX_BATCH
@@ -124,19 +116,16 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch |
                 : undefined,
           )
         : [rawInput]
-  const args: Record<string, unknown> = {}
-  // Own-property defines: a wire `__proto__` key is kept as data, never a prototype mutation.
-  const put = (k: string, value: unknown) =>
-    Object.defineProperty(args, k, { value, enumerable: true, writable: true, configurable: true })
+  const entries: Array<[string, unknown]> = []
   const argSlots: ArgSlot[] = []
   inputs.forEach((raw, i) => {
     const input = unwrapSuperJson(raw)
     const prefix = isBatch ? `${i}.` : ''
     if (isRecord(input)) {
-      for (const [k, v] of Object.entries(input)) put(`${prefix}${k}`, v)
+      for (const [k, v] of Object.entries(input)) entries.push([`${prefix}${k}`, v])
       argSlots.push(...slotsFromRecord(input, location, prefix))
     } else if (input !== undefined) {
-      put(`${prefix}input`, input)
+      entries.push([`${prefix}input`, input])
       argSlots.push({ name: `${prefix}input`, location, valueType: valueTypeOf(input) })
     }
   })
@@ -145,7 +134,8 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch |
     opId: isBatch ? `trpc:batch:${procs.join(',')}` : `trpc:${procs[0]}`,
     isReadOperation: req.method === 'GET',
     ...(isBatch ? { isBatch: true, subOperations } : {}),
-    args,
+    // `fromEntries` creates own data properties: a wire `__proto__` key stays data, never a prototype mutation.
+    args: Object.fromEntries(entries),
     argSlots,
     pathTemplate,
   }
@@ -164,16 +154,16 @@ function decodeOne(item: unknown, status: number): OneDecode {
     return { outcome: httpBase === 'ok' ? 'error' : httpBase, substantive: false }
   if (item.error !== undefined && item.error !== null) {
     const err = unwrapSuperJson(item.error)
+    // Precedence: structured codes / statuses, then tRPC's numeric code, English message text last (a `-32001`
+    // whose prose reads "not found" stays `denied`).
     const hit = classifyErrorObject(err)
-    if (hit) return { outcome: hit.outcome, reason: hit.reason, substantive: false }
+    const code = isRecord(err) ? err.code : undefined
     const numeric =
-      isRecord(err) && typeof err.code === 'number' ? NUMERIC_CODES.get(err.code) : undefined
-    if (numeric)
-      return {
-        outcome: numeric,
-        reason: `trpc_${String((err as Record<string, unknown>).code)}`,
-        substantive: false,
-      }
+      typeof code === 'number' && (!hit || hit.reason === 'message')
+        ? NUMERIC_CODES.get(code)
+        : undefined
+    if (numeric) return { outcome: numeric, reason: `trpc_${code}`, substantive: false }
+    if (hit) return { outcome: hit.outcome, reason: hit.reason, substantive: false }
     return {
       outcome: httpBase === 'ok' ? 'error' : httpBase,
       reason: 'trpc_error',
