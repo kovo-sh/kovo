@@ -51,7 +51,7 @@ import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
-import { formatBatchSizeLine, sizeReadyBatch } from './merge-train-batch-size.mts'
+import * as size from './merge-train-batch-size.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -238,8 +238,8 @@ export function enqueueBranch(
 }
 
 /**
- * Atomically claim up to min(`max`, pass-rate batch size) queued tickets (oldest first) for ONE rolling cycle
- * (merge-train-batch-size.mts; logs BATCH_SIZE). In-flight claims held by a dead consumer are reclaimed first.
+ * Atomically claim up to min(`max`, adaptive N, pass-rate size) queued tickets (oldest first) for ONE rolling cycle
+ * (merge-train-batch-size.mts; logs BATCH_SIZE). Dead-claimant in-flight tickets are reclaimed first (RECLAIMED).
  * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
  */
 export function dequeueReadyBatch({
@@ -250,22 +250,19 @@ export function dequeueReadyBatch({
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
-    for (const e of q.entries) {
-      if (e.state === 'in_flight' && !pidAlive(e.claimedBy))
-        Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at })
-    }
+    for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
-    const size = sizeReadyBatch(q.entries, queued.length, now())
-    if (queued.length) log(formatBatchSizeLine(size))
+    const bound = size.sizeReadyBatch(q.entries, size.queueAdaptiveSize(q), now())
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),
-      Math.min(max, size.n),
+      Math.min(max, bound.n),
     )
     if (ready.length) {
       q.lastLane = picked
+      if (picked === 'normal') log(size.formatBatchSizeLine(bound, ready.length, queued.length))
       log(
         `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
       )
@@ -436,6 +433,7 @@ function failureRecord(claim, patch, bucket, mainSha) {
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; conflict / base-moved / gate-unavailable -> re-queued (until MAX_ATTEMPTS);
  * red-main / MAIN_RED / dry-run -> re-queued without spending an attempt; everything else -> failed.
+ * Also folds a normal-lane batch's outcome into the adaptive batch size (`q.batchSize`, BATCH_ADAPT).
  */
 export function applyBatchResults(claimed, results, { file = queuePath(), mainSha }) {
   const byBranch = new Map((results || []).map(r => [r.branch, r]))
@@ -455,6 +453,8 @@ export function applyBatchResults(claimed, results, { file = queuePath(), mainSh
       if (settle(q, c.branch, c.sha, patch)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
+    const adapt = size.recordBatchOutcome(q, claimed, results || [])
+    if (adapt) log(adapt)
     return out
   })
 }

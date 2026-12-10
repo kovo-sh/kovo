@@ -1,8 +1,9 @@
 /**
  * Pass-rate-sized merge-train batches (scripts/lib/merge-train-batch-size.mts, wired into merge-train-queue.mjs
- * `dequeueReadyBatch`): the consumer claims the largest N whose all-pass chance p^N is >= 1/2, with p the
- * rolling-hour first-try pass rate measured from settled queue tickets; p = 1 / no history claims the whole
- * queue, and a ready critical ticket keeps the single-ticket lane. Hermetic temp queue files + injected clock.
+ * `dequeueReadyBatch`): the pass-rate bound is the largest N whose all-pass chance p^N is >= 1/2, with p the
+ * rolling-hour first-try pass rate measured from settled queue tickets; p = 1 / no history adds no bound (the
+ * adaptive N alone, see merge-train-adaptive-batch.test.ts), and a ready critical ticket keeps the single-ticket
+ * lane. Hermetic temp queue files + injected clock.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -82,17 +83,16 @@ const history = (pass: number, fail: number) => [
 ]
 
 describe('pass-rate-sized merge-train batches', () => {
-  test('N = max(1, floor(ln 0.5 / ln p)); p = 1 or no history claims the whole queue depth', () => {
-    assert.equal(batchSizeForPassRate(0.9, 18), 6)
-    assert.equal(batchSizeForPassRate(0.95, 18), 13)
-    assert.equal(batchSizeForPassRate(0.5, 18), 1)
-    assert.equal(batchSizeForPassRate(0.3, 18), 1)
-    assert.equal(batchSizeForPassRate(0, 18), 1)
-    assert.equal(batchSizeForPassRate(1, 18), 18)
-    assert.equal(batchSizeForPassRate(null, 18), 18)
-    assert.equal(batchSizeForPassRate(null, 0), 1)
+  test('N = max(1, floor(ln 0.5 / ln p)); p = 1 or no history adds no bound (never the queue depth)', () => {
+    assert.equal(batchSizeForPassRate(0.9), 6)
+    assert.equal(batchSizeForPassRate(0.95), 13)
+    assert.equal(batchSizeForPassRate(0.5), 1)
+    assert.equal(batchSizeForPassRate(0.3), 1)
+    assert.equal(batchSizeForPassRate(0), 1)
+    assert.equal(batchSizeForPassRate(1), null)
+    assert.equal(batchSizeForPassRate(null), null)
     for (const p of [0.6, 0.8, 0.9, 0.97]) {
-      const n = batchSizeForPassRate(p, 1000)
+      const n = batchSizeForPassRate(p) ?? 0
       assert.ok(
         p ** n >= 0.5 && p ** (n + 1) < 0.5,
         `p=${p}: N=${n} is the largest batch with p^N >= 0.5`,
@@ -113,10 +113,17 @@ describe('pass-rate-sized merge-train batches', () => {
     ]
     assert.deepEqual(firstTryPassRate(entries, NOW), { p: 0.9, samples: 10 })
     assert.deepEqual(firstTryPassRate([queued(1)], NOW), { p: null, samples: 0 })
-    assert.deepEqual(sizeReadyBatch(entries, 18, NOW), { p: 0.9, samples: 10, n: 6 })
+    assert.deepEqual(sizeReadyBatch(entries, 8, NOW), {
+      p: 0.9,
+      samples: 10,
+      adaptive: 8,
+      passRate: 6,
+      n: 6,
+    })
+    const none = sizeReadyBatch([], 8, NOW)
     assert.equal(
-      formatBatchSizeLine({ n: 18, p: null, samples: 0 }),
-      'BATCH_SIZE n=18 p=none window=0',
+      formatBatchSizeLine(none, 8, 72),
+      'BATCH_SIZE n=8 adaptive=8 passRate=none queued=72',
     )
   })
 
@@ -131,18 +138,18 @@ describe('pass-rate-sized merge-train batches', () => {
       Array.from({ length: 6 }, (_, i) => queued(i).branch),
       'oldest six',
     )
-    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=6 p=0\.9 window=10$/m)
+    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=18$/m)
     // An explicit caller max still bounds the claim.
     const next = dequeue(file, { max: 2 })
     assert.equal(next.branches.length, 2)
   })
 
-  test('p = 1 and an empty history both claim the whole queue depth', t => {
+  test('p = 1 and an empty history both claim the adaptive N, never the whole queue depth', t => {
     const all = Array.from({ length: 18 }, (_, i) => queued(i))
     for (const hist of [history(12, 0), []]) {
       const { branches, stderr } = dequeue(queueFile(t, [...hist, ...all]))
-      assert.equal(branches.length, 18)
-      assert.match(stderr, /BATCH_SIZE n=18 p=(1|none) window=(12|0)$/m)
+      assert.equal(branches.length, 8)
+      assert.match(stderr, /BATCH_SIZE n=8 adaptive=8 passRate=none queued=18$/m)
     }
   })
 
@@ -153,11 +160,7 @@ describe('pass-rate-sized merge-train batches', () => {
       queued(9, 'critical'),
     ])
     assert.deepEqual(dequeue(file).branches, [queued(9).branch])
-    assert.equal(
-      dequeue(file).branches.length,
-      5,
-      'the normal lane then claims its pass-rate batch',
-    )
+    assert.equal(dequeue(file).branches.length, 5, 'the normal lane then claims its batch')
   })
 
   test('real process: a separate consumer process sizes its claim from the queue file history', t => {
@@ -174,6 +177,6 @@ console.log(JSON.stringify(lib.dequeueReadyBatch({ file: ${JSON.stringify(file)}
     )
     assert.equal(r.status, 0, r.stderr)
     assert.equal(JSON.parse(r.stdout).length, 6)
-    assert.match(r.stderr, /^merge-train-queue: BATCH_SIZE n=6 p=0\.9 window=10$/m)
+    assert.match(r.stderr, /^merge-train-queue: BATCH_SIZE n=6 adaptive=8 passRate=6 queued=8$/m)
   })
 })
