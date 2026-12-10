@@ -158,11 +158,14 @@ const isNameContinueAt = (src: string, i: number): boolean =>
 const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff
 const isLowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff
 
-/** Code units consumed by the source character at `i` inside a string (2 for a valid surrogate pair), 0 if invalid. */
+/**
+ * Code units consumed by the source character at `i` inside a string (2 for a valid surrogate pair), 0 if invalid.
+ * Spec SourceCharacter is ANY Unicode scalar value (C0 controls included, as graphql-js 16 executes them): rejecting
+ * one would decode a server-executed document as REST and collapse distinct operations onto one opId.
+ */
 function sourceCharWidth(src: string, i: number, allowLineTerminators: boolean): number {
   const c = src.charCodeAt(i)
   if (c === 0x0a || c === 0x0d) return allowLineTerminators ? 1 : 0
-  if (c < 0x20 && c !== 0x09) return 0
   if (isHighSurrogate(c)) return isLowSurrogate(src.charCodeAt(i + 1)) ? 2 : 0
   return isLowSurrogate(c) ? 0 : 1
 }
