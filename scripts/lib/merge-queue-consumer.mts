@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, watch } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 
 type Cycle = { code: number; error?: string; dequeued?: number; [k: string]: unknown }
 type DrainResult = { status: string; error?: string; cycles: unknown[] }
@@ -167,11 +168,15 @@ async function runAbortableCycle(opts: ConsumerOpts): Promise<Cycle> {
   return { code: r.code, dequeued: queue.dequeued, merged, results, queue, gateCalls, landings }
 }
 
-/** Run the standing queued-only consumer until SIGINT/SIGTERM. Returns the exit code (0). */
+/**
+ * Run the standing queued-only consumer until SIGINT/SIGTERM (exit 0), or until a cycle boundary finds the
+ * merge-train code changed since load (CODE_STALE: exit 75 so systemd restarts it on fresh code).
+ */
 export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Promise<number> {
   const { log } = deps
   const file = queueLib.queuePath()
   let stopping = false
+  let exitCode = 0
   const abort = new AbortController()
   let wake: (() => void) | null = null
   let timer: NodeJS.Timeout | null = null
@@ -229,6 +234,11 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
             : `merge-train: ${r.status} cycles=${r.cycles.length}`
           process.stdout.write(`${line}\n`)
           if (r.error) log(`cycle error: ${r.error}`)
+          if (r.status === 'CODE_STALE') {
+            log('merge-train code changed since start — exiting for a restart on fresh code')
+            exitCode = CONSUMER_CODE_STALE_EXIT
+            stopping = true
+          }
         }
       } catch (err) {
         log(`cycle error: ${(err as Error).stack || (err as Error).message}`)
@@ -243,5 +253,5 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     process.off('SIGTERM', onSignal)
   }
   log('daemon stopped')
-  return 0
+  return exitCode
 }
