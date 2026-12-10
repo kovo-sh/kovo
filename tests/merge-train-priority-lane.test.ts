@@ -40,11 +40,7 @@ test('a critical ticket enqueued after 10 normals is dequeued first and alone', 
   for (let i = 0; i < 10; i++) enqueue(`agents/n${i}`, i)
   enqueue('agents/crit', 99, 'critical')
   assert.deepEqual(dequeue(), ['agents/crit'])
-  assert.equal(
-    dequeue().length,
-    8,
-    'adaptive normal-lane N starts at 8 (ceiling 2 x 4 solo slots)',
-  )
+  assert.equal(dequeue().length, 8, 'adaptive normal-lane N starts at 8 (ceiling 2 x 4 solo slots)')
   assert.equal(dequeue().length, 2)
   assert.deepEqual(dequeue(), [])
 })
