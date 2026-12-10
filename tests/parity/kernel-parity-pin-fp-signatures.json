@@ -522,6 +522,7 @@
     "c23-fp-cors-public-endpoint-anon-identical",
     "c23-fp-cors-samesite-lax-no-browser-witness",
     "c23-fp-cors-wildcard-acao-with-credentials",
+    "c23-fp-cors-xml-anon-control-tokenizer-refused",
     "c23-fp-redirect-internal-same-origin",
     "c23-fp-revocation-non-monotonic-sequence",
     "c23-fp-revocation-public-resource-anon-reads",
