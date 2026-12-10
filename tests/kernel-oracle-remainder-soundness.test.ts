@@ -30,6 +30,8 @@ import {
   type V8CompositeProofBundle,
 } from '../src/server/kernel/receipts/composite-script.ts'
 import type { VerifyVerdict } from '../src/server/kernel/receipts/script-replay.ts'
+import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../src/server/run-safety-budgets.ts'
+import { KERNEL_JSON_WALK_MAX_DEPTH } from '../src/server/kernel/support/bounded-json-walk.ts'
 import {
   assessSignedUrlMintDifferential,
   type SignedUrlMintExchange,
@@ -264,6 +266,24 @@ test('peer isolation: depth-3 REST meta.pagination.has_more baseline is truncate
     'tenancy_canary/missing_attacker_baseline_control',
   )
   assert.equal(sig(runCase(peerWithBaseline(rest(false)))), 'confirmed')
+})
+
+test('peer isolation: a has-next-page marker past the registered JSON-walk depth ceiling is truncated (fail closed)', () => {
+  // The pagination-marker walk is bounded by the kernel mirror of the registered depth ceiling, never a local constant.
+  assert.equal(KERNEL_JSON_WALK_MAX_DEPTH, VERIFY_PAYLOAD_MAX_LEAF_DEPTH)
+  // `pageInfo` object sits at object depth `markerDepth` (root = 0, `meta` = 1).
+  const deep = (markerDepth: number, hasNextPage: boolean) => {
+    let o: Record<string, unknown> = { pageInfo: { hasNextPage } }
+    for (let d = markerDepth - 1; d >= 2; d -= 1) o = { [`l${d}`]: o }
+    return { items: [OWN_FOLDER], meta: o }
+  }
+  const reject = 'tenancy_canary/missing_attacker_baseline_control'
+  const inBound = KERNEL_JSON_WALK_MAX_DEPTH - 1
+  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, true)))), reject)
+  assert.equal(sig(runCase(peerWithBaseline(deep(inBound, false)))), 'confirmed')
+  // Past the ceiling the marker is unseen: the page is never treated as complete, whatever the hidden value.
+  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))), reject)
+  assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, false)))), reject)
 })
 
 // ------------------------------------------------------------------------------------------------

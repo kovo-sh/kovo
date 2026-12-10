@@ -7,6 +7,10 @@
  */
 import { isAuthDenied, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+} from '../support/bounded-json-walk.ts'
 import { intraTenantRoleRank } from './intra-tenant-rbac-helpers.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-canary.ts'
 import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
@@ -94,7 +98,6 @@ const TOTAL_KEYS: ReadonlySet<string> = new Set([
   'totalitems',
 ])
 type Rec = Record<string, unknown>
-const MAX_PAGINATION_DEPTH = 8
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
 /**
  * R3-05 review: a truncated page (Link rel=next, a has-more flag / next cursor, or a total above the listed rows) cannot
@@ -109,14 +112,17 @@ function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
     return true
   if (!isRec(f.responseJson)) return false
   // Nested envelopes (Relay `data.<conn>.pageInfo.hasNextPage`, `data.meta.pagination.has_more`) sit at depth 3+, so walk
-  // every object level up to MAX_PAGINATION_DEPTH (row arrays are leaves, never descended into).
+  // every object level (row arrays are leaves, never descended into) within the registered JSON-walk depth / node
+  // ceilings (`bounded-json-walk.ts` mirrors, pinned to run-safety-budgets). Fail closed: an object level past either
+  // ceiling is unseen and may hold a next-page marker, so the page is treated as truncated, never as complete.
   const levels: [Rec, number][] = []
-  const collect = (o: Rec, depth: number): void => {
+  const collect = (o: Rec, depth: number): boolean => {
+    if (depth >= KERNEL_JSON_WALK_MAX_DEPTH || levels.length >= KERNEL_JSON_WALK_MAX_NODES)
+      return false
     levels.push([o, depth])
-    if (depth < MAX_PAGINATION_DEPTH)
-      for (const v of Object.values(o)) if (isRec(v)) collect(v, depth + 1)
+    return Object.values(o).every(v => !isRec(v) || collect(v, depth + 1))
   }
-  collect(f.responseJson, 0)
+  if (!collect(f.responseJson, 0)) return true
   const arrLens = (o: Rec): number[] =>
     Object.values(o)
       .filter(Array.isArray)
