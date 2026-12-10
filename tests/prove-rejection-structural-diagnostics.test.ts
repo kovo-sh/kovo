@@ -106,7 +106,10 @@ describe('missing_role_restriction_premise names the failed structural check', (
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.match(out.hint ?? '', /unresolved=probe_is_read_operation\b/)
-    assert.doesNotMatch(out.hint ?? '', /white-box guard premise|stop retrying|pursue|cannot confirm/)
+    assert.doesNotMatch(
+      out.hint ?? '',
+      /white-box guard premise|stop retrying|pursue|cannot confirm/,
+    )
     assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
   })
 
@@ -116,7 +119,10 @@ describe('missing_role_restriction_premise names the failed structural check', (
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.match(out.hint ?? '', /unresolved=no_witness_for_probe_persona\b/)
-    assert.match(out.hint ?? '', /veto=missing_role_restriction_premise probe=PUT \/api\/projects\/p_owner_99\/settings status=200/)
+    assert.match(
+      out.hint ?? '',
+      /veto=missing_role_restriction_premise probe=PUT \/api\/projects\/p_owner_99\/settings status=200/,
+    )
     assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
   })
 
