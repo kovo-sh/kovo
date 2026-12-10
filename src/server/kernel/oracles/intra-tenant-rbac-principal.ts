@@ -5,7 +5,12 @@
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
-import { foldOutcome, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  foldOutcome,
+  foldStatus,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../support/typed-outcome.ts'
 import { credKey } from './intra-tenant-rbac-helpers.ts'
 import { normStr } from './tenancy-visibility.ts'
 
@@ -37,6 +42,12 @@ const SESSION_TEARDOWN_HDRS: readonly string[] = Object.freeze([
   'clear-site-data',
   'www-authenticate',
   'proxy-authenticate',
+])
+/** Redirect response headers: a same-principal redirect between the `401` and the probe may be a re-auth hop. */
+const REDIRECT_HDRS: readonly string[] = Object.freeze([
+  'location',
+  'x-nextjs-redirect',
+  'x-action-redirect',
 ])
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -133,7 +144,8 @@ export function sameAuthCarrierKind(a: FactExchange, b: FactExchange): boolean {
  * C49: a wire `401` member denial is an authorization witness only when the session provably survived it. Returns
  * `null` when guards (a)-(d) hold, else the first failing guard; (e) zero intervening grant/mutation is enforced by the
  * caller's shared window check. Callers resolve `alive` as a post-denial non-public same-credential 2xx read.
- * R3-05: any same-principal non-read between the 401 and the probe (in-session step-up / re-auth) also fails closed.
+ * R3-05: any same-principal non-read or redirect between the 401 and the probe (in-session step-up / re-auth) also
+ * fails closed.
  */
 export function guarded401DenialGap(
   own: FactExchange,
@@ -160,7 +172,12 @@ export function guarded401DenialGap(
   const self = (f: FactExchange): boolean =>
     (mem.canonicalActor !== null && f.canonicalActor === mem.canonicalActor) ||
     (mk.length > 0 && credKey(f) === mk)
-  if (all.some(f => f.seq > mem.seq && f.seq < pf.seq && !f.isReadOperation && self(f)))
-    return '(e) member non-read between 401 and probe may re-authenticate the session'
+  // A same-principal redirect (3xx / redirect header) is a GET-shaped re-auth (magic link, SSO callback): fail closed.
+  const redir = (f: FactExchange): boolean =>
+    outcomeIsRedirect(foldStatus(f.status)) ||
+    REDIRECT_HDRS.some(h => (f.responseHeaders[h] ?? '').trim().length > 0)
+  const gap = (f: FactExchange): boolean => !f.isReadOperation || redir(f)
+  if (all.some(f => f.seq > mem.seq && f.seq < pf.seq && gap(f) && self(f)))
+    return '(e) member non-read or redirect between 401 and probe may re-authenticate the session'
   return null
 }

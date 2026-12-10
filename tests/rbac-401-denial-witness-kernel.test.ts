@@ -290,6 +290,20 @@ test('@kernel c49_fp_401_carrier_or_mfa_mismatch: carrier-kind drift, step-up ch
     'sibling_401_denial_unguarded',
     'in-session step-up between 401 and probe',
   )
+  // R3-05 (2nd review): a same-member read-classified redirect hop (magic-link / SSO-callback re-auth) in the window.
+  const reauthHop = memberEx({
+    exchangeId: 'member_reauth_hop',
+    seq: 2,
+    method: 'GET',
+    path: '/api/v1/session/confirm?code=000000',
+    status: 302,
+    responseHeaders: { location: '/app' },
+  })
+  assertRejects(
+    make401Input({ ownerSib: { seq: 0 }, memberSib: { seq: 1 }, extraTranscript: [reauthHop] }),
+    'sibling_401_denial_unguarded',
+    'in-session redirect re-auth hop between 401 and probe',
+  )
 })
 
 test('@kernel c49_fp_non_user_entity_with_tenant_fk: entity read with a non-tenant FK never yields a self-ID', () => {

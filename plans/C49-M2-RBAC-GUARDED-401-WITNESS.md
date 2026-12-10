@@ -14,6 +14,7 @@
 | C49-M2-2 | `extractPrincipalSelfIds`            | `user_id` / `member_id` subject keys, `login` attribute, and `payload` / `profile` / `account` envelopes. Canonical tenant-container FKs (`account_id` / `org_id` / `tenant_id` / `workspace_id`, exact keys) are exempt from the foreign-FK veto only when their value equals the attested tenant. Any other FK still vetoes, and tenant-valued IDs are never self-IDs.                                                                                                                                                                                                                                                  |
 | C49-M2-3 | `guarded401DenialGap` (R3-05 review) | Any same-principal (same `canonicalActor` or same credential value) non-read exchange between the member `401` and the probe fails closed (`sibling_401_denial_unguarded`): an in-session step-up / re-authentication can clear a `401` without rotating the credential. Pin: `r305-c32-review-c49-401-in-session-stepup-fp`.                                                                                                                                                                                                                                                                                             |
 | C49-M2-4 | `authCarrierKind` (C49 Move 1 adapt) | Carrier headers come from the exchange's own principal-credential predicate (`credentialHeaderEntries`: canonical `CREDENTIAL_HEADERS` + kernel floor + that exchange's broker-attested custody names), replacing the deleted static `AUTH_HDR_KEYS`. An unattested custom token header is never a carrier and an exchange with no admitted credential header has no carrier, so guard (a) never matches (fail closed); cookie-name and Authorization-scheme kind derivation unchanged. Pin: `r305-c32-review-c49-401-unattested-custom-carrier-fp`.                                                                      |
+| C49-M2-5 | `guarded401DenialGap` (2nd R3-05)    | A same-principal redirect (any `3xx` via `foldStatus`, or a `Location` / `x-nextjs-redirect` / `x-action-redirect` header) between the member `401` and the probe also fails closed (`sibling_401_denial_unguarded`): a read-classified magic-link / SSO-callback hop can clear an authentication-strength `401` without rotating the credential. Pin: `r305-c32-review-c49-401-redirect-reauth-fp`. |
 
 ## Pins
 
@@ -32,5 +33,6 @@
   carriers when unattested, by main's `KERNEL_CRED_FLOOR` / `CREDENTIAL_HEADERS` design ("attestation only adds"); the RBAC
   oracle's fact graph (`tenancy-visibility.ts`) does not thread `attestedAuthHeaders`, so attested custom carriers are
   only reachable once that producer edge exists (out of this lease).
-- R3-05 review residual: a GET-shaped in-session step-up (read-classified, no `Set-Cookie`) between the `401` and the
-  probe is not detected; reads are not rejected because sliding-session apps emit `Set-Cookie` on ordinary reads.
+- R3-05 review residual: a non-redirecting GET-shaped in-session step-up (read-classified `2xx`, e.g. a `?code=` query on
+  an id-free read, possibly the `memberAlive` itself) between the `401` and the probe is not detected; non-redirect reads
+  are not rejected because sliding-session apps emit `Set-Cookie` on ordinary reads. Redirecting reads fail closed (C49-M2-5).
