@@ -41,6 +41,21 @@ export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /** Kernel oracle for the floor's cross-persona differential (the kernel's single-hop authz family). */
 export const FLOOR_DIFFERENTIAL_ORACLE = 'bola'
 
+/**
+ * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `floor` = this
+ * floor's single-hop `rt.kernel.prove` differential (the engine's only single-hop caller), `agent_prove` = an agent's
+ * `kovo-run --prove` proof script (`kernel.runProofScript`). Floor rejections never count as agent settlements.
+ */
+export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove'] as const
+export type VerifySettlementSource = (typeof VERIFY_SETTLEMENT_SOURCES)[number]
+
+/** A verify-result event's `source` tag; `untagged` for a row written before the tag (never inferred from `mode`). */
+export function verifySettlementSourceOf(
+  detail: Readonly<Record<string, unknown>>,
+): VerifySettlementSource | 'untagged' {
+  return VERIFY_SETTLEMENT_SOURCES.find(s => s === detail.source) ?? 'untagged'
+}
+
 export interface SwarmFloorPersona {
   readonly id: string
   readonly authenticated: boolean

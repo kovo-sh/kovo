@@ -8,9 +8,10 @@
  * Opens every retained `kovo.sqlite` and its sibling `agent-sessions/*.sqlite` durable transcripts READ-ONLY and
  * projects a compact, secret-free per-run trajectory: Root vs worker turns, `spawn_worker` modes (verify / audit),
  * `kovo-run` / `kovo-run --prove` calls with the kernel verdict code, `kovo-board` subcommands and their non-zero exits,
- * `finish_scan` dispositions, the host stop summary, host kernel settlements and confirmed findings. It writes
- * `<out-dir>/overview.json` (all runs) and `<out-dir>/<app>-timeline.md` (one chronological timeline per app label,
- * readable by shell-less `--mode research` lenses).
+ * `finish_scan` dispositions, the host stop summary, host kernel settlements per `source` (`floor` differential vs
+ * `agent_prove` proof script, reconciled against `--prove` commands in `settlementCensus`) and confirmed findings.
+ * It writes `<out-dir>/overview.json` (all runs) and `<out-dir>/<app>-timeline.md` (one chronological timeline per
+ * app label, readable by shell-less `--mode research` lenses).
  *
  * Secret-free contract: only counts, timestamps and sanitized codes leave this module (`sanitizeCode` /
  * `sanitizeLabel` of `scripts/lib/sqlite-funnel-reader.mjs`). Tool arguments, briefs, areas, HTTP traces, bodies,
@@ -39,6 +40,11 @@ import {
   ROOT_WORKER_MODES,
   type RootWorkerMode,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  VERIFY_SETTLEMENT_SOURCES,
+  type VerifySettlementSource,
+  verifySettlementSourceOf,
+} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './lib/arena-pair-eligibility.mts'
 
@@ -147,6 +153,28 @@ export interface TrajectoryCounts {
   }
 }
 
+/** Host verdict counts over `v9.option7.verify_result` rows. */
+export interface SettlementTally {
+  readonly total: number
+  readonly confirmed: number
+  readonly rejected: number
+}
+export type SettlementSourceKey = VerifySettlementSource | 'untagged'
+const SETTLEMENT_SOURCE_KEYS: readonly SettlementSourceKey[] = [
+  ...VERIFY_SETTLEMENT_SOURCES,
+  'untagged',
+]
+type MutableTally = { -readonly [K in keyof SettlementTally]: number }
+const tallies = (): Record<SettlementSourceKey, MutableTally> =>
+  Object.fromEntries(
+    SETTLEMENT_SOURCE_KEYS.map(k => [k, { total: 0, confirmed: 0, rejected: 0 }]),
+  ) as Record<SettlementSourceKey, MutableTally>
+
+export interface HostSettlements extends SettlementTally {
+  /** Per settlement `source` tag; `untagged` = rows written before the tag (never inferred). */
+  readonly bySource: Readonly<Record<SettlementSourceKey, SettlementTally>>
+}
+
 export interface RunTrajectoryDigest {
   readonly app: string
   readonly runDir: string
@@ -160,11 +188,7 @@ export interface RunTrajectoryDigest {
   readonly hostSummary: 'present' | 'missing'
   readonly spentUsd: number | null
   readonly durationSec: number | null
-  readonly hostSettlements: {
-    readonly total: number
-    readonly confirmed: number
-    readonly rejected: number
-  } | null
+  readonly hostSettlements: HostSettlements | null
   readonly confirmedCount: number | null
   readonly findingsStatus: 'ok' | 'unavailable'
   readonly findingsUnavailableReason: string | null
@@ -227,7 +251,7 @@ interface HostRun {
   readonly lastEventAt: number | null
   readonly completed: { readonly detail: Row; readonly at: number | null } | null
   readonly failed: { readonly detail: Row; readonly at: number | null } | null
-  readonly settlements: { total: number; confirmed: number; rejected: number } | null
+  readonly settlements: HostSettlements | null
 }
 
 function readHostRun(db: DatabaseSync): HostRun {
@@ -256,15 +280,21 @@ function readHostRun(db: DatabaseSync): HostRun {
   let settlements: HostRun['settlements'] = null
   let lastEventAt: number | null = null
   if (evCols?.has('kind') && evCols.has('detail')) {
-    settlements = { total: 0, confirmed: 0, rejected: 0 }
+    const all: MutableTally = { total: 0, confirmed: 0, rejected: 0 }
+    const bySource = tallies()
     const sql = `SELECT detail FROM events WHERE kind = 'v9.option7.verify_result' ${where} ORDER BY id`
     for (const r of db.prepare(sql).iterate(...args) as Iterable<Row>) {
       const d = parseObject(r.detail) ?? {}
-      settlements.total += 1
-      if (d.verified === true || d.confirmed === true || d.outcome === 'confirmed')
-        settlements.confirmed += 1
-      else settlements.rejected += 1
+      const verdict =
+        d.verified === true || d.confirmed === true || d.outcome === 'confirmed'
+          ? 'confirmed'
+          : 'rejected'
+      for (const t of [all, bySource[verifySettlementSourceOf(d)]]) {
+        t.total += 1
+        t[verdict] += 1
+      }
     }
+    settlements = { ...all, bySource }
     if (evCols.has('created_at'))
       lastEventAt = num(
         (
@@ -656,6 +686,55 @@ async function readHostAndFunnel(
   }
 }
 
+/**
+ * Reconciled settlement denominators. `host` sums every run with readable host settlements per `source`: floor
+ * differentials (host-only, no agent command), agent proof scripts and pre-tag `untagged` rows. `agentProve` compares
+ * transcript `kovo-run --prove` commands with host `agent_prove` settlements over the reconciled runs only (readable
+ * transcript + host settlements + zero untagged rows), so floor rejections never enter the agent's denominator.
+ */
+export interface SettlementCensus {
+  readonly host: { readonly runs: number } & Readonly<Record<SettlementSourceKey, SettlementTally>>
+  readonly agentProve: {
+    readonly runs: number
+    readonly commands: number
+    readonly commandsConfirmed: number
+    readonly settled: SettlementTally
+    /** `commands - settled.total`: >0 = commands with no host verdict (dry run, preflight); <0 = untranscribed. */
+    readonly commandSettlementGap: number
+  }
+}
+
+export function buildSettlementCensus(digests: readonly RunTrajectoryDigest[]): SettlementCensus {
+  const host = tallies()
+  const agent = {
+    runs: 0,
+    commands: 0,
+    commandsConfirmed: 0,
+    settled: { total: 0, confirmed: 0, rejected: 0 },
+  }
+  const add = (into: MutableTally, t: SettlementTally): void => {
+    into.total += t.total
+    into.confirmed += t.confirmed
+    into.rejected += t.rejected
+  }
+  let hostRuns = 0
+  for (const d of digests) {
+    const s = d.hostSettlements
+    if (!s) continue
+    hostRuns += 1
+    for (const k of SETTLEMENT_SOURCE_KEYS) add(host[k], s.bySource[k])
+    if (!d.trajectory || d.transcript.status !== 'ok' || s.bySource.untagged.total > 0) continue
+    agent.runs += 1
+    agent.commands += d.trajectory.proveCalls
+    agent.commandsConfirmed += d.trajectory.proveConfirmed
+    add(agent.settled, s.bySource.agent_prove)
+  }
+  return {
+    host: { runs: hostRuns, ...host },
+    agentProve: { ...agent, commandSettlementGap: agent.commands - agent.settled.total },
+  }
+}
+
 export interface TrajectoryOverview {
   readonly schema: typeof SCHEMA
   readonly truncated: boolean
@@ -664,6 +743,7 @@ export interface TrajectoryOverview {
   readonly findingsUnavailable: number
   readonly hostSummaryMissing: number
   readonly transcriptsMissing: number
+  readonly settlementCensus: SettlementCensus
   readonly runs: readonly (Omit<RunTrajectoryDigest, 'milestones'> & {
     readonly milestoneCount: number
   })[]
@@ -683,6 +763,7 @@ export function buildTrajectoryOverview(
     findingsUnavailable: digests.filter(d => d.findingsStatus === 'unavailable').length,
     hostSummaryMissing: digests.filter(d => d.hostSummary === 'missing').length,
     transcriptsMissing: digests.filter(d => d.transcript.status !== 'ok').length,
+    settlementCensus: buildSettlementCensus(digests),
     runs: digests.map(({ milestones, ...rest }) => ({
       ...rest,
       milestoneCount: milestones.length,
@@ -718,6 +799,14 @@ function milestoneLine(m: Milestone): string {
   }
 }
 
+const tallyLine = (t: SettlementTally): string => `${t.total}/${t.confirmed}c`
+
+function settlementsLine(s: HostSettlements | null): string {
+  if (!s) return '-'
+  const parts = SETTLEMENT_SOURCE_KEYS.map(k => `${k} ${tallyLine(s.bySource[k])}`)
+  return `${s.total} (confirmed ${s.confirmed}; ${parts.join(', ')})`
+}
+
 function runSection(d: RunTrajectoryDigest): string[] {
   const t = d.trajectory
   const lines = [
@@ -727,7 +816,7 @@ function runSection(d: RunTrajectoryDigest): string[] {
       `hostSummary=${d.hostSummary} spent=$${fmt(d.spentUsd)} duration=${fmt(d.durationSec)}s`,
     `- confirmed=${fmt(d.confirmedCount)} findings=${d.findingsStatus}` +
       `${d.findingsUnavailableReason ? `(${d.findingsUnavailableReason})` : ''} ` +
-      `settlements=${d.hostSettlements ? `${d.hostSettlements.total} (confirmed ${d.hostSettlements.confirmed})` : '-'}`,
+      `settlements=${settlementsLine(d.hostSettlements)}`,
     `- transcript=${d.transcript.status} sessions=${d.transcript.sessions} rows=${d.transcript.rows}` +
       (d.readError ? ` readError=${d.readError}` : ''),
   ]
@@ -779,6 +868,14 @@ export function renderOverviewMarkdown(o: TrajectoryOverview): string {
         `${fmt(t?.boardCommands.errors)} | ${top ? `${top.reasonCode}:${top.count}` : '-'} |`,
     )
   }
+  const { host, agentProve: a } = o.settlementCensus
+  lines.push(
+    '',
+    `- host settlements (${host.runs} runs): ` +
+      SETTLEMENT_SOURCE_KEYS.map(k => `${k} ${tallyLine(host[k])}`).join(', '),
+    `- agent --prove (${a.runs} reconciled runs): commands ${a.commands} (confirmed ${a.commandsConfirmed}) vs ` +
+      `agent_prove settlements ${tallyLine(a.settled)}, gap ${a.commandSettlementGap}`,
+  )
   if (o.truncated) lines.push('', '- note: discovery truncated (walk depth hit)')
   return lines.join('\n')
 }
