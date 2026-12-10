@@ -663,59 +663,6 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) schema rejects a dupl
 })
 
 // ============================================================================
-// M2.6: ScopedBrowser.runBrowserSession & browser_chain Integration
-// ============================================================================
-
-test('M2.6 ScopedBrowser.runBrowserSession: persistent page/localStorage across reusePage, reset on control<->probe/resetContext, Tier-2 POST passthrough & M1.10 fallback', async t => {
-  const tp = await httpFixture((_req, _b, res) => { res.end('console.log(1)') })
-  t.after(() => tp.close())
-
-  const fx = await httpFixture((req, body, res) => {
-    const u = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (u.pathname === '/api/save' && req.method === 'POST') {
-      res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify({ saved: body }))
-      return
-    }
-    res.setHeader('Content-Type', 'text/html')
-    res.end(`<html><body>
-      <script src="${tp.origin}/blocked.js"></script>
-      <input id="inp" />
-      <button id="btn" onclick="localStorage.setItem('k', document.getElementById('inp').value); document.getElementById('out').innerHTML = document.getElementById('inp').value;">Go</button>
-      <div id="out"></div>
-      <div id="ls"></div>
-      <script>document.getElementById('ls').textContent = 'LS=' + (localStorage.getItem('k') || 'EMPTY');</script>
-    </body></html>`)
-  })
-  t.after(() => fx.close())
-
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const browser = new ScopedBrowser(broker)
-  const grant = makeLabGrant(fx.origin, {
-    tier: 2,
-    sandboxWriteAllowlist: [{ origin: fx.origin, method: 'POST', pathPattern: '/api/save' }],
-  })
-  const sig = AbortSignal.timeout(45_000)
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const res = await browser.runBrowserSession([
-      { id: 'c1', role: 'control', origin: fx.origin, pathAndQuery: '/', action: 'fill', selector: '#inp', value: 'safe-ctrl' },
-      { id: 'c2', role: 'control', origin: fx.origin, reusePage: true, action: 'click', selector: '#btn', builtinCheck: 'storage_keys' },
-      // Transition control -> probe must reset context & localStorage
-      { id: 'p1', role: 'probe', origin: fx.origin, pathAndQuery: '/', action: 'fill', selector: '#inp', value: '<img src=x onerror=1>', enableSinkHook: true, builtinCheck: 'storage_keys' },
-      { id: 'p2', role: 'probe', origin: fx.origin, reusePage: true, action: 'click', selector: '#btn', enableSinkHook: true },
-    ], grant, sig)
-
-    assert.equal(res.length, 4)
-    assert.equal(tp.requests.length, 0, 'Third-party script must never bypass RequestBroker')
-    assert.ok(res[1].localStorageKeys.includes('k'))
-    assert.ok(res[2].domSnippet.includes('LS=EMPTY'), 'control -> probe transition must reset localStorage')
-    assert.ok(res[3].domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.preview.includes('<img src=x onerror=1>')))
-
-  })
-})
-
-// ============================================================================
 // M2.7 & M2.8: Universal 7 Encodings, Expanded sqli_boolean & sql_time_diff (#14)
 // ============================================================================
 
