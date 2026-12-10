@@ -137,12 +137,6 @@ export function listModelProfiles(storage: Store = defaultStore()): PublicModelP
   return storage.modelProfileRows.list().map(toPublicProfile)
 }
 
-export function publicModelSettings(storage: Store = defaultStore()) {
-  const profiles = listModelProfiles(storage)
-  const head = profiles.find(item => item.enabled) ?? profiles[0]
-  return head ? { ...head, profiles } : null
-}
-
 export interface ModelProfileLoadResult {
   profiles: ResolvedModelProfile[]
   enabledRows: number
