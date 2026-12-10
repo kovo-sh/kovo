@@ -4,9 +4,10 @@
  * Fast (<5s), hermetic, deterministic guards:
  *   1. Single source of truth: byte-identical CANONICAL block, identical runtime exports + behavior, zero imports
  *      (no `node:*`, no cross-layer), zero dynamic RegExp, LOC ceilings.
- *   2. `normalizeHmacSignArgs` / `normalizeHashArgs`: every handle + payload alias, nested capability objects,
- *      alg/encoding defaults + rejection, crisp missing-handle / missing-payload diagnostics.
- *   3. Typed shapes: `race.burst` wire result types, `CompositeReceiptStep`, all 4 `CompositeCausalEdge` kinds,
+ *   2. `normalizeHmacSignArgs` / `normalizeHashArgs` (the host crypto handlers' single runtime authority): every handle +
+ *      payload alias, sealed `{ handle }` objects (never guessed beyond `handle`), literalKey key source, alg/encoding
+ *      defaults + rejection, crisp missing-handle / missing-payload diagnostics; the host runs them (no drifted copy).
+ *   3. Typed shapes: `race.burst` wire result types, `CompositeReceiptStep`, `CompositeCausalEdge`,
  *      `WorkerRpcAction` discriminated union + wire-op map (pinned to SDK call sites and host dispatchers).
  *   4. The worker SDK consumes the contract TYPE-ONLY and still executes standalone when staged alone in a temp dir.
  *   5. Live SDK ↔ contract alias parity for `ctx.hmac_sign` / `ctx.hash` against a mock RPC host.
@@ -23,7 +24,7 @@ import ts from 'typescript'
 import * as workerContract from '../worker/rpc-contract.ts'
 import * as sharedContract from '../src/shared/worker-rpc.ts'
 import type {
-  CompositeCausalEdge, CompositeReceiptStep, RaceBurstWireExchange, RaceBurstWireResponse,
+  CompositeCausalEdge, CompositeCausalEdgeKind, CompositeReceiptStep, RaceBurstWireExchange, RaceBurstWireResponse,
   WorkerRpcAction, WorkerRpcActionOf, WorkerRpcOp, WorkerRpcResult, RpcEnvelope, AsyncAwaitResult,
 } from '../src/shared/worker-rpc.ts'
 import type { HmacSignInput as SdkHmacSignInput, RaceBurstWireExchange as SdkRaceBurstWireExchange } from '../worker/rpc-contract.ts'
@@ -101,12 +102,17 @@ test('contract files: zero imports (no node:*, no cross-layer), zero dynamic Reg
 test('identical runtime behavior: both copies produce identical outputs and diagnostics on a shared corpus', () => {
   const sealed = { handle: 'cap:hop_1:k', meta: {}, exchangeId: 'ex_1' }
   const corpus: unknown[] = [
-    undefined, null, 'cap:x', [], {}, { secretHandle: 'cap:a', payload: 'p' }, { handle: { derivedHandle: ' cap:b ' }, data: { z: 1, a: [2] }, alg: 'SHA512', encoding: 'base64url' },
+    undefined, null, 'cap:x', [], {}, { secretHandle: 'cap:a', payload: 'p' },
+    { handle: { handle: ' cap:b ' }, data: { z: 1, a: [2] }, alg: 'SHA512', encoding: 'base64url' },
+    { handle: { derivedHandle: 'cap:b' }, payload: 'p' }, { literalKey: 'lk', payload: 'p' },
+    { literalKey: 'lk', secret_handle: 'cap:s', payload: 'p' },
     { capability: sealed, body: [1, 2], hopReceiptId: 'h1', slot: 's1' }, { keyHandle: 'cap:c', message: '' }, { secretHandle: 'cap:a' }, { payload: 'p' }, { secretHandle: '  ', payload: 'p' },
     { secretHandle: 'cap:a', payload: 7 }, { secretHandle: 'cap:a', payload: 'p', alg: 'md5' }, { secretHandle: 'cap:a', payload: 'p', encoding: 'base32' }, { inputHandle: 'cap:i', prefix: 'p:', suffix: ':s', alg: 'sha1' },
     { inputHandle: 'cap:i', prefix: 3 }, { inputHandle: { handle: 'cap:n' }, payload: { a: 1 } }, { 'we!rd key': 1 },
   ]
-  for (const fn of ['normalizeHmacSignArgs', 'normalizeHashArgs', 'unwrapCapabilityHandle', 'describeArgKeys', 'serializeRpcPayload', 'parseWorkerRpcAction', 'normalizeCompositeCausalEdge', 'normalizeCompositeReceiptStep'] as const) {
+  assert.deepEqual(Object.keys(sharedContract).filter(k => typeof (sharedContract as Record<string, unknown>)[k] === 'function').sort(),
+    ['WorkerRpcContractError', 'normalizeHashArgs', 'normalizeHmacSignArgs'], 'runtime surface: only the host-run crypto normalizers (+ error type)')
+  for (const fn of ['normalizeHmacSignArgs', 'normalizeHashArgs'] as const) {
     for (const input of corpus) {
       const a = outcome(() => (workerContract[fn] as (x: unknown) => unknown)(input)), b = outcome(() => (sharedContract[fn] as (x: unknown) => unknown)(input))
       assert.deepEqual(a, b, `${fn}(${JSON.stringify(input)})`)
@@ -117,19 +123,42 @@ test('identical runtime behavior: both copies produce identical outputs and diag
 // ---------------------------------------------------------------------------
 // 2. Canonical crypto alias normalizers
 // ---------------------------------------------------------------------------
-const { normalizeHmacSignArgs, normalizeHashArgs, unwrapCapabilityHandle, WorkerRpcContractError } = sharedContract
+const { normalizeHmacSignArgs, normalizeHashArgs, WorkerRpcContractError } = sharedContract
 const KEY = 'cap:hop_1:signing_key'
+const sealedKeyOf = (a: ReturnType<typeof normalizeHmacSignArgs>): string =>
+  a.keySource === 'sealed' ? a.secretHandle : `literal:${a.literalKey}`
 
-test('normalizeHmacSignArgs: every handle alias (incl. nested capability objects) and payload alias', () => {
+test('normalizeHmacSignArgs: every handle alias (incl. sealed { handle } objects) and payload alias', () => {
   const handles: Array<[string, Record<string, unknown>]> = [
     ['secretHandle', { secretHandle: KEY }], ['handle', { handle: KEY }], ['capability', { capability: KEY }], ['keyHandle', { keyHandle: KEY }],
-    ['nested { handle }', { capability: { handle: KEY } }], ['nested { derivedHandle }', { handle: { derivedHandle: KEY } }],
+    ['nested { handle }', { capability: { handle: KEY } }], ['padded { handle }', { handle: { handle: ` ${KEY} ` } }],
     ['sealed result', { secretHandle: { handle: KEY, meta: {}, exchangeId: 'ex_9', sealExchangeId: 'ex_10', scrubbedPreview: '' } }],
-    ['deep nesting', { keyHandle: { capability: { handle: [KEY] } } }], ['padded', { capability: `  ${KEY}  ` }], ['legacy secret', { secret: KEY }], ['legacy key', { key: KEY }],
+    ['padded', { capability: `  ${KEY}  ` }], ['legacy secret', { secret: KEY }], ['legacy key', { key: KEY }],
+    ['legacy secret_handle', { secret_handle: KEY }],
   ]
-  for (const [label, form] of handles) assert.deepEqual(normalizeHmacSignArgs({ ...form, payload: 'p' }), { secretHandle: KEY, payload: 'p', alg: 'sha256', encoding: 'hex' }, label)
-  assert.equal(normalizeHmacSignArgs({ secretHandle: KEY, handle: 'cap:other', payload: 'p' }).secretHandle, KEY, 'secretHandle wins')
-  assert.equal(normalizeHmacSignArgs({ keyHandle: 'cap:kh', secret: 'cap:s', payload: 'p' }).secretHandle, 'cap:kh', 'canonical alias wins over legacy')
+  for (const [label, form] of handles) {
+    const expected = { keySource: 'sealed', secretHandle: KEY, payload: 'p', alg: 'sha256', encoding: 'hex' }
+    assert.deepEqual(normalizeHmacSignArgs({ ...form, payload: 'p' }), expected, label)
+  }
+  assert.equal(sealedKeyOf(normalizeHmacSignArgs({ secretHandle: KEY, handle: 'cap:other', payload: 'p' })), KEY, 'secretHandle wins')
+  const hmacKey = (args: Record<string, unknown>): string => sealedKeyOf(normalizeHmacSignArgs({ ...args, payload: 'p' }))
+  assert.equal(hmacKey({ keyHandle: 'cap:kh', secret: 'cap:s' }), 'cap:kh', 'canonical alias wins over legacy')
+  assert.equal(hmacKey({ key: 'cap:k', secret_handle: 'cap:sh' }), 'cap:k', 'secret_handle is the last-resort alias')
+  // Only the documented `handle` field of a capability object is read: alias keys, nesting and arrays are never guessed.
+  const unguessed = [
+    { handle: { derivedHandle: KEY } }, { capability: { capability: { handle: KEY } } },
+    { keyHandle: [KEY] }, { secretHandle: { handle: [KEY] } },
+  ]
+  for (const form of unguessed) {
+    const msg = errorOf(() => normalizeHmacSignArgs({ ...form, payload: 'p' }))
+    assert.ok(msg.includes('hmac_sign.secretHandle: requires secretHandle'), JSON.stringify(form))
+  }
+  // Host-only literalKey key source (exactly one of handle / literalKey).
+  assert.deepEqual(normalizeHmacSignArgs({ literalKey: 'lk', data: { a: 1 }, algorithm: 'sha512' }),
+    { keySource: 'literal', literalKey: 'lk', payload: '{"a":1}', alg: 'sha512', encoding: 'hex' })
+  const both = errorOf(() => normalizeHmacSignArgs({ capability: KEY, literalKey: 'lk', payload: 'p' }))
+  assert.ok(both.includes('hmac_sign.literalKey: accepts either secretHandle or literalKey, not both'), both)
+  assert.match(errorOf(() => normalizeHmacSignArgs({ literalKey: '', payload: 'p' })), /hmac_sign\.secretHandle: requires secretHandle/, 'empty literalKey is absent')
 
   const exact = '{ "b" : 2,\n  "a":1 }  '
   for (const alias of ['payload', 'data', 'body', 'message', 'input'] as const) assert.equal(normalizeHmacSignArgs({ secretHandle: KEY, [alias]: exact }).payload, exact, `${alias}: string bytes kept exactly`)
@@ -140,23 +169,30 @@ test('normalizeHmacSignArgs: every handle alias (incl. nested capability objects
 })
 
 test('normalizeHmacSignArgs: alg/encoding defaults + validation, slot passthrough, crisp diagnostics', () => {
-  assert.deepEqual(normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', alg: ' SHA384 ', encoding: 'Base64', hopReceiptId: 'hop_2', slot: 'sig' }), { secretHandle: KEY, payload: 'p', alg: 'sha384', encoding: 'base64', hopReceiptId: 'hop_2', slot: 'sig' })
+  const full = { secretHandle: KEY, payload: 'p', alg: ' SHA384 ', encoding: 'Base64', hopReceiptId: ' hop_2 ', slot: 'sig' }
+  assert.deepEqual(normalizeHmacSignArgs(full),
+    { keySource: 'sealed', secretHandle: KEY, payload: 'p', alg: 'sha384', encoding: 'base64', hopReceiptId: 'hop_2', slot: 'sig' })
   assert.equal(normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', algorithm: 'sha512' }).alg, 'sha512')
   assert.equal(normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', hash: 'sha512' }).alg, 'sha512')
-  assert.deepEqual(Object.keys(normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', hopReceiptId: '  ', slot: '' })), ['secretHandle', 'payload', 'alg', 'encoding'], 'blank slot ids dropped')
-  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', alg: 'md5' })), /hmac_sign\.alg: must be one of sha256 \| sha384 \| sha512 \(default sha256\); got "md5"/)
-  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', encoding: 'base32' })), /hmac_sign\.encoding: must be one of hex \| base64 \| base64url/)
-  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', alg: 256 })), /got number/)
+  const blankSlots = normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', hopReceiptId: '  ', slot: '' })
+  assert.deepEqual(Object.keys(blankSlots).sort(), ['alg', 'encoding', 'keySource', 'payload', 'secretHandle'], 'blank slot ids dropped')
+  const badAlg = errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', alg: 'md5' }))
+  assert.ok(badAlg.includes('hmac_sign.alg: Unsupported hmac_sign alg "md5"; must be one of sha256 | sha384 | sha512 (default sha256)'), badAlg)
+  const badEnc = errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', encoding: 'base32' }))
+  assert.ok(badEnc.includes('hmac_sign.encoding: Unsupported hmac_sign encoding "base32"; must be one of hex | base64 | base64url'), badEnc)
+  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 'p', alg: 256 })), /Unsupported hmac_sign alg \(number\)/)
 
-  const missingHandle = errorOf(() => normalizeHmacSignArgs({ capabilty: KEY, data: 'p' }))
-  assert.ok(missingHandle.includes('secretHandle | handle | capability | keyHandle'), missingHandle)
-  assert.ok(missingHandle.includes('received keys: [capabilty, data]'), missingHandle)
-  for (const blank of [{ secretHandle: '', payload: 'p' }, { capability: '   ', payload: 'p' }, { handle: { handle: '' }, payload: 'p' }, { capability: { nope: 1 }, payload: 'p' }]) {
-    assert.match(errorOf(() => normalizeHmacSignArgs(blank)), /hmac_sign\.secretHandle: missing sealed secret handle/, JSON.stringify(blank))
+  const missingHandle = errorOf(() => normalizeHmacSignArgs({ capabilty: KEY, data: 'p', algorithm: 'sha256' }))
+  for (const needle of ['requires secretHandle', 'secretHandle: cap.handle', 'payload: bodyStr', "alg: 'sha256'", "encoding: 'hex'", 'aliases: secretHandle | handle | capability | keyHandle', 'received keys: [capabilty, data, algorithm]']) {
+    assert.ok(missingHandle.includes(needle), `${needle} in ${missingHandle}`)
   }
-  const missingPayload = errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: null }))
-  assert.ok(missingPayload.includes('hmac_sign.payload: missing payload — pass one of payload | data | body | message'), missingPayload)
-  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 42 })), /hmac_sign\.payload: must be a string or a JSON object\/array; got number/)
+  for (const blank of [{ secretHandle: '', payload: 'p' }, { capability: '   ', payload: 'p' }, { handle: { handle: '' }, payload: 'p' }, { capability: { nope: 1 }, payload: 'p' }]) {
+    assert.match(errorOf(() => normalizeHmacSignArgs(blank)), /hmac_sign\.secretHandle: requires secretHandle/, JSON.stringify(blank))
+  }
+  const missingPayload = errorOf(() => normalizeHmacSignArgs({ literalKey: 'lk', payload: null }))
+  assert.ok(missingPayload.includes('hmac_sign.payload: requires a string payload or a JSON object/array to stringify (aliases: payload | data | body | message'), missingPayload)
+  assert.ok(missingPayload.includes('got none; received keys: [literalKey, payload]'), missingPayload)
+  assert.match(errorOf(() => normalizeHmacSignArgs({ secretHandle: KEY, payload: 42 })), /hmac_sign\.payload: requires a string payload .*got number/)
   assert.match(errorOf(() => normalizeHmacSignArgs('cap:x')), /hmac_sign\.args: expected an options object .*got string/)
   const err = (() => { try { normalizeHmacSignArgs({}) } catch (e) { return e } })()
   assert.ok(err instanceof WorkerRpcContractError && err.op === 'hmac_sign' && err.field === 'secretHandle')
@@ -165,34 +201,29 @@ test('normalizeHmacSignArgs: alg/encoding defaults + validation, slot passthroug
 
 test('normalizeHashArgs: handle aliases, prefix/suffix/alg/encoding/slots, payload passthrough, diagnostics', () => {
   const src = 'cap:hop_1:invite'
-  for (const [label, form] of [['inputHandle', { inputHandle: src }], ['secretHandle', { secretHandle: src }], ['handle', { handle: src }], ['capability', { capability: src }], ['keyHandle', { keyHandle: src }], ['nested', { inputHandle: { handle: src } }], ['nested capability', { capability: { derivedHandle: src } }], ['legacy sourceHandle', { sourceHandle: src }]] as const) {
+  const hashForms = [
+    ['inputHandle', { inputHandle: src }], ['secretHandle', { secretHandle: src }], ['handle', { handle: src }],
+    ['capability', { capability: src }],
+    ['keyHandle', { keyHandle: src }], ['nested', { inputHandle: { handle: src } }], ['nested capability', { capability: { handle: src } }],
+    ['legacy sourceHandle', { sourceHandle: src }],
+  ] as const
+  for (const [label, form] of hashForms) {
     assert.deepEqual(normalizeHashArgs(form), { inputHandle: src, alg: 'sha256', encoding: 'hex' }, label)
   }
   assert.equal(normalizeHashArgs({ handle: src, secretHandle: 'cap:other' }).inputHandle, src, 'host precedence: inputHandle ?? handle ?? capability ?? secretHandle')
   assert.deepEqual(normalizeHashArgs({ inputHandle: src, alg: 'SHA1', encoding: 'base64url', prefix: 'p:', suffix: '', hopReceiptId: 'h', slot: 's' }), { inputHandle: src, alg: 'sha1', encoding: 'base64url', prefix: 'p:', suffix: '', hopReceiptId: 'h', slot: 's' })
   assert.equal(normalizeHashArgs({ inputHandle: src, algorithm: 'sha512' }).alg, 'sha512')
-  assert.match(errorOf(() => normalizeHashArgs({ inputHandle: src, alg: 'sha384' })), /hash\.alg: must be one of sha256 \| sha512 \| sha1/)
-  assert.match(errorOf(() => normalizeHashArgs({ inputHandle: src, prefix: 42 })), /hash\.prefix: must be a string; got number/)
+  assert.match(errorOf(() => normalizeHashArgs({ inputHandle: src, alg: 'sha384' })), /hash\.alg: Unsupported hash alg "sha384"; must be one of sha256 \| sha512 \| sha1/)
+  assert.match(errorOf(() => normalizeHashArgs({ inputHandle: src, prefix: 42 })), /hash\.prefix: prefix\/suffix must be strings; got number/)
+  assert.match(errorOf(() => normalizeHashArgs({ capability: { derivedHandle: src } })), /hash\.inputHandle: requires inputHandle/, 'alias keys never guessed')
   // payload is never silently dropped: carried through serialized (and never folded into prefix/suffix).
   assert.deepEqual(normalizeHashArgs({ inputHandle: src, data: { a: 1 } }), { inputHandle: src, alg: 'sha256', encoding: 'hex', payload: '{"a":1}' })
   assert.equal(normalizeHashArgs({ inputHandle: src, message: 'm' }).payload, 'm')
   assert.match(errorOf(() => normalizeHashArgs({ inputHandle: src, payload: true })), /hash\.payload: must be a string or a JSON object\/array/)
   const missing = errorOf(() => normalizeHashArgs({ input_handle: src, algorithm: 'sha1' }))
-  assert.ok(missing.includes('hash.inputHandle: missing sealed input handle — pass one of inputHandle | secretHandle | handle | capability | keyHandle'), missing)
-  assert.ok(missing.includes('received keys: [input_handle, algorithm]'), missing)
-})
-
-test('unwrapCapabilityHandle: strings, nested objects, single-element arrays, depth cap 4', () => {
-  assert.equal(unwrapCapabilityHandle('  cap:a '), 'cap:a')
-  assert.equal(unwrapCapabilityHandle('   '), '   ', 'blank strings are returned unchanged')
-  assert.equal(unwrapCapabilityHandle({ capability: { handle: 'cap:b' } }), 'cap:b')
-  assert.equal(unwrapCapabilityHandle([{ derivedHandle: 'cap:c' }]), 'cap:c')
-  const deep = { handle: { handle: { handle: { handle: { handle: 'cap:d' } } } } }
-  assert.equal(unwrapCapabilityHandle(deep), 'cap:d', '4 nested levels unwrap')
-  const tooDeep = { handle: deep }
-  assert.equal(unwrapCapabilityHandle(tooDeep), tooDeep, 'beyond depth 4 the input is returned unchanged')
-  assert.deepEqual(unwrapCapabilityHandle(['a', 'b']), ['a', 'b'])
-  assert.equal(unwrapCapabilityHandle(5), 5)
+  for (const needle of ['hash.inputHandle: requires inputHandle', 'inputHandle: cap.handle', "alg: 'sha256'", "encoding: 'hex'", 'aliases: inputHandle | secretHandle | handle | capability | keyHandle', 'received keys: [input_handle, algorithm]']) {
+    assert.ok(missing.includes(needle), `${needle} in ${missing}`)
+  }
 })
 
 // ---------------------------------------------------------------------------
@@ -230,14 +261,7 @@ test('race-burst wire result types and WorkerRpcAction union are shape-correct (
   const sdkHmac: HmacSignInput = hmacAction.args; const contractHmac: SdkHmacSignInput = sdkHmac
   const hashResult: WorkerRpcResult<'crypto.hash'> | undefined = undefined
   const someOp: WorkerRpcOp = 'composite.verify'
-  assert.equal(contractHmac.secretHandle, KEY); assert.equal(hashResult, undefined); assert.equal(sharedContract.isWorkerRpcOp(someOp), true)
-
-  for (const a of actions) assert.deepEqual(sharedContract.parseWorkerRpcAction(JSON.parse(JSON.stringify(a))), a)
-  assert.deepEqual(sharedContract.parseWorkerRpcAction({ op: 'oob.mint' }), { op: 'oob.mint', args: {} })
-  assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'shell.exec', args: {} })), /rpc\.op: unknown op "shell\.exec"/)
-  assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'ptc.http', args: {} })), /rpc\.op: unknown op "ptc\.http"/)
-  assert.match(errorOf(() => sharedContract.parseWorkerRpcAction({ op: 'http.send', args: [] })), /http\.send\.args: expected a plain object; got array/)
-  assert.match(errorOf(() => sharedContract.parseWorkerRpcAction(null)), /rpc\.action: expected \{ op, args \}; got null/)
+  assert.equal(contractHmac.secretHandle, KEY); assert.equal(hashResult, undefined); assert.ok((ops as readonly string[]).includes(someOp))
 })
 
 test('RpcEnvelope + AsyncAwaitResult are discriminated unions: illegal reply states are unrepresentable', () => {
@@ -274,58 +298,23 @@ test('wire op map is pinned to real SDK call sites and host dispatchers', () => 
   }
 })
 
-test('CompositeReceiptStep + all 4 CompositeCausalEdge kinds normalize, unwrap, and fail closed', () => {
-  const { normalizeCompositeCausalEdge: edge, normalizeCompositeReceiptStep: step, COMPOSITE_CAUSAL_EDGE_KINDS } = sharedContract
-  assert.deepEqual([...COMPOSITE_CAUSAL_EDGE_KINDS], ['value_binding', 'derived_crypto_binding', 'state_transition_binding', 'async_pivot_binding'])
+test('CompositeReceiptStep / CompositeCausalEdge are shape-identical to the SDK HopReceiptInput / CausalEdgeInput (compile-time)', () => {
+  // Runtime composite validation is host-owned (composite receipt schema); the contract only carries the shared types.
   const edges: CompositeCausalEdge[] = [
-    edge({ kind: 'value_binding', fromHopId: ' h1 ', toHopId: 'h2', capability: { handle: KEY }, sourceExchangeId: 'ex_1' }),
-    edge({ kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', valueDigest: 'ab'.repeat(32) }),
-    edge({
-      kind: 'derived_crypto_binding', fromHopId: 'h1', toHopId: 'h2', handle: KEY,
-      derivedCapabilityId: { derivedHandle: 'cap:hop_2:sig' }, alg: 'sha256',
-    }),
-    edge({
-      kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h3', entityId: 'order_1',
-      ablationExchangeIds: ['ex_5', ' ex_5 ', '', 'ex_6'], mutationKind: 'refund',
-    }),
-    edge({ kind: 'async_pivot_binding', fromHopId: 'h3', toHopId: 'h4', correlationId: 'job_1', channel: 'poll_convergence', pollRecordId: 'p1' }),
-  ]
-  assert.deepEqual(edges, [
     { kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', capabilityHandle: KEY, sourceExchangeId: 'ex_1' },
-    { kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', valueDigest: 'ab'.repeat(32) },
     { kind: 'derived_crypto_binding', fromHopId: 'h1', toHopId: 'h2', sourceCapabilityId: KEY, derivedCapabilityId: 'cap:hop_2:sig', alg: 'sha256' },
-    { kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h3', entityId: 'order_1', ablationExchangeIds: ['ex_5', 'ex_6'], mutationKind: 'refund' },
+    {
+      kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h3', entityId: 'order_1',
+      ablationExchangeIds: ['ex_5'], mutationKind: 'refund',
+    },
     { kind: 'async_pivot_binding', fromHopId: 'h3', toHopId: 'h4', correlationId: 'job_1', channel: 'poll_convergence', pollRecordId: 'p1' },
-  ])
+  ]
+  const kinds: CompositeCausalEdgeKind[] = edges.map(e => e.kind)
   const asSdkEdges: CausalEdgeInput[] = edges // CompositeCausalEdge ≡ kovo_verify CausalEdgeInput
-  assert.equal(asSdkEdges.length, 5)
-  assert.match(errorOf(() => edge({ kind: 'magic', fromHopId: 'a', toHopId: 'b' }, 3)), /causalEdges\[3\]\.kind: must be one of value_binding \| derived_crypto_binding \| state_transition_binding \| async_pivot_binding/)
-  // Exact canonical kinds only: no synonyms and no `type` fallback; the error names the real field.
-  for (const synonym of ['value', 'derived-crypto', 'state_transition', 'async_pivot', 'capability_binding'])
-    assert.match(errorOf(() => edge({ kind: synonym, fromHopId: 'a', toHopId: 'b' })), /\.kind: must be one of value_binding/)
-  const typeOnly = { type: 'value_binding', fromHopId: 'a', toHopId: 'b', capabilityHandle: KEY }
-  assert.match(errorOf(() => edge(typeOnly)), /\.kind: .*`type` is not accepted/)
-  // Generic `id` / `token` keys are never read as capability handles.
-  const unbound = /causalEdges\[0\]\.capabilityHandle: value_binding requires/
-  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b', capability: { id: KEY } })), unbound)
-  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b', handle: { token: KEY } })), unbound)
-  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: ' ' })), /requires non-empty fromHopId and toHopId/)
-  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b' })), /value_binding requires capabilityHandle \(or capability \| handle\) or valueDigest/)
-  assert.match(errorOf(() => edge({ kind: 'derived_crypto_binding', fromHopId: 'a', toHopId: 'b' })), /causalEdges\[0\]\.sourceCapabilityId: derived_crypto_binding requires sourceCapabilityId/)
-  assert.match(errorOf(() => edge({ kind: 'state_transition_binding', fromHopId: 'a', toHopId: 'b', ablationExchangeIds: ['x'] })), /entityId \(never auto-guessed\)/)
-  assert.match(errorOf(() => edge({ kind: 'state_transition_binding', fromHopId: 'a', toHopId: 'b', entityId: 'e', ablationExchangeIds: [' '] })), /explicit non-empty ablationExchangeIds/)
-  assert.match(errorOf(() => edge({ kind: 'state_transition_binding', fromHopId: 'a', toHopId: 'b', entityId: 'e', ablationExchangeIds: 'ex_1' })), /must be an array of strings; got string/)
-  assert.match(errorOf(() => edge({ kind: 'async_pivot_binding', fromHopId: 'a', toHopId: 'b', correlationId: 'c', channel: 'carrier_pigeon' })), /channel: must be one of poll_convergence \| oob_relay \| browser_trace \| async_job/)
-
-  const s: CompositeReceiptStep = step({ hopId: ' h1 ', target: { origin: 'http://a.test', method: 'post', pathAndQuery: '/api/x', param: '' }, method: 'post', claimedDelta: ' created ', exchangeIds: ['ex_1', 'ex_1', 'ex_2'], producedCapabilities: [{ handle: KEY }, KEY], consumedCapabilities: [], entityId: 'o1', proofReceipt: { vulnClass: 'idor' } }, 0)
-  assert.deepEqual(s, { hopId: 'h1', surface: 'http', target: { origin: 'http://a.test', method: 'POST', pathAndQuery: '/api/x' }, claimedDelta: 'created', method: 'POST', entityId: 'o1', exchangeIds: ['ex_1', 'ex_2'], producedCapabilities: [KEY], consumedCapabilities: [], proofReceipt: { vulnClass: 'idor' } })
+  const s: CompositeReceiptStep = { hopId: 'h1', surface: 'http', target: { origin: 'http://a.test', method: 'POST', pathAndQuery: '/api/x' }, claimedDelta: 'created', exchangeIds: ['ex_1'] }
   const asSdkHop: HopReceiptInput = s
-  assert.equal(asSdkHop.hopId, 'h1')
-  assert.deepEqual(step({ hopId: 'h2', surface: 'webhook', target: 'POST /hook', claimedDelta: 'fired' }), { hopId: 'h2', surface: 'webhook', target: 'POST /hook', claimedDelta: 'fired' })
-  assert.match(errorOf(() => step({ hopId: '', target: '/a', claimedDelta: 'x' }, 2)), /hops\[2\]\.hopId: requires a non-empty hopId/)
-  assert.match(errorOf(() => step({ hopId: 'h', target: { method: 'GET' }, claimedDelta: 'x' })), /hops\[0\]\.target: requires a non-empty target/)
-  assert.match(errorOf(() => step({ hopId: 'h', target: '/a', claimedDelta: ' ' })), /hops\[0\]\.claimedDelta/)
-  assert.match(errorOf(() => step({ hopId: 'h', surface: 'telnet', target: '/a', claimedDelta: 'x' })), /hops\[0\]\.surface: must be one of http \| graphql/)
+  assert.deepEqual(kinds, ['value_binding', 'derived_crypto_binding', 'state_transition_binding', 'async_pivot_binding'])
+  assert.equal(asSdkEdges.length, 4); assert.equal(asSdkHop.hopId, 'h1')
 })
 
 test('SealCapabilityKind mirrors the kovo_verify.ts SealCapabilityInput.kind union exactly', () => {
@@ -420,13 +409,18 @@ test('ctx.hmac_sign resolves the same handle/payload as normalizeHmacSignArgs fo
   const forms: Array<Record<string, unknown>> = [
     { secretHandle: KEY, payload: 'p' }, { handle: { handle: KEY }, data: { a: 1 } }, { capability: { handle: KEY }, body: ['x'] },
     { keyHandle: ` ${KEY} `, message: '' },
-    { secret: KEY, payload: 'legacy' }, { secretHandle: KEY, payload: 'p', hopReceiptId: 'hop_3', slot: 'mac' },
+    { secret: KEY, payload: 'legacy' }, { secret_handle: KEY, payload: 'snake' },
+    { secretHandle: KEY, payload: 'p', hopReceiptId: 'hop_3', slot: 'mac' },
   ]
   for (const form of forms) {
     await ctx.hmac_sign(form)
     const sent = calls.at(-1)!, canon = normalizeHmacSignArgs(form)
     assert.equal(sent.op, 'crypto.hmacSign')
-    assert.deepEqual({ secretHandle: sent.args.secretHandle, payload: sent.args.payload, hopReceiptId: sent.args.hopReceiptId, slot: sent.args.slot }, { secretHandle: canon.secretHandle, payload: canon.payload, hopReceiptId: canon.hopReceiptId, slot: canon.slot }, JSON.stringify(form))
+    const { secretHandle, payload, hopReceiptId, slot } = sent.args
+    assert.deepEqual({ secretHandle, payload, hopReceiptId, slot },
+      { secretHandle: sealedKeyOf(canon), payload: canon.payload, hopReceiptId: canon.hopReceiptId, slot: canon.slot },
+      JSON.stringify(form))
+    assert.deepEqual(normalizeHmacSignArgs(sent.args), canon, `host re-normalizes the SDK wire args identically: ${JSON.stringify(form)}`)
   }
   assert.deepEqual(calls.at(-1)!.args, { secretHandle: KEY, payload: 'p', hopReceiptId: 'hop_3', slot: 'mac' }, 'slot ids forwarded; no alg/encoding injected (host defaults)')
   const before = calls.length
@@ -439,6 +433,7 @@ test('ctx.hmac_sign resolves the same handle/payload as normalizeHmacSignArgs fo
   // The SDK reads only the documented `handle` field of a capability object: alias keys / nesting are never guessed.
   for (const secretHandle of [{ derivedHandle: KEY }, { handle: { handle: KEY } }, [KEY]]) {
     await assert.rejects(() => ctx.hmac_sign({ secretHandle, payload: 'p' }), (err: unknown) => err instanceof KovoSdkPreflightError)
+    assert.throws(() => normalizeHmacSignArgs({ secretHandle, payload: 'p' }), WorkerRpcContractError, 'host contract rejects it too')
   }
   assert.equal(calls.length, before, 'rejected call never reaches the host')
 })
@@ -448,6 +443,8 @@ test('ctx.hash resolves the same handle as normalizeHashArgs (incl. keyHandle) a
   for (const form of [{ inputHandle: KEY }, { secretHandle: KEY }, { handle: { handle: KEY } }, { capability: KEY }, { keyHandle: KEY }, { sourceHandle: KEY }] as Array<Record<string, unknown>>) {
     await ctx.hash(form)
     assert.equal(calls.at(-1)!.args.inputHandle, normalizeHashArgs(form).inputHandle, JSON.stringify(form))
+    const label = `host re-normalizes the SDK wire args identically: ${JSON.stringify(form)}`
+    assert.deepEqual(normalizeHashArgs(calls.at(-1)!.args), normalizeHashArgs(form), label)
   }
   await ctx.hash({ inputHandle: KEY, prefix: 'p:', data: { a: 1 } })
   assert.deepEqual(calls.at(-1)!.args, { inputHandle: KEY, prefix: 'p:', payload: normalizeHashArgs({ inputHandle: KEY, data: { a: 1 } }).payload })
