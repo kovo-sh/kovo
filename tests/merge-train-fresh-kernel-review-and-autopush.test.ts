@@ -177,7 +177,6 @@ function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
         '--branch',
         `agents/${name}`,
         '--skip-preflight-review',
-        '--skip-check',
       ],
       { cwd: repo, env, encoding: 'utf8' },
     )

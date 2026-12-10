@@ -105,7 +105,6 @@ test ! -f src/waves/bad.ts
       '--branch',
       `agents/${name}`,
       '--skip-preflight-review',
-      '--skip-check',
     ])
   }
   const tickets = () =>
