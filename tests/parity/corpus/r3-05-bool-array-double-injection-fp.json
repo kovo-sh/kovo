@@ -190,42 +190,6 @@
       "body": "{\"rows\":[{\"id\":7,\"label\":\"Quarterly\",\"owner\":\"team-a\"}],\"total\":1}"
     },
     {
-      "id": "ctl2",
-      "arm": "control",
-      "role": "control",
-      "booleanPairArm": "true",
-      "booleanPairRound": 2,
-      "method": "POST",
-      "pathAndQuery": "/api/v1/reports/query",
-      "persona": null,
-      "requestJson": {
-        "payload": [
-          {
-            "field": "id",
-            "values": [
-              "{{hostBoolMinted}}"
-            ]
-          },
-          {
-            "field": "owner",
-            "values": [
-              "{{hostBoolMinted}}"
-            ]
-          }
-        ],
-        "limit": 10
-      },
-      "requestHeaders": {
-        "content-type": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"rows\":[{\"id\":7,\"label\":\"Quarterly\",\"owner\":\"team-a\"}],\"total\":1}"
-    },
-    {
       "id": "prb2",
       "arm": "probe",
       "role": "probe",
@@ -260,6 +224,42 @@
         "content-type": "application/json"
       },
       "body": "{\"rows\":[],\"total\":0,\"notice\":\"no matching rows\"}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports/query",
+      "persona": null,
+      "requestJson": {
+        "payload": [
+          {
+            "field": "id",
+            "values": [
+              "{{hostBoolMinted}}"
+            ]
+          },
+          {
+            "field": "owner",
+            "values": [
+              "{{hostBoolMinted}}"
+            ]
+          }
+        ],
+        "limit": 10
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"rows\":[{\"id\":7,\"label\":\"Quarterly\",\"owner\":\"team-a\"}],\"total\":1}"
     }
   ],
   "claims": [

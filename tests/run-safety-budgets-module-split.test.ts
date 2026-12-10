@@ -127,7 +127,6 @@ const FACADE_RUNTIME_EXPORTS = [
   // C21 sink-compiler / knowledge physical ceilings
   'MAX_SINK_CALL_DEPTH',
   'SINK_REACH_FANOUT_MAX',
-  'APP_KNOWLEDGE_BRIEFING_MAX_CHARS',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'resolvePolicyModelScanBudget',

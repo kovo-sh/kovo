@@ -31,7 +31,7 @@
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
- *   - `coverage`         -> the SAME earned-completion binding `createKovoScanRuntime` uses
+ *   - `coverage`         -> the ONE earned-completion binding
  *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, `kernel.prove` /
  *                           proof-script verdict, `repo.readSlice` and workspace shell read; resumed from the run's
  *                           open mirrored frontier rows and mirrored back onto it at `close()` (`seam-coverage-frontier.ts`).
@@ -102,7 +102,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   /** The run's live turn driver as the swarm LLM port (`null`: the engine runs its deterministic floor only). */
   readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
-  /** The run's earned-completion ledger + completion barrier (parity with `createKovoScanRuntime`). */
+  /** The run's earned-completion ledger + completion barrier (`runtime-coverage-binding.ts`). */
   readonly coverage: HostedRuntimeCoveragePort
   getCoverageSummary(): CoverageSummary
   /**

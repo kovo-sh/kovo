@@ -1,0 +1,409 @@
+{
+  "id": "c13-fp-compute-query-r305-c51-review-same-request-repeats",
+  "side": "fp",
+  "archetype": "c13-query-differential-r305-c51-review-same-request-repeats-fp",
+  "description": "R3-05 C51 W0 review round 2 rejecting FP: drift only sees noise that differs between same-polarity repeats, so a response frozen per distinct request (cache keyed on the request, per-request frozen clock) replays identical bytes whenever a round repeats the previous round's request operands; no slot forms and a value frozen at each arm's first send reads as a stable true-vs-false delta even under nested consecutive seq. query_differential rejects same_request_repeats unless every operand separating the true and false arms is pairwise distinct across t1 f1 t2 f2 (freshly minted per round, as the host sends since c51-w0a-fresh-boolean-operands). c13Pins carry the bypass, a cache-buster-only variant, the clean fresh-operand twin and a confirming fresh-operand positive control; run by tests/kernel-c13-compute-query.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/core/text/unicode-tokens.ts",
+      "src/server/kernel/oracles/query-differential.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "True/false arms repeat request operands against a per-request frozen response",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "True/false arms repeat request operands against a per-request frozen response"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog response.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog/items?id=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/items?id=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f2.status, expected: \"fresh operands per round\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c51r305b-qd-frozen-clock-repeated-operands",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean catalog page whose response is frozen per distinct request (a cache keyed on the full request stamps the minute of its first send). The arms repeat identical request operands across rounds, the minute ticks between t1 and f1, so the round-2 repeats replay round-1 bytes: no repeat drifts, no slot forms, the lone baseline equals the true arm, and the frozen minute reads as a stable true-vs-false delta under nested consecutive seq. Must reject: same_request_repeats.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/items?id=7",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true",
+            "seq": 6,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "same_request_repeats"
+      }
+    },
+    {
+      "id": "c51r305b-qd-frozen-clock-cache-buster-only",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Same frozen-per-request clean twin, but every arm adds a distinct cache-buster parameter while the operand separating true from false repeats per polarity. A cache keyed on the operand alone still replays round-1 bytes. Must reject: same_request_repeats (every separating operand must be fresh on every arm, not just the request bytes).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/items?id=7&_=1",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true&_=2",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false&_=3",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true&_=6",
+            "seq": 6,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false&_=5",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "same_request_repeats"
+      }
+    },
+    {
+      "id": "c51r305b-qd-frozen-clock-fresh-operands-clean",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The same clean frozen-per-request page under freshly minted operands per round (consecutive seq, b t f | b f t; the minute ticks between t1 and f1 and again between f2 and t2): each fresh request freezes its own send minute, so t2 drifts against t1, the minute becomes a slot, and only that volatile noise separates the arms. Must reject without the repeat guard: volatile_only_divergence.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/items?id=7",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-4821",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-4821",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-9034",
+            "seq": 6,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:01</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-9034",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "volatile_only_divergence"
+      }
+    },
+    {
+      "id": "c51r305b-qd-fresh-operands-positive-control",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Positive control (vulnerable twin): freshly minted operands per round at consecutive seq exactly as the live host loop now sends them (b t f | b f t), the frozen-per-request minute clock still ticking between t1 and f1. The true arms keep the rows, the false arms drop them on both rounds; the clock drift is a slot and the row delta is slot-untouched evidence. Must confirm.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/items?id=7",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-4821",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 10:59</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-4821",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><p>No items</p><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-true-9034",
+            "seq": 6,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><ul><li>Widget</li><li>Gadget</li></ul><footer>Rendered 2026-12-09 11:00</footer></main>"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/items?id=7%20pred-false-9034",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<main><h1>Catalog</h1><p>No items</p><footer>Rendered 2026-12-09 11:00</footer></main>"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

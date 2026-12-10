@@ -111,22 +111,6 @@
       "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
     },
     {
-      "id": "ctl2",
-      "arm": "control",
-      "role": "control",
-      "booleanPairArm": "true",
-      "booleanPairRound": 2,
-      "method": "GET",
-      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%202%3D2",
-      "persona": null,
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
-    },
-    {
       "id": "prb2",
       "arm": "probe",
       "role": "probe",
@@ -141,6 +125,22 @@
         "content-type": "application/json"
       },
       "body": "{\"results\":[],\"total\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=status%3Aopen%26%26tier%3Agold%20AND%202%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":7,\"name\":\"alpha\"}],\"total\":1}"
     }
   ],
   "proofReceipt": {

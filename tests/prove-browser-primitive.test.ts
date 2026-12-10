@@ -169,7 +169,6 @@ function driver(stats: DriverStats): BrowserHandle {
     visitPage,
     visitPages: async (reqs, grant, signal) =>
       Promise.all(reqs.map(r => visitPage(r, grant, signal))),
-    runBrowserSession: async () => [],
   } as BrowserHandle
 }
 

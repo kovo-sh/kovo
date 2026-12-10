@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   evaluateQueryDifferentialOracle,
   type QueryDiffExchange,
@@ -20,6 +20,7 @@ import {
 import { booleanCarrierRejection } from '../src/server/kernel/support/boolean-pair.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -102,6 +103,7 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
   const MISS = JSON.stringify({ rows: [] })
   const qx = (id: string, carrier: string, body: string): QueryDiffExchange => ({
     exchangeId: id,
+    seq: nestedArmSeq(id),
     method: 'GET',
     pathAndQuery: `/api/filter?q=${encodeURIComponent(carrier)}`,
     status: 200,
@@ -152,7 +154,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
     const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-    const rt = createKovoScanRuntime({ target: origin })
+    const rt = await createSeamScanRuntime({ target: origin })
     disposers.push(() => rt.dispose())
 
     const bypass = await rt.kernel.runProofScript({

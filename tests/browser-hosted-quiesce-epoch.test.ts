@@ -1,16 +1,12 @@
 /**
  * C47-MWPI W1-S2b (SE-06) Rung-1 guards (< 5s, no Docker / Chromium):
- *   - hosted `send` admits every wire hop (broker, prove, followed redirects) at the run's shared origin quiesce
- *     barrier (`broker.quiesce.hosted_admitted`) and refuses nothing after a clean run;
  *   - the WireTap clears a cookie the broker jar just deleted from the mirrored Playwright context;
  *   - a persona auth-epoch rotation on the run-keyed custody feed retires pooled contexts (idle: closed; leased:
  *     `clearCookies()` now, retired on release) and the next visit mints a context under the new epoch key;
  *   - `seededPoolKey` carries the auth epoch after `::seed:` so stale-seed retirement covers auth rotation.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { after, describe, test } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { describe, test } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
@@ -27,38 +23,6 @@ import type {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
-
-const disposers: Array<() => Promise<void> | void> = []
-after(async () => {
-  for (const fn of disposers.reverse()) await fn()
-})
-
-describe('SE-06 hosted quiesce admission', () => {
-  test('every hosted wire hop is admitted at the shared run barrier (hosted_admitted)', async () => {
-    const srv = createServer((req, res) => {
-      req.resume()
-      if (req.url === '/hop') res.writeHead(302, { location: '/landed' }).end()
-      else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
-    })
-    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-    disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-    const address = srv.address()
-    assert.ok(address && typeof address === 'object')
-    const rt = createKovoScanRuntime({
-      target: `http://127.0.0.1:${address.port}`,
-      browserMode: { kind: 'unavailable', reason: 'rung-1 hermetic' },
-    })
-    disposers.push(() => rt.dispose())
-
-    await rt.broker.send('anonymous', { method: 'GET', url: '/read' })
-    await rt.broker.send('anonymous', { method: 'POST', url: '/write', body: '{}' })
-    await rt.broker.send('anonymous', { method: 'GET', url: '/hop' })
-    const counters = rt.counters()
-    assert.equal(counters['broker.quiesce.hosted_admitted'], 4, 'read + mutation + 2 redirect hops')
-    assert.equal(counters['broker.quiesce.hosted_refused'], undefined)
-    assert.equal(counters['broker.exchanges'], 4)
-  })
-})
 
 function cookieExchange(setCookies: BrokerExchangeResult['setCookies']): BrokerExchangeResult {
   return {

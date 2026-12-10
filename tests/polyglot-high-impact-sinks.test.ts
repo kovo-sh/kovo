@@ -3,26 +3,25 @@
  * every stack (TS/JS, Python, Go, Ruby, Java, PHP) yields exact `sinkFile` / `sinkLine` sites for dynamic SQL and the five
  * high-impact classes, parameterized / constant twins yield zero, Go / PHP handler bodies bind route-bound
  * `dynamic_sql_query` + `high_impact` hypotheses (no `other`-language early drop), a TS route binds a 1-hop command sink
- * with its CVSS potential tier, and the Code Auditor sink map is a pure projection of the compiler's site pass.
+ * with its CVSS potential tier.
  * Hermetic temp repos, < 5s.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import {
   compileSinkHypotheses,
-  compileSinkSites,
   type CompiledSinkHypothesis,
 } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import {
   classifySinkLine,
   hostGuardIn,
+  isCommentLine,
   sinkClassOfKind,
 } from '../src/server/discovery/audit/sink-high-impact-families.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import { resolveCodeAuditorSinkScanBudgets } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
 after(() => {
@@ -37,23 +36,16 @@ function repo(files: Readonly<Record<string, string>>): string {
   }
   return root
 }
-const sitesOf = (root: string) =>
-  compileSinkSites({
-    repoDir: root,
-    budgets: resolveCodeAuditorSinkScanBudgets({ env: {} }),
-    extraSkipDirs: new Set([
-      'generated',
-      '__generated__',
-      'generated-metadata',
-      '__stories__',
-      'stories',
-    ]),
-  }).sites
-/** `line:class` of every site in `file`. */
-const linesIn = (root: string, file: string): string[] =>
-  sitesOf(root)
-    .filter(s => s.sinkFile === file)
-    .map(s => `${s.sinkLine}:${s.sinkClass}`)
+/** `line:class` of every sink line in `file`'s fixture text (comment lines skipped, as the route-bound scope pass does). */
+const linesIn = (root: string, file: string): string[] => {
+  const ext = file.slice(file.lastIndexOf('.'))
+  return readFileSync(join(root, file), 'utf8')
+    .split('\n')
+    .flatMap((line, i) => {
+      const c = isCommentLine(line) ? null : classifySinkLine(line, ext)
+      return c === null ? [] : [`${i + 1}:${c}`]
+    })
+}
 
 const CLASSES = [
   'sql_interpolation',

@@ -240,7 +240,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
 
 describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', () => {
   for (const validNote of [true, false]) {
-    test(`a gate-only DAG ticket shares a batch with a legacy ticket (valid note: ${validNote})`, async t => {
+    test(`a DAG ticket shares a batch with a legacy ticket and still gets the post-merge review (valid note: ${validNote})`, async t => {
       const env = setupRepo(t, ['agents/dag', 'agents/legacy'])
       const dagSha = env.head('agents/dag')
       const legacySha = env.head('agents/legacy')
@@ -273,7 +273,8 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
       )
       assert.deepEqual(s.merged, ['agents/dag', 'agents/legacy'])
       assert.equal(s.gateCalls, 1)
-      assert.equal(reviews, validNote ? 0 : 1)
+      // The DAG ticket has no premerge note, so the landed range is reviewed either way.
+      assert.equal(reviews, 1)
     })
   }
 

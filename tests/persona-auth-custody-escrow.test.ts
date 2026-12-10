@@ -5,7 +5,7 @@
  *   any byte reaches the app.
  * - An ordinary 401 on a restricted route probes the persona's known-good liveness endpoint, finds it alive, and
  *   publishes 0 `[auth_degraded]`.
- * - A token rotated in-band by a `2xx` persona mutation is escrowed; the later confirmed session death (known-good
+ * - A same-principal JWT rotated in-band by a `2xx` persona mutation is escrowed; the later confirmed session death (known-good
  *   liveness endpoint -> 401) adopts it via `PersonaSessionPool.rotate()`, retries the request, and quarantines the
  *   self-bricking mutation for the run.
  * - An unrecoverable confirmed death posts exactly ONE deduplicated `[auth_degraded]` host note on the swarm board.
@@ -32,7 +32,11 @@ import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/work
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const mintToken = (): string => `tok_${randomBytes(16).toString('hex')}`
+const b64u = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
+/** A JWT for the loopback `member` principal (escrow only adopts a rotation bound to the persona's own `sub`). */
+const mintToken = (): string =>
+  `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: 'member', jti: randomBytes(8).toString('hex') })}.` +
+  randomBytes(24).toString('base64url')
 
 /** Loopback app: bearer tokens in `valid`; `/api/me` is the persona's liveness endpoint. */
 const valid = new Set<string>()

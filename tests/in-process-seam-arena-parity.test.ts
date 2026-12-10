@@ -349,7 +349,7 @@ describe('arena adapters feeding runCell', () => {
   it('exposes the listening CanaryBroker for services.canaryBroker', async () => {
     const oob = await createArenaOobBroker({ local: true, env: {} })
     try {
-      assert.equal(oob.canaryBroker, oob.runtimeOptions.oobBroker)
+      assert.equal(oob.canaryBroker.listenerInfo().running, true)
       assert.match(
         oob.canaryBroker.listenerInfo().effectiveBaseUrl ?? '',
         /^http:\/\/127\.0\.0\.1:\d+/,

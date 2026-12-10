@@ -125,6 +125,7 @@
         "vulnClass": "sqli_error",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=baseline",
           "status": 200,
@@ -136,6 +137,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-1",
             "status": 500,
@@ -146,6 +148,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-1",
             "status": 500,
@@ -158,6 +161,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-2",
             "status": 500,
@@ -168,6 +172,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-2",
             "status": 500,
@@ -192,6 +197,7 @@
         "vulnClass": "sqli_error",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=baseline",
           "status": 500,
@@ -203,6 +209,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-1",
             "status": 200,
@@ -213,6 +220,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-1",
             "status": 500,
@@ -225,6 +233,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-2",
             "status": 200,
@@ -235,6 +244,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-2",
             "status": 500,
@@ -259,6 +269,7 @@
         "vulnClass": "sqli_error",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=baseline",
           "status": 200,
@@ -270,6 +281,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-1",
             "status": 200,
@@ -280,6 +292,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-1",
             "status": 500,
@@ -292,6 +305,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=true-2",
             "status": 200,
@@ -302,6 +316,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/catalog/items?id=7&kovo_arm=false-2",
             "status": 500,

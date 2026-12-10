@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { PHASE0_SURFACE_CLASSIFIER } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
+import type { ParamLocation } from '../src/domain.ts'
+import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import {
   UntrustedComputeAbortedError,
@@ -19,6 +20,12 @@ import {
   closeSharedUntrustedComputePool,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+/** Wire-safety verdict of the ONE Phase-0 param write (a recording store; `true` = the row was persisted). */
+function isUseful(name: string, location: ParamLocation): boolean {
+  const storage = { upsertEndpointParam: () => undefined as never }
+  return upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
+}
 
 /**
  * CPU-load-resilient IPC guard (not a wall-clock benchmark): the deterministic PID-reuse assertion pairs
@@ -150,10 +157,10 @@ describe('R2-C-2: Prototype-pollution dotted-path ingress rejected by the Phase-
       'items[__proto__].x',
     ]
     for (const name of evilNames) {
-      assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful(name, 'json'), false, `isUseful must reject ${name}`)
+      assert.equal(isUseful(name, 'json'), false, `isUseful must reject ${name}`)
     }
-    assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful('filter.name', 'json'), true)
-    assert.equal(PHASE0_SURFACE_CLASSIFIER.isUseful('filter.name', 'query'), false, 'dotted paths never travel in a query')
+    assert.equal(isUseful('filter.name', 'json'), true)
+    assert.equal(isUseful('filter.name', 'query'), false, 'dotted paths never travel in a query')
     assert.equal(({} as Record<string, unknown>).allowLocalLab, undefined)
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
   })

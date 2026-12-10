@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
@@ -103,9 +103,9 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     const mount = labMount()
     const seen: string[] = []
     const origin = await startLab(mount, seen)
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
-      fsSentinel: labFsSentinelPortOf(mount, 'unused'),
+      fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
     })
     disposers.push(() => rt.dispose())
 

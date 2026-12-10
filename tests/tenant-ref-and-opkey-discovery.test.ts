@@ -54,7 +54,6 @@ const hypothesis = (id: string, operationKey: string): CompiledSinkHypothesis =>
   operationKey,
   hops: 0,
   unboundParams: [],
-  codeSlice: '',
   suggestedOracle: 'intra_tenant_rbac_bfla',
   summary: 'structural fixture',
 })

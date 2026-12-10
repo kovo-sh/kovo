@@ -10,6 +10,7 @@
 ## Environment, safety & credentials
 
 - **Defensive QA & portable paths:** authorized apps and local benchmarks only; use neutral defensive QA wording ("differential probe", "benign canary verification"). Use repo-relative paths and `$HOME`/`~`/`os.homedir()` — never hardcode host home paths.
+- **Mandatory sandbox execution (`SANDBOX-RULE`):** benchmark apps, third-party/OSS target apps, and any untrusted code or artifacts MUST NEVER run directly on the host — they MUST run inside a VM/microVM or an unprivileged container (non-root user, user-namespace remap or rootless daemon, `--cap-drop=ALL` plus only strictly required capabilities, `no-new-privileges`, no `docker.sock` mount, no host networking).
 - **Credentials & salts (mode 600, outside repo; never print, copy, or commit):**
   - GitHub auth (local-only, never synced to workers): `gh auth login` keyring helper (`!gh auth git-credential`); legacy file PAT `~/.config/guardian-git/github.pat` (helper only), app vault `$KOVO_DATA_DIR/credentials/github.pat`, opt-in fixture fallback `~/.config/kovo-fixtures/github.pat` (`KOVO_ALLOW_FIXTURE_GITHUB_PAT=1`); coordinator provider source keys live in `~/.config/guardian-fixtures/`.
   - OpenRouter: `KOVO_DATA_DIR="$HOME/guardian-data"` (`OpenRouter DeepSeek V4.1 Flash`, `deepseek/deepseek-v4.1-flash-1017`, `https://openrouter.ai/api/v1`, `responses`); key in `$KOVO_DATA_DIR/credentials/<profile-id>`.

@@ -1,28 +1,21 @@
 /**
- * Handle teardown across app/storage/lab/remediation: every owned socket, server, DB handle and response body is
+ * Handle teardown across app/storage/lab/remediation: every owned socket, server and DB handle is
  * released deterministically on close or failed init, never left for GC or a hung `server.close()`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer as createHttpServer } from 'node:http'
-import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net'
+import { connect, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { createBroker } from '../src/server/execution.ts'
 import { startRegistryEgressProxy } from '../src/server/remediation/repo-exec-egress-proxy.ts'
-import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { createLoopbackSocketForwarder } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import {
   closeForwarderBounded,
   trackForwarderSockets,
 } from '../src/server/runtime/sandbox/container-supervisor-reaper.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
-import { withEnv } from './helpers/with-env.ts'
-import { makeStore } from './v4-tier-helpers.ts'
 
 function tempDir(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -130,44 +123,3 @@ test(
     )
   },
 )
-
-function grantFor(origin: string): Grant {
-  return {
-    runId: 'ht-fixture-root',
-    scopeRevision: 1,
-    tier: 1,
-    allowLocalLab: true,
-    origin,
-    maxRpsPerOrigin: 1000,
-    canRead: (o: string) => o === origin,
-    canWrite: () => false,
-    canUseAuth: () => false,
-    audit: () => undefined,
-  } as unknown as Grant
-}
-
-test('network-fixture transport cancels an unread response body when readBody is false', async t => {
-  let responseClosed!: () => void
-  const closed = new Promise<void>(res => (responseClosed = res))
-  const server = createHttpServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/plain' })
-    res.write('streaming body that is never finished')
-    res.once('close', () => responseClosed())
-  })
-  await new Promise<void>(res => server.listen(0, '127.0.0.1', res))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const env = withEnv({
-    KOVO_NETWORK_FIXTURE: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-  })
-  t.after(() => env[Symbol.dispose]())
-  const { storage } = makeStore(t, 'ht-fixture-root-db-')
-  t.after(() => runAllRunDisposers('ht-fixture-root'))
-  const broker = createBroker({ storage, canaryBroker: new CanaryBroker({ storage }) })
-  const origin = 'https://app.example.com'
-  const observed = await broker.readPublicRoot(grantFor(origin), AbortSignal.timeout(5_000))
-  assert.equal(observed.status, 200)
-  await withDeadline(closed, 2_000, 'unread fixture body release')
-})

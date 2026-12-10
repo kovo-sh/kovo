@@ -1,6 +1,5 @@
 /**
- * Prioritized, bounded workspace file selection shared by the repo walkers (StaticWorkspaceSnapshot and
- * the worker `grep_source` scan).
+ * Prioritized, bounded workspace file selection for the StaticWorkspaceSnapshot repo walker.
  *
  * A lexicographic DFS that stops at a global file cap starves sibling packages of a large monorepo: a
  * 13k-file `packages/<web-client>` tree exhausted a 10k cap before `packages/<server>` was ever listed, so

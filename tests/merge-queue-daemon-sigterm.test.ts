@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const daemonScript = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
+const queueScript = fileURLToPath(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url))
 
 async function waitFor(condition: () => boolean, ms: number, label: string) {
   const deadline = performance.now() + ms
@@ -53,10 +54,18 @@ test(
       rmSync(repo, { recursive: true, force: true })
     })
     git('init', '-q', '-b', 'main')
-    const tree = git('write-tree')
-    const base = git('commit-tree', tree, '-m', 'base')
-    git('update-ref', 'HEAD', base)
-    git('update-ref', 'refs/heads/agents/gate', git('commit-tree', tree, '-p', base, '-m', 'gate'))
+    mkdirSync(join(repo, 'scripts'))
+    writeFileSync(
+      join(repo, 'scripts/kernel-manifest.json'),
+      JSON.stringify({ version: 1, files: ['src/k.ts'] }),
+    )
+    git('add', '-A')
+    const base = git('commit-tree', git('write-tree'), '-m', 'base')
+    git('update-ref', 'refs/heads/main', base)
+    git('reset', '-q', '--hard', 'main')
+    const gateSha = git('commit-tree', git('write-tree'), '-p', base, '-m', 'gate')
+    git('update-ref', 'refs/heads/agents/gate', gateSha)
+    const state = join(repo, 'state')
     const pidFile = join(repo, 'gate.pids')
     writeFileSync(
       join(repo, 'gate.sh'),
@@ -64,20 +73,39 @@ test(
 sleep 30 &
 normal=$!
 ( trap '' TERM; exec sleep 30 ) &
-printf '%s %s\n' "$normal" "$!" > gate.pids
+printf '%s %s\n' "$normal" "$!" > ${JSON.stringify(pidFile)}
 wait
 `,
     )
-
-    const daemon = spawn(
+    const daemonEnv = {
+      ...env,
+      KOVO_GATE_STATE_DIR: state,
+      KOVO_STATE_DIR: state,
+      KOVO_TMPDIR: join(repo, 'tmp'),
+      KOVO_POOL_LEASES_PATH: join(repo, 'pool-leases.json'),
+      KOVO_GATE_CACHE_BYPASS: '1',
+      KOVO_MERGE_AUTO_PUSH: '0',
+      KOVO_MERGE_AUTO_SYNC_FARM: '0',
+      KOVO_MERGE_BATCH_GATE_CMD: `bash ${JSON.stringify(join(repo, 'gate.sh'))}`,
+      KOVO_MERGE_REMOTE_GATE: 'local',
+      KOVO_MERGE_COALESCE_MS: '0',
+      KOVO_NO_OPUS_REVIEW: '1',
+    }
+    // The daemon consumes queue tickets only: ticket the branch whose merge-batch gate is the TERM-ignoring tree.
+    execFileSync(
       process.execPath,
-      [daemonScript, '--daemon', '--merge-cmd', 'bash gate.sh'],
+      [queueScript, 'enqueue', '--branch', 'agents/gate', '--skip-preflight-review'],
       {
         cwd: repo,
-        env: { ...env, KOVO_GATE_STATE_DIR: join(repo, 'state') },
-        stdio: ['ignore', 'ignore', 'pipe'],
+        env: daemonEnv,
       },
     )
+
+    const daemon = spawn(process.execPath, [daemonScript, '--daemon'], {
+      cwd: repo,
+      env: daemonEnv,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
     const closed = once(daemon, 'close')
     t.after(() => {
       daemon.kill('SIGKILL')
@@ -101,7 +129,7 @@ wait
 
     daemon.kill('SIGTERM')
     await waitFor(
-      () => stderr.includes('finishing the current pass'),
+      () => stderr.includes('finishing the current cycle'),
       500,
       'daemon handled first SIGTERM',
     )

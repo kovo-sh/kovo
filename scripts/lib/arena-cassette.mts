@@ -5,7 +5,7 @@
  * module is thin glue over the two authoritative primitives; it owns no recorder, player, or matcher of its own:
  *   - record: the cell's live provider port is wrapped so every served turn goes through `createCassetteRecorder`
  *     (`src/server/engine/cassette.ts` `recordWireTurn`: `redact()` + `<origin:k>` + `<exchange:last|k>` + fail-closed
- *     secret gate). Each turn is keyed by Synth-LLM's own `/v1/responses` request view (`buildResponsesPayload` ->
+ *     secret gate). Each turn is keyed by Synth-LLM's own `/v1/responses` request view (`keyResponsesBody` ->
  *     `parseResponsesRequest`, origin-normalized prefix key), exactly what the replay listener computes on the wire;
  *   - playback: the `$0` SSE replay lane (`warm-farm-llm-replay.ts` `startReplayLlm`): a Synth-LLM listener serves the
  *     cassette through `replayCassettePolicy` and the cell runtime resolves ONE seeded `$0` loopback profile, so
@@ -14,15 +14,14 @@
  * Flush safety: the recorder truncates the file to its manifest at cell start and appends one synchronous line per
  * turn, so a wall-clock stop or SIGTERM between turns always leaves a parseable cassette.
  */
-import type {
-  KovoScanRuntimeOptions,
-  RuntimeLlmPort,
-  RuntimeLlmProfileConfig,
-  RuntimeLlmRequest,
-} from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { CassetteWireTurn } from '../../src/server/engine/cassette.ts'
-import type { SwarmLlmRequest } from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import type {
+  SwarmLlmMessage,
+  SwarmLlmPort,
+  SwarmLlmRequest,
+} from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
+import type { ArenaProfileRef } from './arena-run-dir.ts'
 import type { ReplayLlmTelemetry } from './warm-farm-llm-replay.ts'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,8 +30,6 @@ import {
   CASSETTE_TEXT_KEY_SUFFIX,
   createCassetteRecorder,
 } from '../../src/server/engine/cassette.ts'
-import { buildResponsesPayload } from '../../src/server/app/kovo-scan-runtime-llm-wire.ts'
-import { resolveEnabledProfilesFromDataDir } from '../../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import { parseResponsesRequest } from './synth-llm/world-tracker.ts'
 import {
   REPLAY_PROFILE_NAME,
@@ -40,16 +37,6 @@ import {
   startReplayLlm,
 } from './warm-farm-llm-replay.ts'
 
-/** Key-only wire config: `buildResponsesPayload` reads `model`/`reasoningEffort`; nothing here is ever sent. */
-const KEY_CONFIG: RuntimeLlmProfileConfig = {
-  endpoint: '',
-  model: 'kovo-arena-cassette-key',
-  protocol: 'responses',
-  apiKey: '',
-  inputCostPerMtok: 0,
-  cachedInputCostPerMtok: 0,
-  outputCostPerMtok: 0,
-}
 /** The operator loopback-model opt-in the `$0` replay profile needs (same switch as `warm-farm-llm-replay.ts`). */
 const LOCAL_MODEL_ENV = 'KOVO_ALLOW_LOCAL_MODEL'
 
@@ -66,10 +53,9 @@ export interface ArenaCellCassetteSummary {
   readonly cassetteTelemetry?: ArenaCassetteTelemetry
 }
 export interface ArenaCellCassette {
-  readonly runtimeOptions: Partial<
-    Pick<KovoScanRuntimeOptions, 'dataDir' | 'profileFilter' | 'llmPool'>
-  >
-  wrap(llm: RuntimeLlmPort | null): RuntimeLlmPort | null
+  /** Playback only: the replay lane's seeded `$0` data dir + its profile name (the cell's Store binds them). */
+  readonly runtimeOptions: { readonly dataDir?: string; readonly profileFilter?: string }
+  wrap(llm: SwarmLlmPort | null): SwarmLlmPort | null
   close(): Promise<void>
   /** Call after `close()`; throws `ArenaCassetteError` (`cassette_secret_leak_detected`) on a replay-wire leak. */
   finalSummary(): ArenaCellCassetteSummary
@@ -80,7 +66,7 @@ export interface OpenArenaCellCassetteInput {
   readonly engineId: string
   readonly target: string
   /** Preloaded live profile pool (record mode needs >= 1; resolved once by the caller, never per cell). */
-  readonly llmPool?: readonly RuntimeLlmProfileConfig[]
+  readonly llmPool?: readonly ArenaProfileRef[]
   readonly origins: readonly string[]
   readonly secrets?: readonly NamedSecret[]
   readonly env?: Record<string, string | undefined>
@@ -125,18 +111,63 @@ export function cellCassettePath(dir: string, engineId: string, target: string):
   return join(dir, `${safeSegment(engineId)}__${safeSegment(target)}.jsonl`)
 }
 
+/**
+ * Key-only `/v1/responses` body of one engine request: the view `parseResponsesRequest` keys on (tool names, the
+ * first input item, the assistant-turn count). Every assistant `function_call` is immediately followed by its matching
+ * `function_call_output` (`[fc1, out1, fc2, out2]`, the provider wire order); nothing here is ever sent.
+ */
+function keyResponsesBody(req: SwarmLlmRequest): Record<string, unknown> {
+  const input: Record<string, unknown>[] = []
+  const toolOutput = (m: SwarmLlmMessage): Record<string, unknown> => ({
+    type: 'function_call_output',
+    call_id: m.tool_call_id ?? '',
+    output: m.content ?? '',
+  })
+  const messages = req.messages
+  let i = 0
+  while (i < messages.length) {
+    const m = messages[i]!
+    i++
+    if (m.role === 'tool') {
+      input.push(toolOutput(m))
+      continue
+    }
+    if (m.role !== 'assistant' || !m.tool_calls || m.tool_calls.length === 0) {
+      input.push({ role: m.role, content: m.content ?? '' })
+      continue
+    }
+    if (m.content) input.push({ role: 'assistant', content: m.content })
+    const results: SwarmLlmMessage[] = []
+    while (i < messages.length && messages[i]!.role === 'tool') results.push(messages[i++]!)
+    const claimed = new Set<number>()
+    m.tool_calls.forEach((tc, idx) => {
+      const callId = tc.id || `call_${idx + 1}`
+      input.push({ type: 'function_call', call_id: callId, name: tc.function.name })
+      const at = results.findIndex((r, k) => !claimed.has(k) && r.tool_call_id === callId)
+      if (at < 0) return
+      claimed.add(at)
+      input.push(toolOutput(results[at]!))
+    })
+    results.forEach((r, k) => {
+      if (!claimed.has(k)) input.push(toolOutput(r))
+    })
+  }
+  const tools = (req.tools ?? []).map(t => ({ type: 'function', name: t.function.name }))
+  return { model: 'kovo-arena-cassette-key', input, ...(tools.length > 0 ? { tools } : {}) }
+}
+
 /** Replay-listener view key of one runtime request (`parseResponsesRequest` over the wire payload). */
 function wireTurnKey(
-  req: RuntimeLlmRequest,
+  req: SwarmLlmRequest,
   origins: readonly string[],
 ): Pick<CassetteWireTurn, 'assetKey' | 'turnIndex'> {
   const view = parseResponsesRequest({
-    body: buildResponsesPayload(KEY_CONFIG, req),
+    body: keyResponsesBody(req),
     keyOrigins: origins,
   })
   // A seam port keys its wire session on the request's conversation (`kovo:<run>:v9:<asset>:<conversation>`, run-id
   // stripped by the replay listener): key that conversation, never the run-specific prompt prefix.
-  const { conversation } = req as Partial<Pick<SwarmLlmRequest, 'conversation'>>
+  const { conversation } = req
   const hash = conversation?.id ?? view.sessionKey.split(':').at(-1) ?? view.sessionKey
   return {
     assetKey: view.toolNames.length > 0 ? hash : `${hash}${CASSETTE_TEXT_KEY_SUFFIX}`,
@@ -156,10 +187,10 @@ function parseArgs(raw: string): Record<string, unknown> {
 
 /** Live port whose every served turn is recorded by the shared `createCassetteRecorder`. */
 function recordingPort(
-  port: RuntimeLlmPort,
+  port: SwarmLlmPort,
   recorder: ReturnType<typeof createCassetteRecorder>,
   origins: readonly string[],
-): RuntimeLlmPort {
+): SwarmLlmPort {
   return {
     model: port.model,
     calls: () => port.calls(),
@@ -231,8 +262,8 @@ function playbackFinalSummary(
 }
 
 /**
- * Open one cell's cassette. `runtimeOptions` is spread into `createKovoScanRuntime` (playback points profile
- * resolution at the replay lane's seeded `$0` data dir); `wrap(rt.llm)` is the LLM port handed to the engine;
+ * Open one cell's cassette. `runtimeOptions` points a playback cell's Store at the replay lane's seeded `$0` data dir;
+ * `wrap(llm)` is the LLM port handed to the engine (`RunLlmBinding` `cassette`);
  * `close()` stops the replay listener (idempotent); `finalSummary()` (after `close()`) is the secret-free
  * `{ cassetteMode, cassettePath }` plus, on playback, `cassetteTelemetry` — and throws on a replay-wire secret leak.
  * `startReplay` is the `$0` replay lane (`startReplayLlm`). Record mode wraps the caller's preloaded `llmPool`.
@@ -273,22 +304,11 @@ export async function openArenaCellCassette({
       restoreLocalModel()
       throw err
     }
-    // The replay lane's own seeded `$0` data dir (never the operator's): its pool replaces any live `llmPool`.
-    let replayPool: RuntimeLlmProfileConfig[]
-    try {
-      replayPool = resolveEnabledProfilesFromDataDir(replay.dataDir, REPLAY_PROFILE_NAME)
-    } catch (err) {
-      await replay.close().finally(restoreLocalModel)
-      throw err
-    }
     let telemetry: ArenaCassetteTelemetry | null = null
     const snapshot = () => (telemetry ??= replay.telemetry())
     return {
-      runtimeOptions: {
-        dataDir: replay.dataDir,
-        profileFilter: REPLAY_PROFILE_NAME,
-        llmPool: replayPool,
-      },
+      // The replay lane's own seeded `$0` data dir (never the operator's) replaces any live `llmPool`.
+      runtimeOptions: { dataDir: replay.dataDir, profileFilter: REPLAY_PROFILE_NAME },
       wrap: llm => {
         if (!llm)
           throw new ArenaCassetteError(`replay profile did not bind for ${engineId}@${target}`)

@@ -105,8 +105,8 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // `src/server/verify/script/agent-script-proof.ts::runAgentScriptProof` relays it. (`VerifyRpcServer`,
   // now `src/server/verify/rpc/verify-rpc.ts`, relays `evaluateClaims` / `verifyCompositeReceipt` verdicts.)
   { file: 'src/server/kernel/receipts/composite-script.ts', symbols: ['evaluateCompositeScriptVerdict', 'selectDeepestConfirmedComposite'] },
-  // Pure structural-diff helper invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
-  { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['structuralDiffNormalized', 'intersectStructuralDeltas'] },
+  // Pure structural-diff helpers invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
+  { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['structuralDiffNormalized', 'assessStructuralDifferential'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
   // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`

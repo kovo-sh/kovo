@@ -1,30 +1,26 @@
 /**
- * Persona session refresh: the run-scoped and ephemeral (post-completion retest) refresher bootstraps that
- * seed the `PersonaSessionPool` (see `persona-auth-pool.ts` for its single-flight refresh coordination).
+ * Persona session refresh: the run-scoped refresher bootstrap that seeds the `PersonaSessionPool`
+ * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
-  EphemeralPersonaSessionHandle,
-  EphemeralSessionBootstrapOptions,
   PersonaAuthStore,
   PersonaSessionRegistration,
   RunRefresherControllerEntry,
 } from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { personaSecrets, resolveRunPersonas } from '../custody/vault.ts'
+import { resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
 import { isPersonaRefreshCancellation } from './refresh-abort.ts'
-import { redact } from '../../redact.ts'
 import {
   resolveStartupConcurrency,
   runBoundedParallel,
   settledValuesOrThrow,
 } from '../../run-safety-budgets.ts'
 import { sanitizeErrorText } from './persona-auth-tokens.ts'
-import { normalizePoolRunId } from './persona-auth-pool.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 
 /** Manager state + primitives the run refreshers drive (late-bound to `PersonaAuthManager`). */
@@ -254,195 +250,4 @@ export async function startPersonaRunRefreshers(
     }
   }
   return results
-}
-
-/**
- * H-23: Bootstrap ephemeral, short-lived persona sessions for post-completion retests
- * (Verify Fix / Patch Gate 6) without mutating or leaking background timers on finished runs.
- *
- * When any required login persona cannot be freshly authenticated, returns
- * `{ ready: false, inconclusive: true, unavailable, reason }` cleanly so callers report
- * `inconclusive` instead of running against an expired `.session` and falsely declaring `fixed`.
- */
-export async function bootstrapEphemeralPersonaSessions(
-  host: PersonaRunRefresherHost,
-  storage: PersonaAuthStore,
-  opts: EphemeralSessionBootstrapOptions,
-): Promise<EphemeralPersonaSessionHandle> {
-  const scopeId = normalizePoolRunId(opts.scopeId)
-  if (!scopeId) {
-    throw new PersonaAuthError(
-      'AUTH_FAILED',
-      'Ephemeral session bootstrap requires a non-empty scopeId.',
-    )
-  }
-  const project = storage.project(opts.projectId)
-  const tenantId = project.tenantId ?? null
-  host.killSwitch.assertAllowed(tenantId)
-  if (opts.signal?.aborted) {
-    throw opts.signal.reason instanceof Error
-      ? opts.signal.reason
-      : new PersonaAuthError('AUTH_FAILED', 'Ephemeral session bootstrap aborted.')
-  }
-
-  const resolved = resolveRunPersonas(storage, opts.projectId, opts.approvedPersonaIds)
-  const requiredSet = opts.requiredHandles?.length ? new Set(opts.requiredHandles) : null
-  const loginPersonas = [...resolved.values()].filter(
-    p => p.authKind === 'login' && (!requiredSet || requiredSet.has(p.handle)),
-  )
-  if (!loginPersonas.length) {
-    return {
-      scopeId,
-      ready: true,
-      authenticatedHandles: [],
-      unavailable: [],
-      inconclusive: false,
-      dispose: () => {
-        host.stopRunRefreshers(scopeId)
-      },
-    }
-  }
-
-  const controller = new AbortController()
-  const releaseKillSwitch = host.killSwitch.registerAbortController(controller, tenantId)
-  let releaseOuterSignal: (() => void) | undefined
-  if (opts.signal) {
-    const onAbort = () => controller.abort(opts.signal?.reason)
-    opts.signal.addEventListener('abort', onAbort, { once: true })
-    releaseOuterSignal = () => opts.signal?.removeEventListener('abort', onAbort)
-  }
-
-  let disposed = false
-  const dispose = () => {
-    if (disposed) return
-    disposed = true
-    releaseOuterSignal?.()
-    releaseKillSwitch()
-    if (!controller.signal.aborted) {
-      controller.abort(new Error('Ephemeral retest session disposed.'))
-    }
-    host.runControllers.delete(scopeId)
-    host.sessionPool.unregisterRun(scopeId)
-  }
-  const ephemeralPersonas = new Map(
-    loginPersonas.map(p => [p.handle, { storage, projectId: opts.projectId, personaId: p.id }]),
-  )
-  host.runControllers.set(scopeId, {
-    controller,
-    releaseKillSwitch,
-    releaseOuterSignal,
-    personas: ephemeralPersonas,
-  })
-
-  const authenticatedHandles: string[] = []
-  const unavailable: EphemeralPersonaSessionHandle['unavailable'] = []
-  const secrets = personaSecrets(resolved)
-
-  for (const persona of loginPersonas) {
-    host.killSwitch.assertAllowed(tenantId)
-    if (controller.signal.aborted) {
-      dispose()
-      throw controller.signal.reason instanceof Error
-        ? controller.signal.reason
-        : new PersonaAuthError('AUTH_FAILED', 'Ephemeral session bootstrap aborted.')
-    }
-    try {
-      const authRes = await host.authenticatePersona(
-        storage,
-        opts.projectId,
-        persona.id,
-        controller.signal,
-        scopeId,
-      )
-      const reloadSession = (surfaceErrors = false): MintedPersonaSession | null => {
-        try {
-          return (
-            resolveRunPersonas(storage, opts.projectId, [persona.id]).get(persona.handle)
-              ?.session ?? null
-          )
-        } catch (err) {
-          if (surfaceErrors && !isPersonaRefreshCancellation(err, controller.signal)) throw err
-          return null
-        }
-      }
-      const seeded = reloadSession() ?? authRes.session ?? null
-      if (!seeded) {
-        unavailable.push({
-          personaId: persona.id,
-          handle: persona.handle,
-          reason: `Authentication completed for "${persona.handle}" without a usable session.`,
-          code: 'AUTH_FAILED',
-        })
-        continue
-      }
-      const reauthRefresh = authRes.refresh
-      const runRefresh = async (
-        refreshSignal?: AbortSignal,
-      ): Promise<MintedPersonaSession | null> => {
-        host.killSwitch.assertAllowed(tenantId)
-        const effectiveSignal =
-          refreshSignal && refreshSignal !== controller.signal
-            ? AbortSignal.any([controller.signal, refreshSignal])
-            : controller.signal
-        if (effectiveSignal.aborted) return null
-        if (reauthRefresh) await reauthRefresh(effectiveSignal)
-        else
-          await host.authenticatePersona(
-            storage,
-            opts.projectId,
-            persona.id,
-            effectiveSignal,
-            scopeId,
-          )
-        return reloadSession(true)
-      }
-      host.registerSession(
-        persona.handle,
-        {
-          session: seeded,
-          allowlist: persona.originAllowlist,
-          refresh: runRefresh,
-          runId: scopeId,
-          tenantId,
-        },
-        scopeId,
-      )
-      authenticatedHandles.push(persona.handle)
-    } catch (err) {
-      if (err instanceof KillSwitchTrippedError) {
-        dispose()
-        throw err
-      }
-      const rawMsg = err instanceof Error ? err.message : String(err)
-      const safeReason = redact(rawMsg, secrets).slice(0, 320)
-      unavailable.push({
-        personaId: persona.id,
-        handle: persona.handle,
-        reason: safeReason,
-        ...(err instanceof PersonaAuthError ? { code: err.code } : {}),
-      })
-    }
-  }
-
-  if (unavailable.length > 0) {
-    const summary = unavailable.map(u => `${u.handle}: ${u.reason}`).join('; ')
-    return {
-      scopeId,
-      ready: false,
-      authenticatedHandles,
-      unavailable,
-      inconclusive: true,
-      reason: `Inconclusive: unable to refresh ephemeral retest session (${summary})`,
-      dispose,
-    }
-  }
-
-  return {
-    scopeId,
-    ready: true,
-    authenticatedHandles,
-    unavailable: [],
-    inconclusive: false,
-    dispose,
-  }
 }
