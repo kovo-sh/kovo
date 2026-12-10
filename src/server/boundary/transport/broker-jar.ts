@@ -590,10 +590,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   }
 
   /**
-   * Read-only clone of `source` into a fresh (non-worker) jar's maps: every cookie entry, the newest CSRF token per
-   * custody key across the source's own map and every worker sub-map (inserted oldest-first to keep LRU order), and the
-   * secret slots backing them re-keyed to the clone's slot ids and ref-counted, so the source keeps its own bindings
-   * and the clone's release never under-counts them. The source is never written.
+   * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, the newest CSRF token per key across every
+   * worker sub-map (oldest-first, keeping LRU order), and their secret slots re-keyed + ref-counted. Never writes `source`.
    */
   private seedJarClone(
     source: SessionJar,
