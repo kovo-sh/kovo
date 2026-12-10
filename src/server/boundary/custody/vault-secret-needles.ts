@@ -1,3 +1,4 @@
+import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   type BrowserStorageBundle,
@@ -111,9 +112,6 @@ const PROTOCOL_AND_GENERIC_WORDS = new Set([
 
 const JWT_LIKE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?$/
 const COOKIE_PAIR_SINGLE_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/
-const SENSITIVE_HEADER_NAME_RE =
-  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-xsrf-token|x-csrf-token)$/i
-const SENSITIVE_HEADER_STEM_RE = /csrf|xsrf|token|secret|api[-_]?key|session|auth/i
 const AUTH_COOKIE_STEM_RE =
   /(?:^|[._-])(?:sid|sess|session|sessionid|jsessionid|phpsessid|aspsessionid|auth|token|jwt|access|refresh|csrf|xsrf|secret|key|apikey|cred|credential|oauth|oidc|saml|sso|bearer|ticket|nonce|remember|login|logged|client|passport|devise|warden|identity|principal|mfa|totp|otp|recovery|challenge|hmac|sig|signature|appsession|csrftoken)(?:$|[._-\d])/i
 const AUTH_COOKIE_SUBSTR_RE =
@@ -144,10 +142,6 @@ function alnumClassCount(value: string): number {
   if (/[A-Z]/.test(value)) classes += 1
   if (/[0-9]/.test(value)) classes += 1
   return classes
-}
-
-function isSensitiveHeaderName(name: string): boolean {
-  return SENSITIVE_HEADER_NAME_RE.test(name) || SENSITIVE_HEADER_STEM_RE.test(name)
 }
 
 /**
@@ -415,7 +409,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     headerValue: string,
     provenance: SecretNeedleProvenance,
   ): void => {
-    if (provenance === 'heuristic_derived' && !isSensitiveHeaderName(headerName)) return
+    if (provenance === 'heuristic_derived' && !isRedactionCandidateHeader(headerName)) return
     const lower = headerName.toLowerCase()
     if (lower === 'cookie' || lower === 'set-cookie') {
       addCookieHeader(placeholder, headerValue, provenance, { isSetCookie: lower === 'set-cookie' })

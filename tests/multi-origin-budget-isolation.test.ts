@@ -130,26 +130,32 @@ describe('principal credentialFingerprint (alias-invariant, secret-free)', () =>
   const sessionId = 'sess_7HqX2mPz9KcVt4WbN8rLy3Ja'
 
   it('hashes two aliases sharing one session / API key identically and distinct principals differently', () => {
-    const aliasA = computeCredentialFingerprint({ Authorization: `Bearer ${apiKey}`, 'x-kovo-persona': 'alice', 'user-agent': 'a' })
-    const aliasB = computeCredentialFingerprint({ authorization: `bearer ${apiKey}`, 'x-kovo-persona': 'alice-admin-alias', accept: 'json' })
+    const aliasA = computeCredentialFingerprint(
+      { Authorization: `Bearer ${apiKey}`, 'x-kovo-persona': 'alice', 'user-agent': 'a' }, [])
+    const aliasB = computeCredentialFingerprint(
+      { authorization: `bearer ${apiKey}`, 'x-kovo-persona': 'alice-admin-alias', accept: 'json' }, [])
     assert.equal(aliasA, aliasB)
     assert.match(aliasA, /^[0-9a-f]{32}$/)
 
-    const cookieA = computeCredentialFingerprint({}, `sid=${sessionId}; theme=dark; XSRF-TOKEN=rotating-token-0001`)
-    const cookieB = computeCredentialFingerprint({ cookie: `XSRF-TOKEN=rotating-token-0002; sid=${sessionId}`, 'x-csrf-token': 'per-request-0002' })
+    // Double-submit: the anti-forgery cookie value is echoed by a non-identity header, so it drops out structurally.
+    const jarA = `sid=${sessionId}; theme=dark; XSRF-TOKEN=rotating-token-0001`
+    const cookieA = computeCredentialFingerprint({ 'x-xsrf-token': 'rotating-token-0001' }, [], jarA)
+    const jarB = `XSRF-TOKEN=rotating-token-0002; sid=${sessionId}`
+    const cookieB = computeCredentialFingerprint({ cookie: jarB, 'x-xsrf-token': 'rotating-token-0002' }, [])
     assert.equal(cookieA, cookieB, 'rotating CSRF material and trivial cookies never split one principal')
 
-    assert.notEqual(computeCredentialFingerprint({ 'x-api-key': apiKey }), computeCredentialFingerprint({ 'x-api-key': `${apiKey}x` }))
-    assert.notEqual(computeCredentialFingerprint({}, `sid=${sessionId}`), computeCredentialFingerprint({}, `sid=${sessionId.toLowerCase()}`))
-    assert.notEqual(computeCredentialFingerprint({ 'x-api-key': apiKey }), computeCredentialFingerprint({ 'x-auth-token': apiKey }), 'header slot is bound')
+    const fp = computeCredentialFingerprint
+    assert.notEqual(fp({ 'x-api-key': apiKey }, []), fp({ 'x-api-key': `${apiKey}x` }, []))
+    assert.notEqual(fp({}, [], `sid=${sessionId}`), fp({}, [], `sid=${sessionId.toLowerCase()}`))
+    assert.notEqual(fp({ 'x-api-key': apiKey }, []), fp({ 'x-auth-token': apiKey }, []), 'header slot is bound')
   })
 
   it("returns 'anon' for unauthenticated requests and never contains raw secret substrings", () => {
-    assert.equal(computeCredentialFingerprint({}), 'anon')
-    assert.equal(computeCredentialFingerprint({ accept: 'text/html', 'x-csrf-token': 'abc123abc123' }, 'theme=dark; lang=en'), 'anon')
+    assert.equal(computeCredentialFingerprint({}, []), 'anon')
+    assert.equal(computeCredentialFingerprint({ accept: 'text/html', 'x-csrf-token': 'abc123abc123' }, [], 'theme=dark; lang=en'), 'anon')
     const fps = [
-      computeCredentialFingerprint({ authorization: `Bearer ${apiKey}` }),
-      computeCredentialFingerprint({ 'x-tenant-auth': sessionId }, `sid=${sessionId}`),
+      computeCredentialFingerprint({ authorization: `Bearer ${apiKey}` }, []),
+      computeCredentialFingerprint({ 'x-tenant-auth': sessionId }, [], `sid=${sessionId}`),
     ]
     for (const fp of fps) {
       for (const secret of [apiKey, sessionId]) {
@@ -168,7 +174,7 @@ describe('principal credentialFingerprint (alias-invariant, secret-free)', () =>
     const anon = await broker.executeHttp({ ...base, pathAndQuery: '/me' }, grant, AbortSignal.timeout(5_000))
     assert.equal(anon.principalCredentialFingerprint, 'anon')
     const keyed = await broker.executeHttp({ ...base, pathAndQuery: '/me', headers: { 'x-api-key': apiKey } }, grant, AbortSignal.timeout(5_000))
-    assert.equal(keyed.principalCredentialFingerprint, computeCredentialFingerprint({ 'x-api-key': apiKey }))
+    assert.equal(keyed.principalCredentialFingerprint, computeCredentialFingerprint({ 'x-api-key': apiKey }, []))
     assert.match(keyed.credentialFingerprint ?? '', /^[0-9a-f]{64}$/, 'kernel-consumed session fingerprint is unchanged')
 
     const scope = { runId, session: 's1' }

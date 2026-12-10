@@ -2,6 +2,7 @@
  * Interactive login capture helpers: request observation, navigation error surfacing, captured
  * origin classification, and capture summaries (split from `browser-session-auth.ts`).
  */
+import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import {
   isMultiTenantPublicSuffix,
@@ -14,7 +15,6 @@ import {
   wwwSiblingOrigin,
 } from './browser-session-auth-origins.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
-import { OBSERVABLE_AUTH_HEADER_RE } from './browser-session-headers.ts'
 
 // ---------------------------------------------------------------------------
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
@@ -81,7 +81,7 @@ export function createInteractiveRequestObserver(onNavigationOrigin?: (origin: s
     if (typeof req.headers !== 'function') return
     const hdrs = req.headers()
     for (const [name, value] of Object.entries(hdrs)) {
-      if (!OBSERVABLE_AUTH_HEADER_RE.test(name)) continue
+      if (!isSessionCaptureHeader(name)) continue
       const trimmed = typeof value === 'string' ? value.trim() : ''
       if (!trimmed || /[\r\n\0]/.test(trimmed)) continue
       const canonical = name.toLowerCase() === 'authorization' ? 'Authorization' : name

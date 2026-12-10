@@ -6,9 +6,8 @@
  * a per-origin map (`observedHeadersByOrigin`) beside the legacy flat `observedHeaders` map, which is
  * still written for backward compatibility with single-map bundles.
  */
+import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
-
-export const OBSERVABLE_AUTH_HEADER_RE = /^(?:authorization|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
@@ -120,7 +119,7 @@ export function createTargetRequestObserver(
 
     const hdrs = req.headers()
     for (const [name, value] of Object.entries(hdrs)) {
-      if (!OBSERVABLE_AUTH_HEADER_RE.test(name)) continue
+      if (!isSessionCaptureHeader(name)) continue
       const trimmed = typeof value === 'string' ? value.trim() : ''
       if (!trimmed || /[\r\n\0]/.test(trimmed)) continue
       const canonical = name.toLowerCase() === 'authorization' ? 'Authorization' : name

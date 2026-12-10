@@ -753,7 +753,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
         personaHandle ?? null,
         s.wireCredentialProvenance,
       ),
-      principalCredentialFingerprint: computeCredentialFingerprint(outboundHeaders),
+      principalCredentialFingerprint: computeCredentialFingerprint(
+        outboundHeaders,
+        s.wireCredentialProvenance.vaultHeaderNames,
+      ),
       ...(response.egressIp ? { egressIp: response.egressIp } : {}),
       secretMatches,
       ...(response.tls ? { tls: response.tls } : {}),
