@@ -23,8 +23,8 @@
   `httpAuthDenialKind` (`next-flight.ts`, the single 401/403 partition behind `isHttpAuthDeniedStatus`), and (tRPC-named)
   codes via exact table lookup. `classifyErrorObject` mints the normalized code as the reason. Everything else is
   `forbidden`.
-- **Pin:** `tests/codec-structural-denial-kind.test.ts` (partition, status, clean twins incl. `auth.login` / `LOGIN`),
-  `tests/typed-outcome.test.ts` (codec-reason parity; `auth.login` is the one prose-only reason that flips).
+- **Pin:** `tests/codec-structural-denial-kind.test.ts` (partition, status, clean twins; `auth.login` / `LOGIN` now pinned unauthenticated by C51-W1-R305-02),
+  `tests/typed-outcome.test.ts` (codec-reason parity; the `auth.login` flip was reverted by C51-W1-R305-02).
 
 ### C51-W1-CODEC-02 — JSON parse window registered
 
@@ -56,6 +56,23 @@
   `tests/codec-structural-denial-kind.test.ts` (compound reasons + 2xx WS `foldOutcome` never a refusal control; both
   fail on the pre-fix lookup).
 
+### C51-W1-R305-02 — prose-classified compound WS frame types lost their 401 reading (second independent R3-05 review)
+
+- **Surface:** `denialKindOfReason` (`rest.ts`), reached by `foldOutcome` / `semanticHttpStatus` for 2xx WS reply frames whose
+  `type` is classified `denied` by `DENIAL_TEXT_RE` prose and minted verbatim as the reason.
+- **Defect:** a 401 -> 403 loosening vs main. The retired token scan read `LOGIN` tokens, any non-leading `401` token,
+  `AUTH REDIRECT` inside a compound reason, and whole raw tokens (`unAuthorized`, `LogIn`) as unauthenticated; the table-segment
+  lookup read e.g. `login_forbidden`, `login:access_denied`, `error:401:forbidden` as `forbidden`, so a 2xx dead-session frame
+  folded into a refusal control / effective 403. The clean-twin list and the `auth.login` Verdict-flip pinned that loosening.
+- **Fix:** a reason is `unauthenticated` when its segments (camelCase-split OR raw upper-cased) spell an unauthenticated key,
+  carry an unauthenticated-only key segment (derived from `DENIAL_CODE_KINDS`: segments of unauthenticated keys absent from every
+  forbidden key), or carry a 401 status segment (`httpAuthDenialKind`). `rsc_auth_denial` stays `forbidden` explicitly (as on
+  main). A 400k-reason differential against the retired scan shows zero 401 -> 403 loosenings. Every forbidden table key still
+  reads `forbidden`. The `auth.login` flip is reverted (`tests/typed-outcome.test.ts` is back to main).
+- **Pin:** `tests/parity/corpus/r305-c51-ws-login-compound-frame-dead-session-control-fp.json` (near-miss: WS twin of
+  `composite-multihop-tp`, whose wire-403 control confirms), `tests/codec-structural-denial-kind.test.ts` (compound reasons +
+  2xx WS `foldOutcome` for `login_forbidden` / `login:access_denied` / `error:401:forbidden`; fail on the pre-fix lookup).
+
 ## Residuals
 
 - `IGNORED_DIFF_HEADERS` (`next-flight.ts`) stays a local set: sharing `core/http/hop-by-hop.ts` `HOP_BY_HOP_HEADERS`
@@ -63,7 +80,8 @@
   not call-graph reachable so the generator will not admit it to the manifest. Folding it needs either a kernel-side
   home for the transport-managed header set or a purity allowance (separate lease).
 - Pre-existing (not a regression): GraphQL `extensions.classification` is upper-cased raw (`graphql.ts`), so a camelCase
-  classification (`sessionExpired`) loses its segment boundary and reads `forbidden`. A WS frame type that is
-  classified `denied` only by `DENIAL_TEXT_RE` prose outside the table (`session_invalid_error`, `sign_in_required_error`)
-  reads `forbidden` both before and after this change. Fixing these is a codec-side reason-minting change in
+  classification (`sessionExpired`) loses its segment boundary and reads `forbidden`. WS frame types classified `denied`
+  only by `DENIAL_TEXT_RE` prose outside the table now read `unauthenticated` when they carry an unauthenticated-only segment
+  (`session_invalid_error`, `sign_in_required_error`, closed by C51-W1-R305-02); `must_be_logged_in_error` still reads
+  `forbidden`. Fixing the rest is a codec-side reason-minting change in
   `graphql.ts` / `jsonrpc-ws.ts` (separate lease).

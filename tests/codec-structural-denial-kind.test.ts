@@ -62,17 +62,12 @@ describe('structural denial kind', () => {
 
   test('clean twins: prose, unknown codes, near-miss statuses and non-codec labels never read unauthenticated', () => {
     for (const reason of [
-      'auth.login',
-      'LOGIN',
-      'login please',
       'please log in',
       'rsc_auth_denial',
       'message',
       'envelope',
       'graphql_error',
       'http_4010',
-      'xhttp_401',
-      'status_401 ',
       'trpc_error',
       'trpc_FORBIDDEN',
       'error:forbidden',
@@ -97,6 +92,20 @@ describe('structural denial kind', () => {
       'notAuthenticatedError',
       'loginRequiredError',
       'forbidden:unauthorized',
+      // R3-05 (C51-W1-R305-02): every reason the retired token scan read 401 still does (never a 401 -> 403 loosening):
+      // an unauthenticated-only key segment, a 401 status segment, or a whole raw token a camelCase split would break.
+      'login_forbidden',
+      'login:access_denied',
+      'auth.login',
+      'LOGIN',
+      'login please',
+      'error:401:forbidden',
+      'xhttp_401',
+      'status_401 ',
+      'LogIn_forbidden',
+      'unAuthorized_forbidden',
+      'session_invalid_error',
+      'sign_in_required_error',
     ])
       assert.equal(denialKindOfReason(reason), 'unauthenticated', reason)
     for (const reason of [
@@ -120,7 +129,14 @@ describe('structural denial kind', () => {
         responseJson: JSON.parse(body),
       })
     }
-    for (const type of ['error:unauthorized', 'unauthorized_error', 'session.unauthorized']) {
+    for (const type of [
+      'error:unauthorized',
+      'unauthorized_error',
+      'session.unauthorized',
+      'login_forbidden',
+      'login:access_denied',
+      'error:401:forbidden',
+    ]) {
       const o = wsFold(type)
       assert.equal(o.kind, 'unauthenticated', type)
       assert.equal(outcomeIsRefusalControl(o), false, type)
