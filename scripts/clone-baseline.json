@@ -45,7 +45,7 @@
       "lines": 7,
       "files": [
         "src/server/boundary/transport/broker.ts",
-        "src/server/verify/rpc/verify-rpc.ts"
+        "src/server/verify/rpc/verify-rpc-request.ts"
       ],
       "sampleNames": [
         "setHeaderCI",
