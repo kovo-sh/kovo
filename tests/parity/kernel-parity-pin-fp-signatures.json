@@ -804,6 +804,7 @@
     "spu-own-tenant-signed-export-forged-sig-fp",
     "spu-self-minted-own-tenant-token-elevation-fp",
     "spu-session-fixation-relabel-own-scope-fp",
+    "spu-unlisted-session-cookie-regenerated-fp",
     "tier2-judge-cannot-override-terminal-unproven-fp",
     "v10-graphql-envelope-mismatched-op-ctrl-fp",
     "v10-graphql-envelope-opus-bypass-batch-slot-swap-fp",
