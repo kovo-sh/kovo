@@ -114,7 +114,7 @@ test('conserved_balance still confirms a genuine under-debit when every readback
   assert.equal(v.evidence?.expectedBurstDebit, 20)
 })
 
-test('conserved_balance resource identity is decoded and key-order-insensitive, keeps duplicate-key values in order, and keeps path case', () => {
+test('conserved_balance resource identity is decoded and key-order-insensitive, keeps duplicate-key values in order, keeps path bytes, and fails closed to verbatim', () => {
   const withBase = (base: string, post: string) =>
     verdict(
       cleanTwin(post, {
@@ -139,7 +139,7 @@ test('conserved_balance resource identity is decoded and key-order-insensitive, 
     withBase('/api/balance?account=A&account=B', '/api/balance?account=B&account=A').confirmed,
     false,
   )
-  // R3-05 round 2: parameters a common parser merges (bracket / dotted / case variants) keep their value order.
+  // R3-05 round 2: parameters a parser may merge (bracket / dotted / case variants) never reorder into equality.
   const merged = (a: string, b: string) =>
     withBase(`/api/balance?${a}`, `/api/balance?${b}`).confirmed
   assert.equal(merged('account=A&account[]=B', 'account[]=B&account=A'), false)
@@ -148,12 +148,24 @@ test('conserved_balance resource identity is decoded and key-order-insensitive, 
   assert.equal(merged('Account=A&account=B', 'account=B&Account=A'), false)
   // `;` is an alternate pair separator in some parsers: no reordering when present.
   assert.equal(merged('account=A&z=1;account=B', 'z=1;account=B&account=A'), false)
-  // Lossy decoding (invalid UTF-8) keeps the raw segment, so distinct raw IDs stay distinct.
+  // Lossy decoding (invalid UTF-8) falls back to the verbatim query, so distinct raw IDs stay distinct.
   assert.equal(merged('account=%FF', 'account=%FE'), false)
-  assert.equal(merged('account=%FF&currency=usd', 'currency=usd&account=%FF'), true)
+  assert.equal(merged('account=%FF&currency=usd', 'currency=usd&account=%FF'), false)
+  assert.equal(merged('account=%FF&currency=usd', 'account=%FF&currency=usd'), true)
+  // R3-05 round 3: decoded `%3B` never equals a raw `;` separator; prefix-stripped key aliases stay verbatim.
+  assert.equal(merged('account=7;account=8', 'account=7%3Baccount=8'), false)
+  assert.equal(merged('account=B&%20account=A', '%20account=A&account=B'), false)
+  assert.equal(merged('account=B&[account]=A', '[account]=A&account=B'), false)
+  assert.equal(merged('account', 'account='), false)
+  // R3-05 round 4: malformed `%` escapes (dropped by some parsers, literal in others) compare verbatim.
+  assert.equal(merged('account=%zz&account=7', 'account=%25zz&account=7'), false)
+  assert.equal(merged('account=%u0037', 'account=%25u0037'), false)
+  assert.equal(merged('account=%zz&currency=usd', 'account=%zz&currency=usd'), true)
+  assert.equal(merged('account=A&&currency=usd', 'account=A&currency=usd'), false)
   // Path segments carrying case-sensitive object IDs are not case-folded.
   assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/aB/balance').confirmed, false)
-  assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/Ab/balance/').confirmed, true)
+  assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/Ab/balance/').confirmed, false)
+  assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/Ab/balance#x').confirmed, true)
   assert.equal(
     withBase('/api/balance?account=A', '/api/balance?account=A&account=B').confirmed,
     false,

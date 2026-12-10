@@ -10,7 +10,7 @@
 
 | ID | Kernel surface | Defect (false positive) | Guard |
 |----|----------------|-------------------------|-------|
-| BH32-CONSERVED-BALANCE-QUERY-BINDING | `verifyConservedBalanceReceipt` (fingerprint `src/server/proof-receipt.ts:verifyConservedBalanceReceipt:control-not-bound-to-object`) | C-5 claimed that the baseline, post-burst and serial pre/post readbacks "read the exact same resource route and actor". It compared them with `routeOf`, and `normalizePath` strips the query. The host fact log sets `route` to the path only and keeps the query in `pathAndQuery`. So `GET /api/balance?account=A` (100) and `GET /api/balance?account=B` (95) compared as one balance. A correctly debiting server then confirmed `under_debit` (actual 5 < expected 20). | New kernel leaf `kernel/support/resource-identity.ts` `exactResourceKey` (imported as `resourceOf`). The path keeps its case; only the fragment and trailing slashes are stripped. The query is split into `&` pairs and form-decoded; a pair whose decoding is lossy keeps its raw segment. Pairs are stably sorted by a coarse base key (lowercased leading alphanumerics). As a result, only parameters that no common parser merges can reorder, and duplicate or merged parameters (`k`, `k[]`, `k.x`, `k_x`, case variants) keep their value order. A `;` in the query turns reordering off. One `readKey` (resource + actor) binds baseline, post-burst, serial pre and serial post. The burst-to-burst and serial-mutation-to-burst checks carry the same C-5 "exact same route" object-binding claim, so they use `resourceOf` too. Pins: corpus `bh32-conserved-balance-cross-query-readback-fp` (confirms on main via `path-parity` proofReceipt; rejects after) and `tests/proof-receipt-conserved-balance-object-binding.test.ts` (FP replay, clean-twin under_debit TP on the same `?account=A`, canonicalization edges, serial/burst/serial-mutation query variants), plus the reviewer pins `r305-bh32-duplicate-key-collapse-readback-fp` and `r305-bh32-bracket-key-reorder-readback-fp`. |
+| BH32-CONSERVED-BALANCE-QUERY-BINDING | `verifyConservedBalanceReceipt` (fingerprint `src/server/proof-receipt.ts:verifyConservedBalanceReceipt:control-not-bound-to-object`) | C-5 claimed that the baseline, post-burst and serial pre/post readbacks "read the exact same resource route and actor". It compared them with `routeOf`, and `normalizePath` strips the query. The host fact log sets `route` to the path only and keeps the query in `pathAndQuery`. So `GET /api/balance?account=A` (100) and `GET /api/balance?account=B` (95) compared as one balance. A correctly debiting server then confirmed `under_debit` (actual 5 < expected 20). | New kernel leaf `kernel/support/resource-identity.ts` `exactResourceKey` (imported as `resourceOf`). The path is compared byte-exact; only the fragment is dropped. The query takes the canonical form ONLY when every `&` pair has a plain raw key (`[A-Za-z0-9_-]`), no raw `;`, only well-formed `%XX` escapes, and a lossless form-decoded value. Pairs are then stably sorted by lowercased key: distinct parameters may reorder, duplicate or case-variant keys keep their value order, and `k` and `k=` stay distinct. Any other query is compared verbatim, with no decoding and no reordering. This is an allowlist, so it fails closed. One `readKey` (resource + actor) binds baseline, post-burst, serial pre and serial post. The burst-to-burst and serial-mutation-to-burst checks carry the same C-5 "exact same route" object-binding claim, so they use `resourceOf` too. Pins: corpus `bh32-conserved-balance-cross-query-readback-fp` (confirms on main via `path-parity` proofReceipt; rejects after) and `tests/proof-receipt-conserved-balance-object-binding.test.ts` (FP replay, clean-twin under_debit TP on the same `?account=A`, canonicalization edges, serial/burst/serial-mutation query variants), plus the reviewer pins `r305-bh32-duplicate-key-collapse-readback-fp`, `r305-bh32-bracket-key-reorder-readback-fp`, `r305-bh32-leading-space-key-alias-readback-fp`, `r305-bh32-encoded-semicolon-separator-readback-fp`, `r305-bh32-invalid-percent-escape-readback-fp` and `r305-bh32-case-variant-duplicate-key-reorder-readback-fp`. |
 
 ## Callers left on `routeOf` (no object-binding claim)
 
@@ -46,13 +46,32 @@ Round 2 (fresh `claude-opus-5-5` session) found another problem. The key-only so
 qs, PHP and Rack merge (`account` vs `account[]`), so the duplicate-key FP stayed open through bracket keys. It also
 flagged `;` as a pair separator (old Rack) and lossy U+FFFD decoding that made `%FF` equal `%FE`.
 
-Fix: the canonicalization moved into the leaf above, with a coarse base-key grouping, no reordering when a `;` is
-present, and the raw segment kept on lossy decoding. Rejecting pin: `r305-bh32-bracket-key-reorder-readback-fp`. It
+Fix (superseded in round 3): canonicalization moved into the leaf, with a coarse base-key grouping, no reordering
+when a `;` is present, and the raw segment kept on lossy decoding. Rejecting pin: `r305-bh32-bracket-key-reorder-readback-fp`. It
 confirms on main and on round 1, and it rejects after the fix. Unit pins cover `%5B%5D`, `k.x` vs `k_x`, case variants,
 `;` and lossy-decode variants.
+
+Round 3 (fresh `claude-opus-5-5` session) found two more problems. (1) A decoded `%3B` equalled a raw `;` separator,
+which Rack 2, `CGI.parse` and older Go and Django split on. (2) Parsers that strip a leading space or `[` from keys
+(PHP, Rack, qs) aliased ` account` / `[account]` to `account`. Both cases confirm on main and on round 2. Instead of
+patching parser quirks one at a time, the canonical form became an allowlist (above). Anything outside the plain
+grammar compares verbatim, so the cost is only false negatives on exotic encodings, never false positives. Round 3 also
+noted that trailing-slash folding was pre-existing; the path is now byte-exact. Rejecting pins:
+`r305-bh32-leading-space-key-alias-readback-fp`, `r305-bh32-encoded-semicolon-separator-readback-fp`.
+
+Round 4 (fresh `claude-opus-5-5` session) found one more gap. The allowlist accepted malformed `%` escapes, which
+`URLSearchParams` leaves untouched, so `%zz` equalled `%25zz` (and `%u0037` equalled `%25u0037`). Go and Tomcat drop
+such a pair, Rack rejects it, and Python and Node keep it literal. Fix: the value grammar admits only well-formed
+`%XX` escapes. The reviewer tested this exact patch, and their pins `r305-bh32-invalid-percent-escape-readback-fp`
+(confirms on main) and `r305-bh32-case-variant-duplicate-key-reorder-readback-fp` (ASP.NET case-insensitive keys;
+confirms on main) reject.
 
 Open residual (pre-existing on main, outside this query-binding scope; same object-binding failure class): the
 burst-to-burst and serial-to-burst checks do not compare object identity carried in the request body. Bursts of
 `{from: A}` and `{from: B}`, with readbacks on A, still confirm under_debit on a correct server. The next fix
 belongs in the C-5 burst/serial binding of `verifyConservedBalanceReceipt`: bind host-recorded request-body object
 fields while ignoring per-request nonces. It needs its own stream.
+
+Final: the round-4 reviewer re-ran their harness on the applied fix and APPROVED. All 7 bh32 FP pins reject on HEAD
+and confirm on main. Identical-URL clean twins confirm. Non-blocking note: a fragment that precedes the query
+(`/b#?x=1`) keys as `/b`. The host fact log never records fragments.
