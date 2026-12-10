@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -140,6 +140,33 @@ describe('merge-train orphan repair sweep', () => {
     const e = q.readQueue(s.file).entries[0]
     assert.equal(e.orphanRepairSha, e.sha)
     assert.ok(e.orphanRepairAt)
+  })
+
+  test('a stream containing "/" writes its brief flat in orphan-repairs/ (no ENOENT)', () => {
+    const state = tmp('kovo-orphan-slash-')
+    const file = join(state, 'merge-train-queue.json')
+    q.enqueueBranch({ branch: 'agents/slashy', stream: 'agents/slashy', sha: fakeSha(7) }, { file })
+    q.markFailed('agents/slashy', fakeSha(7), { file, status: 'GATE_FAILED', reason: 'r', mainSha: fakeSha(99) })
+    const launched: { args: string[] }[] = []
+    const says: string[] = []
+    sweep.sweepOrphanRepairs({
+      file,
+      env: { KOVO_STATE_DIR: state },
+      repo: state,
+      intervalMs: MINUTE,
+      now: later,
+      say: (l: string) => says.push(l),
+      processTable: () => [],
+      acquireClaim: () => ({ release() {} }),
+      kernelDiff: () => [],
+      spawnDispatch: (job: { args: string[] }) => (launched.push(job), 4242),
+    })
+    assert.ok(!says.some(l => l.includes('ORPHAN_REPAIR_FAILED')), says.join('\n'))
+    assert.equal(launched.length, 1)
+    const p = launched[0].args[launched[0].args.indexOf('--prompt-file') + 1]
+    assert.equal(dirname(p), join(state, 'orphan-repairs'))
+    assert.match(basename(p), /^agents-slashy-/)
+    assert.ok(existsSync(p))
   })
 
   test('second sweep at the same sha dispatches nothing', () => {
