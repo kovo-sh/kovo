@@ -120,6 +120,7 @@ test(
       personas: [],
       repo: null,
       kernel: {
+        postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => [],
         prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
         runProofScript: async () => ({ confirmed: false }),
