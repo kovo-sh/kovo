@@ -229,7 +229,9 @@ export function normalizeCompositeReceipt(receipt: unknown, defaultOrigin: strin
   // value_binding edges carry an explicit capabilityHandle or valueDigest; a missing one is never inferred from hops — the
   // host contract rejects it with a WorkerRpcContractError naming the field.
   const causalEdges = rawEdges?.map((ed, idx) => normalizeEdgeRecord(ed, idx))
-  let ti = rec.terminalImpact && typeof rec.terminalImpact === 'object' && !Array.isArray(rec.terminalImpact) ? mapFields(rec.terminalImpact as Record<string, unknown>, { terminalExchangeId: normExRef, modeAFailureExchangeId: normExRef, preChainControlExchangeIds: normExList, postChainReadbackExchangeIds: normExList }) : rec.terminalImpact
+  const tiIds = { terminalExchangeId: normExRef, modeAFailureExchangeId: normExRef, preChainControlExchangeIds: normExList,
+    postChainReadbackExchangeIds: normExList, textExportCorroborationExchangeIds: normExList }, rawTi = rec.terminalImpact
+  let ti = rawTi && typeof rawTi === 'object' && !Array.isArray(rawTi) ? mapFields(rawTi as Record<string, unknown>, tiIds) : rawTi
   if (topCtrl !== undefined && ti && typeof ti === 'object' && !Array.isArray(ti)) {
     const merged: string[] = []; for (const id of [...extractExchangeIds((ti as Record<string, unknown>).preChainControlExchangeIds as ExchangeRef[] | undefined), ...extractExchangeIds(topCtrl as ExchangeRef | ExchangeRef[])]) pushUnique(merged, id)
     if (merged.length) ti = { ...(ti as Record<string, unknown>), preChainControlExchangeIds: merged } }
@@ -406,7 +408,7 @@ export class ChainBuilder {
     this.recordRefs(preControl, opts.control); this.recordRefs(preControl, opts.controlExchanges); this.recordRefs(preControl, opts.preChainControlExchangeIds)
     for (const id of this.readbackIds) pushUnique(postReadback, id); this.recordRefs(postReadback, opts.readback); this.recordRefs(postReadback, opts.postChainReadbackExchangeIds)
     const terminalExchangeId = extractExchangeIds(opts.terminalExchangeId)[0] ?? extractExchangeIds(opts.terminalExchange)[0], modeAFailureExchangeId = extractExchangeIds(opts.modeAFailureExchangeId)[0] ?? extractExchangeIds(opts.modeAFailureExchange)[0]
-    const normCls = this.terminalVulnClass.trim().toLowerCase()
+    const normCls = this.terminalVulnClass.trim().toLowerCase(), corrob = extractExchangeIds(opts.corroboration)
     // Explicit oracleInput pass-through; the only auto-fill is the role-tagged state_delta_and_conservation primitive.
     const sd = this.roleTaggedStateDelta(opts.oracleInput, activeHops, preControl, postReadback)
     const raceSd = !opts.oracleInput && this.raceActionIds.length > 0 && !!sd.baselineReadbackExchangeId && !!sd.finalReadbackExchangeId
@@ -418,6 +420,7 @@ export class ChainBuilder {
       terminalImpact: { terminalHopId: finalTermHopId, claimedImpact: opts.claimedImpact ?? opts.summary ?? termHop.claimedDelta,
         ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(preControl.length ? { preChainControlExchangeIds: preControl } : {}),
         ...(postReadback.length ? { postChainReadbackExchangeIds: postReadback } : {}), ...(modeAFailureExchangeId ? { modeAFailureExchangeId } : {}),
+        ...(corrob.length ? { textExportCorroborationExchangeIds: corrob } : {}),
         ...(opts.oracleFamily ? { oracleFamily: opts.oracleFamily } : {}), ...(oracleInput ? { oracleInput } : {}), ...(opts.proofReceipt ? { proofReceipt: opts.proofReceipt } : {}),
       } } }
   get lastOrphanHint(): string | undefined { return this._orphanHint }; async prove(opts: ChainProveOptions = {}): Promise<CompositeVerificationResult> { const built = this.build(opts, true), pre = this.ctx._preflightComposite(built); if (pre) return pre; const res = await this.ctx.prove_composite(built); return !res.confirmed && this._orphanHint && !res.reason.includes('disconnected hop') ? { ...res, reason: `${res.reason} | ${this._orphanHint}` } : res }

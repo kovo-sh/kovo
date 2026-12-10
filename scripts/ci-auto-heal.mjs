@@ -423,6 +423,7 @@ function healDispatchArgv(stream, promptFile, { review = false } = {}) {
   return [
     'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
     '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel', '--hold',
+    '--merge-priority', 'critical', // heals fix main; critical lane if the branch ever rides the merge train
     // Only the heal brief quotes CI output. The review brief has no log excerpts.
     ...(review ? [] : ['--allow-raw-security-terms']),
   ]

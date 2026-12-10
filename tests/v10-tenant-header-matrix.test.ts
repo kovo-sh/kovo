@@ -3,7 +3,7 @@
  *
  * Covers:
  *   1. `PersonaObjectLedger` tenant-context header allowlist recording, secret/auth rejection,
- *      32-entry cap per persona, `WireExemplar` harvesting, and no entity-derived header guesses.
+ *      32-entry cap per persona, and no entity-derived header guesses.
  *   3. `planTenantHeaderSwapSlots` + `buildMatrixSweepPlan` wiring: skips equal values
  *      (`victimVal === attackerVal`), honors the scaled slot budget and remaining `maxSlots` bounds.
  *   4. Loopback E2E (`executeAutorizeReplay` anomaly detection):
@@ -26,7 +26,6 @@ import {
   PersonaObjectLedger,
 } from '../src/server/engine/persona-object-ledger.ts'
 import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
-import type { WireExemplar } from '../src/server/engine/wire-template-catalog.ts'
 
 const PRINCIPALS: readonly GridPrincipal[] = [
   {
@@ -112,29 +111,6 @@ test('1: PersonaObjectLedger records only allowlisted non-secret tenant headers,
   // Anonymous persona is ignored.
   assert.equal(ledger.recordObservedTenantHeaders('anon', { 'x-team-id': 'team_anon_1' }), 0)
   assert.deepEqual(ledger.listTenantHeaders('anon'), [])
-
-  // WireExemplar requestHeaders ingestion works even when extractedEntityIds is empty.
-  const wireEx: WireExemplar & { readonly requestHeaders: Readonly<Record<string, string>> } = {
-    origin: 'http://127.0.0.1:4000',
-    method: 'GET',
-    path: '/api/trpc/recipient.suggestions.find',
-    pathTemplate: '/api/trpc/recipient.suggestions.find',
-    protocolHeaders: { xTrpcSource: 'nextjs-react' },
-    redactedBodySkeleton: null,
-    responseStatus: 200,
-    extractedEntityIds: [],
-    personaLabel: 'org_b_owner',
-    requestHeaders: {
-      'x-team-id': 'team_org_b_02',
-      authorization: 'Bearer must_never_store',
-      cookie: 'sid=must_never_store',
-    },
-  }
-  ledger.hydrateFromWireExemplars([wireEx])
-  assert.deepEqual(
-    ledger.listTenantHeaders('org_b_owner').map(h => [h.headerName, h.value, h.source]),
-    [['x-team-id', 'team_org_b_02', 'wire_exemplar']],
-  )
 
   // Ledger entities never project into tenant headers: only headers a persona actually sent are listed.
   ledger.record({

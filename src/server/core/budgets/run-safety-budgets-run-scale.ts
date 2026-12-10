@@ -1,28 +1,94 @@
 /**
- * Unified run-scaled DoS safety budgets and assignment claim leases (Systemic Stream B / R3-07 / R3-17), split from
- * `run-safety-budgets.ts`. Every default, hard ceiling, and env key is read from the tables that file owns.
+ * Unified run-scaled DoS safety budgets and assignment claim leases (Systemic Stream B / R3-07 / R3-17). This module
+ * owns these budget tables and their resolvers; `run-safety-budgets.ts` re-exports them.
  */
-import type * as Policy from '../../run-safety-budgets.ts'
 import { parseBoundedBudgetEnv, resolveBoundedBudgetCap } from './run-safety-budgets-bounds.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
 
-/** Run-scale budget tables owned by `run-safety-budgets.ts`. */
-export type RunScaleBudgetTables = Pick<
-  typeof Policy,
-  | 'RUN_SAFETY_BUDGET_DEFAULTS'
-  | 'RUN_SAFETY_BUDGET_HARD_CEILINGS'
-  | 'RUN_SAFETY_BUDGET_ENV_KEYS'
-  | 'DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN'
-  | 'DEFAULT_MAX_SEALS_PER_RUN'
-  | 'DEFAULT_MAX_SEALS_PER_ENDPOINT'
-  | 'DEFAULT_MAX_VAULT_ENTRIES'
-  | 'DEFAULT_MAX_SEAL_ATTEMPTS'
-  | 'HARD_MAX_COMPOSITE_VERIFIES_PER_RUN'
-  | 'HARD_MAX_SEALS_PER_RUN'
-  | 'HARD_MAX_SEALS_PER_ENDPOINT'
-  | 'HARD_MAX_VAULT_ENTRIES'
-  | 'HARD_MAX_SEAL_ATTEMPTS'
->
+export const RUN_SAFETY_BUDGET_DEFAULTS = {
+  maxCompositeVerifiesPerRun: 1_024,
+  maxSealsPerRun: 4_096,
+  maxSealsPerEndpoint: 256,
+  maxVaultEntries: 4_096,
+  maxSealAttempts: 8_192,
+  /** R4-H-19: per-run active redaction registry capacity (lifecycle-aware; scales with run workload). */
+  maxRedactedSecretsPerRun: 5_000,
+  /** R4-H-11 (WS-10): per-origin quarantine thresholds replacing the global 240-row hair-trigger. */
+  originQuarantineMin52xCount: 3,
+  originQuarantineMin401Count: 3,
+  originQuarantineMinDistinctPaths: 2,
+  originQuarantineWindowMs: 300_000,
+  /** R4-H-15 (WS-11): per-call host `search_repo` wall-clock deadline, byte and file-count budgets (host-resolved). */
+  searchRepoDeadlineMs: 2_500,
+  searchRepoMaxBytes: 8 * 1024 * 1024,
+  searchRepoMaxFiles: 4_000,
+  /** R4-H-20 (WS-14): OOB callback retention & ingest quotas. */
+  oobMaxCallbacksPerToken: 64,
+  oobMaxCallbacksPerRun: 2_048,
+  oobMaxProtectedCallbacks: 1_024,
+  oobMaxCallbacksPerIpWindow: 120,
+  /** R3-07: Centralized assignment claim lease & orphan-reaper budgets. */
+  assignmentLeaseMs: 10 * 60_000,
+  investigationLeaseMs: 30 * 60_000,
+  patchRetestLeaseMs: 15 * 60_000,
+  assignmentReaperGraceMs: 5_000,
+  /** R3-17: Bounded publicness replay request budgets (strictly read-only GET/HEAD; respects prod_readonly). */
+  maxPublicnessReplaysPerRun: 64,
+  maxPublicnessReplaysPerRoute: 2,
+} as const
+
+/** Hard finite OOM ceilings that neither run-scaling nor env/caller overrides may exceed. */
+export const RUN_SAFETY_BUDGET_HARD_CEILINGS = {
+  maxCompositeVerifiesPerRun: 10_000,
+  maxSealsPerRun: 16_384,
+  maxSealsPerEndpoint: 4_096,
+  maxVaultEntries: 10_000,
+  maxSealAttempts: 100_000,
+  maxRedactedSecretsPerRun: 50_000,
+  originQuarantineMin52xCount: 32,
+  originQuarantineMin401Count: 32,
+  originQuarantineMinDistinctPaths: 16,
+  originQuarantineWindowMs: 3_600_000,
+  searchRepoDeadlineMs: 15_000,
+  searchRepoMaxBytes: 32 * 1024 * 1024,
+  searchRepoMaxFiles: 16_000,
+  oobMaxCallbacksPerToken: 512,
+  oobMaxCallbacksPerRun: 16_384,
+  oobMaxProtectedCallbacks: 8_192,
+  oobMaxCallbacksPerIpWindow: 2_048,
+  assignmentLeaseMs: 60 * 60_000,
+  investigationLeaseMs: 120 * 60_000,
+  patchRetestLeaseMs: 60 * 60_000,
+  assignmentReaperGraceMs: 5 * 60_000,
+  maxPublicnessReplaysPerRun: 512,
+  maxPublicnessReplaysPerRoute: 8,
+} as const
+
+export const RUN_SAFETY_BUDGET_ENV_KEYS = {
+  maxCompositeVerifiesPerRun: 'KOVO_MAX_COMPOSITE_VERIFIES_PER_RUN',
+  maxSealsPerRun: 'KOVO_MAX_SEALS_PER_RUN',
+  maxSealsPerEndpoint: 'KOVO_MAX_SEALS_PER_ENDPOINT',
+  maxVaultEntries: 'KOVO_MAX_VAULT_ENTRIES',
+  maxSealAttempts: 'KOVO_MAX_SEAL_ATTEMPTS',
+  maxRedactedSecretsPerRun: 'KOVO_MAX_REDACTED_SECRETS_PER_RUN',
+  originQuarantineMin52xCount: 'KOVO_ORIGIN_QUARANTINE_MIN_52X_COUNT',
+  originQuarantineMin401Count: 'KOVO_ORIGIN_QUARANTINE_MIN_401_COUNT',
+  originQuarantineMinDistinctPaths: 'KOVO_ORIGIN_QUARANTINE_MIN_DISTINCT_PATHS',
+  originQuarantineWindowMs: 'KOVO_ORIGIN_QUARANTINE_WINDOW_MS',
+  searchRepoDeadlineMs: 'KOVO_SEARCH_REPO_DEADLINE_MS',
+  searchRepoMaxBytes: 'KOVO_SEARCH_REPO_MAX_BYTES',
+  searchRepoMaxFiles: 'KOVO_SEARCH_REPO_MAX_FILES',
+  oobMaxCallbacksPerToken: 'KOVO_OOB_MAX_CALLBACKS_PER_TOKEN',
+  oobMaxCallbacksPerRun: 'KOVO_OOB_MAX_CALLBACKS_PER_RUN',
+  oobMaxProtectedCallbacks: 'KOVO_OOB_MAX_PROTECTED_CALLBACKS',
+  oobMaxCallbacksPerIpWindow: 'KOVO_OOB_MAX_CALLBACKS_PER_IP_WINDOW',
+  assignmentLeaseMs: 'KOVO_ASSIGNMENT_LEASE_MS',
+  investigationLeaseMs: 'KOVO_INVESTIGATION_LEASE_MS',
+  patchRetestLeaseMs: 'KOVO_PATCH_RETEST_LEASE_MS',
+  assignmentReaperGraceMs: 'KOVO_ASSIGNMENT_REAPER_GRACE_MS',
+  maxPublicnessReplaysPerRun: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_RUN',
+  maxPublicnessReplaysPerRoute: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_ROUTE',
+} as const
 
 export interface RunSafetyBudgets {
   readonly maxCompositeVerifiesPerRun: number
@@ -88,16 +154,10 @@ export interface RunSafetyBudgetOptions {
 }
 
 function resolvePublicnessReplayBudgets(
-  tables: RunScaleBudgetTables,
   overrides: RunSafetyBudgetOverrides,
   env: Readonly<Record<string, string | undefined>>,
   scaledAssignments?: number,
 ): Pick<RunSafetyBudgets, 'maxPublicnessReplaysPerRun' | 'maxPublicnessReplaysPerRoute'> {
-  const {
-    RUN_SAFETY_BUDGET_DEFAULTS,
-    RUN_SAFETY_BUDGET_ENV_KEYS,
-    RUN_SAFETY_BUDGET_HARD_CEILINGS,
-  } = tables
   const baseRunCap =
     scaledAssignments !== undefined
       ? Math.max(RUN_SAFETY_BUDGET_DEFAULTS.maxPublicnessReplaysPerRun, scaledAssignments * 2)
@@ -121,18 +181,12 @@ function resolvePublicnessReplayBudgets(
 }
 
 function resolveAssignmentLeaseBudgets(
-  tables: RunScaleBudgetTables,
   overrides: RunSafetyBudgetOverrides,
   env: Readonly<Record<string, string | undefined>>,
 ): Pick<
   RunSafetyBudgets,
   'assignmentLeaseMs' | 'investigationLeaseMs' | 'patchRetestLeaseMs' | 'assignmentReaperGraceMs'
 > {
-  const {
-    RUN_SAFETY_BUDGET_DEFAULTS,
-    RUN_SAFETY_BUDGET_ENV_KEYS,
-    RUN_SAFETY_BUDGET_HARD_CEILINGS,
-  } = tables
   return {
     assignmentLeaseMs: resolveBoundedBudgetCap(
       overrides.assignmentLeaseMs,
@@ -173,31 +227,7 @@ function resolveAssignmentLeaseBudgets(
  * chains without starvation and scale smoothly if a larger `maxAssignments` budget is passed,
  * while clamping unconditionally at `RUN_SAFETY_BUDGET_HARD_CEILINGS`.
  */
-export function resolveRunSafetyBudgetsWith(
-  tables: RunScaleBudgetTables,
-  options: RunSafetyBudgetOptions = {},
-): RunSafetyBudgets {
-  const {
-    RUN_SAFETY_BUDGET_DEFAULTS,
-    RUN_SAFETY_BUDGET_ENV_KEYS,
-    RUN_SAFETY_BUDGET_HARD_CEILINGS,
-  } = tables
-  const {
-    DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN,
-    DEFAULT_MAX_SEALS_PER_RUN,
-    DEFAULT_MAX_SEALS_PER_ENDPOINT,
-  } = tables
-  const {
-    DEFAULT_MAX_VAULT_ENTRIES,
-    DEFAULT_MAX_SEAL_ATTEMPTS,
-    HARD_MAX_COMPOSITE_VERIFIES_PER_RUN,
-  } = tables
-  const {
-    HARD_MAX_SEALS_PER_RUN,
-    HARD_MAX_SEALS_PER_ENDPOINT,
-    HARD_MAX_VAULT_ENTRIES,
-    HARD_MAX_SEAL_ATTEMPTS,
-  } = tables
+export function resolveRunSafetyBudgets(options: RunSafetyBudgetOptions = {}): RunSafetyBudgets {
   const env = options.env ?? defaultRuntimeEnv().env
   const overrides = options.overrides ?? {}
   const replayFactor = options.dualReplay === false ? 1 : 2
@@ -210,18 +240,24 @@ export function resolveRunSafetyBudgetsWith(
 
   const baseComposite =
     scaledAssignments !== undefined
-      ? Math.max(DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN, scaledAssignments * replayFactor * 4)
-      : DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN
+      ? Math.max(
+          RUN_SAFETY_BUDGET_DEFAULTS.maxCompositeVerifiesPerRun,
+          scaledAssignments * replayFactor * 4,
+        )
+      : RUN_SAFETY_BUDGET_DEFAULTS.maxCompositeVerifiesPerRun
   const baseSealsPerRun =
     scaledAssignments !== undefined
-      ? Math.max(DEFAULT_MAX_SEALS_PER_RUN, scaledAssignments * replayFactor * 16)
-      : DEFAULT_MAX_SEALS_PER_RUN
+      ? Math.max(RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun, scaledAssignments * replayFactor * 16)
+      : RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun
   const baseSealsPerEndpoint =
     scaledAssignments !== undefined
-      ? Math.max(DEFAULT_MAX_SEALS_PER_ENDPOINT, scaledAssignments * replayFactor * 2)
-      : DEFAULT_MAX_SEALS_PER_ENDPOINT
-  const baseVaultEntries = Math.max(DEFAULT_MAX_VAULT_ENTRIES, baseSealsPerRun)
-  const baseSealAttempts = Math.max(DEFAULT_MAX_SEAL_ATTEMPTS, baseSealsPerRun * 2)
+      ? Math.max(
+          RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerEndpoint,
+          scaledAssignments * replayFactor * 2,
+        )
+      : RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerEndpoint
+  const baseVaultEntries = Math.max(RUN_SAFETY_BUDGET_DEFAULTS.maxVaultEntries, baseSealsPerRun)
+  const baseSealAttempts = Math.max(RUN_SAFETY_BUDGET_DEFAULTS.maxSealAttempts, baseSealsPerRun * 2)
   const baseRedactedSecrets =
     scaledAssignments !== undefined
       ? Math.max(
@@ -249,35 +285,35 @@ export function resolveRunSafetyBudgetsWith(
       overrides.maxCompositeVerifiesPerRun,
       RUN_SAFETY_BUDGET_ENV_KEYS.maxCompositeVerifiesPerRun,
       baseComposite,
-      HARD_MAX_COMPOSITE_VERIFIES_PER_RUN,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.maxCompositeVerifiesPerRun,
       env,
     ),
     maxSealsPerRun: resolveBoundedBudgetCap(
       overrides.maxSealsPerRun,
       RUN_SAFETY_BUDGET_ENV_KEYS.maxSealsPerRun,
       baseSealsPerRun,
-      HARD_MAX_SEALS_PER_RUN,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealsPerRun,
       env,
     ),
     maxSealsPerEndpoint: resolveBoundedBudgetCap(
       overrides.maxSealsPerEndpoint,
       RUN_SAFETY_BUDGET_ENV_KEYS.maxSealsPerEndpoint,
       baseSealsPerEndpoint,
-      HARD_MAX_SEALS_PER_ENDPOINT,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealsPerEndpoint,
       env,
     ),
     maxVaultEntries: resolveBoundedBudgetCap(
       overrides.maxVaultEntries,
       RUN_SAFETY_BUDGET_ENV_KEYS.maxVaultEntries,
       baseVaultEntries,
-      HARD_MAX_VAULT_ENTRIES,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.maxVaultEntries,
       env,
     ),
     maxSealAttempts: resolveBoundedBudgetCap(
       overrides.maxSealAttempts,
       RUN_SAFETY_BUDGET_ENV_KEYS.maxSealAttempts,
       baseSealAttempts,
-      HARD_MAX_SEAL_ATTEMPTS,
+      RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAttempts,
       env,
     ),
     maxRedactedSecretsPerRun: resolveBoundedBudgetCap(
@@ -364,8 +400,8 @@ export function resolveRunSafetyBudgetsWith(
       RUN_SAFETY_BUDGET_HARD_CEILINGS.oobMaxCallbacksPerIpWindow,
       env,
     ),
-    ...resolveAssignmentLeaseBudgets(tables, overrides, env),
-    ...resolvePublicnessReplayBudgets(tables, overrides, env, scaledAssignments),
+    ...resolveAssignmentLeaseBudgets(overrides, env),
+    ...resolvePublicnessReplayBudgets(overrides, env, scaledAssignments),
   }
 }
 
@@ -395,16 +431,10 @@ export interface ResolvedAssignmentLeaseBudget {
  * Resolve a bounded assignment claim lease duration from `RunSafetyBudgets` (`R3-07`),
  * returning clamping telemetry whenever a caller or env override exceeds `[1, hardMaxMs]`.
  */
-export function resolveAssignmentLeaseBudgetWith(
-  tables: RunScaleBudgetTables,
+export function resolveAssignmentLeaseBudget(
   kind: AssignmentLeaseKind = 'default',
   options: AssignmentLeaseBudgetInput = {},
 ): ResolvedAssignmentLeaseBudget {
-  const {
-    RUN_SAFETY_BUDGET_DEFAULTS,
-    RUN_SAFETY_BUDGET_ENV_KEYS,
-    RUN_SAFETY_BUDGET_HARD_CEILINGS,
-  } = tables
   const env = options.env ?? defaultRuntimeEnv().env
   const key: 'investigationLeaseMs' | 'patchRetestLeaseMs' | 'assignmentLeaseMs' =
     kind === 'investigation'

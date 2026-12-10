@@ -47,7 +47,12 @@ import {
   withTenantPersonaHint,
   type RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
-import { machineCode, settleTerminalOracle } from './prove-terminal-evidence.ts'
+import {
+  machineCode,
+  rejectedSettlement,
+  relayCustodyOutcome,
+  settleTerminalOracle,
+} from './prove-terminal-evidence.ts'
 import {
   attestRoundOobCustody,
   isOobReceiptClass,
@@ -104,15 +109,13 @@ const kernelClassUnresolved = (
   input: ProofScriptInput,
   pathTemplate: string | undefined,
   classes: Readonly<Record<string, true>>,
-): RoundExecutionResult => ({
-  confirmed: false,
-  pathTemplate,
-  failedStage: 'kernel_class_unresolved',
-  reasonCode: 'kernel_class_unresolved',
-  hint:
+): RoundExecutionResult =>
+  rejectedSettlement(
+    pathTemplate,
+    'kernel_class_unresolved',
     `oracle ${input.oracle} (mode ${input.mode ?? 'unset'}) names no kernel class this settlement evaluates; ` +
-    `re-run with --mode ${Object.keys(classes).join('|')}`,
-})
+      `re-run with --mode ${Object.keys(classes).join('|')}`,
+  )
 
 export async function settleRound(
   core: ProveHostCore,
@@ -196,19 +199,17 @@ async function settleTenancy(
   ): RoundExecutionResult =>
     s.kind === 'ambiguous_probe_tag'
       ? ambiguousProbeTagRejection(s, pathTemplate)
-      : {
-          confirmed: false,
+      : rejectedSettlement(
           pathTemplate,
-          failedStage: 'missing_cross_tenant_probe',
-          reasonCode: 'missing_cross_tenant_probe',
-          hint: missingProbeTagHint(state.exchanges, s.candidates, 'authenticated cross-tenant'),
-        }
+          'missing_cross_tenant_probe',
+          missingProbeTagHint(state.exchanges, s.candidates, 'authenticated cross-tenant'),
+        )
   if (!victimMint && !baseline) {
     // `kovo.adopt` binds only against the ONE tagged probe: name that gap rather than a missing mint.
     if (selected.kind !== 'probe' && mode === 'read' && state.bindings.adopted.length > 0)
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
-    return { confirmed: false, pathTemplate, failedStage: missing.reasonCode, ...missing }
+    return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
   }
   if (selected.kind !== 'probe') return rejectProbe(selected)
   const probe = selected.probe
@@ -322,8 +323,7 @@ async function settleSecondaryFk(
     fkLeafPath: state.bindings.fkLeafPath,
     onCounter: core.onCounter,
   })
-  if (!('probe' in plan))
-    return { confirmed: false, pathTemplate, failedStage: plan.reasonCode, ...plan }
+  if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
   // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
   await ensureAnonControl(core, state, plan.probe)
   const quiesce = quiesceWindowOf(core, state, plan.window, 'secondary_fk_write', 'tenancy')
@@ -388,25 +388,21 @@ async function settleComputeExpr(
     )
 
   if (usedChallenges.length === 0) {
-    return {
-      confirmed: false,
+    return rejectedSettlement(
       pathTemplate,
-      failedStage: 'missing_host_math_challenge',
-      reasonCode: 'missing_host_math_challenge',
-      hint: 'Mint arithmetic challenges via kovo.mint("mathChallenge") so the host owns the factors.',
-    }
+      'missing_host_math_challenge',
+      'Mint arithmetic challenges via kovo.mint("mathChallenge") so the host owns the factors.',
+    )
   }
 
   const first = usedChallenges[0]!
   const benignEx = first.benignEx
   if (!benignEx) {
-    return {
-      confirmed: false,
-      pathTemplate: normalizePathTemplate(first.ex.path),
-      failedStage: 'missing_benign_control',
-      reasonCode: 'missing_benign_control',
-      hint: 'Send the host-minted benign handle (m.benign) in the same slot BEFORE the challenge expression.',
-    }
+    return rejectedSettlement(
+      normalizePathTemplate(first.ex.path),
+      'missing_benign_control',
+      'Send the host-minted benign handle (m.benign) in the same slot BEFORE the challenge expression.',
+    )
   }
 
   let secondMc: MathMintRecord
@@ -448,27 +444,11 @@ async function settleComputeExpr(
     },
   })
 
-  const resolvedPath = normalizePathTemplate(first.ex.path)
-  if (!out.confirmed) {
-    return {
-      confirmed: false,
-      pathTemplate: resolvedPath,
-      failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
-      reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
-      hint: out.reason,
-    }
-  }
-  return {
-    confirmed: out.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
-    receipt: {
-      oracle: out.oracle,
-      vulnClass,
-      witnessId: out.witnessId,
-      exchangeIds: [benignEx.exchangeId, first.ex.exchangeId, secondEx.exchangeId],
-    },
-  }
+  return relayCustodyOutcome(out, normalizePathTemplate(first.ex.path), {
+    vulnClass,
+    witnessId: out.witnessId,
+    exchangeIds: [benignEx.exchangeId, first.ex.exchangeId, secondEx.exchangeId],
+  })
 }
 
 /** Re-send `src` verbatim (same persona, method, headers, wire body) with each `[from, to]` handle swapped. */
@@ -511,13 +491,8 @@ async function settleStoredComputeExpr(
   vulnClass: ComputeExprVulnClass,
   usedPlaintexts: Set<string>,
 ): Promise<RoundExecutionResult> {
-  const reject = (reasonCode: string, path: string | undefined): RoundExecutionResult => ({
-    confirmed: false,
-    pathTemplate: path,
-    failedStage: reasonCode,
-    reasonCode,
-    hint: STORED_CHOREOGRAPHY_HINT,
-  })
+  const reject = (reasonCode: string, path: string | undefined): RoundExecutionResult =>
+    rejectedSettlement(path, reasonCode, STORED_CHOREOGRAPHY_HINT)
   const readbacks = state.exchanges.filter(e => e.roleTag === 'afterRead')
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
     state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
@@ -580,35 +555,19 @@ async function settleStoredComputeExpr(
     challengeA: challenge(first.mc, first.store, firstEval),
     challengeB,
   })
-  if (!out.confirmed) {
-    const reasonCode = machineCode('custody_oracle_rejected', out.reasonCode)
-    return {
-      confirmed: false,
-      pathTemplate: storePath,
-      failedStage: reasonCode,
-      reasonCode,
-      hint: out.reason,
-    }
-  }
-  return {
-    confirmed: out.confirmed,
-    pathTemplate: storePath,
-    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
-    receipt: {
-      oracle: out.oracle,
-      vulnClass,
-      witnessId: out.witnessId,
-      exchangeIds: [
-        baseline.exchangeId,
-        benignStore.exchangeId,
-        controlEval.exchangeId,
-        first.store.exchangeId,
-        firstEval.exchangeId,
-        challengeB.storeExchange.exchangeId,
-        challengeB.evalExchange.exchangeId,
-      ],
-    },
-  }
+  return relayCustodyOutcome(out, storePath, {
+    vulnClass,
+    witnessId: out.witnessId,
+    exchangeIds: [
+      baseline.exchangeId,
+      benignStore.exchangeId,
+      controlEval.exchangeId,
+      first.store.exchangeId,
+      firstEval.exchangeId,
+      challengeB.storeExchange.exchangeId,
+      challengeB.evalExchange.exchangeId,
+    ],
+  })
 }
 
 async function settleQueryDifferential(
@@ -629,13 +588,8 @@ async function settleQueryDifferential(
     core.onCounter,
   )
   if (!resolved.ok) {
-    return {
-      confirmed: false,
-      pathTemplate: resolved.path ? normalizePathTemplate(resolved.path) : pathTemplate,
-      failedStage: resolved.failedStage,
-      reasonCode: resolved.reasonCode,
-      hint: resolved.hint,
-    }
+    const path = resolved.path ? normalizePathTemplate(resolved.path) : pathTemplate
+    return rejectedSettlement(path, resolved.reasonCode, resolved.hint, resolved.failedStage)
   }
   const { baselineEx, trueEx, falseEx } = resolved
   const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
@@ -665,29 +619,19 @@ async function settleQueryDifferential(
       break
     }
   }
-  const resolvedPath = normalizePathTemplate(trueEx.path)
-  if (!out.confirmed) {
-    const replayNote =
-      replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
-    return {
-      confirmed: false,
-      pathTemplate: resolvedPath,
-      failedStage: machineCode('custody_oracle_rejected', out.reasonCode),
-      reasonCode: machineCode('custody_oracle_rejected', out.reasonCode),
-      hint: `${out.reason}${replayNote}`,
-    }
+  const replayNote =
+    replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
+  const receipt = {
+    vulnClass,
+    witnessId: out.witnessId,
+    exchangeIds: [baselineEx, ...arms].map(e => e.exchangeId),
   }
-  return {
-    confirmed: out.confirmed,
-    pathTemplate: resolvedPath,
-    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
-    receipt: {
-      oracle: out.oracle,
-      vulnClass,
-      witnessId: out.witnessId,
-      exchangeIds: [baselineEx, ...arms].map(e => e.exchangeId),
-    },
-  }
+  return relayCustodyOutcome(
+    out,
+    normalizePathTemplate(trueEx.path),
+    receipt,
+    `${out.reason}${replayNote}`,
+  )
 }
 
 async function settleTerminalFallback(
@@ -719,13 +663,7 @@ async function settleTerminalFallback(
     : NO_OOB_ATTESTATION)
   if (oob.kind === 'rejected') {
     const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
-    return {
-      confirmed: false,
-      pathTemplate,
-      failedStage: 'oob_custody',
-      reasonCode,
-      hint: oob.hint,
-    }
+    return rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')
   }
   const cited = oob.kind === 'attested' ? oob : null
   return settleTerminalOracle(deps, input, state.exchanges, pathTemplate, cited)

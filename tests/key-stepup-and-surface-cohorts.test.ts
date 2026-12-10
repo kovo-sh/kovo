@@ -17,7 +17,10 @@ import {
   schemaUniqueFields,
 } from '../src/server/discovery/audit/data-access-obligations.ts'
 import {
+  extractSurfaceCohortLeads,
+  type GuardStrengthTier,
   restMountPrefix,
+  type SurfaceCohortUnit,
   surfaceCohortKey,
 } from '../src/server/discovery/audit/policy-surface-cohorts.ts'
 
@@ -141,47 +144,111 @@ export class ProjectActivityResolver {
 })
 const ADMIN = "\n  @Roles('admin')"
 
-const leadsOf = (m: PolicyModel, kind: string) => (m.cohortLeads ?? []).filter(l => l.kind === kind)
+const leadAt = (m: PolicyModel, symbol: string) =>
+  m.guardLevelLeads.find(l => l.enclosingSymbol === symbol)
 
 describe('policy extractor: advisory surface cohort leads (structural geometry, set inclusion)', () => {
-  it('emits privilege_lattice_amplification when a sibling admits a strict superset of the role set', () => {
+  it('privilege_lattice_amplification: a sibling admitting a strict superset ranks first as a weak_perm lead', () => {
     const m = modelOf(teamController("'owner', 'admin'"))
-    const leads = leadsOf(m, 'privilege_lattice_amplification')
-    assert.deepEqual(
-      leads.map(l => [l.enclosingSymbol, l.routeHint, l.widerRoles]),
-      [['renameTeam', 'POST /teams/:id/rename', ['admin']]],
-    )
-    assert.deepEqual([...leads[0]!.guardedSiblings].sort(), ['archiveTeam', 'transferTeam'])
     // Live consumer: the lead ranks first in the weak-guard leads as `weak_perm`, never as a role premise.
     assert.equal(m.guardLevelLeads[0]?.enclosingSymbol, 'renameTeam')
     assert.equal(m.guardLevelLeads[0]?.guardStrengthTier, 'weak_perm')
+    assert.equal(m.guardLevelLeads[0]?.routeHint, 'POST /teams/:id/rename')
     assert.ok(m.rolePremises.every(p => p.kind === 'whitebox_guard_premise'))
   })
 
   it('clean twin: sibling-equal role sets are no amplification (and add no weak-guard lead)', () => {
     const m = modelOf(teamController("'owner'"))
-    assert.deepEqual(leadsOf(m, 'privilege_lattice_amplification'), [])
-    assert.ok(m.guardLevelLeads.every(l => l.enclosingSymbol !== 'renameTeam'))
+    assert.equal(leadAt(m, 'renameTeam'), undefined)
   })
 
   it('flags an unguarded @Query in another resolver file of the same GraphQL entity (read cohort)', () => {
     const m = modelOf(projectResolvers(ADMIN, ''))
-    const leads = leadsOf(m, 'cohort_guard_divergence')
-    assert.equal(leads.length, 1)
-    assert.equal(leads[0]!.file, 'src/project/project-activity.resolver.ts')
-    assert.equal(leads[0]!.cohort, 'read|graphql|project')
-    assert.deepEqual([...leads[0]!.guardedSiblings], ['project'])
-    assert.equal(m.guardLevelLeads[0]?.enclosingSymbol, 'projectActivityTimeline')
+    const lead = m.guardLevelLeads[0]
+    assert.equal(lead?.enclosingSymbol, 'projectActivityTimeline')
+    assert.equal(lead?.file, 'src/project/project-activity.resolver.ts')
+    assert.equal(lead?.sensitivity, 'privileged_read')
   })
 
   it('clean twin: the activity @Query wears the sibling role guard', () => {
-    assert.deepEqual(
-      leadsOf(modelOf(projectResolvers(ADMIN, ADMIN)), 'cohort_guard_divergence'),
-      [],
+    assert.equal(
+      leadAt(modelOf(projectResolvers(ADMIN, ADMIN)), 'projectActivityTimeline'),
+      undefined,
     )
   })
 
   it('clean twin: only the @Mutation sibling is guarded (reads compare with reads only)', () => {
-    assert.deepEqual(leadsOf(modelOf(projectResolvers('', '')), 'cohort_guard_divergence'), [])
+    assert.equal(leadAt(modelOf(projectResolvers('', '')), 'projectActivityTimeline'), undefined)
+  })
+})
+
+describe('extractSurfaceCohortLeads: cohort geometry over projected units', () => {
+  const unit = (
+    line: number,
+    tier: GuardStrengthTier,
+    guardRoles: string[][] = [],
+    read = false,
+  ): SurfaceCohortUnit => ({
+    file: 'src/teams/teams.controller.ts',
+    line,
+    resource: 'team',
+    routeHint: `POST /teams/:id/op${line}`,
+    isServerAction: false,
+    read,
+    tier,
+    guardRoles,
+  })
+  const run = (units: SurfaceCohortUnit[], maxLeads = 10) =>
+    extractSurfaceCohortLeads(units, { linesOf: () => [], maxLeads })
+
+  it('emits each kind with the location and tier the extractor joins on', () => {
+    const out = run([
+      unit(1, 'role_perm', [['owner']]),
+      unit(2, 'role_perm', [['owner']]),
+      unit(3, 'role_perm', [['owner', 'admin']]),
+      unit(4, 'none'),
+    ])
+    assert.deepEqual(out, {
+      leads: [
+        {
+          kind: 'privilege_lattice_amplification',
+          file: 'src/teams/teams.controller.ts',
+          line: 3,
+          guardStrengthTier: 'role_perm',
+          read: false,
+        },
+        {
+          kind: 'cohort_guard_divergence',
+          file: 'src/teams/teams.controller.ts',
+          line: 4,
+          guardStrengthTier: 'none',
+          read: false,
+        },
+      ],
+      truncated: false,
+    })
+  })
+
+  it('clean twin: equal role sets and a read beside guarded mutations yield no lead', () => {
+    const out = run([
+      unit(1, 'role_perm', [['owner']]),
+      unit(2, 'role_perm', [['owner']]),
+      unit(3, 'none', [], true),
+    ])
+    assert.deepEqual(out.leads, [])
+  })
+
+  it('reports truncation at the lead ceiling', () => {
+    const out = run(
+      [
+        unit(1, 'role_perm', [['owner']]),
+        unit(2, 'none'),
+        unit(3, 'none'),
+        unit(4, 'role_perm', [['owner']]),
+      ],
+      1,
+    )
+    assert.equal(out.leads.length, 1)
+    assert.equal(out.truncated, true)
   })
 })

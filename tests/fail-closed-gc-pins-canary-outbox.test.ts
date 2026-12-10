@@ -1,6 +1,6 @@
 /**
- * C8-S5 — fail-closed StageResult, transactional evidence_pins GC protection, durable canary outbox,
- * and fail-closed redaction keyrings.
+ * C8-S5 — fail-closed StageResult, transactional evidence_pins GC protection, and fail-closed
+ * redaction keyrings.
  *
  *  1. Injected SQLITE_BUSY (a second connection holding the write lock) during the GC liveness
  *     snapshot aborts the WHOLE maintenance cycle with 0 evidence rows and 0 orphan files deleted;
@@ -31,7 +31,6 @@ import {
   stageOk,
 } from '../src/server/core/result/stage-result.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
-import { SqliteCanaryOutbox } from '../src/server/storage/repos/canary-outbox.ts'
 import { EvidencePinsRepository } from '../src/server/storage/repos/evidence-pins.ts'
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
@@ -208,7 +207,7 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
   const first = maint.runMaintenanceCycle({ now })
   assert.deepEqual(first.errors, [])
   assert.equal(evidenceExists(store, seeded.evidenceId), true, 'pinned evidence survives TTL')
-  assert.ok(first.pins.pinned >= 1, 'active-run evidence is pinned inside the snapshot transaction')
+  assert.ok(first.pins.pinned >= 1, 'active-run evidence is pinned by the snapshot pin-sync transaction')
   assert.ok(pins.listPinnedEvidenceIds(now).has(activeArt.id))
 
   // Run finishes -> its active_run pins are released on the next snapshot; explicit pin released too.
@@ -296,25 +295,4 @@ test('C8-S5 StageResult algebra: attempt retries bounded SQLITE_BUSY, keyrings, 
   assert.equal(reported, 1)
   assert.match(events[0]?.message ?? '', /unit\.hard degraded \(exception\)/)
   assert.doesNotMatch(JSON.stringify(events[0]?.detail), /boom/, 'telemetry carries codes, never raw messages')
-})
-
-test('C8-S5 maintenance: canary outbox retention prunes only promoted rows and reports the backlog', (t) => {
-  const { store } = makeTempStore(t)
-  const now = Date.now()
-  const maint = controller(store, now)
-  const untouched = maint.runMaintenanceCycle({ now })
-  assert.deepEqual(untouched.canaryOutbox, { observed: 0, promoted: 0, deadLetter: 0, pruned: 0 })
-  assert.equal(
-    store.client.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'canary_outbox'").get(),
-    undefined,
-    'maintenance never creates the outbox table on a DB without sightings',
-  )
-
-  const old = new SqliteCanaryOutbox(store.client, { now: () => now - 30 * DAY_MS })
-  const a = old.observe({ kind: 'oob_callback', dedupeKey: 'old-promoted', payload: {} })
-  assert.equal(a.status, 'ok')
-  if (a.status === 'ok') old.markPromoted(a.value.id)
-  old.observe({ kind: 'oob_callback', dedupeKey: 'old-observed', payload: {} })
-  const report = maint.runMaintenanceCycle({ now })
-  assert.deepEqual(report.canaryOutbox, { observed: 1, promoted: 0, deadLetter: 0, pruned: 1 })
 })

@@ -287,9 +287,10 @@ describe('dispatch-worker: worker registry hooks', () => {
   })
 
   it('start registers a running worker + fires sync; exit records status, exit code, head SHA and refreshes live-status.md', () => {
-    const { root, wt } = makeRepo()
+    const { root, repo, wt } = makeRepo()
     const state = join(root, 'kovo-state')
-    const env = { ...process.env, KOVO_STATE_DIR: state, KOVO_WORKER_REGISTRY: '' }
+    // Under the test runner the sync only runs against an explicitly named repo (never this checkout).
+    const env = { ...process.env, KOVO_STATE_DIR: state, KOVO_WORKER_REGISTRY: '', KOVO_SYNC_PRIORITIES_REPO: repo }
     const spawned: string[][] = []
     const spawnImpl = (cmd: string, args: string[]) => {
       spawned.push([cmd, ...args])
@@ -307,6 +308,7 @@ describe('dispatch-worker: worker registry hooks', () => {
     assert.equal(statSync(regPath).mode & 0o777, 0o600)
     assert.equal(spawned.length, 1)
     assert.ok(spawned[0].includes('--quiet') && spawned[0].includes(regPath))
+    assert.deepEqual(spawned[0].slice(-2), ['--repo', repo])
 
     dispatch.registerWorkerExit(handle, 42)
     entry = (JSON.parse(readFileSync(regPath, 'utf8')) as Registry).workers['wip-y']

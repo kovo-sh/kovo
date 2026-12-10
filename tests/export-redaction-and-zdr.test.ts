@@ -129,6 +129,32 @@ test('P0-1: structured SARIF redaction keeps verified fix code byte-identical an
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
 })
 
+test('SARIF redactDeep rides redactJsonTree: number/boolean literals and ZDR PII-named keys never leak', () => {
+  const numericSecret = 987654321
+  const secrets = [{ value: String(numericSecret), placeholder: '[redacted:pin]' }]
+  const input = {
+    results: [
+      {
+        properties: {
+          note: numericSecret,
+          ok: true,
+          ssn: 'plain-id-value',
+          card: 4111111111111111,
+        },
+      },
+    ],
+  }
+  const plain = redactDeep(input, secrets).results[0]!.properties
+  assert.equal(plain.note, '[redacted:pin]', 'an exact secret stored as a JSON number is scrubbed')
+  assert.equal(plain.ok, true)
+  assert.equal(plain.ssn, 'plain-id-value', 'PII-named keys are a ZDR-only class')
+  const zdr = redactDeep(input, secrets, true).results[0]!.properties
+  assert.equal(zdr.note, '[redacted:pin]')
+  assert.equal(zdr.ssn, '[pii:redacted]', 'ZDR scrubs PII-named keys structurally')
+  assert.equal(zdr.card, '[pii:card]', 'ZDR scrubs a Luhn-valid card stored as a JSON number')
+  assert.deepEqual(JSON.parse(JSON.stringify(zdr)), zdr)
+})
+
 test('P0-1: exportReportSarif content is exactly the serialized redacted log (no post-serialization pass)', t => {
   const { store } = makeStore(t)
   // A goal whose redaction would meet JSON escapes if it ran over serialized text.

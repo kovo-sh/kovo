@@ -1,13 +1,13 @@
-/** Composite chain dedup signature extraction, endpoint/method parsing, and origin equivalence (split from `composite-chain-dedup.ts`). */
+/** Composite chain dedup signature extraction and endpoint/method parsing (split from `composite-chain-dedup.ts`). */
 import type { Finding } from '../../../domain.ts'
 import { mintOperationKey, type CanonicalOperationKey } from '../../protocol/operation-key.ts'
-import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
-import { DEFAULT_ORIGIN_POLICY, effectiveUrlPort, isLoopbackHostname } from './origin-policy.ts'
+import { normalizeEndpointTemplate } from './finding-fingerprint.ts'
+import { DEFAULT_ORIGIN_POLICY } from './origin-policy.ts'
 import type { OriginPolicy } from './origin-policy.ts'
 import { isGenericSharedAuthOrUtilityEndpoint } from './root-violation-edge.ts'
 
 const LEADING_VERB_RE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)\s+(.+)$/i
-export const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 export function normalizeCompositeMethod(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -35,55 +35,6 @@ export function compositeMethodsCompatible(
   const ma = normalizeCompositeMethod(a)
   const mb = normalizeCompositeMethod(b)
   return !ma || !mb || ma === mb
-}
-
-/**
- * Exact scheme + port match; allows loopback hostname aliasing (`127.0.0.1` <-> `localhost` <-> `::1`)
- * ONLY on the exact same port so distinct local apps/twins on different ports never collapse.
- * This is the D2=B `OriginPolicy` with no declared topology aliases (`./origin-policy.ts`).
- */
-export function compositeChainOriginsEquivalent(
-  originA: string | null | undefined,
-  originB: string | null | undefined,
-  policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
-): boolean {
-  return policy.equivalent(originA, originB)
-}
-
-const PRIVATE_IPV4_RE = /^(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}$/
-
-/** Local-lab host alias: loopback, single-label (container/service) names, `.localhost`/`.local`/`.internal`, or private IPv4. */
-function isLocalAliasHostname(host: string): boolean {
-  return (
-    isLoopbackHostname(host) ||
-    /^[a-z0-9-]+$/i.test(host) ||
-    /\.(?:localhost|local|internal)$/i.test(host) ||
-    PRIVATE_IPV4_RE.test(host)
-  )
-}
-
-/**
- * Host-alias origin equivalence for shared-root-cause dedup: exact/loopback equivalence, or the same scheme +
- * effective port where both hostnames are local-lab aliases. Distinct ports NEVER alias (distinct apps/twins).
- */
-export function compositeOriginsHostAliasEquivalent(
-  originA: string | null | undefined,
-  originB: string | null | undefined,
-  policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
-): boolean {
-  if (compositeChainOriginsEquivalent(originA, originB, policy)) return true
-  try {
-    const uA = new URL(normalizeOrigin(originA ?? '')),
-      uB = new URL(normalizeOrigin(originB ?? ''))
-    return (
-      uA.protocol === uB.protocol &&
-      effectiveUrlPort(uA) === effectiveUrlPort(uB) &&
-      isLocalAliasHostname(uA.hostname.toLowerCase()) &&
-      isLocalAliasHostname(uB.hostname.toLowerCase())
-    )
-  } catch {
-    return false
-  }
 }
 
 export interface CompositeChainDedupSignature {

@@ -16,6 +16,18 @@ import {
 import { ProjectsRepositorySettings } from './store-projects-settings.ts'
 
 export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySettings {
+  protected requireProjectAsset(projectId: string, assetId: string) {
+    const asset = this.session.db
+      .select()
+      .from(tables.projectAssets)
+      .where(
+        and(eq(tables.projectAssets.projectId, projectId), eq(tables.projectAssets.id, assetId)),
+      )
+      .get()
+    if (!asset) throw new Error('Project asset not found.')
+    return asset
+  }
+
   addProjectAsset(input: z.output<typeof projectAsset>) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
@@ -67,17 +79,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const asset = this.session.db
-        .select()
-        .from(tables.projectAssets)
-        .where(
-          and(
-            eq(tables.projectAssets.projectId, project.id),
-            eq(tables.projectAssets.id, input.assetId),
-          ),
-        )
-        .get()
-      if (!asset) throw new Error('Project asset not found.')
+      const asset = this.requireProjectAsset(project.id, input.assetId)
 
       let nextIncludeSubdomains = Boolean(asset.includeSubdomains)
       if (input.includeSubdomains !== undefined) {
@@ -135,17 +137,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
   }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const asset = this.session.db
-        .select()
-        .from(tables.projectAssets)
-        .where(
-          and(
-            eq(tables.projectAssets.projectId, project.id),
-            eq(tables.projectAssets.id, input.assetId),
-          ),
-        )
-        .get()
-      if (!asset) throw new Error('Project asset not found.')
+      const asset = this.requireProjectAsset(project.id, input.assetId)
 
       const nextOrigin =
         input.origin !== undefined && input.origin.trim() !== asset.origin
@@ -239,17 +231,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
   clearProjectAssetAccessPolicy(input: { requestId: string; projectId: string; assetId: string }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const asset = this.session.db
-        .select()
-        .from(tables.projectAssets)
-        .where(
-          and(
-            eq(tables.projectAssets.projectId, project.id),
-            eq(tables.projectAssets.id, input.assetId),
-          ),
-        )
-        .get()
-      if (!asset) throw new Error('Project asset not found.')
+      const asset = this.requireProjectAsset(project.id, input.assetId)
 
       this.session.db
         .update(tables.projectAssets)
@@ -273,17 +255,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
   deleteProjectAsset(input: { requestId: string; projectId: string; assetId: string }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
-      const asset = this.session.db
-        .select()
-        .from(tables.projectAssets)
-        .where(
-          and(
-            eq(tables.projectAssets.projectId, project.id),
-            eq(tables.projectAssets.id, input.assetId),
-          ),
-        )
-        .get()
-      if (!asset) throw new Error('Project asset not found.')
+      const asset = this.requireProjectAsset(project.id, input.assetId)
 
       this.session.db
         .delete(tables.projectAssets)

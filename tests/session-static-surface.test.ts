@@ -101,6 +101,16 @@ describe('session static surface', () => {
       assert.equal(built.obligationsDropped, 0)
       assert.equal(built.obligationAdapterErrors, 0)
       assert.deepEqual(built.obligationAdapterFaults, [])
+      // Unread static-surface stages stay retired: no restricted-field premise / advisory lead / mount-prefix counts.
+      for (const retired of [
+        'restrictedFieldPremises',
+        'advisoryPolicyLeads',
+        'policyMountPrefixes',
+      ])
+        assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
+      assert.equal(kinds.includes('discovery.restricted_field_premises_extracted'), false)
+      for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
+        assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
       // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
       assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
       assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
@@ -118,7 +128,10 @@ describe('session static surface', () => {
       repoDir: null,
       runtimeServerActions: [],
     })
-    assert.equal(empty.routeIr.length + empty.sinkHypotheses.length + empty.obligations.length, 0)
+    assert.equal(
+      empty.routeIr.length + empty.sinkHypotheses.length + empty.diskSdlOperations.length,
+      0,
+    )
     assert.equal(blackBox.events.length, 0)
     const controller = new AbortController()
     controller.abort()

@@ -437,6 +437,7 @@ export function recordCooldownLease({
   try {
     lease = transactPlacement({
       ...leaseOpts,
+      jobKind,
       select: () => decision,
       lease: () => ({
         jobKind,

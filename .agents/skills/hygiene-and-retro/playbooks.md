@@ -285,7 +285,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 
 - **`YIELD`** (red main, active P0 recall/cutover wave, low headless headroom, or high Claude weekly quota use): **100% silent** — no card, no dispatch.
 - **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries while ratcheting `scripts/size-baseline.json` downward in the same branch.
-- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--kernel-review --auto-merge` (fresh independent Opus R3-05 review + `check-kernel-review.ts --fail-on-pending`, 0 open post-reviews) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical. Non-kernel candidates run with `--auto-merge`.
+- **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: fresh independent Opus review + `check-kernel-review.ts --fail-on-pending`, 0 open post-reviews) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical. Non-kernel candidates auto-merge by default via `kovo-dispatch.mjs` (pass `--hold` only when staging a branch unlanded).
 
 ## Exit checklist
 

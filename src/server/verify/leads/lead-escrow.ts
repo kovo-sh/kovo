@@ -2,24 +2,19 @@
  * C19 W0: run-scoped, silent review-lead escrow.
  *
  * During the run the escrow only COLLECTS kernel-rejected `verify` attempts (`observeRejection`); it never surfaces a
- * lead, finding, or prompt hint mid-run. A `refuted` verdict on a key exculpates it for the rest of the run
- * (`exculpatoryPoison`), and an operation confirmed in the run suppresses every lead on it. Only `flush()` (called
- * post-settlement, once) runs the pure admission over the escrowed candidates, deduplicates to one lead per
- * `(origin, operationKey, family)`, and enforces the finite run ceiling from `resolveReviewLeadRunBudget`.
+ * lead, finding, or prompt hint mid-run. A `refuted` verdict on a key exculpates it for the rest of the run, and an
+ * operation confirmed in the run (`observeConfirmed`, template-aware) suppresses every lead on it. Only `flush()`
+ * (called post-settlement, once) runs the pure admission over the escrowed candidates, deduplicates to one lead per
+ * `(origin, operationKey, family)`, and enforces the finite run ceiling from `resolveReviewLeadRunBudget` AFTER the
+ * confirmed-operation suppression, so a suppressed candidate never consumes a lead slot.
  * Structured, secret-free telemetry: `v9.lead.evaluated` / `v9.lead.admitted` / `v9.lead.refuted` / `v9.lead.truncated`.
  */
-import {
-  leadKeyOf,
-  type LeadAdmissionDecision,
-  type LeadRejectClass,
-  type VerificationLead,
-} from '../../../lead.ts'
+import { leadKeyOf, type LeadRejectClass, type VerificationLead } from '../../../lead.ts'
 import { resolveReviewLeadRunBudget } from '../../run-safety-budgets.ts'
 import {
   classifyLeadCandidate,
-  confirmedOperationKeyOf,
   evaluateLeadAdmission,
-  type LeadAdmissionInput,
+  type ConfirmedLeadOperation,
   type LeadCandidate,
 } from './lead-admission.ts'
 import { isClassifiedRejectCode } from './reject-lattice.ts'
@@ -56,22 +51,12 @@ export interface ReviewLeadEscrowOptions {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly onEvent?: (event: ReviewLeadEscrowEvent) => void
 }
-export interface ReviewLeadEscrowFlushDeps {
-  /** Additional `confirmedOperationKeyOf(origin, operationKey)` keys confirmed in the run (e.g. the endpoint ledger). */
-  readonly confirmedOperationKeys?: Iterable<string>
-  /** Admission override (tests / replay); defaults to the pure `evaluateLeadAdmission`. */
-  readonly evaluate?: (input: LeadAdmissionInput) => LeadAdmissionDecision
-}
 export interface ReviewLeadEscrow {
   observeRejection(candidate: LeadCandidate): void
+  /** Canonical `leadOrigin` / `leadOperationKey` of an operation confirmed in the run. */
   observeConfirmed(origin: string, operationKey: string): void
-  exculpatoryPoison(key: {
-    readonly origin: string
-    readonly operationKey: string
-    readonly family: string
-  }): void
   /** Post-settlement, one-shot: later calls (and later observations) yield nothing. */
-  flush(deps?: ReviewLeadEscrowFlushDeps): readonly VerificationLead[]
+  flush(): readonly VerificationLead[]
 }
 
 export function createReviewLeadEscrow(opts: ReviewLeadEscrowOptions = {}): ReviewLeadEscrow {
@@ -84,7 +69,8 @@ export function createReviewLeadEscrow(opts: ReviewLeadEscrowOptions = {}): Revi
   )
   const pending = new Map<string, LeadCandidate[]>()
   const poisoned = new Set<string>()
-  const confirmed = new Set<string>()
+  // Keyed by `origin operationKey` (deduped: bounded by the run's distinct confirmed operations).
+  const confirmed = new Map<string, ConfirmedLeadOperation>()
   let observed = 0,
     observeDropped = 0,
     settled = false
@@ -114,12 +100,9 @@ export function createReviewLeadEscrow(opts: ReviewLeadEscrowOptions = {}): Revi
       observed++
     },
     observeConfirmed(origin, operationKey) {
-      if (!settled) confirmed.add(confirmedOperationKeyOf(origin, operationKey))
+      if (!settled) confirmed.set(`${origin} ${operationKey}`, { origin, operationKey })
     },
-    exculpatoryPoison(key) {
-      if (!settled) poison(leadKeyOf(key), 'exculpatory_poison')
-    },
-    flush(deps = {}) {
+    flush() {
       if (settled) return []
       settled = true
       if (observeDropped > 0) {
@@ -130,13 +113,13 @@ export function createReviewLeadEscrow(opts: ReviewLeadEscrowOptions = {}): Revi
           dropped: observeDropped,
         })
       }
-      const confirmedKeys = new Set([...confirmed, ...(deps.confirmedOperationKeys ?? [])])
-      const evaluate = deps.evaluate ?? evaluateLeadAdmission
+      const confirmedOperations = [...confirmed.values()]
+      confirmed.clear()
       const leads: VerificationLead[] = []
       let flushDropped = 0
       for (const [key, candidates] of pending) {
         for (const candidate of candidates) {
-          const d = evaluate({ candidate, confirmedOperationKeys: confirmedKeys })
+          const d = evaluateLeadAdmission({ candidate, confirmedOperations })
           emit({
             type: 'v9.lead.evaluated',
             leadKey: key,

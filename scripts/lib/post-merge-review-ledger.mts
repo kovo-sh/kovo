@@ -10,6 +10,7 @@
  *   review_started { reviewId, base, head, landed }   (merge-batch parent, before the detached spawn)
  *   review_done    { reviewId, verdict, findings, openP0 }
  *   review_error   { reviewId, reason }               (crash, timeout, unparsable/degraded review, spawn failure)
+ *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
@@ -61,12 +62,29 @@ export interface ReviewEventRecord {
   findings?: number
   openP0?: number
 }
+/** Every intentional post-merge review skip path (merge-batch + startPostMergeReview). */
+export type ReviewSkipReason = 'premerge_notes' | 'opus_disabled' | 'no_prod_files'
+export interface ReviewSkippedRecord {
+  kind: 'review_skipped'
+  reviewId: string
+  base: string
+  head: string
+  landed: string[]
+  reason: ReviewSkipReason
+  ts: string
+}
+
 /** Fix-forward ownership of one open P0 (scripts/lib/post-merge-p0-dispatch.mts). */
 export type P0OwnerRecord =
   | { kind: 'p0_claimed'; id: string; stream: string; pid: number; reclaim: boolean; ts: string }
   | { kind: 'p0_dispatched'; id: string; stream: string; pid: number; log: string; ts: string }
   | { kind: 'p0_dispatch_error'; id: string; stream: string; reason: string; ts: string }
-export type LedgerRecord = FindingRecord | CloseRecord | ReviewEventRecord | P0OwnerRecord
+export type LedgerRecord =
+  | FindingRecord
+  | CloseRecord
+  | ReviewEventRecord
+  | ReviewSkippedRecord
+  | P0OwnerRecord
 const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord => r.kind.startsWith('p0_')
 
 export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -177,6 +195,8 @@ export function foldLedger(records: readonly LedgerRecord[]): {
     } else if (r.kind === 'close') {
       const f = findings.get(r.id)
       if (f) Object.assign(f, { status: 'closed', closedBy: r.by, closedAt: r.ts })
+    } else if (r.kind === 'review_skipped') {
+      continue // no review ran: coverage only (findReviewGaps), never a pending/done/error review
     } else {
       const cur = reviews.get(r.reviewId) ?? {
         reviewId: r.reviewId,

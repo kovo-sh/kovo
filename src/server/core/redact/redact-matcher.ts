@@ -32,6 +32,8 @@ export class SecretMatcher {
   readonly minNeedleLength: number
   readonly dedupedSecrets: readonly NamedSecret[]
   private readonly needles: readonly string[]
+  private readonly spanLengths: readonly number[]
+  private readonly failClosedOverflow: boolean
   private readonly placeholders: readonly string[]
   private readonly primarySecretIdx: readonly number[]
   private readonly sharedSecretIndices: ReadonlyMap<number, readonly number[]>
@@ -46,14 +48,18 @@ export class SecretMatcher {
   constructor(
     dedupedSecrets: readonly NamedSecret[],
     needles: readonly string[],
+    spanLengths: readonly number[],
     placeholders: readonly string[],
     primarySecretIdx: readonly number[],
     sharedSecretIndices: ReadonlyMap<number, readonly number[]>,
     minNeedleLength: number,
+    failClosedOverflow: boolean,
   ) {
     this.dedupedSecrets = dedupedSecrets
     this.secretCount = dedupedSecrets.length
     this.needles = needles
+    this.spanLengths = spanLengths
+    this.failClosedOverflow = failClosedOverflow
     this.needleCount = needles.length
     this.placeholders = placeholders
     this.primarySecretIdx = primarySecretIdx
@@ -209,8 +215,12 @@ export class SecretMatcher {
     return 0
   }
 
-  /** Replaces all exact & encoded secret variants in longest-first order in a single linear pass. */
+  /**
+   * Replaces all exact & encoded secret variants in longest-first order in a single linear pass. A matcher that had
+   * to drop live secrets past its count cap fails closed and replaces the whole text.
+   */
   redact(text: string): string {
+    if (text && this.failClosedOverflow) return SECRET_OVERFLOW_PLACEHOLDER
     if (!text || this.needleCount === 0 || text.length < this.minNeedleLength) return text
     const candidates: MatchSpan[] = []
     let state = 0
@@ -229,7 +239,9 @@ export class SecretMatcher {
             end <= text.length &&
             (needle.length === nodeDepth || text.startsWith(needle, start))
           ) {
-            candidates.push({ start, end, placeholder: this.placeholders[ni]! })
+            // Oversized secrets match on a bounded prefix; the span still covers the full secret (fail closed).
+            const spanEnd = Math.min(text.length, start + this.spanLengths[ni]!)
+            candidates.push({ start, end: spanEnd, placeholder: this.placeholders[ni]! })
           }
         }
         d = this.dict[d]!
@@ -325,14 +337,16 @@ function warnSecretMatcherTruncated(maxSecrets: number, offered: number): void {
   if (warnedSecretMatcherCaps.has(maxSecrets)) return
   warnedSecretMatcherCaps.add(maxSecrets)
   process.emitWarning(
-    `exact-secret matcher clipped to ${maxSecrets} of ${offered} offered secrets`,
+    `exact-secret matcher clipped to ${maxSecrets} of ${offered} offered secrets; redacting whole texts (fail closed)`,
     {
       code: 'KOVO_REDACT_SECRETS_TRUNCATED',
     },
   )
 }
 
-const EMPTY_SECRET_MATCHER = new SecretMatcher([], [], [], [], new Map(), Infinity)
+const SECRET_OVERFLOW_PLACEHOLDER = '[redacted:secret_overflow]'
+
+const EMPTY_SECRET_MATCHER = new SecretMatcher([], [], [], [], [], new Map(), Infinity, false)
 
 interface WeakMatcherEntry {
   minLen: number
@@ -413,24 +427,38 @@ export function compileSecretMatcher(
   }
 
   const deduped: NamedSecret[] = []
-  const seenValues = new Set<string>()
-  for (let i = 0; i < secrets.length; i += 1) {
-    const s = secrets[i]
+  // Full secret length per deduped entry: values past MAX_EXACT_SECRET_CHARS match on a bounded prefix but are
+  // redacted through their full length (fail closed, never leak the tail).
+  const fullLengths: number[] = []
+  const seenValues = new Map<string, number>()
+  // Overflow = a distinct, matchable secret beyond `maxSecrets` (duplicates/short values never count).
+  let overflowed = false
+  for (const s of secrets) {
     if (!s || !s.value || s.value.length < minLen) continue
     const boundedVal =
       s.value.length > MAX_EXACT_SECRET_CHARS ? s.value.slice(0, MAX_EXACT_SECRET_CHARS) : s.value
-    if (seenValues.has(boundedVal)) continue
-    seenValues.add(boundedVal)
-    deduped.push(boundedVal === s.value ? s : { value: boundedVal, placeholder: s.placeholder })
+    const seenIdx = seenValues.get(boundedVal)
+    if (seenIdx !== undefined) {
+      fullLengths[seenIdx] = Math.max(fullLengths[seenIdx]!, s.value.length)
+      continue
+    }
     if (deduped.length >= maxSecrets) {
-      if (i + 1 < secrets.length) warnSecretMatcherTruncated(maxSecrets, secrets.length)
+      overflowed = true
+      warnSecretMatcherTruncated(maxSecrets, secrets.length)
       break
     }
+    seenValues.set(boundedVal, deduped.length)
+    deduped.push(boundedVal === s.value ? s : { value: boundedVal, placeholder: s.placeholder })
+    fullLengths.push(s.value.length)
   }
 
   if (deduped.length === 0) return EMPTY_SECRET_MATCHER
 
-  const cacheKey = hashSecretList(deduped, minLen, variantFloor)
+  let oversizedKey = ''
+  for (let i = 0; i < fullLengths.length; i += 1) {
+    if (fullLengths[i]! > MAX_EXACT_SECRET_CHARS) oversizedKey += `${i}=${fullLengths[i]},`
+  }
+  const cacheKey = `${overflowed ? 'overflow' : 'exact'}:${oversizedKey}:${hashSecretList(deduped, minLen, variantFloor)}`
   const lruHit = matcherLruCache.get(cacheKey)
   if (
     lruHit &&
@@ -451,6 +479,7 @@ export function compileSecretMatcher(
   }
 
   const needles: string[] = []
+  const spanLengths: number[] = []
   const placeholders: string[] = []
   const primarySecretIdx: number[] = []
   const sharedSecretIndices = new Map<number, number[]>()
@@ -465,8 +494,10 @@ export function compileSecretMatcher(
         : getCachedEncodingVariants(secret.value, variantFloor)
     for (let fi = 0; fi < forms.length; fi += 1) {
       const variant = forms[fi]!
+      const span = variant === secret.value ? fullLengths[si]! : variant.length
       const existingIdx = needleToIdx.get(variant)
       if (existingIdx !== undefined) {
+        spanLengths[existingIdx] = Math.max(spanLengths[existingIdx]!, span)
         if (primarySecretIdx[existingIdx] !== si) {
           let extra = sharedSecretIndices.get(existingIdx)
           if (!extra) {
@@ -480,6 +511,7 @@ export function compileSecretMatcher(
       const ni = needles.length
       needleToIdx.set(variant, ni)
       needles.push(variant)
+      spanLengths.push(span)
       placeholders.push(secret.placeholder)
       primarySecretIdx.push(si)
       if (variant.length < minNeedleLength) minNeedleLength = variant.length
@@ -492,10 +524,12 @@ export function compileSecretMatcher(
       : new SecretMatcher(
           deduped,
           needles,
+          spanLengths,
           placeholders,
           primarySecretIdx,
           sharedSecretIndices,
           minNeedleLength,
+          overflowed,
         )
 
   if (matcherLruCache.size >= MAX_MATCHER_LRU_ENTRIES) {

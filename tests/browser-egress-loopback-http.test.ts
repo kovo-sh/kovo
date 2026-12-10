@@ -263,8 +263,8 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
       allowLocalLab: true,
       tier: 2,
     }
-    const [result] = await scoped.visitPages(
-      [{ origin: target, pathAndQuery: '/projects/1/data/', runId: 'run-loopback-http' }],
+    const result = await scoped.visitPage(
+      { origin: target, pathAndQuery: '/projects/1/data/', runId: 'run-loopback-http' },
       grant,
       AbortSignal.timeout(4_000),
     )

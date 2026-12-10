@@ -35,7 +35,6 @@ import { buildSarifLog } from '../src/server/sarif-export.ts'
 import type { SarifFindingInput } from '../src/server/sarif-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
-import { probeSurface, runSafeTemplates } from '../src/server/surface-engine.ts'
 import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
@@ -609,10 +608,7 @@ function makeLabGrant(origin: string, overrides: Partial<Grant> = {}): Grant {
   }
 }
 
-test('B1 surface-engine & safe templates: 100% broker-routed, SPA calibration, circuit-breaker stop, non-destructive denylist, template safety validation', async t => {
-  const lab = await createSuiteBLab()
-  t.after(() => lab.close())
-
+test('B1 safe templates: shipped pack loads cleanly and unsafe templates fail validation', () => {
   // All shipped YAML templates load cleanly with zero validation errors
   const loaded = loadSafeTemplates({ refresh: true })
   assert.equal(loaded.errors.length, 0, `Template errors: ${JSON.stringify(loaded.errors)}`)
@@ -648,63 +644,6 @@ test('B1 surface-engine & safe templates: 100% broker-routed, SPA calibration, c
     '  - type: word',
     '    words: [ok]',
   ].join('\n')), TemplateValidationError)
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const grant = makeLabGrant(lab.origin, { tier: 2 })
-    const sig = AbortSignal.timeout(30_000)
-
-    // Tier 0 blocks active discovery
-    await assert.rejects(
-      probeSurface({ origin: lab.origin, mode: 'paths', paths: ['/health'] }, broker, makeLabGrant(lab.origin, { tier: 0 }), sig),
-      BrokerDenied,
-    )
-
-    // Out-of-scope origin blocked
-    await assert.rejects(
-      probeSurface({ origin: 'http://127.0.0.1:9', mode: 'paths', paths: ['/health'] }, broker, grant, sig),
-      BrokerDenied,
-    )
-
-    // SPA catch-all calibration suppresses /actuator/env (200 index.html) while surfacing distinct /health & /api/me
-    const surf = await probeSurface({
-      origin: lab.origin,
-      mode: 'paths',
-      paths: ['/health', '/api/me', '/actuator/env', '/nonexistent-spa-route'],
-    }, broker, grant, sig)
-    assert.equal(surf.calibration?.spaCatchall, true, 'SPA catch-all must be detected by calibration')
-    assert.ok(surf.anomalies.some(a => a.path === '/health'), 'distinct /health endpoint must be reported')
-    assert.ok(!surf.anomalies.some(a => a.path === '/actuator/env'), 'SPA catch-all /actuator/env must be suppressed')
-
-    // Vetted template run suppresses SPA catch-all decoys and surfaces CVE-2025-29927 only as hypothesis/lead
-    const tmpl = await runSafeTemplates({
-      origin: lab.origin,
-      techFingerprint: ['nextjs', 'springboot'],
-      maxTemplates: 20,
-    }, broker, grant, undefined, sig)
-    assert.ok(tmpl.matches.every(m => m.factKind === 'cve_hypothesis' || m.factKind === 'candidate_lead'))
-    assert.ok(!tmpl.matches.some(m => m.path === '/actuator/env'), 'SPA catch-all decoy must not match templates')
-
-    // Circuit breaker: 5xx spike aborts probeSurface immediately
-    let fiveXXCount = 0
-    const errServer = createServer((_req, res) => {
-      fiveXXCount += 1
-      res.writeHead(503, { 'Content-Type': 'text/plain' }).end('service unavailable')
-    }).listen(0, '127.0.0.1')
-    await once(errServer, 'listening')
-    t.after(() => { errServer.closeAllConnections(); return new Promise<void>(r => errServer.close(() => r())) })
-    const errAddr = errServer.address()
-    if (!errAddr || typeof errAddr === 'string') throw new Error('no address')
-    const errOrigin = `http://127.0.0.1:${errAddr.port}`
-    const cbBroker = new RequestBroker({ circuit5xxThreshold: 5, circuitWindowMs: 30_000 })
-    const cbRes = await probeSurface({
-      origin: errOrigin,
-      mode: 'paths',
-      paths: Array.from({ length: 40 }, (_, i) => `/p${i}`),
-    }, cbBroker, makeLabGrant(errOrigin, { tier: 1, maxRpsPerOrigin: 50 }), sig)
-    assert.equal(cbRes.stoppedReason, 'circuit_open', 'probeSurface must stop cleanly when circuit breaker opens')
-    assert.ok(fiveXXCount < 15, `circuit breaker must halt probing early (sent ${fiveXXCount})`)
-  })
 })
 
 test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-2, HITL-gated at Tier 3, size/filter checked', async t => {

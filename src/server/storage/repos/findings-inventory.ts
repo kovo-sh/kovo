@@ -229,129 +229,64 @@ export abstract class FindingsInventoryRepository extends FindingsRemediationRep
     const collectionPath = collectionRaw
       ? (collectionRaw.startsWith('/') ? collectionRaw : `/${collectionRaw}`).slice(0, 512)
       : ''
+    const t = tables.resourceSamples
     const now = Date.now()
+    const fields = {
+      resourceId: sample,
+      endpoint,
+      method,
+      mediaType: input.mediaType ?? null,
+      authenticated: Boolean(input.authenticated),
+      updatedAt: now,
+    }
     return this.session.transaction(
-      () => {
-        const existing = this.session.client
-          .prepare(
-            `SELECT id, resource_id AS resourceId, collection_path AS collectionPath, endpoint, method,
-           media_type AS mediaType, authenticated, created_at AS createdAt FROM resource_samples
-         WHERE run_id = ? AND owner_persona = ? AND origin = ? AND collection_path = ? AND resource_key = ? LIMIT 1`,
-          )
-          .get(input.runId, input.ownerPersona, origin, collectionPath, resourceKey) as
-          | {
-              id: string
-              resourceId: string
-              collectionPath: string
-              endpoint: string
-              method: string
-              mediaType: string | null
-              authenticated: number
-              createdAt: number
-            }
-          | undefined
-        if (existing) {
-          if (sample === '[redacted]' && existing.resourceId !== '[redacted]') {
-            return {
-              id: existing.id,
-              runId: input.runId,
-              ownerPersona: input.ownerPersona,
-              resourceKey,
-              collectionPath,
-              resourceId: existing.resourceId,
-              origin,
-              endpoint: existing.endpoint,
-              method: existing.method,
-              mediaType: existing.mediaType,
-              authenticated: Boolean(existing.authenticated),
-              createdAt: existing.createdAt,
-              updatedAt: existing.createdAt,
-            }
-          }
-          this.session.client
-            .prepare(
-              `UPDATE resource_samples SET resource_id = ?, endpoint = ?, method = ?, media_type = ?,
-             authenticated = ?, updated_at = ? WHERE id = ?`,
-            )
-            .run(
-              sample,
-              endpoint,
-              method,
-              input.mediaType ?? null,
-              input.authenticated ? 1 : 0,
-              now,
-              existing.id,
-            )
-          return {
-            id: existing.id,
+      () =>
+        this.session.db
+          .insert(t)
+          .values({
+            id: randomUUID(),
             runId: input.runId,
             ownerPersona: input.ownerPersona,
             resourceKey,
             collectionPath,
-            resourceId: sample,
             origin,
-            endpoint,
-            method,
-            mediaType: input.mediaType ?? null,
-            authenticated: Boolean(input.authenticated),
-            createdAt: existing.createdAt,
-            updatedAt: now,
-          }
-        }
-        const id = randomUUID()
-        this.session.client
-          .prepare(
-            `INSERT INTO resource_samples (
-           id, run_id, owner_persona, resource_key, collection_path, resource_id, origin, endpoint, method,
-           media_type, authenticated, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            createdAt: now,
+            ...fields,
+          })
+          .onConflictDoUpdate({
+            target: [t.runId, t.ownerPersona, t.origin, t.collectionPath, t.resourceKey],
+            set: fields,
+            // A redacted sample never overwrites a replayable one already stored for the same key.
+            ...(sample === '[redacted]' ? { setWhere: eq(t.resourceId, '[redacted]') } : {}),
+          })
+          .returning()
+          .get() ??
+        this.session.db
+          .select()
+          .from(t)
+          .where(
+            and(
+              eq(t.runId, input.runId),
+              eq(t.ownerPersona, input.ownerPersona),
+              eq(t.origin, origin),
+              eq(t.collectionPath, collectionPath),
+              eq(t.resourceKey, resourceKey),
+            ),
           )
-          .run(
-            id,
-            input.runId,
-            input.ownerPersona,
-            resourceKey,
-            collectionPath,
-            sample,
-            origin,
-            endpoint,
-            method,
-            input.mediaType ?? null,
-            input.authenticated ? 1 : 0,
-            now,
-            now,
-          )
-        return {
-          id,
-          runId: input.runId,
-          ownerPersona: input.ownerPersona,
-          resourceKey,
-          collectionPath,
-          resourceId: sample,
-          origin,
-          endpoint,
-          method,
-          mediaType: input.mediaType ?? null,
-          authenticated: Boolean(input.authenticated),
-          createdAt: now,
-          updatedAt: now,
-        }
-      },
+          .get() ??
+        null,
       { behavior: 'immediate' },
     )
   }
 
   listResourceSamples(runId: string): ResourceSampleRow[] {
-    const rows = this.session.client
-      .prepare(
-        `SELECT id, run_id AS runId, owner_persona AS ownerPersona, resource_key AS resourceKey,
-         collection_path AS collectionPath, resource_id AS resourceId, origin, endpoint, method,
-         media_type AS mediaType, authenticated, created_at AS createdAt, updated_at AS updatedAt
-       FROM resource_samples WHERE run_id = ?
-       ORDER BY collection_path ASC, resource_key ASC, created_at ASC`,
-      )
-      .all(runId) as Array<Omit<ResourceSampleRow, 'authenticated'> & { authenticated: number }>
-    return rows.map(row => ({ ...row, authenticated: Boolean(row.authenticated) }))
+    const t = tables.resourceSamples
+    return this.session.db
+      .select()
+      .from(t)
+      .where(eq(t.runId, runId))
+      .orderBy(asc(t.collectionPath), asc(t.resourceKey), asc(t.createdAt))
+      .all()
   }
 
   insertSecondOrderCanary(input: {

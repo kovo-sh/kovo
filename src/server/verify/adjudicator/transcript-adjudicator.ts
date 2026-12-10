@@ -5,13 +5,11 @@
  * JSON-RPC, WS/form) and ALL bug classes (Authz/Tenancy/RBAC/Anon, SSRF/OAST, Stored/DOM XSS,
  * Injection/File-Read/Redirect, Races/State).
  *
- * Reads the HMAC-signed `HostFactLog` (plus optional `CredentialProvenanceStore` for derived
- * API-key/signing-token contexts) and dispatches synchronously to the untouched pure confirmation
+ * Reads the HMAC-signed `HostFactLog` and dispatches synchronously to the untouched pure confirmation
  * kernel (`createKernel()`), eliminating `claims_missing` and single-hop `composite_stage_rejected`
  * while preserving fail-closed 0-FP precision on every clean twin.
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
-import type { CredentialProvenanceStore } from '../../core/auth/credential-provenance.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { HostFactLog, resolveCanonicalArm, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
@@ -66,19 +64,14 @@ interface RecordedExchangeProvenanceMeta {
   readonly injectedRequestDigests?: readonly string[]
 }
 /** Fact origin, else the host-recorded origin of the same exchangeId (never a guessed/default origin; '' when neither exists). */ const hostOriginOf = (f: Pick<HostExchangeFact, 'exchangeId' | 'origin'> | undefined, origins?: ReadonlyMap<string, string>): string => f?.origin?.trim() || (f && origins?.get(f.exchangeId)?.trim()) || ''
-/** Convert immutable `HostFactLog` entries into `RecordedRequestExchange[]` enriched with derived credential lineage. */
+/** Convert immutable `HostFactLog` entries into `RecordedRequestExchange[]` (host-recorded actor attribution only). */
 export function buildRecordedExchangesFromFactLog(
-  factLog: HostFactLog,
-  provenance?: CredentialProvenanceStore | null, exchangeOrigins?: ReadonlyMap<string, string>,
+  factLog: HostFactLog, exchangeOrigins?: ReadonlyMap<string, string>,
 ): RecordedRequestExchange[] {
   const out: RecordedRequestExchange[] = []
   for (const fact of factLog.orderedExchanges()) {
     const caps = fact.consumedCapabilities ?? (fact.consumedCapabilityId ? [fact.consumedCapabilityId] : undefined)
-    const resolved = provenance?.resolveFactActorProvenance({
-      actorPersona: fact.actor, actorTenant: fact.actorTenant, actorRole: fact.actorRole,
-      consumedCapabilities: caps, injectedRequestDigests: fact.injectedRequestDigests,
-    })
-    const persona = resolved?.effectivePersona ?? fact.actor ?? undefined
+    const persona = fact.actor ?? undefined
     const reqJson = parseJsonSafe(fact.rawRequestBody)
     const respJson = parseJsonSafe(fact.rawResponseBody) ?? extractNextActionFlightData(fact.responseHeaders, fact.rawResponseBody, fact.origin)
     const reqHeaders = { ...fact.requestHeaders }
@@ -98,41 +91,6 @@ export function buildRecordedExchangesFromFactLog(
     } as RecordedRequestExchange)
   }
   return out
-}
-
-/** Enrich existing `RecordedRequestExchange[]` with derived credential lineage (never mutates inputs). */
-function enrichRecordedExchangesWithProvenance(
-  exchanges: readonly RecordedRequestExchange[],
-  provenance?: CredentialProvenanceStore | null,
-  personas?: ReadonlyMap<string, ResolvedPersona>,
-): { exchanges: RecordedRequestExchange[]; personas: Map<string, ResolvedPersona> } {
-  const mergedPersonas = new Map<string, ResolvedPersona>(personas ?? [])
-  if (!provenance || provenance.size === 0) return { exchanges: [...exchanges], personas: mergedPersonas }
-  const enriched = exchanges.map(ex => {
-    const meta = ex as RecordedExchangeProvenanceMeta
-    const headerCaps = Object.values(ex.requestHeaders ?? {}).filter(v => typeof v === 'string' && v.startsWith('cap:'))
-    const allCaps = [...new Set([...(meta.consumedCapabilities ?? []), ...(meta.consumedCapabilityId ? [meta.consumedCapabilityId] : []), ...headerCaps])]
-    const resolved = provenance.resolveFactActorProvenance({
-      actorPersona: ex.persona ?? null, consumedCapabilities: allCaps,
-      derivedCredentialId: meta.derivedCredentialId ?? null, injectedRequestDigests: meta.injectedRequestDigests,
-    })
-    if (!resolved.effectivePersona) return ex
-    if (!mergedPersonas.has(resolved.effectivePersona) && resolved.lineage) {
-      mergedPersonas.set(resolved.effectivePersona, {
-        handle: resolved.effectivePersona, authKind: 'bearer',
-        ...(resolved.effectiveTenant ? { tenantRef: resolved.effectiveTenant } : {}),
-        ...(resolved.effectiveRole ? { privilege: resolved.effectiveRole as ResolvedPersona['privilege'] } : {}),
-      } as ResolvedPersona)
-    }
-    const preservedCaps = [...new Set([...allCaps, ...(meta.derivedCredentialId ? [meta.derivedCredentialId] : []), ...(resolved.derivedFromContextId ? [resolved.derivedFromContextId] : [])])]
-    const nextPersona = ex.persona && !isAnonActor(ex.persona) ? ex.persona : resolved.effectivePersona
-    return {
-      ...ex, persona: nextPersona,
-      ...(preservedCaps.length > 0 ? { consumedCapabilities: preservedCaps } : {}),
-      ...(meta.derivedCredentialId ?? resolved.derivedFromContextId ? { derivedCredentialId: meta.derivedCredentialId ?? resolved.derivedFromContextId! } : {}),
-    } as RecordedRequestExchange
-  })
-  return { exchanges: enriched, personas: mergedPersonas }
 }
 
 /** Build a `HostFactLog` from `RecordedRequestExchange[]` when caller did not already supply one. */
@@ -245,8 +203,8 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
     ?? (input.hostTranscript ? HostFactLog.fromTranscript(input.hostTranscript, { ...(input.runId ? { runId: input.runId } : {}), ...(input.policyContext?.signingKey ? { signingKey: input.policyContext.signingKey } : {}) }) : null)
   const baseExchanges = input.recordedExchanges && input.recordedExchanges.length > 0
     ? input.recordedExchanges
-    : (hydratedFactLog ? buildRecordedExchangesFromFactLog(hydratedFactLog, input.credentialProvenance, input.exchangeOrigins) : [])
-  const { exchanges, personas } = enrichRecordedExchangesWithProvenance(baseExchanges, input.credentialProvenance, input.personas)
+    : (hydratedFactLog ? buildRecordedExchangesFromFactLog(hydratedFactLog, input.exchangeOrigins) : [])
+  const exchanges = [...baseExchanges], personas = new Map<string, ResolvedPersona>(input.personas ?? [])
   const factLog = hydratedFactLog ?? buildFactLogFromRecordedExchanges(exchanges, personas, input.policyContext?.signingKey)
   const ordered = factLog.orderedExchanges()
   const personaRoster = [...new Set([...personas.keys(), ...ordered.map(f => f.actor ?? '').filter(a => !isAnonActor(a))])]
@@ -292,6 +250,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       oracle: targetOracle, ...(input.mode ? { mode: input.mode } : {}), recordedExchanges: exchanges, personas,
       ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(input.ownerExchangeId ? { ownerExchangeId: input.ownerExchangeId } : {}),
       ...(input.controlExchangeId ? { controlExchangeId: input.controlExchangeId } : {}),
+      ...(input.priorRunExchanges ? { priorRunExchanges: input.priorRunExchanges } : {}), // R305-GRANT-01 kernel veto
       ...(input.onSecondaryFkScanTruncated ? { onRscFlightTruncated: input.onSecondaryFkScanTruncated } : {}),
       ...(input.hostMintLedger ? { hostMintLedger: input.hostMintLedger } : {}),
       ...(input.scopedMintLedger ? { scopedMintLedger: input.scopedMintLedger } : {}),
@@ -483,8 +442,8 @@ export async function adjudicateTranscriptWithChoreography(input: AdjudicateWith
       : null)
   const baseExchanges = input.recordedExchanges && input.recordedExchanges.length > 0
     ? input.recordedExchanges
-    : (hydratedFactLog ? buildRecordedExchangesFromFactLog(hydratedFactLog, input.credentialProvenance, input.exchangeOrigins) : [])
-  const { exchanges, personas } = enrichRecordedExchangesWithProvenance(baseExchanges, input.credentialProvenance, input.personas)
+    : (hydratedFactLog ? buildRecordedExchangesFromFactLog(hydratedFactLog, input.exchangeOrigins) : [])
+  const exchanges = [...baseExchanges], personas = new Map<string, ResolvedPersona>(input.personas ?? [])
   const factLog = hydratedFactLog ?? buildFactLogFromRecordedExchanges(exchanges, personas, input.policyContext?.signingKey)
   return runChoreographedAdjudication({
     baseInput: { ...input, factLog, recordedExchanges: undefined, personas }, factLog, personas, adjudicate: adjudicateTranscript,
@@ -500,7 +459,7 @@ export async function adjudicateTranscriptWithChoreography(input: AdjudicateWith
  */
 export async function executeExperimentPlan(params: {
   readonly plan: ExperimentPlan; readonly transport: ExperimentBrokerTransport; readonly personas: ReadonlyMap<string, ResolvedPersona>
-  readonly credentialProvenance?: CredentialProvenanceStore | null; readonly policyContext?: TerminalOraclePolicyContext
+  readonly policyContext?: TerminalOraclePolicyContext
   readonly kernel?: BoundKernel; readonly autoChoreograph?: boolean; readonly kisSink?: V11KisSink
   readonly privilegedWitnessCandidates?: readonly ExperimentArm[]; readonly baselineCollectionCandidates?: readonly ExperimentArm[]
   readonly victimSeedCandidates?: readonly ExperimentArm[]
@@ -522,8 +481,7 @@ export async function executeExperimentPlan(params: {
     const binder = createdObjects.forPass(passIndex, (plan.hostMintLedger ?? []).map(m => m.canary))
     for (const plannedArm of plan.arms) {
       const arm = binder.shape(plannedArm)
-      const resolvedProv = arm.derivedCredentialId ? params.credentialProvenance?.resolveLineage(arm.derivedCredentialId) : null
-      const effectivePersona = arm.principalId ?? resolvedProv?.rootPersona ?? null
+      const effectivePersona = arm.principalId ?? null
       const actorFacts = experimentActorFacts(isAnonActor(effectivePersona) ? null : effectivePersona, personas)
       const factArm: ImpactStep['arm'] = arm.role === 'anon_control' || arm.role === 'denied_control' || arm.role === 'privileged_control' || arm.role === 'before_readback' || arm.role === 'after_readback'
         ? 'control' : arm.role === 'victim_setup' ? 'setup' : 'probe'
@@ -560,7 +518,7 @@ export async function executeExperimentPlan(params: {
       bugClass: plan.bugClass, ...(plan.mode ? { mode: plan.mode } : {}), ...(plan.vulnClassHint ? { vulnClassHint: plan.vulnClassHint } : {}),
       factLog, personas, ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(ownerExchangeId ? { ownerExchangeId } : {}),
       ...(controlExchangeId ? { controlExchangeId } : {}), ...(plan.hostMintLedger ? { hostMintLedger: plan.hostMintLedger } : {}),
-      ...(plan.hostRolePremises ? { hostRolePremises: plan.hostRolePremises } : {}), credentialProvenance: params.credentialProvenance ?? null,
+      ...(plan.hostRolePremises ? { hostRolePremises: plan.hostRolePremises } : {}),
       ...(params.policyContext ? { policyContext: params.policyContext } : {}), ...(params.kernel ? { kernel: params.kernel } : {}), ...(params.kisSink ? { kisSink: params.kisSink } : {}), ...(plan.flowCanary ? { v11Claim: { oracle: 'flow_canary', canary: plan.flowCanary, seedExchangeId: seedExchangeId ?? '', probeExchangeId: terminalExchangeId ?? '', anonControlExchangeId: controlExchangeId ?? '' } } : {}),
     }
     if (!enableChoreo) return adjudicateTranscript(adjudicateInput)

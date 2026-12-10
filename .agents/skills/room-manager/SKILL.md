@@ -42,7 +42,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## 3. User decisions, cross-room & secrets protocol
 
 - **Action cards:** one cohesive unfenced `<pino-action>` per independent decision, `supersedes` / `<pino-action-close>` → [`rules/pino-action-cards.md`](rules/pino-action-cards.md)
-- **Human-only decisions (NEVER set `recommended`):** irreversible actions, Harness Design Laws / compaction / KV-prefix / concurrency / turn gating, proposed non-budget caps, room creation, trajectory pivots → [`rules/human-only-decisions.md`](rules/human-only-decisions.md)
+- **Human-only decisions (NEVER set `recommended`):** irreversible actions, edits to Harness Design Laws or introducing/expanding/weakening compaction / KV-prefix mutation / static concurrency cages / rigid turn-phase gating (bug fixes & Law-enforcing cleanups run autonomously), proposed non-budget caps, room creation, trajectory pivots → [`rules/human-only-decisions.md`](rules/human-only-decisions.md)
 - **Neutral questions:** answer factual/diagnostic questions and stop; card any direction change first → [`rules/neutral-questions.md`](rules/neutral-questions.md)
 - **Cross-room handoffs:** self-contained `@<slug>` paragraph + verbatim `> [User]: "…"` quote, backtick prose mentions, 1-hop ceiling → [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md)
 - **Room spin-offs:** propose via one unfenced `<pino-room>` block; never create rooms yourself → [`rules/room-spinoffs.md`](rules/room-spinoffs.md)
@@ -65,6 +65,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - Start with a one-line verdict or status.
 - Use `##` headings for anything longer than a screen.
 - Put more than 3 parallel items in a list or table, and statuses in a Status column (Pino turns them into chips).
+- List 2+ branches/tasks as bullets, one per line: ``- `slug` — short note`` (Pino shows title, status and time); don't run them together in a sentence.
 - Key numbers: ONE short line, e.g. `<pino-facts>2 landed · 7 running · 1 failed</pino-facts>` — 2–6 items of ≤ 40 chars separated by `·`; never a list or sentences (use a normal list or a Status table for those).
 - Use `> [!VERDICT]` or `**Verdict:**` for conclusions.
 - Keep paragraphs to 3 sentences or fewer.

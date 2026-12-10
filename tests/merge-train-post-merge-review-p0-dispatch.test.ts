@@ -156,6 +156,8 @@ describe('post-merge P0 auto-dispatch', () => {
         '--auto-merge',
         '--auto-repair',
         '1',
+        '--merge-priority',
+        'critical',
       ],
     ])
     assert.equal(sp.calls[0]!.cwd, env.repo)
@@ -363,6 +365,12 @@ describe('P0 dispatch + status (real processes)', () => {
     )
     const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
     assert.deepEqual(argv.slice(0, 2), ['--stream', `fix-p0-${id}`])
+    const lane = argv.indexOf('--merge-priority')
+    assert.deepEqual(
+      argv.slice(lane, lane + 2),
+      ['--merge-priority', 'critical'],
+      'P0 fix-forwards ride the critical lane',
+    )
 
     const stateEnv = {
       ...hermetic,
