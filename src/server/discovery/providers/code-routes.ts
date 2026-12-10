@@ -21,7 +21,12 @@ import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRec
 
 const CODE_ROUTES_PROVIDER_ID = 'code-routes'
 
-const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, UniversalParamLocation>> = { path: 'path', query: 'query', body: 'json', input: 'json' }
+const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, UniversalParamLocation>> = {
+  path: 'path',
+  query: 'query',
+  body: 'json',
+  input: 'json',
+}
 
 export interface CodeRoutesSource {
   /** Repository root (walked only when `files` is absent). */
