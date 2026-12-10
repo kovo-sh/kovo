@@ -393,6 +393,8 @@ export type BrokerLoadEventKind =
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
   | 'broker.aggregate_cap_wait'
+  | 'broker.quiesce.race_exclusive_grants'
+  | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 
 export interface BrokerLoadEvent {
@@ -747,8 +749,6 @@ export type OriginHealth = {
   tokens: number
   lastRefill: number
   inFlight: number
-  /** R2-H-19: Owner-scoped batch/race lock with TTL so a stalled burst can never leak permanently. */
-  batchLock?: { owner: string; expiresAt: number } | undefined
   /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
   adaptiveRps?: number | undefined
   retryAfterUntil?: number | undefined

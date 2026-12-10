@@ -1,5 +1,5 @@
 /**
- * Request-broker circuit layer: aggregate (apex / IP) rate buckets, synchronized-batch locks, and
+ * Request-broker circuit layer: aggregate (apex / IP) rate buckets, the run's origin quiesce barrier, and
  * origin/route circuit breakers with exponential half-open backoff.
  *
  * Split out of `broker-admission.ts` (behavior-preserving, verbatim moves; `private` -> `protected`
@@ -17,10 +17,11 @@ import {
 } from '../../target-load-policy.ts'
 import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
 import { BrokerJarBase } from './broker-jar.ts'
+import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
+import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
   type AggregateRateBucket,
   BrokerCircuitOpen,
-  BrokerDenied,
   type OriginHealth,
   routeCircuitKey,
   type RouteHealth,
@@ -49,8 +50,25 @@ export function computeTokenWaitMs(tokens: number, rps: number): number {
   return tokens < 1 ? Math.min(250, Math.max(20, Math.ceil(((1 - tokens) / rps) * 1000))) : 0
 }
 
-/** Aggregate-bucket, batch-lock, and circuit-breaker layer of `RequestBroker`. */
+/** One origin lane a broker hop/burst entered at the run's origin quiesce barrier. */
+export interface QuiesceEntry {
+  readonly origin: string
+  readonly leaseToken: string
+  readonly ownLease: boolean
+  readonly hop: OriginQuiesceHop
+  readonly lockWaitMs: number
+}
+
+/** Aggregate-bucket, origin quiesce, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerCircuitBase extends BrokerJarBase {
+  /**
+   * The run's ONE origin quiesce seam shared by every broker wire lane (H1/H2 hops, race, batch, WS); `RequestBroker`
+   * disposes it in `disposeRun`.
+   */
+  protected readonly originQuiesce = new BrokerOriginQuiesce()
+  /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
+  private readonly exclusiveOriginHolds = new Map<string, number>()
+
   private isAggregateKeyReferenced(kind: AggregateBucketKind, key: string): boolean {
     for (const runKinds of this.activeAggregateKeysByRun.values()) {
       if (runKinds.get(kind)?.has(key)) return true
@@ -164,45 +182,97 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     return key ? (this.aggregateBuckets.ip.get(key)?.inFlight ?? 0) : 0
   }
 
-  protected isBatchLockActive(state: OriginHealth, now = this.now()): boolean {
-    if (!state.batchLock) return false
-    if (state.batchLock.expiresAt <= now) {
-      state.batchLock = undefined
-      return false
-    }
-    return true
-  }
-
-  protected acquireBatchLock(
-    origin: string,
-    defaultRps: number,
-    owner: string,
-    ttlMs: number,
-  ): void {
-    const state = this.health(origin, defaultRps)
-    const now = this.now()
-    if (this.isBatchLockActive(state, now)) {
-      throw new BrokerDenied(`Another synchronized batch is already running for ${origin}.`)
-    }
-    state.batchLock = { owner, expiresAt: now + Math.max(1, ttlMs) }
-  }
-
-  protected releaseBatchLock(origin: string, owner: string): void {
-    const state = this.origins.get(origin)
-    if (state?.batchLock?.owner === owner) {
-      state.batchLock = undefined
-    }
-  }
-
   /** Read-only per-origin in-flight slot count (diagnostics/tests). */
   getOriginInFlight(origin: string): number {
     return this.origins.get(origin)?.inFlight ?? 0
   }
 
-  /** Read-only per-origin batch lock state respecting owner TTL (diagnostics/tests). */
-  isOriginBatchLocked(origin: string): boolean {
-    const state = this.origins.get(origin)
-    return state ? this.isBatchLockActive(state) : false
+  /**
+   * True while this broker holds an `EXCLUSIVE_PROVE` origin quiesce window for a race / batch burst on `origin`
+   * (route throttling treats a 429 inside it as self-induced; diagnostics/tests read it too).
+   */
+  isOriginExclusivelyHeld(origin: string): boolean {
+    return (this.exclusiveOriginHolds.get(origin) ?? 0) > 0
+  }
+
+  /**
+   * C47-MWPI: enter the run's ONE origin quiesce barrier for every origin of a hop/burst (sorted, so overlapping bursts
+   * never deadlock). An explicit caller `leaseToken` is re-entered (its exclusive hold yields a reentrant grant);
+   * otherwise the broker opens and releases its own lease. `EXCLUSIVE_PROVE` holds also mark the origin exclusively
+   * held until `release()`. Refusals (`wait_timeout` / `aborted` / `barrier_disposed` / lease mismatch) fail closed
+   * before any byte leaves and unwind every lane already entered.
+   */
+  protected async enterOriginQuiesce(input: {
+    readonly runKey: string
+    readonly origins: readonly string[]
+    readonly mode: 'EXCLUSIVE_PROVE' | 'EXPLORE_MUTATION'
+    readonly mutating: boolean
+    /** Caller lease re-entered on every origin (`BrokerHttpRequest.leaseToken`); `null` = broker-owned leases. */
+    readonly leaseToken: string | null
+    readonly workerId: string
+    readonly signal: AbortSignal
+    /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
+    readonly event: {
+      readonly kind: 'broker.quiesce.race_exclusive_grants' | 'broker.quiesce.ws_gated'
+      readonly targetClass: (origin: string) => TargetClass
+      readonly reason: string
+      readonly storage: SecondOrderStore | undefined
+    }
+  }): Promise<{ readonly entered: readonly QuiesceEntry[]; release(): void }> {
+    const barrier = this.originQuiesce.forRun(input.runKey)
+    const entered: QuiesceEntry[] = []
+    const release = (): void => {
+      for (const entry of entered.splice(0).reverse()) {
+        entry.hop.release()
+        if (input.mode === 'EXCLUSIVE_PROVE') this.dropExclusiveHold(entry.origin)
+        if (entry.ownLease) releaseHopLease(barrier, entry.leaseToken)
+      }
+    }
+    try {
+      for (const origin of [...new Set(input.origins)].sort()) {
+        const { workerId } = input
+        const leaseToken = input.leaseToken ?? barrier.openLease({ origin, workerId })
+        const ownLease = input.leaseToken === null
+        const base = { origin, leaseToken, workerId, signal: input.signal }
+        let hop: OriginQuiesceHop
+        try {
+          hop = await barrier.enterHop(
+            input.mode === 'EXCLUSIVE_PROVE'
+              ? { ...base, mode: 'EXCLUSIVE_PROVE', mutating: input.mutating }
+              : { ...base, mode: 'EXPLORE_MUTATION' },
+          )
+        } catch (err) {
+          if (ownLease) releaseHopLease(barrier, leaseToken)
+          throw err
+        }
+        const { lockWaitMs } = barrier.snapshotLease(leaseToken)
+        entered.push({ origin, leaseToken, ownLease, hop, lockWaitMs })
+        const { kind, targetClass, reason, storage } = input.event
+        const runId = input.runKey === 'default' ? null : input.runKey
+        const owner = ownLease ? 'broker lease' : 'caller lease'
+        const event = {
+          kind,
+          runId,
+          origin,
+          targetClass: targetClass(origin),
+          waitMs: Math.round(lockWaitMs),
+        }
+        this.emitLoadEvent({ ...event, reason: `${reason} (${owner})` }, storage)
+        if (input.mode === 'EXCLUSIVE_PROVE') {
+          this.exclusiveOriginHolds.set(origin, (this.exclusiveOriginHolds.get(origin) ?? 0) + 1)
+        }
+      }
+    } catch (err) {
+      release()
+      throw err
+    }
+    return { entered: [...entered], release }
+  }
+
+  private dropExclusiveHold(origin: string): void {
+    const remaining = (this.exclusiveOriginHolds.get(origin) ?? 0) - 1
+    if (remaining > 0) this.exclusiveOriginHolds.set(origin, remaining)
+    else this.exclusiveOriginHolds.delete(origin)
   }
 
   /** Origin-wide circuit (connection resets/timeouts/global 502–504 & 520–526/429 exhaustion). */

@@ -128,14 +128,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const retryAfter = parseRetryAfterSeconds(meta?.headers, now)
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta?.routeTemplate
-      const scope = this.recordRouteThrottle(
-        origin,
-        state,
-        routeTemplate,
-        retryAfter,
-        now,
-        windowMs,
-      )
+      const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
       if (scope === 'origin') {
         if (retryAfter !== undefined && retryAfter > 0)
           state.retryAfterUntil = now + retryAfter * 1000
@@ -267,14 +260,13 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
    */
   private recordRouteThrottle(
     origin: string,
-    state: OriginHealth,
     route: RouteScope | undefined,
     retryAfterSec: number | undefined,
     now: number,
     windowMs: number,
   ): ThrottleScope {
     this.pruneRouteThrottles(now, windowMs)
-    const exclusiveHolder = this.isBatchLockActive(state, now)
+    const exclusiveHolder = this.isOriginExclusivelyHeld(origin)
     if (route === undefined) {
       return resolveThrottleScope({
         exclusiveHolder,

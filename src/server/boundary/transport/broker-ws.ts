@@ -711,7 +711,24 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
         wsHeaders = { ...cleanHeaders, ...(resolvedPersonaHeaders ?? {}) }
       },
       'rate-limit-lease': async ctx => {
-        ctx.hop.release = await this.admitWithinBudget(
+        // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
+        // and counts as an in-flight origin mutation until its hop releases.
+        const quiesce = await this.enterOriginQuiesce({
+          runKey: wsScopeRunKey,
+          origins: [initialOrigin],
+          mode: 'EXPLORE_MUTATION',
+          mutating: true,
+          leaseToken: null,
+          workerId: 'broker:ws',
+          signal: deadline,
+          event: {
+            kind: 'broker.quiesce.ws_gated',
+            targetClass: () => wsTargetClass,
+            reason: 'WebSocket upgrade admitted at the origin quiesce barrier',
+            storage: grant.storage,
+          },
+        })
+        const releaseSlot = await this.admitWithinBudget(
           initialOrigin,
           boundSignal(ctx),
           deadline,
@@ -731,7 +748,11 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
                 admissionBudgetMs: timeoutMs,
               },
             ),
-        )
+        ).catch((err: unknown) => {
+          quiesce.release()
+          throw err
+        })
+        ctx.hop.release = () => (releaseSlot(), quiesce.release())
         deadline = AbortSignal.any([boundSignal(ctx), AbortSignal.timeout(timeoutMs + 2_000)]) // wire clock starts after admission
         const sessionMode = Boolean(req.turns?.length) && this.options.wsSessionEnabled === true
         ctx.hop.method = 'WS'
