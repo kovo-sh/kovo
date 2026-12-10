@@ -8,7 +8,6 @@ import { DevicesIcon, DevicesSessionModal } from '../settings/DevicesSessionModa
 import { middleTruncate, projectDisambiguators } from '../shell/AppShell.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { HintTooltip, TooltipProvider, useMouseHoverHighlight } from '../ui/tooltip.tsx'
-import { confirmedLeadsLabel, runLeadsCount } from '../../report-summary.ts'
 import { useRun, useVerdict } from './data.tsx'
 import { useDecisions } from './decisions.tsx'
 import { KbdGroup } from './display.tsx'
@@ -139,12 +138,6 @@ export function QueueRailBadge({
 }
 
 /** Namesake projects among the rail's runs get a short-id suffix (run rows carry no hosts). */
-/** Confirmed count when the run summary carries one (Wave 1); `null` hides the badge rather than show a raw total. */
-function railConfirmedCount(r: object): number | null {
-  const n = (r as { confirmedCount?: unknown }).confirmedCount
-  return typeof n === 'number' && Number.isFinite(n) ? n : null
-}
-
 export function railProjectDisambiguators(runs: readonly { projectId: string; projectName: string }[]): Map<string, string> {
   const seen = new Map<string, { id: string; name: string }>()
   for (const r of runs) if (!seen.has(r.projectId)) seen.set(r.projectId, { id: r.projectId, name: r.projectName })
@@ -287,14 +280,10 @@ export function Rail({ drawer = false, drawerOpen = false, onDrawerClose }: {
     >
       <span className="inline-flex size-3.5 flex-none items-center justify-center pt-[3px]"><StatusGlyph status={r.status} /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="truncate text-inherit">{runLabel(r.goal)}</span>
+        <span className="truncate text-inherit">{runLabel(r.goal, active ? detail.run.label : null)}</span>
         <span className="flex gap-1.5 overflow-hidden whitespace-nowrap text-[11.5px] leading-4 text-fg-subtle">
           <span className="num" suppressHydrationWarning>{fmtAgo(r.createdAt)}</span>
           <span>{runStatusLabel(r.status)}</span>
-          {/* Confirmed vs leads only when the summary carries them; a raw total would count leads as findings. */}
-          {railConfirmedCount(r) !== null && <span className="num ml-auto truncate">
-            {confirmedLeadsLabel(railConfirmedCount(r) ?? 0, runLeadsCount(r))}
-          </span>}
         </span>
       </span>
     </Link>

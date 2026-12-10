@@ -15,16 +15,17 @@ import { canonicalBoardHandles, maxBoardBodyLength, parseBoardMentions, speciali
 import type { BoardMessageKind } from '../../domain.ts'
 import { boardRoleLabels, boardStateMeta } from '../run-state.ts'
 import { Dropdown } from './controls.tsx'
-import { useRun, useRunModel } from './data.tsx'
+import { iterativeMin, useRun, useRunModel } from './data.tsx'
 import { ACTIONS, approvalCommand, useDecisions } from './decisions.tsx'
 import { Kbd } from './display.tsx'
-import { approvalDecisionCopy, cap, capF, fmtDay, fmtTime, host, plural, short, words } from './format.ts'
+import { approvalDecisionCopy, cap, capF, fmtDay, fmtTime, host, plural, words } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
 import { Icon } from './icons.tsx'
 import { useShortcuts } from './keyboard.tsx'
-import { PHASE_LABEL, runStatusLabel, stLabel } from './meta.ts'
+import { PHASE_LABEL, runStatusLabel } from './meta.ts'
 import { isApprovalExpired } from './model.ts'
 import type { Approval, Detail, Message } from './model.ts'
+import { MessageBody, RefDetail, type RefKind } from './board-refs.tsx'
 import { useLinks, useNav } from './nav.tsx'
 import { useToast } from './toast.tsx'
 import { cn, runBtn, runDdItem, runIconBtn } from './tw.ts'
@@ -33,7 +34,6 @@ import { LocalTime, localDayKey, useHydrated } from './turn-format.ts'
 type BoardMessage = Detail['boardMessages'][number]
 type BoardMember = Detail['boardMembers'][number]
 type Filter = 'all' | 'approvals' | 'verdicts' | string
-type RefKind = 'fact' | 'exchange' | 'finding' | 'step'
 
 const FILTERS: [Filter, string][] = [['all', 'All'], ['approvals', 'Approvals'], ['verdicts', 'Verdicts']]
 
@@ -127,14 +127,17 @@ export function buildMentionHandles(members: readonly Pick<BoardMember, 'handle'
   ])].filter(h => !NON_WAKEABLE_BOARD_HANDLES.has(h))
 }
 
-/** Decide whether an operator board submission should go to the coordinator thread (`message`) or peer board (`board_post`). */
+/**
+ * Decide whether an operator board submission should go to the coordinator thread (`message`) or peer board (`board_post`).
+ * Never truncates: the composer blocks over-long peer posts and the command schema stays the only length enforcer.
+ */
 export function composerCommandForText(content: string, rawText: string) {
   const mentions = parseBoardMentions(rawText)
   const targetsCoordinator = mentions.length === 0 || mentions.includes('coordinator') || mentions.includes('all')
   if (targetsCoordinator) {
     return { action: 'message' as const, message: content }
   }
-  return { action: 'board_post' as const, body: content.slice(0, maxBoardBodyLength), mentions }
+  return { action: 'board_post' as const, body: content, mentions }
 }
 
 /** One approval row: method · host/path, then ✓ / ✕ (or the decision with Undo / Expired). */
@@ -284,63 +287,6 @@ function AgentsDropdown({ members, filter, setFilter }: { members: BoardMember[]
 }
 
 // ---------------------------------------------------------------- timeline items
-
-function MessageBody({ text, muted, tainted }: { text: string; muted?: boolean; tainted?: boolean }) {
-  const long = text.length > 320
-  const [open, setOpen] = useState(false)
-  return <>
-    <div className={cn(
-      'mt-0.5 whitespace-pre-wrap break-words text-[12.5px] leading-[19px]',
-      tainted ? 'text-fg-subtle line-through decoration-fg-faint' : muted ? 'text-fg-subtle' : 'text-fg-muted',
-      long && !open && 'line-clamp-4',
-    )}>
-      {text}
-    </div>
-    {long && <button type="button" className={cn(runBtn({ variant: 'link', size: 'none' }), 'mt-0.5')} onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show more'}</button>}
-  </>
-}
-
-/** Inline detail for a referenced fact / exchange / finding / step, with a cross-link. */
-function RefDetail({ kind, id }: { kind: RefKind; id: string }) {
-  const model = useRunModel()
-  const links = useLinks()
-  const nav = useNav()
-  const linkClass = cn(runBtn({ variant: 'link', size: 'none' }), 'mt-1 flex items-start justify-start gap-1.5 text-left')
-  let body: ReactNode
-  if (kind === 'fact') {
-    const f = model.factById.get(id)
-    const w = f ? model.workerById.get(f.assignmentId) : undefined
-    body = f ? <>
-      <b className="font-medium text-fg">{f.kind} · <span className="font-mono text-[12px]">{host(f.origin)}</span></b>
-      <p className="m-0 mt-0.5 text-fg-muted">{f.summary}{f.tainted ? ' (tainted by scope revocation)' : ''}</p>
-      {w && <button type="button" className={linkClass} onClick={() => links.worker(w.id)}><Icon name="workflow" />Recorded by {w.title}</button>}
-    </> : <p className="m-0 text-fg-subtle">Fact {short(id)} is not loaded in this run.</p>
-  } else if (kind === 'exchange') {
-    const x = model.exchangeById.get(id)
-    body = <>
-      {x ? <><b className="font-mono text-[12px] font-medium text-fg">{x.method} {host(x.origin)}{x.pathAndQuery}</b><p className="m-0 mt-0.5 text-fg-muted">HTTP {x.status} · {x.mediaType || 'unknown type'} · {x.personaHandle ?? 'anonymous'}</p></>
-        : <p className="m-0 text-fg-subtle">Exchange {short(id)} is outside the loaded window; it opens by id.</p>}
-      <button type="button" className={linkClass} onClick={() => links.exchange(id)}><Icon name="exchanges" />Open in Exchanges</button>
-    </>
-  } else if (kind === 'finding') {
-    const f = model.findingById.get(id)
-    body = f ? <>
-      <b className="font-medium text-fg">{f.title}</b>
-      <p className="m-0 mt-0.5 text-fg-muted">{stLabel(f.status)} · {f.severity}{f.category ? ' · ' + f.category : ''}</p>
-      <button type="button" className={linkClass} onClick={() => links.finding(f.id)}><Icon name="findings" />Open finding</button>
-    </> : <p className="m-0 text-fg-subtle">Finding {short(id)} is not loaded.</p>
-  } else {
-    const s = model.stepById.get(id)
-    body = s ? <>
-      <b className="font-medium text-fg">Step #{s.seq} · {s.title}</b>
-      <p className="m-0 mt-0.5 text-fg-muted">{stLabel(s.status)} · {s.hypothesis}</p>
-      <button type="button" className={linkClass} onClick={() => s.assignedWorkerId ? links.worker(s.assignedWorkerId) : nav.open('workflow', { kind: 'step', id: s.id })}>
-        <Icon name="workflow" />Open in Workflow
-      </button>
-    </> : <p className="m-0 text-fg-subtle">Chain step {short(id)} is not loaded.</p>
-  }
-  return <div className="mt-1.5 rounded-[7px] bg-sunk px-2.5 py-2 text-[12px] leading-[18px] shadow-[inset_0_0_0_1px_var(--line)] [overflow-wrap:anywhere]" data-testid="board-ref-detail">{body}</div>
-}
 
 function Avatar({ role, children }: { role: 'op' | 'co' | ''; children: ReactNode }) {
   return <span className={cn(
@@ -496,7 +442,7 @@ export function BoardPane() {
   const handles = useMemo(() => buildMentionHandles(members), [members])
   const options = mention ? handles.filter(h => h.startsWith(mention.query)).slice(0, 10) : []
 
-  const boardStart = board.length ? Math.min(...board.map(m => m.createdAt)) : Infinity
+  const boardStart = iterativeMin(board.map(m => m.createdAt))
   const items = useMemo(() => {
     const thread: Message[] = (workerMsgs ? model.coordinatorMessages.concat(model.workerMessages) : model.coordinatorMessages)
       .filter(m => !(m.role === 'operator' && m.createdAt >= boardStart - 1000))
@@ -568,17 +514,21 @@ export function BoardPane() {
       el.setSelectionRange(at, at)
     })
   }
+  const draftText = draft.trim()
+  const draftContent = ctx ? `[About: ${ctx.label}]\n${draftText}` : draftText
+  const draftCommand = draftText ? composerCommandForText(draftContent, draftText) : null
+  const boardBodyLength = draftCommand?.action === 'board_post' ? draftCommand.body.length : null
+  const boardOverLimit = boardBodyLength !== null && boardBodyLength > maxBoardBodyLength
   const submit = () => {
-    const text = draft.trim()
-    if (!text) return
-    const content = ctx ? `[About: ${ctx.label}]\n${text}` : text
+    if (!draftCommand || boardOverLimit) return
+    const text = draftText
+    const content = draftContent
     const id = crypto.randomUUID()
     forceScrollRef.current = true
     setOutbox(o => [...o, { id, content, at: Date.now(), ctx: ctx?.label }])
     setDraft('')
     setMention(null)
-    const command = composerCommandForText(content, text)
-    send(command).catch(() => {
+    send(draftCommand).catch(() => {
       setOutbox(o => o.filter(m => m.id !== id))
       setDraft(text)
       toast.show('Message not sent', { tone: 'error', sub: 'Your draft is back in the composer.' })
@@ -806,13 +756,18 @@ export function BoardPane() {
           <div className="flex items-center gap-2 text-[11.5px] text-fg-subtle">
             <span>{model.needsModel || !detail.hasModel ? 'Replies wait for a connected model' : '@ directs a specialist'}</span>
             <span className="flex-1" />
+            {boardBodyLength !== null && <span
+              className={cn('num', boardOverLimit && 'font-medium text-danger')}
+              title={`@specialist posts are capped at ${maxBoardBodyLength} characters (including any [About: …] context)`}
+              data-testid="board-composer-counter"
+            >{boardBodyLength}/{maxBoardBodyLength}</span>}
             <Kbd>↵</Kbd>
             <button
               type="button"
               className={cn(runIconBtn({ size: 'xs' }), 'text-fg-muted')}
               title="Send (↵ · ⇧↵ for a new line)"
               aria-label="Send message"
-              disabled={!draft.trim()}
+              disabled={!draftCommand || boardOverLimit}
               onClick={submit}
             >
               <Icon name="arrowUp" />
