@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -31,16 +31,25 @@ function childEnv(): NodeJS.ProcessEnv {
   return env
 }
 
-/** REAL-CLI child run: exit code + the `--out` scorecard. */
-function cliChild(args: readonly string[]): Promise<{ code: number; card: Scorecard }> {
+/**
+ * REAL-CLI child run: exit code + the `--out` scorecard. The child dies with the case: the test's abort signal
+ * (case timeout) SIGKILLs it, and the IPC channel makes the CLI exit if this file's process is killed outright, so
+ * a timed-out run never keeps burning CPU as an orphan past its budget.
+ */
+function cliChild(t: TestContext, args: readonly string[]): Promise<{ code: number; card: Scorecard }> {
   const out = join(work, `card-${Math.random().toString(36).slice(2)}.json`)
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [CLI, ...args, '--out', out], {
       cwd: REPO,
       env: childEnv(),
-      stdio: ['ignore', 'ignore', 'ignore'],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      signal: t.signal,
+      killSignal: 'SIGKILL',
     })
-    child.on('error', fail)
+    after(() => void child.kill('SIGKILL'))
+    child.on('error', error => {
+      if (error.name !== 'AbortError') fail(error)
+    })
     child.on('close', code => {
       let card = {} as Scorecard
       try {
@@ -53,15 +62,15 @@ function cliChild(args: readonly string[]): Promise<{ code: number; card: Scorec
   })
 }
 
-// K=3 full Execution runs in one child (~13s standalone). It owns this whole file, so its case budget sits just
-// inside the 55s file budget; CI doubles both (run-fast-tests.sh CI_TIMEOUT_SCALE).
+// K=3 full Execution runs in one child (~2s standalone; slower only under gate CPU contention). It owns this
+// whole file, so its case budget sits just inside the 55s file budget; CI doubles both (run-fast-tests.sh CI_TIMEOUT_SCALE).
 const DETERMINISM_BUDGET_MS =
   52_000 * (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true' ? 2 : 1)
 test(
   'run --verify-determinism 3: K/K byte-identical tape SHA-256, 0 confirmed, invariants green',
   { timeout: DETERMINISM_BUDGET_MS },
-  async () => {
-    const { code, card } = await cliChild([
+  async t => {
+    const { code, card } = await cliChild(t, [
       'run',
       ...['--policy', 'adversarial-liar', '--seed', '3'],
       '--verify-determinism',

@@ -603,5 +603,12 @@ export async function main(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  // Parent liveness: a node parent that opened an IPC channel owns this process. Its death by any signal (SIGKILL
+  // included, when no teardown hook runs) disconnects the channel, which is treated as SIGTERM: `serve` shuts down
+  // cleanly, `run`/`soak` terminate, never an orphan. The unref'd channel never keeps the event loop alive.
+  if (process.channel) {
+    process.channel.unref()
+    process.once('disconnect', () => void process.kill(process.pid, 'SIGTERM'))
+  }
   main(process.argv.slice(2)).then(code => void (process.exitCode = code))
 }
