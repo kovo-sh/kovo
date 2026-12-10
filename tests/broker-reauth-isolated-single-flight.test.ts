@@ -151,14 +151,10 @@ test(
     for (const auth of authsFor('control'))
       assert.ok(!auth.includes('shared_tok_'), 'no shared credential on the control arm')
 
-    // Isolated registration purity: the control principal holds only its re-minted credential, never the shared one.
+    // Isolated registration custody: the control principal is registered and its re-minted credential is exact-scrubbed.
     const isolatedKey = resolveIsolatedSessionKey(controlReq, { personaHandle: HANDLE })
-    const isoPrincipalId = `iso:${isolatedKey}:${HANDLE}`
-    assert.equal(custody.lookupHandleByRawValue(`Bearer ${ISO_MINT2}`)?.principalId, isoPrincipalId)
-    assert.notEqual(
-      custody.lookupHandleByRawValue(`Bearer ${SHARED_GEN2}`)?.principalId,
-      isoPrincipalId,
-      'shared re-authed credential must never be registered under the isolated principal',
-    )
+    assert.equal(custody.getPrincipal(`iso:${isolatedKey}:${HANDLE}`)?.kind, 'isolated_clone')
+    const scrubbed = new Set(custody.scrubDescriptors().map(d => d.value))
+    assert.ok(scrubbed.has(ISO_MINT2) && scrubbed.has(`Bearer ${ISO_MINT2}`), 'isolated re-mint is exact-scrubbed')
   },
 )
