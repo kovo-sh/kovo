@@ -311,9 +311,20 @@ test('R4-C-6: 400 validation-error control rejects Variant B; anonymous 401 same
   assert.equal(bad400Proof.confirmed, false)
   assert.equal(bad400Proof.rejectedBy, 'signed_url_control_not_auth_denied')
 
-  const ok401Rpc = await rpcCall(rpc, 'prove.signedUrlMint', {
+  // A probe-only header (indistinguishable from a probe-only API key) cannot explain away the 401 control.
+  const probeOnlyHeaderRpc = await rpcCall(rpc, 'prove.signedUrlMint', {
     control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
     probe: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1', 'x-bypass-auth': '1' }, body: { filename: 'report.json' } },
+  })
+  assert.equal(probeOnlyHeaderRpc.ok, true)
+  const probeOnlyHeaderProof = probeOnlyHeaderRpc.result as { confirmed: boolean; rejectedBy: string }
+  assert.equal(probeOnlyHeaderProof.confirmed, false)
+  assert.equal(probeOnlyHeaderProof.rejectedBy, 'signed_url_control_request_plane_mismatch')
+
+  // Fail-open on omission: the anonymous probe drops the header the denied control carried and still mints.
+  const ok401Rpc = await rpcCall(rpc, 'prove.signedUrlMint', {
+    control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
+    probe: { path: '/api/upload-token', method: 'POST', headers: {}, body: { filename: 'report.json' } },
   })
   assert.equal(ok401Rpc.ok, true)
   const ok401Proof = ok401Rpc.result as { confirmed: boolean; variant: string; claim: { replayMode?: string } }

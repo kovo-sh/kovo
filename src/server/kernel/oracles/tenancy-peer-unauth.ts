@@ -94,6 +94,7 @@ const TOTAL_KEYS: ReadonlySet<string> = new Set([
   'totalitems',
 ])
 type Rec = Record<string, unknown>
+const MAX_PAGINATION_DEPTH = 8
 const isRec = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v)
 /**
  * R3-05 review: a truncated page (Link rel=next, a has-more flag / next cursor, or a total above the listed rows) cannot
@@ -107,7 +108,15 @@ function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
   )
     return true
   if (!isRec(f.responseJson)) return false
-  const levels = [f.responseJson, ...Object.values(f.responseJson).filter(isRec)]
+  // Nested envelopes (Relay `data.<conn>.pageInfo.hasNextPage`, `data.meta.pagination.has_more`) sit at depth 3+, so walk
+  // every object level up to MAX_PAGINATION_DEPTH (row arrays are leaves, never descended into).
+  const levels: Rec[] = []
+  const collect = (o: Rec, depth: number): void => {
+    levels.push(o)
+    if (depth < MAX_PAGINATION_DEPTH)
+      for (const v of Object.values(o)) if (isRec(v)) collect(v, depth + 1)
+  }
+  collect(f.responseJson, 0)
   const rows = Math.max(
     0,
     ...levels.flatMap(o =>

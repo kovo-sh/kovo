@@ -393,8 +393,11 @@ async function runAttempt(
     const serverErrorFailures = serverError5xx
       ? [`HTTP ${serverError5xx.response!.status} server error on ${serverError5xx.exchangeId} (${serverError5xx.request?.method ?? 'HTTP'} ${serverError5xx.request?.pathAndQuery ?? '/'}); verification fails closed on 5xx responses.`]
       : []
-    const effectiveRejectedBy = oracle.passed && serverError5xx ? 'server_error' : (oracle.rejectedBy ?? null)
-    const missingEvidence = oracle.passed && serverError5xx ? ['non_5xx_clean_response'] : (oracle.missingEvidence ?? []).map(item => redact(item))
+    // An unhandled 5xx always fails closed, even when the claim oracle also failed: it must stay visible to the
+    // composite-receipt clean-session gate (`evaluateCompositeScriptVerdict`), never be masked by the oracle reason.
+    const oracleMissing = (oracle.missingEvidence ?? []).map(item => redact(item))
+    const effectiveRejectedBy = serverError5xx ? 'server_error' : (oracle.rejectedBy ?? null)
+    const missingEvidence = serverError5xx ? ['non_5xx_clean_response', ...(oracle.passed ? [] : oracleMissing)] : oracleMissing
     const repairFeedback = oraclePassed ? [] : [
       `rejected-by: ${effectiveRejectedBy ?? 'unknown'}`,
       ...missingEvidence.map(item => `missing-evidence: ${item}`),

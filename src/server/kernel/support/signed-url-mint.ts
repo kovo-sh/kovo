@@ -18,6 +18,7 @@ import {
   extractSignedCloudUrls,
   isUnauthenticatedExchange,
   normalizeOriginKey,
+  requestPlaneParityGap,
 } from './signed-url-exchange.ts'
 import {
   WRITE_ROUTE_HINT_RE,
@@ -228,6 +229,14 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       'signed_url_control_body_mismatch',
       ['same_body_negative_control'],
       'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must use the same route and request body as the probe.',
+    )
+  }
+  const parityGap = requestPlaneParityGap(control, probe)
+  if (parityGap) {
+    return fail(
+      'signed_url_control_request_plane_mismatch',
+      ['same_query_and_headers_negative_control'],
+      `Signed-URL unauth_write_mint rejected: the probe ${parityGap === 'query' ? 'query string' : 'carries a non-transport header that'} differs from the anonymous 401/403 control, so the 2xx may come from a probe-only credential (API key/token) rather than missing authentication.`,
     )
   }
   const ctlExtracted = extractSignedCloudUrls(control)

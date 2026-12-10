@@ -384,6 +384,7 @@
     "c21-rbac-tenant-admin-self-pref-fp",
     "cwe306-fp-shared-same-tenant-read",
     "flow-canary-bypass-pins",
+    "peer-isolation-relay-truncated-baseline-fp",
     "r3-05-auth-state-machine-fp",
     "r3-05-auth-state-machine-opus-echoed-session-fp",
     "r3-05-compute-expr-prg-store-fp",
