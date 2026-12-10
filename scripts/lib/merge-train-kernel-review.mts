@@ -1,0 +1,142 @@
+#!/usr/bin/env node
+/**
+ * R3-05 kernel review for the merge-train `consume` cycle, always run in a FRESH child process so a
+ * long-lived `--dag` / daemon process never evaluates an ESM-cached (stale) copy of
+ * `check-kernel-review.ts` / `kernel-format-equivalence.ts` after a fix lands on main.
+ *
+ *   1. `node scripts/check-kernel-review.ts --root <worktree> --base <ref> --json` (read from disk).
+ *   2. Kernel-lane paths in the diff that the manifest does not list (a new `src/server/kernel/` file,
+ *      the manifest itself) re-run the review in this module's own child CLI with a widened manifest.
+ *
+ * A non-zero exit always yields a diagnosable `note` (violations, else rc + stderr tail) so
+ * `BLOCKED_KERNEL_REVIEW` never reaches the queue with an empty reason.
+ *
+ * Child CLI (internal): node scripts/lib/merge-train-kernel-review.mts --script <check-kernel-review.ts>
+ *   --root <worktree> --base <ref> --widen <path>[,<path>...]
+ */
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+
+const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
+export const CHECK_KERNEL_REVIEW_SCRIPT = join(SCRIPTS_DIR, 'check-kernel-review.ts')
+const SELF = fileURLToPath(import.meta.url)
+
+type ReviewJson = {
+  readonly ok: boolean
+  readonly kernelFilesTouched: readonly string[]
+  readonly violations: readonly string[]
+}
+export type TrainKernelReview = { readonly ok: boolean; readonly note: string }
+type ChildReview =
+  | { readonly kind: 'review'; readonly review: ReviewJson; readonly rc: number | null }
+  | { readonly kind: 'error'; readonly note: string }
+
+function parseReview(stdout: string): ReviewJson | null {
+  try {
+    const v = JSON.parse(stdout) as Partial<ReviewJson>
+    if (typeof v.ok !== 'boolean') return null
+    const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : [])
+    return {
+      ok: v.ok,
+      kernelFilesTouched: list(v.kernelFilesTouched),
+      violations: list(v.violations),
+    }
+  } catch {
+    return null
+  }
+}
+
+function runChild(args: readonly string[], label: string): ChildReview {
+  const r = spawnSync(process.execPath, args, {
+    env: ensureKovoTmpEnv(),
+    encoding: 'utf8',
+    maxBuffer: 16 << 20,
+  })
+  if (r.error) return { kind: 'error', note: `${label}: spawn failed: ${r.error.message}` }
+  const review = parseReview(r.stdout || '')
+  // A JSON verdict that disagrees with the exit code is untrusted: fail closed with the raw evidence.
+  if (review && review.ok === (r.status === 0)) return { kind: 'review', review, rc: r.status }
+  const tail = `${r.stderr || ''}\n${r.stdout || ''}`.trim().split('\n').filter(Boolean).slice(-3)
+  const rc = r.status ?? r.signal ?? 'unknown'
+  return { kind: 'error', note: `${label} rc=${rc}: ${tail.join(' | ')}` }
+}
+
+/** Kernel review verdict for one merged candidate worktree (`special` = kernel-lane paths in its diff). */
+export function trainKernelReview(opts: {
+  readonly worktree: string
+  readonly baseRef: string
+  readonly special: readonly string[]
+  readonly script?: string
+}): TrainKernelReview {
+  const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
+  const label = 'check-kernel-review'
+  let res = runChild([script, '--root', opts.worktree, '--base', opts.baseRef, '--json'], label)
+  const uncovered = (r: ReviewJson) => opts.special.filter(p => !r.kernelFilesTouched.includes(p))
+  if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
+    const widen = [
+      '--root',
+      opts.worktree,
+      '--base',
+      opts.baseRef,
+      '--widen',
+      opts.special.join(','),
+    ]
+    res = runChild([SELF, '--script', script, ...widen], `${label} (widened manifest)`)
+  }
+  if (res.kind === 'error') return { ok: false, note: res.note }
+  const missing = uncovered(res.review)
+  const ok = res.review.ok && missing.length === 0
+  if (ok) return { ok, note: '' }
+  const note = res.review.violations.join('; ')
+  if (note) return { ok, note }
+  if (missing.length)
+    return { ok, note: `kernel-lane paths outside the R3-05 review: ${missing.join(', ')}` }
+  return { ok, note: `${label} rc=${res.rc ?? 'unknown'} without violations` }
+}
+
+type KernelReviewModule = {
+  checkKernelReviewRepo(o: { rootDir: string; baseRef: string; manifestPath: string }): ReviewJson
+  loadConfirmationKernelManifest(rootDir: string): { files: readonly string[] }
+}
+
+async function widenedChild(argv: readonly string[]): Promise<number> {
+  const arg = (flag: string) => {
+    const i = argv.indexOf(flag)
+    const v = i >= 0 ? argv[i + 1] : undefined
+    if (!v) throw new Error(`${flag} is required`)
+    return v
+  }
+  const rootDir = resolve(arg('--root'))
+  const baseRef = arg('--base')
+  const extra = arg('--widen').split(',').filter(Boolean)
+  const mod = (await import(pathToFileURL(resolve(arg('--script'))).href)) as KernelReviewModule
+  const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-train-manifest-'))
+  try {
+    const manifestPath = join(dir, 'kernel-manifest.json')
+    const { files } = mod.loadConfirmationKernelManifest(rootDir)
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({ version: 1, files: [...new Set([...files, ...extra])] }),
+    )
+    const review = mod.checkKernelReviewRepo({ rootDir, baseRef, manifestPath })
+    process.stdout.write(`${JSON.stringify(review)}\n`)
+    return review.ok ? 0 : 1
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+  widenedChild(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code
+    },
+    (err: unknown) => {
+      process.stderr.write(`merge-train-kernel-review: ${(err as Error)?.message ?? err}\n`)
+      process.exitCode = 2
+    },
+  )
+}

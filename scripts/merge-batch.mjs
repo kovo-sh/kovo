@@ -26,6 +26,7 @@
  *          [--remote-gate auto|force|off] [--clear-red-lock] [--push] [--sync-warm-farm] [--dry-run] [--no-opus-review] [--json]
  * Env:   KOVO_NO_OPUS_REVIEW=1        same as --no-opus-review
  *        KOVO_MERGE_AUTO_PUSH=1       same as --push
+ *        KOVO_MERGE_NO_PUSH=1         never push (beats --push / KOVO_MERGE_AUTO_PUSH; merge-train opt-out)
  *        KOVO_MERGE_AUTO_SYNC_FARM=1  same as --sync-warm-farm
  *        KOVO_SYNC_WARM_FARM_BIN      override the --sync-warm-farm script (default scripts/sync-warm-farm.sh)
  *        KOVO_REVIEW_QUEUE_FILE       Opus review audit queue (default <state dir>/review-queue.json)
@@ -450,7 +451,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   const repo = rawOpts.repo
   const opts = {
     repo, base: rawOpts.base || 'main', remoteGate: rawOpts.remoteGate || 'auto', clearRedLock: !!rawOpts.clearRedLock,
-    push: !!rawOpts.push || envHooks.push,
+    push: (!!rawOpts.push || envHooks.push) && process.env.KOVO_MERGE_NO_PUSH !== '1',
     syncWarmFarm: !!rawOpts.syncWarmFarm || envHooks.syncWarmFarm,
     dryRun: !!rawOpts.dryRun,
     stateDir: rawOpts.stateDir || process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo'),

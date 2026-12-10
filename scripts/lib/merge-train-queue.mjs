@@ -35,11 +35,9 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
-  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -50,7 +48,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
-import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { trainKernelReview } from './merge-train-kernel-review.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -226,6 +224,7 @@ export function enqueueBranch(
       status: null,
       reason: '',
       logPath: null,
+      failure: null,
     }
     if (cur) Object.assign(cur, entry, { claimedBy: null, claimedAt: null })
     else q.entries.push(entry)
@@ -371,7 +370,13 @@ export function markFailed(
   sha,
   { file = queuePath(), status = 'FAILED', reason = '', mainSha },
 ) {
-  const patch = { state: 'failed', status, reason, failedMainSha: mainSha }
+  const failure = failureRecord(
+    { branch, sha },
+    { status, reason, logPath: null },
+    'failed',
+    mainSha,
+  )
+  const patch = { state: 'failed', status, reason, failedMainSha: mainSha, failure }
   return withQueue(file, q => settle(q, branch, sha, patch))
 }
 
@@ -392,6 +397,22 @@ function verdictPatch(r, attempts) {
   ]
 }
 
+/** Shepherd-readable record of the latest rejecting verdict (GATE_FAILED / CONFLICT_DEFERRED / BLOCKED_KERNEL_REVIEW
+ *  ...); landed clears it, neutral re-queues (red main, dry-run) keep the previous record. */
+function failureRecord(claim, patch, bucket, mainSha) {
+  if (bucket === 'landed') return null
+  if (NEUTRAL_STATUSES.includes(patch.status)) return undefined
+  const { status, logPath, reason: summary } = patch
+  return {
+    branch: claim.branch,
+    sha: claim.sha,
+    failedMainSha: mainSha || null,
+    status,
+    logPath,
+    summary,
+  }
+}
+
 /**
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; conflict / base-moved / gate-unavailable -> re-queued (until MAX_ATTEMPTS);
@@ -410,6 +431,8 @@ export function applyBatchResults(claimed, results, { file = queuePath(), mainSh
       const attempts = cur ? cur.attempts || 0 : 0
       const [patch, bucket] = verdictPatch(r, attempts)
       patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
+      const failure = failureRecord(c, patch, bucket, mainSha)
+      if (failure !== undefined) patch.failure = failure
       if (settle(q, c.branch, c.sha, patch)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
@@ -601,36 +624,14 @@ export function describeRedLock(lockFile) {
 
 async function consumeCycle(base, push, remoteGate) {
   const { runQueuedBatch } = await import('../merge-batch.mjs')
-  const { checkKernelReviewRepo, loadConfirmationKernelManifest } =
-    await import('../check-kernel-review.ts')
   return runQueuedBatch(
     { base, push, remoteGate },
     {
+      // Fresh child process per review: a long-lived consumer never runs a stale cached R3-05 checker.
       kernelReview({ worktree, base: baseRef }) {
         const changed = changedPaths(worktree, `${baseRef}..HEAD`)
         if (!changed) return { ok: false, note: 'could not read the candidate diff for R3-05' }
-        const check = manifestPath =>
-          checkKernelReviewRepo({ rootDir: worktree, baseRef, manifestPath })
-        let review = check()
-        const special = changed.filter(isKernelPath)
-        if (review.ok && special.some(path => !review.kernelFilesTouched.includes(path))) {
-          const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-train-manifest-'))
-          try {
-            const manifest = join(dir, 'kernel-manifest.json')
-            const { files } = loadConfirmationKernelManifest(worktree)
-            writeFileSync(
-              manifest,
-              JSON.stringify({ version: 1, files: [...new Set([...files, ...special])] }),
-            )
-            review = check(manifest)
-          } finally {
-            rmSync(dir, { recursive: true, force: true })
-          }
-        }
-        return {
-          ok: review.ok && special.every(path => review.kernelFilesTouched.includes(path)),
-          note: review.violations.join('; '),
-        }
+        return trainKernelReview({ worktree, baseRef, special: changed.filter(isKernelPath) })
       },
     },
   )
@@ -708,6 +709,14 @@ export async function drainRollingTrain(opts, deps) {
   }
 }
 
+/** Train landings push <base> to origin by default: explicit `--push`/`--no-push` wins, else push unless
+ *  KOVO_MERGE_NO_PUSH=1 or the repo has no `origin` remote (hermetic local repos stay push-free). */
+export function trainPush(opts, env = process.env) {
+  if (typeof opts.push === 'boolean') return opts.push
+  if (!opts.repo || env.KOVO_MERGE_NO_PUSH === '1') return false
+  return gitOut(opts.repo, ['remote', 'get-url', 'origin']).ok
+}
+
 /** Sweep the queue to exhaustion (`--drain` / `--once --queued-only`). */
 export async function runRollingTrain(opts, deps) {
   const file = deps.file || queuePath()
@@ -722,6 +731,7 @@ export async function runRollingTrain(opts, deps) {
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
   const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
   const full = { runCycle: spawnMergeBatchCycle, coalesce, ...deps, file, stopped }
+  opts = { ...opts, push: trainPush(opts) }
   const print = r =>
     process.stdout.write(
       opts.json ? `${JSON.stringify(r)}\n` : `merge-train: ${r.status} cycles=${r.cycles.length}\n`,
