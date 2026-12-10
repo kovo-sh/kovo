@@ -95,7 +95,8 @@ Env: KOVO_CI_HEAL_STATE_DIR, KOVO_GATE_STATE_DIR, KOVO_CI_HEAL_PROMPT_DIR, KOVO_
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const o = { mode: 'check', repo: 'kovo-sh/kovo', branch: 'main', maxAttempts: 2, root: REPO_ROOT, dryRun: false, json: false, help: false }
+  const o = { mode: 'check', repo: 'kovo-sh/kovo', branch: 'main', maxAttempts: 2, root: REPO_ROOT }
+  Object.assign(o, { dryRun: false, json: false, help: false })
   for (let i = 0; i < argv.length; i += 1) {
     let flag = argv[i]
     let inline
