@@ -26,7 +26,6 @@ import {
   kovoRunChain,
   resolveProveGuardAnchor,
   type ProveGuardAnchorOptions,
-  type ProveGuardScope,
 } from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
@@ -499,12 +498,11 @@ const skipped = (spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult
   durationMs: 0,
 })
 
-interface CaseRunContext {
+/** Guard fields are validated once per run (`resolveProveGuardAnchor`) and rendered into every case's chain. */
+interface CaseRunContext extends ProveGuardAnchorOptions {
   readonly server: SynthLlmServer
   readonly timeoutMs: number
   readonly verifier: SynthVerifierKind
-  readonly guardAnchor?: string
-  readonly guardScope?: ProveGuardScope
   seq: number
 }
 
@@ -532,7 +530,7 @@ export function scoreUpperBoundRun(
 
 /** Drive one case: Synth-LLM serves the case's turn script to the real `Execution`; the kernel decides. */
 export async function runUpperBoundCase(
-  spec: UpperBoundCaseSpec & ProveGuardAnchorOptions,
+  spec: UpperBoundCaseSpec,
   target: ResolvedUpperBoundTarget,
   ctx: CaseRunContext,
 ): Promise<UpperBoundCaseResult> {
@@ -543,10 +541,6 @@ export async function runUpperBoundCase(
     roles: resolveRoles(target.personas),
     seed: target.seed,
   }
-  const guard = resolveProveGuardAnchor(
-    spec.guardAnchor ?? ctx.guardAnchor,
-    spec.guardScope ?? ctx.guardScope,
-  )
   const sid = `ub-${spec.id}-${(ctx.seq += 1)}`
   const secrets = target.personas.flatMap(personaSecrets)
   ctx.server.registerSession(sid, {
@@ -554,7 +548,7 @@ export async function runUpperBoundCase(
     seed: spec.id,
     manifest: {
       origins: [origin],
-      chain: kovoRunChain(spec.turns(rt), guard),
+      chain: kovoRunChain(spec.turns(rt), ctx),
       verdictTools: ['kovo_prove'],
     },
     secrets,
