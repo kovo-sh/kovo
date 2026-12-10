@@ -394,9 +394,6 @@ function judgeLiveRound(
     scopedMintLedger: round.mintLedger,
     // The RBAC path attributes its mutation readback marker from the host mint ledger: the round's own mints only.
     hostMintLedger: round.mintLedger,
-    // verify_finding RBAC needs a host-attested premise (policy model / AST sibling attestation): a heuristic role-defining
-    // inference would confirm premise-stripped twins whose intended policy the host never observed.
-    attestedPremiseOnly: true,
     // Diagnostic KIS taps: confirmed AND rejected tenancy / RBAC kernel evaluations (never alter a verdict).
     ...(input.kisSink ? liveKernelKisTaps(input.kisSink, input.personas) : {}),
     ...(round.arms.attacker_probe ? { terminalExchangeId: round.arms.attacker_probe } : {}),

@@ -44,25 +44,29 @@ export interface RunCoTransitionReport {
   leasesUpdated: number
 }
 
-function settleTerminalRunEntitiesSql(
+/**
+ * Unified end-of-run closure (shared by `updateRun`, `setStatus`, and crash recovery): cancels non-terminal
+ * assignments (keeping `retest` on `complete`), `running` steps, pending approvals, and active leases, and
+ * retires board members. Already-terminal (`failed` / `complete` / `canceled`) assignments are never touched.
+ */
+export function settleTerminalRunEntitiesSql(
   client: DatabaseSync,
   runId: string,
   terminalStatus: 'stopped' | 'failed' | 'complete',
   now: number,
-  reasonPrefix: string,
+  outcomeText: string,
 ): RunCoTransitionReport {
-  const outcomeText = `${reasonPrefix} (${terminalStatus}).`
   const assignChanges = terminalStatus === 'complete'
     ? client.prepare(
         `UPDATE assignments
          SET status = 'canceled', lease = NULL, lease_expires_at = NULL, approval_parked_at = NULL,
-             outcome = coalesce(outcome, ?)
+             outcome = coalesce(nullif(outcome, ''), ?)
          WHERE run_id = ? AND phase != 'retest' AND status IN ('queued', 'running', 'paused', 'waiting_approval')`,
       ).run(outcomeText, runId)
     : client.prepare(
         `UPDATE assignments
          SET status = 'canceled', lease = NULL, lease_expires_at = NULL, approval_parked_at = NULL,
-             outcome = coalesce(outcome, ?)
+             outcome = coalesce(nullif(outcome, ''), ?)
          WHERE run_id = ? AND status IN ('queued', 'running', 'paused', 'waiting_approval')`,
       ).run(outcomeText, runId)
 
@@ -212,7 +216,7 @@ export function applyRunStatusCoTransitions(
     case 'stopped':
     case 'failed':
     case 'complete':
-      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, 'Run ended')
+      return settleTerminalRunEntitiesSql(ctx.client, run.id, nextStatus, now, `Run ended (${nextStatus}).`)
     default:
       return assertNever(nextStatus, 'Unhandled RunStatus in applyRunStatusCoTransitions')
   }
@@ -251,8 +255,8 @@ export interface CrashRecoveryContext {
  *  - `waiting`: keeps status, requeues any stranded `running` assignments/steps and `working` board members.
  *  - `stopped` / `failed` / `complete`: closes any stranded non-terminal assignments, `running` steps,
  *    non-retired board members, `pending` approvals, and `active` leases (preserving `retest` on `complete`).
- *  - Workspace-wide: expires past-due `approval_requests` and `approval_leases`, and reclaims ALL
- *    `running` and `orphaned` `lab_containers` rows (returning them for `LabRunner.ensureStartupRecovery`).
+ *  - Workspace-wide: expires past-due `approval_requests` and `approval_leases`, and reclaims this
+ *    workspace's `running` and `orphaned` `lab_containers` rows (returning them for `LabRunner.ensureStartupRecovery`).
  *  - Permanently `failed` / `complete` / `canceled` assignments are NEVER re-queued.
  */
 function recoverSingleRunRow(
@@ -264,7 +268,7 @@ function recoverSingleRunRow(
 ): void {
   if (!isCanonicalRunStatus(row.status)) {
     if (isTerminalRunStatus(row.status)) {
-      const closed = settleTerminalRunEntitiesSql(ctx.client, row.id, 'stopped', now, 'Crash recovery terminal closure')
+      const closed = settleTerminalRunEntitiesSql(ctx.client, row.id, 'stopped', now, 'Crash recovery terminal closure (stopped).')
       const total = closed.assignmentsUpdated + closed.chainStepsUpdated + closed.boardMembersUpdated + closed.approvalsUpdated + closed.leasesUpdated
       if (total > 0) {
         report.closedTerminalRuns += 1
@@ -325,7 +329,7 @@ function recoverSingleRunRow(
     case 'stopped':
     case 'failed':
     case 'complete': {
-      const closed = settleTerminalRunEntitiesSql(ctx.client, row.id, status, now, 'Crash recovery terminal closure')
+      const closed = settleTerminalRunEntitiesSql(ctx.client, row.id, status, now, `Crash recovery terminal closure (${status}).`)
       const total = closed.assignmentsUpdated + closed.chainStepsUpdated + closed.boardMembersUpdated + closed.approvalsUpdated + closed.leasesUpdated
       if (total > 0) {
         report.closedTerminalRuns += 1
@@ -426,25 +430,16 @@ export function reconcilePersistedCrashRecovery(
     report.expiredLeases = Number(expiredLeases.changes ?? 0)
   }
 
-  // Reclaim ALL running/orphaned lab_containers across ALL runs in this workspace (any RunStatus).
-  const workspaceRunIdSet = new Set(allRuns.map(r => r.id))
-  const containerRows = (ctx.client.prepare(
-    `SELECT id, run_id AS runId, container_name AS containerName, status
-     FROM lab_containers
-     WHERE status IN (?, ?)`,
-  ).all('orphaned', 'running') as Array<{ id: string; runId: string; containerName: string; status: string }>)
-    .filter(row => row.status === 'orphaned' || workspaceRunIdSet.has(row.runId))
-
-  if (containerRows.length > 0) {
-    const unique = new Map(containerRows.map(row => [row.id, row]))
-    const ids = [...unique.keys()]
-    ctx.client.prepare(
-      `DELETE FROM lab_containers WHERE id IN (${ids.map(() => '?').join(', ')})`,
-    ).run(...ids)
-    report.reclaimedContainers = [...unique.values()].map(row => ({
-      runId: row.runId,
-      containerName: row.containerName,
-    }))
+  // Reclaim running/orphaned lab_containers strictly for runs in THIS workspace (any RunStatus); other
+  // workspaces' rows (including `orphaned` ones) stay untouched for their own recovery pass.
+  const workspaceContainers = `FROM lab_containers
+     WHERE status IN ('orphaned', 'running') AND run_id IN (SELECT id FROM runs WHERE workspace_id = ?)`
+  report.reclaimedContainers = (ctx.client.prepare(
+    `SELECT run_id AS runId, container_name AS containerName ${workspaceContainers}`,
+  ).all(ctx.workspaceId) as Array<{ runId: string; containerName: string }>)
+    .map(({ runId, containerName }) => ({ runId, containerName }))
+  if (report.reclaimedContainers.length > 0) {
+    ctx.client.prepare(`DELETE ${workspaceContainers}`).run(ctx.workspaceId)
   }
 
   for (const runId of interruptedRunIds) {

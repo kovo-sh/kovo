@@ -55,7 +55,6 @@ const SEAM_COUNTERS = [
   'seam.frontier.resumed',
   'seam.coverage_summary.persisted',
   'seam.canary.detached',
-  'seam.credprov.instances',
   'seam.breaker.observed',
   'seam.session.closed',
   'seam.scope.registered',
@@ -254,21 +253,12 @@ export interface CapturedWireFilter {
   readonly limit?: number
 }
 
-/** `M -> R` causal link: a successful readback `R` observed after mutation `M` (shared entity id or route family). */
-export interface CausalReadbackLink {
-  readonly mutationId: string
-  readonly readbackId: string
-  readonly via: 'entity_id' | 'route_family'
-  readonly sharedEntityIds: readonly string[]
-}
-
 export interface CapturedWireVaultCounters {
   readonly 'autorize.vault.bound': number
   readonly 'autorize.harvest.wire_frames_captured': number
   readonly 'autorize.vault.frames_retained': number
   readonly 'autorize.vault.frames_evicted': number
   readonly 'autorize.vault.frames_rejected': number
-  readonly 'autorize.vault.causal_links': number
   readonly 'autorize.vault.bytes_retained': number
 }
 
@@ -280,7 +270,6 @@ export interface CapturedWireVaultPort {
   getById(captureId: string): CapturedWireFrame | undefined
   listReplayable(filter?: CapturedWireFilter): readonly CapturedWireFrame[]
   listTemplates(filter?: CapturedWireFilter): readonly CapturedWireFrame[]
-  causalReadbacks(captureId: string): readonly CausalReadbackLink[]
   snapshotCounters(): CapturedWireVaultCounters
 }
 
@@ -299,7 +288,6 @@ interface RunGraphBindings {
   readonly quarantine: unknown
   readonly coverageRecorder: unknown
   readonly canaryRegistry: unknown
-  readonly credentialProvenance: unknown
   readonly originBudgetBreaker: unknown
   readonly personaLedger: unknown
   readonly frontierStore: unknown
@@ -325,7 +313,6 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly priorQuarantine: (run: T['run']) => readonly T['quarantine'][]
   readonly recordCoverage: T['coverageRecorder']
   readonly canaryRegistry: T['canaryRegistry']
-  readonly credentialProvenance: T['credentialProvenance']
   readonly originBudgetBreaker: T['originBudgetBreaker']
   readonly personaLedger: T['personaLedger']
   readonly frontierStore: T['frontierStore']

@@ -21,9 +21,9 @@ import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
 import type { EndpointSource, Finding, OwaspCategory } from '../../../domain.ts'
 import type { FindingProvenance } from '../../../report-summary.ts'
 import {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore,
+  classifyCompositeChainOverlap, compositeChainRichnessScore,
   extractCompositeChainDedupSignature, extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint,
-  matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  sortChainDuplicateRows,
   type CompositeChainDedupSignature, type OriginPolicy,
 } from '../../core/dedup/composite-chain-dedup.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
@@ -51,7 +51,7 @@ import {
   type DbSession, type EndpointRow, type Fact, type FindingProvenanceOptions, type PruneOptions, type PruneResult,
   type Run,
 } from '../store-session.ts'
-import { type FactFilter, keysetWalk, type EndpointFilter } from './findings-queries.ts'
+import { type FactFilter, exchangeOriginsApprovedSql, keysetWalk, type EndpointFilter } from './findings-queries.ts'
 import { type SecondaryReceiptSource, isConfirmedFloorFinding } from './findings-mutations.ts'
 import { FindingsInventoryRepository } from './findings-inventory.ts'
 import { upsertChainFindingWith } from './findings-chain-upsert.ts'
@@ -71,8 +71,8 @@ export {
 } from './findings-remediation.ts'
 
 export {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore, extractCompositeChainDedupSignature,
-  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature,
+  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, sortChainDuplicateRows,
   type CompositeChainDedupSignature,
 }
 
@@ -108,11 +108,13 @@ export class FindingsRepository extends FindingsInventoryRepository {
 
   /** Upsert the canonical artifact JSON (`verify/coding-prove/prove-artifact.ts` serializes and validates it). */
   recordProveArtifact(runId: string, findingId: string, row: FindingProveArtifactRow): void {
+    this.assertTenantRun(runId)
     recordFindingProveArtifact(this.session.client, runId, findingId, row)
   }
 
   /** `null` for a finding without a persisted artifact (every historical record). */
   proveArtifact(runId: string, findingId: string): FindingProveArtifactRow | null {
+    this.assertTenantRun(runId)
     return loadFindingProveArtifact(this.session.client, runId, findingId)
   }
 
@@ -207,10 +209,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
     this.session.flushNow(); this.session.requireRun(runId)
     const t = tables.brokerExchanges, approved = opts.approvedOrigins ? [...opts.approvedOrigins] : undefined
     if (!token || approved?.length === 0) return []
-    const inApproved = approved && sql.join(approved.map(o => sql`${o}`), sql`, `)
     return this.session.db.select().from(t).where(and(eq(t.runId, runId), sql`(instr(${t.pathAndQuery}, ${token}) > 0 OR instr(${t.reqHeaders}, ${token}) > 0)`,
-      inApproved && sql`${t.origin} IN (${inApproved}) AND ${t.finalOrigin} IN (${inApproved}) AND NOT EXISTS (
-        SELECT 1 FROM json_each(${t.redirectOrigins}) WHERE json_each.value NOT IN (${inApproved}))`,
+      approved && exchangeOriginsApprovedSql(approved),
     )).orderBy(desc(t.createdAt), sql`${t}.rowid DESC`).limit(resolvePageLimit(opts.limit, 10)).all()
   }
 
@@ -634,9 +634,10 @@ export class FindingsRepository extends FindingsInventoryRepository {
       if (!producerEp) continue
       try {
         const sampleHash = `sha256:${createHash('sha256').update(ref.resourceId).digest('hex').slice(0, 16)}`
-        const originEndpoints = this.listEndpoints(input.runId, { origin })
+        // Full keyset walk (no 500-row page cap); consumers collected before recording so the walk never sees mid-walk writes.
+        const consumers: EndpointRow[] = []
         const basePrefix = producerPath.replace(/\/+$/, '')
-        for (const cand of originEndpoints) {
+        for (const cand of this.iterateEndpoints(input.runId, { origin })) {
           if (cand.id === producerEp.id) continue
           const tmpl = cand.pathTemplate
           const extendsBase = Boolean(basePrefix && basePrefix !== '/' &&
@@ -644,7 +645,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
             /(?::[a-zA-Z0-9_-]+|\{[a-zA-Z0-9_-]+\})/.test(tmpl.slice(basePrefix.length)))
           const matchesKey = Boolean(ref.field && !/^(?:path|href|location|key):/.test(ref.field) &&
             (tmpl.includes(`:${ref.field}`) || tmpl.includes(`{${ref.field}}`)))
-          if (!extendsBase && !matchesKey) continue
+          if (extendsBase || matchesKey) consumers.push(cand)
+        }
+        for (const cand of consumers) {
           this.recordApiDependency({
             runId: input.runId,
             producerEndpointId: producerEp.id,
@@ -676,6 +679,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
       isAuthorizedHostBackingKind: (...a) => this.isAuthorizedHostBackingKind(...a),
       isScriptHarnessCaller: (...a) => this.isScriptHarnessCaller(...a),
       assertConfirmationEvidence: (...a) => this.assertConfirmationEvidence(...a),
+      replaySpecOobBinding: (...a) => this.replaySpecOobBinding(...a),
       upsertEndpoint: (...a) => this.upsertEndpoint(...a), updateEndpointCoverage: (...a) => this.updateEndpointCoverage(...a),
     } satisfies FindingsFacadeHost)
   }

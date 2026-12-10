@@ -3,7 +3,8 @@
  * vulnerable twin renders stored HTML raw and whose clean twin HTML-escapes it:
  *   - a host-minted `browserExecNonce` planted through a recorded write and attested on the probe navigation
  *     (clean twin silent) confirms through the untouched `browser_exec` kernel oracle;
- *   - the escaped clean twin, a forged (script-made) nonce, a missing mint, a missing / firing clean twin all
+ *   - the escaped clean twin, a forged (script-made) nonce, a missing mint, a missing / firing clean twin, and a
+ *     probe callback without source-frame provenance, from a foreign frame or outside the navigation window all
  *     reject (0 FP);
  *   - `kovo.bind({ baseline, parallel, serial, params })` tags every slot, normalizes `/a`, `a.b` and `['a']` paths
  *     into ONE param store, and fails closed on `--args` / earlier-binding / slot conflicts.
@@ -144,12 +145,19 @@ async function plant(state: RoundState, text: string, handles: string[]): Promis
   return id
 }
 
+/**
+ * How the loopback attestor reports the verified callback's source frame: the rendering page's own frame (`page`),
+ * a foreign-origin child frame, a callback observed after the navigation window, or no provenance at all.
+ */
+type CallbackFrame = 'page' | 'foreign_frame' | 'after_window' | 'no_provenance'
+
 /** Loopback C-8 visit: attested iff the rendered markup runs the binding with exactly the armed nonce. */
 async function visit(
   state: RoundState,
   path: string,
   roleTag: string,
   armed: string,
+  frame: CallbackFrame = 'page',
 ): Promise<void> {
   const startedAtMs = Date.now()
   const priorExchangeCount = state.exchanges.length
@@ -159,16 +167,15 @@ async function visit(
   const calls = [...html.matchAll(/<script>__kovoAttestExecution\("([^"]*)"\)<\/script>/g)]
   const callbackCount = calls.filter(m => m[1] === armed).length
   const rejectedAttempts = calls.length - callbackCount
-  const attested = callbackCount > 0
   const endedAtMs = Math.max(Date.now(), startedAtMs + 1)
+  const frameOrigin = frame === 'foreign_frame' ? 'http://127.0.0.2:9' : origin
+  const attestedAtMs = frame === 'after_window' ? endedAtMs + 1_000 : endedAtMs
   recordBrowserAttestation(state, {
     url: `${origin}${path}`,
-    finalUrl: `${origin}${path}`,
     persona: 'bob',
     roleTag,
     attestationNonce: armed,
-    attested,
-    attestedAtMs: attested ? endedAtMs : null,
+    callback: callbackCount > 0 && frame !== 'no_provenance' ? { frameOrigin, attestedAtMs } : null,
     callbackCount,
     rejectedAttempts,
     startedAtMs,
@@ -191,6 +198,7 @@ async function storedRound(
     readonly twinFires?: boolean
     readonly forge?: boolean
     readonly twinCallsForeignNonce?: boolean
+    readonly probeFrame?: CallbackFrame
   } = {},
 ) {
   const state = newState()
@@ -204,7 +212,7 @@ async function storedRound(
       ? payload(randomBytes(24).toString('base64url'))
       : 'hello'
   const benign = await plant(state, twinText, [])
-  await visit(state, `/comments/${evil}`, 'probe', armed)
+  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame)
   await visit(state, `/comments/${benign}`, 'control', armed)
   return state
 }
@@ -229,7 +237,7 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
   it('rejects a forged (script-made) nonce even when the payload executes', async () => {
     twin = 'vulnerable'
     const state = await storedRound({ forge: true })
-    assert.equal(state.browserAttestations[0]?.attested, true, 'the forged payload did execute')
+    assert.notEqual(state.browserAttestations[0]?.callback, null, 'the forged payload did execute')
     const out = settle(state)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'browser_exec_nonce_not_host_minted')
@@ -261,11 +269,34 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     const [probe, cleanTwin] = state.browserAttestations
     assert.equal(probe?.callbackCount, 1)
     assert.equal(probe?.rejectedAttempts, 0)
-    assert.equal(cleanTwin?.attested, false)
+    assert.equal(cleanTwin?.callback, null)
     assert.equal(cleanTwin?.callbackCount, 0)
     assert.equal(cleanTwin?.rejectedAttempts, 1)
     // A fabricated `rejectedAttempts: 0` would read this twin as silent and confirm; the real count rejects it.
     assert.equal(settle(state).reasonCode, 'xss_clean_twin_fired')
+  })
+
+  it('fails closed when the probe callback carries no source-frame provenance', async () => {
+    twin = 'vulnerable'
+    const state = await storedRound({ probeFrame: 'no_provenance' })
+    assert.equal(state.browserAttestations[0]?.callbackCount, 1, 'the payload did execute')
+    const out = settle(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_callback_provenance_missing')
+  })
+
+  it('never borrows the page origin for a callback from a foreign frame (0 FP)', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ probeFrame: 'foreign_frame' }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_origin_mismatch')
+  })
+
+  it('rejects a callback observed outside the probe navigation window', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ probeFrame: 'after_window' }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_witness_out_of_navigation')
   })
 
   it('rejects stored XSS without the planting write (probe recorded before any write)', async () => {

@@ -132,11 +132,6 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
   },
   ...TARGET_LOAD_DESCRIPTORS,
   ...LLM_RUNTIME_DESCRIPTORS,
-  maxDurationMs: {
-    env: 'KOVO_MAX_DURATION_MS',
-    kind: 'operational',
-    summary: 'Host-level run wall-clock window in ms (positive finite; else unset).',
-  },
   llmTurnTimeoutMs: {
     env: 'KOVO_LLM_TURN_TIMEOUT_MS',
     kind: 'operational',
@@ -187,8 +182,6 @@ export interface KovoConfig {
  * stays pinned; engine callers read it through `readEngineRunConfig()` in `index.ts`.
  */
 export interface EngineRunConfig {
-  /** Positive finite `KOVO_MAX_DURATION_MS`, else `undefined`. */
-  readonly maxDurationMs: number | undefined
   /** Positive finite `KOVO_LLM_TURN_TIMEOUT_MS`, else `undefined` (bounded by `resolveLlmTurnTimeoutBudgets`). */
   readonly llmTurnTimeoutMs: number | undefined
   /** Trimmed playback path, or `''` when unset. */
@@ -248,7 +241,6 @@ export function buildEngineRunConfig(env: ConfigEnv): Readonly<EngineRunConfig> 
   const playback = env[KOVO_CONFIG_KEYS.llmCassettePlayback.env]?.trim() || ''
   const record = playback ? '' : env[KOVO_CONFIG_KEYS.llmCassetteRecord.env]?.trim() || ''
   return Object.freeze({
-    maxDurationMs: parsePositiveNumber(env[KOVO_CONFIG_KEYS.maxDurationMs.env]),
     llmTurnTimeoutMs: parsePositiveNumber(env[KOVO_CONFIG_KEYS.llmTurnTimeoutMs.env]),
     llmCassettePlaybackPath: playback,
     llmCassetteRecordPath: record,

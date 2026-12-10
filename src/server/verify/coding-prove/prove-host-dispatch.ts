@@ -5,7 +5,7 @@
  */
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { encodeWsFramesJson } from '../../protocol/index.ts'
+import { encodeWsFramesJson } from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
@@ -43,6 +43,7 @@ import {
   type CodingProveWsInput,
   type CodingProveWsOutcome,
   type CodingProveWsSend,
+  type ProveWsQuiesce,
 } from './prove-ws-external.ts'
 import {
   credentialFingerprintOf,
@@ -292,7 +293,8 @@ export async function runProveWebsocket(
   }
   let res: Awaited<ReturnType<CodingProveWsSend>>
   try {
-    res = await wsSend(req.persona ?? null, req)
+    const quiesce = await wsQuiesceOf(core, state, req.origin)
+    res = await wsSend(req.persona ?? null, req, quiesce)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     const msg = err instanceof Error ? err.message : String(err)
@@ -407,10 +409,6 @@ async function ensureWsAnonControl(
   const blank = (t: string): string => blankMintedSecrets(resolve(t), state, keepSecret) ?? ''
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   try {
-    const signal = effectiveRoundSignal(state.signal)
-    if (signal.aborted) {
-      throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
-    }
     const wsSend = boundWebsocketSendOf(core.ws)
     const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolve)
     const req: BrokerWsRequest = {
@@ -419,7 +417,7 @@ async function ensureWsAnonControl(
       pathAndQuery,
       ...(framing ? { headers: framing } : {}),
     }
-    const res = await wsSend(null, req)
+    const res = await wsSend(null, req, await wsQuiesceOf(core, state, origin))
     recordWebsocketExchange(core, state, ANONYMOUS_PERSONA, input, req, res, new Set())
   } catch (err) {
     const transport = err instanceof ProveHttpTransportError || err instanceof ProveWsRequestError
@@ -428,6 +426,25 @@ async function ensureWsAnonControl(
 }
 
 type BrokerWsRequest = Parameters<CodingProveWsSend>[1]
+
+/**
+ * A `kovo.ws` hop's origin quiesce admission, exactly as `kovo.http`: a proof hop (probe or its anonymous control) rides
+ * the round's exclusive lease on the conversation origin (acquired on the round's first hop there), so a mixed HTTP+WS
+ * round never waits on its own hold; an explore hop (or an unbound quiesce port, counted) enters on a broker hop lease.
+ */
+async function wsQuiesceOf(
+  core: ProveHostCore,
+  state: RoundState,
+  origin: string,
+): Promise<ProveWsQuiesce> {
+  const signal = effectiveRoundSignal(state.signal)
+  if (signal.aborted) {
+    throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
+  }
+  if (state.explore) return { kind: 'hop_lease' }
+  const leaseToken = await roundQuiesceLeaseOf(core, state.session, origin, signal)
+  return leaseToken === null ? { kind: 'hop_lease' } : { kind: 'round_lease', leaseToken }
+}
 
 /** Recorded-exchange method of a `kovo.ws` conversation. */
 const WS_METHOD = 'WS'

@@ -1,8 +1,8 @@
 /**
  * Zero-flag mode parity (Council 15 C15-2A): `agentic` and `--no-llm` open the SAME `RunSession` over a composed
  * `RunGraph` — identical personas, principal custody, route catalogs, SDL/policy seams, the ONE `FindingSink` and the
- * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph with one
- * credential-provenance store, never detaches its canary registry, and closes its session exactly once.
+ * graph's `ExchangeRecorder` — and differ only by `TurnSource`. Each mode composes exactly one graph,
+ * never detaches its canary registry, and closes its session exactly once.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -189,11 +189,6 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
       0,
       `${mode}: canary registry never detached`,
     )
-    assert.equal(
-      graph.trace.get('seam.credprov.instances'),
-      1,
-      `${mode}: one credential-provenance store`,
-    )
     assert.equal(graph.trace.get('seam.session.closed'), 1, `${mode}: session closed exactly once`)
     assert.equal(
       graph.trace.get('seam.scope.disposed'),
@@ -211,7 +206,7 @@ test('agentic and --no-llm open an identical RunSession and each composes/closes
     1,
     "session close counts the run's durable frontier rows",
   )
-  assert.notEqual(nullGraph.credentialProvenance, agenticGraph.credentialProvenance)
+  assert.notEqual(nullGraph.personaLedger, agenticGraph.personaLedger)
 })
 
 test('RunGraph.browser, CapturedWireVault -> PersonaObjectLedger subscription, and shared $0 Autorize stage preserve mode parity', async t => {
@@ -522,7 +517,7 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
     // Pre-populate Plane-1 vault with:
     //  1) create recipe (`POST /api/widgets`) + `x-tenant-id` header (triggers Mode-1 mint + tenant_headers_hydrated),
     //  2) detail read (`GET /api/widgets/widget_a_1001`) with NO list anchor,
-    //  3) cross-tenant self-grant invite (`POST /api/members/invite` naming `org_a_owner`) -> must be blocked!
+    //  3) org-b invite naming `org_b_owner`; its org-a replay is a cross-tenant self-grant -> must be blocked!
     graph.capturedWireVault.record({
       origin: ORIGIN,
       method: 'POST',
@@ -559,11 +554,13 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
       method: 'POST',
       path: '/api/members/invite',
       requestHeaders: { 'content-type': 'application/json' },
-      requestBody: JSON.stringify({ note: 'team invite', member: 'org_a_owner' }),
+      requestBody: JSON.stringify({ note: 'team invite', member: 'org_b_owner' }),
       responseStatus: 200,
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ invited: true }),
-      personaLabel: 'org_a_owner',
+      // org-b's own-tenant invite; replayed as org_a_owner it would seat org_b_owner in org-a (blocked pre-wire). An
+      // org-a 2xx invite here would be a run-wide grant the kernel (R305-GRANT-01 `priorRunGrants`) vetoes the TP on.
+      personaLabel: 'org_b_owner',
       hostExchangeId: 'ex-seed-invite',
     })
 

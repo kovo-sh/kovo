@@ -374,6 +374,12 @@ export function failureFromHttpStatus(
   msg: string,
   ctx: FailureContext,
 ): ProviderFailureError | null {
+  // A failure on a 2xx exchange happened after the status line (in-stream error frame, truncated or unparseable
+  // stream): it is a typed `stream_drop`, never an untyped `http_2xx`.
+  if (status >= 200 && status < 300) {
+    const message = msg || KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed
+    return failureFromKind('stream_drop', message, ctx, { status })
+  }
   const effectiveStatus = status === 429 && body && isQuotaResponseBody(body) ? 402 : status
   const overflow =
     (effectiveStatus === 400 || effectiveStatus === 413) &&

@@ -116,6 +116,33 @@ describe('oob_custody Tier B IMDS attribution review pins (@kernel)', () => {
   })
 })
 
+describe('oob_custody misaligned / wrapped encoded request echo review pins (@kernel)', () => {
+  const review = JSON.parse(
+    readFileSync(
+      join(ROOT, 'tests', 'parity', 'corpus', 'r3-05-oob-custody-misaligned-encoded-echo-fp.json'),
+      'utf8',
+    ),
+  ) as BoundaryCase
+
+  it('is a rejecting FP case on the oob oracle file with FP pins and one benign TP twin', () => {
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.deepEqual(review.covers.files, [OOB_FILE])
+    assert.ok(review.oobBoundaryPins.filter(p => p.side === 'fp').length >= 4)
+    assert.deepEqual(
+      review.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id),
+      ['r305-enc-echo-tp-misaligned-benign-path'],
+    )
+  })
+
+  for (const p of review.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, p.id)
+    })
+  }
+})
+
 describe('oob_custody boundary-tier edge guards (@kernel)', () => {
   it('labels the proven tier and nulls it on every rejection', () => {
     assert.equal(
@@ -193,6 +220,75 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     const many = Array.from({ length: 65 }, () => b.boundary!.imdsReceipts![0]!)
     const v = evaluateOobCustody({ ...b, boundary: { ...b.boundary!, imdsReceipts: many } })
     assert.equal(v.reasonCode, 'oob_imds_unattested')
+  })
+
+  it('rejects decoded-view secret echoes in request planes and the inert control response', () => {
+    const a = pin('k4-tier-a-readback-twin')
+    const s = SECRET()
+    const each = (f: (c: string) => string): string => [...s].map(f).join('')
+    const pct = each(c => `%${c.charCodeAt(0).toString(16)}`)
+    const b64 = (v: string, enc: BufferEncoding = 'utf8'): string =>
+      Buffer.from(v, enc).toString('base64')
+    const variants: Record<string, string> = {
+      percent: pct,
+      jsonUnicode: each(c => `\\u00${c.charCodeAt(0).toString(16)}`),
+      xmlCharRef: each(c => `&#${c.charCodeAt(0)};`),
+      base64Text: b64(s),
+      base64UrlRawBytes: Buffer.from(s, 'hex').toString('base64url'),
+      hexOfText: Buffer.from(s).toString('hex'),
+      base64WrappedJson: b64(`{"preview":"${s}"}`),
+      base64OfPercent: b64(JSON.stringify({ u: pct })),
+    }
+    for (const [name, enc] of Object.entries(variants)) {
+      const probeRequestText = `${a.boundary!.probeRequestText}\n${enc}`
+      const v = evaluateOobCustody({ ...a, boundary: { ...a.boundary!, probeRequestText } })
+      assert.equal(v.reasonCode, 'oob_readback_echo_not_isolated', name)
+      assert.equal(v.confirmed, false, name)
+    }
+    const controlResponseBody = JSON.stringify({ preview: variants.base64Text })
+    const ctrl = evaluateOobCustody({ ...a, boundary: { ...a.boundary!, controlResponseBody } })
+    assert.equal(ctrl.reasonCode, 'oob_readback_echo_not_isolated')
+  })
+
+  it('fails closed on request-plane nesting past the decode depth; benign encoded planes still confirm', () => {
+    const a = pin('k4-tier-a-readback-twin')
+    let deep = 'benign-nested-plane-value-0001'
+    for (let i = 0; i < 6; i++) deep = Buffer.from(deep).toString('base64')
+    const withPlane = (extra: string) =>
+      evaluateOobCustody({
+        ...a,
+        boundary: { ...a.boundary!, probeRequestText: `${a.boundary!.probeRequestText}\n${extra}` },
+      })
+    assert.equal(withPlane(deep).reasonCode, 'oob_readback_echo_not_isolated')
+    let shallow = 'benign-nested-plane-value-0002'
+    for (let i = 0; i < 3; i++) shallow = Buffer.from(shallow).toString('base64')
+    const benign = [
+      shallow,
+      '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a6978',
+      'next=%2Fapi%2Fv1%2Forganizations%2Fmembers%2Finvitations%3Fpage%3D2',
+      '{"title":"caf\\u00e9 &#x41;&#66;"}',
+    ]
+    for (const extra of benign) {
+      const v = withPlane(extra)
+      assert.equal(v.reasonCode, 'confirmed', extra)
+      assert.equal(v.boundaryTier, 'response_secret_readback', extra)
+    }
+  })
+
+  it('rejects a Tier A proof whose probe token is already spent; a JSON-shaped ledger fails closed', () => {
+    const a = pin('k4-tier-a-readback-twin')
+    const spent = evaluateOobCustody({ ...a, consumedTokens: new Set([a.probe.token]) })
+    assert.equal(spent.reasonCode, 'oob_replayed')
+    assert.equal(spent.confirmed, false)
+    const unrelated = `kovo-oob1.1796199999000.${'A'.repeat(43)}`
+    const other = evaluateOobCustody({ ...a, consumedTokens: new Set([unrelated]) })
+    assert.equal(other.reasonCode, 'confirmed')
+    const ctrlSpent = evaluateOobCustody({ ...a, consumedTokens: new Set([a.inertControl!.token]) })
+    assert.equal(ctrlSpent.confirmed, false)
+    const arrayLedger = [a.probe.token] as unknown as ReadonlySet<string>
+    const v = evaluateOobCustody({ ...a, consumedTokens: arrayLedger })
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'oob_bad_signature')
   })
 
   it('is deterministic and does not mutate its input', () => {

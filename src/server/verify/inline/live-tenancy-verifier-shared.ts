@@ -81,9 +81,8 @@ export interface LiveTenancyVerifierInput {
   readonly hostMintLedger?: readonly HostCanaryMintRecord[]
   /** C11: mints scoped ONLY to the current proof plan; when set, replaces `hostMintLedger` and the victim mint is the first scoped one (no run-wide waterfall). */
   readonly scopedMintLedger?: readonly HostCanaryMintRecord[]
-  /** Optional host-verified intra-tenant role premises (never from LLM args); `attestedPremiseOnly` disables role-defining inference. */
+  /** Host-verified intra-tenant role premises (policy model / AST attestation, never LLM args or path/key wordlists). */
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  readonly attestedPremiseOnly?: boolean
   /** Plain-data same-tenant denial witnesses (`LiveRoleDenialLedger`) for Tier-1/Tier-2 dynamic RBAC premises. */
   readonly liveDenialWitnesses?: readonly LiveDynamicDenialWitness[]
   readonly onDynamicPremiseEvaluated?: DynamicPremiseEvalHook

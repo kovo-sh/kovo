@@ -156,12 +156,13 @@ test('vector 4: host never mints role_defining_mutation premises from keywords o
     sibling('POST /graphql#gql:query:workspaceMembers', ['owner'], '2 sibling handler(s) on members enforce owner; workspaceMembers enforces no role guard'),
   ])
   assert.deepEqual(readHints, [])
-  // A genuinely state-mutating role-defining operation still reaches the kernel with an inferred mutation premise.
+  // A state-mutating keyword-shaped operation also never mints a premise: only policy/AST/dynamic attestation binds.
   const del = evaluateLiveTenancyOrRbac({
     oracle: 'intra_tenant_rbac_bfla', personas: personas(),
     recordedExchanges: [{ exchangeId: 'd1', origin: ORIGIN, method: 'DELETE', pathAndQuery: '/api/orgs/org-a', persona: 'org_a_member', status: 200, responseJson: { deleted: true }, timestampMs: 1 }],
     terminalExchangeId: 'd1',
   })
   assert.equal(del.confirmed, false)
-  assert.equal(del.evidence.premiseKind, 'role_defining_mutation')
+  assert.equal(del.rejectedBy, 'missing_role_restriction_premise', del.reason)
+  assert.notEqual(del.evidence.premiseKind, 'role_defining_mutation')
 })

@@ -265,6 +265,20 @@ test('FP(g7): attacker-labelled exchange replaying the victim session fails clos
 test('FP(g8): mint, binding flow and self-read on different origins fail closed', () => {
   expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, { origin: 'https://other.test' })]), 'origin_mismatch')
 })
+test('FP(g9): pre-control victim act on the binding target with no consent vocabulary fails closed; clean twin confirms', () => {
+  for (const act of [
+    ex('grant', 0, 'alice', 'PUT', '/teams/t_1/people', 200, { address: 'mallory@corp.test' }, { ok: true }),
+    ex('open', 0, 'alice', 'PATCH', `/profiles/${VIC_ID}`, 200, { visibility: 'open' }, { ok: true }),
+    ex('cb', 0, 'alice', 'GET', '/oauth/callback?state=st_77aa01&code=cd_99bb02', 302, undefined, undefined),
+  ]) {
+    expectReject(run(seqd([victimMint(), act, preRead(), oauthBind(), selfRead()])), 'victim_consent_present')
+  }
+  const grantingMint = ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C, coEditor: 'mallory@corp.test' }, { id: VIC_ID, bio: C })
+  expectReject(run([grantingMint, preRead(), oauthBind(), selfRead()]), 'victim_consent_present')
+  const twin = run(seqd([victimMint(), ex('pref', 0, 'alice', 'PATCH', '/me', 200, { theme: 'dark' }, { ok: true }), preRead(),
+    oauthBind(), selfRead()]))
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
 
 // ---------------------------------------------------------------- input hardening
 test('malformed input, weak canary, aliased principals and broken graph integrity fail closed', () => {
@@ -311,6 +325,15 @@ test('parity corpus k4-identity-binding-consented-invite-fp is rejected by the K
   assert.equal(res.rejectedBy, 'victim_consent_present', res.reason)
   // Discrimination: the clean twin (victim invite removed) confirms, so the rejection is the consent guard alone.
   const twin = eval1(new Set(['invite']))
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
+test('parity corpus r305-blk-p1 nested-attacker-ident grant (no consent wording) is rejected at victim_consent_present', () => {
+  const { eval1 } = corpusEval('r305-blk-p1-identity-binding-nested-attacker-ident-grant-fp')
+  const res = eval1(new Set())
+  assert.equal(res.confirmed, false)
+  assert.equal(res.rejectedBy, 'victim_consent_present', res.reason)
+  // Discrimination: the clean twin (victim access-list write removed) confirms, so the rejection is the structural veto alone.
+  const twin = eval1(new Set(['grant']))
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
 })
 test('parity corpus k4-identity-binding-opus-bypass-fp (victim-issued code hand-off) is rejected at cross_principal_handoff', () => {

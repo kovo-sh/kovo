@@ -15,8 +15,12 @@ import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { inventoryTitle, type Run } from '../store-session.ts'
-import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
+import { NON_TERMINAL_ASSIGNMENT_STATUSES, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsArtifactsRepository } from './runs-artifacts.ts'
+
+/** Only live assignments are canceled; `failed` / `complete` / `canceled` rows keep their terminal outcome. */
+const activeAssignment = (status: string): boolean =>
+  (NON_TERMINAL_ASSIGNMENT_STATUSES as readonly string[]).includes(status)
 
 export abstract class RunsScopeRepository extends RunsArtifactsRepository {
   protected discover(run: Run) {
@@ -229,10 +233,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
 
     if (canceledAssignmentIds.length) {
       for (const worker of allAssignments) {
-        if (
-          canceledAssignmentIds.includes(worker.id) &&
-          !['complete', 'canceled'].includes(worker.status)
-        ) {
+        if (canceledAssignmentIds.includes(worker.id) && activeAssignment(worker.status)) {
           this.updateWorker(worker.id, {
             status: 'canceled',
             outcome: 'Scope revoked.',
@@ -491,7 +492,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       if (
         assignment.goalRevision === run.goalRevision &&
         assignment.phase !== 'discovery' &&
-        !['complete', 'canceled'].includes(assignment.status)
+        activeAssignment(assignment.status)
       ) {
         this.updateWorker(assignment.id, {
           status: 'canceled',

@@ -29,7 +29,6 @@ import ts from 'typescript'
 
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { events, findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -306,17 +305,12 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
         await yieldTick()
       }
 
-      const capHandle = formatDerivedCapabilityHandle(`chaos_${label}`, 'tok')
-      storage.capabilityLedger(runId).addCapability({
-        capId: capHandle,
-        kind: 'scoped_token',
-        provenance: 'derived_hop',
-        tenantScope: 'tenant_beta',
-        actorPersona: 'member_b',
-        serviceOrigin: origin,
-        surface: 'http',
-        artifactDigest: createHash('sha256').update(`digest-${label}`).digest('hex'),
-        artifactSummary: `Derived handle from ${label}`,
+      storage.capabilityLedger(runId).recordNegativeEdge({
+        preconditionCapIds: [`cap:hop_chaos_${label}:tok`],
+        targetSurfaceKey: `${origin}|http|/api/v1/items/${label}`,
+        hypothesisClass: 'cross_tenant_read',
+        falsifiedByExchangeIds: [`ex-${label}`],
+        reason: 'control_blocked_cleanly',
       })
       await yieldTick()
 
@@ -360,7 +354,7 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
 
   const chaosEvents = storage.eventsAfter(runId, 0, 500).filter(e => e.kind === 'chaos.worker.tick')
   const allFacts = storage.listFacts(runId, { includeTainted: false, limit: 200 })
-  const allCaps = storage.capabilityLedger(runId).listCapabilities()
+  const allCaps = storage.capabilityLedger(runId).listNegativeEdges()
   const allFindings = storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
 
   assert.equal(chaosEvents.length, workerCount * 5, 'all 60 concurrent events must persist cleanly')

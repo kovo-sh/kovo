@@ -14,6 +14,9 @@ import {
   type ExploreCapturedFrame,
   forkCapturedFrame,
 } from '../src/server/verify/rpc/explore-rpc-captured.ts'
+import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.ts'
+import { HOP_BY_HOP_HEADERS } from '../src/server/core/http/hop-by-hop.ts'
+import { isForkDroppedHeader } from '../src/server/protocol/fork-captured-request.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const q = (v: unknown): string => encodeURIComponent(JSON.stringify(v))
@@ -295,4 +298,26 @@ test('buildCapturedReplay forks path params + entity ids', () => {
     () => buildCapturedReplay(frame, { swapEntityId: { from: '999', to: '1' } }, ctx),
     /no matching entity id/,
   )
+})
+
+test('fork header drop covers the shared credential + hop-by-hop vocabularies and keeps protocol headers', () => {
+  for (const name of [...CREDENTIAL_HEADERS, ...HOP_BY_HOP_HEADERS]) {
+    assert.equal(isForkDroppedHeader(name), true, name)
+    assert.equal(isForkDroppedHeader(` ${name.toUpperCase()} `), true, name)
+  }
+  assert.equal(isForkDroppedHeader('x-persona-key', new Set(['x-persona-key'])), true)
+  assert.equal(isForkDroppedHeader('x-anti-csrf'), true)
+  assert.equal(isForkDroppedHeader(':authority'), true)
+  for (const kept of ['content-type', 'accept', 'next-action', 'x-trpc-source', 'x-tenant-id'])
+    assert.equal(isForkDroppedHeader(kept), false, kept)
+  const forked = forkCapturedFrame(
+    {
+      method: 'POST',
+      pathAndQuery: '/api/items',
+      headers: { ...JSON_HDR, 'X-Api-Key': 'k', Host: 'a.test', 'Accept-Encoding': 'gzip' },
+      body: '{"a":1}',
+    },
+    {},
+  )
+  assert.deepEqual(Object.keys(forked.headers), ['content-type'])
 })

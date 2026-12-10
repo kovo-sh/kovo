@@ -11,7 +11,6 @@
  * Deadline: every brokered send races the stage `AbortSignal` (`raceStageSignal`), so neither replay nor adjudication
  * can outlive the hard pre-swarm stage deadline; every anomaly that does not confirm settles as a dossier (lead).
  */
-import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { AutorizeAnomaly, AutorizeAnomalyKind } from '../engine/autorize-diff.ts'
 import { makeAutorizeDossier, type AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
@@ -145,6 +144,15 @@ export class Plane1ExchangeCapture {
     return this.byId.size
   }
 
+  /**
+   * R305-GRANT-01: every exchange the stage recorded so far (Phase-0 seeds, replay arms, earlier choreography), in
+   * record order. Each adjudication passes it as `priorRunExchanges`; the kernel drops proof ids and alone decides
+   * which entries are effective grants (`priorRunGrantVeto`).
+   */
+  snapshot(): readonly RecordedRequestExchange[] {
+    return [...this.byId.values()]
+  }
+
   dispose(): void {
     this.byId.clear()
     this.steps.clear()
@@ -199,7 +207,6 @@ export interface VerifyPlane1AnomaliesDeps {
   readonly entityFactory?: RunEntityFactory
   readonly liveRoleDenialLedger?: LiveRoleDenialLedger
   readonly onCounter?: (counter: string) => void
-  readonly credentialProvenance?: CredentialProvenanceStore | null
   /**
    * C47-MWPI W2-S1: the run quiesce barrier's verify custody. Each anomaly's verify window holds its origins
    * `EXCLUSIVE_PROVE` and every stage send inside it carries the held lease token.
@@ -427,13 +434,13 @@ async function tryFactoryMode1CrossRead(
     mode: 'read',
     vulnClassHint: 'cross_tenant_data_access',
     recordedExchanges: [mintEx, probeEx, anonEx],
+    priorRunExchanges: deps.capture.snapshot(),
     personas: deps.personas,
     terminalExchangeId: probeEx.exchangeId,
     ownerExchangeId: mintEx.exchangeId,
     controlExchangeId: anonEx.exchangeId,
     hostMintLedger: [mintedRecord, ...ctx.hostMintLedger],
     scopedMintLedger: [mintedRecord],
-    credentialProvenance: deps.credentialProvenance ?? null,
     sendAsPersona: ctx.sendAsPersona,
   })
 }
@@ -509,6 +516,7 @@ export async function verifyPlane1Anomalies(
           ...(route.mode ? { mode: route.mode } : {}),
           vulnClassHint: route.vulnClassHint,
           recordedExchanges: recordedWithWitnesses,
+          priorRunExchanges: deps.capture.snapshot(),
           personas: aDeps.personas,
           terminalExchangeId: ids.variant,
           ...(ids.owner ? { ownerExchangeId: ids.owner } : {}),
@@ -517,7 +525,6 @@ export async function verifyPlane1Anomalies(
           ...(deps.hostRolePremises ? { hostRolePremises: deps.hostRolePremises } : {}),
           ...(liveDenialWitnesses ? { liveDenialWitnesses } : {}),
           onDynamicPremiseEvaluated,
-          credentialProvenance: deps.credentialProvenance ?? null,
           sendAsPersona,
         })
         // Residual gap: the shared choreographer cannot yet seed a victim object when a cross-tenant read lacks an

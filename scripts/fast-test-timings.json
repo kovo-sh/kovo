@@ -379,7 +379,6 @@
   "tests/suite-v8-rpc-replay-and-overlap.test.ts": 5000,
   "tests/suite-v8-runner-ablation-and-telemetry.test.ts": 700,
   "tests/suite-v8-soundness-and-precision.test.ts": 500,
-  "tests/surface-engine-module-split.test.ts": 200,
   "tests/sync-remote-main.test.ts": 500,
   "tests/sys-contract-canary.test.ts": 14200,
   "tests/sys-host-autodag.test.ts": 500,

@@ -152,7 +152,6 @@ export interface CodingProveHostOptions {
   readonly getRoleDenialWitnesses: ProveRoleWitnessPort
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
-  readonly catalog?: ProveDialectsCatalog
   readonly defaultRoundTimeoutMs?: number
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
@@ -197,6 +196,7 @@ export interface ProveHostCore {
   readonly evidence: ProveEvidenceBinding
   readonly roleWitnesses: ProveRoleWitnessPort
   readonly kernel: BoundKernel
+  /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
   readonly originQuiesce: ProveOriginQuiescePort
@@ -237,7 +237,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     evidence: opts.evidence,
     roleWitnesses: opts.getRoleDenialWitnesses,
     kernel: opts.kernel,
-    catalog: opts.catalog ?? DEFAULT_PROVE_DIALECTS_CATALOG,
+    catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),

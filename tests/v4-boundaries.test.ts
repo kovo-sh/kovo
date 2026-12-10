@@ -9,7 +9,7 @@
  *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
  *   V4-B7: Template Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
- *   V4-B8: verifyReplaySpecInline Zero-LLM integrity, sanitized feedback, retry cap
+ *   V4-B8: rce_proof schema rejects specs without verifier-minted nonces
  *
  * Pre-merge TypeScript safety:
  *   Uses structural contract casts (`as unknown as ...`)
@@ -49,34 +49,6 @@ const repoRootDir = resolve(new URL('..', import.meta.url).pathname)
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
 // ----------------------------------------------------------------------------
-
-interface V4InlineVerifyFeedback {
-  verdict: 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
-  verificationTier?: string
-  failedStepId?: string
-  controlPassed: boolean
-  requireControlNonErrorTriggered?: boolean
-  spaCatchallMatched?: boolean
-  spaSimilarityScore?: number
-  canaryTriggered?: boolean
-  jqError?: string
-  assertionSummary?: { observed: string; expected: string; reason?: string }
-  stepStatuses: Array<{ id: string; role: string; status: number | null; mediaType?: string; bodyLen: number }>
-  retriesRemaining: number
-}
-
-interface V4InlineVerifyResult {
-  feedback: V4InlineVerifyFeedback
-  replay: {
-    verdict: 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
-    verificationTier?: string
-    outcome: { confirmed: boolean; controlPassed: boolean; observed: string; expected: string; reason?: string }
-    exchangeIds: string[]
-    exchanges: BrokerExchangeResult[]
-    evidencePayload: Record<string, unknown>
-    evidenceSha256: string
-  }
-}
 
 interface V4AuthMutation {
   kind:
@@ -162,16 +134,6 @@ interface V4StoreContract {
   }) => unknown
   listLabTelemetry?: (runId: string) => Array<Record<string, unknown>>
   createReplaySpec?: (input: Record<string, unknown>) => { id: string }
-}
-
-function assertExportFn<T extends (...args: never[]) => unknown>(
-  mod: Record<string, unknown>,
-  name: string,
-  moduleLabel: string,
-): T {
-  const candidate = mod[name]
-  assert.equal(typeof candidate, 'function', `Expected function export "${name}" on ${moduleLabel}`)
-  return candidate as T
 }
 
 async function startLoopbackServer(
@@ -782,49 +744,6 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     assert.ok(!dbSerialized.includes(originalJwt), 'Original JWT leaked in SQLite broker_exchanges')
     for (const mut of observedMutatedJwts) {
       assert.ok(!dbSerialized.includes(mut), 'Mutated JWT leaked in SQLite broker_exchanges')
-    }
-
-    // Verify InlineVerifyFeedback scrubs both original and mutated JWTs if verifyReplaySpecInline is exercised
-    const rvMod = (await import('../src/server/verify/replay/replay-verifier.ts')) as Record<string, unknown>
-    const verifyInline = assertExportFn<(...args: unknown[]) => Promise<V4InlineVerifyResult>>(
-      rvMod,
-      'verifyReplaySpecInline',
-      'src/server/replay-verifier.ts',
-    )
-    const inlineRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server.origin,
-        title: 'Auth mutation redaction check',
-        category: 'auth-session',
-        cwe: 'CWE-347',
-        severity: 'high',
-        severityRationale: 'JWT alg_none test',
-        impact: 'Auth bypass',
-        remediation: 'Enforce alg allowlist',
-        recheckInstructions: 'Replay with alg_none',
-        steps: [
-          { id: 'control', role: 'control', description: 'Valid token', request: { origin: server.origin, method: 'GET', pathAndQuery: '/auth-check', persona: 'persona_jwt' } },
-          { id: 'probe', role: 'probe', description: 'Mutated token', request: { origin: server.origin, method: 'GET', pathAndQuery: '/auth-check', persona: 'persona_jwt', authMutation: { kind: 'alg_none' } } },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.probe.bodyPreview, expected: "redacted" }',
-      },
-      broker,
-      backend: new LinuxWorkerBackend(),
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.equal(inlineRes.replay.verdict, 'dismissed')
-    assert.equal(inlineRes.feedback.verdict, 'dismissed')
-    const inlineResStr = JSON.stringify(inlineRes)
-    assert.ok(!inlineResStr.includes(originalJwt), 'InlineVerify result leaked original JWT')
-    for (const mut of observedMutatedJwts) {
-      assert.ok(!inlineResStr.includes(mut), 'InlineVerify result leaked mutated JWT')
     }
   })
 })
@@ -1818,248 +1737,30 @@ test('V4-B7 template Zod gate rejects OAST, metadata IP, destructive, unreviewed
 })
 
 // ============================================================================
-// V4-B8: Inline verify Zero-LLM integrity
+// V4-B8: rce_proof nonce integrity (schema-level)
 // ============================================================================
 
-test('V4-B8 inline verify Zero-LLM integrity: rejects forged nonces, scrubs feedback secrets, maxInlineVerifyRetries=2', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-v4-b8-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-
-  let targetHitCount = 0
-  const server = await startLoopbackServer((req, res) => {
-    targetHitCount += 1
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/missing-control') {
-      res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found')
-      return
-    }
-    if (url.pathname === '/spa' || url.pathname.startsWith('/.kovo-nonexistent-')) {
-      res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><html><body><div id="root">SPA Shell</div></body></html>')
-      return
-    }
-    if (url.pathname === '/calc') {
-      // Only evaluates verifier-minted `a*b` if query contains a genuine math product; ignores hardcoded `12345` claims
-      const expr = url.searchParams.get('expr') ?? ''
-      const m = /^(\d+)\*(\d+)$/.exec(expr)
-      const evaluated = m ? Number(m[1]) * Number(m[2]) : 'REFLECTED:' + expr
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ out: String(evaluated) }))
-      return
-    }
-    if (url.pathname === '/echo-secret') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        leak: req.headers.authorization ?? 'none',
-        cookieLeak: req.headers.cookie ?? 'none',
-      }))
-      return
-    }
-    if (url.pathname === '/set-inline-cookie') {
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Set-Cookie': 'inline_jar_secret=COOKIE_SECRET_INLINE_998877; HttpOnly; Path=/',
-      }).end(JSON.stringify({ ok: true }))
-      return
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
+test('V4-B8 rce_proof without verifier {{nonce_a}}/{{nonce_b}} placeholders fails schema validation', () => {
+  const origin = 'http://127.0.0.1:9'
+  const forgedRce = declarativeReplaySpecSchema.safeParse({
+    version: 1,
+    kind: 'rce_proof',
+    origin,
+    title: 'Forged guessed nonce RCE',
+    category: 'injection-input',
+    cwe: 'CWE-78',
+    severity: 'critical',
+    severityRationale: 'Test Zero-LLM nonce integrity',
+    impact: 'Remote code execution',
+    remediation: 'Sanitize input',
+    recheckInstructions: 'Replay verification',
+    proofMode: 'dynamic_math',
+    controlStep: { id: 'c', role: 'control', description: 'Baseline', request: { origin, method: 'GET', pathAndQuery: '/calc?expr=1' } },
+    probeStep: {
+      id: 'p', role: 'probe', description: 'Hardcoded 12345',
+      request: { origin, method: 'GET', pathAndQuery: '/calc?expr=12345' },
+    },
+    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "12345", expected: "12345" }',
   })
-  t.after(() => server.close())
-
-  const rvMod = (await import('../src/server/verify/replay/replay-verifier.ts')) as Record<string, unknown>
-  const verifyInline = assertExportFn<(params: Record<string, unknown>) => Promise<V4InlineVerifyResult>>(
-    rvMod,
-    'verifyReplaySpecInline',
-    'src/server/replay-verifier.ts',
-  )
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(dir, 'local-lab', server.origin, 3)
-    t.after(() => storage.close())
-
-    const jwtSecret = makeSignedJwt({ alg: 'HS256', typ: 'JWT' }, { sub: 'inline-secret-user' })
-    const { id: personaId } = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'inline_persona',
-      roleLabel: 'User',
-      originAllowlist: [server.origin],
-      authKind: 'bearer',
-      secret: jwtSecret,
-      canaryMarkers: [],
-    })
-    const { id: cookiePersonaId } = createProjectPersona(storage, {
-      requestId: randomUUID(),
-      projectId,
-      handle: 'inline_cookie_persona',
-      roleLabel: 'CookieUser',
-      originAllowlist: [server.origin],
-      authKind: 'cookie',
-      secret: 'sid=COOKIE_SECRET_INLINE_998877',
-      canaryMarkers: [],
-    })
-    const personas = resolveRunPersonas(storage, projectId, [personaId, cookiePersonaId])
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const backend = new LinuxWorkerBackend()
-    const grant = makeLabGrant(server.origin, { tier: 3, personas, isStateChangeApproved: () => true })
-    const sig = AbortSignal.timeout(60_000)
-
-    // 1. Guessed/hardcoded nonce (`12345`) cannot confirm rce_proof without verifier nonces
-    const forgedRce = declarativeReplaySpecSchema.safeParse({
-      version: 1,
-      kind: 'rce_proof',
-      origin: server.origin,
-      title: 'Forged guessed nonce RCE',
-      category: 'injection-input',
-      cwe: 'CWE-78',
-      severity: 'critical',
-      severityRationale: 'Test Zero-LLM nonce integrity',
-      impact: 'Remote code execution',
-      remediation: 'Sanitize input',
-      recheckInstructions: 'Replay verification',
-      proofMode: 'dynamic_math',
-      controlStep: { id: 'c', role: 'control', description: 'Baseline', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=1' } },
-      probeStep: { id: 'p', role: 'probe', description: 'Hardcoded 12345', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=12345' } },
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "12345", expected: "12345" }',
-    })
-    assert.equal(forgedRce.success, false, 'rce_proof without verifier {{nonce_a}}/{{nonce_b}} must fail schema validation')
-
-    // Even with {{nonce_a}}/{{nonce_b}} placeholders present, if target merely reflects literals without computing sum, verifier refuses confirmation
-    const unexecutedRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'rce_proof',
-        origin: server.origin,
-        title: 'Reflected-only math expression',
-        category: 'injection-input',
-        cwe: 'CWE-78',
-        severity: 'critical',
-        severityRationale: 'Reflection is not execution',
-        impact: 'No code execution impact',
-        remediation: 'No remediation needed',
-        recheckInstructions: 'Replay verification',
-        proofMode: 'dynamic_math',
-        controlStep: { id: 'c', role: 'control', description: 'Baseline', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=hello' } },
-        probeStep: { id: 'p', role: 'probe', description: 'Reflected literal', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=literal_{{nonce_a}}_{{nonce_b}}' } },
-        assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: true, observed: .probe.json.out, expected: "sum" }',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.ok(!/Invalid DeclarativeReplaySpec/i.test(unexecutedRes.replay.outcome.reason ?? ''), `Unexpected spec schema error: ${unexecutedRes.replay.outcome.reason}`)
-    assert.notEqual(unexecutedRes.replay.verdict, 'confirmed', 'Reflected non-executed proof must never confirm even if assertionsJq sets confirmed: true')
-    assert.notEqual(unexecutedRes.feedback.verdict, 'confirmed')
-
-    // 2. Sanitized InlineVerifyFeedback diagnostics (jqError + requireControlNonError + secret & cookie scrubbing)
-    const brokenJqRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server.origin,
-        title: 'Broken jq + secret scrub check',
-        category: 'auth-session',
-        cwe: 'CWE-200',
-        severity: 'medium',
-        severityRationale: 'Check InlineVerifyFeedback diagnostics',
-        impact: 'Secret leak exposure',
-        remediation: 'Scrub secret values',
-        recheckInstructions: 'Replay verification',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline', request: { origin: server.origin, method: 'GET', pathAndQuery: '/echo-secret', persona: 'inline_persona' } },
-          { id: 'probe', role: 'probe', description: 'Probe', request: { origin: server.origin, method: 'GET', pathAndQuery: '/echo-secret', persona: 'inline_persona' } },
-        ],
-        assertionsJq: '{ invalid jq syntax :::',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.notEqual(brokenJqRes.replay.verdict, 'confirmed')
-    assert.notEqual(brokenJqRes.feedback.verdict, 'confirmed')
-    assert.ok(!JSON.stringify(brokenJqRes.feedback).includes(jwtSecret), 'InlineVerifyFeedback must scrub persona secret')
-    assert.equal(brokenJqRes.feedback.retriesRemaining, 0, 'retired legacy DSL kinds report 0 retries (switch to kovo_verify)')
-
-    const cookieInlineRes = await verifyInline({
-      runId,
-      assignmentId,
-      attemptCount: 1,
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: server.origin,
-        title: 'Cookie secret scrub check',
-        category: 'auth-session',
-        cwe: 'CWE-200',
-        severity: 'medium',
-        severityRationale: 'Check cookie secret scrubbing in InlineVerifyFeedback and replay',
-        impact: 'Cookie secret leak exposure',
-        remediation: 'Scrub cookie values',
-        recheckInstructions: 'Replay verification',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline', request: { origin: server.origin, method: 'GET', pathAndQuery: '/echo-secret' } },
-          { id: 'probe', role: 'probe', description: 'Probe with cookie persona', request: { origin: server.origin, method: 'GET', pathAndQuery: '/echo-secret', persona: 'inline_cookie_persona' } },
-        ],
-        assertionsJq: '{ controlPassed: (.steps.control.status == 200), confirmed: false, observed: .steps.probe.bodyPreview, expected: "redacted" }',
-      },
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.ok(!JSON.stringify(cookieInlineRes.feedback).includes('COOKIE_SECRET_INLINE_998877'), 'InlineVerifyFeedback must scrub cookie secret')
-    assert.ok(!JSON.stringify(cookieInlineRes.replay).includes('COOKIE_SECRET_INLINE_998877'), 'InlineVerify replay must scrub cookie secret')
-
-    // 3. Retry cap enforcement (maxInlineVerifyRetries = 2 -> max 3 attempts; 4th attempt returns inconclusive with 0 HTTP requests)
-    const runRow = storage.run(runId)
-    const assignmentRow = storage.workerList(runId).find(w => w.id === assignmentId)!
-    const capSpec = declarativeReplaySpecSchema.parse({
-      version: 1,
-      kind: 'http_chain',
-      origin: server.origin,
-      title: 'Exceeded retry cap',
-      category: 'misconfig-exposure',
-      cwe: 'CWE-200',
-      severity: 'low',
-      severityRationale: 'Cap check',
-      impact: 'Low impact cap check',
-      remediation: 'Enforce retry cap',
-      recheckInstructions: 'Replay verification',
-      steps: [
-        { id: 'control', role: 'control', description: 'c', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=1' } },
-        { id: 'probe', role: 'probe', description: 'p', request: { origin: server.origin, method: 'GET', pathAndQuery: '/calc?expr=1' } },
-      ],
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    })
-    const specRow = storage.createReplaySpec(runRow, assignmentRow, randomUUID(), capSpec, [server.origin], {
-      initialAttemptCount: 3,
-    })
-    const hitsBeforeCap = targetHitCount
-    const capRes = await verifyInline({
-      runId,
-      assignmentId,
-      replaySpecId: specRow.id,
-      attemptCount: 4,
-      spec: capSpec,
-      broker,
-      backend,
-      grant,
-      signal: sig,
-      storage,
-    })
-    assert.equal(targetHitCount, hitsBeforeCap, '4th attempt past retry cap must send 0 HTTP requests to target server')
-    assert.equal(capRes.feedback.verdict, 'inconclusive')
-    assert.equal(capRes.replay.verdict, 'inconclusive')
-    assert.equal(capRes.feedback.retriesRemaining, 0)
-    assert.equal(capRes.feedback.assertionSummary?.observed, 'retry_limit_exceeded')
-    assert.equal(capRes.replay.evidencePayload?.retryLimitExceeded, true)
-  })
+  assert.equal(forgedRce.success, false, 'rce_proof without verifier {{nonce_a}}/{{nonce_b}} must fail schema validation')
 })

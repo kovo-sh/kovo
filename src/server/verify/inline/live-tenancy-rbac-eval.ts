@@ -1,7 +1,8 @@
 /**
- * Live intra-tenant RBAC / BFLA evaluation (layer `verify`): resolves the host-attested role premise (explicit, dynamic
- * denial witness, or inferred role-defining mutation), selects the parity privileged control + readback window, and
- * evaluates fail-closed through `createKernel().evaluateIntraTenantRbac`. Split out of `live-tenancy-verifier.ts`.
+ * Live intra-tenant RBAC / BFLA evaluation (layer `verify`): resolves the host-attested role premise (explicit policy /
+ * AST premise, or an observed dynamic denial witness — never a path/key/body wordlist guess), selects the parity
+ * privileged control + readback window, and evaluates fail-closed through `createKernel().evaluateIntraTenantRbac`.
+ * No attested premise -> `premise: null` -> the kernel rejects (`missing_role_restriction_premise` class).
  */
 import {
   createKernel,
@@ -15,11 +16,6 @@ import {
   type DecodedRequest,
 } from '../../protocol/operation-ir.ts'
 import { isConcreteIdValue, premiseMatchesProbe } from './role-premise-coverage.ts'
-import {
-  DEFAULT_EFFECT_FIELD,
-  DELETE_OP_RE,
-  EFFECT_FIELD_PATTERNS,
-} from './role-premise-projection.ts'
 import { createPersonaRoleOrder } from './persona-role-order.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
@@ -131,41 +127,6 @@ function matchHostRolePremise(
   return { ...best, operationKey: probeReq.operationKey, ...rebind }
 }
 
-function inferHostRoleDefiningPremise(params: {
-  probe: IntraTenantRbacExchange
-  probeReq: DecodedRequest
-  requiredRole: string
-  readbackField: string | null
-}): IntraTenantRolePremise | null {
-  const { probe, probeReq, readbackField: field, requiredRole } = params
-  if (
-    probeReq.isReadOperation ||
-    /^(?:GET|HEAD|OPTIONS)$/i.test(probe.method) ||
-    probeReq.opId.startsWith('gql:query:')
-  )
-    return null
-  const bodyText = safeSerialize(probe.requestBody)
-  const surface = `${probe.method} ${probe.path} ${probeReq.opId} ${field ?? ''} ${bodyText}`
-  for (const [effectKind, pathRe, fieldRe] of EFFECT_FIELD_PATTERNS) {
-    if (!pathRe.test(surface)) continue
-    const deleteOp =
-      probe.method === 'DELETE' || DELETE_OP_RE.test(`${probe.path} ${probeReq.opId} ${bodyText}`)
-    if (effectKind === 'org_delete' && !deleteOp) continue
-    const changedField = field && fieldRe.test(field) ? field : DEFAULT_EFFECT_FIELD[effectKind]
-    if (!fieldRe.test(changedField)) continue
-    const { operationKey } = probeReq
-    return {
-      kind: 'role_defining_mutation',
-      hostVerified: true,
-      operationKey,
-      effectKind,
-      requiredRole,
-      changedField,
-    }
-  }
-  return null
-}
-
 export function evaluateLiveIntraTenantRbac(
   input: LiveTenancyVerifierInput,
   initialExchanges: readonly IntraTenantRbacExchange[],
@@ -198,13 +159,14 @@ export function evaluateLiveIntraTenantRbac(
   const actorEmail = dir.get(norm(probe.actorPersona))?.email ?? ''
   const bindSubjects = (p: IntraTenantRolePremise) =>
     bindSiblingSubjects(p, probe, probeDec.req, allExchanges, actorEmail)
-  let rawExplicitPremise = matchHostRolePremise(
+  // Only a host-attested (policy / AST) or observed dynamic premise binds; none -> the kernel fails closed.
+  let attested: IntraTenantRolePremise | null = matchHostRolePremise(
     input.hostRolePremises,
     probeDec.req,
     probeRank,
     bindSubjects,
   )
-  if (!rawExplicitPremise && input.liveDenialWitnesses?.length) {
+  if (!attested && input.liveDenialWitnesses?.length) {
     const dyn = resolveLiveDynamicRolePremise({
       probe,
       probeReq: probeDec.req,
@@ -228,10 +190,11 @@ export function evaluateLiveIntraTenantRbac(
         toKernelExchange(ex, idx + 1, dir, input.onRscFlightTruncated),
       )
       probe = allExchanges.find(ex => ex.exchangeId === initialProbe.exchangeId) ?? probe
-      rawExplicitPremise = dyn.premise
+      attested = dyn.premise
     }
   }
-  const requiredRoleNorm = norm(rawExplicitPremise?.requiredRole)
+  const premise = attested
+  const requiredRoleNorm = norm(premise?.requiredRole)
   const requiredRoleRank = intraTenantRoleRank(requiredRoleNorm)
   // Kernel parity (`rbac-priv-control-parity.ts`): same concrete target by the kernel's own identity, byte-identical non-REST body.
   const isPrivilegedEligible = (ex: IntraTenantRbacExchange): boolean => {
@@ -283,10 +246,10 @@ export function evaluateLiveIntraTenantRbac(
       decodeEx(ex).outcome === 'ok'
     const readsBefore = allExchanges.filter(isReadOk)
     const ownerSibCol =
-      rawExplicitPremise?.kind === 'dynamic_sibling_denial' &&
-      rawExplicitPremise.scope === 'collection_read_gate' &&
-      rawExplicitPremise.probeEffectRank !== 2
-        ? allExchanges.find(ex => ex.exchangeId === rawExplicitPremise.ownerSibId)
+      premise?.kind === 'dynamic_sibling_denial' &&
+      premise.scope === 'collection_read_gate' &&
+      premise.probeEffectRank !== 2
+        ? allExchanges.find(ex => ex.exchangeId === premise.ownerSibId)
         : undefined
     const sameCol = (x: IntraTenantRbacExchange) =>
       Number(ownerSibCol ? sameConcretePathAndQuery(x, ownerSibCol) : false)
@@ -387,46 +350,15 @@ export function evaluateLiveIntraTenantRbac(
         afterRead.status >= 200 &&
         afterRead.status < 300)),
   )
-  const preferredFieldRe =
-    rawExplicitPremise?.kind === 'role_defining_mutation'
-      ? EFFECT_FIELD_PATTERNS.find(([k]) => k === rawExplicitPremise.effectKind)?.[2]
-      : EFFECT_FIELD_PATTERNS.find(([, pathRe]) =>
-          pathRe.test(`${probe.method} ${probe.path} ${probeDec.req.opId}`),
-        )?.[2]
+  // Structural readback field: the readback key the host-minted marker newly landed in (never a key-name wordlist).
   const rawMarkerField =
     readbackMarker && afterRead
       ? findMarkerField(
           decodeEx(afterRead).dataPayload ?? afterRead.responseJson,
           beforeRead ? (decodeEx(beforeRead).dataPayload ?? beforeRead.responseJson) : undefined,
           readbackMarker,
-          preferredFieldRe,
         )
       : null
-  const explicitPremise =
-    rawExplicitPremise?.kind === 'role_defining_mutation' &&
-    rawMarkerField &&
-    preferredFieldRe?.test(rawMarkerField)
-      ? { ...rawExplicitPremise, changedField: rawMarkerField }
-      : rawExplicitPremise
-  const sameTenantHigherRole = [...dir.values()]
-    .filter(
-      p =>
-        p.tenant === tenant &&
-        p.role !== null &&
-        outranks({ persona: p.handle, role: p.role }, probeHolder),
-    )
-    .sort((a, b) => b.roleRank - a.roleRank)[0]?.role
-  const inferredRequiredRole = privilegedControl?.actorRole ?? sameTenantHigherRole
-  const premise: IntraTenantRolePremise | null =
-    explicitPremise ??
-    (inferredRequiredRole && !input.attestedPremiseOnly
-      ? inferHostRoleDefiningPremise({
-          probe,
-          probeReq: probeDec.req,
-          requiredRole: inferredRequiredRole,
-          readbackField: rawMarkerField,
-        })
-      : null)
   const isDeleteEffect =
     (premise?.kind === 'role_defining_mutation' &&
       (premise.effectKind === 'org_delete' || premise.effectKind === 'owner_invite_or_remove')) ||

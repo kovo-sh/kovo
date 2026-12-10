@@ -64,9 +64,6 @@ export const SIGNATURE_TOKEN_RE = /^[A-Za-z0-9+/_=-]{32,1024}$/
 export const HTTPS_URL_CANDIDATE_RE = /https:\/\/[^\s"'<>\\`]{16,4096}/gi
 export const DYNAMIC_PATH_SEG_RE =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[0-9]{6,}|[A-Za-z0-9_-]{24,})$/i
-export const WRITE_URL_FIELD_RE = /(?:upload|put|write|signed|presigned).*url|url/i
-export const WRITE_ROUTE_HINT_RE =
-  /(?:upload|presign|signed[-_]?url|put[-_]?url|create[-_]?upload|generate[-_]?upload)/i
 export const REDACTED_PLACEHOLDER_RE = /\[redacted(?::[^\]]{0,160})?\]/i
 
 export function shannonEntropy(value: string): number {

@@ -206,6 +206,7 @@ export function renewSlotLease(slot, leaseOpts = {}) {
   })
   const res = transactPlacement({
     ...leaseOpts,
+    jobKind: slot.jobKind,
     select,
     lease: () => leaseSpec(slot.jobKind, slot.ttlMs),
   })

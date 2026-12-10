@@ -9,6 +9,7 @@ import type { Finding, InlineVerifyFeedback, VerificationTier } from '../../../d
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { type FindingProvenance } from '../../../report-summary.ts'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
+import { replaySpecOobSubscriptionIds } from '../../core/ports/store-primitives.ts'
 import { redactJsonValue, redactProofReceiptDisplayText, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import {
@@ -199,6 +200,17 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
       .where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.id, replaySpecId)))
       .get()
     return row ? proofRecordOf(row) : null
+  }
+
+  /** Durable OOB-subscription ids bound to a finding's persisted replay spec (`[]` when unbound or no spec). */
+  replaySpecOobBinding(runId: string, replaySpecId: string | null | undefined): string[] {
+    if (!replaySpecId) return []
+    const row = this.session.db
+      .select({ spec: tables.replaySpecs.spec })
+      .from(tables.replaySpecs)
+      .where(and(eq(tables.replaySpecs.runId, runId), eq(tables.replaySpecs.id, replaySpecId)))
+      .get()
+    return row ? replaySpecOobSubscriptionIds(row.spec) : []
   }
 
   /** Latest script proof attached to any spec row of a finding (null when none). */

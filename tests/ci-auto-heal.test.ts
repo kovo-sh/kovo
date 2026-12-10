@@ -338,6 +338,9 @@ describe('ci-auto-heal healing ladder', () => {
       '--pool',
       'auto',
       '--allow-kernel',
+      '--hold',
+      '--merge-priority',
+      'critical',
       '--allow-raw-security-terms',
     ])
     assert.deepEqual(a1.json.plan.merge, [
@@ -403,6 +406,12 @@ describe('ci-auto-heal healing ladder', () => {
     )
     assert.equal(dispatches.length, 2)
     for (const d of dispatches) assert.ok(d.args.includes('--allow-kernel'), d.args.join(' '))
+    // ci-auto-heal lands kernel branches itself (R3-05 -> merge-stream): never the dispatcher's auto-merge default.
+    for (const d of dispatches) assert.ok(d.args.includes('--hold'), d.args.join(' '))
+    for (const d of dispatches) {
+      const at = d.args.indexOf('--merge-priority')
+      assert.equal(d.args[at + 1], 'critical', `heal dispatches fix main: ${d.args.join(' ')}`)
+    }
     assert.equal(dispatches[0].args.includes('--allow-raw-security-terms'), true)
     assert.equal(dispatches[1].args.includes('--allow-raw-security-terms'), false)
     assert.ok(

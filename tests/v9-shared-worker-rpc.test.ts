@@ -93,8 +93,10 @@ test('contract files: zero imports (no node:*, no cross-layer), zero dynamic Reg
   // legacy lines, and the changed-line <=140-char gate (scripts/check-oxfmt-changed.mjs) forces those to be unpacked.
   // 735 (was 675), SDK S3a: structured KovoRpcError, type-checked HTTP option detection (GraphQL `{ query }` bodies),
   // fail-closed unknown-primitive / retired-regex preflight; the same gate unpacked every edited legacy line.
+  // 736 (was 735): the text-export owner-corroboration channel producer (`ch.prove({ corroboration })`) and its
+  // receipt-normalizer id field; the edited packed normalizer line was unpacked by the same <=140-char gate.
   const sdkLoc = loc(read(SDK_TS))
-  assert.ok(sdkLoc <= 735, `worker/kovo_verify/kovo_verify.ts is ${sdkLoc} LOC (must be <= 735)`)
+  assert.ok(sdkLoc <= 736, `worker/kovo_verify/kovo_verify.ts is ${sdkLoc} LOC (must be <= 736)`)
   assert.equal(read(SDK_TS).includes('new RegExp('), false)
 })
 

@@ -251,7 +251,6 @@ async function driveMatrixSweep(session: RunSession): Promise<MatrixNoLlmRunSumm
         confirmedPersisted: findingSink.confirmedPersisted,
         seededObjectsCount: sweep.seededObjectsCount ?? 0,
         probesSent: metrics.probesSent,
-        obligationsCount: session.obligations.length,
         policyLeadsCount: session.policyLeads.length,
         elapsedMs: Date.now() - metrics.startedAt,
       })
