@@ -27,6 +27,7 @@ import { evaluateClaims } from '../src/server/verify-claims.ts'
 import { assessSignedUrlMintDifferential } from '../src/server/kernel/support/signed-url-mint.ts'
 import {
   parseVerifyAuthMutation,
+  registerScopedBrowserForRun,
   unregisterScopedBrowserForRun,
 } from '../src/server/verify/script/verify-support.ts'
 import type { VerifyClaim } from '../src/server/verify-claims.ts'
@@ -615,7 +616,7 @@ test('VerifyRpcServer passes through synthetic_invalid_bearer & synthetic_invali
   assert.match(r3.error ?? '', /approved persona handle/i)
 })
 
-test('P1 #6: Execution wires ScopedBrowser into VerifyRpcServer for Tier >= 1 runs and blocks Tier 0', async t => {
+test('P1 #6: a run-registered ScopedBrowser drives VerifyRpcServer for Tier >= 1 runs and stays blocked for Tier 0', async t => {
   const tmpRoot = mkdtempSync(join(tmpdir(), 'kovo-exec-browser-wire-'))
   t.after(() => rmSync(tmpRoot, { recursive: true, force: true }))
 
@@ -687,6 +688,9 @@ test('P1 #6: Execution wires ScopedBrowser into VerifyRpcServer for Tier >= 1 ru
   })
   const runTier3 = storage.run(createdTier3.id)
   const runTier0 = storage.run(createdTier0.id)
+  // Execution no longer registers its browser (no live VerifyRpcServer reader); register both runs directly.
+  registerScopedBrowserForRun(runTier3.id, fakeScopedBrowser)
+  registerScopedBrowserForRun(runTier0.id, fakeScopedBrowser)
   t.after(() => {
     unregisterScopedBrowserForRun(runTier3.id)
     unregisterScopedBrowserForRun(runTier0.id)
