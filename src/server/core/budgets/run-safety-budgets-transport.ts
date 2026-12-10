@@ -45,3 +45,18 @@ export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
 export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
   maxSourceChars: 512,
 } as const)
+
+/**
+ * Single GraphQL lexer + executable-document parser (`core/graphql/lexer.ts`): physical CPU/stack bounds on one
+ * attacker-controlled document. `maxDocumentChars` bounds the source scanned (parity with the per-request GraphQL body
+ * DoS guard), `maxTokens` the significant tokens lexed, `maxNestingDepth` the recursive-descent depth (selection sets,
+ * input values, list types), and `maxFragmentExpansions` the root-selection visits while resolving fragment spreads.
+ * Never silent: hitting any bound returns `{ ok: false, truncated: true }` so every caller fails closed.
+ */
+// kovo-cap: physical:GRAPHQL_DOCUMENT_PARSE_BUDGETS (per-document CPU/stack bounds; overflow fails closed truncated)
+export const GRAPHQL_DOCUMENT_PARSE_BUDGETS = Object.freeze({
+  maxDocumentChars: 64 * 1024,
+  maxTokens: 8_192,
+  maxNestingDepth: 24,
+  maxFragmentExpansions: 8_192,
+} as const)
