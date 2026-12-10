@@ -3,13 +3,12 @@
  * spread across every resource family / API namespace instead of all receiving the alphabetically first route for the
  * whole run.
  *
- * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt and
- * lease counts) — never target names, semantic words, or numeric caps. Without a model ranking, tier semantics are
- * preserved: diversity only reorders rows inside one impact tier. An optional model-ranked family order
- * (`FamilyPriorityRanks`, installed via the coverage port's `setFamilyPriorityRanks`) becomes the primary key right after the
- * anti-pileup family / protocol lease tallies, ahead of the keyword tier and attempt tallies; the structural order is
- * then only the unranked tie-breaker (and the whole `--no-llm` order). Static build-asset exclusion is not decided
- * here: every coverage caller routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
+ * Everything here is structural over the obligation signature (path segment shapes, HTTP method safety, attempt
+ * counts) — never target names, semantic words, or numeric caps. Without a model ranking, tier semantics are preserved:
+ * diversity only reorders rows inside one impact tier. An optional model-ranked family order (`FamilyPriorityRanks`)
+ * becomes the primary key, ahead of the keyword tier and attempt tallies; the structural order is then only the
+ * unranked tie-breaker (and the whole `--no-llm` order). Static build-asset exclusion is not decided here: every
+ * coverage caller routes through the shared structural classifier (`core/discovery/harvest-route-class.ts`).
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state (per-call memo maps only).
  */
@@ -165,37 +164,23 @@ const NO_RANKS: FamilyPriorityRanks = new Map()
 interface RouteShape {
   readonly family: string
   readonly namespace: string
-  readonly protocol: OperationProtocol
   readonly risk: number
 }
 
-/** Per-call family / namespace / protocol attempt and lease tallies (memoised shapes; dropped when the call returns). */
+/** Per-call family / namespace attempt tallies (memoised shapes; dropped when the call returns). */
 class DiversityIndex {
   private readonly shapes = new Map<string, RouteShape>()
   readonly familyAttempts = new Map<string, number>()
   readonly namespaceAttempts = new Map<string, number>()
-  readonly familyLeases = new Map<string, number>()
-  readonly namespaceLeases = new Map<string, number>()
-  readonly protocolLeases = new Map<string, number>()
 
   readonly ranks: FamilyPriorityRanks
 
-  constructor(
-    all: Iterable<PrioritizedObligation>,
-    leases: Iterable<PrioritizedObligation> = [],
-    ranks: FamilyPriorityRanks = NO_RANKS,
-  ) {
+  constructor(all: Iterable<PrioritizedObligation>, ranks: FamilyPriorityRanks = NO_RANKS) {
     this.ranks = ranks
     for (const o of all) {
       const s = this.shape(o)
       bump(this.familyAttempts, s.family, o.attempts)
       bump(this.namespaceAttempts, s.namespace, o.attempts)
-    }
-    for (const o of leases) {
-      const s = this.shape(o)
-      bump(this.familyLeases, s.family, 1)
-      bump(this.namespaceLeases, s.namespace, 1)
-      bump(this.protocolLeases, s.protocol, 1)
     }
   }
 
@@ -207,7 +192,6 @@ class DiversityIndex {
         // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
         family: extractRouteFamily(o.pathTemplate, undefined),
         namespace: extractApiNamespace(o.pathTemplate, undefined),
-        protocol: detectOperationProtocol(o.pathTemplate, undefined),
         risk: computeObligationRiskScore(o),
       }
       this.shapes.set(memoKey, s)
@@ -215,27 +199,22 @@ class DiversityIndex {
     return s
   }
 
-  /** Lower = handed out first (see `selectDiverseNextObligation` for the key order). */
+  /**
+   * Lower = listed first. With a non-empty model ranking (LLM route triage) the family rank is the primary key, ahead
+   * of the keyword tier and round-robin attempt tallies. The rest (and the whole `--no-llm` order) is structural:
+   * tier; fewest attempts across the family; fewest attempts across the API namespace; fewest attempts on the row;
+   * highest structural risk; obligation key (final stable tie-break only).
+   */
   compare(a: PrioritizedObligation, b: PrioritizedObligation): number {
     const sa = this.shape(a)
     const sb = this.shape(b)
-    const leases = tally(this.familyLeases, sa.family) - tally(this.familyLeases, sb.family)
-    // Protocol spread: an operation protocol no active lease holds first, so a parallel wave covers REST and every
-    // multiplexed RPC protocol with open work instead of piling onto the protocol with the most families.
-    const protocolHeld =
-      Number(tally(this.protocolLeases, sa.protocol) > 0) -
-      Number(tally(this.protocolLeases, sb.protocol) > 0)
-    // Model triage ranked: anti-pileup, then the LLM rank, ahead of keyword tier and round-robin attempt tallies.
     if (this.ranks.size > 0) {
-      const ranked = leases || protocolHeld || this.rank(sa.family) - this.rank(sb.family)
+      const ranked = this.rank(sa.family) - this.rank(sb.family)
       if (ranked !== 0) return ranked
     }
     return (
       a.tier - b.tier ||
-      leases ||
-      protocolHeld ||
       tally(this.familyAttempts, sa.family) - tally(this.familyAttempts, sb.family) ||
-      tally(this.namespaceLeases, sa.namespace) - tally(this.namespaceLeases, sb.namespace) ||
       tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
       a.attempts - b.attempts ||
       sb.risk - sa.risk ||
@@ -255,33 +234,10 @@ const bump = (m: Map<string, number>, k: string, by: number): void => {
 }
 
 /**
- * The next obligation to hand a worker from `candidates` (claimable rows), given every ledger obligation (attempt
- * history) and the obligations other workers currently hold (`activeLeases`). With a non-empty `familyPriorityRanks`
- * (LLM route triage) the order starts with fewest active leases on the route family (never pile two workers on one
- * family while an unleased family exists), then an operation protocol no active lease holds (REST / Server Action /
- * GraphQL / tRPC / JSON-RPC spread across the parallel wave), then model family rank, so neither the keyword tier nor
- * round-robin attempt tallies demote the model's top family after one exploratory attempt. The rest (and the whole
- * `--no-llm` order) is structural: tier; fewest family leases; unheld protocol; fewest attempts across the family;
- * fewest leases / attempts across the API namespace; fewest attempts on the row; highest structural risk; obligation
- * key (final stable tie-break only).
- */
-export function selectDiverseNextObligation<O extends PrioritizedObligation>(
-  candidates: readonly O[],
-  allObligations: Iterable<PrioritizedObligation>,
-  activeLeases: Iterable<PrioritizedObligation>,
-  familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
-): O | undefined {
-  const index = new DiversityIndex(allObligations, activeLeases, familyPriorityRanks)
-  let best: O | undefined
-  for (const c of candidates) if (best === undefined || index.compare(c, best) < 0) best = c
-  return best
-}
-
-/**
  * Route-family-interleaved order for frontier rendering and work listing: inside each tier, round `r` lists the
  * `r`-th best row of every family, families ordered by attempt history and alternated across API namespaces, so the
  * head of the list spans every resource family rather than one family's rows. With non-empty `familyPriorityRanks`
- * the list mirrors the claim order: one bucket in model-rank family order (the LLM rank outranks the keyword tier,
+ * the list is one bucket in model-rank family order (the LLM rank outranks the keyword tier,
  * no namespace alternation overriding the ranking).
  */
 export function orderObligationsByDiversity<O extends PrioritizedObligation>(
@@ -289,7 +245,7 @@ export function orderObligationsByDiversity<O extends PrioritizedObligation>(
   allObligations: Iterable<PrioritizedObligation> = obligations,
   familyPriorityRanks: FamilyPriorityRanks = NO_RANKS,
 ): O[] {
-  const index = new DiversityIndex(allObligations, [], familyPriorityRanks)
+  const index = new DiversityIndex(allObligations, familyPriorityRanks)
   const byTier = new Map<ObligationTier, Map<string, O[]>>() // one bucket (`0`) when ranked
   const ranked = index.ranks.size > 0
   for (const o of [...obligations].sort((a, b) => index.compare(a, b))) {

@@ -4,9 +4,7 @@
  *   (a) `seedFromProjection` seeds every multiplexed (`#next-action:` / `#gql:` / `#trpc:`) projected wire template, so
  *       those families have open obligations (before: route IR + sink hypotheses only, multiplexed families invisible);
  *   (b) concrete ids (25-char CUIDs, ULIDs) collapse through the canonical route normalizer into one family, and the
- *       route-IR static Server Action symbol (`#action:<export>`) is a `next-action` operation, not a REST page POST;
- *   (c) an initial 5-lane claim wave spreads across REST and multiplexed protocols even when the model ranks every
- *       REST family first.
+ *       route-IR static Server Action symbol (`#action:<export>`) is a `next-action` operation, not a REST page POST.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,7 +16,6 @@ import {
   detectOperationProtocol,
   extractRouteFamily,
   normalizeRouteShape,
-  selectDiverseNextObligation,
   type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -94,8 +91,6 @@ function seededBinding() {
 
 const familyOf = (o: Pick<PrioritizedObligation, 'pathTemplate'>) =>
   extractRouteFamily(o.pathTemplate, undefined)
-const protocolOf = (o: Pick<PrioritizedObligation, 'pathTemplate'>) =>
-  detectOperationProtocol(o.pathTemplate, undefined)
 
 describe('multiplexed wire templates seed the host coverage ledger', () => {
   test('canonical ids collapse into one family; #action: / #graphql: are multiplexed operations', () => {
@@ -163,59 +158,5 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
       () => binding.seedFromProjection({ dir, routeIr: null, sourceModules: null }, null),
       /snapshot is unreadable/,
     )
-  })
-
-  test('a 5-lane claim wave spreads across REST and multiplexed protocols even when REST is ranked first', () => {
-    for (const ranked of [false, true]) {
-      const { binding } = seededBinding()
-      if (ranked) binding.port.setFamilyPriorityRanks(new Map(REST_PATHS.map((p, i) => [p, i])))
-      const claimed = ['w0', 'w1', 'w2', 'w3', 'w4'].map(id => {
-        const item = binding.port.claimNextObligation(id)
-        assert.ok(item?.kind === 'obligation', 'a claimable obligation')
-        return item.obligation
-      })
-      const protocols = new Set(claimed.map(protocolOf))
-      assert.ok(protocols.has('rest'), `ranked=${ranked}: REST is claimed`)
-      assert.ok(protocols.size > 1, `ranked=${ranked}: not 5/5 one protocol (${[...protocols]})`)
-      if (ranked)
-        assert.equal(familyOf(claimed[0]!), REST_PATHS[0], 'model rank still leads the wave')
-    }
-  })
-})
-
-describe('selectDiverseNextObligation protocol spread', () => {
-  const row = (path: string): PrioritizedObligation => ({
-    key: `POST ${path}`,
-    method: 'POST',
-    pathTemplate: path,
-    tier: 0,
-    attempts: 0,
-  })
-  const rows = [
-    ...REST_PATHS.map(row),
-    row(`/environments/:id/settings/teams#next-action:${ACTION_ID}`),
-    row('/graphql#gql:mutation:deleteItem'),
-  ]
-  const ranks = new Map(REST_PATHS.map((p, i) => [p, i]))
-
-  test('unheld protocols are served before a held protocol, then the model rank resumes', () => {
-    const leases: PrioritizedObligation[] = []
-    for (let i = 0; i < 4; i++) {
-      const next = selectDiverseNextObligation(
-        rows.filter(r => !leases.includes(r)),
-        rows,
-        leases,
-        ranks,
-      )
-      assert.ok(next)
-      leases.push(next)
-    }
-    assert.deepEqual(
-      leases.map(protocolOf),
-      ['rest', 'next-action', 'graphql', 'rest'],
-      'one lane per protocol, then the ranked REST families',
-    )
-    assert.equal(leases[0]!.pathTemplate, REST_PATHS[0])
-    assert.equal(leases[3]!.pathTemplate, REST_PATHS[1])
   })
 })
