@@ -110,22 +110,21 @@ function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
   if (!isRec(f.responseJson)) return false
   // Nested envelopes (Relay `data.<conn>.pageInfo.hasNextPage`, `data.meta.pagination.has_more`) sit at depth 3+, so walk
   // every object level up to MAX_PAGINATION_DEPTH (row arrays are leaves, never descended into).
-  const levels: Rec[] = []
+  const levels: [Rec, number][] = []
   const collect = (o: Rec, depth: number): void => {
-    levels.push(o)
+    levels.push([o, depth])
     if (depth < MAX_PAGINATION_DEPTH)
       for (const v of Object.values(o)) if (isRec(v)) collect(v, depth + 1)
   }
   collect(f.responseJson, 0)
-  const rows = Math.max(
-    0,
-    ...levels.flatMap(o =>
-      Object.values(o)
-        .filter(Array.isArray)
-        .map(a => a.length),
-    ),
-  )
-  return levels.some(o =>
+  const arrLens = (o: Rec): number[] =>
+    Object.values(o)
+      .filter(Array.isArray)
+      .map(a => a.length)
+  // R3-05 review: rows stay the depth<=1 max (as before) plus only the total's own sibling arrays, so an unrelated deep
+  // auxiliary array (facets, owners, ...) can never out-count a `total` and mask a truncated page.
+  const shallowRows = Math.max(0, ...levels.flatMap(([o, d]) => (d <= 1 ? arrLens(o) : [])))
+  return levels.some(([o]) =>
     Object.entries(o).some(([k, v]) => {
       const key = k.trim().toLowerCase()
       if (MORE_KEYS.has(key))
@@ -134,7 +133,9 @@ function isTruncatedPage(ex: Ex, f: FactExchange): boolean {
           (typeof v === 'string' && v.trim() !== '') ||
           (typeof v === 'number' && v > 0)
         )
-      return TOTAL_KEYS.has(key) && typeof v === 'number' && v > rows
+      return (
+        TOTAL_KEYS.has(key) && typeof v === 'number' && v > Math.max(shallowRows, ...arrLens(o))
+      )
     }),
   )
 }

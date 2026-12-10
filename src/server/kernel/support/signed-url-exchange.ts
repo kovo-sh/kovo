@@ -210,13 +210,12 @@ export function requestPlaneParityGap(
 ): 'query' | 'header' | null {
   if (canonicalQueryPairs(control.pathAndQuery) !== canonicalQueryPairs(probe.pathAndQuery))
     return 'query'
-  const identityHeaders = (ex: SignedUrlMintExchange): Map<string, string> =>
-    new Map(
-      Object.entries(ex.requestHeaders ?? {})
-        .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
-        .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-')),
-    )
-  const ctlHeaders = identityHeaders(control)
+  // R3-05 review: probe pairs are iterated un-collapsed, so case-variant duplicate keys cannot hide a probe-only value.
+  const identityHeaders = (ex: SignedUrlMintExchange): [string, string][] =>
+    Object.entries(ex.requestHeaders ?? {})
+      .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
+      .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-'))
+  const ctlHeaders = new Map(identityHeaders(control))
   for (const [k, v] of identityHeaders(probe)) if (ctlHeaders.get(k) !== v) return 'header'
   return null
 }

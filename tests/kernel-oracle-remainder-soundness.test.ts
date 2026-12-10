@@ -235,6 +235,26 @@ test('peer isolation: depth-3 Relay pageInfo.hasNextPage baseline is truncated (
   assert.equal(sig(runCase(peerWithBaseline(relay(false)))), 'confirmed')
 })
 
+test('peer isolation (R3-05 review): a deep auxiliary array never out-counts a total; sibling-edge totalCount twin confirms', () => {
+  const owners = Array.from({ length: 41 }, (_, i) => `user_${i}`)
+  const masked = (total: number) => ({ total, items: [OWN_FOLDER], meta: { facets: { owners } } })
+  assert.equal(
+    sig(runCase(peerWithBaseline(masked(40)))),
+    'tenancy_canary/missing_attacker_baseline_control',
+  )
+  assert.equal(sig(runCase(peerWithBaseline(masked(1)))), 'confirmed')
+  const relay = (totalCount: number) => ({
+    data: {
+      folders: { totalCount, edges: [{ node: OWN_FOLDER }], pageInfo: { hasNextPage: false } },
+    },
+  })
+  assert.equal(sig(runCase(peerWithBaseline(relay(1)))), 'confirmed')
+  assert.equal(
+    sig(runCase(peerWithBaseline(relay(5)))),
+    'tenancy_canary/missing_attacker_baseline_control',
+  )
+})
+
 test('peer isolation: depth-3 REST meta.pagination.has_more baseline is truncated (reject); the last-page twin confirms', () => {
   const rest = (has_more: boolean) => ({
     data: { items: [OWN_FOLDER], meta: { pagination: { has_more, page: 1 } } },
@@ -371,6 +391,11 @@ test('signed-URL unauth_write_mint: probe-only query api_key / x-api-key rejects
       'header value drift',
       { requestHeaders: { 'x-api-key': 'K9f2a7c1' } },
       { requestHeaders: { 'x-api-key': 'bad' } },
+    ],
+    [
+      'case-variant duplicate header (R3-05 review)',
+      { requestHeaders: { 'X-Api-Key': 'K9f2a7c1', 'x-api-key': '' } },
+      { requestHeaders: { 'x-api-key': '' } },
     ],
   ] as const) {
     const v = mintPair(probeOver, controlOver)
