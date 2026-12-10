@@ -40,24 +40,50 @@ test('capability sends stamp the canonical cap: handle and nothing derived', () 
     assert.equal('derivedCredentialId' in rec, false, id)
     assert.equal('injectedRequestDigests' in rec, false, id)
   }
-  for (const id of [null, '', '   ']) assert.equal('consumedCapabilities' in capture(id), false, String(id))
+  for (const id of [null, '', '   '])
+    assert.equal('consumedCapabilities' in capture(id), false, String(id))
 })
 
 test('fact-log replay keeps host-recorded actors and never attributes an unattributed capability hop', () => {
   const log = new HostFactLog()
   log.recordExchange({
-    seq: 1, exchangeId: 'ex_owner', origin: '', method: 'GET', pathAndQuery: '/api/items/1', status: 200,
-    requestHeaders: {}, rawRequestBody: null, responseHeaders: {}, rawResponseBody: '{"id":1}', actor: 'owner_a',
+    seq: 1,
+    exchangeId: 'ex_owner',
+    origin: '',
+    method: 'GET',
+    pathAndQuery: '/api/items/1',
+    status: 200,
+    requestHeaders: {},
+    rawRequestBody: null,
+    responseHeaders: {},
+    rawResponseBody: '{"id":1}',
+    actor: 'owner_a',
   })
   log.recordExchange({
-    seq: 2, exchangeId: 'ex_cap', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/items/1', status: 200,
-    requestHeaders: {}, rawRequestBody: null, responseHeaders: {}, rawResponseBody: '{"id":1}', actor: null,
-    consumedCapabilities: ['cap:api_key_b'], consumedCapabilityId: 'cap:api_key_b',
+    seq: 2,
+    exchangeId: 'ex_cap',
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/items/1',
+    status: 200,
+    requestHeaders: {},
+    rawRequestBody: null,
+    responseHeaders: {},
+    rawResponseBody: '{"id":1}',
+    actor: null,
+    consumedCapabilities: ['cap:api_key_b'],
+    consumedCapabilityId: 'cap:api_key_b',
   })
   const out = buildRecordedExchangesFromFactLog(log, new Map([['ex_owner', ORIGIN]]))
-  const byId = new Map(out.map(ex => [ex.exchangeId, ex as typeof ex & { consumedCapabilities?: readonly string[] }]))
+  const byId = new Map(
+    out.map(ex => [ex.exchangeId, ex as typeof ex & { consumedCapabilities?: readonly string[] }]),
+  )
   assert.equal(byId.get('ex_owner')?.persona, 'owner_a')
-  assert.equal(byId.get('ex_owner')?.origin, ORIGIN, 'origin filled from the host-recorded exchange origins')
+  assert.equal(
+    byId.get('ex_owner')?.origin,
+    ORIGIN,
+    'origin filled from the host-recorded exchange origins',
+  )
   assert.equal(byId.get('ex_cap')?.persona, undefined)
   assert.deepEqual(byId.get('ex_cap')?.consumedCapabilities, ['cap:api_key_b'])
 })
