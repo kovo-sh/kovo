@@ -30,7 +30,7 @@ import {
   codingSwarmEngine,
   type CoordinatorEngineResult,
 } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type { RootWorkerMode } from '../src/server/engine/coding-swarm/root-tool-surface.ts'
+import type { RootWorkerMode } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   COORDINATOR_BOARD_ID,
