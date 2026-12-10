@@ -554,7 +554,7 @@ describe('OpenAPI spec intake path-key preservation', () => {
   /**
    * Fast hermetic regression tests for Stream D (`agents/fix-gb-unblind-and-escalation`):
    *   Fix 1: `upsertProjectSpecRaw` JSON value-only redaction & YAML path-key preservation.
-   *   Fix 2: `isPromotableCodeAuditFact` & `convertCodeAuditSuspectsToChainSteps` closure/refutation + `!sourceMounted` guards.
+   *   Fix 2: (retired) code-audit suspect promotion closure/refutation + `!sourceMounted` guards.
    *   Fix 3: Unconditional `revokedStale` detection + stopping read-only `viewer` from hijacking multi-hop Hop 1.
    *   Fix 4: Uncovered Operation × Persona-Tier Coverage Matrix.
    */
