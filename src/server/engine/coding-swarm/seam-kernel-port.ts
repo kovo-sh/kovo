@@ -69,6 +69,7 @@ import type {
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
 } from '../../verify/coding-prove/prove-host-core.ts'
+import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -76,6 +77,52 @@ import type { V9QuiesceHold } from '../live-egress.ts'
 import { brokerSessionHandle } from '../live-wire-body.ts'
 import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
+import { assertNever } from './seam-contracts.ts'
+
+/**
+ * Where the run's `kovo.mint('fsSentinel')` plants: `mounted_lab` hands the containerized target's lab mount port
+ * (`labFsSentinelPortOf`, which is itself `unavailable` for a missing / read-only mount); `host_local_tmp` declares the
+ * target host-colocated (an in-process / loopback fixture sharing the host filesystem).
+ */
+export type SeamFsSentinelBinding =
+  | { readonly kind: 'mounted_lab'; readonly port: ProveFsSentinelPort }
+  | { readonly kind: 'host_local_tmp'; readonly reason: string }
+
+declare module '../index.ts' {
+  interface V9Option7ExecutionSeam {
+    /**
+     * The run's declared FS sentinel binding (in-process cells always declare one). A hosted seam that declares none
+     * resolves to `host_local_tmp` (`seam_fs_sentinel_undeclared`), counted as `kernel.fs_sentinel_undeclared`.
+     */
+    readonly v9FsSentinel?: SeamFsSentinelBinding
+  }
+}
+
+/** The prove host's sentinel port for the seam's declared binding (an undeclared binding is counted, never silent). */
+export function seamFsSentinelPort(
+  binding: SeamFsSentinelBinding | undefined,
+  bump: (name: string) => void,
+): ProveFsSentinelPort {
+  if (binding === undefined) {
+    bump('kernel.fs_sentinel_undeclared')
+    return { kind: 'host_local_tmp', reason: 'seam_fs_sentinel_undeclared' }
+  }
+  switch (binding.kind) {
+    case 'mounted_lab':
+      bump(`kernel.fs_sentinel_${binding.port.kind}`)
+      return binding.port
+    case 'host_local_tmp':
+      bump('kernel.fs_sentinel_host_local_tmp')
+      return { kind: 'host_local_tmp', reason: binding.reason }
+    default:
+      return assertNever(binding, 'SeamFsSentinelBinding')
+  }
+}
+
+/** A live read of the bridge's counter sink: `live` while the bridge state carries one, else the named absence. */
+export type SeamLiveCounters =
+  | { readonly kind: 'live'; readonly counters: Readonly<Record<string, number>> }
+  | { readonly kind: 'unavailable'; readonly reason: 'seam_kernel_state_counters_unbound' }
 
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper + its held lease. */
 export type SeamProveSend = (
@@ -90,12 +137,16 @@ export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   listOracles(): readonly string[]
   runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
   runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
+  /** Read-only live view of the bridge's counters (`kernel.*`, `llm.*`, `broker.*`, `coverage.*`) mid-run. */
+  liveCounters(): SeamLiveCounters
 }
 
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
 export interface SeamKernelState {
   readonly runId: string
   readonly seam: V9Option7ExecutionSeam
+  /** The bridge's counter map (`SeamBridgeState.counters`); absent => `liveCounters()` reports `unavailable`. */
+  readonly counters?: ReadonlyMap<string, number>
   bump(name: string, delta?: number): void
 }
 
@@ -339,8 +390,8 @@ export function createSeamKernelPort(
     kernel,
     endSession: rounds.endSession,
     originQuiesce: rounds.originQuiesce,
-    // The execution seam carries no lab sentinel mount yet: sentinels plant host-local (reachable by colocated targets).
-    fsSentinels: { kind: 'host_local_tmp', reason: 'seam_lab_fs_sentinel_mount_unplumbed' },
+    // The seam's declared sentinel binding: a containerized lab target reaches only its mounted sentinel tree.
+    fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),
     getRoleDenialWitnesses: ledger
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
@@ -363,6 +414,10 @@ export function createSeamKernelPort(
     // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` persistence.
   })
   return {
+    liveCounters: () =>
+      st.counters
+        ? { kind: 'live', counters: Object.fromEntries(st.counters) }
+        : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
     // Zero custody, never settled: the outcome is returned as-is (no `verifyFinding`, no `FindingSink`).
     runExploreScript: input => proveHost.runExploreScript(input),

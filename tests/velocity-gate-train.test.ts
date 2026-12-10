@@ -167,7 +167,7 @@ function createGateRepo(t: TestCtx) {
 }
 
 async function runGate(repo: string, args: string[], env: Record<string, string>) {
-  const fullEnv: NodeJS.ProcessEnv = { ...process.env, KOVO_TSC_INCREMENTAL: '0', ...env }
+  const fullEnv: NodeJS.ProcessEnv = { ...process.env, KOVO_GATE_FIXTURE_REPO: '1', KOVO_TSC_INCREMENTAL: '0', ...env }
   delete fullEnv.KOVO_GATE_FULL
   delete fullEnv.KOVO_GATE_BASE_REF
   delete fullEnv.KOVO_CONTRACT_BASE
@@ -319,7 +319,13 @@ function createTrainRepo(t: TestCtx) {
 function runMergeStream(repo: string, args: string[], env: Record<string, string>): Promise<SpawnResult> {
   // Progress assertions below need the full stream (merge-stream.sh is quiet by default).
   // KOVO_NO_REMOTE_SYNC=1: never fire a real post-landing pool sync from a test (overridable per test).
-  const fullEnv: NodeJS.ProcessEnv = { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1', KOVO_NO_REMOTE_SYNC: '1', ...env }
+  const fullEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_GATE_FIXTURE_REPO: '1',
+    KOVO_MERGE_STREAM_VERBOSE: '1',
+    KOVO_NO_REMOTE_SYNC: '1',
+    ...env,
+  }
   delete fullEnv.KOVO_MAIN_GUARD_OVERRIDE
   delete fullEnv.KOVO_GATE_FULL
   return spawnAsync('bash', [MERGE_STREAM_SH, ...args], { cwd: repo, env: fullEnv, timeout: 120_000 })

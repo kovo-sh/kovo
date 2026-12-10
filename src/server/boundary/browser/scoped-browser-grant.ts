@@ -110,6 +110,15 @@ function snapshotHtml(outcome: BrowserActionOutcome): string | null {
   return typeof html === 'string' ? html : null
 }
 
+/**
+ * Same-origin XHR records the script does not see: the visit report's registered `xhrRequests` window overflow
+ * plus in-report records outside the approved origins (`offScope`). Never a silent drop.
+ */
+function exchangesOmittedOf(r: BrowserVisitResult, offScope: number): number {
+  const w = r.listTruncation?.xhrRequests
+  return offScope + (w ? Math.max(0, w.total - w.shown) : 0)
+}
+
 export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): ScopedBrowserRuntime {
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
     throw new TypeError(
@@ -130,14 +139,20 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   const project = (
     r: BrowserVisitResult,
     scratch: BrowserScratchVisit | null,
-  ): RuntimeBrowserVisitResult => ({
-    status: r.status,
-    finalUrl: scrub(r.finalUrl),
-    title: scrub(r.title),
-    domText: scrub(r.domSnippet),
-    exchanges: r.xhrRequests
-      .filter(x => isXhrRecord(x) && allowed.has(x.origin))
-      .map(x => ({
+    stepKinds: readonly RuntimeBrowserStep['kind'][],
+  ): RuntimeBrowserVisitResult => {
+    const xhr = r.xhrRequests.filter(isXhrRecord)
+    const inScope = xhr.filter(x => allowed.has(x.origin))
+    const domHtml = scrub(r.domSnippet)
+    return {
+      status: r.status,
+      finalUrl: scrub(r.finalUrl),
+      title: scrub(r.title),
+      domText: domHtml,
+      domHtml,
+      domHtmlTruncated: r.domSnippetTruncated === true,
+      exchangesOmitted: exchangesOmittedOf(r, xhr.length - inScope.length),
+      exchanges: inScope.map(x => ({
         method: x.method,
         url: scrub(x.url),
         status: x.status,
@@ -146,20 +161,28 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         // Scrubbed request template (operation key, protocol header values, body template) of the captured frame.
         ...scratch?.takeRequestTemplate(x.method, scrub(x.url)),
       })),
-    console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
-    steps: (r.actionResults ?? []).map((a, i) => {
-      const html = snapshotHtml(a)
-      if (html !== null && !scratch) throw new Error('browser domSnapshot requires a scratch dir')
-      return {
-        kind: a.type,
-        ok: a.ok,
-        ...(a.detail ? { detail: scrub(a.detail) } : {}),
-        ...(html !== null && scratch ? { path: scratch.writeDomSnapshot(i, html) } : {}),
-      }
-    }),
-    c8Attested: r.attestation?.verified === true,
-    ...(scratch ? { har: scratch.close() } : {}),
-  })
+      console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
+      steps: (r.actionResults ?? []).map((a, i) => {
+        const html = snapshotHtml(a)
+        if (html !== null && !scratch) throw new Error('browser domSnapshot requires a scratch dir')
+        const kind = stepKinds[i]
+        if (kind === undefined) {
+          throw new Error(
+            `browser returned step outcome ${i} for ${stepKinds.length} requested steps`,
+          )
+        }
+        return {
+          // Echo the caller's canonical camelCase `step.kind`, never the internal snake_case action type.
+          kind,
+          ok: a.ok,
+          ...(a.detail ? { detail: scrub(a.detail) } : {}),
+          ...(html !== null && scratch ? { path: scratch.writeDomSnapshot(i, html) } : {}),
+        }
+      }),
+      c8Attested: r.attestation?.verified === true,
+      ...(scratch ? { har: scratch.close() } : {}),
+    }
+  }
 
   const visit = async (
     persona: string,
@@ -193,7 +216,11 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         grant,
         lease.signal,
       )
-      return project(result, scratch)
+      return project(
+        result,
+        scratch,
+        steps.map(st => st.kind),
+      )
     } finally {
       // Releases the JSONL fd on the error path too (no-op once `project` closed it); never masks the visit error.
       scratch?.release()

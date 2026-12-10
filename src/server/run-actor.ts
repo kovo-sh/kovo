@@ -24,7 +24,6 @@
  * re-exported here unchanged. `RunActor` and the concrete `RunTier3ApprovalCoordinator` stay here.
  */
 import { and, eq } from 'drizzle-orm'
-import { ActiveClock, registerRunClock } from './orchestration/scope/active-clock.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RequestBroker } from './boundary/transport/broker.ts'
 import { cleanupStagedEntities } from './discovery/detectors/deterministic-engine.ts'
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
@@ -105,11 +104,8 @@ export class RunActor {
   readonly runId: string
   readonly context: RunContext
   readonly supervisor: TaskSupervisor
-  /** Pause-aware active clock for this run; automatically freezes while in `'paused'` state. */
-  readonly clock: ActiveClock
   /** W3-A1 orchestration `RunScope` (LIFO disposers, tombstone telemetry); disposed in `drainAndDispose()`. */
   readonly scope: RunScope
-  private readonly unregisterRunClock: () => void
   private currentState: RunActorState
   private readonly history: RunActorTransitionRecord[] = []
   private readonly maxHistory: number
@@ -123,17 +119,6 @@ export class RunActor {
     this.scope = createRunScope(this.runId, { parentSignal: options.context.signal })
     this.currentState = options.initialState ?? 'queued'
     this.maxHistory = Math.max(8, options.maxHistory ?? DEFAULT_HISTORY_LIMIT)
-    this.clock = new ActiveClock()
-    if (this.currentState === 'paused') {
-      this.clock.pause('run_paused')
-    } else if (isTerminalRunActorState(this.currentState)) {
-      this.clock.pause('run_terminal')
-    }
-    this.unregisterRunClock = registerRunClock(this.runId, this.clock)
-  }
-
-  activeElapsedMs(): number {
-    return this.clock.activeElapsedMs()
   }
 
   /** W3-A1 bridge: a fresh registry for orchestration-owned scopes (instance-owned, no module state). */
@@ -197,14 +182,9 @@ export class RunActor {
     const from = this.currentState
     this.currentState = to
     if (from !== 'paused' && to === 'paused') {
-      this.clock.pause('run_paused')
       void this.context.reconcileResourcesForState('paused')
     } else if (from === 'paused' && to !== 'paused') {
-      this.clock.resume('run_paused')
       if (!isTerminalRunActorState(to)) void this.context.reconcileResourcesForState('running')
-    }
-    if (isTerminalRunActorState(to)) {
-      this.clock.pause('run_terminal')
     }
     this.history.push({ from, to, reason, at: Date.now() })
     if (this.history.length > this.maxHistory) {
@@ -327,8 +307,6 @@ export class RunActor {
     }
 
     await this.scope.dispose(reason)
-    this.unregisterRunClock()
-    this.clock.dispose()
 
     return report
   }

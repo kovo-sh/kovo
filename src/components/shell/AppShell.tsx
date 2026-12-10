@@ -6,6 +6,7 @@ import { cva } from 'class-variance-authority'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { cn } from '../../lib/cn.ts'
+import { isNonTerminalRunStatus } from '../../shared/run-status.ts'
 import { KovoMark } from '../brand/KovoMark.tsx'
 import { KbdGroup } from '../run/display.tsx'
 import { fmtN, host, runLabel, short } from '../run/format.ts'
@@ -98,11 +99,6 @@ function poolHealthTitle(health: PoolHealth): string {
 
 /** Visible rows in the rail's recent-runs feed before "View all runs". */
 export const RAIL_FEED_LIMIT = 8
-const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set(['running', 'queued'])
-
-export function isLiveRunStatus(status: string): boolean {
-  return LIVE_RUN_STATUSES.has(status)
-}
 
 /** Keep both ends of a long label ("shopflow-12…example.com:8443") so distinguishing suffixes survive. */
 export function middleTruncate(text: string, max = 28): string {
@@ -166,8 +162,8 @@ export function buildRailFeed<T extends Pick<ShellRecentRun, 'projectId' | 'proj
   runs: readonly T[],
   limit = RAIL_FEED_LIMIT,
 ): RailFeed<T> {
-  const live = runs.filter(r => isLiveRunStatus(r.status)).slice(0, limit)
-  const rest = runs.filter(r => !isLiveRunStatus(r.status)).slice(0, Math.max(0, limit - live.length))
+  const live = runs.filter(r => isNonTerminalRunStatus(r.status)).slice(0, limit)
+  const rest = runs.filter(r => !isNonTerminalRunStatus(r.status)).slice(0, Math.max(0, limit - live.length))
   const groups: RailFeedGroup<T>[] = []
   for (const r of rest) {
     const group = groups.find(g => g.projectId === r.projectId)

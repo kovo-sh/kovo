@@ -144,10 +144,16 @@ export function buildStateChangeFingerprint(input: StateChangeFingerprintInput):
 export interface StateChangeApprovalGrant {
   expiresAt: number
   approvalId?: string
-  /** Internal flag: true when the grant explicitly bound headers/headersDigest. */
-  hasHeadersBinding?: boolean
-  /** Internal flag: true when the grant explicitly bound assignmentId. */
-  hasAssignmentBinding?: boolean
+}
+
+/**
+ * A Tier-3 grant is always scoped (Deep Audit R2 L11 P0-1): it binds the worker assignment that
+ * may consume it and the canonical digest of its non-volatile request headers (`null` = headerless).
+ * A grant approved for one worker or tenant-header set can never be consumed by another.
+ */
+export type ScopedStateChangeGrantInput = StateChangeFingerprintInput & {
+  assignmentId: string
+  headersDigest: string | null
 }
 
 /** Grants are valid only long enough for the broker retry that immediately follows the decision. */
@@ -156,18 +162,15 @@ export const STATE_CHANGE_APPROVAL_TTL_MS = 60_000
 /**
  * In-memory, per-Execution ledger of exact Tier-3 grants. A grant is consumed by the first matching
  * state change and never authorizes a second request. Grants are deliberately not persisted: after
- * a restart an unspent approval fails closed and re-escalates.
+ * a restart an unspent approval fails closed and re-escalates. Matching is exact-fingerprint only:
+ * there is no wildcard fallback that drops the header or assignment binding.
  */
 export class StateChangeApprovalLedger {
   private readonly grants = new Map<string, StateChangeApprovalGrant>()
 
-  grant(input: StateChangeFingerprintInput, options: StateChangeApprovalGrant): string {
+  grant(input: ScopedStateChangeGrantInput, options: StateChangeApprovalGrant): string {
     const key = buildStateChangeFingerprint(input)
-    const hasHeadersBinding =
-      options.hasHeadersBinding ??
-      (input.headers !== undefined || input.headersDigest !== undefined)
-    const hasAssignmentBinding = options.hasAssignmentBinding ?? Boolean(input.assignmentId)
-    this.grants.set(key, { ...options, hasHeadersBinding, hasAssignmentBinding })
+    this.grants.set(key, options)
     this.prune(Date.now())
     return key
   }
@@ -175,75 +178,9 @@ export class StateChangeApprovalLedger {
   consume(input: StateChangeFingerprintInput, now = Date.now()): boolean {
     const key = buildStateChangeFingerprint(input)
     const exact = this.grants.get(key)
-    if (exact) {
-      this.grants.delete(key)
-      return exact.expiresAt > now
-    }
-    // Compatibility bridge for legacy callers that granted without forwarding `headers` or
-    // `assignmentId`: ONLY matches a grant that explicitly lacked those bindings, and NEVER when
-    // the consuming request carries compressed bodies, method overrides, or malformed multipart.
-    const hasInputHeaders = input.headers !== undefined || input.headersDigest !== undefined
-    const hasInputAssignment = Boolean(input.assignmentId)
-    if (hasInputHeaders || hasInputAssignment) {
-      const multipartKind =
-        input.multipartKind ??
-        detectMultipartRequest({
-          headers: input.headers,
-          hasMultipart: input.hasMultipart,
-          bodyPreview: input.body ?? null,
-        })
-      const hasCompressed =
-        Boolean(input.hasCompressedBody) || hasCompressedContentEncoding(input.headers)
-      const override = detectMethodOverride({
-        method: input.method,
-        ...(input.pathAndQuery !== undefined ? { pathAndQuery: input.pathAndQuery } : {}),
-        ...(input.headers !== undefined ? { headers: input.headers } : {}),
-        body: input.body ?? null,
-      })
-      if (
-        !hasCompressed &&
-        !override.hasOverride &&
-        !input.hasMethodOverride &&
-        multipartKind !== 'malformed_multipart'
-      ) {
-        const candidates: Array<{ key: string; dropHeaders: boolean; dropAssignment: boolean }> = []
-        if (hasInputAssignment) {
-          candidates.push({
-            key: buildStateChangeFingerprint({ ...input, assignmentId: undefined }),
-            dropHeaders: false,
-            dropAssignment: true,
-          })
-        }
-        if (hasInputHeaders) {
-          candidates.push({
-            key: buildStateChangeFingerprint({ ...input, headers: undefined, headersDigest: null }),
-            dropHeaders: true,
-            dropAssignment: false,
-          })
-        }
-        if (hasInputHeaders && hasInputAssignment) {
-          candidates.push({
-            key: buildStateChangeFingerprint({
-              ...input,
-              headers: undefined,
-              headersDigest: null,
-              assignmentId: undefined,
-            }),
-            dropHeaders: true,
-            dropAssignment: true,
-          })
-        }
-        for (const cand of candidates) {
-          const legacy = this.grants.get(cand.key)
-          if (!legacy) continue
-          if (cand.dropHeaders && legacy.hasHeadersBinding !== false) continue
-          if (cand.dropAssignment && legacy.hasAssignmentBinding !== false) continue
-          this.grants.delete(cand.key)
-          return legacy.expiresAt > now
-        }
-      }
-    }
-    return false
+    if (!exact) return false
+    this.grants.delete(key)
+    return exact.expiresAt > now
   }
 
   get size(): number {

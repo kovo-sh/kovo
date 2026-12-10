@@ -40,21 +40,13 @@ import {
   type RawFactExchangeInput,
   type ReadbackFact,
 } from './types.ts'
+import {
+  canonicalAttestedAuthHeaders,
+  exchangeAuthHeaderPredicate,
+} from '../support/request-credentials.ts'
 
 const HTTP_ACCEPTED = 202
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
-export const AUTH_HDR_KEYS: ReadonlySet<string> = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'x-api-key',
-  'api-key',
-  'x-auth-token',
-  'x-access-token',
-  'x-session-token',
-  'private-token',
-  'x-token',
-])
 const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PREFIXED_ID_SEG_RE =
   /^(?:[0-9]+|[0-9a-f]{16,}|[a-z][a-z0-9]{1,12}[-_][a-z0-9_-]*[0-9][a-z0-9_-]*)$/i
@@ -410,7 +402,10 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
       : null
   const canonicalActor =
     actorPersona && !ANON_ACTOR_RE.test(actorPersona) ? actorPersona.toLowerCase() : null
-  const hasAuthHeaders = Object.keys(requestHeaders).some(h => AUTH_HDR_KEYS.has(h))
+  const attestedAuthHeaders = canonicalAttestedAuthHeaders(raw.attestedAuthHeaders)
+  const hasAuthHeaders = Object.keys(requestHeaders).some(
+    exchangeAuthHeaderPredicate({ attestedAuthHeaders }),
+  )
   return Object.freeze({
     exchangeId: raw.exchangeId,
     seq: raw.seq,
@@ -442,6 +437,7 @@ function normalizeExchange(raw: RawFactExchangeInput): FactExchange {
     entityId: normLower(raw.entityId),
     objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson),
     requestHeaders,
+    attestedAuthHeaders,
     requestBody,
     requestJson,
     args,

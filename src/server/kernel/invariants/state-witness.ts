@@ -30,6 +30,7 @@ import {
   originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
+import { codepointCmp } from './crypto-forgery.ts'
 import {
   canonicalNonAuthQuery,
   cleanExactPath,
@@ -360,7 +361,7 @@ function normalizedReadbackRoute(e: HydratableEntry): string {
     qs = q.split('#', 1)[0] ?? ''
   const pairs = [...new URLSearchParams(qs).entries()]
     .map(([k, v]) => [k.trim().toLowerCase(), v.trim().toLowerCase()] as const)
-    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+    .sort((a, b) => codepointCmp(a[0], b[0]) || codepointCmp(a[1], b[1]))
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 /** Readback `rb`'s state fingerprint plus those of every earlier (pre-probe) same-route/method/actor 2xx baseline read; null when `rb` has no fingerprintable state. */

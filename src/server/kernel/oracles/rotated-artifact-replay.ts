@@ -6,8 +6,8 @@
  * authenticating strictly with `X2`, with full principal isolation. Never models concurrent races.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
-import { AUTH_HDR_KEYS } from '../fact-graph/builder.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { exchangeAuthHeaderPredicate } from '../support/request-credentials.ts'
 import {
   foldOutcome,
   outcomeIsClientRejection,
@@ -261,8 +261,9 @@ function compareSlotMaps(
 
 function authHeaderAtoms(ex: FactExchange): string[] {
   const out: string[] = []
+  const isAuth = exchangeAuthHeaderPredicate(ex)
   for (const [k, list] of wireHeaderValues(ex.requestHeaders).values) {
-    if (!AUTH_HDR_KEYS.has(k)) continue
+    if (!isAuth(k)) continue
     for (const raw of list) {
       if (k === 'cookie') {
         for (const pair of raw.split(';')) {

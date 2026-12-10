@@ -57,6 +57,7 @@ import {
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { sha256Hex } from './broker-ephemeral-tokens.ts'
+import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
@@ -119,7 +120,25 @@ export type VaultHeaderNames = ReturnType<
   typeof injectPersonaHeadersOntoOutbound
 >['vaultHeaderNames']
 
-function extractCsrfFromBody(
+/** Bounded tag interiors (`[^<>]{0,1024}`) keep the scan linear on hostile `<meta <meta …` bodies. */
+const CSRF_META_TAG_RE = /<meta\b[^<>]{0,1024}>/gi
+const CSRF_INPUT_TAG_RE = /<input\b[^<>]{0,1024}>/gi
+let csrfHtmlScanTruncationWarned = false
+
+/** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */
+function boundedCsrfHtmlScanWindow(body: string): string {
+  const { maxScanChars } = CSRF_HTML_SCAN_BUDGETS
+  if (body.length <= maxScanChars) return body
+  if (!csrfHtmlScanTruncationWarned) {
+    csrfHtmlScanTruncationWarned = true
+    process.emitWarning(`CSRF HTML scan clipped to ${maxScanChars} of ${body.length} chars`, {
+      code: 'KOVO_CSRF_HTML_SCAN_TRUNCATED',
+    })
+  }
+  return body.slice(0, maxScanChars)
+}
+
+export function extractCsrfFromBody(
   mediaType: string,
   body: string,
   extractHtmlAttr: (tag: string, attrName: string) => string | null,
@@ -128,7 +147,8 @@ function extractCsrfFromBody(
   const lowerMedia = mediaType.toLowerCase()
   const looksHtml = lowerMedia.includes('html') || /^\s*</.test(body)
   if (looksHtml) {
-    const metaTags = body.match(/<meta\b[^>]*>/gi) ?? []
+    const html = boundedCsrfHtmlScanWindow(body)
+    const metaTags = html.match(CSRF_META_TAG_RE) ?? []
     for (const tag of metaTags) {
       const name = extractHtmlAttr(tag, 'name')
       if (name && /^(?:csrf-token|xsrf-token|_csrf|csrf_token)$/i.test(name)) {
@@ -138,7 +158,7 @@ function extractCsrfFromBody(
         }
       }
     }
-    const inputTags = body.match(/<input\b[^>]*>/gi) ?? []
+    const inputTags = html.match(CSRF_INPUT_TAG_RE) ?? []
     for (const tag of inputTags) {
       const name = extractHtmlAttr(tag, 'name')
       const type = extractHtmlAttr(tag, 'type')?.toLowerCase()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import * as facade from '../src/server/redact.ts'
+import * as exportRedact from '../src/server/core/redact/redact-export.ts'
 import * as heuristic from '../src/server/core/redact/redact-heuristic.ts'
 import { bindRedactHost, redactHost } from '../src/server/core/redact/redact-host.ts'
 import * as matcher from '../src/server/core/redact/redact-matcher.ts'
@@ -20,10 +21,12 @@ const FACADE_RUNTIME_EXPORTS = [
   'buildSecretEncodingVariants',
   'compileSecretMatcher',
   'isSafeMetadataPath',
+  'isSensitiveExportKey',
   'isSyntheticProbeSentinelValue',
   'isZdrModeEnabled',
   'redact',
   'redactExactValues',
+  'redactExportText',
   'redactForExport',
   'redactHeaders',
   'redactJsonValue',
@@ -36,8 +39,10 @@ const FACADE_RUNTIME_EXPORTS = [
   'redactZdrJsonValue',
   'scanSecretHeaders',
   'scanSecrets',
+  'scrubSensitiveSubtree',
   'secretMatchKinds',
   'sha256Prefix',
+  'splitForRedaction',
 ]
 
 describe('redact facade split', () => {
@@ -67,6 +72,10 @@ describe('redact facade split', () => {
       redactPii: pii,
       redactZdr: pii,
       redactZdrJsonValue: pii,
+      scrubSensitiveSubtree: heuristic,
+      isSensitiveExportKey: exportRedact,
+      redactExportText: exportRedact,
+      splitForRedaction: exportRedact,
     }
     for (const [name, owner] of Object.entries(owners)) {
       assert.equal((facade as Record<string, unknown>)[name], owner[name], name)

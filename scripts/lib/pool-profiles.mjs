@@ -37,6 +37,8 @@ const profile = (cores, burstCores, ramGb, caps = {}) =>
 /** Predicted per-job cost. `cores` is the sustained reservation; `burstCores` is informational. */
 export const JOB_PROFILES = Object.freeze({
   'coding-worker': profile(4, 8, 5, { requiresClaude: true }),
+  // API-backed local lanes reserve launch headroom. Live load covers child test and build bursts.
+  'codex-worker': profile(0.4, 4, 2),
   'merge-gate': profile(8, 20, 10),
   'worker-gate': profile(8, 20, 10),
   tsc: profile(2, 4, 8),
@@ -62,6 +64,7 @@ const MIN = 60_000
  */
 export const LEASE_TTL_MS = Object.freeze({
   'coding-worker': 15 * MIN,
+  'codex-worker': 15 * MIN,
   'merge-gate': 5 * MIN,
   'worker-gate': 5 * MIN,
   tsc: 5 * MIN,

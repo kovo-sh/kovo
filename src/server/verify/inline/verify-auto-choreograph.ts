@@ -27,11 +27,16 @@ import {
   bindFreshMarker, hasCallerRoleBody, hasReadbackBracket, isEnumRoleBody, isSelfScopedEnumPath,
   needsAnonBeforeProbe, planReadbackStrategies, resolveMutationReadbackPlan, withEnumRole, type ReadbackStrategy,
 } from './choreograph-readback.ts'
+import type { LiveChoreographRecordedExchange, LiveChoreographRoute, LiveChoreographTransport } from './replay-primitives.ts'
 
 export {
   ChoreographStepUnsent, mergePathAndQuery,
   type ChoreographRequest, type ChoreographResponse, type ChoreographSendAsPersona, type PersonaTenantContext,
 } from './choreograph-primitives.ts'
+export type {
+  LiveChoreographRecordedExchange, LiveChoreographRoute, LiveChoreographTransport, LiveChoreographTransportRequest,
+  LiveChoreographTransportResponse,
+} from './replay-primitives.ts'
 
 const NON_TENANT_TOKENS: ReadonlySet<string> = new Set([
   'me', 'self', 'default', 'new', 'create', 'list', 'all', 'true', 'false', 'api', 'v1', 'v2', 'v3', 'trpc', 'graphql',
@@ -727,9 +732,6 @@ export async function runChoreographedAdjudication(params: RunChoreographedAdjud
     ...(choreo.controlExchangeId ? { controlExchangeId: choreo.controlExchangeId } : {}) })
   return { ...second, autoChoreographed: true, choreographedSteps: choreo.steps, evidence: { ...second.evidence, autoChoreographed: true, choreographedExchanges: choreo.exchangesSent, ...(choreo.latticeDominanceObserved ? { k3LatticeWitnessConfirmed: true } : {}) } }
 }
-export type LiveChoreographTransport = (req: { readonly origin: string; readonly method: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly body?: string; readonly principalId?: string }) => Promise<{ readonly status: number; readonly exchangeId: string; readonly headers?: Readonly<Record<string, string>>; readonly bodyText?: string }>
-export interface LiveChoreographRoute { readonly origin: string; readonly method: string; readonly pathTemplate: string; readonly isMutation?: boolean; readonly isAuthInfra?: boolean }
-export interface LiveChoreographRecordedExchange { readonly exchangeId: string; readonly responseHeaders?: Readonly<Record<string, string>>; readonly responseBody?: string; readonly responseJson?: unknown }
 export interface LiveChoreographySeamParams {
   readonly transport: LiveChoreographTransport; readonly recordedExchanges: readonly LiveChoreographRecordedExchange[]
   readonly routes?: readonly LiveChoreographRoute[]; readonly isRunStop: (err: unknown) => boolean

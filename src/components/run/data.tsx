@@ -21,6 +21,7 @@ import { Button } from '../ui/button.tsx'
 import { CopyDiagnosticsButton, StatePanel } from '../ui/state-panel.tsx'
 import type { Detail, RunEvent, RunModel, Verdict } from './model.ts'
 import { historyBackfillNotice } from './history-backfill.ts'
+import { createReconnectScheduler, GLOBAL_TIMERS, SSE_RECONNECT_BACKOFF } from '../retry-backoff.ts'
 import type { HistoryBackfillOutcome } from './history-backfill.ts'
 
 /** A run command without the envelope fields (runId, requestId) the data layer adds. */
@@ -835,45 +836,55 @@ export function RunDataProvider({ initial, children, onError }: {
         maybeReady()
       })
     }
-    const source = new EventSource(`/api/runs/${runId}/events?since=${startCursor}`)
-    source.onopen = () => {
-      setConnection('live')
-      settle()
-      if (needsSyncRef.current) {
-        needsSyncRef.current = false
-        coalescer.forceSync(true)
+    // P1-2: once the browser gives up (readyState CLOSED after a 502/503), reopen from `lastId` with backoff.
+    const reconnect = createReconnectScheduler({ policy: SSE_RECONNECT_BACKOFF, timers: GLOBAL_TIMERS, onReconnect: () => connect() })
+    let source: EventSource | undefined
+    const connect = () => {
+      if (disposed) return
+      const es = source = new EventSource(`/api/runs/${runId}/events?since=${lastId}`)
+      es.onopen = () => {
+        reconnect.reset()
+        setConnection('live')
+        settle()
+        if (needsSyncRef.current) {
+          needsSyncRef.current = false
+          coalescer.forceSync(true)
+        }
+      }
+      es.onerror = () => {
+        needsSyncRef.current = true
+        setConnection('reconnecting')
+        if (es.readyState === EventSource.CLOSED) reconnect.schedule()
+      }
+      es.onmessage = message => {
+        const id = Number(message.lastEventId)
+        if (!Number.isFinite(id) || id <= lastId) return
+        lastId = id
+        let parsed: RunEvent | undefined
+        const frame = parseRunEventFrame(typeof message.data === 'string' ? message.data : '', id)
+        if ('event' in frame) {
+          parsed = frame.event
+          buffer.push(parsed)
+        } else quarantineStream([frame.quarantined])
+        flushTimer ??= setTimeout(flush, 60)
+        settle()
+        if (id > cursor.current) {
+          cursor.current = id
+          coalescer.schedule(parsed ? shouldRefreshRunShell(parsed.kind) : false)
+        }
       }
     }
-    source.onerror = () => {
-      needsSyncRef.current = true
-      setConnection('reconnecting')
-    }
-    source.onmessage = message => {
-      const id = Number(message.lastEventId)
-      if (!Number.isFinite(id) || id <= lastId) return
-      lastId = id
-      let parsed: RunEvent | undefined
-      const frame = parseRunEventFrame(typeof message.data === 'string' ? message.data : '', id)
-      if ('event' in frame) {
-        parsed = frame.event
-        buffer.push(parsed)
-      } else quarantineStream([frame.quarantined])
-      flushTimer ??= setTimeout(flush, 60)
-      settle()
-      if (id > cursor.current) {
-        cursor.current = id
-        coalescer.schedule(parsed ? shouldRefreshRunShell(parsed.kind) : false)
-      }
-    }
+    connect()
     return () => {
       disposed = true
+      reconnect.dispose()
       backfillAbort.abort()
       coalescer.dispose()
       clearTimeout(flushTimer)
       clearTimeout(settleTimer)
       clearTimeout(refreshTimer)
       refreshTimer = undefined
-      source.close()
+      source?.close()
     }
   }, [runId, refreshDetail, loadShell, quarantineStream])
 

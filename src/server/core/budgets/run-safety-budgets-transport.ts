@@ -51,3 +51,14 @@ export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
  * kernel-reachable and may not value-import this registry); re-exported here so the run-safety registry lists it.
  */
 export { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../graphql/lexer.ts'
+
+/**
+ * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags
+ * are scanned only inside the first `maxScanChars` of the body, and the tag regexes bound each interior to
+ * 1,024 chars (`[^<>]{0,1024}`), so a hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning
+ * (`KOVO_CSRF_HTML_SCAN_TRUNCATED`) carrying the full body length.
+ */
+// kovo-cap: physical:CSRF_HTML_SCAN_BUDGETS (bounded HTML prefix + tag interior; clipped scans warn with full length)
+export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
+  maxScanChars: 64 * 1024,
+} as const)

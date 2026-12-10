@@ -287,7 +287,7 @@ describe('experiment-smoke keeps the full kernel + coverage ports on its instrum
     id: 'coverage-port-probe-smoke',
     experimental: true,
     async run(rt: KovoScanRuntime, cfg) {
-      await rt.broker.send('anonymous', { method: 'GET', url: '/' })
+      await rt.broker.send('anonymous', { method: 'GET', url: `${cfg.target}/` })
       seen.push({
         runProofScript: typeof rt.kernel.runProofScript,
         listOracles: typeof rt.kernel.listOracles,

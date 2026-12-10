@@ -10,7 +10,17 @@ import type { Phase0SurfaceClassifier } from '../index.ts'
 /** Neutral rank for every Phase-0 row: the `endpoints.risk_score` column default (no magic structural weights). */
 export const NEUTRAL_ENDPOINT_RISK = 50
 
-const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.[-]{0,63}$/
+/**
+ * Wire ceiling for one declared parameter name (deep nested bracket paths such as `a[b][0][c]` stay well inside it).
+ * kovo-cap: physical:PARAM_NAME_WIRE_BYTES
+ */
+const MAX_PARAM_NAME_BYTES = 128
+/**
+ * Structural reject set for a parameter name: C0/C1 control chars, any whitespace, and the URL / header / cookie
+ * delimiters that would split or re-shape the wire token. Bracket (`user[role]`, `ids[]`) and `$` (`$filter`) names
+ * are ordinary tokens and pass.
+ */
+const PARAM_NAME_REJECT_RE = /[\u0000-\u001f\u007f-\u009f\s"#%&'(),/:;<=>?@\\^`{|}]/u
 const PROTO_POLLUTION_SEGMENTS: ReadonlySet<string> = new Set([
   '__proto__',
   'constructor',
@@ -22,9 +32,15 @@ function hasPrototypePollutionSegment(name: string): boolean {
   return name.split(/[.[\]]+/).some(seg => PROTO_POLLUTION_SEGMENTS.has(seg.trim()))
 }
 
-/** Wire-safe parameter name: identifier charset and no prototype accessor; dotted paths never travel in a query. */
+/** Non-empty, bounded token free of control chars, whitespace, and wire delimiters. */
+function isWireSafeParamName(name: string): boolean {
+  if (!name || Buffer.byteLength(name, 'utf8') > MAX_PARAM_NAME_BYTES) return false
+  return !PARAM_NAME_REJECT_RE.test(name)
+}
+
+/** Wire-safe parameter name with no prototype accessor; dotted paths never travel in a query. */
 function isUsefulParamForLocation(name: string, location: ParamLocation): boolean {
-  if (!PARAM_NAME_RE.test(name) || hasPrototypePollutionSegment(name)) return false
+  if (!isWireSafeParamName(name) || hasPrototypePollutionSegment(name)) return false
   return !(location === 'query' && name.includes('.'))
 }
 

@@ -1,4 +1,7 @@
 /** RPC handlers for the GitHub connector: auth status, device flow, PAT, repo listing + sync (`src/actions.ts`). */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { recordGithubConnectedTelemetry, recordReposConnectedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -25,11 +28,17 @@ function cancelDeviceFlow({ vcs }: ActionContext, data: { flowId: string }) {
   return vcs.cancelDeviceFlow(data.flowId)
 }
 
+/**
+ * Validate a candidate PAT against GitHub from a throwaway mode-0600 vault BEFORE touching the workspace vault, so a
+ * mistyped/revoked PAT (401/403/network error) never destroys a working GitHub App / device-flow / PAT connection.
+ */
 async function saveGithubToken({ store, vcs }: ActionContext, data: { token: string }) {
   const db = store()
-  vcs.saveToken(db.directory, data.token)
+  const candidateDir = mkdtempSync(join(tmpdir(), 'kovo-github-pat-candidate-'))
   try {
-    const listed = await vcs.listRepos({ dataDir: db.directory })
+    vcs.saveToken(candidateDir, data.token)
+    const listed = await vcs.listRepos({ dataDir: candidateDir })
+    vcs.saveToken(db.directory, data.token)
     recordGithubConnectedTelemetry(db)
     return {
       status: vcs.authStatus(db.directory),
@@ -37,12 +46,9 @@ async function saveGithubToken({ store, vcs }: ActionContext, data: { token: str
       defaultSelected: vcs.defaultSelectedRepoNames(listed.repos),
       truncated: listed.truncated,
     }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to verify GitHub token.'
-    if (msg.includes('HTTP 401')) {
-      vcs.clearToken(db.directory)
-    }
-    throw new Error(msg)
+  } finally {
+    vcs.clearToken(candidateDir)
+    rmSync(candidateDir, { recursive: true, force: true })
   }
 }
 
@@ -73,14 +79,18 @@ async function listGithubRepositories({ store, vcs }: ActionContext) {
 async function syncGithubRepositories({ store, vcs }: ActionContext, data: { projectId: string; repos: string[] }) {
   const db = store()
   db.project(data.projectId)
+  const repoErrors: string[] = []
+  // Isolate per-repo failures so repos that did clone still get their specs imported (partial sync).
   const synced = await vcs.syncRepos(data.repos, undefined, {
     dataDir: db.directory,
     cloneDir: vcs.reposDir(db.directory, data.projectId),
+    continueOnError: true,
+    onRepoError: (fullName, error) => repoErrors.push(`${fullName}: sync failed: ${error.message}`),
   })
   if (synced.length > 0) recordReposConnectedTelemetry(db, synced.length)
   let specsImported = 0
   let dependenciesExtracted = 0
-  const warnings: string[] = []
+  const warnings: string[] = [...repoErrors]
   for (const repo of synced) {
     dependenciesExtracted += repo.dependencies.length
     warnings.push(...repo.warnings)

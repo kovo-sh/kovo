@@ -261,6 +261,8 @@ export interface BrowserVisitResult {
   title: string
   status: number | null
   domSnippet: string
+  /** True when the registered DOM snapshot ceiling clipped `domSnippet`; absent on producers without a ceiling. */
+  domSnippetTruncated?: boolean
   links: string[]
   forms: BrowserFormSummary[]
   xhrRequests: BrowserXhrRecord[]

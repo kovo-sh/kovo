@@ -203,6 +203,16 @@ function candidateSession(params: PatchWorkflowParams, repoRoot: string): PatchA
   return session
 }
 
+/** Structured host feedback for an author step that threw (never erased; the author repairs from it). */
+function authorHostError(
+  code: 'tool_failed' | 'patch_unbuildable',
+  step: string,
+  err: unknown,
+): string {
+  const error = err instanceof Error ? err.message : String(err)
+  return `HOST ERROR:\n${JSON.stringify({ code, step, error })}`
+}
+
 function llmSession(
   params: PatchWorkflowParams,
   repoRoot: string,
@@ -263,19 +273,33 @@ function llmSession(
           })
           if (seenToolRequests.has(key)) return end('author repeated a tool request (no progress)')
           seenToolRequests.add(key)
-          transcript.push(`TOOL RESULT:\n${await runAuthorTool(toolCtx, reply.request)}`)
+          try {
+            transcript.push(`TOOL RESULT:\n${await runAuthorTool(toolCtx, reply.request)}`)
+          } catch (err) {
+            params.signal?.throwIfAborted()
+            transcript.push(authorHostError('tool_failed', reply.request.tool, err))
+          }
           continue
         }
         const p = reply.patch
-        const authored = await finalizeAuthoredPatch(params, repoRoot, {
-          codeLocations: p.codeLocations.map(l => ({ ...l, repo: l.repo || params.repo })),
-          coverageInventory: p.coverageInventory,
-          fixBefore: p.fixBefore,
-          fixAfter: p.fixAfter,
-          diff: p.diff ?? '',
-          rationale: p.rationale,
-          ...(p.testCommand ? { testCommand: p.testCommand } : {}),
-        })
+        let authored: PatchAuthorOutput
+        try {
+          authored = await finalizeAuthoredPatch(params, repoRoot, {
+            codeLocations: p.codeLocations.map(l => ({ ...l, repo: l.repo || params.repo })),
+            coverageInventory: p.coverageInventory,
+            fixBefore: p.fixBefore,
+            fixAfter: p.fixAfter,
+            diff: p.diff ?? '',
+            rationale: p.rationale,
+            ...(p.testCommand ? { testCommand: p.testCommand } : {}),
+          })
+        } catch (err) {
+          // e.g. `fixBefore snippet not found verbatim`: the draft never reached the host gates, so the author repairs
+          // it in-session and the caller's earlier evaluated attempt stays intact.
+          params.signal?.throwIfAborted()
+          transcript.push(authorHostError('patch_unbuildable', 'patch', err))
+          continue
+        }
         if (seenDiffs.has(authored.diff))
           return end('author re-proposed an already-tested diff (no progress)')
         seenDiffs.add(authored.diff)

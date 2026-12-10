@@ -9,6 +9,7 @@ import type { LabTargetHandle } from '../../lab-runner.ts'
 import type { Fact } from '../../store.ts'
 import type { ReinvestigationGuard } from './exec-dispatch.ts'
 import type { FrontierWaveController } from './exec-dispatch-plan.ts'
+import type { OobDrainResult } from './oob-drain.ts'
 import type { DispatchFunnelCounts, QuarantinedOriginRecord } from './exec-dispatch-types.ts'
 
 // ============================================================================
@@ -44,11 +45,8 @@ export interface RunGapValidationCounts {
   byCode: Record<string, { accepted: number; rejected: number }>
 }
 
-export interface RunOobDrainSummary {
-  oobDrainMs: number
-  promotedLate: number
-  remaining: number
-}
+/** Last bounded pre-report OOB drain outcome per run (discriminated drained / timed_out). */
+export type RunOobDrainSummary = OobDrainResult
 
 /**
  * Single cohesive per-run orchestration record (Move O5) consolidating planner, lane, auth, lab,

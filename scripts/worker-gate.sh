@@ -120,14 +120,20 @@ static_check() {
   STATIC_LABELS+=("$label")
   STATIC_SPECS+=("${label}"$'\t'"$*")
 }
+# Every static check registers UNCONDITIONALLY in the real repo: a deleted script/baseline must fail its check,
+# never silently drop it. Only synthetic fixture mini-repos (explicit KOVO_GATE_FIXTURE_REPO=1) skip absent inputs.
+fixture_ships() {
+  [[ "${KOVO_GATE_FIXTURE_REPO:-}" == 1 ]] || return 0
+  local p; for p in "$@"; do [[ -e "$p" ]] || return 1; done
+}
 doc_hygiene_checks_declare() {
-  if [[ -f scripts/check-agents-md-size.ts && -f AGENTS.md ]]; then
+  if fixture_ships scripts/check-agents-md-size.ts AGENTS.md; then
     static_check "AGENTS.md 22 KB size cap" node scripts/check-agents-md-size.ts
   fi
-  if [[ -f scripts/check-skill-read-limits.ts && -d .agents/skills ]]; then
+  if fixture_ships scripts/check-skill-read-limits.ts .agents/skills; then
     static_check "skill docs read_file single-read limit (46,080 B / 800 lines)" node scripts/check-skill-read-limits.ts
   fi
-  if [[ -f scripts/check-agent-docs-tags.ts && -f AGENTS.md && -d .agents ]]; then
+  if fixture_ships scripts/check-agent-docs-tags.ts AGENTS.md .agents; then
     static_check "agent docs historical decision-tag ban" node scripts/check-agent-docs-tags.ts
   fi
 }
@@ -156,8 +162,7 @@ static_checks_declare() {
   static_check "test-shape source-text regex ratchet" node scripts/check-test-shape.ts
   static_check "security-optional & test-seam boundary ratchet" node scripts/check-security-optional.ts
   # SEAM-ADT-AUDIT a (<1s, parser-only): no NEW optional callables / runtime controls on port & seam types.
-  # Registered whenever the script exists — a deleted baseline must exit 2, never skip the ratchet.
-  if [[ -f scripts/check-port-optionality.mts ]]; then
+  if fixture_ships scripts/check-port-optionality.mts; then
     static_check "port/seam optionality shrink-only ratchet" node scripts/check-port-optionality.mts
   fi
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
@@ -166,73 +171,64 @@ static_checks_declare() {
   static_check "kernel purity ratchet (strict verdict-core)" node scripts/check-kernel-purity.ts --strict-verdict-core
   static_check "layer boundary DAG ratchet" node scripts/check-layer-boundaries.ts
   # Compression & flush law (<0.5s, read-only): open-FN quirk ledgers only shrink vs base; :clean / fp- keys never park.
-  if [[ -f scripts/check-quirk-ratchet.ts ]]; then
+  if fixture_ships scripts/check-quirk-ratchet.ts; then
     static_check "monotone open-FN quirk ratchet" node scripts/check-quirk-ratchet.ts --base "${KOVO_GATE_BASE_REF-main}"
   fi
   # EXPERIMENT-HARNESS-ARCH b (<1s, parser-only): src/server/experiments/** structural invariants only (manifest,
   # 1-way fence, no cross-experiment imports, no private kernel imports); count/ageDays/loc are informational.
-  if [[ -f scripts/check-experiments.ts ]]; then
+  if fixture_ships scripts/check-experiments.ts; then
     static_check "experiment quarantine guard (structural invariants + inventory)" node scripts/check-experiments.ts
   fi
   static_check "fast static AST boundary check (WS-20 RegExp/egress)" node scripts/check-boundaries-fast.ts
   static_check "v9 no prose-regex & RegExp ratchet" node scripts/check-no-prose-regex.ts
   # Semantic-regex / semantic-wordlist ban + per-file downward-only ratchet + identifier tombstones (<1.5s,
-  # parser-only over src/server). Exports main() (in-process runner). Registered only when the tree ships the
-  # ratchet (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-no-semantic-regex.ts && -f scripts/semantic-regex-ratchet.json ]]; then
+  # parser-only over src/server). Exports main() (in-process runner).
+  if fixture_ships scripts/check-no-semantic-regex.ts scripts/semantic-regex-ratchet.json; then
     static_check "semantic-regex & wordlist ban (monotonic ratchet, tombstones)" node scripts/check-no-semantic-regex.ts
   fi
   # Zero-arbitrary-caps AST guard (Council 7, <2s, parser-only over src/server minus kernel/tests): literal
   # `.slice(0, N)` / `.splice(N)` draws, MAX_/DEFAULT_/_CAP/topN count constants outside run-safety-budgets.ts,
   # literal-limit / unpaged store reads, and engine/discovery word-list regexes, under a per-file down-only
-  # ratchet (scripts/arbitrary-caps-baseline.json). Exports main() (in-process runner). Registered whenever the
-  # script exists — a deleted baseline must exit 2, never skip. With KOVO_GATE_BASE_REF set, the committed baseline
+  # ratchet (scripts/arbitrary-caps-baseline.json). Exports main() (in-process runner). With KOVO_GATE_BASE_REF set, the committed baseline
   # must also stay <= the base ref's baseline (a branch cannot raise its own allowance).
-  if [[ -f scripts/check-no-arbitrary-caps.ts ]]; then
+  if fixture_ships scripts/check-no-arbitrary-caps.ts; then
     static_check "no-arbitrary-caps AST guard (monotone per-file ratchet)" node scripts/check-no-arbitrary-caps.ts
   fi
   # Council #31 nominal-brand anti-cast AST gate (parser-only, shared parse cache): brands from src/shared/brands.ts
   # are produced only in their scripts/brand-registry.json ownerFile (7 cast-escape vectors + down-only as-any /
-  # as-unknown-as ratchet in scripts/brand-casts-baseline.json). Exports main(). Registered only when the tree
-  # ships the registry (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-brand-casts.ts && -f scripts/brand-registry.json ]]; then
+  # as-unknown-as ratchet in scripts/brand-casts-baseline.json). Exports main().
+  if fixture_ships scripts/check-brand-casts.ts scripts/brand-registry.json; then
     static_check "nominal brand anti-cast AST gate (7 vectors + escape-cast ratchet)" node scripts/check-brand-casts.ts
   fi
   # C29-LATENCY S6 single-source turn-budget AST check (<100ms, parser-only over src/server/engine): the swarm turn
   # ceiling resolves only through resolveSwarmGlobalTurnCeiling (no primitive calls elsewhere, one option-bag key
-  # set incl. maxDurationMs, no ad-hoc maxGlobalTurns/maxTotalTurns). Exports main(). Registered only when the tree
-  # ships the canonical resolver file (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-budget-single-source.ts && -f src/server/engine/coding-swarm/turn-ceiling.ts ]]; then
+  # set incl. maxDurationMs, no ad-hoc maxGlobalTurns/maxTotalTurns). Exports main().
+  if fixture_ships scripts/check-budget-single-source.ts src/server/engine/coding-swarm/turn-ceiling.ts; then
     static_check "single-source turn-budget resolver AST check" node scripts/check-budget-single-source.ts
   fi
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
   # Bug-museum test-signal canary (~2s): injects each escaped-class fault into a scratch tree and
   # requires the finding ledger to flag its expected row (kill rate must stay N/N; baseline green).
-  # Exports main() (in-process runner); it spawns ledger children itself. Registered only when the tree
-  # ships the ledger runner (synthetic fixture mini-repos copy worker-gate.sh without tests/scenarios/).
-  if [[ -f scripts/check-test-signal.ts && -f tests/scenarios/run-ledger.ts ]]; then
+  # Exports main() (in-process runner); it spawns ledger children itself.
+  if fixture_ships scripts/check-test-signal.ts tests/scenarios/run-ledger.ts; then
     static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
   fi
   # Confirmation-kernel structural guard (<1s, hermetic): every scripts/kernel-manifest.json file exists on disk
   # (fail closed). Line length is the oxfmt gate's job (KERNEL-OXFMT PR-3). Exports main() (in-process runner).
-  # Registered only when the tree ships the script + manifest (synthetic fixture mini-repos copy worker-gate.sh only).
-  if [[ -f scripts/check-kernel-guards.ts && -f scripts/kernel-manifest.json ]]; then
+  if fixture_ships scripts/check-kernel-guards.ts scripts/kernel-manifest.json; then
     static_check "kernel manifest files present" node scripts/check-kernel-guards.ts
   fi
   # C8-S1 raw HTTP status-literal ratchet over kernel-manifest files (<0.5s, TS-AST): per-file counts of raw
   # status heuristics (that should fold through TypedOutcome) never exceed scripts/status-literals-baseline.json;
-  # fails closed on an unreadable manifest. Exports main() (in-process runner). Registered only when the tree
-  # ships the manifest + baseline (synthetic fixture mini-repos copy worker-gate.sh without them).
-  if [[ -f scripts/check-status-literals.ts && -f scripts/kernel-manifest.json && -f scripts/status-literals-baseline.json ]]; then
+  # fails closed on an unreadable manifest. Exports main() (in-process runner).
+  if fixture_ships scripts/check-status-literals.ts scripts/kernel-manifest.json scripts/status-literals-baseline.json; then
     static_check "kernel raw HTTP status-literal ratchet (TypedOutcome migration)" \
       node scripts/check-status-literals.ts --baseline scripts/status-literals-baseline.json
   fi
   doc_hygiene_checks_declare
   # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
   # tenant-label literals/preferences, no role-literal actor picks, no local victim resolvers. Exports main().
-  # Registered only when the tree ships the topology module (synthetic fixture mini-repos copy worker-gate.sh
-  # without it).
-  if [[ -f scripts/check-principal-topology.ts && -f src/server/engine/principal-topology.ts ]]; then
+  if fixture_ships scripts/check-principal-topology.ts src/server/engine/principal-topology.ts; then
     static_check "principal-topology guard (no 2-tenant singleton resolver)" node scripts/check-principal-topology.ts
   fi
   # Plan L3 S5 / M4 seam-reachability guard (<1.5s, parser-only): zero NEW pipeline feature flags (down-only
@@ -240,23 +236,20 @@ static_checks_declare() {
   # every host builtin (kovo-run --prove verdict channel included; retired kovo-http/kovo-prove absent) is dispatched +
   # documented in the bash schema, OPTION7_PI_TOOLS ⊆ CODING_SWARM_TOOLS, no new orphan/phantom skills.
   # Exports main().
-  # Registered only when the tree ships the baseline (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-seam-reachability.ts && -f scripts/pipeline-flags-baseline.json ]]; then
+  if fixture_ships scripts/check-seam-reachability.ts scripts/pipeline-flags-baseline.json; then
     static_check "seam reachability + zero-new-pipeline-flags ratchet" node scripts/check-seam-reachability.ts
   fi
   # C15-1E architecture anti-entropy ratchets (<0.5s, one text pass + 3-file AST over src/server): monotone
   # down-only per-key counts for G2 composition-root constructions, G3 optional DI-bag fields, G4 duplicate
   # tool-name sets, G5 process.env reads / `= process.env` defaults, G7 >=300-char packed lines and engine
-  # effective lines (max(lines, ceil(bytes/100))). Exports main(). Registered only when the tree ships the
-  # baseline (synthetic fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-architecture-ratchets.ts && -f scripts/architecture-ratchets-baseline.json ]]; then
+  # effective lines (max(lines, ceil(bytes/100))). Exports main().
+  if fixture_ships scripts/check-architecture-ratchets.ts scripts/architecture-ratchets-baseline.json; then
     static_check "architecture anti-entropy ratchets (G2/G3/G4/G5/G7 monotone)" node scripts/check-architecture-ratchets.ts
   fi
   # OXFMT-SETUP step 1 changed-files formatter gate (<0.5s): new + already-canonical changed files must be
   # oxfmt-canonical; legacy files only fail on NEW >140-char packed lines; kernel files are gated too. Exports
-  # main(). Registered only when the tree ships the script, config and binary (synthetic fixture mini-repos
-  # copy worker-gate.sh without them). No explicit base -> the script's main/origin/main/HEAD~1 fallback.
-  if [[ -f scripts/check-oxfmt-changed.mjs && -f .oxfmtrc.json && -x node_modules/.bin/oxfmt ]]; then
+  # main(). No explicit base -> the script's main/origin/main/HEAD~1 fallback.
+  if fixture_ships scripts/check-oxfmt-changed.mjs .oxfmtrc.json node_modules/.bin/oxfmt; then
     local fmt_base="${KOVO_GATE_BASE_REF:-${KOVO_CONTRACT_BASE:-}}"
     if [[ "${SCOPE_MODE:-full}" == "scripts-only" ]]; then
       static_check "oxfmt changed-files format gate" node scripts/check-oxfmt-changed.mjs --base "$SCOPE_BASE" --working
@@ -886,7 +879,7 @@ tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
   if tsc_local_warm; then return 0; fi
   local gate_rejected=0
-  if [[ -f "$TSC_GATE_CACHE_FILE" ]]; then
+  if fixture_ships "$TSC_GATE_CACHE_FILE"; then
     if tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
       TSC_SEEDED=1
       rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
@@ -1249,7 +1242,7 @@ elif (( FAST_KILLED == 1 || FAST_LATE_SKIPPED == 1 )); then
   phase_record KILLED "fast behavioral suites (fail-fast after '${FAILFAST_REASON}')"
 else
   [[ -f "$GATE_LOG_DIR/fast.log" ]] && cat "$GATE_LOG_DIR/fast.log"
-  if [[ -f "$GATE_LOG_DIR/fast-late.log" ]]; then
+  if fixture_ships "$GATE_LOG_DIR/fast-late.log"; then
     printf '\n-- build-consumer suites (after background prebuild)\n'
     cat "$GATE_LOG_DIR/fast-late.log"
   fi

@@ -6,7 +6,7 @@
  * `SDK_MINT_SPECS` is the one `kovo.mint(kind)` table and `parseProveJsonPath` the one JSON path grammar.
  *
  * Mode rows use one compact, load-validated `spec` = `'<dialectId> <mode> | <premise> | <roles>'`: premise =
- * space-separated mint kinds plus `+anon` (an anonymous denied control);
+ * space-separated mint kinds plus `+anon` (an anonymous denied control) / `+witness` (a host-attested witness);
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
@@ -110,8 +110,8 @@ export type ProveSettlementKind = (typeof SETTLEMENT_KINDS)[number]
 
 export interface OracleParamSpec {
   readonly name: string
-  /** `json_path` values are read with `parseProveJsonPath`. */
-  readonly type: 'string' | 'json_path'
+  /** `json_path` values are read with `parseProveJsonPath`; `json` = one structured JSON value. */
+  readonly type: 'string' | 'json_path' | 'json'
   readonly summary: string
 }
 
@@ -133,6 +133,8 @@ export interface OracleModeSpec {
   /** Arm order: every role of group i is recorded before any role of group i + 1. */
   readonly chronologyGroups: readonly (readonly string[])[]
   readonly requiresAnonControl: boolean
+  /** `+witness`: a host-attested premise the settlement checks (source handler witness, settlement-minted nonce). */
+  readonly requiresHostWitness: boolean
   readonly syntax: OracleModeSyntax
   readonly exampleScript: string
 }
@@ -198,8 +200,9 @@ function compileMode(r: ModeRow): OracleModeSpec {
   const premise = words(premiseText)
   const flags = premise.filter(t => t.startsWith('+'))
   const mints = premise.filter(t => !t.startsWith('+'))
-  for (const f of flags) if (f !== '+anon') fail(`unknown premise flag ${f}`)
+  for (const f of flags) if (f !== '+anon' && f !== '+witness') fail(`unknown premise flag ${f}`)
   for (const k of mints) if (!isPremiseMint(k)) fail(`unknown premise mint ${k}`)
+  if (r.ex.trim() === '') fail('empty example script')
   const [required = '', optional = ''] = roles.split('?')
   const groups = required.split('>').map(words)
   if (groups.some(g => g.length === 0)) fail('empty role group')
@@ -213,6 +216,7 @@ function compileMode(r: ModeRow): OracleModeSpec {
     requiredParams: Object.freeze(r.params ?? []),
     chronologyGroups: Object.freeze(groups.map(g => Object.freeze(g))),
     requiresAnonControl: flags.includes('+anon'),
+    requiresHostWitness: flags.includes('+witness'),
     syntax: Object.freeze(r.syntax ?? { kind: 'none' }),
     exampleScript: PERSONAS + r.ex.trim(),
   })
@@ -270,6 +274,16 @@ const ROUTE_ROWS: readonly RouteRow[] = [
         spec: `tenancy_delete delete | victimCanary +anon | ${TENANCY_ROLES}`,
         ex: tenancyMutation("await kovo.delete(a.id, '/fixture-a/items/' + id, { role: 'probe' })"),
       },
+      {
+        spec: `tenancy_secondary_fk_write secondary_fk_write | mutationCanary +anon | ${TENANCY_ROLES}`,
+        ex: `const v = await kovo.post(b.id, '/fixture-a/projects', { json: { name: 'v' }, role: 'victimSetup' })
+const pid = kovo.adopt(v, '/id')
+kovo.bind({ fkLeafPath: '/projectId' })
+await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'beforeRead' })
+const t = { projectId: pid, title: kovo.mint('mutationCanary') }
+await kovo.post(a.id, '/fixture-a/tasks', { json: t, role: 'probe' })
+await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
+      },
     ],
   },
   {
@@ -298,10 +312,15 @@ const ROUTE_ROWS: readonly RouteRow[] = [
         ex: BOOLEAN_EX.replace("'42' }", `'42', style: '${style}' }`),
         syntax: { kind: 'boolean_style', booleanStyle: style } as const,
       })),
-      {
-        spec: 'query_differential_error sqli_error | booleanPair | baseline trueArm falseArm',
+      ...(
+        [
+          ['query_differential_error', 'sqli_error'],
+          ['query_differential_nosqli', 'nosqli'],
+        ] as const
+      ).map(([id, mode]) => ({
+        spec: `${id} ${mode} | booleanPair | baseline trueArm falseArm`,
         ex: BOOLEAN_EX,
-      },
+      })),
     ],
   },
   {
@@ -312,6 +331,7 @@ const ROUTE_ROWS: readonly RouteRow[] = [
       [
         ['compute_expr_template', 'ssti', '{{', '}}'],
         ['compute_expr_eval', 'code_eval', '${', '}'],
+        ['compute_expr_cmdi', 'cmdi', '{{', '}}'],
         ['compute_expr_stored', 'stored', '{{', '}}'],
       ] as const
     ).map(([id, mode, openDelim, closeDelim]) => ({
@@ -369,15 +389,20 @@ for (const [name, role] of [['readme.txt', 'baseline'], ['notes.txt', 'benignCon
       "One attacker persona: denied role:'baseline' < paired denied role:'control' (transition without the flawed " +
       "parameter) < role:'probe' transition carrying it < role:'afterRead' readback (baseline's shape, now a clean 2xx).",
     modes: [
-      {
-        spec: 'auth_state_machine state_transition | +anon | baseline > control > probe > afterRead',
+      ...(
+        [
+          ['auth_state_machine', 'state_transition'],
+          ['auth_state_machine_denied_readback', 'denied_transition_readback'],
+        ] as const
+      ).map(([id, mode]) => ({
+        spec: `${id} ${mode} | +anon | baseline > control > probe > afterRead`,
         aliases: { probe: ['transition'], afterRead: ['readback'] },
         params: [p('flawedParameter', 'string', 'The parameter the transition wrongly trusts.')],
         ex: `await kovo.get(a.id, '/fixture-a/orders/7', { role: 'baseline' })
 await kovo.post(a.id, '/fixture-a/orders/7/approve', { json: {}, role: 'control' })
 await kovo.post(a.id, '/fixture-a/orders/7/approve', { json: { [kovo.args.flawedParameter]: true }, role: 'probe' })
 await kovo.get(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
-      },
+      })),
     ],
   },
   {
@@ -422,7 +447,20 @@ await kovo.post('anonymous', '/fixture-a/tickets', { json: { t: 'y' }, role: 'pr
     note:
       "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler (source handler witness) and " +
       'kovo.args.mintedUrl name the white-box premise and the minted URL the kernel re-checks for size bounds.',
-    modes: [],
+    modes: [
+      {
+        spec: 'signed_url_upload_mint upload_url_mint | +witness | probe',
+        params: [
+          p(
+            'handler',
+            'json',
+            'Source handler witness { handlerFile, handlerSymbol, missingSizeBoundInSource, allowedBuckets }.',
+          ),
+        ],
+        ex: `const r = await kovo.post(a.id, '/fixture-a/uploads/sign', { json: { name: 'a.png' }, role: 'probe' })
+kovo.note('minted', r.status)`,
+      },
+    ],
   },
   {
     route: 'protocol_state protocol_state auth_bypass',
@@ -535,7 +573,15 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
       'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class: plant the browserExecNonce ' +
       "handle via kovo.http, then kovo.browser.visit the rendering page armed with it as role:'probe', plus a " +
       "role:'control' clean-twin visit of the same page without the payload, armed with the same handle.",
-    modes: [],
+    modes: [
+      {
+        spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
+        ex: `await kovo.post(a.id, '/fixture-a/comments', { json: { body: 'fixture payload' } })
+const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attest: true })
+const twin = await kovo.browser.visit(b.id, '/fixture-a/comments?plain=1', { attest: true })
+kovo.note('attested', String(probe.c8Attested && twin.c8Attested))`,
+      },
+    ],
   },
 ]
 
@@ -552,6 +598,9 @@ function compileRegistry(): readonly OracleSpec[] {
     if (!kind || !kernelVulnClass || extra !== undefined)
       throw new TypeError(`oracle-spec-registry: malformed route head "${route}"`)
     for (const n of [canonicalName, ...aliases]) claim(names, n, 'oracle name')
+    // Load-time invariant: every route documents >= 1 runnable mode contract (help, kovo.d.ts, preflight --mode).
+    if (modes.length === 0)
+      throw new TypeError(`oracle-spec-registry: route "${canonicalName}" declares no mode row`)
     const compiled = modes.map(compileMode)
     for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
     return Object.freeze({

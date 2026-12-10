@@ -3,7 +3,7 @@
  * comparison against a non-literal value, or a guard-position call binding an identity to the looked-up resource. Shape
  * only, never callee / permission vocabulary, so any framework's guard helper counts and no app's naming is privileged.
  */
-import { maskDeadCodeLines } from './guard-body-liveness.ts'
+import { maskDeadCodeLines } from './dead-code-mask.ts'
 import {
   balancedSlice,
   cachedJsDeclarations,

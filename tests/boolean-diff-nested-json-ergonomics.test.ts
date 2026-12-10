@@ -1,11 +1,9 @@
 /**
- * Unit & loopback vulnerable-vs-clean-twin (0 FP) suite for `ctx.prove.booleanDiff`
- * nested-JSON preflight ergonomics and safe canonicalization:
- *   - Placeholder alias normalization (`{{true}}`, `{{bool_true}}`, `{{booleanTrue}}`, `{{ boolTrue }}`)
+ * Unit & loopback vulnerable-vs-clean-twin (0 FP) suite for `ctx.prove.booleanDiff` nested-JSON canonical arms:
  *   - `*Suffix` + `baseline: '{{boolBase}}'`, whitespace affix normalization, redundant base-echo & delimiter stripping
- *   - Single-arm benign-base + false-predicate lifting
- *   - Single-template expansion (Form 1 `{{bool}}`/`{{boolPair}}`, Form 2 concrete template + `param`/`slot`)
- *   - Baseline envelope inheritance, bare-JSON `booleanBase` shaping, and `baseline === variant` identity parity
+ *     over canonical placeholders (spelling aliases such as `{{true}}` are never re-spelled)
+ *   - Single-arm benign-base + false-predicate lifting, and `baseline === variant` identity parity
+ *   - Concrete `template` + `slot` expansion through the strict schema
  *   - End-to-end `VerifyRpcServer` (`prove.differential`) against vulnerable vs. 3 clean twins (0 FP)
  */
 import assert from 'node:assert/strict'
@@ -22,11 +20,8 @@ import {
   booleanParityDefectHint,
   normalizeBooleanDiffArgs,
 } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
-import {
-  canonicalizeBooleanPlaceholders,
-  inferDelimiterStyle,
-} from '../src/server/verify/inline/boolean-diff-placeholder-shaping.ts'
-import { shapeDifferentialArgs } from '../src/server/verify/inline/differential-arg-shaping.ts'
+import { inferDelimiterStyle } from '../src/server/verify/inline/boolean-diff-base-inference.ts'
+import { validateBooleanDiffArgs } from '../src/server/verify/inline/prove-arg-schemas.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
@@ -41,7 +36,6 @@ const ORIGIN = 'http://127.0.0.1:4311'
 const FILTER_ROUTE = '/api/v1/records/filter'
 const QUERY_ROUTE = '/api/v1/records'
 const PARAM_PATH = 'body:payload[0].attribute_key'
-const SHORT_PATH = 'payload[0].attribute_key'
 const WHOLE_LEAF = ['{{boolBase}}', '{{boolTrue}}', '{{boolFalse}}']
 
 const PERSONAS = {
@@ -64,17 +58,33 @@ const filterBody = (attributeKey: string) => ({
 
 const BASE_POST = { method: 'POST', path: FILTER_ROUTE, persona: 'p_low' } as const
 
-const postArm = (attributeKey: string, persona?: string) => ({
-  method: 'POST',
-  path: FILTER_ROUTE,
-  ...(persona ? { persona } : {}),
-  json: filterBody(attributeKey),
-})
-
+/** A bare JSON body arm becomes the canonical `{ method, path, persona, json }` request arm (full arms pass through). */
+const canonicalArm = (arm: unknown): unknown =>
+  arm && typeof arm === 'object' && !('path' in arm) ? { ...BASE_POST, json: arm } : arm
+/** Canonical request arms -> the host boolean arm normalizer (the unit under test). */
 const shapeAndNorm = (args: Record<string, unknown>) => {
-  const shaped = shapeDifferentialArgs(args)
-  if (!shaped.ok) assert.fail(shaped.error)
-  return normalizeBooleanDiffArgs(ORIGIN, shaped.args, 's1')
+  const { method: _m, path: _p, persona: _ps, ...rest } = args
+  return normalizeBooleanDiffArgs(
+    ORIGIN,
+    {
+      ...rest,
+      control: canonicalArm(rest.control),
+      variant: canonicalArm(rest.variant),
+      ...(rest.baseline !== undefined ? { baseline: canonicalArm(rest.baseline) } : {}),
+    },
+    's1',
+  )
+}
+/** Bare JSON body arms -> the canonical `{ json }` arms the strict `prove.booleanDiff` RPC schema accepts. */
+const rpcArgs = (args: Record<string, unknown>): Record<string, unknown> => {
+  const wrap = (arm: unknown) =>
+    arm && typeof arm === 'object' && !('path' in arm) ? { json: arm } : arm
+  return {
+    ...args,
+    control: wrap(args.control),
+    variant: wrap(args.variant),
+    ...(args.baseline !== undefined ? { baseline: wrap(args.baseline) } : {}),
+  }
 }
 
 const attrOf = (arm: unknown): string | undefined => {
@@ -292,40 +302,17 @@ async function runFilterLoopback(mode: TwinMode, args: Record<string, unknown>) 
   }
 }
 
-describe('boolean-diff placeholder alias normalization & affix/base canonicalization', () => {
-  test('normalizes placeholder aliases and inner whitespace on nested JSON array leaf', () => {
-    assert.equal(canonicalizeBooleanPlaceholders('{{ true }}'), '{{boolTrue}}')
-    assert.equal(canonicalizeBooleanPlaceholders('{{bool_false}}'), '{{boolFalse}}')
-    assert.equal(canonicalizeBooleanPlaceholders('{{booleanBase}}'), '{{boolBase}}')
-    assert.equal(canonicalizeBooleanPlaceholders('{{boolBase}} {{boolTrueSuffix}}'), '{{boolTrue}}')
-    assert.equal(canonicalizeBooleanPlaceholders('{{boolBase}} {{boolFalse}}'), '{{boolFalse}}')
-
-    const variants: Array<[string, string, string, string]> = [
-      ['short aliases', '{{base}}', '{{true}}', '{{false}}'],
-      ['snake_case aliases', '{{bool_base}}', '{{bool_true}}', '{{bool_false}}'],
-      ['boolean prefix aliases', '{{booleanBase}}', '{{booleanTrue}}', '{{booleanFalse}}'],
-      ['inner whitespace', '{{ boolBase }}', '{{ boolTrue }}', '{{ boolFalse }}'],
-      [
-        'base + suffix pair',
-        '{{boolBase}}',
-        '{{boolBase}} {{boolTrueSuffix}}',
-        '{{boolBase}} {{boolFalseSuffix}}',
-      ],
-    ]
-    for (const [label, bTok, cTok, vTok] of variants) {
-      const res = shapeAndNorm({
-        ...BASE_POST,
-        booleanBase: 'status',
-        baseline: filterBody(bTok),
-        control: filterBody(cTok),
-        variant: filterBody(vTok),
-      })
-      assert.equal(res.ok, true, label)
-      if (!res.ok || res.kind !== 'host_pair') continue
-      assert.equal(res.baseValue, 'status', label)
-      assert.equal(res.differingParam, PARAM_PATH, label)
-      assert.deepEqual(armLeaves(res.args), WHOLE_LEAF, label)
-    }
+describe('boolean-diff affix / base canonicalization over canonical placeholders', () => {
+  test('placeholder spelling aliases are never re-spelled into host placeholders', () => {
+    const res = shapeAndNorm({
+      ...BASE_POST,
+      booleanBase: 'status',
+      vulnClass: 'sqli_boolean',
+      baseline: filterBody('{{base}}'),
+      control: filterBody('{{true}}'),
+      variant: filterBody('{{false}}'),
+    })
+    assert.equal(res.ok, false)
   })
 
   test('accepts *Suffix with baseline {{boolBase}}, spaced suffix, and quote-delimited suffix', () => {
@@ -464,7 +451,7 @@ describe('boolean-diff placeholder alias normalization & affix/base canonicaliza
         conflict.hint,
         booleanParityDefectHint('baseline_base_value_mismatch', PARAM_PATH),
       )
-      assert.ok(conflict.hint.includes('{{bool}}') && conflict.hint.includes('booleanBase'))
+      assert.ok(conflict.hint.includes('template + slot') && conflict.hint.includes('booleanBase'))
     }
   })
 
@@ -511,145 +498,30 @@ describe('boolean-diff placeholder alias normalization & affix/base canonicaliza
   })
 })
 
-describe('single-template expansion, baseline envelope inheritance & bare-JSON booleanBase', () => {
-  test('Form 1 single-slot {{bool}} / {{boolPair}} expands into 3 byte-identical arms and enforces booleanBase', () => {
-    for (const token of ['{{bool}}', '{{boolPair}}', '{{booleanPair}}', '{{bool_pair}}']) {
-      const shaped = shapeDifferentialArgs({
+describe('template + slot expansion & baseline identity parity', () => {
+  test('a concrete template + slot derives booleanBase and fails closed on a conflicting explicit base', () => {
+    const ok = validateBooleanDiffArgs(
+      {
         ...BASE_POST,
-        booleanBase: 'status',
-        json: filterBody(token),
-      })
-      assert.equal(shaped.ok, true, token)
-      if (!shaped.ok) continue
-      const norm = normalizeBooleanDiffArgs(ORIGIN, shaped.args, 's1')
-      assert.equal(norm.ok, true, token)
-      if (!norm.ok || norm.kind !== 'host_pair') continue
-      assert.equal(norm.baseValue, 'status', token)
-      assert.equal(norm.differingParam, PARAM_PATH, token)
-      assert.deepEqual(armLeaves(norm.args), WHOLE_LEAF, token)
-    }
-
-    const missingBase = shapeAndNorm({ ...BASE_POST, json: filterBody('{{bool}}') })
-    assert.equal(missingBase.ok, false)
-    if (!missingBase.ok) assert.equal(missingBase.parityDefect, 'missing_boolean_base')
-
-    const emptyBase = shapeAndNorm({
-      ...BASE_POST,
-      booleanBase: '   ',
-      json: filterBody('{{bool}}'),
-    })
-    assert.equal(emptyBase.ok, false)
-    if (!emptyBase.ok) assert.equal(emptyBase.parityDefect, 'empty_boolean_base')
-
-    // Timing mode never triggers Form 1 boolean template expansion.
-    const timing = shapeDifferentialArgs({
-      mode: 'timing',
-      ...BASE_POST,
-      json: filterBody('{{bool}}'),
-    })
-    assert.equal(timing.ok, false)
-  })
-
-  test('Form 2 concrete template + param/slot derives booleanBase and fails closed on conflicting explicit base', () => {
-    const cases: Array<[string, Record<string, unknown>]> = [
-      [
-        'top-level json + body: path',
-        { ...BASE_POST, json: filterBody('status'), param: PARAM_PATH },
-      ],
-      [
-        'request wrapper + shorthand payload[0].attribute_key',
-        { request: postArm('status', 'p_low'), param: SHORT_PATH },
-      ],
-      [
-        'request-shaped booleanBase + slot',
-        { booleanBase: postArm('status', 'p_low'), slot: SHORT_PATH },
-      ],
-      [
-        'GET query concrete template + fieldPath',
-        {
-          method: 'GET',
-          path: `${QUERY_ROUTE}?ref=status&limit=5`,
-          persona: 'p_low',
-          fieldPath: 'ref',
-        },
-      ],
-    ]
-    for (const [label, input] of cases) {
-      const res = shapeAndNorm(input)
-      assert.equal(res.ok, true, label)
-      if (!res.ok || res.kind !== 'host_pair') continue
-      assert.equal(res.baseValue, 'status', label)
-    }
-
-    const conflict = shapeAndNorm({
-      ...BASE_POST,
-      json: filterBody('status'),
-      param: SHORT_PATH,
-      booleanBase: 'other',
-    })
-    assert.equal(conflict.ok, false)
-    if (!conflict.ok) assert.equal(conflict.parityDefect, 'baseline_base_value_mismatch')
-  })
-
-  test('baseline inherits agreed control/variant envelope and still rejects conflicting persona or extra fields', () => {
-    const inherited = shapeAndNorm({
-      booleanBase: 'status',
-      control: postArm('{{boolTrue}}', 'p_low'),
-      variant: postArm('{{boolFalse}}', 'p_low'),
-      baseline: postArm('status'),
-    })
-    assert.equal(inherited.ok, true)
-    if (inherited.ok && inherited.kind === 'host_pair') {
-      assert.equal(inherited.baseValue, 'status')
-      const baseN = normalizeArmTarget(ORIGIN, inherited.args.baseline)
-      assert.equal(baseN.persona, 'p_low')
-    }
-
-    const diffPersona = shapeAndNorm({
-      booleanBase: 'status',
-      control: postArm('{{boolTrue}}', 'p_low'),
-      variant: postArm('{{boolFalse}}', 'p_low'),
-      baseline: postArm('status', 'p_other'),
-    })
-    assert.equal(diffPersona.ok, false)
-    if (!diffPersona.ok) assert.equal(diffPersona.parityDefect, 'baseline_arm_identity_mismatch')
-
-    const extraField = shapeAndNorm({
-      booleanBase: 'status',
-      control: postArm('{{boolTrue}}', 'p_low'),
-      variant: postArm('{{boolFalse}}', 'p_low'),
-      baseline: {
-        method: 'POST',
-        path: FILTER_ROUTE,
-        json: { ...filterBody('status'), extra: 1 },
+        template: { json: filterBody('status') },
+        slot: 'body.payload.0.attribute_key',
       },
-    })
-    assert.equal(extraField.ok, false)
-    if (!extraField.ok) assert.equal(extraField.parityDefect, 'baseline_arm_identity_mismatch')
-  })
-
-  test('shapes bare-JSON booleanBase object while keeping malformed { method } rejected', () => {
-    const bareOk = shapeAndNorm({
-      ...BASE_POST,
-      booleanBase: filterBody('status'),
-      baseline: filterBody('{{boolBase}}'),
-      control: filterBody('{{boolTrue}}'),
-      variant: filterBody('{{boolFalse}}'),
-    })
-    assert.equal(bareOk.ok, true)
-    if (bareOk.ok && bareOk.kind === 'host_pair') {
-      assert.equal(bareOk.baseValue, 'status')
-    }
-
-    const malformed = shapeAndNorm({
-      ...BASE_POST,
-      booleanBase: { method: 'POST' },
-      baseline: filterBody('{{boolBase}}'),
-      control: filterBody('{{boolTrue}}'),
-      variant: filterBody('{{boolFalse}}'),
-    })
-    assert.equal(malformed.ok, false)
-    if (!malformed.ok) assert.equal(malformed.parityDefect, 'invalid_boolean_base_object')
+      ORIGIN,
+    )
+    if (!ok.ok) assert.fail(ok.message)
+    assert.equal(ok.canonical.booleanBase, 'status')
+    assert.equal(ok.canonical.differingParam, PARAM_PATH)
+    const conflict = validateBooleanDiffArgs(
+      {
+        ...BASE_POST,
+        booleanBase: 'other',
+        template: { json: filterBody('status') },
+        slot: 'body.payload.0.attribute_key',
+      },
+      ORIGIN,
+    )
+    assert.equal(conflict.ok, false)
+    if (!conflict.ok) assert.match(conflict.message, /differs from template slot value/)
   })
 
   test('permits baseline === variant on injected param (false predicate on control, benign base on variant & baseline)', () => {
@@ -672,42 +544,32 @@ describe('single-template expansion, baseline envelope inheritance & bare-JSON b
 describe('loopback nested-JSON filter vulnerable vs clean twins (0 FP)', () => {
   const ERGONOMIC_FORMS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     [
-      '{{true}}/{{false}} aliases',
-      {
-        ...BASE_POST,
-        booleanBase: 'status',
-        baseline: filterBody('{{base}}'),
-        control: filterBody('{{true}}'),
-        variant: filterBody('{{false}}'),
-      },
-    ],
-    [
       'status{{boolTrueSuffix}} + baseline {{boolBase}}',
-      {
+      rpcArgs({
         ...BASE_POST,
         booleanBase: 'status',
         baseline: filterBody('{{boolBase}}'),
         control: filterBody('status{{boolTrueSuffix}}'),
         variant: filterBody('status{{boolFalseSuffix}}'),
-      },
+      }),
     ],
     [
       'status {{boolTrue}} redundant base echo',
-      {
+      rpcArgs({
         ...BASE_POST,
         booleanBase: 'status',
         baseline: filterBody('status'),
         control: filterBody('status {{boolTrue}}'),
         variant: filterBody('status {{boolFalse}}'),
+      }),
+    ],
+    [
+      'concrete template + slot body.payload.0.attribute_key',
+      {
+        ...BASE_POST,
+        template: { json: filterBody('status') },
+        slot: 'body.payload.0.attribute_key',
       },
-    ],
-    [
-      'single-template {{bool}} form',
-      { ...BASE_POST, booleanBase: 'status', json: filterBody('{{bool}}') },
-    ],
-    [
-      'concrete template + param payload[0].attribute_key',
-      { ...BASE_POST, json: filterBody('status'), param: SHORT_PATH },
     ],
   ]
 

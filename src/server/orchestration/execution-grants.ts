@@ -129,8 +129,11 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
     allowLocalLab: boolean,
     currentSecrets: () => NamedSecret[],
   ): NonNullable<Grant['isStateChangeApproved']> {
-    return (origin, method, pathAndQuery, context) => {
+    return (origin, method, pathAndQuery, rawContext) => {
       const fresh = this.storage.run(run.id)
+      // R2 L11 P0-1: the consuming worker is host-attested (this grant's job), never request-supplied,
+      // so a single-use Tier-3 grant scoped to one assignment can never be spent by another worker.
+      const context = rawContext ? { ...rawContext, assignmentId: job.assignment.id } : rawContext
       const localLabAutoApproval =
         project.environment === 'local-lab' &&
         allowLocalLab &&
@@ -187,9 +190,15 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
           personaHandle: context.personaHandle ?? null,
           bodyHash: context.bodyHash,
           body: context.body,
+          headers: context.headers,
+          headersDigest: context.headersDigest,
           hasMultipart: context.hasMultipart,
+          multipartKind: context.multipartKind,
+          hasCompressedBody: context.hasCompressedBody,
+          hasMethodOverride: context.hasMethodOverride,
           isRaceBurst: context.isRaceBurst,
           isRceProof: context.isRceProof,
+          assignmentId: context.assignmentId,
         })
       )
         return true
