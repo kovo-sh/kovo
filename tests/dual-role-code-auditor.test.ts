@@ -108,6 +108,11 @@ describe('profile backend: role-split API profiles', () => {
     )
     assert.equal(splitCodeAuditorProfiles(profiles, { kind: 'default' }), profiles)
     assert.throws(() => splitCodeAuditorProfiles(profiles, { kind: 'profile', profileId: 'nope' }))
+    const bridge = { kind: 'cli_bridge', provider: 'claude', bridgeAddr: 'unix:///s' } as const
+    assert.throws(
+      () => splitCodeAuditorProfiles(profiles, bridge),
+      /not supported by the current engine/,
+    )
   })
 })
 

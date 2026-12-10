@@ -131,21 +131,35 @@ export function resolveAuditorProfile(
   )
 }
 
+/** Fixed, secret-free run-start failure (never the bridge address, socket path or token). */
+export const CLI_BRIDGE_AUDITOR_UNSUPPORTED =
+  'The CLI bridge Code Auditor backend is not supported by the current engine; choose Default or a model profile ' +
+  '(Settings -> Code Auditor backend, or --auditor-profile) and start the run again.'
+
 /**
- * The run's profile list with the auditor profile as its ONLY reasoning profile (other reasoning profiles are
- * disabled for this run); identity for every non-`profile` backend. Throws when the profile cannot be resolved.
+ * The run's profile list for its armed auditor backend (the ONE run-start check over every backend kind): identity
+ * for `default`; for `profile`, the auditor profile becomes the ONLY reasoning profile (other reasoning profiles are
+ * disabled for this run) and an unresolvable profile throws; `cli_bridge` has no engine consumer, so it fails the run
+ * start instead of silently running on the default backend.
  */
 export function splitCodeAuditorProfiles(
   profiles: readonly ResolvedModelProfile[],
   config: CodeAuditorBackendConfig,
 ): readonly ResolvedModelProfile[] {
-  if (config.kind !== 'profile') return profiles
-  const target = resolveAuditorProfile(profiles, config.profileId)
-  return profiles.map(p =>
-    p.id === target.id
-      ? { ...p, roleAffinity: 'reasoning' as const }
-      : p.roleAffinity === 'reasoning'
-        ? { ...p, enabled: false }
-        : p,
-  )
+  switch (config.kind) {
+    case 'default':
+      return profiles
+    case 'cli_bridge':
+      throw new Error(CLI_BRIDGE_AUDITOR_UNSUPPORTED)
+    case 'profile': {
+      const target = resolveAuditorProfile(profiles, config.profileId)
+      return profiles.map(p =>
+        p.id === target.id
+          ? { ...p, roleAffinity: 'reasoning' as const }
+          : p.roleAffinity === 'reasoning'
+            ? { ...p, enabled: false }
+            : p,
+      )
+    }
+  }
 }

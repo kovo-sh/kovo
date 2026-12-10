@@ -117,7 +117,7 @@ export function createLlmTurnSource(
       // Run-scoped disposal of the run's armed auditor backend on EVERY exit path (the graph scope drains on close).
       graph.scope.defer('code-auditor-backend', () => disarmRunCodeAuditorBackend(run.id))
       // Settings -> Code Auditor backend (an explicit CLI `--auditor-*` arming wins); a Dual-Role `profile` backend
-      // must resolve to an enabled profile before the run starts (fail fast).
+      // must resolve to an enabled profile and an unbacked `cli_bridge` backend fails before the run starts.
       splitCodeAuditorProfiles(
         graph.profiles,
         armRunCodeAuditorBackendFromSetting(graph.storage, run.id),
