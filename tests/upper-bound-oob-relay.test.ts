@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { request } from 'node:http'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -164,4 +165,58 @@ test('two concurrent relay leases keep independent listener endpoints and callba
   } finally {
     await b.release()
   }
+})
+
+test('leases on ONE relay socket path serialize: B binds only after A releases, and A never unlinks B', async t => {
+  const dir = stateDirWith('ssrf-oob')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
+  const a = await leaseCaseCanary(relay, null)
+  const inoA = statSync(relay.socketPath).ino
+  let bReady = false
+  const pendingB = leaseCaseCanary(relay, null).then(lease => ((bReady = true), lease))
+  await new Promise(res => setTimeout(res, 50))
+  assert.equal(bReady, false, 'second lease on the same path waits for the first release')
+  assert.equal(statSync(relay.socketPath).ino, inoA, "A's bridge socket is not clobbered")
+  await a.release()
+  const b = await pendingB
+  try {
+    assert.ok(statSync(relay.socketPath).isSocket())
+    assert.notEqual(statSync(relay.socketPath).ino, inoA, 'B bound its own socket')
+    await a.release()
+    assert.ok(
+      statSync(relay.socketPath).isSocket(),
+      "a repeated A release never unlinks B's socket",
+    )
+    await listenDisposable(t, (req, res) => res.end(`B ${req.url}`), {
+      host: '127.0.0.1',
+      port: b.listener?.port,
+    })
+    assert.equal(await viaSocket(relay.socketPath, '/cb/token-b'), 'B /cb/token-b')
+  } finally {
+    await b.release()
+  }
+  assert.equal(existsSync(relay.socketPath), false, 'last holder removes the socket')
+  const c = await leaseCaseCanary(relay, null)
+  await c.release()
+})
+
+test('a live bridge owned by another process is never stolen; a failed lease frees the path', async t => {
+  const dir = stateDirWith('ssrf-oob')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
+  // Stand-in for a foreign live bridge (e.g. a concurrent `warm-oss-farm.sh scan`) on the same socket path.
+  const foreign = createServer(s => s.end())
+  await new Promise<void>(res => foreign.listen(relay.socketPath, () => res()))
+  const inoForeign = statSync(relay.socketPath).ino
+  try {
+    await assert.rejects(leaseCaseCanary(relay, null), /held by another live bridge/)
+    assert.equal(statSync(relay.socketPath).ino, inoForeign, 'foreign socket left intact')
+  } finally {
+    await new Promise<void>(res => foreign.close(() => res()))
+  }
+  // The rejected lease released its in-process slot: the next lease binds without waiting.
+  const lease = await leaseCaseCanary(relay, null)
+  assert.ok(statSync(relay.socketPath).isSocket())
+  await lease.release()
 })
