@@ -1,10 +1,10 @@
 # Compression & Flush Laws (Concrete If/Then Operating Triggers)
 
-Hard operating triggers for squeezing feedback loops down to seconds, flushing whole failure classes at once, and keeping verification spend and main-room wall time minimal. Complement to [`.agents/rules/test-ladder.md`](../../../rules/test-ladder.md), [`parallelism-and-merging.md`](parallelism-and-merging.md), and [`proactive-reflexes.md`](proactive-reflexes.md).
+Hard operating triggers for squeezing feedback loops down to seconds, flushing whole failure classes at once, and maximizing wall-clock velocity (not penny-pinching — compute, Claude Code, Gemini, and DeepSeek Flash are abundant). Complement to [`.agents/rules/test-ladder.md`](../../../rules/test-ladder.md), [`parallelism-and-merging.md`](parallelism-and-merging.md), and [`proactive-reflexes.md`](proactive-reflexes.md).
 
 ## 1. 4-Rung Compression Ladder
 
-**Invariant:** never debug on a `20m` live run what you can flush in `<20s` at `$0`. Climb strictly in order:
+**Invariant (wall-clock velocity, not rationing):** never debug on a `20m` live run what you can flush in `<20s` at `$0`. Climb strictly in order so iteration stays sub-minute, while running continuous DeepSeek Flash SaaS sweeps across `w2`/`w3` in parallel without hoarding fixes:
 
 | Rung  | Cost / Time   | Primitive                                                                  | Gate / Exit Rule                                                 |
 | ----- | ------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -19,7 +19,7 @@ Hard operating triggers for squeezing feedback loops down to seconds, flushing w
 
 ## 2. "1 Structural Bug = Flush the Whole Class"
 
-- **If** `>= 2` P0/P1 findings land in the same failure class within 24h, **OR** `1` structural seam, infra, or kernel recall blocker hits, **then** stop discovering bugs 1-by-1 and immediately dispatch a **12–16 lens read-only Opus whole-repo sweep** (`~3m`, one `kovo-dispatch.mjs --mode research --pool auto --dag` batch per [`audit-fanout.md`](audit-fanout.md)) scoped to the entire failure class.
+- **If** `>= 2` P0/P1 findings land in the same failure class within 24h, **OR** `1` structural seam, infra, or kernel recall blocker hits, **then** stop discovering bugs 1-by-1 and immediately dispatch a **12–16 lens read-only Opus whole-repo sweep** (`~3m`, one `kovo-dispatch.mjs --dag <jobs.json> --pool auto` batch with per-job `"mode": "research"` per [`audit-fanout.md`](audit-fanout.md)) scoped to the entire failure class.
 - **If** the sweep returns clustered hits across modules, **then** carve disjoint fix leases plus `<5s` Rung-1 property/static guards to flush the entire class in one parallel wave rather than serial point patches.
 
 ## 3. Ship v1 at `t=0`, Council-Boost to v2 in Parallel
@@ -33,19 +33,19 @@ Hard operating triggers for squeezing feedback loops down to seconds, flushing w
 - **If** deleting the split or fusing both paths into one universal primitive fixes the bug structurally (passing the Bitter-Lesson gate in `AGENTS.md`), **then** ship the deletion/unification plus a static guard in the same change instead of another bridge patch.
 - **If** both paths genuinely must coexist, **then** state the concrete invariant that justifies the split in the worker brief before patching the seam.
 
-## 5. Stream-First Auto-Diagnose & Cheap-Tier Verification Economics
+## 5. Stream-First Auto-Diagnose & Fast-Failover Verification Economics
 
 - **If** a micro-app sweep or live SaaS run is in flight, **then**:
-  1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards.
+  1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards, and run continuous DeepSeek Flash SaaS sweeps across `w2`/`w3` without hoarding fixes.
   2. **Early-exit `vuln` twins on first confirm** (never burn extra turns/minutes after first confirmation).
   3. **Auto-diagnose the first completed `FN`** immediately via read-only forensics (`file:line` + failure class) without waiting for a wave barrier.
-- **If** selecting a model/provider tier for verification, **then** enforce strict ascending cost order:
-  1. `$0` (Rung 1 kernel fuzzer, Rung 2 web-quirk matrix, cassette playback)
-  2. Free-tier priority pool (`Azure -> OpenScale -> ...`, DeepSeek Flash)
-  3. Paid OpenRouter fallback
+- **If** selecting a model/provider tier for verification, **then** prefer healthy free endpoints first and fail over immediately onto cheap OpenRouter DeepSeek Flash rather than burning wall-clock on stalled free endpoints (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
+  1. `$0` (Rung 1 kernel fuzzer, Rung 2 web-quirk matrix, cassette playback) — for `<20s` wall-clock speed
+  2. Healthy free-tier priority pool (`Azure -> OpenScale -> ...`, DeepSeek Flash)
+  3. Immediate failover to cheap OpenRouter DeepSeek Flash (never stall waiting on degraded free endpoints)
   4. Hold frontier/paid models (`ergo`) until DeepSeek is consistently confirming on the target class.
-- **If** a provider stalls or times out mid-run, **then** trigger fast provider stall failover and apply deadline credit so upstream stall wait never consumes execution budget.
-- **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (`kovo-worker-1..3` via `scripts/pool-scheduler.mjs` / `--pool remote`).
+- **If** a provider stalls or times out mid-run, **then** trigger fast provider stall failover onto healthy free endpoints → OpenRouter DeepSeek Flash and apply deadline credit so upstream stall wait never consumes execution budget.
+- **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (`kovo-worker-1..3` via `scripts/run-micro-exercises.ts --remote auto` / `scripts/pool-scheduler.mjs`).
 
 ## 6. Spin Off Deep Design Debates Early
 

@@ -34,7 +34,7 @@ Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manage
 Follow the canonical 4-rung verification ladder in [`.agents/rules/test-ladder.md`](../../rules/test-ladder.md) — never jump up a rung to test a fix a lower rung can prove:
 
 - **Rung 1 (`<10s`, `$0`):** real-process loopback guard in `worker-gate`.
-- **Rung 2 (`~3s`, `$0`):** persistent warm target farm (`foundry/scripts/warm-oss-farm.sh`, `<5s` DB reset, `--record-cassettes` on), optional `<60s` stage ablation (`--seed-surface --seed-surface-only` **(planned)**), and `--playback-cassettes <dir>` / `KOVO_LLM_CASSETTE_PLAYBACK`.
+- **Rung 2 (`~3s`, `$0`):** persistent warm target farm (`~/foundry/scripts/warm-oss-farm.sh`, `<5s` DB reset, `--record-cassettes` on) and wire-level Synth-LLM cassette replay (`scripts/warm-farm-cassette-replay.mjs` / `arena-race.ts --playback-cassettes <dir>`).
 - **Rung 3 (`~2m` / single target):** `--engine minimal` or single-target warm-farm E2E (`$15–$25` / app, multi-provider failover + `stall_timeout` circuit breaker, re-recording cassettes).
 - **Rung 4 (certification only):** async clean-room KVM (`foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`) on the pool for milestone and release certification only.
 
