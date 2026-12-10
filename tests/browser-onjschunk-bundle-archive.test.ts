@@ -88,7 +88,8 @@ function route(url: string, resourceType: string): WireTapRoute {
     request: () => ({
       url: () => url,
       method: () => 'GET',
-      headers: () => (resourceType === 'document' ? {} : { referer: `${APP}/dash` }),
+      headers: (): Record<string, string> =>
+        resourceType === 'document' ? {} : { referer: `${APP}/dash` },
       postData: () => null,
       resourceType: () => resourceType,
     }),
