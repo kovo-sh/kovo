@@ -2,12 +2,12 @@
  * R13 hop-3 Rung-1 guard (<5s): multiplexed RPC wire templates reach the host coverage ledger and the parallel
  * claim wave.
  *   (a) `seedFromProjection` seeds every multiplexed (`#next-action:` / `#gql:` / `#trpc:`) projected wire template, so
- *       those families have open obligations (before: route IR + sink hypotheses only, multiplexed families invisible);
+ *       those families have open obligations (advisory declared-spec routes are never seeded);
  *   (b) concrete ids (25-char CUIDs, ULIDs) collapse through the canonical route normalizer into one family, and the
  *       route-IR static Server Action symbol (`#action:<export>`) is a `next-action` operation, not a REST page POST.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -38,23 +38,6 @@ after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
-/** Mutating REST routes in distinct families (all tier 0, like the multiplexed POSTs). */
-const REST_PATHS = ['/api/v1/a', '/api/v1/b', '/api/v1/c', '/api/v1/d', '/api/v1/e', '/api/v1/f']
-const restRecord = (path: string) => ({
-  opKey: `http:POST ${path}`,
-  method: 'POST',
-  pathTemplate: path,
-  sourceFile: `app${path}.ts`,
-  guardChain: [],
-})
-const STATIC_ACTION_RECORD = {
-  opKey: 'next:POST /environments/[environmentId]/settings/teams#action:removeTeam',
-  method: 'POST',
-  pathTemplate: '/environments/[environmentId]/settings/teams',
-  sourceFile: 'app/environments/teams/actions.ts',
-  guardChain: [],
-}
-
 const TEMPLATES: readonly RuntimeWireTemplate[] = [
   { method: 'GET', pathTemplate: '/api/v1/a' },
   { method: 'POST', pathTemplate: TEAMS, opId: `POST ${TEAMS}#next-action:${ACTION_ID}` },
@@ -65,9 +48,6 @@ const TEMPLATES: readonly RuntimeWireTemplate[] = [
 function seededBinding() {
   const dir = mkdtempSync(join(tmpdir(), 'multiplexed-triage-'))
   dirs.push(dir)
-  const records = [...REST_PATHS.map(restRecord), STATIC_ACTION_RECORD]
-  writeFileSync(join(dir, 'route-ir.json'), JSON.stringify({ records }))
-  writeFileSync(join(dir, 'sink-hypotheses.json'), JSON.stringify({ hypotheses: [] }))
   const counters: Record<string, number> = {}
   const binding = createRuntimeCoverageBinding({
     origin: ORIGIN,
@@ -81,7 +61,7 @@ function seededBinding() {
   })
   after(() => binding.dispose())
   binding.seedFromProjection(
-    { dir, routeIr: {}, sourceModules: null },
+    { dir, sourceModules: null },
     {
       templates: TEMPLATES.map(t => ({ ...t, sources: ['captured' as const], personas2xx: [] })),
     },
@@ -144,9 +124,7 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
 
     // Engines fold the wire rows first: the id-normalized ledger rows of those same operations are not re-emitted.
     const reEmitted = coverageFrontierTemplates(binding.port, TEMPLATES).map(t => t.pathTemplate)
-    assert.ok(reEmitted.length > 0, 'route-IR rows are still emitted')
-    assert.ok(reEmitted.every(p => !p.includes('#next-action:') && !p.startsWith('/graphql')))
-    assert.ok(!reEmitted.includes('/api/trpc/team.delete'))
+    assert.deepEqual(reEmitted, [], 'every seeded row is a wire operation the engine already holds')
     assert.ok(
       coverageFrontierTemplates(binding.port, []).some(t => t.pathTemplate.startsWith('/graphql#')),
     )
@@ -155,7 +133,7 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
   test('an unreadable projection snapshot fails closed', () => {
     const { binding, dir } = seededBinding()
     assert.throws(
-      () => binding.seedFromProjection({ dir, routeIr: null, sourceModules: null }, null),
+      () => binding.seedFromProjection({ dir, sourceModules: null }, null),
       /snapshot is unreadable/,
     )
   })

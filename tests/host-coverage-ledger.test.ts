@@ -67,7 +67,7 @@ function drain(ledger: HostCoverageLedger) {
 }
 
 describe('impact tiers and frontier ordering', () => {
-  test('state-changing, sink-bound, and anonymous-vs-guarded attempts rank Tier 0 ahead of CRUD and static reads', () => {
+  test('state-changing and anonymous-vs-guarded attempts rank Tier 0 ahead of CRUD and static reads', () => {
     const ledger = newLedger([ANON, MEMBER])
     ledger.seedRouteIr(ORIGIN, [
       route('GET', '/static/about'),
@@ -76,20 +76,6 @@ describe('impact tiers and frontier ordering', () => {
         paramSlots: [{ name: 'id', location: 'path' }],
       }),
       route('POST', '/items', { paramSlots: [{ name: 'title', location: 'body' }] }),
-    ])
-    ledger.seedSinkHypotheses(ORIGIN, [
-      {
-        operationKey: 'http:GET /search',
-        entrypointFile: 'src/routes/search.ts',
-        suggestedOracle: 'query_injection',
-        unboundParams: ['q'],
-      },
-      {
-        operationKey: 'no-method-token',
-        entrypointFile: 'x.ts',
-        suggestedOracle: 'o',
-        unboundParams: [],
-      },
     ])
     const tierOf = (method: string, path: string, role: string) =>
       ledger
@@ -101,7 +87,6 @@ describe('impact tiers and frontier ordering', () => {
     assert.equal(tierOf('GET', '/items/:id', 'anonymous'), 0)
     assert.equal(tierOf('GET', '/items/:id', 'member'), 1)
     assert.equal(tierOf('POST', '/items', 'member'), 0)
-    assert.equal(tierOf('GET', '/search', 'member'), 0)
 
     const tiers = ledger.openWork().map(w => (w.kind === 'obligation' ? w.obligation.tier : -1))
     assert.deepEqual(
@@ -110,12 +95,8 @@ describe('impact tiers and frontier ordering', () => {
       'open work is handed out best tier first',
     )
     const summary = ledger.exportSummary()
-    assert.equal(
-      summary.seedsRejected,
-      1,
-      'an unparseable sink operation key is rejected, not wildcarded',
-    )
-    assert.equal(summary.byTier[0].open, 5)
+    assert.equal(summary.seedsRejected, 0)
+    assert.equal(summary.byTier[0].open, 3)
     assert.equal(summary.byTier[2].open, 2)
   })
 })
