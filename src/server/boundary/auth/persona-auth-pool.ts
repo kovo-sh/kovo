@@ -441,9 +441,11 @@ export class PersonaSessionPool {
     return PersonaSessionPool.refreshEntry(entry, observedGeneration, options)
   }
 
-  private static recordRefreshFailure(entry: PersonaSessionPoolEntry): void {
+  private static recordRefreshFailure(
+    entry: PersonaSessionPoolEntry,
+    now = entry.policy.now(),
+  ): void {
     const policy = entry.policy
-    const now = policy.now()
     entry.consecutiveFailures += 1
     const exp = Math.min(10, Math.max(0, entry.consecutiveFailures - 1))
     const backoffMs = Math.min(policy.failureBackoffMaxMs, policy.failureBackoffBaseMs * 2 ** exp)
@@ -488,8 +490,7 @@ export class PersonaSessionPool {
     }
 
     // A refreshed credential that reports unauthorized (past the pacing window) before ANY success is a failed
-    // refresh, charged once per generation: repeated "successful" refreshes of a dead session accumulate toward the
-    // circuit breaker instead of relaunching the upstream renewer every pacing interval forever.
+    // refresh. Apply its backoff before calling the renewer. Each generation is charged once toward the breaker.
     if (
       !force &&
       entry.refreshedGeneration === entry.generation &&
@@ -497,8 +498,9 @@ export class PersonaSessionPool {
       entry.unauthorizedSinceRefresh !== entry.generation
     ) {
       entry.unauthorizedSinceRefresh = entry.generation
-      PersonaSessionPool.recordRefreshFailure(entry)
+      PersonaSessionPool.recordRefreshFailure(entry, now)
       if (entry.circuitOpenUntil > now) return 'circuit-open'
+      if (entry.nextRetryAt > now) return 'paced'
     }
 
     const run = (async (): Promise<PersonaSessionRefreshOutcome> => {

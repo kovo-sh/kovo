@@ -200,22 +200,28 @@ function deadRefreshPool(now: () => number) {
   return { pool, upstream: () => upstream }
 }
 
-test('a refreshed session that 401s before any success trips the circuit breaker instead of looping', async () => {
+test('a refreshed session rejected before any success backs off and eventually opens the circuit', async () => {
   let now = 1_000_000
   const { pool, upstream } = deadRefreshPool(() => now)
-  const outcomes: string[] = []
-  for (let i = 0; i < 6; i += 1) {
-    outcomes.push(await pool.refresh('alice', pool.generation('alice')))
-    now += 6_000 // every 401 lands just past the pacing window
+  const clone = pool.clone('alice')
+  assert.ok(clone)
+  const scheduledRefresh = () => pool.refresh('alice', undefined, undefined, { force: true })
+
+  assert.equal(await clone.reportUnauthorized(), 'refreshed')
+  for (let attempts = 1; attempts < 3; attempts += 1) {
+    now += 6_000 // Past the post-refresh pacing window.
+    assert.equal(await clone.reportUnauthorized(), 'paced')
+    assert.equal(await scheduledRefresh(), 'paced')
+    now += 999
+    assert.equal(await clone.reportUnauthorized(), 'paced')
+    assert.equal(upstream(), attempts)
+    now += 1
+    assert.equal(await clone.reportUnauthorized(), 'refreshed')
   }
-  assert.deepEqual(outcomes, [
-    'refreshed',
-    'refreshed',
-    'refreshed',
-    'circuit-open',
-    'circuit-open',
-    'circuit-open',
-  ])
+
+  now += 6_000
+  assert.equal(await clone.reportUnauthorized(), 'circuit-open')
+  assert.equal(await scheduledRefresh(), 'circuit-open')
   assert.equal(upstream(), 3, 'the dead-refresh loop stops after the breaker threshold')
 })
 
