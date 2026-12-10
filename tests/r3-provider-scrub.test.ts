@@ -7,8 +7,8 @@
  *     `reasoning.summary`, `reasoning.effort`, `model`, tool definitions/JSON schemas, `status`,
  *     `call_id`, `id`, `signature`).
  *  2. Persona secret needle extraction raises the minimum floor to >= 8 chars with entropy /
- *     dictionary checks and restricts cookie-derived needles to auth/session-relevant cookie names
- *     (or high-entropy tokens >= 16 chars / JWTs), while keeping genuine credentials 100% redacted.
+ *     dictionary checks and admits cookie/storage-derived needles by value shape only (never the
+ *     cookie name or storage key), while keeping genuine credentials 100% redacted.
  *  3. Null-prototype & reserved-key safety (`__proto__`, `constructor`, `toString`, `hasOwnProperty`).
  *  4. Local request integrity verification and clear diagnostic reporting on local-mutation HTTP 400s.
  */
@@ -22,8 +22,7 @@ import {
   bundleSecrets,
   extractBrowserBundleSecrets,
   isAcceptableSecretNeedle,
-  isAuthRelevantCookieName,
-  isScrubbableCookieNeedle,
+  isScrubbableDerivedValue,
   normalizeBrowserStorageBundle,
   personaSecrets,
   writePersonaSessionFile,
@@ -116,21 +115,18 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
 
     for (const c of protocolWordCookies) {
       assert.equal(
-        isScrubbableCookieNeedle(c.name, c.value),
+        isScrubbableDerivedValue(c.value),
         false,
         `cookie ${c.name}=${c.value} must NOT enter exact-scrub needle set`,
       )
     }
 
-    assert.equal(isAuthRelevantCookieName('role'), false)
-    assert.equal(isAuthRelevantCookieName('theme'), false)
-    assert.equal(isAuthRelevantCookieName('locale'), false)
-    assert.equal(isAuthRelevantCookieName('prefs'), false)
-    assert.equal(isAuthRelevantCookieName('sid'), true)
-    assert.equal(isAuthRelevantCookieName('__session'), true)
-    assert.equal(isAuthRelevantCookieName('XSRF-TOKEN'), true)
-    assert.equal(isAuthRelevantCookieName('next-auth.session-token'), true)
-    assert.equal(isAuthRelevantCookieName('__Host-csrf_token'), true)
+    // Value shape only: the cookie name never decides admission (opaque names scrub, URL/flag values never do).
+    assert.equal(isScrubbableDerivedValue('sid98765432'), true)
+    assert.equal(isScrubbableDerivedValue('"k9M2pQ7vX4nL"'), true)
+    assert.equal(isScrubbableDerivedValue('https://app.test/dashboard'), false)
+    assert.equal(isScrubbableDerivedValue('%2Fsettings%2Fbilling'), false)
+    assert.equal(isScrubbableDerivedValue('dark_mode_enabled'), false)
 
     assert.equal(isAcceptableSecretNeedle('user'), false)
     assert.equal(isAcceptableSecretNeedle('auto'), false)
@@ -258,6 +254,22 @@ describe('R3-H-10: Persona secret needle quality & cookie classification', () =>
     for (const genuine of ['RealPass!9876', genuineSessionCookie, genuineCsrfToken, genuineShortAuthSid, genuineJwt, genuineApiKey]) {
       assert.ok(needles.includes(genuine), `personaSecrets must emit genuine secret "${genuine}"`)
     }
+  })
+
+  test('opaque cookie names and storage keys still scrub short session values (value shape, not name)', () => {
+    const opaqueSid = 'q7Zr2m9Kx1'
+    const opaqueStored = 'Vb4nT8sQ2wLx'
+    const secrets = bundleSecrets({
+      cookies: [
+        { name: 'c_9f2a', value: opaqueSid, domain: 'app.test', path: '/' },
+        { name: 'return_to', value: 'https%3A%2F%2Fapp.test%2Fsettings', domain: 'app.test', path: '/' },
+      ],
+      storage: { localStorage: { 'x.0': opaqueStored, view: 'grid_layout_compact' } },
+    })
+    assert.ok(secrets.includes(opaqueSid))
+    assert.ok(secrets.includes(opaqueStored))
+    assert.ok(!secrets.includes('https%3A%2F%2Fapp.test%2Fsettings'))
+    assert.ok(!secrets.includes('grid_layout_compact'))
   })
 })
 

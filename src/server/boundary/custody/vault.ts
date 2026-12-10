@@ -59,8 +59,7 @@ export { deletePersonaCredentialFiles } from '../../core/ports/storage-upward.ts
 export type { SecretNeedleProvenance, SecretNeedleBuilder } from './vault-secret-needles.ts'
 export {
   MIN_PERSONA_SECRET_NEEDLE_LENGTH, MIN_PRIMARY_SECRET_NEEDLE_LENGTH,
-  MIN_GENERIC_COOKIE_NEEDLE_LENGTH, isAuthRelevantCookieName, isHighEntropySecretValue,
-  isAcceptablePrimarySecretNeedle, isAcceptableSecretNeedle, isScrubbableCookieNeedle,
+  isAcceptablePrimarySecretNeedle, isAcceptableSecretNeedle, isScrubbableDerivedValue,
   createSecretNeedleBuilder, extractScrubbableCookieMapNeedles, bundleSecrets,
 } from './vault-secret-needles.ts'
 export {

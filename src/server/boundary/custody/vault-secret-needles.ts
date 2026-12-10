@@ -1,4 +1,6 @@
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
+import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
+import { isStructuralCookieValue } from '../identity/cookie-ablation.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   type BrowserStorageBundle,
@@ -12,9 +14,6 @@ import { refreshPersonaSecret, refreshPersonaSession } from './vault-credential-
 export const MIN_PERSONA_SECRET_NEEDLE_LENGTH = 8
 /** Minimum length for primary operator credentials (R4-H-2: never dropped by heuristic entropy/dictionary gates). */
 export const MIN_PRIMARY_SECRET_NEEDLE_LENGTH = 4
-/** Minimum length for high-entropy values from non-auth-named generic cookies (R3-H-10). */
-export const MIN_GENERIC_COOKIE_NEEDLE_LENGTH = 16
-
 /**
  * Explicit provenance tier for secret needles (R4-H-2):
  *  - `'primary_credential'`: operator-supplied credentials (`persona.secret`, static `secretHistory`,
@@ -23,8 +22,8 @@ export const MIN_GENERIC_COOKIE_NEEDLE_LENGTH = 16
  *    test credentials are never leaked in plaintext.
  *  - `'heuristic_derived'`: target-emitted or harvested tokens (`Set-Cookie`, `scrubTokens`,
  *    `bundleSecrets`, `extractBrowserBundleSecrets`, login session history). Filtered strictly by
- *    `isAcceptableSecretNeedle` and auth-relevant cookie-name / entropy checks so target-injected
- *    protocol substrings or benign preference cookies never pollute exact scrubbing.
+ *    `isScrubbableDerivedValue` (value shape only, never the cookie/storage key name) so target-injected
+ *    protocol substrings or structural URL/boolean values never pollute exact scrubbing.
  */
 export type SecretNeedleProvenance = 'primary_credential' | 'heuristic_derived'
 
@@ -37,7 +36,6 @@ const NON_SECRET_SENTINELS = new Set(['browser_session', 'browser-session-state'
 const JSON_LITERAL_TOKENS = new Set(['true', 'false', 'null'])
 const PROVIDER_PROTOCOL_EVENT_RE =
   /^(?:response\.[a-z0-9_.]+|message_(?:start|delta|stop)|content_block_(?:start|delta|stop)|(?:text|thinking|signature|input_json)_delta)$/i
-const PLAIN_LOWERCASE_IDENT_RE = /^[a-z]+(?:[._-][a-z]+)+$/
 
 const PROTOCOL_AND_GENERIC_WORDS = new Set([
   'user',
@@ -110,74 +108,12 @@ const PROTOCOL_AND_GENERIC_WORDS = new Set([
   'low',
 ])
 
+/** Lowercase words joined by `.`/`_`/`-` (`dark_mode_enabled`): an enum/identifier value shape, not a token. */
+const PLAIN_LOWERCASE_IDENT_RE = /^[a-z]+(?:[._-][a-z]+)+$/
 const JWT_LIKE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?$/
 const COOKIE_PAIR_SINGLE_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/
-const AUTH_COOKIE_STEM_RE =
-  /(?:^|[._-])(?:sid|sess|session|sessionid|jsessionid|phpsessid|aspsessionid|auth|token|jwt|access|refresh|csrf|xsrf|secret|key|apikey|cred|credential|oauth|oidc|saml|sso|bearer|ticket|nonce|remember|login|logged|client|passport|devise|warden|identity|principal|mfa|totp|otp|recovery|challenge|hmac|sig|signature|appsession|csrftoken)(?:$|[._-\d])/i
-const AUTH_COOKIE_SUBSTR_RE =
-  /(?:session|token|csrf|xsrf|auth|jwt|secret|apikey|phpsessid|jsessionid)/i
-const AUTH_COOKIE_FRAMEWORK_RE =
-  /^(?:__session|__client(?:_uat)?|sb-[a-z0-9._-]+|next-auth(?:\.[a-z0-9._-]+)?|authjs(?:\.[a-z0-9._-]+)?|better-auth(?:\.[a-z0-9._-]+)?|connect\.sid|\.aspnetcore\.[a-z0-9._-]+|asp\.net_sessionid|wordpress_(?:logged_in|sec)_[a-f0-9]+|cognitoidentityserviceprovider\.|cf_authorization|ory_kratos_session|a0:[a-z0-9._-]+|laravel_session|ci_session|rack\.session|express\.sid)$/i
-
-function shannonEntropyBitsPerChar(value: string): number {
-  if (!value) return 0
-  const counts = new Map<string, number>()
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-  let entropy = 0
-  const len = value.length
-  for (const count of counts.values()) {
-    const p = count / len
-    entropy -= p * Math.log2(p)
-  }
-  return entropy
-}
-
 function distinctCharCount(value: string): number {
   return new Set(value).size
-}
-
-function alnumClassCount(value: string): number {
-  let classes = 0
-  if (/[a-z]/.test(value)) classes += 1
-  if (/[A-Z]/.test(value)) classes += 1
-  if (/[0-9]/.test(value)) classes += 1
-  return classes
-}
-
-/**
- * Identifies cookie names associated with authentication, session state, CSRF/XSRF, or IdP tokens.
- */
-export function isAuthRelevantCookieName(name: string): boolean {
-  const trimmed = name.trim()
-  if (!trimmed) return false
-  const stripped = trimmed.replace(/^__(?:Host|Secure)-/i, '')
-  return (
-    AUTH_COOKIE_FRAMEWORK_RE.test(trimmed) ||
-    AUTH_COOKIE_FRAMEWORK_RE.test(stripped) ||
-    AUTH_COOKIE_STEM_RE.test(stripped) ||
-    AUTH_COOKIE_SUBSTR_RE.test(stripped)
-  )
-}
-
-/**
- * Checks whether a value has high-entropy token characteristics suitable for scrubbing even when
- * carried under a generic (non-auth-named) cookie (R3-H-10).
- */
-export function isHighEntropySecretValue(value: string): boolean {
-  const trimmed = value.trim()
-  if (!trimmed || /\s/.test(trimmed)) return false
-  if (JWT_LIKE_RE.test(trimmed)) return true
-  if (trimmed.length < MIN_GENERIC_COOKIE_NEEDLE_LENGTH) return false
-  if (PROTOCOL_AND_GENERIC_WORDS.has(trimmed.toLowerCase())) return false
-  if (PROVIDER_PROTOCOL_EVENT_RE.test(trimmed) || PLAIN_LOWERCASE_IDENT_RE.test(trimmed))
-    return false
-  const distinct = distinctCharCount(trimmed)
-  if (distinct < 6) return false
-  const entropy = shannonEntropyBitsPerChar(trimmed)
-  if (entropy < 3.0) return false
-  const classes = alnumClassCount(trimmed)
-  if (classes >= 2) return true
-  return trimmed.length >= 24 && entropy >= 3.3 && distinct >= 10
 }
 
 /**
@@ -213,19 +149,15 @@ export function isAcceptableSecretNeedle(value: string): boolean {
 }
 
 /**
- * Decides whether a heuristic/derived `(cookieName, cookieValue)` pair qualifies for exact scrubbing:
- *  - Auth/session-relevant cookie names require >= 8 chars + non-trivial needle quality.
- *  - Arbitrary/preference cookie names require high-entropy tokens >= 16 chars (or JWTs).
+ * Value-shape gate for heuristic/derived cookie and web-storage values (R4-H-17). The cookie name or storage
+ * key is never consulted: names are framework-/target-chosen (see `identity/cookie-ablation.ts`), so a name
+ * wordlist both misses opaque session names (leak) and admits auxiliary ones. A value qualifies when it passes
+ * `isAcceptableSecretNeedle` and is neither a structural URL / path / boolean nor a plain lowercase identifier.
  */
-export function isScrubbableCookieNeedle(name: string, value: string): boolean {
+export function isScrubbableDerivedValue(value: string): boolean {
   const cleaned = value.trim().replace(/^["']|["']$/g, '')
-  if (cleaned.length < MIN_PERSONA_SECRET_NEEDLE_LENGTH) return false
-  if (PROTOCOL_AND_GENERIC_WORDS.has(cleaned.toLowerCase())) return false
-  if (PROVIDER_PROTOCOL_EVENT_RE.test(cleaned)) return false
-  if (isAuthRelevantCookieName(name)) {
-    return isAcceptableSecretNeedle(cleaned)
-  }
-  return isHighEntropySecretValue(cleaned)
+  if (!isAcceptableSecretNeedle(cleaned) || isStructuralCookieValue(cleaned)) return false
+  return !PLAIN_LOWERCASE_IDENT_RE.test(cleaned)
 }
 
 function stripBase64Padding(value: string): string {
@@ -359,9 +291,15 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       pushVerified(placeholder, cleaned)
       return true
     }
-    if (!isScrubbableCookieNeedle(name, cleaned)) return false
+    if (!isScrubbableDerivedValue(cleaned)) return false
     pushVerified(placeholder, cleaned)
     return true
+  }
+
+  /** Web-storage values are admitted by value shape alone; primary-tier storage keeps the minimal floor. */
+  const addStorageValue = (placeholder: string, value: string, provenance: SecretNeedleProvenance): void => {
+    if (provenance === 'heuristic_derived' && !isScrubbableDerivedValue(value)) return
+    addRaw(placeholder, value, provenance)
   }
 
   const addCookieHeader = (
@@ -433,13 +371,8 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     }
     const collectStorageSecrets = (snapshot: PersonaStorageSnapshot | undefined) => {
       for (const scope of [snapshot?.localStorage, snapshot?.sessionStorage]) {
-        for (const [key, value] of Object.entries(scope ?? {})) {
-          if (
-            /token|jwt|auth|secret|key|session|credential/i.test(key) ||
-            JWT_LIKE_RE.test(value.trim())
-          ) {
-            addRaw(placeholder, value, provenance)
-          }
+        for (const value of Object.values(scope ?? {})) {
+          addStorageValue(placeholder, value, provenance)
         }
       }
     }
@@ -465,12 +398,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     }
     for (const origin of bundle.storageState.origins) {
       for (const item of origin.localStorage) {
-        if (
-          /token|jwt|auth|secret|key|session|credential|refresh|clerk|supabase/i.test(item.name) ||
-          item.value.startsWith('eyJ')
-        ) {
-          addRaw(placeholder, item.value, provenance)
-        }
+        addStorageValue(placeholder, item.value, provenance)
       }
     }
     const addHeaderMap = (headers: Record<string, string> | undefined) => {
@@ -530,7 +458,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     // 2. Active minted session value.
     if (persona.session?.value) {
       if (persona.session.headerType === 'cookie') {
-        // Target-emitted Set-Cookie session header: apply cookie-name/entropy heuristic gate (R4-H-17).
+        // Target-emitted Set-Cookie session header: apply the value-shape heuristic gate (R4-H-17).
         addCookieHeader(placeholder, persona.session.value, 'heuristic_derived')
       } else {
         // Single minted bearer/header credential: always primary_credential (R4-H-2).
@@ -589,7 +517,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
 
 /**
  * Extracts scrubbable exact-needle values from a target-emitted `Set-Cookie` / browser cookie map,
- * applying the auth-relevant cookie-name + entropy rule per `(name, value)` pair (R4-H-17).
+ * applying the value-shape gate (`isScrubbableDerivedValue`) per cookie value (R4-H-17).
  */
 export function extractScrubbableCookieMapNeedles(cookies: ReadonlyMap<string, string>): string[] {
   if (cookies.size === 0) return []
@@ -609,7 +537,7 @@ export function extractScrubbableCookieMapNeedles(cookies: ReadonlyMap<string, s
   return builder.values()
 }
 
-/** All secret material inside a bundle (auth-relevant cookie values, sensitive headers, token-like storage). */
+/** All secret material inside a bundle (secret-shaped cookie/storage values, sensitive headers). */
 export function bundleSecrets(bundle: PersonaCredentialBundle | undefined): string[] {
   if (!bundle) return []
   const builder = createSecretNeedleBuilder()
