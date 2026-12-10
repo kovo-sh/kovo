@@ -12,7 +12,9 @@
  * indented or body-prose mention of a trailer never counts.
  *
  * When a confirmation-kernel file IS touched (and no valid operator-signed
- * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present; every expedited commit registers an
+ * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present — signed means the trailer's commit has
+ * git `%G?` = `G` from a key in the verifying host's trust store and `<operator-id>` names that signer
+ * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); every expedited commit registers an
  * implicit `expedited-<sha12>` post-review that `--fail-on-pending` keeps open until independently closed):
  *   1. Requires a `Reviewed-by: <reviewer-model-id> <bypass-case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
@@ -86,11 +88,18 @@ import {
   parseClosesPostReviewTrailers,
   parseExpeditedOverrideTrailer,
   parsePostReviewPendingTrailers,
-  PLACEHOLDER_MODEL_IDS,
   REVIEW_ID_RE,
   trailerValues,
 } from './lib/kernel-post-review.ts'
-import type { ExpeditedOverrideTrailer } from './lib/kernel-post-review.ts'
+import {
+  authenticateExpeditedOverride,
+  extractModelFamily,
+  isConcreteReviewerModelId,
+  readExpeditedSignatureAttestations,
+} from './lib/override-attestation.ts'
+import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
+
+export { extractModelFamily, isConcreteReviewerModelId }
 import {
   KernelManifestError,
   loadKernelManifestStrict,
@@ -166,7 +175,8 @@ export interface KernelReviewEvalResult {
   sourceLabel: string
   kernelFilesTouched: string[]
   corpusFilesInDiff: string[]
-  expeditedOverride: ExpeditedOverrideTrailer | null
+  /** Set only for an override authenticated by a trusted operator signature (`lib/override-attestation.ts`). */
+  expeditedOverride: AuthenticatedExpeditedOverride | null
   cosmeticOverride: CosmeticOverrideInfo | null
   /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
   formatEquivalentFiles?: string[]
@@ -210,6 +220,11 @@ export interface EvaluateKernelReviewOptions {
   /** Kernel manifest at base / head for `Kernel-move:` demotion checks (default: the loaded manifest). */
   baseKernelFiles?: ReadonlySet<string>
   headKernelFiles?: ReadonlySet<string>
+  /**
+   * git-attested signatures of the commits carrying `Expedited-kernel-fix:` (`readExpeditedSignatureAttestations`).
+   * Absent / empty = no signed override, so any expedited trailer fails closed instead of skipping review.
+   */
+  expeditedSignatures?: readonly ExpeditedSignatureAttestation[]
 }
 
 export interface CheckKernelReviewRepoOptions {
@@ -261,76 +276,6 @@ function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: num
     violations: [`${message} (kernel membership is unknown, so the review lane fails closed)`],
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
-}
-
-/**
- * Normalize a model identifier (e.g. `claude-opus-4-6`, `google/gemini-2.5-pro`, `opencode-glm-5`)
- * to its model family (`invalid` for empty/placeholder IDs). Used to flag same-family reviews in
- * the audit report; same-family fresh-session review is allowed under the Opus-first policy.
- */
-export function extractModelFamily(modelId: string): string {
-  const raw = modelId.trim().toLowerCase()
-  if (!raw || PLACEHOLDER_MODEL_IDS.has(raw)) return 'invalid'
-
-  if (/(?:^|[/_\-:.])(?:claude|anthropic|opus|sonnet|haiku)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'anthropic-claude'
-  }
-  if (/(?:^|[/_\-:.])(?:gemini|google|gemma|palm)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'google-gemini'
-  }
-  if (/(?:^|[/_\-:.])(?:gpt|openai|codex|chatgpt|o1|o3|o4)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'openai-gpt'
-  }
-  if (/(?:^|[/_\-:.])(?:glm|chatglm|zhipu|z-ai|zai)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'zhipu-glm'
-  }
-  if (/(?:^|[/_\-:.])deepseek(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'deepseek'
-  }
-  if (/(?:^|[/_\-:.])(?:qwen|qwq|alibaba)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'alibaba-qwen'
-  }
-  if (/(?:^|[/_\-:.])(?:llama|meta-llama)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'meta-llama'
-  }
-  if (/(?:^|[/_\-:.])(?:mistral|mixtral|codestral)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'mistral'
-  }
-  if (/(?:^|[/_\-:.])(?:grok|xai|x-ai)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'xai-grok'
-  }
-  if (/(?:^|[/_\-:.])(?:kimi|moonshot)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'moonshot-kimi'
-  }
-  if (/(?:^|[/_\-:.])minimax(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'minimax'
-  }
-  if (/(?:^|[/_\-:.])(?:human|operator)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'human'
-  }
-
-  // Fallback: strip routing prefix like `openrouter/` or `opencode/` and take leading alpha family token.
-  const withoutRouter = raw.replace(/^(?:openrouter|opencode|local|api)[/:_-]+/, '')
-  const seg = withoutRouter.split(/[/_\-:.]+/).find(s => /[a-z]/.test(s))
-  return seg && !PLACEHOLDER_MODEL_IDS.has(seg) ? seg : 'invalid'
-}
-
-const CONCRETE_MODEL_ID_RE = /^[a-z0-9][a-z0-9._:\/@[\]-]*$/
-
-/**
- * A reviewer model ID is concrete when it is a well-formed identifier (no template brackets or
- * prose), maps to a non-`invalid` family, and pins a version (contains a digit), e.g.
- * `claude-opus-5-5`, `google/gemini-2.5-pro`, `opencode-glm-5`. Bare family aliases (`claude`,
- * `opus`, `gemini`) and placeholders (`self`, `tbd`, `<reviewer-model-id>`) are NOT concrete.
- * Human reviewers (`human:<id>` / `operator:<id>`) are concrete without a version digit.
- */
-export function isConcreteReviewerModelId(modelId: string): boolean {
-  const raw = modelId.trim().toLowerCase()
-  if (!CONCRETE_MODEL_ID_RE.test(raw)) return false
-  const family = extractModelFamily(raw)
-  if (family === 'invalid') return false
-  if (family === 'human') return true
-  return /[0-9]/.test(raw)
 }
 
 export function parseReviewedByTrailers(commitMessages: string): {
@@ -501,7 +446,10 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   const trailerText = gitTrailerLines(opts.commitMessages).join('\n')
   const authorModels = parseAuthorModels(opts.commitMessages)
   const expedited = parseExpeditedOverrideTrailer(opts.commitMessages)
-  if (expedited.valid) {
+  // K-03: the override skips review only when a trusted operator signature authenticates it; otherwise it is a
+  // violation (fail closed), never a silent fall-through.
+  const expeditedAuth = expedited.valid ? authenticateExpeditedOverride(opts.expeditedSignatures ?? []) : null
+  if (expeditedAuth?.ok) {
     return {
       ok: true,
       required: true,
@@ -510,7 +458,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       kernelFilesTouched,
       corpusFilesInDiff,
       ...fmtEq,
-      expeditedOverride: expedited.valid,
+      expeditedOverride: expeditedAuth.override,
       cosmeticOverride: null,
       authorModels,
       reviewedByTrailers: [],
@@ -617,6 +565,9 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   const violations: string[] = []
+  if (expeditedAuth && !expeditedAuth.ok) {
+    violations.push(`Unauthenticated "Expedited-kernel-fix: ${expedited.valid?.raw}" override: ${expeditedAuth.reason}.`)
+  }
   if (expedited.malformed) {
     violations.push(
       `Malformed "Expedited-kernel-fix:" trailer ("${expedited.malformed}"); expected "Expedited-kernel-fix: <operator-id> <reason (min 6 chars)>".`,
@@ -866,6 +817,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     kernelFilesOverride: protectedFiles,
     baseKernelFiles: baseManifestFiles ?? undefined,
     headKernelFiles: headManifestFiles ?? manifest.files,
+    expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
   })
   return {
     ...evalRes,
@@ -1141,7 +1093,9 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   }
   if (result.ok && result.expeditedOverride) {
     return `check-kernel-review [${result.sourceLabel}]: PASS — EXPEDITED OVERRIDE (${result.kernelFilesTouched.length} kernel file(s); `
-      + `operator=${result.expeditedOverride.operatorId}; post-merge independent review required within 24h: the commit registers `
+      + `operator=${result.expeditedOverride.operatorId} `
+      + `(signed ${result.expeditedOverride.commit.slice(0, 12)} by "${result.expeditedOverride.signer}"); `
+      + `post-merge independent review required within 24h: the commit registers `
       + `post-review "expedited-<commit-sha12>", open in --fail-on-pending until "Closes-post-review: expedited-<commit-sha12>" `
       + `+ concrete "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case) lands)`
   }

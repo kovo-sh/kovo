@@ -424,17 +424,27 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(validReview.acceptedReview?.reviewerFamily, 'anthropic-claude')
     assert.equal(validReview.bypassCase?.expectedConfirmed, false)
 
-    // 3g. Operator-signed Expedited-kernel-fix override -> PASS (and malformed override -> FAIL)
+    // 3g. Operator-signed Expedited-kernel-fix override -> PASS only with a trusted signature by the named operator
+    // (unsigned -> FAIL; tests/governance-override-auth.test.ts covers real SSH-signed commits), malformed -> FAIL.
+    const expeditedMsg = [
+      'fix(security): emergency bypass patch',
+      '',
+      'Expedited-kernel-fix: operator:secops critical production bypass; independent review due within 24h',
+    ].join('\n')
+    const expeditedTrailer = parseExpeditedOverrideTrailer(expeditedMsg).valid!
     const expeditedPass = evaluateKernelReview({
       changedFiles: ['src/server/terminal-oracle-registry.ts'],
-      commitMessages: [
-        'fix(security): emergency bypass patch',
-        '',
-        'Expedited-kernel-fix: operator:secops critical production bypass; independent review due within 24h',
-      ].join('\n'),
+      commitMessages: expeditedMsg,
+      expeditedSignatures: [{ commit: 'a'.repeat(40), trailer: expeditedTrailer, status: 'G', signer: 'operator:secops' }],
     })
     assert.equal(expeditedPass.ok, true)
     assert.equal(expeditedPass.expeditedOverride?.operatorId, 'operator:secops')
+    const expeditedUnsigned = evaluateKernelReview({
+      changedFiles: ['src/server/terminal-oracle-registry.ts'],
+      commitMessages: expeditedMsg,
+    })
+    assert.equal(expeditedUnsigned.ok, false)
+    assert.equal(expeditedUnsigned.expeditedOverride, null)
 
     const expeditedMalformed = evaluateKernelReview({
       changedFiles: ['src/server/terminal-oracle-registry.ts'],
@@ -561,9 +571,10 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     })
     assert.equal(reviewed.ok, true, reviewed.violations.join('; '))
     assert.equal(reviewed.postReviewPending, undefined)
+    // An unsigned expedited override no longer skips review (K-03: signed-operator authentication).
     const expedited = prEval('fix(oracle): hotfix\n\nExpedited-kernel-fix: op-will critical auth bypass hotfix')
-    assert.equal(expedited.ok, true)
-    assert.ok(expedited.expeditedOverride)
+    assert.equal(expedited.ok, false)
+    assert.ok(expedited.violations.some(v => v.startsWith('Unauthenticated "Expedited-kernel-fix:')), expedited.violations.join('; '))
   })
 
   test('R3-05.8: placeholder / malformed post-review IDs and invalid attempted reviews fail closed', () => {
@@ -759,9 +770,10 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     const sha = git('rev-parse', 'HEAD')
     const reviewId = expeditedPostReviewId(sha)
     assert.equal(reviewId, `expedited-${sha.slice(0, 12)}`)
+    // Unsigned: the override does not skip review (K-03), yet the obligation is still registered (fail closed).
     const merge = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(merge.ok, true, merge.violations.join('; '))
-    assert.equal(merge.expeditedOverride?.operatorId, 'operator:secops')
+    assert.equal(merge.ok, false)
+    assert.equal(merge.expeditedOverride, null)
     const open = cli('--fail-on-pending', '--json')
     assert.equal(open.status, 1, 'the 24h independent-review obligation blocks flips and releases')
     assert.deepEqual((JSON.parse(open.stdout) as Scan).open.map(e => [e.reviewId, e.commit]), [[reviewId, sha]])

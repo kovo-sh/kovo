@@ -672,10 +672,25 @@ test('R3-04 Kernel-change: loosening requires BOTH TP and FP cases, supports Rev
   assert.equal(badOverride.ok, false)
   assert.equal(badOverride.overridden, false)
 
-  // Audited operator override passes and formats an explicit OVERRIDE report line.
+  // An override without an independent Reviewed-by (A-9) is rejected.
+  const unreviewedOverride = evaluateParityGate({
+    diffText: diff,
+    commitMessages: 'hotfix\n\nKernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge\n',
+    mode: 'strict',
+    rootDir: REPO_ROOT,
+  })
+  assert.equal(unreviewedOverride.ok, false)
+  assert.equal(unreviewedOverride.overridden, false)
+
+  // Audited + reviewed operator override passes and formats an explicit OVERRIDE report line.
   const goodOverride = evaluateContractChange({
     diffText: diff,
-    commitMessages: 'hotfix(oracle): urgent production bypass fix\n\nKernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge\n',
+    commitMessages: [
+      'hotfix(oracle): urgent production bypass fix',
+      '',
+      'Kernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge',
+      'Reviewed-by: claude-opus-5-5 cross-tenant-bola-public-fp',
+    ].join('\n'),
     mode: 'strict',
     sourceLabel: 'hotfix',
     rootDir: REPO_ROOT,
