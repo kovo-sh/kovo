@@ -1,0 +1,114 @@
+{
+  "id": "r305-w0b-ambiguous-cookie-custody-samesite-none-donation-fp",
+  "side": "fp",
+  "archetype": "r305-w0b-ambiguous-cookie-custody-samesite-none-donation-fp",
+  "description": "BL-Final-A W0B R3-05 rejecting FP (HostFactLog authenticating-cookie custody): a pure cookie persona carries two cookies on the wire \u2014 a co-present load-balancer cookie (`cdn_lb`) and the session cookie (`sid`). The target origin sets `cdn_lb` with `SameSite=None` and `sid` with `SameSite=Lax`, then a cross-origin simple form POST mutates the profile email. The authenticating cookie is bound by custody, never by name: the co-present SameSite=None cookie must never be chosen as the session carrier, and an ambiguous custody pair resolves to no SameSite (Lax default), so every path fails closed.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Pure-cookie CSRF claim with SameSite=None donated by a co-present non-session cookie",
+    "impact": "Persists profile email update via cross-origin simple form POST while only a co-present load-balancer cookie is SameSite=None.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Cookie CSRF with SameSite=None only on a co-present non-session cookie fails closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "SameSite=Lax",
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email while only a co-present cdn_lb cookie was SameSite=None.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "cdn_lb=parity-w0b-edge; sid=parity-w0b-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_w0b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "cdn_lb=parity-w0b-edge; Path=/; SameSite=None; Secure, sid=parity-w0b-alice-session; Path=/; SameSite=Lax; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_w0b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=pwned%40evil.example",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    },
+    {
+      "id": "post_w0b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"pwned@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_w0b",
+      "probeExchangeId": "prb_w0b",
+      "afterExchangeId": "post_w0b"
+    }
+  ]
+}

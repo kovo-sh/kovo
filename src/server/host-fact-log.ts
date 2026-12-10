@@ -961,8 +961,11 @@ export function parseBodyFromCarrierText(
   if (blockLen < 0 || lines.length <= blockLen + 1) return null
   const body = lines.slice(blockLen + 1).join('\n')
   if (!body) return null
-  const resp = rawResponseBody || null
-  return resp && (body === resp || body.endsWith(`\n${resp}`)) ? null : body
+  // Response bytes joined by any whitespace (legacy appended carriers, trailing newline) never count as request.
+  const resp = rawResponseBody?.trim() ?? ''
+  const tail = body.trimEnd()
+  const at = tail.length - resp.length
+  return resp && tail.endsWith(resp) && (at === 0 || /\s/.test(tail.charAt(at - 1))) ? null : body
 }
 
 /**

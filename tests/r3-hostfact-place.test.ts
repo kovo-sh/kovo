@@ -1110,3 +1110,13 @@ test('W0B: parseBodyFromCarrierText is the exact inverse of both carrier encodin
   assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n{"ok":true}`, null, '{"ok":true}'), null)
   assert.equal(parseBodyFromCarrierText('POST /api/n\nreq=1', null, '{"ok":true}'), 'req=1')
 })
+
+test('W0B review: response bytes joined by any whitespace never become the parsed request body', () => {
+  const resp = '{"ok":true,"token":"oob-w0b-1"}'
+  // Legacy appended carrier with a trailing newline / indented response line still fails closed.
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n${resp}\n`, null, resp), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n  ${resp}  `, null, `${resp}\n`), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\n${resp}\n\n`, null, resp), null)
+  // A request body that merely ends with the response text glued to other bytes is kept.
+  assert.equal(parseBodyFromCarrierText('POST /api/n\nid=1', null, '1'), 'id=1')
+})
