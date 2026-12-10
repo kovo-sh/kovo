@@ -64,7 +64,7 @@ import { leaseLocalGate } from './lib/merge-gate-local-lease.mts'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
-import { startPostMergeReview } from './lib/post-merge-review.mts'
+import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
 import { parsePickDecision, pickWithBoundedWait, startLeaseHeartbeat } from './lib/merge-gate-placement.mjs'
 import { formatGatePlacementLine, planGatePlacement } from './lib/merge-gate-load-placement.mts'
@@ -703,10 +703,15 @@ async function runBatch(rawOpts, deps, buildCache) {
  */
 function startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview }) {
   const landed = candidates.filter((b) => results.get(b.name)?.status === 'MERGED')
-  if (!opts.opusReview || !landed.length) return null
+  if (!landed.length) return null
   const headSha = revParse(repo, opts.base)
   const range = { base: startBase, head: headSha, landed: landed.map((b) => b.name) }
-  if (landed.every((b) => opusCleared.has(b.sha))) return { started: false, ...range, skipped: 'premerge_notes' }
+  // Intentional skips are ledgered so `merge-queue --status` never reports them as silent review gaps.
+  if (!opts.opusReview) { recordReviewSkipped(opts.stateDir, range, 'opus_disabled'); return null }
+  if (landed.every((b) => opusCleared.has(b.sha))) {
+    recordReviewSkipped(opts.stateDir, range, 'premerge_notes')
+    return { started: false, ...range, skipped: 'premerge_notes' }
+  }
   try {
     return postMergeReview({ repo, baseSha: startBase, headSha, branches: landed, stateDir: opts.stateDir, queueFile: opts.queueFile })
   } catch (err) {
