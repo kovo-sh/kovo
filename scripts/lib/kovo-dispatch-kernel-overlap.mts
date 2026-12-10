@@ -3,9 +3,13 @@
  * ~minutes) review chain and the pre-enqueue fast check run CONCURRENTLY on the same formatted head. Enqueue
  * still requires BOTH to pass; nothing about either check is relaxed:
  *   - the pre-enqueue check runs in an async child process (`startPreEnqueueChild`: this script in
- *     `--pre-enqueue-child` mode) so it overlaps a review chain that blocks the event loop in `spawnSync`;
+ *     `--pre-enqueue-child` mode, job JSON in argv) so it overlaps a review chain that blocks the event loop
+ *     in `spawnSync` (a stdin EOF would only reach the child once that loop resumes);
  *   - both results bind to one head: the branch head is read before, between and after the two checks, and
  *     the check reports the head it saw at its own start / end;
+ *   - the check never touches the reviewer's worktree: it runs in a private detached snapshot of the head it
+ *     binds to (`preEnqueueWithHeads`), so in-flight reviewer edits cannot leak into its tsc / tests and its
+ *     git probes never contend for the reviewer's index.lock;
  *   - a head the review chain attests (`review.head`, e.g. a Reviewed-by or fix commit) invalidates only the
  *     concurrent pre-enqueue result -> the check re-runs on that head before enqueue;
  *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue).
@@ -13,13 +17,15 @@
  */
 
 import { spawn, spawnSync as nodeSpawnSync } from 'node:child_process'
-import { resolve as resolvePath } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   type PreEnqueueJob,
   type PreEnqueueResult,
   preEnqueueCheckJob,
 } from './pre-enqueue-check.mts'
+import { withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Env = Record<string, string | undefined>
 type GitResult = { code: number; stdout: string; stderr: string }
@@ -31,6 +37,8 @@ export type PreEnqueueRun = {
   pre: PreEnqueueResult
   headStart: string | null
   headEnd: string | null
+  /** Wall-clock bounds of the check itself (not the child boot), for the overlap `saved_ms`. */
+  startedAt: number
   finishedAt: number
 }
 export type PreEnqueueDeps = { repoRoot: string; remote: boolean; git: Git; say: Say; env: Env }
@@ -39,6 +47,7 @@ type OverlapJob = PreEnqueueJob & { branch: string }
 const PRE_ENQUEUE_CHILD_FLAG = '--pre-enqueue-child'
 const OVERLAP_SCRIPT = fileURLToPath(import.meta.url)
 const STDERR_TAIL_CHARS = 2000
+const TSC_BUILDINFO = join('.kovo', 'tsc.tsbuildinfo')
 /** Pre-enqueue skips caused by transient worktree state a concurrently running reviewer can produce. */
 const WORKTREE_STATE_SKIPS = new Set(['dirty', 'not-on-branch', 'no-worktree', 'diff-failed'])
 
@@ -57,16 +66,57 @@ export function branchHead(git: Git, repoRoot: string, branch: string): string |
   return r.code === 0 && r.stdout ? r.stdout : null
 }
 
-/** The pre-enqueue check bracketed by the branch head it ran against. */
+/**
+ * The pre-enqueue check bracketed by the branch head it ran against. With a local worktree the check runs in a
+ * private detached snapshot of `headStart` (warm tsc buildinfo copied in), never in the worktree the reviewer
+ * edits and commits in: the checked bytes are exactly that commit, and no git probe takes its index.lock.
+ * An unresolvable branch head throws (fail closed) instead of checking whatever the worktree holds.
+ */
 export function preEnqueueWithHeads(job: OverlapJob, deps: PreEnqueueDeps): PreEnqueueRun {
-  const headStart = branchHead(deps.git, deps.repoRoot, job.branch)
-  const pre = preEnqueueCheckJob(job, deps)
-  const headEnd = branchHead(deps.git, deps.repoRoot, job.branch)
-  return { pre, headStart, headEnd, finishedAt: Date.now() }
+  const { git, repoRoot } = deps
+  const startedAt = Date.now()
+  const headStart = branchHead(git, repoRoot, job.branch)
+  if (!headStart)
+    throw new Error(`pre-enqueue check for ${job.stream}: unresolvable ${job.branch} head`)
+  const wt = job.localWorktree
+  const pre =
+    !wt || !existsSync(wt)
+      ? preEnqueueCheckJob(job, deps) // no local worktree: `no-worktree` / the remote tip's own scratch checkout
+      : snapshotCheck({ ...job, localWorktree: wt }, headStart, deps)
+  const headEnd = branchHead(git, repoRoot, job.branch)
+  return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
+}
+
+function snapshotCheck(
+  job: OverlapJob & { localWorktree: string },
+  sha: string,
+  deps: PreEnqueueDeps,
+): PreEnqueueResult {
+  const { git, repoRoot, env } = deps
+  const r = withScratchWorktree(
+    { repoRoot, sha, env, git, prefix: 'kovo-overlap-pre-' },
+    (snap, runEnv) => {
+      const warm = join(job.localWorktree, TSC_BUILDINFO)
+      if (existsSync(warm)) {
+        mkdirSync(join(snap, '.kovo'), { recursive: true })
+        copyFileSync(warm, join(snap, TSC_BUILDINFO))
+      }
+      // A detached snapshot reports `HEAD` for `rev-parse --abbrev-ref HEAD`; it IS the commit under check.
+      return preEnqueueCheckJob(
+        { ...job, localWorktree: snap, branch: 'HEAD' },
+        { ...deps, env: runEnv },
+      )
+    },
+  )
+  if ('failed' in r)
+    throw new Error(
+      `pre-enqueue check for ${job.stream}: could not open a snapshot of ${short(sha)}`,
+    )
+  return r
 }
 
 /**
- * Production pre-enqueue runner: this script as an async child (`--pre-enqueue-child`, job JSON on stdin,
+ * Production pre-enqueue runner: this script as an async child (`--pre-enqueue-child <job JSON>`,
  * `PreEnqueueRun` JSON on stdout, `say` lines on stderr) with the real git, so it keeps running while the
  * parent is blocked in the synchronous review chain. A failing child (e.g. an unresolvable remote tip)
  * rejects, exactly like the in-process call threw.
@@ -77,10 +127,11 @@ export function startPreEnqueueChild(
 ): Promise<PreEnqueueRun> {
   const { repoRoot, remote, env, say } = deps
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [OVERLAP_SCRIPT, PRE_ENQUEUE_CHILD_FLAG], {
+    const input = JSON.stringify({ job, repoRoot, remote })
+    const child = spawn(process.execPath, [OVERLAP_SCRIPT, PRE_ENQUEUE_CHILD_FLAG, input], {
       cwd: repoRoot,
       env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''
     let err = ''
@@ -106,13 +157,10 @@ export function startPreEnqueueChild(
         reject(new Error(`pre-enqueue check for ${job.stream}: unparseable child result (${e})`))
       }
     })
-    child.stdin.end(JSON.stringify({ job, repoRoot, remote }))
   })
 }
 
-async function runPreEnqueueChildMain(): Promise<void> {
-  let input = ''
-  for await (const c of process.stdin) input += c
+function runPreEnqueueChildMain(input: string): void {
   const { job, repoRoot, remote } = JSON.parse(input) as {
     job: OverlapJob
     repoRoot: string
@@ -161,7 +209,7 @@ export async function runKernelReviewOverlap(
   const headReview = head()
   const preRun = await settled
   const wallMs = Date.now() - started
-  const preMs = preRun.value ? preRun.value.finishedAt - started : wallMs
+  const preMs = preRun.value ? preRun.value.finishedAt - preRun.value.startedAt : wallMs
   const savedMs = Math.max(0, reviewMs + preMs - wallMs)
   say(`${tag} job=${job.stream} review_ms=${reviewMs} pre_enqueue_ms=${preMs} saved_ms=${savedMs}`)
   if (!review.ok) {
@@ -197,8 +245,10 @@ if (
   pathToFileURL(resolvePath(process.argv[1])).href === import.meta.url &&
   process.argv[2] === PRE_ENQUEUE_CHILD_FLAG
 ) {
-  runPreEnqueueChildMain().catch((err: unknown) => {
+  try {
+    runPreEnqueueChildMain(process.argv[3] ?? '')
+  } catch (err) {
     process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
     process.exitCode = 1
-  })
+  }
 }

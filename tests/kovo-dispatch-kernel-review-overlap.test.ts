@@ -123,12 +123,13 @@ async function jobDone(
   const startPreEnqueue = async (job: { branch: string }, d: PreDeps) => {
     const n = ++pres
     events.push(`pre:start:${n}`)
+    const startedAt = Date.now()
     const headStart = ov.branchHead(d.git, d.repoRoot, job.branch)
     preHeads.push(headStart)
     const pre = await opts.pre!(n)
     const headEnd = ov.branchHead(d.git, d.repoRoot, job.branch)
     events.push(`pre:end:${n}`)
-    return { pre, headStart, headEnd, finishedAt: Date.now() }
+    return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
   }
   const code = await rs.runJobDone(['--ctx', ctxFile], {
     env: { ...GIT_ENV, JOB_NAME: 'feat', JOB_EXIT: '0' },
@@ -271,23 +272,34 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     assert.deepEqual([h.result.exit, h.result.detail, h.merges], [1, 'kernel-review-failed', 0])
   })
 
-  test('realistic fixture: child-process pre-enqueue (real tsc + node --test) overlaps a blocking reviewer', async t => {
+  /** Repo with a fake 700ms tsc (touches `marker` when set), a warm buildinfo and `tests/fixture.test.ts`. */
+  function realFixture(t: TestContext, testBody: string, marker?: string) {
     const s = setup(t, {
-      '.gitignore': 'node_modules/\n.kovo/\n',
+      '.gitignore': 'node_modules\n.kovo/\n',
       'tsconfig.json': '{}\n',
       'src/a.ts': 'export const a = 1\n',
-      'tests/fixture.test.ts': "import { test } from 'node:test'\ntest('ok', () => {})\n",
+      'tests/fixture.test.ts': `import { test } from 'node:test'\n${testBody}\n`,
     })
     mkdirSync(join(s.repo, 'node_modules/typescript/bin'), { recursive: true })
-    writeFileSync(join(s.repo, 'node_modules/typescript/bin/tsc'), 'setTimeout(() => {}, 700)\n')
+    const touch = marker ? `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')\n` : ''
+    writeFileSync(
+      join(s.repo, 'node_modules/typescript/bin/tsc'),
+      `${touch}setTimeout(() => {}, 700)\n`,
+    )
     mkdirSync(join(s.repo, '.kovo'))
     writeFileSync(join(s.repo, '.kovo/tsc.tsbuildinfo'), '{}\n')
+    return s
+  }
+  const block = (ms: number) =>
+    assert.equal(spawnSync(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`]).status, 0)
+
+  test('realistic fixture: child-process pre-enqueue (real tsc + node --test) overlaps a blocking reviewer', async t => {
+    const s = realFixture(t, "test('ok', () => {})")
     const h = await jobDone(t, s, {
       real: true,
       // A synchronous reviewer child blocks the main thread exactly like the production chain.
       review: () => {
-        const r = spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1200)'])
-        assert.equal(r.status, 0)
+        block(1200)
         return { ok: true }
       },
     })
@@ -303,5 +315,29 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
       Number(m[3]) >= 500,
       `saved_ms=${m[3]}: the child check ran during the blocking review`,
     )
+  })
+
+  test('reviewer worktree edits never reach the concurrent check: it checks the committed head bytes', async t => {
+    const marker = join(tmp(t, 'kovo-ov-marker-'), 'tsc-started')
+    const failing = "test('committed', () => { throw new Error('committed-head-bug') })"
+    const s = realFixture(t, failing, marker)
+    const fixture = join(s.repo, 'tests/fixture.test.ts')
+    const h = await jobDone(t, s, {
+      real: true,
+      // Once the check is past its clean-tree probe (tsc started), the reviewer makes an in-flight edit in
+      // the shared worktree that would mask the committed failure, then reverts it.
+      review: () => {
+        for (let i = 0; i < 200 && !existsSync(marker); i++) block(50)
+        assert.ok(existsSync(marker), 'pre-enqueue tsc never started')
+        writeFileSync(fixture, "import { test } from 'node:test'\ntest('masked', () => {})\n")
+        block(1200)
+        s.git('checkout', '--', 'tests/fixture.test.ts')
+        return { ok: true }
+      },
+    })
+    assert.deepEqual([h.result.exit, h.result.detail, h.merges], [1, 'merge-failed', 0], h.log)
+    assert.match(h.log, /PRE_ENQUEUE_FAIL job=feat reason=fast-test/)
+    const worktrees = s.git('worktree', 'list', '--porcelain').split('\n')
+    assert.equal(worktrees.filter(l => l.startsWith('worktree ')).length, 1, 'snapshot removed')
   })
 })
