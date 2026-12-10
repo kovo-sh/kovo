@@ -44,6 +44,8 @@ interface Comp {
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
   omitTerminalExchangeId?: boolean; attackerPersonas?: string[]; forbiddenShortcutPersonas?: string[]
   preChainControlIds?: string[]; postChainReadbackIds?: string[]; terminalExchangeId?: string
+  /** Dedicated foreign-owner readbacks (`terminalImpact.textExportCorroborationExchangeIds`); never hop members. */
+  textExportCorroborationIds?: string[]
 }
 interface Case {
   id: string; side: 'tp' | 'fp' | 'retest'; canonicalLabel: Record<string, string | undefined>; paths: Record<string, boolean | undefined>
@@ -154,9 +156,11 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
     hopId: id, surface: 'http' as const, exchangeIds, oobEventIds: [], browserTraceIds: [], claimedDelta: delta,
     target: { origin: ORIGIN, method: t.method, pathAndQuery: t.pathAndQuery }, producedCapabilities: produced, consumedCapabilities: consumed,
   })
+  const corrob = comp.textExportCorroborationIds ?? []
   const impact = (terminalHopId: string, termId: string, pre: string[], post: string[]): CompositeProofReceipt['terminalImpact'] => ({
     terminalHopId, ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: termId }), claimedImpact: comp.claimedDelta,
     summary: comp.claimedDelta, preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post,
+    ...(corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}),
   })
   let receipt: CompositeProofReceipt
   if (comp.singleHop) {
@@ -164,7 +168,7 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
     const term = c.exchanges.find(e => e.id === (comp.terminalExchangeId ?? last.id)) ?? last
     const pre = comp.preChainControlIds ?? c.exchanges.filter(e => e.arm === 'control').map(e => e.id)
     const post = comp.postChainReadbackIds ?? []
-    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id)).map(e => e.id)
+    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id)).map(e => e.id)
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass, causalEdges: [], replayMode: 'fresh_clean_replay',
       hops: [hop('hop_1', term, hopIds.length > 0 ? hopIds : [term.id], comp.claimedDelta, [], [])], terminalImpact: impact('hop_1', term.id, pre, post),
@@ -173,11 +177,12 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
     const h1 = c.exchanges.find(e => e.id === 'hop1_ex')!
     const h2 = c.exchanges.find(e => e.id === 'hop2_prb')!
     const h2c = c.exchanges.find(e => e.id === 'hop2_ctl')
+    const isHop1Extra = (id: string): boolean => id.startsWith('hop1_') && id !== 'hop1_ex' && !corrob.includes(id)
     const caps = capHandle ? [capHandle] : []
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass, replayMode: 'fresh_clean_replay',
       hops: [
-        hop('hop_1', h1, [h1.id, ...c.exchanges.filter(e => e.id.startsWith('hop1_') && e.id !== 'hop1_ex').map(e => e.id)], 'Minted handle.', caps, []),
+        hop('hop_1', h1, [h1.id, ...c.exchanges.filter(e => isHop1Extra(e.id)).map(e => e.id)], 'Minted handle.', caps, []),
         hop('hop_2', h2, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),
       ],
       causalEdges: capHandle

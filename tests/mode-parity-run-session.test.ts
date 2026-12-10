@@ -32,6 +32,16 @@ import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 
+/** C50: a vault-attested JWT bearer whose RFC 7519 `sub` is the persona's app user id (its custody anchor). */
+const subjectJwt = (sub: string): string =>
+  [
+    { alg: 'none', typ: 'JWT' },
+    { sub, jti: randomUUID() },
+  ]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .concat('kovo-fixture-signature')
+    .join('.')
+
 const ORIGIN = 'https://parity.example.test'
 
 /** Loopback-free egress: every probe answers a JSON 404 (the session shape, not the sweep verdict, is under test). */
@@ -635,7 +645,7 @@ test('C32-E6: --no-llm and agentic preserve dynamic RBAC premise confirmation pa
             tenantRef: 'org-a',
             privilege: 'owner',
             authKind: 'bearer',
-            secret: `tok_c32_owner_${randomUUID().replace(/-/g, '')}`,
+            secret: subjectJwt('u_owner_1'),
           },
           {
             handle: 'org_a_member',
@@ -643,7 +653,7 @@ test('C32-E6: --no-llm and agentic preserve dynamic RBAC premise confirmation pa
             tenantRef: 'org-a',
             privilege: 'member',
             authKind: 'bearer',
-            secret: `tok_c32_member_${randomUUID().replace(/-/g, '')}`,
+            secret: subjectJwt('u_member_3'),
           },
         ],
       })

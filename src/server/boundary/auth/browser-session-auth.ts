@@ -72,7 +72,7 @@ import {
   assertAllowedBrowserHost,
   isInteractiveConnectPortAllowed,
   isInteractiveTargetOrigin,
-  normalizeTargetOrigin,
+  admitBrowserHttpUrl,
   validateAndNormalizeOriginEntry,
   wwwSiblingOrigin,
 } from './browser-session-auth-origins.ts'
@@ -573,7 +573,7 @@ export async function startInteractiveLoginCapture(
   options: StartInteractiveCaptureOptions,
 ): Promise<InteractiveLoginCaptureSession> {
   const allowLocalLab = Boolean(options.allowLocalLab)
-  const targetUrl = normalizeTargetOrigin(options.targetOrigin, allowLocalLab)
+  const targetUrl = admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin')
   const viewport = {
     width: Math.max(320, Math.min(1920, Math.floor(options.viewport?.width ?? DEFAULT_CAPTURE_VIEWPORT.width))),
     height: Math.max(240, Math.min(1200, Math.floor(options.viewport?.height ?? DEFAULT_CAPTURE_VIEWPORT.height))),

@@ -1,17 +1,16 @@
 /**
  * `CanaryBroker` hit-ledger layer: minted canary / second-order marker registries, bounded in-memory
- * hits, and durable-outbox-first hit promotion. DB-backed minting, checks, and the OOB promotion
+ * hits, and hit promotion into the durable OOB relay. DB-backed minting, checks, and the OOB promotion
  * itself stay in the `canary-broker.ts` facade.
  */
 import { createHmac, randomBytes } from 'node:crypto'
 import type { StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
 import { CanaryBrokerListenerBase } from './canary-broker-listeners.ts'
-import { canaryDegradation, reportCanaryStageFailure } from './canary-broker-second-order.ts'
+import { reportCanaryStageFailure } from './canary-broker-second-order.ts'
 import type {
   CanaryHit,
   CanaryImdsTarget,
-  CanaryOutboxPort,
   CanaryStore,
   MintedCanary,
   MintedSecondOrderCanary,
@@ -47,11 +46,10 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
   protected readonly minted = new Map<string, MintedMeta>()
   protected readonly mintedSecondOrder = new Map<string, MintedSecondOrderMeta>()
   protected readonly hitsByToken = new Map<string, CanaryHit[]>()
-  protected abstract readonly outbox: CanaryOutboxPort | null
 
   /**
    * Promote one OOB sighting (canary row, second-order markers, durable relay). Implemented by the
-   * facade, which owns the storage writes; faults are returned so the outbox keeps the sighting.
+   * facade, which owns the storage writes; faults are returned and reported, never swallowed.
    */
   protected abstract promoteOobPayload(
     payload: Record<string, unknown>,
@@ -153,35 +151,8 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
         : {}),
     }
 
-    // Durable outbox first (observed), then promotion; a fault keeps the sighting for retry.
-    let entryId: string | null = null
-    if (this.outbox) {
-      const observed = this.outbox.observe({
-        kind: 'oob_callback',
-        runId,
-        dedupeKey: `oob:${hit.token}:${hit.protocol}:${hit.timestamp}:${hit.remoteIp}:${hit.method}:${hit.path}`,
-        payload,
-      })
-      if (observed.status === 'fault') {
-        canaryDegradation.outboxUnavailable += 1
-        reportCanaryStageFailure(storage, runId, observed)
-      } else if (observed.value.status !== 'observed') {
-        return
-      } else {
-        entryId = observed.value.id
-      }
-    }
-
     const promoted = this.promoteOobPayload(payload, storage)
-    if (promoted.status === 'fault') {
-      if (entryId && this.outbox) this.outbox.recordFailure(entryId, promoted.failure)
-      reportCanaryStageFailure(storage, runId, promoted)
-      return
-    }
-    if (entryId && this.outbox) {
-      const marked = this.outbox.markPromoted(entryId)
-      if (marked.status === 'fault') reportCanaryStageFailure(storage, runId, marked)
-    }
+    if (promoted.status === 'fault') reportCanaryStageFailure(storage, runId, promoted)
   }
 
   mintSecondOrderCanary(input: {

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  HostCompletionGate,
   HostCoverageLedger,
   type CoverageActor,
   type CoverageWorkItem,
@@ -13,7 +12,6 @@ import {
   extractApiNamespace,
   extractRouteFamily,
   orderObligationsByDiversity,
-  selectDiverseNextObligation,
   type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
@@ -70,7 +68,7 @@ const API_ROUTES: RouteSurfaceSeed[] = [
 ]
 const FAMILIES = new Set(API_ROUTES.map(r => extractRouteFamily(r.pathTemplate, undefined)))
 
-const claimedObligation = (w: CoverageWorkItem | null) => {
+const claimedObligation = (w: CoverageWorkItem | undefined) => {
   assert.equal(w?.kind, 'obligation')
   if (w?.kind !== 'obligation') throw new Error('unreachable')
   return w.obligation
@@ -183,29 +181,25 @@ describe('route family, namespace, and structural risk', () => {
   })
 })
 
-describe('HostCompletionGate hands concurrent workers distinct route families', () => {
-  test('concurrent claims spread across every family before any family gets a second worker', () => {
+describe('the ledger work order spreads across route families', () => {
+  test('the head of the work list spans every family before any family repeats', () => {
     const ledger = newLedger()
     ledger.seedRouteIr(ORIGIN, API_ROUTES)
     assert.ok(FAMILIES.size >= 10)
-    const gate = new HostCompletionGate(ledger)
-    const claims = Array.from({ length: FAMILIES.size }, (_, i) =>
-      claimedObligation(gate.claim(`w${i}`)),
-    )
-    const families = claims.map(o => extractRouteFamily(o.pathTemplate, undefined))
-    assert.equal(new Set(families).size, FAMILIES.size, 'one worker per route family')
-    assert.ok(
-      claims.filter(o => o.pathTemplate.includes('action-classes')).length === 1,
-      'the alphabetically first family gets exactly one worker',
-    )
-    // The first two claims already span both API versions (namespace stratification).
+    const head = ledger
+      .openWork()
+      .slice(0, FAMILIES.size)
+      .map(w => claimedObligation(w))
+    const families = head.map(o => extractRouteFamily(o.pathTemplate, undefined))
+    assert.equal(new Set(families).size, FAMILIES.size, 'one row per route family')
+    // The first two rows already span both API versions (namespace stratification).
     assert.notEqual(
-      extractApiNamespace(claims[0]!.pathTemplate, undefined),
-      extractApiNamespace(claims[1]!.pathTemplate, undefined),
+      extractApiNamespace(head[0]!.pathTemplate, undefined),
+      extractApiNamespace(head[1]!.pathTemplate, undefined),
     )
-    // Within each family the handed-out row is a top-risk (parameterized and/or mutating) one: a collection GET is
-    // only handed out first when its family has nothing else.
-    for (const o of claims) {
+    // Within each family the listed row is a top-risk (parameterized and/or mutating) one: a collection GET is
+    // only listed first when its family has nothing else.
+    for (const o of head) {
       const familyRisks = ledger
         .frontier()
         .pending.filter(
@@ -216,48 +210,15 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
         .map(p => computeObligationRiskScore(p))
       assert.equal(computeObligationRiskScore(o), Math.max(...familyRisks))
     }
-    // One more worker: every family holds a lease, so it may share one — but never re-takes a leased row.
-    const extra = claimedObligation(gate.claim('w-extra'))
-    assert.ok(!claims.some(o => o.key === extra.key))
-    gate.dispose()
-    ledger.dispose()
-  })
-
-  test('a worker re-claiming after a settle avoids families a sibling still holds', () => {
-    const ledger = new HostCoverageLedger({
-      actors: [MEMBER],
-      oracleFamiliesFor: () => ['authz'],
-      whiteBox: true,
-      dynamicDiscovery: false,
-    })
-    ledger.seedRouteIr(
-      ORIGIN,
-      ['a', 'b', 'c'].flatMap(f => [route('POST', `/api/${f}`), route('PUT', `/api/${f}/[id]`)]),
-    )
-    const gate = new HostCompletionGate(ledger)
-    const w1 = claimedObligation(gate.claim('w1'))
-    const w2 = claimedObligation(gate.claim('w2'))
-    // Both siblings' attempts settle non-terminal (parked) while they keep working their family (claims held).
-    ledger.settle(w1.key, 'open', 'missing_host_victim_canary', null)
-    ledger.settle(w2.key, 'open', 'missing_host_victim_canary', null)
-    const w3 = claimedObligation(gate.claim('w3'))
-    ledger.settle(w3.key, 'enforced_control', 'denied', null)
-    // Every family now has one attempt; the alphabetically first remaining row is in a leased family.
-    const next = extractRouteFamily(claimedObligation(gate.claim('w3')).pathTemplate, undefined)
-    const leased = [w1, w2].map(o => extractRouteFamily(o.pathTemplate, undefined))
-    assert.ok(!leased.includes(next), `${next} is leased by a sibling`)
-    assert.equal(next, extractRouteFamily(w3.pathTemplate, undefined))
-    gate.dispose()
     ledger.dispose()
   })
 
   test('a single worker advancing through settles rotates families round-robin by attempt history', () => {
     const ledger = newLedger()
     ledger.seedRouteIr(ORIGIN, API_ROUTES)
-    const gate = new HostCompletionGate(ledger)
     const seen: string[] = []
     for (let i = 0; i < FAMILIES.size; i++) {
-      const o = claimedObligation(gate.claim('w1'))
+      const o = claimedObligation(ledger.openWork()[0])
       seen.push(extractRouteFamily(o.pathTemplate, undefined))
       ledger.settle(o.key, 'enforced_control', 'denied', null)
     }
@@ -266,7 +227,6 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
       FAMILIES.size,
       'no family is re-hit before every family is tried',
     )
-    gate.dispose()
     ledger.dispose()
   })
 
@@ -291,7 +251,7 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
     ledger.dispose()
   })
 
-  test('selectDiverseNextObligation / orderObligationsByDiversity are deterministic and tier-first', () => {
+  test('orderObligationsByDiversity is deterministic and tier-first', () => {
     const row = (
       key: string,
       method: string,
@@ -305,13 +265,7 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
       row('c', 'GET', '/api/v1/b/[id]'),
       row('d', 'POST', '/api/v1/c', 1),
     ]
-    assert.equal(selectDiverseNextObligation(rows, rows, [])?.key, 'b')
-    assert.equal(
-      selectDiverseNextObligation(rows, rows, [rows[1]!])?.key,
-      'c',
-      'leased family skipped',
-    )
-    assert.equal(selectDiverseNextObligation([], rows, []), undefined)
+    assert.deepEqual(orderObligationsByDiversity([]), [])
     const ordered = orderObligationsByDiversity(rows).map(r => r.key)
     assert.deepEqual(ordered, ['b', 'c', 'a', 'd'])
     assert.deepEqual(
@@ -321,32 +275,25 @@ describe('HostCompletionGate hands concurrent workers distinct route families', 
   })
 })
 
-describe('model route-family ranks drive within-tier claim order', () => {
+describe('model route-family ranks drive within-tier work order', () => {
   const RANKED = [`${V1}/webhooks`, `${V1}/teams`, `${V1}/surveys`]
   const ranksOf = (families: readonly string[]) => new Map(families.map((f, i) => [f, i]))
 
-  test('ranked families are served first (beating alphabetical and structural tie-breaks) without pileup', () => {
+  test('ranked families are listed first, beating alphabetical and structural tie-breaks', () => {
     const ledger = newLedger()
     ledger.seedRouteIr(ORIGIN, API_ROUTES)
-    const gate = new HostCompletionGate(ledger)
     try {
-      gate.setFamilyPriorityRanks(ranksOf(RANKED))
-      const first = ['w1', 'w2', 'w3'].map(w =>
-        extractRouteFamily(claimedObligation(gate.claim(w)).pathTemplate, undefined),
-      )
-      assert.deepEqual(first, RANKED, 'rank 0, 1, 2 families claimed first, one worker each')
-      // Rank 0 is still leased by w1: the 4th concurrent worker goes to the next unleased ranked/unranked family.
-      const fourth = extractRouteFamily(claimedObligation(gate.claim('w4')).pathTemplate, undefined)
-      assert.ok(!RANKED.includes(fourth), 'no second worker piles onto a leased ranked family')
-      assert.ok(FAMILIES.has(fourth))
-      // The rendered frontier lists rows in rank order too (ledger-level ranks).
+      ledger.setFamilyPriorityRanks(ranksOf(RANKED))
       const head = ledger.frontier().pending.slice(0, 3)
       assert.deepEqual(
         head.map(o => extractRouteFamily(o.pathTemplate, undefined)),
         RANKED,
       )
+      assert.deepEqual(
+        extractRouteFamily(claimedObligation(ledger.openWork()[0]).pathTemplate, undefined),
+        RANKED[0],
+      )
     } finally {
-      gate.dispose()
       ledger.dispose()
     }
   })
@@ -357,15 +304,10 @@ describe('model route-family ranks drive within-tier claim order', () => {
       { key: 'b', method: 'GET', pathTemplate: '/api/v1/b', tier: 1, attempts: 0 },
       { key: 'c', method: 'GET', pathTemplate: '/api/v1/c', tier: 0, attempts: 0 },
     ]
-    assert.equal(selectDiverseNextObligation(rows, rows, [])?.key, 'a')
+    assert.equal(orderObligationsByDiversity(rows)[0]?.key, 'a')
     const ranks = ranksOf(['/api/v1/b', '/api/v1/c'])
     assert.equal(
-      selectDiverseNextObligation(rows, rows, [], ranks)?.key,
-      'b',
-      'rank-0 b beats tier-0 c and unranked a',
-    )
-    assert.equal(
-      selectDiverseNextObligation([rows[0]!, rows[2]!], rows, [], ranks)?.key,
+      orderObligationsByDiversity([rows[0]!, rows[2]!], rows, ranks)[0]?.key,
       'c',
       'ranked c beats unranked a',
     )

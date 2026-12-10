@@ -1,8 +1,8 @@
 /**
  * scripts/merge-batch.mjs solo fan-out (scripts/lib/merge-batch-solo-fanout.mts): a red (non-MAIN_RED) batch gates
- * every member solo on the same base in parallel (max in-flight = placement node count), lands all solo passers as
- * ONE combined candidate, and bisects only the passers when that combination fails. Hermetic: real temp git repos,
- * injected gate / pool / base re-run; no network, no worker-gate.
+ * every member solo in parallel (max in-flight = placement node count) and lands the solo passers in rolling groups
+ * as slots free up (timing / bisect scope: tests/merge-batch-rolling-landing.test.ts). Hermetic: real temp git
+ * repos, injected gate / pool / base re-run; no network, no worker-gate.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   formatSoloFanoutLine,
   partitionSolo,
-  runSoloFanout,
+  runRollingFanout,
   soloFanoutSlots,
 } from '../scripts/lib/merge-batch-solo-fanout.mts'
 
@@ -70,7 +70,8 @@ function setup(t: TestContext, names: string[]) {
 }
 
 type Env = ReturnType<typeof setup>
-type GateReq = { tipSha: string; hint: string; host?: string }
+/** `branches` = the candidate's own branches; `members(tipSha)` also lists branches that already landed. */
+type GateReq = { tipSha: string; hint: string; host?: string; branches: string[] }
 type Row = { branch: string; status: string; sha: string; note: string; logPath?: string }
 
 /** Pool-shaped headless nodes, resolved through the real fan-out placement (pickSoloFanoutNodes). */
@@ -126,44 +127,44 @@ async function run(env: Env, branches: string[], deps: Record<string, unknown>) 
 }
 
 describe('merge-batch solo fan-out', () => {
-  test('6-member batch, 2 bad: all 6 solo-gated over 3 nodes, 4 passers land in ONE combined gate', async t => {
+  test('6-member batch, 2 bad: all 6 solo-gated over 3 nodes, the 4 passers land on a rolling basis', async t => {
     const names = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']
     const env = setup(t, names)
     const bad = new Set(['b3', 'b6'])
     const gated: { members: string[]; host?: string; pass: boolean }[] = []
     let inFlight = 0
     let maxInFlight = 0
-    const gate = async ({ tipSha, host }: GateReq) => {
-      const members = env.members(tipSha)
+    const gate = async ({ tipSha, host, branches }: GateReq) => {
       inFlight += 1
       maxInFlight = Math.max(maxInFlight, inFlight)
       await new Promise(r => setTimeout(r, 5))
       inFlight -= 1
-      const pass = !members.some(m => bad.has(m))
-      gated.push({ members, host, pass })
+      const pass = !env.members(tipSha).some(m => bad.has(m))
+      gated.push({ members: branches, host, pass })
       return pass
         ? { ok: true, host }
-        : { ok: false, host, logPath: env.log(`solo-${members.join('-')}`) }
+        : { ok: false, host, logPath: env.log(`solo-${branches.join('-')}`) }
     }
     const { s, row, stderr } = await run(env, names, { gate, pickSoloFanoutHosts: poolHosts })
     assert.deepEqual(s.merged, ['b1', 'b2', 'b4', 'b5'])
     assert.deepEqual(s.failed, ['b3', 'b6'])
-    assert.equal(s.gateCalls, 8, 'batch + 6 solos + 1 combined')
-    const solos = gated.filter(g => g.members.length === 1)
-    assert.deepEqual(solos.map(g => g.members[0]).sort(), names)
-    assert.equal(maxInFlight, 3, 'max in-flight = eligible node count')
-    const hosts = new Set(solos.map(g => g.host))
+    // A member's solo gate is its first one-branch gate; a stale passer's rolling re-gate comes later.
+    const solos = names.map(b => gated.find(g => g.members.join() === b)!)
+    assert.equal(
+      maxInFlight,
+      3,
+      'max in-flight = eligible node count (rolling gates share the slots)',
+    )
+    const hosts = new Set(gated.slice(1).map(g => g.host))
     assert.deepEqual([...hosts].sort(), [
       'kovo-worker-1.internal',
       'kovo-worker-2.internal',
       'kovo-worker-3.internal',
     ])
-    const combined = gated.filter(g => g.members.length > 1)
-    assert.deepEqual(
-      combined.map(g => g.members),
-      [names, ['b1', 'b2', 'b4', 'b5']],
-    )
-    assert.equal(combined[1].pass, true)
+    assert.deepEqual(gated[0].members, names, 'the red batch gate')
+    for (const g of gated.slice(1))
+      assert.ok(g.members.every(m => !bad.has(m)) || g.members.length === 1)
+    assert.ok(solos.every(Boolean), 'every member was gated solo')
     for (const b of ['b3', 'b6']) {
       const r = row(b)
       assert.equal(r.status, 'GATE_FAILED')
@@ -176,32 +177,38 @@ describe('merge-batch solo fan-out', () => {
     }
     const main = env.git('rev-parse', 'main')
     assert.deepEqual(env.members(main), ['b1', 'b2', 'b4', 'b5'])
-    for (const b of ['b1', 'b2', 'b4', 'b5']) assert.equal(row(b).sha, main)
+    for (const b of ['b1', 'b2', 'b4', 'b5']) {
+      // Rolling landings: each passer's row carries the tip it landed at (an ancestor of the final main).
+      const anc = spawnSync('git', ['merge-base', '--is-ancestor', row(b).sha, main], {
+        cwd: env.repo,
+      })
+      assert.equal(anc.status, 0, `${b} landed at ${row(b).sha}`)
+      assert.ok(env.members(row(b).sha).includes(b))
+    }
     assert.match(stderr, /^SOLO_FANOUT batch=6 nodes=3 passed=4 failed=2 wall_ms=\d+$/m)
+    assert.match(stderr, /^ROLLING_LAND group=1 passers=\d+ wait_ms=\d+$/m)
   })
 
-  test('combined passers gate fails: the binary bisect runs over the passers only', async t => {
+  test('passers red together: the later passer fails on its own rolling gate, the solo failure keeps its solo log', async t => {
     const names = ['a', 'b', 'c', 'd']
     const env = setup(t, names)
     // d is bad alone; a + b are each fine alone but fatal together (semantic conflict).
     const isRed = (m: string[]) => m.includes('d') || (m.includes('a') && m.includes('b'))
-    const gated: string[][] = []
-    const gate = async ({ tipSha }: GateReq) => {
-      const members = env.members(tipSha)
-      gated.push(members)
-      return isRed(members) ? { ok: false, logPath: env.log(`g-${gated.length}`) } : { ok: true }
+    const gated: { branches: string[]; tree: string[] }[] = []
+    const gate = async ({ tipSha, branches }: GateReq) => {
+      const tree = env.members(tipSha)
+      gated.push({ branches, tree })
+      return isRed(tree) ? { ok: false, logPath: env.log(`g-${gated.length}`) } : { ok: true }
     }
     const { s, row } = await run(env, names, { gate })
-    const combinedAt = gated.findIndex(m => m.join() === 'a,b,c')
-    assert.ok(combinedAt > 0, `combined passers gate ran: ${JSON.stringify(gated)}`)
-    for (const m of gated.slice(combinedAt))
-      assert.ok(!m.includes('d'), `bisect over passers only: ${m}`)
     assert.deepEqual(s.merged, ['a', 'c'])
     assert.deepEqual(s.failed, ['b', 'd'])
-    assert.equal(
-      row('d').logPath,
-      join(env.stateDir, `g-${gated.findIndex(m => m.join() === 'd') + 1}.log`),
-    )
+    const dSolo = gated.findIndex(g => g.branches.join() === 'd')
+    assert.equal(row('d').logPath, join(env.stateDir, `g-${dSolo + 1}.log`))
+    // b passed solo, then went red re-gated alone on top of a (its rolling group / bisect half is its record).
+    const bRed = gated.findLastIndex(g => g.branches.join() === 'b' && g.tree.includes('a'))
+    assert.ok(bRed > 0, JSON.stringify(gated))
+    assert.equal(row('b').logPath, join(env.stateDir, `g-${bRed + 1}.log`))
     assert.deepEqual(env.members(env.git('rev-parse', 'main')), ['a', 'c'])
   })
 
@@ -241,14 +248,14 @@ describe('merge-batch solo fan-out', () => {
 })
 
 describe('solo fan-out primitives', () => {
-  test('runSoloFanout queues the remainder: in-flight never exceeds the slot count, results keep member order', async () => {
+  test('runRollingFanout queues the remainder: in-flight never exceeds the slot count, results keep member order', async () => {
     let inFlight = 0
     let max = 0
     const seen: string[] = []
-    const out = await runSoloFanout(
-      [1, 2, 3, 4, 5],
-      soloFanoutSlots(['w1', 'w2']),
-      async (m, slot) => {
+    const out = await runRollingFanout([1, 2, 3, 4, 5], soloFanoutSlots(['w1', 'w2']), {
+      now: Date.now,
+      say: () => {},
+      gateOne: async (m, slot) => {
         inFlight += 1
         max = Math.max(max, inFlight)
         seen.push(slot.host)
@@ -256,16 +263,15 @@ describe('solo fan-out primitives', () => {
         inFlight -= 1
         return m * 10
       },
-    )
+      isPass: () => false, // no passer: pure solo queueing
+      roll: async () => assert.fail('no passer, no rolling group'),
+      isLanded: () => false,
+    })
     assert.deepEqual(out, [10, 20, 30, 40, 50])
     assert.equal(max, 2)
     assert.ok(
       seen.filter(h => h === 'w2').length >= 3,
       'the free node keeps pulling while w1 is busy',
-    )
-    await assert.rejects(
-      runSoloFanout([1], [], async () => 1),
-      /no placement slots/,
     )
   })
 

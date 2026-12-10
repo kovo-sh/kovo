@@ -89,6 +89,18 @@ describe('coding-prove decoupled support leaves', () => {
     assert.equal(hasDuplicateJsonKey(undefined), false)
   })
 
+  test('duplicate-JSON-key scanner covers array roots with a clean-twin pin', () => {
+    // Vulnerable: duplicate key inside an element object of a batched array body.
+    assert.equal(hasDuplicateJsonKey('[{"role":"a","role":"b"}]'), true)
+    assert.equal(hasDuplicateJsonKey(' [ {"x":1}, {"id":1, "id" :2} ] '), true)
+    assert.equal(hasDuplicateJsonKey('[[{"k":1,"k":2}]]'), true)
+    // Clean twins: same key across sibling elements, key-like strings, and non-JSON roots stay false.
+    assert.equal(hasDuplicateJsonKey('[{"role":"a"},{"role":"b"}]'), false)
+    assert.equal(hasDuplicateJsonKey('["role","role",{"role":1}]'), false)
+    assert.equal(hasDuplicateJsonKey('[{"a":{"k":1},"b":{"k":2}}]'), false)
+    assert.equal(hasDuplicateJsonKey('role=a&role=b'), false)
+  })
+
   test('JSON leaf primitives keep their contract and back the compiler re-exports', () => {
     assert.equal(legacyTryParseJson, tryParseJson)
     assert.equal(legacyPrimitives.scalarLeaves, scalarLeaves)

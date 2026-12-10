@@ -108,9 +108,14 @@ function dismissLead({ store, findings }: ActionContext, data: DismissLeadInput)
     )
   }
   if (!data.findingId) throw new Error('A lead id or finding id is required.')
-  const isOpenLead = store()
-    .queryFindings(data.runId, { status: LEAD_FINDING_STATUSES, includeSuperseded: true })
-    .some(f => f.id === data.findingId)
+  // Point lookup by id (never a status-filtered page scan, which would miss leads past the page size).
+  const isOpenLead =
+    store().queryFindings(data.runId, {
+      id: data.findingId,
+      status: LEAD_FINDING_STATUSES,
+      includeSuperseded: true,
+      limit: 1,
+    }).length > 0
   if (!isOpenLead) {
     throw new Error(
       'Only unverified leads can be dismissed here; triage confirmed findings from the finding inspector.',

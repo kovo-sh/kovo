@@ -9,6 +9,7 @@ import type { BuildIndexCtx, FramingInput, MultipartPartFrame, RawKeyValueEntry,
 import type { SlotTarget, SlotTree, SlotValue, WireEnvelopeFormat, WireEnvelopeInput, WireFramingState } from './slot-codec.ts'
 import { decodeMultipartEnvelope, type MultipartPart } from './codecs/rest.ts'
 import { trpcProceduresOf } from './codecs/trpc.ts'
+import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 
 /** Percent-decode one URI/form component; malformed escapes keep the raw text (never throws). */
 export function decodeComponentSafe(raw: string, plusAsSpace = false): string {
@@ -23,9 +24,12 @@ const SJ_PATH_SPLIT_RE = /(?<!\\)\./
 const JSONRPC_METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 const JSONRPC_CONTROL_KEYS: ReadonlySet<string> = new Set(['jsonrpc', 'method', 'id'])
 const GQL_CONTROL_KEYS: ReadonlySet<string> = new Set(['query', 'operationName', 'extensions'])
-/** Exact RFC / HTTP / Next.js wire-grammar headers that are always immutable protocol controls. */
+/**
+ * Headers that are always immutable protocol controls: the authoritative `CREDENTIAL_HEADERS` vocabulary (a credential
+ * is never an entity slot, even when the caller passes no `credentialHeaders`) plus exact RFC / HTTP / Next.js framing.
+ */
 const RFC_IMMUTABLE_HEADERS: ReadonlySet<string> = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'www-authenticate', 'x-api-key',
+  ...CREDENTIAL_HEADERS, 'set-cookie', 'www-authenticate',
   'host', 'content-type', 'content-length', 'transfer-encoding', 'connection', 'origin', 'referer',
   'accept', 'accept-encoding', 'accept-language', 'user-agent', 'cache-control', 'pragma',
   'next-action', 'next-router-state-tree', 'rsc',
@@ -625,7 +629,13 @@ export function isImmutableProtocolControlSlot(tree: SlotTree, rawSlotPath: stri
   return (tree.format === 'trpc-superjson' || tree.format === 'trpc-batch') && parts[parts.length - 1] === 'meta' && !existing?.mutable
 }
 
-function updateContentLengthHeader(headers: Readonly<Record<string, string>>, body: string | undefined): Record<string, string> {
+/** Re-join raw query / form entries verbatim (`k=v` keeps its original bytes, a bare `k` stays bare). */
+export function serializeRawKvList(entries: readonly RawKeyValueEntry[]): string {
+  return entries.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
+}
+
+/** Rewrite an existing `Content-Length` to the re-encoded body's byte length (dropped when the body is gone). */
+export function updateContentLengthHeader(headers: Readonly<Record<string, string>>, body: string | undefined): Record<string, string> {
   const out: Record<string, string> = { ...headers }
   const clKey = Object.keys(out).find(k => k.toLowerCase() === 'content-length')
   if (clKey && body === undefined) delete out[clKey]
@@ -659,7 +669,7 @@ export function projectBatchToEnvelopeInput(tree: SlotTree, idx: number): WireEn
         const serialized = JSON.stringify(picked.item)
         return [{ ...e, value: serialized, rawValue: encodeURIComponent(serialized), hasEquals: true }]
       })
-      const qs = nextEntries.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
+      const qs = serializeRawKvList(nextEntries)
       return { method: 'GET', path: qs ? `${nextPathOnly}?${qs}` : nextPathOnly, headers: { ...tree.headers }, transport: 'trpc' }
     }
     const picked = extractBatchElement(f.jsonRoot, idx)
@@ -667,7 +677,7 @@ export function projectBatchToEnvelopeInput(tree: SlotTree, idx: number): WireEn
       throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) for tRPC POST batch`)
     }
     const body = picked.found ? JSON.stringify(picked.item) : undefined
-    const qs = keptQuery.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
+    const qs = serializeRawKvList(keptQuery)
     return {
       method: tree.method, path: qs ? `${nextPathOnly}?${qs}` : nextPathOnly,
       headers: updateContentLengthHeader(tree.headers, body), ...(body !== undefined ? { body } : {}), transport: 'trpc',

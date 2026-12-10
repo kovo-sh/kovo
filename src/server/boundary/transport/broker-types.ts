@@ -31,7 +31,12 @@ import {
   type TargetLoadStatusClass,
 } from '../../target-load-policy.ts'
 import type { ScopeHook } from '../../core/scope/policy.ts'
-import type { AdmissionDecision, BrokerAuthMutation } from './request-admission.ts'
+import type {
+  AdmissionDecision,
+  AdmissionReasonCode,
+  BrokerAuthMutation,
+} from './request-admission.ts'
+import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
 
@@ -250,6 +255,17 @@ const SECRET_HEADER_NAME_RE =
 const TEXT_KV_SECRET_RE =
   /(?:"([a-zA-Z0-9_.\-$]{1,64})"|'([a-zA-Z0-9_.\-$]{1,64})'|(?<![a-zA-Z0-9_.\-$])([a-zA-Z0-9_.\-$]{1,64}))\s*[:=]\s*(?:"([^"\\]{6,4096})"|'([^']{6,4096})'|([^\s&,;}"']{6,4096}))/g
 
+/** Signing / secret-header key names (beyond the host credential-key grammar) whose values are secrets. */
+function isSigningSecretKey(key: string): boolean {
+  return (
+    (SIGNING_KV_KEY_RE.test(key) || SECRET_HEADER_NAME_RE.test(key.toLowerCase())) &&
+    !NON_SECRET_KEY_SUFFIX_RE.test(key)
+  )
+}
+
+const isLiteralVal = (v: string): boolean =>
+  v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v)
+
 function sanitizeSecretKey(rawKey: string, secrets: readonly NamedSecret[]): string | null {
   const key = rawKey.trim()
   return SAFE_SECRET_KEY_RE.test(key) && isSafeMetadataPath(key, secrets) ? key : null
@@ -264,7 +280,8 @@ export function collectExchangeSecretMatches(
   rawResponseHeaders: Record<string, string | string[] | undefined>,
   secrets: readonly NamedSecret[] = [],
 ): SecretMatch[] {
-  const bodyMatches = scanSecrets(rawBody, { secrets })
+  // The scanner's JSON walk attributes credential- and signing-key leaves to their exact sanitized paths.
+  const bodyMatches = scanSecrets(rawBody, { secrets, secretLeafKey: isSigningSecretKey })
   const headerMatches = scanSecretHeaders(rawResponseHeaders, { secrets })
   const needsAttr = new Set(
     bodyMatches.filter(m => !m.fieldPath || m.fieldPath === 'body').map(m => m.sha256Prefix),
@@ -273,71 +290,23 @@ export function collectExchangeSecretMatches(
   const fpToPath = new Map<string, string>()
   const extraBody: SecretMatch[] = []
   const bounded = rawBody.length > 262_144 ? rawBody.slice(0, 262_144) : rawBody
-  const trimmed = bounded.trim()
-  const isLiteralVal = (v: string) =>
-    v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v)
-  let parsedJson = false
-  if (trimmed.length >= 2 && (trimmed[0] === '{' || trimmed[0] === '[')) {
-    try {
-      const root: unknown = JSON.parse(trimmed)
-      parsedJson = true
-      let nodes = 0
-      const walk = (val: unknown, path: string, leafKey: string, depth: number): void => {
-        if (nodes >= 4_000 || depth > 8 || path.length > 256) return
-        nodes += 1
-        if (typeof val === 'string') {
-          if (val.length < 6 || !leafKey) return
-          const isSigning =
-            SIGNING_KV_KEY_RE.test(leafKey) &&
-            !NON_SECRET_KEY_SUFFIX_RE.test(leafKey) &&
-            !isLiteralVal(val)
-          if (!needsAttr.size && !isSigning) return
-          const fp = sha256Prefix(val)
-          if (!isSafeMetadataPath(path, secrets)) return
-          if (needsAttr.has(fp) && !fpToPath.has(fp)) fpToPath.set(fp, path)
-          if (isSigning && !seenBodyFp.has(fp) && extraBody.length < 32) {
-            seenBodyFp.add(fp)
-            extraBody.push({ kind: 'key_value', sha256Prefix: fp, fieldPath: path, count: 1 })
-          }
-          return
-        }
-        if (Array.isArray(val)) {
-          for (let i = 0; i < val.length && nodes < 4_000; i += 1)
-            walk(val[i], path, leafKey, depth + 1)
-          return
-        }
-        if (val && typeof val === 'object') {
-          for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
-            const safeSeg = sanitizeSecretKey(k, secrets)
-            if (safeSeg) walk(child, `${path}.${safeSeg}`, safeSeg, depth + 1)
-            if (nodes >= 4_000) return
-          }
-        }
-      }
-      walk(root, 'body', '', 0)
-    } catch {
-      /* fall through to text key-value attribution */
-    }
-  }
-  if (needsAttr.size > fpToPath.size || !parsedJson) {
-    for (const m of bounded.matchAll(TEXT_KV_SECRET_RE)) {
-      const safeKey = sanitizeSecretKey(m[1] ?? m[2] ?? m[3] ?? '', secrets)
-      const rawVal = m[4] ?? m[5] ?? m[6] ?? ''
-      if (!safeKey || rawVal.length < 6) continue
-      const fp = sha256Prefix(rawVal)
-      const fieldPath = `body.${safeKey}`
-      if (needsAttr.has(fp) && !fpToPath.has(fp)) fpToPath.set(fp, fieldPath)
-      else if (
-        !parsedJson &&
-        !seenBodyFp.has(fp) &&
-        extraBody.length < 32 &&
-        (SIGNING_KV_KEY_RE.test(safeKey) || SECRET_HEADER_NAME_RE.test(safeKey.toLowerCase())) &&
-        !NON_SECRET_KEY_SUFFIX_RE.test(safeKey) &&
-        !isLiteralVal(rawVal)
-      ) {
-        seenBodyFp.add(fp)
-        extraBody.push({ kind: 'key_value', sha256Prefix: fp, fieldPath, count: 1 })
-      }
+  // Text key-value pass: attributes body-level matches the JSON walk could not place (and non-JSON bodies), and
+  // fingerprints signing keys outside the JSON walk; fingerprints the walk already holds are never re-added.
+  for (const m of bounded.matchAll(TEXT_KV_SECRET_RE)) {
+    const safeKey = sanitizeSecretKey(m[1] ?? m[2] ?? m[3] ?? '', secrets)
+    const rawVal = m[4] ?? m[5] ?? m[6] ?? ''
+    if (!safeKey || rawVal.length < 6) continue
+    const fp = sha256Prefix(rawVal)
+    const fieldPath = `body.${safeKey}`
+    if (needsAttr.has(fp) && !fpToPath.has(fp)) fpToPath.set(fp, fieldPath)
+    else if (
+      !seenBodyFp.has(fp) &&
+      extraBody.length < 32 &&
+      isSigningSecretKey(safeKey) &&
+      !isLiteralVal(rawVal)
+    ) {
+      seenBodyFp.add(fp)
+      extraBody.push({ kind: 'key_value', sha256Prefix: fp, fieldPath, count: 1 })
     }
   }
   const enrichedBody = bodyMatches.map(m =>
@@ -384,7 +353,14 @@ export type RawHttpResponse = {
 export type PublicAddress = { address: string; family: number }
 export type Resolver = (host: string) => Promise<PublicAddress[]>
 
+/**
+ * Structured code persisted on every `broker.denied` audit: the admission decision's `reasonCode`, the egress gateway
+ * deny code, or `broker_denied` for broker-local request-shape refusals that never reached a scope decision.
+ */
+export type BrokerDenialReasonCode = AdmissionReasonCode | EgressDenyCode | 'broker_denied'
+
 export interface BrokerAuditMeta {
+  reasonCode: BrokerDenialReasonCode
   reason?: string
   method?: string
   path?: string

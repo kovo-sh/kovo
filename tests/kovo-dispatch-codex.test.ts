@@ -671,6 +671,7 @@ process.stdin.resume().on('end', () => {
       'sol-fast',
       '--pool',
       'local',
+      '--hold',
     ]
     const r = cli(KOVO_DISPATCH, args, repo, env)
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)

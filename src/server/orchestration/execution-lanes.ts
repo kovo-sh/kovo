@@ -295,57 +295,8 @@ export abstract class ExecutionLanes extends ExecutionGrants {
     )
   }
 
-  /**
-   * Abort the lane and wait for a fast settle. Callers gate the Phase-3 transition on the
-   * returned promise so no deterministic work is still running when verification/report starts.
-   */
-  protected abortAgenticLane(run: Run, reason: string): Promise<void> {
-    const lane = this.agenticLaneJobs.get(run.id)
-    if (!lane) return Promise.resolve()
-    if (this.agenticLaneStopping.has(run.id))
-      return lane.promise.then(
-        () => undefined,
-        () => undefined,
-      )
-    this.agenticLaneStopping.add(run.id)
-    try {
-      this.storage.event(
-        run.id,
-        'deterministic_lane.aborting',
-        `Stopping concurrent deterministic lane: ${reason}.`,
-      )
-    } catch {
-      /* run may be gone */
-    }
-    try {
-      lane.controller.abort(new Error(reason))
-    } catch {
-      /* already aborted */
-    }
-    let timer: NodeJS.Timeout | undefined
-    const settleTimeout = new Promise<void>(resolve => {
-      timer = setTimeout(resolve, 2_000)
-      timer.unref?.()
-    })
-    return Promise.race([
-      lane.promise.then(
-        () => undefined,
-        () => undefined,
-      ),
-      settleTimeout,
-    ]).finally(() => {
-      if (timer) clearTimeout(timer)
-    })
-  }
-
   // --- v6 split request budgets & telemetry (delegated to run-actor.ts) -----------------------
 
-  private beginFloorRequestPhase(run: Run) {
-    return this.budgetTracker.beginPhase(run, 'floor')
-  }
-  private settleFloorRequestPhase(runId: string, reason: string): void {
-    this.budgetTracker.settleFloor(runId, reason)
-  }
   protected phaseRequestRemaining(run: Run): number | null {
     return this.budgetTracker.remaining(run)
   }

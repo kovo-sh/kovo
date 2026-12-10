@@ -10,10 +10,19 @@ import {
   composeKernelFindingNarrative,
   kernelFindingVulnClass,
   kernelReceiptShape,
-  type CitedClaimExchange,
   type ReplayTranscriptExchange,
 } from '../src/server/engine/finding-narrative.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
+
+/** Host-recorded exchange cited by a live claim adjudication (test fixture shape). */
+interface CitedClaimExchange {
+  readonly exchangeId: string
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly status: number
+  readonly persona?: string
+}
 
 const ORIGIN = 'http://tenant-lab.test'
 const TARGET = '/api/storages/s3/?project=4'

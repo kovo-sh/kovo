@@ -2,23 +2,25 @@
  * Pure R3-05 confirmation-kernel evidence primitive for structured-text (CSV / TSV / key-value / XML)
  * terminal exports whose request path names a foreign tenant.
  *
- * A non-JSON terminal body can only count a foreign tenant marker taken from the request path when the
- * body carries substantive record values that the request itself never supplied. Values that appear
- * anywhere in the request (path, query, headers, body), volatile metadata (timestamps, epochs, UUIDs,
- * ULIDs, ETags, request/trace IDs, durations, volatile response-header echoes), HTML documents or
- * fragments, JSON masquerading as text, error envelopes, and noise columns/keys all fail closed.
- *
- * A structured-text body alone never proves the data belongs to the foreign tenant: a server that ignores
- * the path tenant and echoes the slug into an own-tenant export looks identical. Foreign-path admission
- * therefore also requires an own-tenant baseline differential: an attacker-arm 2xx export on the SAME
- * origin, HTTP method, non-auth query parameters, request body, non-auth request headers, actor/auth
- * context, and structured-text format whose ONLY path difference swaps foreign tenant segment(s) for
- * own-tenant segment(s), and whose non-reflected, non-volatile, non-slug-echo record values differ from
- * the baseline by at least `MIN_NON_REFLECTED_TEXT_RECORD_VALUES` distinct values.
+ * Bodies parse as XML leaf records, RFC-4180 tabular records (quoted fields, quoted newlines), or strict
+ * key/value lines; only a UTF-8 BOM is stripped and field names/values stay byte-exact. No wordlist judges a
+ * row's meaning: localized error envelopes fail closed structurally. A terminal export is admitted only when
+ *  1. an own-tenant baseline exists on the SAME origin, HTTP method, non-auth query, request body, non-auth
+ *     request headers, and actor/auth context whose ONLY path difference swaps foreign tenant segment(s) for
+ *     own-tenant segment(s), with the same format and an EXACTLY equal header tuple / key set;
+ *  2. at least one terminal value is novel vs. that baseline (request-reflected values, volatile metadata,
+ *     volatile response-header echoes, and slug-substitution echoes never count); and
+ *  3. every terminal record is read back byte-exact by a foreign-owner persona (an authenticated principal
+ *     attested to the swapped foreign tenant) on the same origin, method, and path — principal-bound novelty,
+ *     so same-schema error / placeholder rows (and any denied-control body) never corroborate. Owner readbacks
+ *     arrive ONLY on the dedicated corroboration channel (never chain hops, whose origin provenance forbids
+ *     foreign personas), validated fail-closed by `textExportCorroborationCitationError`, and never replay the
+ *     attacker's query credential (a URL-bound soft-200 denial reads identically for every replaying principal).
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { normalizeRole, resolvePersonaIdentity } from '../../oracle-invariants.ts'
+import { normalizeRole, resolvePersonaIdentity, stepReadsState } from '../../oracle-invariants.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { originsAgree } from '../../v8-oracle-families.ts'
 import {
   canonicalNonAuthQuery,
@@ -93,18 +95,10 @@ export function toTextExportView(entry: TextExportEntryLike): TextExportExchange
   }
 }
 
-/** Minimum distinct non-reflected record values a structured-text body must carry. */
-const MIN_NON_REFLECTED_TEXT_RECORD_VALUES = 2
-const MAX_TEXT_RECORD_LINES = 128
-
 const DISALLOWED_CT_RE =
   /(?:html|json|svg|javascript|ecmascript|css|pdf|octet-stream|^(?:image|audio|video|font)\/)/i
 const HTML_DOC_RE =
   /<(?:!doctype|html|head|body|div|span|p|a|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|form|input|button|script|style|iframe|svg|nav|meta|link|br|hr|img)[\s/>]/i
-const TEXT_ERROR_RE =
-  /\b(?:errors?|exception|invalid|denied|forbidden|unauthori[sz]ed|not[\s_-]?found|traceback|failed|failure|bad[\s_-]?request|access[\s_-]?restricted|permission[\s_-]?required|missing[\s_-]?signature|rate[\s_-]?limit(?:ed)?)\b/i
-const NOISE_KEY_RE =
-  /^(?:path|url|uri|route|method|status|status[_-]?code|code|message|msg|detail|details|note|notes|warning|hint|echo|request(?:[_-]?(?:id|uuid))?|req[_-]?id|x[_-]?request[_-]?id|trace(?:[_-]?id)?|span(?:[_-]?id)?|correlation(?:[_-]?id)?|timestamp|time|date|ts|epoch|(?:generated|exported|created|updated|fetched|served|rendered|issued|expires?)[_-]?at|etag|e[_-]?tag|nonce|checksum|digest|hash|sig|signature|token|csrf|session[_-]?id|job[_-]?id|run[_-]?id|export[_-]?id|build[_-]?id|instance[_-]?id|pod|host|hostname|node|worker|region|server|version|duration(?:[_-]?ms)?|latency(?:[_-]?ms)?|elapsed(?:[_-]?ms)?|runtime(?:[_-]?ms)?)$/i
 const KV_LINE_RE = /^([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]\s*(.+)$/
 const XML_FIELD_RE = /<([A-Za-z_][\w.-]{0,63})(?:\s[^>]{0,256})?>([^<]{1,256})<\/\1>/g
 const TABULAR_DELIMS = [',', '\t', ';', '|'] as const
@@ -141,14 +135,6 @@ const contentTypeOf = (x: TextExportExchangeView): string =>
     )?.[1] ?? ''
   )
     .split(';', 1)[0]!
-    .trim()
-    .toLowerCase()
-
-const normCell = (v: string): string =>
-  v
-    .trim()
-    .replace(/^["']|["']$/g, '')
-    .replace(/""/g, '"')
     .trim()
     .toLowerCase()
 
@@ -234,6 +220,22 @@ function requestHaystack(x: TextExportExchangeView): string {
   return buildHaystack(parts)
 }
 
+/**
+ * Decoded query-credential values of a request: values of query keys the host's own non-auth canonicalizer drops
+ * (signed-URL signatures, tokens, HMACs). A principal-bound owner read never presents the attacker's.
+ */
+function queryCredentialValues(x: TextExportExchangeView): Set<string> {
+  const out = new Set<string>()
+  const raw = x.pathAndQuery ?? ''
+  const qIdx = raw.indexOf('?')
+  if (qIdx < 0) return out
+  for (const [k, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) {
+    const value = v.trim()
+    if (value && !canonicalNonAuthQuery(`?${new URLSearchParams([[k, v]])}`)) out.add(value)
+  }
+  return out
+}
+
 function nonPathRequestHaystack(x: TextExportExchangeView): string {
   const raw = x.pathAndQuery ?? ''
   const qIdx = raw.indexOf('?')
@@ -249,90 +251,209 @@ function nonPathRequestHaystack(x: TextExportExchangeView): string {
   return buildHaystack(parts)
 }
 
-function splitDelimitedLine(line: string, delim: string): string[] {
-  const cells: string[] = []
-  let cur = '',
-    inQuotes = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!
+/**
+ * RFC-4180 record parser (quoted fields may hold delimiters, `""` escapes, and CRLF/LF newlines). Field bytes are
+ * preserved verbatim (no case-folding, no trimming); empty records (blank lines) carry no fields and are skipped.
+ * Malformed quoting (a quote inside an unquoted field, or text after a closing quote) fails closed with `null`.
+ */
+function parseRfc4180(text: string, delim: string): string[][] | null {
+  const rows: string[][] = []
+  let row: string[] = [],
+    field = '',
+    quoted = false
+  const endField = (): void => {
+    row.push(field)
+    field = ''
+    quoted = false
+  }
+  const endRecord = (): void => {
+    const blank = row.length === 0 && field === '' && !quoted
+    endField()
+    if (!blank) rows.push(row)
+    row = []
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"'
-        i += 1
-      } else inQuotes = !inQuotes
-      continue
-    }
-    if (ch === delim && !inQuotes) {
-      cells.push(normCell(cur))
-      cur = ''
-      continue
-    }
-    cur += ch
+      if (quoted || field !== '') return null
+      quoted = true
+      for (i += 1; ; i++) {
+        if (i >= text.length) return null
+        if (text[i] !== '"') field += text[i]!
+        else if (text[i + 1] === '"') {
+          field += '"'
+          i += 1
+        } else break
+      }
+      const next = text[i + 1]
+      if (next !== undefined && next !== delim && next !== '\n' && next !== '\r') return null
+    } else if (ch === delim) endField()
+    else if (ch === '\r' || ch === '\n') {
+      endRecord()
+      if (ch === '\r' && text[i + 1] === '\n') i += 1
+    } else if (quoted) return null
+    else field += ch
   }
-  cells.push(normCell(cur))
-  return cells
+  if (field !== '' || quoted || row.length > 0) endRecord()
+  return rows
 }
 
-/** Record values of a structured-text body: tabular data cells (header & noise columns excluded), key/value values, XML leaf text. */
-function extractStructuredTextRecords(
-  body: string | undefined,
-): { format: StructuredTextFormat; values: string[] } | null {
+type TextRecord = readonly (readonly [key: string, value: string])[]
+
+/** Parsed structured-text export: format, canonical schema (header tuple / sorted key multiset), and records. */
+interface StructuredTextExport {
+  readonly format: StructuredTextFormat
+  readonly schema: string
+  readonly records: readonly TextRecord[]
+}
+
+const keyMultiset = (pairs: TextRecord): string => JSON.stringify(pairs.map(([k]) => k).sort())
+
+/**
+ * Parse a structured-text body into schema-bound records. Only a leading UTF-8 BOM is stripped; field names and
+ * values stay byte-exact, so header tuples / key sets compare by exact equality. XML leaf elements form one record
+ * keyed by tag; an RFC-4180 tabular body (header row containing the delimiter, every record of header arity) forms
+ * one record per data row; otherwise EVERY non-blank line must be a `key: value` / `key=value` pair.
+ */
+function parseStructuredTextExport(body: string | undefined): StructuredTextExport | null {
   if (typeof body !== 'string') return null
-  const trimmed = body.trim()
-  if (!trimmed || /^[\[{]/.test(trimmed)) return null
-  if (HTML_DOC_RE.test(body.slice(0, 8192))) return null
-  const lines = body
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean)
-    .slice(0, MAX_TEXT_RECORD_LINES)
-  if (lines.length === 0 || lines.some(l => TEXT_ERROR_RE.test(l))) return null
-  const out: string[] = []
-  const xml = [...body.slice(0, 65_536).matchAll(XML_FIELD_RE)]
-  if (xml.length > 0) {
-    for (const m of xml) if (!NOISE_KEY_RE.test(m[1]!)) out.push(normCell(m[2]!))
-    return { format: 'xml', values: out.filter(Boolean) }
+  const text = body.startsWith('\uFEFF') ? body.slice(1) : body
+  const trimmed = text.trim()
+  if (!trimmed || /^[\[{]/.test(trimmed) || HTML_DOC_RE.test(text)) return null
+  const xml: [string, string][] = [...text.matchAll(XML_FIELD_RE)].map(m => [m[1]!, m[2]!])
+  if (xml.length > 0) return { format: 'xml', schema: keyMultiset(xml), records: [xml] }
+  for (const delim of TABULAR_DELIMS) {
+    const rows = parseRfc4180(text, delim)
+    const header = rows?.[0]
+    if (!rows || !header || header.length < 2 || rows.some(r => r.length !== header.length))
+      continue
+    const records = rows.slice(1).map(r => r.map((v, i): [string, string] => [header[i]!, v]))
+    return { format: 'tabular', schema: JSON.stringify(header), records }
   }
-  if (lines.length >= 2) {
-    for (const delim of TABULAR_DELIMS) {
-      const hdr = splitDelimitedLine(lines[0]!, delim)
-      if (hdr.length < 2) continue
-      const dataRows = lines.slice(1).map(l => splitDelimitedLine(l, delim))
-      if (!dataRows.every(r => r.length === hdr.length)) continue
-      const keepCols = hdr.map((h, i) => (NOISE_KEY_RE.test(h) ? -1 : i)).filter(i => i >= 0)
-      for (const row of dataRows) for (const idx of keepCols) out.push(row[idx]!)
-      return { format: 'tabular', values: out.filter(Boolean) }
-    }
+  const kv: [string, string][] = []
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    const m = KV_LINE_RE.exec(line)
+    if (!m) return null
+    kv.push([m[1]!, m[2]!])
   }
-  for (const l of lines) {
-    const m = KV_LINE_RE.exec(l)
-    if (m && !NOISE_KEY_RE.test(m[1]!)) out.push(normCell(m[2]!))
-  }
-  return out.length > 0 ? { format: 'kv', values: out.filter(Boolean) } : null
+  return kv.length > 0 ? { format: 'kv', schema: keyMultiset(kv), records: [kv] } : null
 }
 
-/** Distinct non-reflected, non-volatile record values of a 2xx non-JSON, non-HTML structured-text body (null when ineligible). */
-function nonReflectedTextRecords(
-  x: TextExportExchangeView,
-): { format: StructuredTextFormat; values: Set<string>; allValues: Set<string> } | null {
+/** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
+const exclusionProbe = (v: string): string => v.trim().toLowerCase()
+
+/** Whole decoded non-path request values: query values, non-auth header values, form / JSON body leaves. */
+function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
+  const vals: string[] = []
+  const raw = x.pathAndQuery ?? ''
+  const qIdx = raw.indexOf('?')
+  if (qIdx >= 0)
+    for (const [, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) vals.push(v)
+  for (const [k, v] of Object.entries(x.requestHeaders ?? {}))
+    if (!AUTH_HEADER_RE.test(k.trim())) vals.push(v)
+  if (x.requestJson === undefined && x.requestBody)
+    for (const [, v] of new URLSearchParams(x.requestBody)) vals.push(v)
+  for (const stack: unknown[] = [x.requestJson]; stack.length > 0;) {
+    const v = stack.pop()
+    if (typeof v === 'string' || typeof v === 'number') vals.push(String(v))
+    else if (v && typeof v === 'object') for (const c of Object.values(v)) stack.push(c)
+  }
+  return new Set(vals.map(exclusionProbe).filter(v => v.length >= 2))
+}
+
+/**
+ * Values the attacker's own session obtained upstream (whole tokens of upstream response bodies and request path
+ * segments, e.g. an attacker-owned job / object id). An owner read replaying one is request-determined.
+ */
+function attackerObtainedTokens(
+  upstream: readonly TextExportExchangeView[],
+  term: TextExportExchangeView,
+): Set<string> {
+  const out = new Set<string>()
+  for (const u of upstream) {
+    if (u === term) continue
+    const hay = buildHaystack([u.body ?? '', (u.pathAndQuery ?? u.route ?? '').split('?', 1)[0]!])
+    for (const t of hay.split(/[^a-z0-9_.~-]+/)) {
+      const tok = t.replace(/^\.+|\.+$/g, '')
+      if (tok.length >= 2) out.add(tok)
+    }
+  }
+  return out
+}
+
+/** Schema-bound records of a 2xx, non-JSON, non-HTML structured-text exchange (null when ineligible). */
+function structuredTextExportOf(x: TextExportExchangeView): StructuredTextExport | null {
   if (x.json !== undefined || typeof x.status !== 'number' || x.status < 200 || x.status > 299)
     return null
   const ct = contentTypeOf(x)
   if (ct && DISALLOWED_CT_RE.test(ct)) return null
-  const extracted = extractStructuredTextRecords(x.body)
-  if (!extracted) return null
-  const hay = requestHaystack(x)
-  const respVol = volatileResponseHeaderTokens(x)
-  const filtered = new Set(
-    extracted.values.filter(
-      v =>
-        v.length >= 2 &&
-        !isVolatileValue(v) &&
-        !hay.includes(v) &&
-        !matchesVolatileResponseHeader(v, respVol),
-    ),
-  )
-  return { format: extracted.format, values: filtered, allValues: new Set(extracted.values) }
+  return parseStructuredTextExport(x.body)
+}
+
+const isVolatileProbe = (probe: string, respVol: readonly string[]): boolean =>
+  isVolatileValue(probe) || matchesVolatileResponseHeader(probe, respVol)
+
+/**
+ * Principal-bound corroboration: every terminal record must be read back by a foreign-owner persona (authenticated
+ * principal attested to a swapped foreign tenant with the terminal actor's role but a distinct handle and wire
+ * credential) on the same origin, method and
+ * path, with the same format and schema. A record is corroborated when each of its non-volatile `(key, value)`
+ * pairs appears byte-exact in one owner-read record, so same-schema error / placeholder rows never corroborate.
+ * Like the wire credential, the attacker's query credentials (signed-URL signature, token) are never replayed by the
+ * owner read: a URL-bound soft-200 denial is byte-identical for every principal replaying the attacker's URL. Nor may
+ * the owner read's non-path inputs name an own (attacker) tenant: that denial is request-determined, not principal-bound.
+ */
+function isOwnerCorroborated(
+  term: TextExportExchangeView,
+  termExport: StructuredTextExport,
+  tSegs: readonly string[],
+  corroboration: readonly TextExportExchangeView[],
+  swappedForeign: ReadonlySet<string>,
+  ownTenants: ReadonlySet<string>,
+  canon: (t: string) => string,
+  upstream: readonly TextExportExchangeView[],
+): boolean {
+  const method = (term.method ?? '').trim().toUpperCase()
+  const termActor = extractActorProfile(term, canon)
+  const termCreds = queryCredentialValues(term)
+  const obtained = attackerObtainedTokens(upstream, term)
+  const replayable = [...nonPathRequestValues(term)].filter(v => obtained.has(v))
+  const ownerRecords: Set<string>[] = []
+  for (const o of corroboration) {
+    if (o === term || o.cleanSession === false || o.arm === 'control' || o.arm === 'cleanup')
+      continue
+    if ((o.method ?? '').trim().toUpperCase() !== method || !originsAgree(o, term)) continue
+    const oSegs = pathSegmentsOf(o, canon)
+    if (!oSegs || oSegs.length !== tSegs.length || oSegs.some((s, i) => s !== tSegs[i])) continue
+    const op = extractActorProfile(o, canon)
+    // Pre-seeded persona only: a capability actor is an attacker-derived credential, never an owner.
+    if (!op.authenticated || !op.handle || op.handle.startsWith('cap:')) continue
+    if (op.handle === termActor.handle) continue
+    // Mirror principal: same role (a lower-role owner's denial is no corroboration), never the attacker's credential.
+    if (!op.role || op.role !== termActor.role) continue
+    // Wire credential must be the owner's own (a mislabelled attacker credential replays the denial row).
+    if ((op.wireHandle && op.wireHandle !== op.handle) || op.handle === termActor.wireHandle)
+      continue
+    if (!swappedForeign.has(op.tenant) || ownTenants.has(op.tenant)) continue
+    if ([...queryCredentialValues(o)].some(v => termCreds.has(v))) continue
+    // Independent owner read: replaying own-tenant (attacker) request inputs reproduces a request-determined denial row.
+    const oToks = nonPathRequestHaystack(o).split(/[^a-z0-9_-]+/)
+    if (oToks.some(t => t && (ownTenants.has(t) || ownTenants.has(canon(t))))) continue
+    // Nor replay an attacker-obtained terminal input (attacker-owned object id): its denial row is request-determined.
+    const oVals = nonPathRequestValues(o)
+    if (replayable.some(v => oVals.has(v))) continue
+    const oExport = structuredTextExportOf(o)
+    if (!oExport || oExport.format !== termExport.format || oExport.schema !== termExport.schema)
+      continue
+    for (const rec of oExport.records) ownerRecords.push(new Set(rec.map(p => JSON.stringify(p))))
+  }
+  if (ownerRecords.length === 0) return false
+  const respVol = volatileResponseHeaderTokens(term)
+  return termExport.records.every(rec => {
+    const required = rec.filter(([, v]) => !isVolatileProbe(exclusionProbe(v), respVol))
+    return ownerRecords.some(owner => required.every(p => owner.has(JSON.stringify(p))))
+  })
 }
 
 function pathSegmentsOf(x: TextExportExchangeView, canon: (t: string) => string): string[] | null {
@@ -531,32 +652,44 @@ export function isCleanDeniedExactTextTerminalControl(
 
 /**
  * Own-tenant baseline differential for a structured-text terminal export whose path names a foreign tenant.
- * Requires a clean, same-origin, same-method, same-query, same-payload, same-header, same-actor,
- * same-format 2xx own-tenant baseline where every differing path segment swaps a `foreignMarkers` segment
- * (terminal, absent from non-path request inputs) for an `ownTenants` segment (baseline), at least one swap,
- * both bodies substantive, and at least `MIN_NON_REFLECTED_TEXT_RECORD_VALUES` terminal record values
- * absent from the baseline (excluding volatile metadata and slug-substitution echoes).
+ * Requires a clean, same-origin, same-method, same-query, same-payload, same-header, same-actor 2xx own-tenant
+ * baseline whose RFC-4180 / KV / XML export has the same format and EXACTLY the same schema (header tuple or key
+ * set), where every differing path segment swaps a `foreignMarkers` segment (terminal, absent from non-path request
+ * inputs) for an `ownTenants` segment (baseline), with at least one swap. At least one terminal record value must
+ * be novel (absent from the baseline, non-reflected, non-volatile, not a slug-substitution echo), and every terminal
+ * record must be read back byte-exact by a foreign-owner persona among `corroboration` (principal-bound novelty).
+ * `upstream` supplies own-tenant baselines only; `corroboration` is the dedicated owner-readback channel.
  */
 export function hasOwnTenantTextBaselineDifferential(
   term: TextExportExchangeView,
-  baselines: readonly TextExportExchangeView[],
+  upstream: readonly TextExportExchangeView[],
+  corroboration: readonly TextExportExchangeView[],
   foreignMarkers: ReadonlySet<string>,
   ownTenants: ReadonlySet<string>,
   canon: (t: string) => string = t => t,
 ): boolean {
   if (foreignMarkers.size === 0 || ownTenants.size === 0) return false
   if (term.cleanSession === false || term.arm === 'control' || term.arm === 'cleanup') return false
-  const termRecs = nonReflectedTextRecords(term)
-  if (!termRecs || termRecs.values.size < MIN_NON_REFLECTED_TEXT_RECORD_VALUES) return false
+  const termExport = structuredTextExportOf(term)
   const tSegs = pathSegmentsOf(term, canon)
   const method = (term.method ?? '').trim().toUpperCase()
-  if (!tSegs || !method) return false
+  if (!termExport || !tSegs || !method) return false
+  const termHay = requestHaystack(term)
+  const termRespVol = volatileResponseHeaderTokens(term)
+  const termProbes = new Set<string>()
+  for (const rec of termExport.records) {
+    for (const [, v] of rec) {
+      const probe = exclusionProbe(v)
+      if (!termHay.includes(probe) && !isVolatileProbe(probe, termRespVol)) termProbes.add(probe)
+    }
+  }
+  if (termProbes.size === 0) return false
   const termQuery = canonicalNonAuthQuery(term.pathAndQuery ?? term.route ?? '')
   const termPayload = canonicalRequestPayload(term)
   const termHeaders = canonicalNonAuthRequestHeaders(term)
   const termNonPathHay = nonPathRequestHaystack(term)
 
-  return baselines.some(b => {
+  return upstream.some(b => {
     if (b === term || b.cleanSession === false || b.arm === 'control' || b.arm === 'cleanup')
       return false
     if ((b.method ?? '').trim().toUpperCase() !== method) return false
@@ -577,19 +710,66 @@ export function hasOwnTenantTextBaselineDifferential(
     }
     if (swappedForeign.size === 0) return false
     if (!sameBaselineActorContext(term, b, ownTenants, swappedForeign, canon)) return false
-    const baseRecs = nonReflectedTextRecords(b)
+    const baseExport = structuredTextExportOf(b)
     if (
-      !baseRecs ||
-      baseRecs.format !== termRecs.format ||
-      baseRecs.values.size < MIN_NON_REFLECTED_TEXT_RECORD_VALUES
+      !baseExport ||
+      baseExport.format !== termExport.format ||
+      baseExport.schema !== termExport.schema
     )
       return false
+    const baseProbes = new Set(
+      baseExport.records.flatMap(rec => rec.map(([, v]) => exclusionProbe(v))),
+    )
     const baseHay = requestHaystack(b)
-    const novelCount = [...termRecs.values].filter(
+    const hasNovel = [...termProbes].some(
       v =>
-        !baseRecs.allValues.has(v) &&
-        !isSlugSubstitutionEcho(v, swappedForeign, ownTenants, baseRecs.allValues, baseHay),
-    ).length
-    return novelCount >= MIN_NON_REFLECTED_TEXT_RECORD_VALUES
+        !baseProbes.has(v) &&
+        !isSlugSubstitutionEcho(v, swappedForeign, ownTenants, baseProbes, baseHay),
+    )
+    return (
+      hasNovel &&
+      isOwnerCorroborated(
+        term,
+        termExport,
+        tSegs,
+        corroboration,
+        swappedForeign,
+        ownTenants,
+        canon,
+        upstream,
+      )
+    )
   })
+}
+
+/**
+ * Fail-closed validation of a receipt's dedicated text-export corroboration citations
+ * (`terminalImpact.textExportCorroborationExchangeIds`). Each cited id must be unique, disjoint from EVERY other
+ * receipt citation (`citedElsewhere`: chain hops, controls, readbacks, ablations, proof receipts — so no exchange
+ * is ever both attacker evidence and owner corroboration), present in the host transcript, and a clean
+ * (non-dirty-session), non-control / non-cleanup, successful (2xx) read. Returns the first violation, else null.
+ */
+export function textExportCorroborationCitationError(
+  ids: readonly string[],
+  citedElsewhere: ReadonlySet<string>,
+  entriesById: ReadonlyMap<string, TextExportEntryLike>,
+): string | null {
+  const seen = new Set<string>()
+  for (const id of ids) {
+    const bad = (why: string): string => `Text-export corroboration exchange "${id}" ${why}.`
+    if (seen.has(id)) return bad('is cited twice')
+    seen.add(id)
+    if (citedElsewhere.has(id))
+      return bad(
+        'is also cited as chain-hop, control, or readback evidence (corroboration must be disjoint)',
+      )
+    const e = entriesById.get(id)
+    if (!e) return bad('is absent from the host transcript')
+    const s = e.step
+    if (e.cleanSession === false || s.arm === 'control' || s.arm === 'cleanup')
+      return bad('is not a clean non-control read')
+    if (!isHttp2xx(s.status) || !stepReadsState({ ...s, method: s.method ?? '' }))
+      return bad('is not a successful read')
+  }
+  return null
 }

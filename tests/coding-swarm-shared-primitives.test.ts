@@ -5,6 +5,7 @@
  * tool args, the 80% context-window checkpoint, one-score-per-evidence-set dedupe across floor + agentic, and Harness
  * Law 6 (agentic strictly dominates `--no-llm` on the same target).
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -121,6 +122,7 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
     return { status: 200, headers: { 'x-kovo-exchange-id': `ex-${sends.length}` }, body: '{}' }
   }
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
     personas: [

@@ -2,9 +2,7 @@
  * Canary broker contracts shared by the `canary-broker-*.ts` layers. `canary-broker.ts` re-exports
  * every public interface here, so callers keep importing from the facade.
  */
-import type { StageFailure, StageResult } from '../../core/result/stage-result.ts'
 import type { NamedSecret } from '../../redact.ts'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CanaryBroker } from './canary-broker.ts'
 import type { OobDnsProvider } from './canary-broker-relay.ts'
 
@@ -14,8 +12,6 @@ import type { OobDnsProvider } from './canary-broker-relay.ts'
 export type CanaryStore = Parameters<CanaryBroker['check']>[0]
 /** The durable `OobRelay`. */
 export type CanaryRelay = CanaryBroker['oob']
-/** `OobRelayProfile`. */
-export type CanaryRelayProfile = ReturnType<CanaryBroker['relayProfile']>
 /** `OobDnsProvider`. */
 export type CanaryDnsProvider = OobDnsProvider
 /** `OobDnsAnswer`. */
@@ -93,52 +89,6 @@ export interface SecondOrderStore {
   ): unknown
 }
 
-/** Outbox entry shape shared with `storage/repos/canary-outbox.ts` (structural, no storage import). */
-export interface CanaryOutboxEntryLike {
-  id: string
-  kind: 'oob_callback' | 'second_order_scan'
-  runId: string | null
-  payload: Record<string, unknown>
-  status: 'observed' | 'promoted' | 'dead_letter'
-}
-export type OutboxDrainReport = {
-  scanned: number
-  promoted: number
-  failed: number
-  deadLettered: number
-}
-
-/**
- * C8-S5 durable canary outbox port (implemented by `SqliteCanaryOutbox`). Sightings are persisted as
- * `observed` BEFORE promotion and only move to `promoted` once every promotion side effect succeeded;
- * failures stay `observed` (retried on drain/restart) until dead-lettered.
- */
-export interface CanaryOutboxPort {
-  observe(input: {
-    kind: CanaryOutboxEntryLike['kind']
-    runId?: string | null
-    dedupeKey: string
-    payload: Record<string, unknown>
-  }): StageResult<CanaryOutboxEntryLike>
-  markPromoted(id: string): StageResult<unknown>
-  recordFailure(id: string, failure: StageFailure): StageResult<CanaryOutboxEntryLike | null>
-  drain(
-    promote: (entry: CanaryOutboxEntryLike) => StageResult<unknown>,
-    options?: { runId?: string; limit?: number },
-  ): StageResult<OutboxDrainReport>
-}
-
-/** Bounded SQLITE_BUSY retry for every canary persistence step (replaces `catch { return [] }`). */
-
-export interface CanaryPublicListenerOptions {
-  /** Open the HTTPS callback listener (requires ACME hooks or cert/key files). */
-  https?: boolean
-  /** Open the authoritative TCP DNS listener (public profile only). */
-  dnsTcp?: boolean
-  /** Delegate SMTP ingestion to the operator-provided provider. */
-  smtp?: boolean
-}
-
 export interface CanaryListenerInfo {
   running: boolean
   host: string | null
@@ -150,13 +100,6 @@ export interface CanaryListenerInfo {
   dnsRunning: boolean
   dnsHost: string | null
   dnsPort: number | null
-  /** Public profile listeners only ever open through explicit activation. */
-  publicProfileActive: boolean
-  httpsRunning: boolean
-  httpsPort: number | null
-  dnsTcpRunning: boolean
-  dnsTcpPort: number | null
-  smtpRunning: boolean
   /** Separate internal metadata listener (never the public/external callback listener). */
   imdsRunning?: boolean
   imdsPort?: number | null
@@ -279,8 +222,6 @@ export interface CanaryListenerOptions {
   dnsSinkIp?: string
   /** Optional authoritative DNS hook; consulted before the built-in token answers. */
   dnsProvider?: OobDnsProvider
-  /** Override the HTTP callback handler (used by the public profile for ACME HTTP-01). */
-  httpHandler?: (req: IncomingMessage, res: ServerResponse) => void
   /** Internal metadata base URL (`KOVO_OOB_IMDS_BASE_URL`); honored only for private/internal hosts. */
   imdsBaseUrl?: string
   /**

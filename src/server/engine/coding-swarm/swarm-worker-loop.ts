@@ -16,7 +16,7 @@
  *     `WorkerActivity` tally per child: the same counts its own `[host progress]` line shows).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
  *   - Isolated outage recovery (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
- *     route around (typed `ProviderFailureError` / `LlmUpstreamHttpError` with a failover status, or a status-less
+ *     route around (typed `ProviderFailureError` with a failover status, or a status-less
  *     transport-retryable kind) retires ALONE (`llm.failure.isolated`) and wakes the Root; siblings keep going. Any
  *     other child throw fails the run closed.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
@@ -26,10 +26,7 @@
  */
 import { join } from 'node:path'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  isProfileFailoverStatus,
-  LlmUpstreamHttpError,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import { isProfileFailoverStatus } from '../../core/ports/kovo-scan-runtime.ts'
 import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
@@ -56,7 +53,7 @@ export const COORDINATOR_BOARD_ID = SWARM_COORDINATOR_CONVERSATION_ID
  */
 export function isolatableOutageStatus(error: unknown): number | null {
   const typed = error instanceof ProviderFailureError
-  const status = typed || error instanceof LlmUpstreamHttpError ? error.status : undefined
+  const status = typed ? error.status : undefined
   if (status !== undefined) return isProfileFailoverStatus(status) ? status : null
   return typed && failureKindPolicy(error.kind).retryable ? 0 : null
 }

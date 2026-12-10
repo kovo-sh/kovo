@@ -2160,6 +2160,8 @@ if (jsonOut) {
     `\nFast-test summary (${wallSec}s): ${passedFiles.length}/${results.length} files passed, ${failedFiles.length} failed` +
       ` (${totalPass}/${totalTests} cases passed, ${totalUnlistedFail} unlisted fail, ${totalQuarantinedFail} quarantined fail, ${totalSkip} skipped${qBanner})`,
   )
+  // Per-file wall times for merge-gate shard balancing (scripts/lib/gate-shard-balance.mts harvests this line).
+  console.log(`GATE_FILE_MS ${JSON.stringify(Object.fromEntries(results.filter(r => !r.timedOut).map(r => [r.file, r.ms])))}`)
   if (batchCount > 0) {
     const ranBatched = results.filter(r => r.mode === 'batch').length
     console.log(

@@ -1,6 +1,5 @@
 /**
- * C39-W0-D — host-owned earned-completion ledger (`HostCoverageLedger`) and the two-phase quiescence barrier
- * (`HostCompletionGate`).
+ * C39-W0-D — host-owned earned-completion ledger (`HostCoverageLedger`).
  *
  * Obligations are EXACT attempt signatures `(origin, method, pathTemplate, actorRole, oracleFamily,
  * paramOrBodyShapeHash)` keyed by `coverageObligationKey`. A terminal outcome is a `$0` witness only for its own key:
@@ -14,15 +13,13 @@
  *   Tier 1  guarded surface (role / RBAC check) or any caller-controlled path / query / body slot;
  *   Tier 2  everything else (read-only, parameterless, unguarded).
  *
- * A `confirmed` settle spawns `variant_sweep` obligations (same handler / oracle family, every actor) and
- * `impact_escalation` obligations (host-declared follow-up families) and wakes parked workers.
- * Completion is earned through `HostCompletionGate.requestYieldOrComplete(workerId)`:
- *   continue            hand the worker the best claimable work item (never let it surrender with work open);
- *   park_quiescent      nothing claimable but siblings are still active (`$0` park, woken by new work);
- *   coverage_converged  every worker quiescent, nothing open / blocked, handler modules inspected (white-box with 0
- *                       Route-IR routes), black-box saturation holds (dynamic discovery);
- *   blocked_fixed_point every worker quiescent and the remainder made zero progress (blocked prerequisites, or work
- *                       handed out and yielded back with no ledger progress since).
+ * A `confirmed` settle spawns `variant_sweep` obligations (same handler / oracle family, every actor).
+ * `yieldDecision()` reports the run's completion state as if every worker were quiescent:
+ *   continue            claimable work remains (obligations, gating source modules, unsaturated discovery);
+ *   coverage_converged  nothing open / blocked, handler modules inspected (white-box with 0 Route-IR routes), black-box
+ *                       saturation holds (dynamic discovery);
+ *   blocked_fixed_point the remainder made zero progress (blocked prerequisites, or attempted rows parked at the
+ *                       current epoch).
  * Zero-progress detection is structural (a ledger progress epoch), never a numeric attempt or turn cap. The epoch
  * advances only on new knowledge (host seeds, a new surface / route / discovery species, a module inspection, a
  * confirmation's expansion) — never on a worker-explored attempt shape, an open / transient retry, or a refuted
@@ -72,7 +69,7 @@ import type {
   SinkSurfaceSeed,
 } from './coverage-summary.ts'
 import { hasStaticAssetExtension } from '../discovery/harvest-route-class.ts'
-import { orderObligationsByDiversity, selectDiverseNextObligation } from './obligation-priority.ts'
+import { orderObligationsByDiversity } from './obligation-priority.ts'
 import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { classifyProveSettlement, coverageObligationKey } from './prove-outcome-classifier.ts'
 import type { ProveOutcomeEvidence } from './prove-outcome-classifier.ts'
@@ -82,13 +79,10 @@ export type { CoverageActor, DiscoveryEdgeSeed, RouteSurfaceSeed, SinkSurfaceSee
 
 /** Host oracle-routing port: oracle families that apply to one surface. */
 export type OracleFamilyPort = (surface: CoverageSurface) => readonly string[]
-/** Host-declared impact follow-ups: families to attempt once `confirmedFamily` is confirmed. */
-export type ImpactEscalationPort = (confirmedFamily: string) => readonly string[]
 
 export interface HostCoverageLedgerPorts {
   readonly actors: readonly CoverageActor[]
   readonly oracleFamiliesFor: OracleFamilyPort
-  readonly impactEscalationsFor?: ImpactEscalationPort | undefined
 }
 
 export interface HostCoverageLedgerOptions extends HostCoverageLedgerPorts {
@@ -110,7 +104,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   private readonly modules = new Map<string, CoverageSourceModule>()
   /** Epoch at which each non-terminal obligation was last attempted; claimable again once the ledger progresses. */
   private readonly parkedAt = new Map<string, number>()
-  private readonly listeners = new Set<() => void>()
   private saturation = new BlackBoxSaturationEstimator()
   private routeIrRecords = 0
   private seedsRejected = 0
@@ -133,15 +126,8 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return this.progressEpoch
   }
 
-  /** Subscribe to ledger progress (the completion gate wakes parked workers on it); returns the unsubscribe. */
-  onProgress(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
-
   private progress(): void {
     this.progressEpoch += 1
-    for (const listener of [...this.listeners]) listener()
   }
 
   // ---- seeding ---------------------------------------------------------------------------------------------
@@ -406,10 +392,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     return openFrontierOf(this.obligations.values(), this.familyRanks)
   }
 
-  get familyPriorityRanks(): FamilyPriorityRanks {
-    return this.familyRanks
-  }
-
   /** Install the run's model route-family ranking (copied; within-tier primary key after anti-pileup tallies). */
   setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void {
     this.familyRanks = new Map(ranks)
@@ -486,17 +468,11 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
   // ---- post-confirm expansion --------------------------------------------------------------------------------
 
   private expandConfirmed(parent: LedgerObligation): void {
-    const escalations = this.ports.impactEscalationsFor?.(parent.oracleFamily) ?? []
-    const seeds = planConfirmedExpansion(
-      parent,
-      this.surfaces.values(),
-      this.ports.actors,
-      escalations,
-    )
+    const seeds = planConfirmedExpansion(parent, this.surfaces.values(), this.ports.actors)
     for (const e of seeds) this.mint(e.signature, 0, e.kind, e.handlerRef, parent.key)
   }
 
-  // ---- frontier views for the completion gate ----------------------------------------------------------------
+  // ---- frontier views for the yield decision ----------------------------------------------------------------
 
   private gatingModules(): CoverageSourceModule[] {
     if (
@@ -537,11 +513,6 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     if (saturation !== null && !saturation.isSaturated)
       items.push({ kind: 'discovery_frontier', saturation })
     return items
-  }
-
-  /** Every obligation (any outcome): the attempt history route-family diversity reads. */
-  allObligations(): readonly LedgerObligation[] {
-    return [...this.obligations.values()]
   }
 
   /** Anything still owed (pending, blocked, gating module, unsaturated discovery) when no more work is claimable. */
@@ -611,188 +582,7 @@ export class HostCoverageLedger implements RuntimeCoveragePort {
     this.routes.clear()
     this.modules.clear()
     this.parkedAt.clear()
-    this.listeners.clear()
     this.familyRanks = new Map()
     this.saturation.dispose()
-  }
-}
-
-// ---- two-phase quiescence barrier ------------------------------------------------------------------------------
-
-export type CompletionWakeReason = 'new_work' | 'terminal' | 'disposed'
-
-export type CompletionDirective =
-  | { readonly decision: 'continue'; readonly work: CoverageWorkItem }
-  | {
-      readonly decision: 'park_quiescent'
-      readonly activeWorkers: readonly string[]
-      /** Resolves when sibling progress makes work claimable, the run reaches a terminal decision, or on dispose. */
-      readonly wake: Promise<CompletionWakeReason>
-    }
-  | {
-      readonly decision: 'coverage_converged' | 'blocked_fixed_point'
-      readonly summary: CoverageSummary
-    }
-
-type TerminalDecision = 'coverage_converged' | 'blocked_fixed_point'
-
-interface WorkerSlot {
-  state: 'active' | 'parked' | 'done'
-  claim: { readonly id: string; readonly epoch: number } | null
-  wake: ((reason: CompletionWakeReason) => void) | null
-}
-
-const workItemId = (w: CoverageWorkItem): string =>
-  w.kind === 'obligation'
-    ? w.obligation.key
-    : w.kind === 'source_module'
-      ? `module:${w.module.rel}`
-      : 'discovery'
-
-export class HostCompletionGate {
-  private readonly ledger: HostCoverageLedger
-  private readonly workers = new Map<string, WorkerSlot>()
-  /** Work items yielded back with zero ledger progress since hand-out, keyed to the epoch they stalled at. */
-  private readonly stalledAt = new Map<string, number>()
-  private readonly unsubscribe: () => void
-  private lastDecision: YieldDecision = 'continue'
-
-  constructor(ledger: HostCoverageLedger) {
-    this.ledger = ledger
-    this.unsubscribe = ledger.onProgress(() => this.onLedgerProgress())
-  }
-
-  get decision(): YieldDecision {
-    return this.lastDecision
-  }
-
-  /** Route claims by the run's model family ranking (anti-pileup lease / attempt tallies still come first). */
-  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void {
-    this.ledger.setFamilyPriorityRanks(ranks)
-  }
-
-  attachWorker(workerId: string): void {
-    const slot = this.workers.get(workerId)
-    if (!slot) this.workers.set(workerId, { state: 'active', claim: null, wake: null })
-    else if (slot.state === 'done') slot.state = 'active'
-  }
-
-  /** A worker exited (crash / budget): release its claim; if every remaining worker is quiescent, settle the run. */
-  detachWorker(workerId: string): void {
-    const slot = this.workers.get(workerId)
-    if (!slot) return
-    slot.claim = null // a crashed / exited worker's claim is released, never marked stalled
-    slot.wake?.('terminal')
-    this.workers.delete(workerId)
-    if (this.wakeParkedForWork() || this.workers.size === 0) return
-    if (this.othersActive(null).length === 0) this.settleTerminal(null)
-  }
-
-  /**
-   * Non-parking claim: yield the worker's previous claim and hand it the best claimable work item, or `null` with the
-   * worker left active (call `requestYieldOrComplete` to park or settle the run).
-   */
-  claim(workerId: string): CoverageWorkItem | null {
-    this.attachWorker(workerId)
-    const slot = this.workers.get(workerId)!
-    this.release(slot)
-    slot.state = 'active'
-    const work = this.nextClaimable()
-    if (!work) return null
-    slot.claim = { id: workItemId(work), epoch: this.ledger.epoch }
-    this.lastDecision = 'continue'
-    return work
-  }
-
-  requestYieldOrComplete(workerId: string): CompletionDirective {
-    const work = this.claim(workerId)
-    if (work) return { decision: 'continue', work }
-    const slot = this.workers.get(workerId)!
-    const activeWorkers = this.othersActive(workerId)
-    if (activeWorkers.length > 0) {
-      slot.state = 'parked'
-      this.lastDecision = 'park_quiescent'
-      const wake = new Promise<CompletionWakeReason>(resolve => {
-        slot.wake = reason => {
-          slot.wake = null
-          resolve(reason)
-        }
-      })
-      return { decision: 'park_quiescent', activeWorkers, wake }
-    }
-    const decision = this.settleTerminal(workerId)
-    return { decision, summary: this.ledger.exportSummary(decision) }
-  }
-
-  private release(slot: WorkerSlot): void {
-    if (slot.claim && slot.claim.epoch === this.ledger.epoch)
-      this.stalledAt.set(slot.claim.id, slot.claim.epoch)
-    slot.claim = null
-  }
-
-  private nextClaimable(): CoverageWorkItem | undefined {
-    const epoch = this.ledger.epoch
-    const claimed = new Set<string>()
-    for (const w of this.workers.values()) if (w.claim) claimed.add(w.claim.id)
-    const open = this.ledger.openWork().filter(item => {
-      const id = workItemId(item)
-      return !claimed.has(id) && this.stalledAt.get(id) !== epoch
-    })
-    // A lower-tier module / discovery keeps its slot; obligations spread across route families (sibling claims = leases).
-    if (open[0]?.kind !== 'obligation') return open[0]
-    const all = this.ledger.allObligations()
-    const candidates = open.flatMap(w => (w.kind === 'obligation' ? [w.obligation] : []))
-    const leases = all.filter(o => claimed.has(o.key))
-    const obligation = selectDiverseNextObligation(
-      candidates,
-      all,
-      leases,
-      this.ledger.familyPriorityRanks,
-    )
-    return obligation && { kind: 'obligation', obligation }
-  }
-
-  private othersActive(workerId: string | null): string[] {
-    return [...this.workers.entries()]
-      .filter(([id, w]) => id !== workerId && w.state === 'active')
-      .map(([id]) => id)
-      .sort(byString)
-  }
-
-  /** Phase 2: every worker is quiescent — latch the terminal decision and release parked siblings to observe it. */
-  private settleTerminal(workerId: string | null): TerminalDecision {
-    const decision: TerminalDecision = this.ledger.remainderBlocked()
-      ? 'blocked_fixed_point'
-      : 'coverage_converged'
-    this.lastDecision = decision
-    for (const [id, w] of this.workers) {
-      if (id !== workerId && w.state !== 'parked') continue
-      w.state = 'done'
-      w.wake?.('terminal')
-    }
-    return decision
-  }
-
-  private onLedgerProgress(): void {
-    this.wakeParkedForWork()
-  }
-
-  /** Wake every parked worker (as active) when something is claimable; `true` when any was woken. */
-  private wakeParkedForWork(): boolean {
-    const parked = [...this.workers.values()].filter(w => w.state === 'parked')
-    if (parked.length === 0 || this.nextClaimable() === undefined) return false
-    for (const w of parked) {
-      w.state = 'active'
-      w.wake?.('new_work')
-    }
-    return true
-  }
-
-  /** Run-scoped disposal: resolve every pending park and drop worker / stall state. */
-  dispose(): void {
-    this.unsubscribe()
-    for (const w of this.workers.values()) w.wake?.('disposed')
-    this.workers.clear()
-    this.stalledAt.clear()
   }
 }

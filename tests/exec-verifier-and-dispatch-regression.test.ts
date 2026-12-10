@@ -155,7 +155,8 @@ describe('unauthenticated hop actors and CWE mapping', () => {
 
   test('1a: shared credentialless predicate and persona helper', () => {
     assert.equal(isCredentiallessExchange([null, '', []], ['content-type', 'accept']), true)
-    for (const header of ['Authorization', 'cookie', 'X-API-Key', 'x-auth-token', 'proxy-authorization', 'x-session-id']) {
+    const shared = ['x-access-token', 'x-session-token', 'X-CSRF-Token', 'private-token', 'apikey']
+    for (const header of ['Authorization', 'cookie', 'X-API-Key', 'x-auth-token', 'proxy-authorization', 'x-session-id', ...shared]) {
       assert.equal(isCredentiallessExchange([], [header]), false, header)
     }
     assert.equal(isCredentiallessExchange(['alice'], []), false)

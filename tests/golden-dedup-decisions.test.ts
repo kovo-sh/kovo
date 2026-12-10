@@ -81,7 +81,15 @@ describe('golden: endpoint and origin primitives', () => {
     const table: Array<[string, boolean]> = [
       ['', false],
       ['   ', false],
-      ['/', false],
+      // One shared utility-route predicate with transcript alias witnessing (`isSharedUtilityRoute`): bare root,
+      // status/metrics, any single `/auth/*` or `/oauth/*` step, and well-known/static trees are generic too.
+      ['/', true],
+      ['/api/status', true],
+      ['/metrics', true],
+      ['/auth/callback', true],
+      ['/oauth/authorize', true],
+      ['/.well-known/jwks.json', true],
+      ['/auth/callback/extra', false],
       ['/login', true],
       ['/login/', true],
       ['/LOGIN', true],
@@ -373,4 +381,3 @@ describe('golden: class compatibility gates', () => {
     assert.deepEqual(table.map(([a, b]) => [a, b, isSameTerminalCompositeClassCompatible(a, b)]), table)
   })
 })
-

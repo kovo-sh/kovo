@@ -8,6 +8,7 @@
  *   (c) WHEN the reflection fires is unchanged (`no_proves` / `no_confirmed` matrix, once per run);
  *   (d) the footer and reflection stay append-only: every Root request is a byte-identical prefix of the next.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
@@ -250,6 +251,7 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
   const counters = new Map<string, number>()
   let receipts = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c49-6a',
     allowedOrigins: [ORIGIN],
     llm,

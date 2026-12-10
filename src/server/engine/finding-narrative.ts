@@ -191,16 +191,6 @@ function controlExchangeOf(
   return controls.find(ex => ex.method.toUpperCase() === method.toUpperCase() && samePath(ex.pathAndQuery, path)) ?? controls[0] ?? null
 }
 
-/** Host-recorded exchange cited by a live claim adjudication (structural subset of `RecordedRequestExchange`). */
-export interface CitedClaimExchange {
-  readonly exchangeId: string
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly status: number
-  readonly persona?: string
-}
-
 /** Replay-spec step roles: explicit host session roles when both arms are tagged, else first step control / rest probe. */
 export function replayStepRoles(steps: readonly Pick<ReplayTranscriptExchange, 'sessionRole'>[]): ('control' | 'probe')[] {
   const explicit = steps.some(ex => ex.sessionRole === 'control') && steps.some(ex => ex.sessionRole !== 'control')

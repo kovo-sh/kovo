@@ -25,7 +25,7 @@ import {
   filterStorageStateForRefresh,
   isVerifyPathModifiedByRun,
   livenessEvidenceOrigin,
-  normalizeTargetOrigin,
+  admitBrowserHttpUrl,
 } from './browser-session-auth-origins.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
@@ -122,7 +122,7 @@ export async function refreshBrowserSessionWith(
   const { signal } = options
   throwIfRefreshAborted(signal, 'before start')
   const allowLocalLab = Boolean(options.allowLocalLab)
-  const targetUrl = normalizeTargetOrigin(options.targetOrigin, allowLocalLab)
+  const targetUrl = admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin')
   // R3-08 / R4-H-3: ScopePolicy is ALWAYS required unconditionally (zero test-only bypass flags).
   const effectiveScopePolicy = options.scopePolicy
   if (

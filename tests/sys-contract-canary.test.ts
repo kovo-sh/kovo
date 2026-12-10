@@ -117,6 +117,7 @@ import {
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
+  ROOT_WORKER_MODES,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   renderRootBrief,
@@ -126,6 +127,7 @@ import { ROOT_SESSION_TOOLS, sessionTools } from '../src/server/engine/coding-sw
 import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
+  sessionKindOf,
   WORKER_WORKFLOW_LINE,
   type SwarmSessionKind,
   type WorkerPromptRuntime,
@@ -334,7 +336,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: 'b560810b38cd38926109901131817404868cc29ea814f7fdd725185a8a8eaef8',
-    child_audit: '3b1797d91640b4233bce47fa3b13ae567494e390eb1631786674b8be5a14f736',
+    child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
     child_verify: '5e2e3d1263502c30024fcffed6069c26d3c2c1637cd39b4639dfdf975ed77d84',
   }
   const split = (prompt: string) => {
@@ -352,10 +354,12 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
   }
-  assert.equal(
-    buildWorkerSystemPrompt(promptRuntime, promptOrigin, 'child'),
-    workerPrompt('child_verify'),
-  )
+  // Every live session role routes to its own head: each Root-spawn mode owns exactly one child kind.
+  const routed = [
+    sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
+    ...ROOT_WORKER_MODES.map(mode => sessionKindOf({ kind: 'child', mode, brief: '' })),
+  ]
+  assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
