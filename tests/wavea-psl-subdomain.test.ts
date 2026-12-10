@@ -14,9 +14,8 @@ import {
   discoverSubdomainsForOrigins,
   extractDiscoverableApex,
   formatSubdomainOrigin,
-  isSharedPaasHost,
-  isSharedPaasOrigin,
-  rankDiscoveredAssets,
+  isMultiTenantSaasHost,
+  isMultiTenantSaasOrigin,
   rankScopeAssets,
   type SubdomainDnsResolver,
 } from '../src/server/discovery/surface/subdomain-discovery.ts'
@@ -60,8 +59,8 @@ test('PSL private-section detector flags multi-tenant PaaS suffixes automaticall
   for (const host of privatePslHosts) {
     assert.equal(isMultiTenantPublicSuffix(host), true, `expected ${host} to be a multi-tenant PSL private host`)
     assert.equal(publicSuffixSection(host), 'private', `expected ${host} section to be private`)
-    assert.equal(isSharedPaasHost(host), true, `expected isSharedPaasHost(${host}) === true`)
-    assert.equal(isSharedPaasOrigin(`https://${host}`), true)
+    assert.equal(isMultiTenantSaasHost(host), true, `expected isMultiTenantSaasHost(${host}) === true`)
+    assert.equal(isMultiTenantSaasOrigin(`https://${host}`), true)
     assert.equal(apexDomainOfHost(host), null, `expected shared-tenant host ${host} to refuse apex collapse`)
     assert.equal(extractDiscoverableApex(`https://${host}`), null)
   }
@@ -83,7 +82,7 @@ test('PSL private-section detector flags multi-tenant PaaS suffixes automaticall
   for (const [host, expectedApex] of icannHosts) {
     assert.equal(isMultiTenantPublicSuffix(host), false, `expected ICANN host ${host} NOT to be multi-tenant`)
     assert.equal(publicSuffixSection(host), 'icann', `expected ${host} section to be icann`)
-    assert.equal(isSharedPaasHost(host), false)
+    assert.equal(isMultiTenantSaasHost(host), false)
     assert.equal(apexDomainOfHost(host), expectedApex)
     assert.equal(registrableApex(host), expectedApex)
     assert.equal(extractDiscoverableApex(`https://${host}`), expectedApex)
@@ -302,7 +301,6 @@ test('subdomain discovery preserves explicit non-443 staging ports and http sche
 })
 
 test('canonical PSL-backed registrableApex and rankScopeAssets handle .co.uk, .com.au, nested subdomains, sprawl, and shared-PaaS isolation', () => {
-  assert.equal(rankDiscoveredAssets, rankScopeAssets)
   assert.equal(registrableApex('https://staging.api.acme.co.uk:8443/v1'), 'acme.co.uk')
   assert.equal(registrableApex('https://checkout.shop.acme.com.au'), 'acme.com.au')
   assert.equal(registrableApex('api.acme.co.uk'), 'acme.co.uk')

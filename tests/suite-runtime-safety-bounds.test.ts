@@ -32,8 +32,8 @@ import {
   collapseSprawlCandidates,
   discoverSubdomainsForOrigins,
   extractDiscoverableApex,
-  isSharedPaasHost,
-  isSharedPaasOrigin,
+  isMultiTenantSaasHost,
+  isMultiTenantSaasOrigin,
   runDiscoverySubdomainsForRun,
 } from '../src/server/discovery/surface/subdomain-discovery.ts'
 import type {
@@ -749,14 +749,14 @@ describe('Tier-1 audit safety bounds', () => {
     ]
 
     for (const host of sharedPaasHosts) {
-      assert.equal(isSharedPaasHost(host), true, `expected ${host} to be classified as shared PaaS`)
-      assert.equal(isSharedPaasOrigin(`https://${host}`), true)
+      assert.equal(isMultiTenantSaasHost(host), true, `expected ${host} to be classified as shared PaaS`)
+      assert.equal(isMultiTenantSaasOrigin(`https://${host}`), true)
       assert.equal(apexDomainOfHost(host), null, `expected shared-PaaS host ${host} to return null apex`)
       assert.equal(extractDiscoverableApex(`https://${host}`), null, `expected https://${host} to be non-discoverable`)
     }
 
     // Real PSL multi-part ccTLD & standard domains must still resolve accurately
-    assert.equal(isSharedPaasHost('baz.co.uk'), false)
+    assert.equal(isMultiTenantSaasHost('baz.co.uk'), false)
     assert.equal(apexDomainOfHost('baz.co.uk'), 'baz.co.uk')
     assert.equal(apexDomainOfHost('sub.baz.co.uk'), 'baz.co.uk')
     assert.equal(apexDomainOfHost('co.uk'), null)
