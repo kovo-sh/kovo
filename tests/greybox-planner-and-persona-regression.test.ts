@@ -15,6 +15,7 @@ import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
+import { listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { collectOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
@@ -168,7 +169,7 @@ describe('World Graph replan and early exit', () => {
         const again = ledger.addCapability(capInput({ capId: `cap:hop_r${i}:ref`, kind: 'opaque_object_ref', createdAtMs: 1_000 + i }))
         assert.equal(again.capId, first.capId, 'duplicate canonical tuple returns the canonical node')
       }
-      assert.equal(ledger.listCapabilities({ kind: 'opaque_object_ref' }).length, 1, '90 re-seals of one artifact persist exactly one row')
+      assert.equal(listLedgerCapabilities(ledger, 'opaque_object_ref').length, 1, '90 re-seals of one artifact persist exactly one row')
       assert.equal(ledger.getCapability('cap:hop_r2:ref'), null, 'duplicate capId is never inserted')
 
       // A different tenant / actor / origin / artifact is a different capability.
@@ -176,12 +177,12 @@ describe('World Graph replan and early exit', () => {
       ledger.addCapability(capInput({ capId: 'cap:hop_p2:ref', kind: 'opaque_object_ref', actorPersona: 'attacker_other' }))
       ledger.addCapability(capInput({ capId: 'cap:hop_o2:ref', kind: 'opaque_object_ref', serviceOrigin: ORIGIN_B }))
       ledger.addCapability(capInput({ capId: 'cap:hop_d2:ref', kind: 'opaque_object_ref', artifactDigest: digest(2) }))
-      assert.equal(ledger.listCapabilities({ kind: 'opaque_object_ref' }).length, 5)
+      assert.equal(listLedgerCapabilities(ledger, 'opaque_object_ref').length, 5)
 
       // Non-opaque kinds keep per-hop rows: their capIds anchor derived/value-binding causal lineage.
       ledger.addCapability(capInput({ capId: 'cap:hop_s1:session', kind: 'identity_session', artifactDigest: digest(9) }))
       ledger.addCapability(capInput({ capId: 'cap:hop_s2:session', kind: 'identity_session', artifactDigest: digest(9), createdAtMs: 2_000 }))
-      assert.equal(ledger.listCapabilities({ kind: 'identity_session' }).length, 2)
+      assert.equal(listLedgerCapabilities(ledger, 'identity_session').length, 2)
 
       // Same capId is still a hard duplicate error (unchanged contract).
       assert.throws(() => ledger.addCapability(capInput({ capId: 'cap:hop_r1:ref', kind: 'opaque_object_ref' })), /already exists/)

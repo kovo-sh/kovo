@@ -48,12 +48,10 @@ export type {
 } from './vault-bundle.ts'
 export {
   isSessionExpired, normalizePersonaBundle, originMatchesAttachment, frameForSessionOrigin,
-  storageHydrationScript,
 } from './vault-bundle.ts'
-export type { PersonaBrowserAttachment } from './vault-credential-files.ts'
 export {
   normalizeImportedSecret, readLoginCredentialFile, refreshPersonaSecret, refreshPersonaSession,
-  buildPersonaHeader, buildPersonaBrowserAttachment,
+  buildPersonaHeader,
 } from './vault-credential-files.ts'
 export { deletePersonaCredentialFiles } from '../../core/ports/storage-upward.ts'
 export type { SecretNeedleProvenance, SecretNeedleBuilder } from './vault-secret-needles.ts'

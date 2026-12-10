@@ -17,10 +17,11 @@
  *   deleted keys (`unset`) prune their annotations.
  *
  * The SuperJSON meta restorers live above the core layer, so callers bind them through `SuperJsonMetaPort`.
- * Structured live-trace counter: `fork.captured_frame_resolved` (every fork). Pure structural logic: zero app-specific
- * vocabulary.
+ * Pure structural logic: zero app-specific vocabulary.
  */
 import { isSensitiveHttpHeaderName } from '../../secret-redaction.ts'
+import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
+import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import {
   decodeWireEnvelope,
   encodeWireEnvelope,
@@ -38,34 +39,15 @@ import {
   parseJsonSafe,
 } from './slot-codec-framings.ts'
 
-export const FORK_CAPTURED_FRAME_RESOLVED = 'fork.captured_frame_resolved'
 // kovo-cap: render:leaf slot paths echoed in an unresolved fork patch error
 const MAX_HINT_SLOTS = 24
 // kovo-cap: physical:nested fork patch flatten depth guard
 const MAX_PATCH_DEPTH = 16
-/** Transport-managed headers the broker recomputes (never replayed verbatim). */
-const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
-  'host',
-  'content-length',
-  'connection',
-  'transfer-encoding',
-  'keep-alive',
-  'te',
-  'upgrade',
-  'accept-encoding',
-])
 const JSON_CONTAINER_TARGETS: ReadonlySet<string> = new Set([
   'body_json',
   'query_json',
   'body_multipart_json',
 ])
-
-const forkCounters = new Map<string, number>()
-
-/** Bump a structured fork live-trace counter (process-level; read via `forkTelemetryCounters`). */
-export function bumpForkCounter(name: string, by = 1): void {
-  forkCounters.set(name, (forkCounters.get(name) ?? 0) + by)
-}
 
 /** Minimal concrete captured frame a fork starts from (vault frames, REPL templates, host exchanges). */
 export interface ForkSourceFrame {
@@ -134,6 +116,7 @@ export function isForkDroppedHeader(
     !lc ||
     lc.startsWith(':') ||
     HOP_BY_HOP_HEADERS.has(lc) ||
+    CREDENTIAL_HEADERS.has(lc) ||
     isSensitiveHttpHeaderName(lc) ||
     credentialHeaders?.has(lc) === true ||
     lc.includes('csrf') ||
@@ -412,7 +395,6 @@ export function forkCapturedRequest(
       typeof v === 'string' && k.trim() ? [[k.trim().toLowerCase(), v]] : [],
     ),
   )
-  bumpForkCounter(FORK_CAPTURED_FRAME_RESOLVED)
   return {
     method,
     pathAndQuery: out.pathAndQuery,

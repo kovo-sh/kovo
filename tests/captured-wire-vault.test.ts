@@ -76,17 +76,10 @@ test('tRPC SuperJSON capture keeps exact JSON types and tenant headers in Plane 
   assert.equal(frame.requestHeaders['x-team-id'], '42')
   assert.equal(frame.requestHeaders.cookie, undefined)
 
-  assert.equal(ex.redactedBodySkeleton?.kind, 'trpc')
-  assert.deepEqual(
-    ex.redactedBodySkeleton?.jsonShape,
-    SUPERJSON,
-    'Plane-2 template keeps numbers, booleans, full arrays and meta',
-  )
+  assert.equal(ex.transport, 'trpc')
+  assert.equal(ex.hasRequestBody, true)
   const serialized = JSON.stringify(ex)
-  assert.ok(
-    !serialized.includes('<number>') && !serialized.includes('<boolean>'),
-    'zero type-erasure placeholders',
-  )
+  assert.ok(!serialized.includes('"meta"'), 'request body stays in the Plane-1 vault')
   assert.ok(!serialized.includes(SESSION_VALUE), 'cookie never reaches Plane 2')
   assert.deepEqual(ex.tenantHeaders, { 'x-team-id': '42' })
   assert.equal(ex.requestHeaders?.['x-team-id'], '42')
@@ -120,8 +113,8 @@ test('Next-Action + text/x-component Flight responses are captured and their ent
   assert.equal(frame.responseMediaType, 'text/x-component')
   assert.equal(frame.rawResponseBody, flight, 'Flight body retained verbatim')
   assert.ok(frame.entityIds.includes(ENTITY))
-  assert.equal(ex.redactedBodySkeleton?.kind, 'next_action')
-  assert.deepEqual(ex.redactedBodySkeleton?.jsonShape, [{ projectId: ENTITY, limit: 25 }])
+  assert.equal(ex.transport, 'next-action')
+  assert.equal(ex.hasRequestBody, true)
   assert.equal(ex.protocolHeaders.nextAction, 'a1b2c3d4e5f6')
   assert.equal(ex.protocolHeaders.rsc, '1')
   assert.equal(ex.protocolHeaders.nextRouterStateTree, '%5B%22%22%5D')

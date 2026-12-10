@@ -23,7 +23,6 @@ import {
   CRED_HDRS,
   credAtoms,
   credKey,
-  pathOnly,
   reqBody,
   responseText,
   serialize,
@@ -104,6 +103,8 @@ const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const trimStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const isBodyLeaf = (l: WireLeaf): boolean => l.format !== 'hdr' && l.format !== 'cookie'
+/** Case-preserving path (URL paths are case-sensitive): a case-folded slot hides a case-distinct token or leaf. */
+const rawPath = (ex: FactExchange): string => ex.pathAndQuery.split(/[?#]/, 1)[0] ?? ''
 
 function verdict(
   ok: boolean,
@@ -194,7 +195,7 @@ function rawResponseBodyText(ex: FactExchange): string {
 
 function requestSlots(ex: FactExchange): { ok: boolean; slots: Map<string, string> } {
   const slots = new Map<string, string>()
-  const segs = pathOnly(ex).split('/').filter(Boolean)
+  const segs = rawPath(ex).split('/').filter(Boolean)
   for (let i = 0; i < segs.length; i++) slots.set(`seg:${i}`, segs[i]!)
   const raw = ex.pathAndQuery.split('#', 1)[0] ?? ''
   const qi = raw.indexOf('?')
@@ -402,7 +403,7 @@ function windowConfound(
   ctx: Ctx,
 ): DualPrincipalBindingVerdict | null {
   // Only the custody exchanges may mutate inside (beforeRead, afterRead): any other grantor mutation is consent, and any
-  // other successful same-origin actor/anonymous mutation is a side channel that could produce the afterRead delta.
+  // other successful actor/anonymous mutation on ANY origin (a sibling API host shares state) is a side channel.
   for (const ex of graph.exchanges) {
     if (ex.seq <= before.seq || ex.seq >= after.seq || custody.has(ex) || ex.isReadOperation)
       continue
@@ -415,7 +416,7 @@ function windowConfound(
         ctx,
       )
     }
-    if (ex.origin === after.origin && isActionSuccess(ex)) {
+    if (isActionSuccess(ex)) {
       return reject(
         'actor_side_channel_in_window',
         'non-custody actor or anonymous mutation inside the binding window',
@@ -749,7 +750,7 @@ function evaluateOauthStateSwap(
     return reject('callback_not_successful', 'grantor callback did not succeed', ctx)
   if (
     anon.method !== callback.method ||
-    pathOnly(anon) !== pathOnly(callback) ||
+    rawPath(anon) !== rawPath(callback) ||
     anon.operationKey !== callback.operationKey
   ) {
     return reject(

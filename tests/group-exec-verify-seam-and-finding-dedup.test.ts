@@ -31,10 +31,8 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import {
-  compositeChainOriginsEquivalent,
-  isGenericSharedAuthOrUtilityEndpoint,
-} from '../src/server/storage/repos/findings.ts'
+import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
+import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/storage/repos/findings.ts'
 import { findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -44,6 +42,7 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { eq } from 'drizzle-orm'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -451,7 +450,7 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       ...worker1Outputs,
       ...worker2Outputs,
       JSON.stringify(worker2Proof.exchanges),
-      JSON.stringify(storage.capabilityLedger(runId).listCapabilities()),
+      JSON.stringify(listLedgerCapabilities(storage.capabilityLedger(runId))),
       JSON.stringify(storage.capabilityLedger(runId).listCausalEdges()),
     ].join('\n')
     assert.equal(allSurfaces.includes(RAW_SIGNING_SALT), false, 'Raw signing salt must NEVER leak into LLM/transcript/ledger surfaces')
@@ -740,9 +739,9 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
 describe('finding dedup pure helpers (formerly v8-m2-dedup-chain / v8-q35-dedupe-exec-verify)', () => {
   test('origin, shared-auth endpoint, and endpoint-template helpers', () => {
     // Pure helper assertions for R3-05 #5 and #7
-    assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4715', 'http://localhost:4715'), true, 'same-port loopback alias allowed')
-    assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4715', 'http://127.0.0.1:4716'), false, 'R3-05 #5: distinct loopback ports must NOT match')
-    assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4715', 'https://127.0.0.1:4715'), false, 'distinct schemes must NOT match')
+    assert.equal(originsEquivalent('http://127.0.0.1:4715', 'http://localhost:4715'), true, 'same-port loopback alias allowed')
+    assert.equal(originsEquivalent('http://127.0.0.1:4715', 'http://127.0.0.1:4716'), false, 'R3-05 #5: distinct loopback ports must NOT match')
+    assert.equal(originsEquivalent('http://127.0.0.1:4715', 'https://127.0.0.1:4715'), false, 'distinct schemes must NOT match')
     assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/callback'), true, 'standard /auth/callback remains generic')
     assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/invites/redeem'), false, 'R3-05 #7: business route under /auth/* must NOT be generic')
     assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/scim/tokens'), false, 'R3-05 #7: /auth/scim/tokens must NOT be generic')

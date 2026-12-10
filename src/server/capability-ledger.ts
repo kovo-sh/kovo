@@ -4,10 +4,9 @@
  * Enforces:
  * 1. Zero raw secrets: opaque `cap:hop_<id>:<slot>` handles + SHA-256 digests.
  * 2. Strict `capability_only` quarantine: `opaque_object_ref`, `policy_asymmetry`,
- *    `write_sink_handle`, and intermediate nodes fail closed in `assertPromotable`.
+ *    `write_sink_handle` are locked by app checks and a SQLite CHECK constraint.
  * 3. Causal DAG integrity: 4 typed bindings, cycle rejection, monotonic timestamps.
- * 4. Attacker-origin lineage: `traceProvenanceToAttacker` rejects privileged shortcuts.
- * 5. Negative-edge 2-strike branch pruning & bounded `<= 2 KB` hop-checkpoint briefs.
+ * 4. Negative-edge 2-strike branch pruning & bounded `<= 2 KB` hop-checkpoint briefs.
  *
  * Facade over `storage/capability-ledger-*.ts` (vocabulary + types, brief helpers, row codecs, and
  * the read-side layer); this file keeps the connection, every SQLite write, and the brief finalizer.
@@ -25,13 +24,12 @@ import {
 import type {
   AddCapabilityInput, AddCausalEdgeInput, CapabilityKind, CapabilityLedgerOptions, CapabilityNode,
   CapabilityProvenance, CapabilitySurface, CapabilityTemporalState, CausalActorContext, CausalEdge,
-  CausalEdgeBindingKind, CompactCheckpointHop, HopCheckpointBrief, HopCheckpointBriefOptions, HopProofDraft,
-  NegativeEdge, NegativeEdgeReason, PromotionStatus, RecordNegativeEdgeInput,
+  CausalEdgeBindingKind, HopCheckpointBrief, HopProofDraft, NegativeEdge, NegativeEdgeReason, PromotionStatus,
+  RecordNegativeEdgeInput,
 } from './storage/capability-ledger-types.ts'
 import {
-  BRIEF_TRIM_STAGES, compactBriefScalars, compactSpineHops, EXTRA_SECRET_PATTERNS, primaryHopSpine,
-  sanitizeCheckpointHandleRef, sanitizeCheckpointText, sanitizeWorkflowNotebook, scrubNotebookItem,
-  truncateBriefText, truncateUtf8Bytes,
+  BRIEF_TRIM_STAGES, compactBriefScalars, compactSpineHops, EXTRA_SECRET_PATTERNS, sanitizeWorkflowNotebook,
+  scrubNotebookItem, truncateUtf8Bytes,
 } from './storage/capability-ledger-brief.ts'
 import { dedupeStrings, reqEnum, reqSha256, reqStr, reqTimestamp, rowToNode } from './storage/capability-ledger-rows.ts'
 import type { DbRow } from './storage/capability-ledger-rows.ts'
@@ -43,12 +41,10 @@ export {
   DERIVED_CAPABILITY_HANDLE_RE, NEGATIVE_EDGE_REASONS, PROMOTION_STATUSES,
 } from './storage/capability-ledger-types.ts'
 export type {
-  AddCapabilityInput, AddCausalEdgeInput, AttackerProvenanceResult, AttackerProvenanceViolation, CapabilityKind,
-  CapabilityLedgerErrorCode, CapabilityLedgerOptions, CapabilityLedgerStats, CapabilityNode, CapabilityProvenance,
-  CapabilitySurface, CapabilityTemporalState, CausalActorContext, CausalEdge, CausalEdgeBindingKind,
-  CompactCheckpointHop, ContinuationParentContext, ContinuationParentContextInput, HopCheckpointBrief,
-  HopCheckpointBriefOptions, HopCheckpointNextGoal, HopProofDraft, HopWorkflowNotebook, NearMissProofInput,
-  NegativeEdge, NegativeEdgeReason, PredictedHopRef, PromotionStatus, RecordNegativeEdgeInput,
+  AddCapabilityInput, AddCausalEdgeInput, CapabilityKind, CapabilityLedgerErrorCode, CapabilityLedgerOptions,
+  CapabilityNode, CapabilityProvenance, CapabilitySurface, CapabilityTemporalState, CausalActorContext, CausalEdge,
+  CausalEdgeBindingKind, CompactCheckpointHop, HopCheckpointBrief, HopCheckpointNextGoal, HopProofDraft,
+  HopWorkflowNotebook, NegativeEdge, NegativeEdgeReason, PromotionStatus, RecordNegativeEdgeInput,
 } from './storage/capability-ledger-types.ts'
 export {
   sanitizeCheckpointHandleRef, sanitizeCheckpointText, sanitizeWorkflowNotebook, truncateBriefText,
@@ -56,7 +52,6 @@ export {
 
 export const DEFAULT_PRUNE_STRIKE_THRESHOLD = 2
 export const DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES = 2048
-const MIN_CHECKPOINT_BRIEF_MAX_BYTES = 512
 
 /** Sanitize + bound a `HopProofDraft`; returns `undefined` when nothing actionable remains. */
 export function sanitizeProofDraft(draft?: HopProofDraft | null, options: { stripPersonaBindings?: boolean } = {}): HopProofDraft | undefined {
@@ -101,8 +96,6 @@ export function finalizeHopCheckpointBrief(rawBrief: HopCheckpointBrief, maxByte
   if (m.bytes > cap) compactSpineHops(brief, () => (m = measure()).bytes > cap)
   return { brief, checkpointJson: m.json, checkpointBytes: m.bytes }
 }
-
-export const isDerivedCapabilityHandle = (value: string): boolean => DERIVED_CAPABILITY_HANDLE_RE.test(value)
 
 const SENSITIVE_KEY_RE =
   /^(?:raw[_-].*|password|passwd|secret|signing[_-]?(?:key|salt)|hmac[_-]?(?:key|secret)|private[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|bearer|jwt|cookie|set[_-]?cookie|authorization|auth[_-]?header|session[_-]?(?:id|token|cookie|value)|client[_-]?secret|token|credential)$/i
@@ -419,80 +412,5 @@ export class CapabilityLedger extends CapabilityLedgerReadLayer {
     }
     return this.getNegativeEdge(preconditionCapIds, targetSurfaceKey, hypothesisClass)!
   }
-
-  /** Exports the canonical `v8.hop_checkpoint.v1` brief (`<= maxBytes`, default 2048 B) from SQLite. */
-  buildHopCheckpointBrief(capId: string, maxBytes = DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES, options: HopCheckpointBriefOptions = {}): HopCheckpointBrief {
-    if (!Number.isInteger(maxBytes) || maxBytes < MIN_CHECKPOINT_BRIEF_MAX_BYTES) fail('INVALID_ARGUMENT', `maxBytes must be >= ${MIN_CHECKPOINT_BRIEF_MAX_BYTES}.`)
-    const targetNode = this.getCapability(capId) ?? fail('CAPABILITY_NOT_FOUND', `Capability '${capId}' not found.`)
-    const incomingByPost = new Map<string, CausalEdge[]>()
-    for (const edge of this.listCausalEdges()) {
-      if (!edge.postconditionCapId) continue
-      const list = incomingByPost.get(edge.postconditionCapId) ?? []
-      list.push(edge); incomingByPost.set(edge.postconditionCapId, list)
-    }
-    const ancestorCaps = new Set<string>([capId]), lineageEdgeMap = new Map<string, CausalEdge>(), depthByCap = new Map<string, number>([[capId, 0]]), queue = [capId]
-    let maxDepth = 0
-    while (queue.length > 0) {
-      const curr = queue.shift()!, currDist = depthByCap.get(curr) ?? 0
-      for (const edge of incomingByPost.get(curr) ?? []) {
-        lineageEdgeMap.set(edge.edgeId, edge)
-        for (const preId of edge.preconditionCapIds) {
-          const nextDist = currDist + 1; maxDepth = Math.max(maxDepth, nextDist); ancestorCaps.add(preId)
-          if (nextDist > (depthByCap.get(preId) ?? -1)) { depthByCap.set(preId, nextDist); queue.push(preId) }
-        }
-      }
-    }
-    const orderedEdges = [...lineageEdgeMap.values()].sort((a, b) => a.sourceTimestampMs - b.sourceTimestampMs || a.edgeId.localeCompare(b.edgeId))
-    const prunedRelevant = this.listNegativeEdges({ prunedOnly: true }).filter(neg => neg.preconditionCapIds.some(id => ancestorCaps.has(id)))
-    const orderedHandles = [...ancestorCaps].sort((a, b) => (depthByCap.get(b) ?? 0) - (depthByCap.get(a) ?? 0) || a.localeCompare(b))
-    const incomingEdgeByCap = new Map<string, CausalEdge>()
-    for (const edge of orderedEdges) if (edge.postconditionCapId) incomingEdgeByCap.set(edge.postconditionCapId, edge)
-    const spine = primaryHopSpine(capId, incomingEdgeByCap)
-    const verifiedHops: CompactCheckpointHop[] = orderedHandles.map((id, idx) => {
-      const node = this.getCapability(id), edge = incomingEdgeByCap.get(id)
-      return {
-        hop: idx + 1, receiptId: sanitizeCheckpointHandleRef(edge?.hopReceiptId ?? node?.parentHopReceiptIds[0] ?? `hop:${idx + 1}`, `hop:${idx + 1}`),
-        capId: sanitizeCheckpointHandleRef(id, `cap:redacted:${idx + 1}`), kind: node?.kind ?? targetNode.kind, surface: node?.surface ?? targetNode.surface,
-        service: truncateBriefText(node?.serviceOrigin ?? targetNode.serviceOrigin, 48), tenant: truncateBriefText(node?.tenantScope ?? targetNode.tenantScope, 36),
-        actor: truncateBriefText(edge?.actorContext.persona ?? node?.actorPersona ?? targetNode.actorPersona, 36),
-        ...(edge?.actorContext.roleLabel ? { role: truncateBriefText(edge.actorContext.roleLabel, 28) } : {}),
-        ...(edge ? { binding: edge.edgeBindingKind } : {}), ...(spine.has(id) ? {} : { offSpine: true as const }),
-      }
-    })
-    const ng = options.nextGoal, endpoint = sanitizeCheckpointText(ng?.endpoint ?? (typeof targetNode.metadata.endpoint === 'string' ? targetNode.metadata.endpoint : '/'), 96)
-    const service = truncateBriefText(ng?.service ?? targetNode.serviceOrigin, 48), surface = ng?.surface ?? targetNode.surface
-    return finalizeHopCheckpointBrief({
-      schema: 'v8.hop_checkpoint.v1', branchKey: truncateBriefText(options.branchKey ?? capId, 64), depth: maxDepth, targetHop: Math.min(6, maxDepth + 1),
-      mode: options.mode ?? (options.fuseWithBranchKey ? 'fuse' : 'pivot'), evi: Number((options.evi ?? 1).toFixed(6)), verifiedHops,
-      capabilityHandles: orderedHandles.map((h, i) => sanitizeCheckpointHandleRef(h, `cap:redacted:${i + 1}`)),
-      ...(options.fuseWithBranchKey ? { fuseWithBranchKey: truncateBriefText(options.fuseWithBranchKey, 64) } : {}),
-      nextGoal: {
-        targetSurfaceKey: truncateBriefText(ng?.targetSurfaceKey ?? `${service}|${surface}|${endpoint}`, 80), surface, service, endpoint,
-        ...(ng?.method ? { method: ng.method.toUpperCase() } : {}), hypothesisClass: truncateBriefText(ng?.hypothesisClass ?? targetNode.kind, 48),
-        ...(ng?.expectedBinding ? { expectedBinding: ng.expectedBinding } : {}),
-        ...(ng?.targetTenant ? { targetTenant: truncateBriefText(ng.targetTenant, 36) } : {}),
-        ...(ng?.targetRole ? { targetRole: truncateBriefText(ng.targetRole, 32) } : {}),
-        goal: sanitizeCheckpointText(ng?.goal ?? (targetNode.artifactSummary || `Pivot from ${capId}`), 180),
-      },
-      ...(prunedRelevant.length > 0 ? { prunedBranches: prunedRelevant.map(n => ({ surface: truncateBriefText(n.targetSurfaceKey, 64), hypothesis: truncateBriefText(n.hypothesisClass, 48), reason: n.reason })) } : {}),
-      ...(options.workflowNotebook ? { workflowNotebook: options.workflowNotebook } : {}),
-      ...(options.proofDraft ? { proofDraft: options.proofDraft } : {}),
-      truncated: false, doNotRediscover: true,
-    }, maxBytes).brief
-  }
 }
 
-/** Parse a persisted `v8.hop_checkpoint.v1` brief (object or JSON string); `null` when malformed. */
-export function parseHopCheckpointBriefJson(raw: unknown): HopCheckpointBrief | null {
-  if (!raw) return null
-  let obj: unknown = raw
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed.startsWith('{')) return null
-    try { obj = JSON.parse(trimmed) } catch { return null }
-  }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
-  const rec = obj as Record<string, unknown>
-  if (rec.schema !== 'v8.hop_checkpoint.v1' || typeof rec.branchKey !== 'string' || !rec.nextGoal || typeof rec.nextGoal !== 'object') return null
-  return rec as unknown as HopCheckpointBrief
-}

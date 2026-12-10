@@ -34,7 +34,8 @@ type Entry = {
 
 function tmp(t: TestContext, prefix: string) {
   const d = mkdtempSync(join(tmpdir(), prefix))
-  t.after(() => rmSync(d, { recursive: true, force: true }))
+  // Landings start the detached post-merge review child, which can still be writing under state/ at teardown.
+  t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }))
   return d
 }
 

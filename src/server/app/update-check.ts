@@ -129,7 +129,17 @@ function usableVersion(raw: unknown): string | null {
   return v
 }
 
+/** Per-path memo: `peekKovoUpdateStatus` runs on every page load, and a running build's package.json never changes. */
+const packageVersionByFile = new Map<string, string | null>()
+
 function readPackageVersion(file: string): string | null {
+  if (packageVersionByFile.has(file)) return packageVersionByFile.get(file) ?? null
+  const version = readPackageVersionUncached(file)
+  packageVersionByFile.set(file, version)
+  return version
+}
+
+function readPackageVersionUncached(file: string): string | null {
   try {
     const pkg = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown }
     return usableVersion(pkg.version)
@@ -308,8 +318,11 @@ function refresh(opts: CheckForKovoUpdateOptions, store: UpdateCheckStore, now: 
   if (store.inflight) return store.inflight
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const fetchImpl: FetchLike = opts.fetchImpl ?? gatewayFetch(timeoutMs)
-  const pending = fetchLatestRelease(fetchImpl, timeoutMs).then(release => {
-    store.entry = { release, expiresAt: now() + (release.error ? FAILURE_TTL_MS : TTL_MS) }
+  const pending = fetchLatestRelease(fetchImpl, timeoutMs).then(fetched => {
+    // A transient failure keeps the last known release (with the failure code) instead of erasing it.
+    const known = store.entry?.release
+    const release = fetched.error && known?.latestVersion ? { ...known, error: fetched.error } : fetched
+    store.entry = { release, expiresAt: now() + (fetched.error ? FAILURE_TTL_MS : TTL_MS) }
     return release
   })
   store.inflight = pending

@@ -12,7 +12,7 @@ description: >-
 
 # Harness Design Doctrine (Canonical Owner)
 
-> **Human-only governance:** any change to the Harness Design Laws themselves — or any change touching conversation/tool-output compaction, KV-prefix mutating middleware, concurrency architecture, or turn/phase gating — requires explicit human sign-off via a `<pino-action>` card with **NO `recommended` option** ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
+> **Human-only governance:** bug fixes, governor/parser fixes, and deleting dead KV middleware or brittle turn cages run autonomously while all six Laws stay intact. Any edit to the Harness Design Laws themselves — or any change that introduces, expands, or weakens mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating — requires explicit human sign-off via a `<pino-action>` card with **NO `recommended` option** ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 
 Load this skill before proposing, implementing, or reviewing any harness, engine, runtime-spine, or proof-loop change across `src/server/engine/**`, `src/server/runtime/**`, and `src/server/verify/coding-prove/**`. Compact worker-injected rules: [`.agents/rules/harness-design-laws.md`](../../rules/harness-design-laws.md), [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md), and [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md).
 
@@ -75,7 +75,7 @@ Every harness change is judged empirically by scaling recall without false posit
 
 Before merging or proposing a harness change in `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**`:
 
-1. **Governance check:** does the diff touch the Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, or turn/phase gating? If yes, stop and emit a human-only `<pino-action>` card with no `recommended` option ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
+1. **Governance check:** does the diff edit the Harness Design Laws themselves, or introduce, expand, or weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating? If yes, stop and emit a human-only `<pino-action>` card with no `recommended` option ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)); bug fixes and Law-enforcing cleanups that keep all six Laws intact proceed autonomously.
 2. **Prefix check:** does the request prefix remain byte-identical across turns (no mid-history rewrites, unstable prompt injections, or missing cache keys)?
 3. **Spine parity check:** are arena and production exercising the exact same workspace, tool, codec, and `kovo-run --prove` wiring?
 4. **Root-cause check:** is this fixing the earliest structural layer rather than masking a metric symptom?

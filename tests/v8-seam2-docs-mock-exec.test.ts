@@ -29,7 +29,7 @@ import ts from 'typescript'
 
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
+import { formatDerivedCapabilityHandle, listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { events, findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -360,7 +360,7 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
 
   const chaosEvents = storage.eventsAfter(runId, 0, 500).filter(e => e.kind === 'chaos.worker.tick')
   const allFacts = storage.listFacts(runId, { includeTainted: false, limit: 200 })
-  const allCaps = storage.capabilityLedger(runId).listCapabilities()
+  const allCaps = listLedgerCapabilities(storage.capabilityLedger(runId))
   const allFindings = storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
 
   assert.equal(chaosEvents.length, workerCount * 5, 'all 60 concurrent events must persist cleanly')

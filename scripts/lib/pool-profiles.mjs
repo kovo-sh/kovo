@@ -52,6 +52,12 @@ export const JOB_PROFILES = Object.freeze({
   'code-audit': profile(1, 2, 3, { requiresClaude: true }),
   /** Docker lab witness (vulnerable app + clean twin) for ground-truth verification. */
   'lab-witness': profile(4, 6, 6, { requiresDocker: true, containers: 2, headlessOnly: true }),
+  /** kovo-dispatch post-job pinned-Opus session (R3-05 reviewer / pre-merge self-repair): a coding worker. */
+  'kernel-review': profile(4, 8, 5, { requiresClaude: true }),
+  /** kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate. */
+  'preflight-review': profile(8, 20, 10),
+  /** Pre-enqueue tsc + impacted tests on the branch merged with main (scripts/lib/pre-enqueue-check.mts): a gate. */
+  'pre-enqueue-check': profile(8, 20, 10),
   generic: profile(1, 2, 1),
 })
 export const DEFAULT_JOB_KIND = 'generic'
@@ -76,6 +82,10 @@ export const LEASE_TTL_MS = Object.freeze({
   'flash-scan': 45 * MIN,
   'code-audit': 20 * MIN,
   'lab-witness': 30 * MIN,
+  /** Post-job steps run under a blocking spawnSync (no heartbeat): the TTL covers the whole session / gate. */
+  'kernel-review': 45 * MIN,
+  'preflight-review': 20 * MIN,
+  'pre-enqueue-check': 20 * MIN,
   generic: 10 * MIN,
 })
 export const DEFAULT_LEASE_TTL_MS = 10 * MIN

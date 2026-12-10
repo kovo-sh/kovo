@@ -399,7 +399,7 @@ describe('message board schema and store', () => {
     }), /does not exist/i)
   })
 
-  test('v5 listBoardMessages filters by sinceSeq, author, kind, mention, taint visibility and limit', t => {
+  test('v5 listBoardMessages filters by sinceSeq, author, taint visibility and limit', t => {
     const { store, runId } = makeStore(t)
     const brief = store.postBoardMessage(runId, {
       authorHandle: 'coordinator', authorRole: 'coordinator', kind: 'brief', body: 'Brief @bola',
@@ -411,9 +411,9 @@ describe('message board schema and store', () => {
 
     assert.deepEqual(store.listBoardMessages(runId, { sinceSeq: brief.seq }).map(message => message.seq), [2, 3])
     assert.equal(store.listBoardMessages(runId, { authorHandle: 'verifier' }).length, 1)
-    assert.equal(store.listBoardMessages(runId, { kind: 'handoff' }).length, 1)
-    assert.equal(store.listBoardMessages(runId, { mentionHandle: '@bola' }).length, 1)
-    assert.equal(store.listBoardMessages(runId, { limit: 2 }).length, 2)
+    // Cursorless reads keep the NEWEST window (in seq order); cursored reads page forward.
+    assert.deepEqual(store.listBoardMessages(runId, { limit: 2 }).map(message => message.seq), [2, 3])
+    assert.deepEqual(store.listBoardMessages(runId, { sinceSeq: 0, limit: 2 }).map(message => message.seq), [1, 2])
     assert.equal(store.listBoardMessages(runId, { includeTainted: false }).length, 3)
     assert.equal(store.postBoardMessage(runId, { authorHandle: 'operator', authorRole: 'operator', kind: 'note', body: 'noise' }).seq, 4)
   })

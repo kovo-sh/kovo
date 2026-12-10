@@ -2,7 +2,7 @@
  * `ProjectsRepository` layer: project create/update, lab configuration, and sandbox write allowlist.
  */
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   assetOriginForEnvironment,
@@ -107,6 +107,12 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         ...addedSeeds.filter(origin => !project.defaultScope.includes(origin)),
       ]
       const nextLabConfig = nextEnvironment === 'local-lab' ? project.labConfig : null
+      const environmentChanged = nextEnvironment !== project.environment
+      // Removed lab-only seeds are dropped from inventory with the switch; anything else blocks it.
+      const droppedLabSeeds =
+        environmentChanged && nextEnvironment === 'public'
+          ? this.assertScopeFitsPublic(project, nextDefaultScope, removedSeeds)
+          : []
 
       this.session.db
         .update(tables.projects)
@@ -119,6 +125,25 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         })
         .where(eq(tables.projects.id, project.id))
         .run()
+      if (droppedLabSeeds.length > 0) {
+        this.session.db
+          .delete(tables.projectAssets)
+          .where(
+            and(
+              eq(tables.projectAssets.projectId, project.id),
+              inArray(tables.projectAssets.origin, droppedLabSeeds),
+            ),
+          )
+          .run()
+      }
+      // Wildcard subdomain scope is a public-only grant (createProject/addProjectAsset invariant).
+      if (environmentChanged && nextEnvironment !== 'public') {
+        this.session.db
+          .update(tables.projectAssets)
+          .set({ includeSubdomains: false })
+          .where(eq(tables.projectAssets.projectId, project.id))
+          .run()
+      }
 
       if (addedSeeds.length > 0) {
         this.session.db
@@ -151,6 +176,44 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         defaultScope: nextDefaultScope,
       }
     })
+  }
+
+  /**
+   * local-lab -> public re-validation (fail closed): every carried-over default-scope origin,
+   * inventory host, and sandbox write-allowlist origin must parse as a public origin, so the
+   * switch never keeps loopback/private/port grants on a public project. Returns the removed
+   * seeds' non-public inventory origins, which the caller deletes with the switch.
+   */
+  private assertScopeFitsPublic(
+    project: { id: string; sandboxWriteAllowlist: readonly ApprovedEndpointPattern[] },
+    nextDefaultScope: readonly string[],
+    removedSeeds: ReadonlySet<string>,
+  ): string[] {
+    const assetOrigins = this.session.db
+      .select({ origin: tables.projectAssets.origin })
+      .from(tables.projectAssets)
+      .where(eq(tables.projectAssets.projectId, project.id))
+      .all()
+      .map(row => row.origin)
+    const notPublic = (origin: string) =>
+      !assetOriginForEnvironment('public').safeParse(origin).success
+    const droppedLabSeeds = assetOrigins.filter(
+      origin => removedSeeds.has(origin) && notPublic(origin),
+    )
+    const rejected = [
+      ...new Set([
+        ...nextDefaultScope,
+        ...assetOrigins.filter(origin => !removedSeeds.has(origin)),
+        ...project.sandboxWriteAllowlist.map(entry => entry.origin),
+      ]),
+    ].filter(notPublic)
+    if (rejected.length > 0) {
+      throw new Error(
+        `Cannot switch project to public: remove ${rejected.length} incompatible ` +
+          `scope/inventory/allowlist origin(s) first (${rejected.join(', ')}).`,
+      )
+    }
+    return droppedLabSeeds
   }
 
   updateProjectLabConfig(input: {

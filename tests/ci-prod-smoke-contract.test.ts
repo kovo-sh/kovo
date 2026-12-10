@@ -249,7 +249,6 @@ test('docker-prod-smoke.sh is executable, strict, passes bash -n, and always cle
   assert.match(cleanup, /docker network rm "\$NETWORK" "\$PROXY_NETWORK"/, 'cleanup must remove both ephemeral bridge networks')
   assert.match(cleanup, /docker rm -f "\$PROXY"/, 'cleanup must remove the docker-proxy sidecar')
   assert.match(cleanup, /--filter "network=\$\{PROXY_NETWORK\}"/, 'cleanup must remove anything left on the docker_socket_net')
-  assert.match(cleanup, /label=dev\.kovo\.run=\$\{VERIFY_RUN_ID\}/, 'cleanup must remove kovo_verify pool containers')
   assert.match(cleanup, /docker volume rm -f "\$DATA_VOLUME" "\$SCRATCH_VOLUME"/, 'cleanup must remove the ephemeral volumes')
   // Production wiring the smoke must exercise.
   assert.match(script, /-e DOCKER_HOST="\$DOCKER_PROXY_HOST"/)
@@ -524,7 +523,7 @@ test('docker-prod-smoke.sh boots the EXACT compose topology: real docker-socket-
   assert.match(script, /^expect_proxy_403 'NETWORKS docker network ls' network ls$/m)
 })
 
-test('docker-prod-smoke.sh drives >64 KiB /kovo-ipc spill + kovo_verify through the EXEC=0 proxy with 0 exec / 0 HTTP 403 / 0 leaks', () => {
+test('docker-prod-smoke.sh drives >64 KiB /kovo-ipc spill through the EXEC=0 proxy + the production kovo-run --prove spine', () => {
   const script = readFileSync(SCRIPT_PATH, 'utf8')
   assert.match(script, /^SPILL_BYTES=73728$/m)
   assert.ok(73728 > 64 * 1024, 'spill payload must exceed 64 KiB')
@@ -542,24 +541,24 @@ test('docker-prod-smoke.sh drives >64 KiB /kovo-ipc spill + kovo_verify through 
 
   // Step 9: cold session spill with SHA-256 parity.
   const session = /# --- 9\. kovo's own LinuxWorkerBackend([\s\S]*?)# --- 9b\./.exec(script)?.[1] ?? ''
-  assert.ok(session, 'smoke must define step 9 (worker session) before 9b (kovo_verify)')
+  assert.ok(session, 'smoke must define step 9 (worker session) before 9b (prove spine)')
   for (const needle of ['dockerRunner: countingRunner', 'backend.openSession(assignmentId', 'session.stage("spill.txt", spill',
     'sha256(big.stdout) !== sha256(spill)', 'sha256(spilledFile) !== sha256(spill)', 'still-alive', 'left after session.close()',
     'docker exec call(s) issued', 'answered HTTP 403 by docker-proxy', 'leaked /dev/shm or /scratch dir(s)', '"$SPILL_BYTES" 2>&1)"']) {
     assert.ok(session.includes(needle), `worker session spill leg must include: ${needle}`)
   }
 
-  // Step 9b: real kovo_verify warm verify session (VerifyRpcServer + RunContainerPool reuse).
-  const verify = /# --- 9b\. Real kovo_verify([\s\S]*?)# --- 10\./.exec(script)?.[1] ?? ''
-  assert.ok(verify, 'smoke must define the kovo_verify leg (step 9b)')
-  for (const needle of ['import("/app/src/server/verify/rpc/verify-rpc.ts")', 'import("/app/src/server/boundary/transport/broker.ts")',
-    'evaluateClaims(first.transcript', 'rpcMountDir: server.hostDir, runId', 'session.verifyScript(', 'server.hostDir.startsWith("/scratch/")',
-    '"--session"', 'did not reuse the warm verify container', 'verifyAttemptsReused < 1', 'backend.evictRunWarmPool(runId)',
-    'verify container(s) left after evicting the run', 'docker exec call(s) issued', 'answered HTTP 403 by docker-proxy',
-    'leaked /dev/shm or /scratch dir(s)', '--filter "label=dev.kovo.run=${VERIFY_RUN_ID}"', '^KOVO_VERIFY_SESSION_OK ']) {
-    assert.ok(verify.includes(needle), `kovo_verify leg must include: ${needle}`)
+  // Step 9b: production `kovo-run --prove` spine (in-process CodingProveHost over the real seam), never the legacy
+  // VerifyRpcServer / warm verify pool. The probe itself runs end to end on loopback in prod-smoke-prove-spine-probe.test.ts.
+  const prove = /# --- 9b\. Production `kovo-run --prove` spine([\s\S]*?)# --- 10\./.exec(script)?.[1] ?? ''
+  assert.ok(prove, 'smoke must define the kovo-run --prove spine leg (step 9b)')
+  for (const needle of ['PROVE_SPINE_PROBE=', 'server/app/in-process-execution-seam.ts', 'server/engine/coding-swarm/seam-runtime-bridge.ts',
+    'kernel.runProofScript({ oracle: "compute_expr"', 'out.confirmed !== false', 'storage.searchExchanges(cell.run.id',
+    '-e "$PROVE_SPINE_PROBE" /app "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" /scratch', '^KOVO_PROVE_SPINE_OK ']) {
+    assert.ok(prove.includes(needle), `kovo-run --prove spine leg must include: ${needle}`)
   }
-  assert.ok(script.indexOf('# --- 9b. Real kovo_verify') > script.indexOf('if [[ "$QUICK" -eq 0 ]]; then'))
+  assert.doesNotMatch(script, /VerifyRpcServer|verify\/rpc\/|verifyScript|VERIFY_RUN_ID/, 'smoke must not drive the legacy verify RPC stack')
+  assert.ok(script.indexOf('# --- 9b. Production `kovo-run --prove` spine') > script.indexOf('if [[ "$QUICK" -eq 0 ]]; then'))
 })
 
 test('docker-prod-smoke.sh Web-UI production contract: zero internal provider strings + createRun MODEL_REQUIRED with 0 models', () => {
@@ -612,7 +611,7 @@ test('docker-prod-smoke.sh --dry-run and --help exit 0 without touching Docker',
   assert.match(dry.stdout, /-e DOCKER_HOST=tcp:\/\/docker-proxy:2375 \(NO docker\.sock mount\)/)
   assert.match(dry.stdout, /EXEC=0 negative control: docker -H tcp:\/\/docker-proxy:2375 exec/)
   assert.match(dry.stdout, /73728-byte \/kovo-ipc spill with SHA-256 parity/)
-  assert.match(dry.stdout, /kovo_verify warm verify session through the EXEC=0 proxy/)
+  assert.match(dry.stdout, /production kovo-run --prove spine/)
   assert.match(dry.stdout, /fails closed with MODEL_REQUIRED/)
 
   const quick = runScript(['--quick', '--scan-timeout', '120', '--dry-run'])

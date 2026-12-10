@@ -114,21 +114,28 @@ const decodeCodePoint = (full: string, code: number): string => {
   }
 }
 
-/** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves). */
+/** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves, `<= 16` items); `onTruncate` fires when a cap/path collision drops input. */
 export function flattenJson(
   value: unknown,
   prefix = '',
   depth = 0,
   out = new Map<string, string>(),
+  onTruncate: () => void = () => {},
 ): Map<string, string> {
-  if (out.size >= 256 || depth > 6 || value === null || value === undefined) return out
+  if (value === null || value === undefined) return out
+  if (out.size >= 256 || depth > 6) {
+    onTruncate()
+    return out
+  }
   if (Array.isArray(value)) {
+    if (value.length > 16) onTruncate()
     for (let i = 0; i < Math.min(value.length, 16); i += 1)
-      flattenJson(value[i], `${prefix}[${i}]`, depth + 1, out)
+      flattenJson(value[i], `${prefix}[${i}]`, depth + 1, out, onTruncate)
   } else if (typeof value === 'object') {
     for (const [k, child] of Object.entries(value as Record<string, unknown>))
-      flattenJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out)
+      flattenJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out, onTruncate)
   } else {
+    if (out.has(prefix)) onTruncate()
     out.set(prefix, String(value))
   }
   return out
@@ -667,14 +674,15 @@ function tokenizeAmpPairs(
   if (vals.length > 1) add(vals.join(''))
 }
 
+/** Returns `true` when the 32 KiB tokenization bound dropped body bytes (callers fail closed). */
 function tokenizeNonJsonRequestBody(
   rawBody: string,
   add: (val: string | null | undefined) => void,
-): void {
+): boolean {
   const bounded = rawBody.slice(0, 32 * 1024)
   add(bounded)
   const trimmed = bounded.trim()
-  if (!trimmed) return
+  if (!trimmed) return bounded.length < rawBody.length
   if (trimmed.startsWith('--') && /\r?\n\r?\n/.test(trimmed)) {
     const nl = trimmed.search(/\r?\n/)
     const boundary = nl > 2 ? trimmed.slice(0, nl).trim() : null
@@ -715,11 +723,20 @@ function tokenizeNonJsonRequestBody(
     }
     tokenizeAmpPairs(trimmed, false, add)
   }
+  return bounded.length < rawBody.length
 }
 
-/** Extract all request-side tokens across path, query, JSON, form/XML/multipart, headers, and cookies. */
-export function extractRequestEchoTokens(step: ReflectionEchoStepInput): string[] {
+/**
+ * Extract all request-side tokens across path, query, JSON, form/XML/multipart, headers, and cookies.
+ * `truncated` is set when a tokenization bound dropped request input; echo stripping is then incomplete
+ * and every caller must fail closed (BL-AUDIT-FINAL-A P0-1).
+ */
+export function extractRequestEchoTokens(step: ReflectionEchoStepInput): {
+  tokens: string[]
+  truncated: boolean
+} {
   const tokens = new Set<string>()
+  let truncated = false
   const add = (value: string | null | undefined): void => {
     if (!value) return
     const trimmed = value.trim()
@@ -751,10 +768,14 @@ export function extractRequestEchoTokens(step: ReflectionEchoStepInput): string[
   }
   if (step.requestJson !== undefined) {
     if (typeof step.requestJson === 'string') {
-      tokenizeNonJsonRequestBody(step.requestJson, add)
+      truncated = tokenizeNonJsonRequestBody(step.requestJson, add) || truncated
     } else {
+      add(safeJsonText(step.requestJson))
       const jsonValues: string[] = []
-      for (const v of flattenJson(step.requestJson).values()) {
+      const flat = flattenJson(step.requestJson, '', 0, new Map(), () => {
+        truncated = true
+      })
+      for (const v of flat.values()) {
         add(v)
         if (v) jsonValues.push(v)
       }
@@ -762,7 +783,7 @@ export function extractRequestEchoTokens(step: ReflectionEchoStepInput): string[
     }
   }
   if (typeof step.requestBody === 'string' && step.requestBody.length > 0)
-    tokenizeNonJsonRequestBody(step.requestBody, add)
+    truncated = tokenizeNonJsonRequestBody(step.requestBody, add) || truncated
   for (const [name, val] of Object.entries(step.requestHeaders ?? {})) {
     add(val)
     if (name.toLowerCase() !== 'cookie') continue
@@ -777,17 +798,17 @@ export function extractRequestEchoTokens(step: ReflectionEchoStepInput): string[
       }
     }
   }
-  return [...tokens].sort((a, b) => b.length - a.length)
+  return { tokens: [...tokens].sort((a, b) => b.length - a.length), truncated }
 }
 
-/** True when `step`'s request carrier has any malformed percent or JSON unicode escape (fail-closed). */
+/** True when `step`'s request carrier has a malformed escape OR echo tokenization truncated (fail-closed). */
 export const hasMalformedRequestCarrier = (step: ReflectionEchoStepInput): boolean =>
   normalizeRequestCarrier({
     pathAndQuery: step.pathAndQuery ?? null,
     requestBody: step.requestBody ?? null,
     requestJson: step.requestJson,
     requestHeaders: step.requestHeaders ?? null,
-  }).malformedEscape
+  }).malformedEscape || extractRequestEchoTokens(step).truncated
 
 /** Strip echoed request carrier tokens from `step`'s response before fingerprint matching (`R4-C-3` / `H-16`). */
 export function stripRequestEchoes(step: ReflectionEchoStepInput): string {
@@ -795,7 +816,7 @@ export function stripRequestEchoes(step: ReflectionEchoStepInput): string {
     0,
     32 * 1024,
   )
-  const rawTokens = extractRequestEchoTokens(step)
+  const rawTokens = extractRequestEchoTokens(step).tokens
   for (const token of rawTokens) {
     const escapedJson = JSON.stringify(token).slice(1, -1)
     const baseHtml = token
@@ -831,7 +852,7 @@ export function buildRequestReflectionIndex(step: ReflectionEchoStepInput): Requ
   const malformedEscape = hasMalformedRequestCarrier(step)
   const normalizedRequestTokens: string[] = [],
     requestAlnumCores: string[] = []
-  for (const rawTok of extractRequestEchoTokens(step)) {
+  for (const rawTok of extractRequestEchoTokens(step).tokens) {
     const basic = normalizeEchoComparable(rawTok)
     if (basic.length >= 4) normalizedRequestTokens.push(basic)
     const norm = normalizeRequestCarrier(rawTok)

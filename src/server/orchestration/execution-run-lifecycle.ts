@@ -25,7 +25,6 @@ import type { RunDrainReport } from '../run-context.ts'
 import { recordRunCompletedTelemetry } from './telemetry/telemetry-hooks.ts'
 import { deferRunCleanup, settleOrReportAsync } from '../run-disposers.ts'
 import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-lifecycle.ts'
-import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
@@ -241,10 +240,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
         }
       },
     })
-    actor.registerResource('broker-custody:dispose', () => {
-      this.broker.disposeRun(runId)
-      resetRunCustodyBudgets(runId)
-    })
+    // `cleanupRunState` also purges broker jars + derived custody budgets (one teardown, never a second resource).
     actor.registerResource('run-state:cleanup', async () => {
       await this.cleanupRunState(runId, actor)
     })
@@ -306,6 +302,9 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       } else if (this.runtime.getRunContext(runId)) {
         report = await this.runtime.disposeRunContext(runId, options.timeoutMs)
       }
+      // A fresh actor drain already ran warm-pool / vault / run-state / OOB teardown in its LIFO scope (even on task
+      // timeout); only a no-actor run or an already-disposed actor's residual state needs the direct teardown below.
+      if (actor && report && !report.alreadyDisposed) return report
       if (!actor) {
         await settleOrReportAsync(
           runId,

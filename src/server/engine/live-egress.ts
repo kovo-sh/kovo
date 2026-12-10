@@ -77,7 +77,6 @@ import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
-import type { CodingProveWsSend } from '../verify/coding-prove/prove-ws-external.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
@@ -106,9 +105,22 @@ export interface V9WebSocketRequest {
   readonly maxFrames?: number
   readonly maxBytes?: number
   readonly timeoutMs?: number
+  /** The conversation's origin quiesce admission (a proof round's held lease, or a broker hop lease). */
+  readonly quiesce: V9WsQuiesce
 }
-/** The seam's brokered WebSocket port: exactly `CodingProveHostOptions.sendWebsocket` (sandbox `kovo.ws`). */
-export type V9WebSocketTransport = CodingProveWsSend
+/** A `kovo.ws` hop on the broker: re-enter the round's held lease (its worker + token) or take a per-hop lease. */
+export type V9WsQuiesce =
+  | { readonly kind: 'hop_lease' }
+  | { readonly kind: 'round_lease'; readonly hold: V9QuiesceHold }
+/**
+ * The seam's brokered WebSocket port (sandbox `kovo.ws`): `CodingProveHostOptions.sendWebsocket` once the seam's round
+ * custody binds a `round_lease` to the round broker's worker (`createSeamRoundCustody`).
+ */
+export type V9WebSocketTransport = (
+  persona: string | null,
+  req: BrokerWebsocketRequest,
+  quiesce: V9WsQuiesce,
+) => Promise<BrokerWebsocketResult>
 export interface V9WebSocketCapableBroker {
   executeWebSocket?(
     req: BrokerWebsocketRequest,
@@ -338,6 +350,8 @@ export async function executeV9BrokerWebSocket(
       ...(req.maxFrames !== undefined ? { maxFrames: req.maxFrames } : {}),
       ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
+      ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
       secrets,
     },
     grant,
@@ -420,7 +434,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
   if (typeof broker.executeWebSocket !== 'function' && typeof broker.probeWebsocket !== 'function')
     return null
   const B = RUNTIME_PROVE_WS_BUDGETS
-  return async (persona, req) => {
+  return async (persona, req, quiesce) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
@@ -445,6 +459,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         maxFrames: B.maxFrames,
         maxBytes: B.maxBytes,
         timeoutMs,
+        quiesce,
       }),
     )
     const gql = res.graphqlWs?.outcome

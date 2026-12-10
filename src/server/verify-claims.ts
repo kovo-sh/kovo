@@ -1,7 +1,5 @@
-/**
- * Layer-3 verification transcript store, claim/evidence oracle, statistical
- * differential helpers, and causal fingerprinting (leaf module).
- */
+// Layer-3 verification transcript store, claim/evidence oracle, statistical differential helpers,
+// and causal fingerprinting (leaf module).
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isSelfMintedAuthBypassProbe } from './kernel/support/conversion-guards.ts'
 import {
@@ -81,13 +79,15 @@ import {
   sealOracleClaimEvaluators,
 } from './oracle-spec.ts'
 
-export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
-export const VERIFY_RPC_SOCKET_NAME = 'verify.sock'
-export const VERIFY_RPC_TOKEN_NAME = 'token'
-export const VERIFY_RPC_CONTEXT_NAME = 'context.json'
-export const VERIFY_RPC_SOCKET_ENV = 'KOVO_RPC_SOCKET'
-export const VERIFY_RPC_TOKEN_ENV = 'KOVO_RPC_TOKEN_FILE'
-export const VERIFY_RPC_CONTEXT_ENV = 'KOVO_RPC_CONTEXT_FILE'
+export {
+  VERIFY_RPC_CONTAINER_DIR,
+  VERIFY_RPC_CONTEXT_ENV,
+  VERIFY_RPC_CONTEXT_NAME,
+  VERIFY_RPC_SOCKET_ENV,
+  VERIFY_RPC_SOCKET_NAME,
+  VERIFY_RPC_TOKEN_ENV,
+  VERIFY_RPC_TOKEN_NAME,
+} from './core/ports/kernel-host-ports.ts'
 export const VERIFY_NONCE_ENV = 'KOVO_VERIFY_NONCE'
 export const VERIFY_RESULT_ENV = 'KOVO_PROOF_RESULT_FILE'
 export const VERIFY_RPC_HEADER = 'x-kovo-rpc-token'
@@ -2650,6 +2650,13 @@ export function inferInjectionFamily(
   return matched.length === 0 ? null : matched.length === 1 ? matched[0]! : 'ambiguous'
 }
 
+/** Control noise matched on the response alone: a fail-closed stripped `null` must never hide it. */
+const ctrlFpNoise = (k: ImpactStep, f: InjectionFamily): boolean =>
+  matchStrippedInjectionFingerprint(
+    { ...k, pathAndQuery: '', requestJson: undefined, requestBody: '', requestHeaders: null },
+    f,
+  ) !== null
+
 function claimHasStrippedFingerprint(
   store: TranscriptStore,
   check: VerifyClaimCheck,
@@ -2678,12 +2685,7 @@ function claimHasStrippedFingerprint(
       step && !stepHasRedactedRequestPlane(step)
         ? matchStrippedInjectionFingerprint(step, family)
         : null
-    return Boolean(
-      fp &&
-      !ctrls.some(
-        k => k.route === step!.route && matchStrippedInjectionFingerprint(k, fp.family) !== null,
-      ),
-    )
+    return Boolean(fp && !ctrls.some(k => k.route === step!.route && ctrlFpNoise(k, fp.family)))
   })
 }
 
@@ -2913,12 +2915,7 @@ export function evaluateClaims(
       ctrls.length > 0 &&
       prbs.some(p => {
         const fp = matchStrippedInjectionFingerprint(p, null)
-        return Boolean(
-          fp &&
-          ctrls.some(
-            c => c.route === p.route && matchStrippedInjectionFingerprint(c, fp.family) !== null,
-          ),
-        )
+        return Boolean(fp && ctrls.some(c => c.route === p.route && ctrlFpNoise(c, fp.family)))
       })
     effClaimed =
       family || hasSelfEcho || hasFpNoise
