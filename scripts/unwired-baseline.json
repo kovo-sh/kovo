@@ -59,8 +59,6 @@
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-    "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
-    "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
