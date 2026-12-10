@@ -9,12 +9,11 @@ import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { resolveAndValidateHost } from './gateway-address.ts'
+import { announcePinnedDial, resolveEgressDialFloors, urlDialPort } from './gateway-http1.ts'
 import {
   bindEgressKillSwitchSignal,
   createResponseDecompressor,
   killSwitchAwareEgressError,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
   RESERVED_PROTO_HEADER_KEYS,
   stripHttp2HopByHopHeaders,
 } from './gateway-headers.ts'
@@ -37,17 +36,11 @@ export async function dialPinnedHttp2(
   const validated = await resolveAndValidateHost(urlInput, policy, method)
   ks.assertAllowed(tenantId)
   const pinned = validated.addresses.find(a => a.family === 4) ?? validated.addresses[0]!
-  policy.onAllow?.({
-    url: validated.url.href,
-    origin: validated.url.origin,
-    pinnedAddress: pinned.address,
-  })
+  announcePinnedDial(policy, validated.url, pinned)
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const maxResponseBytes = Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-  const rejectUnauthorized = policy.rejectUnauthorized ?? true
+  const { timeoutMs, maxResponseBytes, rejectUnauthorized } = resolveEgressDialFloors(policy)
   const isHttps = validated.url.protocol === 'https:'
-  const port = validated.url.port ? Number(validated.url.port) : isHttps ? 443 : 80
+  const port = urlDialPort(validated.url)
 
   // C-1: Strip pseudo-headers, `host`, and all RFC 9110/9113 hop-by-hop headers cleanly.
   const reqHeaders = stripHttp2HopByHopHeaders(init.headers)
