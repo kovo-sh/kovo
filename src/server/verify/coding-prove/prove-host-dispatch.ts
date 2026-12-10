@@ -5,7 +5,7 @@
  */
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { encodeWsFramesJson } from '../../protocol/index.ts'
+import { encodeWsFramesJson } from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
