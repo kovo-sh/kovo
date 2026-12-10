@@ -585,7 +585,7 @@ describe('LiveRoleDenialLedger (same-tenant live role denials)', () => {
 
   it('records a same-tenant (owner 200, member 403) pair and fires the pairs_recorded counter', () => {
     const counts: string[] = []
-    const ledger = new LiveRoleDenialLedger({ count: c => void counts.push(c) })
+    const ledger = new LiveRoleDenialLedger({ count: c => void counts.push(c), custodyOf: () => [] })
     ledger.recordExchange(ex({}))
     ledger.recordExchange(ex({ credKey: 'member-a', ...denied }))
     assert.equal(ledger.pairsRecorded, 1)
@@ -596,7 +596,7 @@ describe('LiveRoleDenialLedger (same-tenant live role denials)', () => {
   })
 
   it('never records anonymous or cross-tenant denials', () => {
-    const ledger = new LiveRoleDenialLedger()
+    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
     ledger.recordExchange(ex({}))
     ledger.recordExchange(ex({ credKey: null, tenant: null, ...denied }))
     ledger.recordExchange(ex({ credKey: 'member-b', tenant: 'org-b', ...denied }))

@@ -11,6 +11,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import { runtimePersonaCustodyIdentifiers } from '../src/server/app/kovo-scan-runtime-personas.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -40,6 +41,7 @@ const withCounter = (maxPairs?: number) => {
   const counts = new Map<string, number>()
   const ledger = new LiveRoleDenialLedger({
     count: c => counts.set(c, (counts.get(c) ?? 0) + 1),
+    custodyOf: () => [],
     ...(maxPairs !== undefined ? { maxPairs } : {}),
   })
   return { ledger, counts }
@@ -206,4 +208,30 @@ test('pair ceiling drops further pairs and emits truncation telemetry; dispose c
   ledger.dispose()
   assert.equal(ledger.pairsRecorded, 0)
   assert.equal(ledger.pairs().length, 0)
+})
+
+test('hosted runtime custody: only JWT `sub`s in credential headers / cookies anchor; opaque tokens attest none', () => {
+  const jwt = (sub: string): string =>
+    [{ alg: 'none', typ: 'JWT' }, { sub }]
+      .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+      .concat('sig')
+      .join('.')
+  assert.deepEqual(runtimePersonaCustodyIdentifiers(undefined), [])
+  assert.deepEqual(
+    runtimePersonaCustodyIdentifiers({ headers: { authorization: 'Bearer opaque-member-token' } }),
+    [],
+  )
+  assert.deepEqual(
+    runtimePersonaCustodyIdentifiers({ headers: { Authorization: `Bearer ${jwt('u_m1')}` } }),
+    ['u_m1'],
+  )
+  assert.deepEqual(
+    runtimePersonaCustodyIdentifiers({
+      headers: { cookie: `theme=dark; sid=${jwt('u_c2')}` },
+      cookies: { at: jwt('u_c3') },
+    }),
+    ['u_c2', 'u_c3'],
+  )
+  // A non-credential header never attests custody, even when it carries a JWT.
+  assert.deepEqual(runtimePersonaCustodyIdentifiers({ headers: { 'x-trace': jwt('u_x') } }), [])
 })

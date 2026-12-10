@@ -8,6 +8,8 @@ import {
   isWireTimeout,
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
+import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
+import { credentialCustodyIdentifiers } from '../engine/live-role-denial-ledger.ts'
 import { normalizeRole, resolvePersonaIdentity } from '../oracle-invariants.ts'
 import type { RoleName } from '../oracle-invariants.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
@@ -178,4 +180,23 @@ export function surfaceBindingPersonas(
     ...(w.headers ? { headers: w.headers } : {}),
     ...(w.cookies ? { cookies: w.cookies } : {}),
   }))
+}
+
+/**
+ * C50: vault custody identifiers of a hosted runtime persona for the live role-denial ledger: the RFC 7519 `sub` of
+ * each JWT carried in its configured credential headers (a `cookie` header split into pair values) or cookies.
+ * Opaque credentials attest no identity (fail closed: that persona never anchors a `memberAlive`).
+ */
+export function runtimePersonaCustodyIdentifiers(
+  wire: RuntimePersonaWire | undefined,
+): readonly string[] {
+  if (!wire) return []
+  const creds: string[] = Object.values(wire.cookies ?? {})
+  for (const [name, value] of Object.entries(wire.headers ?? {})) {
+    const key = name.trim().toLowerCase()
+    if (!CREDENTIAL_HEADERS.has(key)) continue
+    if (key !== 'cookie') creds.push(value)
+    else for (const pair of value.split(';')) creds.push(pair.slice(pair.indexOf('=') + 1))
+  }
+  return credentialCustodyIdentifiers(undefined, creds)
 }

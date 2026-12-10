@@ -100,6 +100,7 @@ import {
   inferTenant,
   personaSecretScrubber,
   resolveConfiguredPersona,
+  runtimePersonaCustodyIdentifiers,
   runtimeWebsocketSend,
   surfaceBindingPersonas,
 } from './kovo-scan-runtime-personas.ts'
@@ -418,7 +419,11 @@ export function createKovoScanRuntime(opts: KovoScanRuntimeOptions): HostedKovoS
   const vault = new CapturedWireVault()
   vault.bindRun(runId)
   const seedTemplates: readonly RuntimeWireTemplate[] = [...(opts.seedTemplates ?? [])]
-  const ledger = new LiveRoleDenialLedger({ count: c => bump(c) })
+  const ledger = new LiveRoleDenialLedger({
+    count: c => bump(c),
+    // C50: the run personas' credentials are the ledger's one custody source, as in `run-session.ts`.
+    custodyOf: credKey => runtimePersonaCustodyIdentifiers(personasMap[credKey]),
+  })
   const cookieJars = new Map<string, Map<string, string>>()
   const csrfJars = new Map<string, Map<string, string>>()
   // A round `session` gets its own persona jar pair (snapshot of the persona's live run jars), released at round end.

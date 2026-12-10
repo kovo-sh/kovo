@@ -75,18 +75,24 @@ export interface LiveRoleDenialLedgerOptions {
   readonly maxPairs?: number
   /**
    * C50: broker/vault custody identifiers of a principal `credKey` (`personaCustodyIdentifiers` of the run persona).
-   * The one custody source for every recording path; absent / empty => that principal never has a `memberAlive`.
+   * The one custody source for every recording path (required: every host wiring states its custody source); an empty
+   * list => that principal never has a `memberAlive`.
    */
-  readonly custodyOf?: (credKey: string) => readonly string[]
+  readonly custodyOf: (credKey: string) => readonly string[]
 }
 
-/** C50: vault custody identifiers of a persona: its login identifier and the RFC 7519 `sub` of a JWT credential. */
-export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
-  if (!p) return []
+/**
+ * C50: custody identifiers carried by vault credentials: the login identifier plus the RFC 7519 `sub` of each JWT
+ * credential value (an optional `Bearer ` scheme is stripped). Opaque credentials attest no identity.
+ */
+export function credentialCustodyIdentifiers(
+  login: string | undefined,
+  credentials: readonly (string | undefined)[],
+): readonly string[] {
   const out = new Set<string>()
-  const login = p.loginConfig?.email?.trim()
-  if (login) out.add(login)
-  for (const tok of [p.session?.value, p.secret]) {
+  const id = login?.trim()
+  if (id) out.add(id)
+  for (const tok of credentials) {
     const raw = (tok ?? '').trim()
     const jwt = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw
     if (jwt.split('.').length !== 3) continue
@@ -95,6 +101,12 @@ export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): reado
       out.add(String(sub).trim())
   }
   return Object.freeze([...out].sort())
+}
+
+/** C50: vault custody identifiers of a run persona (login identifier, JWT `sub` of its session / secret). */
+export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
+  if (!p) return []
+  return credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
 }
 
 type MemberClass = 'typed_denied' | 'forbidden' | 'unauth' | 'redirect_away'
@@ -290,10 +302,10 @@ export class LiveRoleDenialLedger {
   private readonly custody = new Map<string, readonly string[]>()
   private seq = 0
 
-  constructor(opts: LiveRoleDenialLedgerOptions = {}) {
+  constructor(opts: LiveRoleDenialLedgerOptions) {
     this.count = opts.count ?? (() => undefined)
     this.maxPairs = Math.min(opts.maxPairs ?? B.maxPairs, B.maxPairs)
-    this.custodyOf = opts.custodyOf ?? (() => [])
+    this.custodyOf = opts.custodyOf
   }
 
   get pairsRecorded(): number {
