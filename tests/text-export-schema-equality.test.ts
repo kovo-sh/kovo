@@ -364,6 +364,30 @@ test('@kernel FP: an owner replaying the attacker query credential never corrobo
   assert.equal(check(owner, terminal(FOREIGN_CSV)), true)
 })
 
+test('@kernel FP (R3-05 c51 review): attacker wire credential or attacker capability under an owner label never corroborates', () => {
+  const base = `org,state,detail\n${OWN},queued,Export queued\n`
+  const denial = `org,state,detail\n${FOREIGN},refused,Zugriff verweigert\n`
+  const term = terminal(denial)
+  // The terminal carries NO wire provenance; the owner-labelled read's signed wire credential names the attacker.
+  const wire = { personaHandle: ATTACKER.handle, authenticated: true }
+  const relabelled = ownerRead(denial, CSV, { wireCredentialProvenance: wire })
+  assert.equal(admits(term, [baseline(base), relabelled]), false, 'attacker wire under owner label')
+  const capHandle = 'cap:hop_1:export_sig_tok'
+  const capOwner = ownerRead(denial, CSV, {
+    actor: { handle: capHandle, role: 'member', tenant: FOREIGN, auth: 'bearer' },
+    actorPersona: capHandle,
+  })
+  assert.equal(
+    admits(term, [baseline(base), capOwner]),
+    false,
+    'attacker-derived capability as owner',
+  )
+  // Control: the genuine owner presenting its OWN wire credential still corroborates foreign records.
+  const ownWire = { personaHandle: FOREIGN_OWNER.handle, authenticated: true }
+  const owner = ownerRead(FOREIGN_CSV, CSV, { wireCredentialProvenance: ownWire })
+  assert.equal(admits(terminal(FOREIGN_CSV), [baseline(BASE_CSV), owner]), true)
+})
+
 test('@kernel FP: an owner readback on the own-tenant baseline channel never corroborates (channel separation)', () => {
   const t = terminal(FOREIGN_CSV)
   assert.equal(admits(t, [baseline(BASE_CSV), ownerRead(FOREIGN_CSV)]), true, 'dedicated channel')

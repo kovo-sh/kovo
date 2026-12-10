@@ -384,10 +384,14 @@ function isOwnerCorroborated(
     const oSegs = pathSegmentsOf(o, canon)
     if (!oSegs || oSegs.length !== tSegs.length || oSegs.some((s, i) => s !== tSegs[i])) continue
     const op = extractActorProfile(o, canon)
-    if (!op.authenticated || !op.handle || op.handle === termActor.handle) continue
+    // Pre-seeded persona only: a capability actor is an attacker-derived credential, never an owner.
+    if (!op.authenticated || !op.handle || op.handle.startsWith('cap:')) continue
+    if (op.handle === termActor.handle) continue
     // Mirror principal: same role (a lower-role owner's denial is no corroboration), never the attacker's credential.
     if (!op.role || op.role !== termActor.role) continue
-    if (termActor.wireHandle && op.wireHandle === termActor.wireHandle) continue
+    // Wire credential must be the owner's own (a mislabelled attacker credential replays the denial row).
+    if ((op.wireHandle && op.wireHandle !== op.handle) || op.handle === termActor.wireHandle)
+      continue
     if (!swappedForeign.has(op.tenant) || ownTenants.has(op.tenant)) continue
     if ([...queryCredentialValues(o)].some(v => termCreds.has(v))) continue
     const oExport = structuredTextExportOf(o)

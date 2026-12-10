@@ -722,6 +722,7 @@
     "kco-cross-origin-control-idp-vs-edge-fp",
     "kco-neon-readonly-directory-single-object-fp",
     "kco-readonly-directory-mutation-fp",
+    "kcsv-foreign-path-attacker-capability-owner-label-denial-row-fp",
     "kcsv-foreign-path-lower-role-owner-denial-row-fp",
     "kcsv-foreign-path-query-mismatch-baseline-fp",
     "kcsv-foreign-path-same-role-owner-url-replay-denial-row-fp",
