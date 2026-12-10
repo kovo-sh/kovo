@@ -655,7 +655,10 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     assert.ok(msFull.stderr.includes('FORCED_FULL_HIT_SENTINEL'), `expected sentinel hit under merge-stream --full:\n${msFull.stderr}`)
   })
 
-  test('5. Seeded tsc --incremental caches cleanly across worktrees, stays invisible to git status, catches type errors, and refreshes atomically on main/merge-stream PASS', async (t) => {
+  // Six sequential gate subprocesses (4x worker-gate.sh + 2x merge-stream.sh, each running tsc) chained
+  // through one seed cache: ~12s idle but >25s under a loaded merge gate, so it carries its own budget
+  // below the 55s per-file ceiling instead of the default 25s per-case cap.
+  test('5. Seeded tsc --incremental caches cleanly across worktrees, stays invisible to git status, catches type errors, and refreshes atomically on main/merge-stream PASS', { timeout: 50_000 }, async (t) => {
     const { repo, git } = createMiniGateRepo(t)
     const cacheDir = makeTempDir(t, 'kovo-tsc-cache-')
     const cacheFile = join(cacheDir, 'main.tsbuildinfo')
