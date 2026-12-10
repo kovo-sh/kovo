@@ -35,31 +35,9 @@ test('Cut 3e: bare browser_chain is retired with zero browser execution', async 
   let browserCalls = 0
   const broker = new RequestBroker({ transport: async () => ({ status: 200, headers: {}, body: 'ok' }) })
   const fakeBrowser = {
-    async runBrowserSession(steps: Array<{ role: string; canaryToken?: string }>) {
+    async visitPage() {
       browserCalls += 1
-      const isProbe = steps.some(s => s.role === 'probe')
-      return [{
-        origin,
-        finalUrl: `${origin}/vuln`,
-        title: 'ok',
-        status: 200,
-        domSnippet: '',
-        links: [],
-        forms: [],
-        xhrRequests: [],
-        blockedOrigins: [],
-        consoleMessages: [],
-        postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false },
-        cookieNames: [],
-        localStorageKeys: [],
-        sessionStorageKeys: [],
-        // The probe executes the canary (verifier-owned window flag); a sink write alone is not execution.
-        canaryCheck: isProbe
-          ? { token: steps[0]?.canaryToken ?? null, triggered: true, detail: 'DOM execution canary flag observed on window.' }
-          : { token: steps[0]?.canaryToken ?? null, triggered: false, detail: null },
-        domSinkTraces: isProbe ? [{ sink: 'innerHTML', preview: String(steps[0]?.canaryToken ?? ''), containsCanary: true, atMs: 1 }] : [],
-        exchangeIds: [],
-      }]
+      throw new Error('a retired browser_chain spec must never drive the browser')
     },
   }
   const steps = [

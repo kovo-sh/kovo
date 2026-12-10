@@ -81,10 +81,8 @@ import type {
   InlineVerifyFeedback,
   RoleAffinity,
   V4BrokerContract,
-  V4BrowserSessionStep,
   V4LabConfig,
   V4LabTargetHandle,
-  V4ScopedBrowserContract,
   V4StoreContract,
 } from './v4-tier-helpers.ts'
 
@@ -521,7 +519,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.equal(fx.requests.at(-1)!.headers['x-csrf-token'], undefined)
   })
 
-  // --- Feature 5: Persistent PlaywrightContext/Page (runBrowserSession) ---
+  // --- Feature 5: browser_chain step schema ---
 
   test('T1-05a: browserChainReplaySpecSchema allows omitted pathAndQuery on step >= 2 with reusePage', () => {
     const parsed = browserChainReplaySpecSchema.safeParse({
@@ -548,86 +546,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       ],
     } as unknown)
     assert.equal(parsed.success, false)
-  })
-
-  test('T1-05c: runBrowserSession resets DOM and localStorage when resetContext: true', async (t) => {
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      if (req.url === '/set') {
-        res.end('<html><body><div id="res">set</div><script>localStorage.setItem("stepKey", "secret_s1");</script></body></html>')
-        return
-      }
-      res.end('<html><body><div id="res"></div><script>document.getElementById("res").textContent = "val=" + (localStorage.getItem("stepKey") || "CLEAN");</script></body></html>')
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const steps: V4BrowserSessionStep[] = [
-      { id: 's1', role: 'probe', description: 'Set storage', origin: fx.origin, pathAndQuery: '/set', action: 'navigate', builtinCheck: 'storage_keys' },
-      { id: 's2', role: 'probe', description: 'Reset context', origin: fx.origin, pathAndQuery: '/check', resetContext: true, action: 'navigate', builtinCheck: 'storage_keys' },
-    ]
-    const results = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession(steps, makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(results.length, 2)
-    assert.ok(Array.isArray(results[0].localStorageKeys) && (results[0].localStorageKeys as string[]).includes('stepKey'))
-    assert.ok(String(results[1].domSnippet ?? '').includes('val=CLEAN'))
-    assert.ok(!(results[1].localStorageKeys as string[] | undefined ?? []).includes('stepKey'))
-  })
-
-  test('T1-05d: runBrowserSession automatically resets context on groupRole transition control <-> probe', async (t) => {
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      if (req.url === '/set') {
-        res.end('<html><body><div id="res">set</div><script>localStorage.setItem("stepKey", "secret_s1");</script></body></html>')
-        return
-      }
-      res.end('<html><body><div id="res"></div><script>document.getElementById("res").textContent = "val=" + (localStorage.getItem("stepKey") || "CLEAN");</script></body></html>')
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const results = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 'c1', role: 'control', description: 'Control set', origin: fx.origin, pathAndQuery: '/set', action: 'navigate', builtinCheck: 'storage_keys' },
-        { id: 'p1', role: 'probe', description: 'Probe check', origin: fx.origin, pathAndQuery: '/check', action: 'navigate', builtinCheck: 'storage_keys' },
-      ], makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(results.length, 2)
-    assert.ok(Array.isArray(results[0].localStorageKeys) && (results[0].localStorageKeys as string[]).includes('stepKey'))
-    assert.ok(String(results[1].domSnippet ?? '').includes('val=CLEAN'))
-    assert.ok(!(results[1].localStorageKeys as string[] | undefined ?? []).includes('stepKey'))
-  })
-
-  test('T1-05e: runBrowserSession resets context when persona changes between steps', async (t) => {
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      if (req.url === '/set') {
-        res.end('<html><body><div id="res">set</div><script>localStorage.setItem("stepKey", "secret_s1");</script></body></html>')
-        return
-      }
-      res.end('<html><body><div id="res"></div><script>document.getElementById("res").textContent = "val=" + (localStorage.getItem("stepKey") || "CLEAN");</script></body></html>')
-    })
-    const { storage } = makeStore(t)
-    const { personaMap } = await setupApprovedRun(storage, {
-      seeds: [fx.origin],
-      personas: [
-        { handle: 'p_one', roleLabel: 'A', authKind: 'bearer', secret: 'tok-p1' },
-        { handle: 'p_two', roleLabel: 'B', authKind: 'bearer', secret: 'tok-p2' },
-      ],
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const results = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 's1', role: 'probe', description: 'Persona A', origin: fx.origin, pathAndQuery: '/set', persona: 'p_one', action: 'navigate', builtinCheck: 'storage_keys' },
-        { id: 's2', role: 'probe', description: 'Persona B', origin: fx.origin, pathAndQuery: '/check', persona: 'p_two', action: 'navigate', builtinCheck: 'storage_keys' },
-      ], makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(results.length, 2)
-    assert.ok(Array.isArray(results[0].localStorageKeys) && (results[0].localStorageKeys as string[]).includes('stepKey'))
-    assert.ok(String(results[1].domSnippet ?? '').includes('val=CLEAN'))
-    assert.ok(!(results[1].localStorageKeys as string[] | undefined ?? []).includes('stepKey'))
-    assert.equal(fx.requests[0]?.headers.authorization, 'Bearer tok-p1')
-    assert.equal(fx.requests[1]?.headers.authorization, 'Bearer tok-p2')
   })
 
   // --- Feature 6: Broker-Side Auth-Mutation Primitives ---
@@ -2600,86 +2518,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       }, grant, AbortSignal.timeout(5000))
       assert.equal(post.status, 200)
     })
-  })
-
-  // --- Feature 5: Persistent PlaywrightContext/Page (runBrowserSession) ---
-
-  test('T2-05a: runBrowserSession fill -> click preserves JS memory & localStorage state across steps', async (t) => {
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body>
-        <input id="name" /><button id="go" onclick="document.getElementById('out').textContent = 'hi:' + document.getElementById('name').value">Go</button>
-        <div id="out"></div>
-      </body></html>`)
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 's1', role: 'probe', description: 'Fill name', origin: fx.origin, pathAndQuery: '/', action: 'fill', selector: '#name', value: 'wizard-user' },
-        { id: 's2', role: 'probe', description: 'Click go', origin: fx.origin, reusePage: true, action: 'click', selector: '#go' },
-      ], makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(res.length, 2)
-    assert.match(JSON.stringify(res[1]), /hi:wizard-user/)
-  })
-
-  test('T2-05b: runBrowserSession wait_for_xhr captures async XHR response on persistent page', async (t) => {
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      if (req.url === '/api/state') {
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ asyncState: 'ready-42' }))
-        return
-      }
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body><button id="load" onclick="fetch('/api/state')">Load</button></body></html>`)
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 's1', role: 'probe', description: 'Open', origin: fx.origin, pathAndQuery: '/', action: 'navigate' },
-        { id: 's2', role: 'probe', description: 'Trigger XHR', origin: fx.origin, reusePage: true, action: 'click', selector: '#load' },
-        { id: 's3', role: 'probe', description: 'Wait XHR', origin: fx.origin, reusePage: true, action: 'wait_for_xhr', urlPattern: '/api/state' },
-      ], makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(res.length, 3)
-  })
-
-  test('T2-05c: runBrowserSession routes 100% subrequests through RequestBroker and blocks third-party origins', async (t) => {
-    const tp = await startHttpFixture(t, (_req, _b, res) => res.end('alert(1)'))
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end(`<html><body><script src="${tp.origin}/evil.js"></script>ok</body></html>`)
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 's1', role: 'probe', description: 'Load page', origin: fx.origin, pathAndQuery: '/', action: 'navigate' },
-      ], makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.equal(tp.requests.length, 0)
-  })
-
-  test('T2-05d: runBrowserSession stores Set-Cookie in broker jar and never exposes raw cookie in step results', async (t) => {
-    const secretCookie = 'BROWSER_JAR_SECRET_7788'
-    const fx = await startHttpFixture(t, (req, _b, res) => {
-      if (req.url === '/login') {
-        res.setHeader('Set-Cookie', `bsid=${secretCookie}; HttpOnly; Path=/`)
-      }
-      res.setHeader('Content-Type', 'text/html')
-      res.end('<html><body>logged</body></html>')
-    })
-    const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false })) as unknown as V4ScopedBrowserContract
-    const runSession = requireMethod<V4ScopedBrowserContract['runBrowserSession']>(browser, 'runBrowserSession', 'ScopedBrowser')
-    const results = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-      runSession([
-        { id: 's1', role: 'probe', description: 'Login', origin: fx.origin, pathAndQuery: '/login', action: 'navigate' },
-        { id: 's2', role: 'probe', description: 'Next', origin: fx.origin, pathAndQuery: '/dash', action: 'navigate' },
-      ], makeLabGrant(fx.origin), AbortSignal.timeout(30_000)),
-    )
-    assert.ok(!JSON.stringify(results).includes(secretCookie))
   })
 
   // --- Feature 6: Broker-Side Auth-Mutation Primitives ---

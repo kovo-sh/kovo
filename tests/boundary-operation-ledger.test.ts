@@ -287,7 +287,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.match(affordanceFingerprint(['admin', APP, '/x', '#/tab']), /^[0-9a-f]{16}$/)
   })
 
-  test('ScopedBrowser pooled, inspect, and session contexts each install exactly ONE route handler: the WireTap', async t => {
+  test('ScopedBrowser pooled and inspect contexts each install exactly ONE route handler: the WireTap', async t => {
     const contexts: Array<{ patterns: string[]; scripts: string[]; handler?: (route: WireTapRoute) => Promise<void> | void }> = []
     const fakeBrowser = {
       newContext: async () => {
@@ -311,8 +311,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     const signal = () => AbortSignal.timeout(5_000)
     await assert.rejects(scoped.visitPages([{ origin: APP, pathAndQuery: '/pooled', runId }], grant, signal()), /stop-after-route-install/)
     await assert.rejects(scoped.visitPage({ origin: APP, pathAndQuery: '/inspect', runId }, grant, signal()), /stop-after-route-install/)
-    await assert.rejects(scoped.runBrowserSession([{ id: 's1', role: 'control', origin: APP, pathAndQuery: '/session', runId }], grant, signal()), /stop-after-route-install/)
-    assert.equal(contexts.length, 3)
+    assert.equal(contexts.length, 2)
     for (const ctx of contexts) {
       assert.deepEqual(ctx.patterns, ['**/*'], 'exactly one route handler per context')
       assert.equal(ctx.scripts.filter(s => s === routerTrailInitScript).length, 1, 'the route handler is the WireTap (router capture installed with it)')
