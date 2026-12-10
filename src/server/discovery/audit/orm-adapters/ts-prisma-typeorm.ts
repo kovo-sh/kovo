@@ -7,12 +7,13 @@
 import ts from 'typescript'
 import type { DataAccessObligationScanBudgets } from '../../../run-safety-budgets.ts'
 import {
-  balancedSlice, enclosingJsDeclaration, enclosingSymbolAt, fieldStem, identifiersIn,
-  hasIdPredicate, hasPostFetchTenantCheck, isFkLikeField, isRawRequestPayload,
-  isSecondaryFkStem, lineIndexer, memberNamesOf, obligationId, tenantFieldNames, tenantStemOf, tenantStemsOfNames,
-  verifiedSecondaryReference, type AdapterObligationResult, type DataAccessObligation, type OrmAccessSite,
+  clipFileObligations, balancedSlice, enclosingJsDeclaration, enclosingSymbolAt, fieldStem, identifiersIn, hasIdPredicate,
+  isFkLikeField, isRawRequestPayload, isSecondaryFkStem, lineIndexer, memberNamesOf, obligationId, tenantFieldNames,
+  tenantStemOf, tenantStemsOfNames, type AdapterObligationResult, type DataAccessObligation, type OrmAccessSite,
   type OrmObligationAdapter, type RepoSourceFile, type RepoSourceIndex, type SchemaTenantKeys, type TenantModelInfo
 } from '../data-access-obligations.ts'
+import { hasPostFetchTenantCheck, verifiedSecondaryReference } from '../post-fetch-guard-shape.ts'
+import { callerParamNames, isCallerInputRef } from '../privilege-tier-lattice.ts'
 import { declarationBody, type FieldAuthorityFact, type FieldAuthorityTruncationSink } from '../restricted-field-premises.ts'
 
 const JS_EXTS: ReadonlySet<string> = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
@@ -28,8 +29,6 @@ const TYPEORM_OPS: Readonly<Record<string, Op>> = {
   findOne: 'read', findOneBy: 'read', findOneOrFail: 'read', findOneByOrFail: 'read', findBy: 'read', find: 'read',
   update: 'write', save: 'write', delete: 'delete', softDelete: 'delete', remove: 'delete',
 }
-const SESSION_VALUE_TOKENS: readonly string[] = ['session', 'ctx.user', 'ctx.auth', 'auth.', 'currentuser', 'req.user', 'request.user', 'locals.user', 'principal', 'claims', 'viewer']
-const CALLER_VALUE_TOKENS: readonly string[] = ['input', 'body', 'args', 'params', 'payload', 'dto', 'data', 'values', 'form', 'query', 'variables']
 
 const isIdentChar = (c: string | undefined): boolean => !!c && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$')
 
@@ -194,7 +193,7 @@ function emitAccess(ctx: FileCtx, model: string, op: string, opKind: Op, callIdx
   const windowText = ctx.lines.slice(Math.max(0, sym.line - 1), line).join('\n')
   const spread = data.kind === 'object' ? [...data.text.matchAll(/\.\.\.\s*([A-Za-z_$][\w$.]*)/g)].map(m => m[1]!) : [data.text.trim()]
   // Variable-held DTOs (`...parsedInput`, `data: updatedObj`) carry every caller key of the handler's input schema.
-  const dtoKeys = spread.some(s => callerDerived(s, windowText)) ? (enclosingJsDeclaration(ctx.lines, line)?.inputKeys ?? []) : []
+  const dtoKeys = spread.some(s => callerValue(s, windowText)) ? (enclosingJsDeclaration(ctx.lines, line)?.inputKeys ?? []) : []
   secondaryFkBindings(ctx, info?.model ?? model, data.kind === 'object' ? data.text : '', line, sym.name, windowText, dtoKeys)
   const raw = data.kind === 'expr' ? isRawRequestPayload(data.text) : spread.some(isRawRequestPayload) || data.text.includes('...req.body')
   const loose = spread.some(s => ctx.tainted.has(s.split('.')[0]!))
@@ -213,26 +212,32 @@ function bindingNames(n: ts.BindingName, out: Set<string>): void {
   else for (const el of n.elements) if (!ts.isOmittedExpression(el)) bindingNames(el.name, out)
 }
 /**
- * Caller-derived (AST, no name vocabulary): the expression root is a parameter binding of a function in the handler
- * window (`async ({ parsedInput }) =>`, `(dto: Dto)`), or a local whose initializer references one or a raw request
- * payload (`const obj = { ...parsedInput }`), transitively in declaration order.
+ * Caller-supplied value (AST caller taint, no name vocabulary): `expr` is evaluated at the end of the handler window, where
+ * the window's entry parameters bind caller data per the shared {@link callerParamNames} (a destructured `{ ctx, input }`
+ * taints only its input containers) and locals initialized from a tainted name or a raw request payload inherit it, in
+ * declaration order. The value is caller input per the shared {@link isCallerInputRef} (a principal / context reference
+ * such as `ctx.session.user.orgId` or an envelope's server-populated `req.user.orgId` never is).
  */
-function callerDerived(expr: string, windowText: string): boolean {
-  const root = (expr.split('.')[0] ?? '').trim()
-  if (!root) return false
-  const sf = ts.createSourceFile('window.tsx', windowText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const callers = new Set<string>()
-  const refsCaller = (n: ts.Node): boolean =>
-    (ts.isIdentifier(n) && callers.has(n.text)) || ts.forEachChild(n, refsCaller) === true
+function callerValue(expr: string, windowText: string): boolean {
+  if (isRawRequestPayload(expr)) return true
+  const sf = ts.createSourceFile('window.tsx', `${windowText}\n;(${expr});`, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const tainted = new Set<string>()
+  let target: ts.Expression | undefined
+  const refsTainted = (n: ts.Node): boolean => (ts.isIdentifier(n) && tainted.has(n.text)) || ts.forEachChild(n, refsTainted) === true
   const visit = (n: ts.Node): void => {
-    if (ts.isParameter(n)) bindingNames(n.name, callers)
+    if (ts.isParameter(n)) for (const name of callerParamNames(n)) tainted.add(name)
     else if (ts.isVariableDeclaration(n) && n.initializer
-      && (refsCaller(n.initializer) || isRawRequestPayload(n.initializer.getText(sf)))) bindingNames(n.name, callers)
+      && (refsTainted(n.initializer) || isRawRequestPayload(n.initializer.getText(sf)))) bindingNames(n.name, tainted)
+    if (ts.isExpressionStatement(n) && n.getStart(sf) > windowText.length) target = n.expression
     ts.forEachChild(n, visit)
   }
   visit(sf)
-  return callers.has(root)
+  return target !== undefined && isCallerInputRef(target, tainted)
 }
+
+/** Reference values of a nested relation-write object body (`id: input.envId`, shorthand `id`). */
+const nestedValues = (body: string): string[] =>
+  body.split(',').map(p => (p.includes(':') ? p.slice(p.indexOf(':') + 1) : p).trim()).filter(Boolean)
 
 function secondaryFkBindings(
   ctx: FileCtx, model: string, dataText: string, line: number, symbol: string, windowText: string, dtoKeys: readonly string[] = [],
@@ -248,18 +253,15 @@ function secondaryFkBindings(
     ...dataText.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*\{\s*(?:connect\s*:\s*\[|set\s*:\s*\[?|connectOrCreate\s*:)\s*\{([^}]*)\}/g),
   ]
   for (const m of nested) {
-    const stem = fieldStem(m[1]!), value = m[2]!.toLowerCase()
-    if (!isSecondaryFkStem(stem, ctx.keys) || SESSION_VALUE_TOKENS.some(t => value.includes(t))) continue
+    const stem = fieldStem(m[1]!)
+    if (!isSecondaryFkStem(stem, ctx.keys) || !nestedValues(m[2]!).some(v => callerValue(v, windowText))) continue
     if (!flagged.includes(m[1]!) && !verifiedSecondaryReference(windowText, stem, `${m[1]}Id`)) flagged.push(m[1]!)
   }
   for (const key of objectLiteralKeys(dataText)) {
     if (!isFkLikeField(key) || flagged.includes(key)) continue
     const stem = fieldStem(key), v = propValue(dataText, key)
     if (!v || v.kind !== 'expr' || !isSecondaryFkStem(stem, ctx.keys)) continue
-    const value = v.text.toLowerCase()
-    if (SESSION_VALUE_TOKENS.some(t => value.includes(t))) continue
-    const callerSupplied = value === key.toLowerCase() || CALLER_VALUE_TOKENS.some(t => value.startsWith(`${t}.`) || value.includes(`.${t}.`)) || isRawRequestPayload(v.text)
-    if (callerSupplied && !verifiedSecondaryReference(windowText, stem, key)) flagged.push(key)
+    if (callerValue(v.text, windowText) && !verifiedSecondaryReference(windowText, stem, key)) flagged.push(key)
   }
   if (flagged.length === 0) return
   ctx.obligations.push({
@@ -395,7 +397,8 @@ export const tsPrismaTypeormAdapter: OrmObligationAdapter = {
   },
   collectObligations(_repoRoot: string, keys: SchemaTenantKeys, index: RepoSourceIndex, budgets: DataAccessObligationScanBudgets): AdapterObligationResult {
     const obligations: DataAccessObligation[] = [], sites: OrmAccessSite[] = []
-    if (keys.models.size === 0) return { obligations, sites }
+    let dropped = 0
+    if (keys.models.size === 0) return { obligations, sites, obligationsDropped: dropped }
     for (const f of index.files) {
       if (!JS_EXTS.has(f.ext)) continue
       const before = obligations.length
@@ -404,9 +407,9 @@ export const tsPrismaTypeormAdapter: OrmObligationAdapter = {
       scanPrisma(ctx)
       if (f.text.includes('Repository<') || f.text.includes('getRepository') || f.text.includes('@InjectRepository(')) scanTypeorm(ctx)
       if (f.text.includes('.where(')) scanDrizzle(ctx)
-      if (obligations.length - before > budgets.maxSitesPerFile) obligations.splice(before + budgets.maxSitesPerFile)
+      dropped += clipFileObligations(obligations, before, budgets.maxSitesPerFile)
     }
-    return { obligations, sites }
+    return { obligations, sites, obligationsDropped: dropped }
   },
 }
 

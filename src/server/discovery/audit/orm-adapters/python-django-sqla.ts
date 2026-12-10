@@ -6,12 +6,12 @@
  */
 import { FIELD_AUTHORITY_SCAN_BUDGETS, type DataAccessObligationScanBudgets } from '../../../run-safety-budgets.ts'
 import {
-  balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, hasPostFetchTenantCheck, identifierAt, isFkLikeField,
+  clipFileObligations, balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, identifierAt, isFkLikeField,
   isRawRequestPayload, isSecondaryFkStem, lineIndexer, memberNamesOf, obligationId, tenantFieldNames, tenantStemOf,
-  tenantStemsOfNames, verifiedSecondaryReference, wordOccurrences, type AdapterObligationResult, type DataAccessObligation,
-  type OrmAccessSite, type OrmObligationAdapter, type RepoSourceFile, type RepoSourceIndex, type SchemaTenantKeys,
-  type TenantModelInfo
+  tenantStemsOfNames, wordOccurrences, type AdapterObligationResult, type DataAccessObligation, type OrmAccessSite,
+  type OrmObligationAdapter, type RepoSourceFile, type RepoSourceIndex, type SchemaTenantKeys, type TenantModelInfo
 } from '../data-access-obligations.ts'
+import { hasPostFetchTenantCheck, verifiedSecondaryReference } from '../post-fetch-guard-shape.ts'
 import type { FieldAuthorityFact, FieldAuthorityTruncationSink } from '../restricted-field-premises.ts'
 
 type Op = OrmAccessSite['op']
@@ -21,8 +21,35 @@ const FIELD_CALL_PREFIXES: readonly string[] = ['models.', 'Column(', 'db.Column
 const DJANGO_OPS: Readonly<Record<string, Op>> = {
   get: 'read', filter: 'read', exclude: 'read', first: 'read', update: 'write', delete: 'delete', get_or_create: 'write', update_or_create: 'write', create: 'write',
 }
-const CALLER_PY_TOKENS: readonly string[] = ['request.data', 'request.POST', 'request.json', 'request.get_json', 'request.form', 'payload.', 'body.', 'data[', 'data.get(', 'validated_data', 'params[', 'params.get(', 'kwargs[', 'dto.', 'schema.']
-const SESSION_PY_TOKENS: readonly string[] = ['request.user', 'current_user', 'g.user', 'self.request.user', 'user.organization', 'request.tenant', 'request.org', 'auth.']
+/** Dotted reference chains (`request.data`, `payload.env_id`, `serializer.validated_data`) outside string literals. */
+const PY_CHAIN_RE = /(?<![\w.'"])([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)/g
+
+/**
+ * Caller-supplied Python value by provenance (the lexical mirror of the TS `isCallerInputRef` taint, no name vocabulary):
+ * a raw request payload, or a chain rooted at a caller-tainted name with at most one member hop (`payload.env_id`,
+ * `data.get(..)`, `kwargs[..]`). Deeper chains off a tainted envelope (`request.user.org_id`) are server-populated
+ * principal / context state, and untainted roots (`self`, imports, module globals) are never caller data.
+ */
+function pyCallerValue(value: string, tainted: ReadonlySet<string>): boolean {
+  if (isRawRequestPayload(value)) return true
+  for (const m of value.matchAll(PY_CHAIN_RE)) if (tainted.has(m[1]!) && m[2]!.split('.').length <= 2) return true
+  return false
+}
+
+/** Caller-tainted names of a Python handler window: `def` parameters (minus `self` / `cls`), then caller-fed locals. */
+function pyCallerTaint(windowText: string): Set<string> {
+  const tainted = new Set<string>()
+  for (const m of windowText.matchAll(/\bdef\s+\w+\s*\(/g)) {
+    for (const p of balancedSlice(windowText, (m.index ?? 0) + m[0].length - 1).split(',')) {
+      const name = identifierAt(p.trim().replace(/^\*+/, ''), 0)
+      if (name && name !== 'self' && name !== 'cls') tainted.add(name)
+    }
+  }
+  for (const m of windowText.matchAll(/^[ \t]*([A-Za-z_][\w, \t]*?)[ \t]*=(?!=)([^\n]*)/gm)) {
+    if (pyCallerValue(m[2]!, tainted)) for (const t of m[1]!.split(',')) if (t.trim()) tainted.add(t.trim())
+  }
+  return tainted
+}
 
 /** `name=` keyword arguments (never `==`) in a call-argument text, any depth. */
 function kwargNames(args: string): string[] {
@@ -163,11 +190,11 @@ function writeBindings(ctx: PyCtx, model: string, op: string, idx: number, args:
   const info = ctx.keys.models.get(model.toLowerCase())
   const line = ctx.at(idx), sym = enclosingSymbolAt(ctx.lines, line, 'py')
   const windowText = ctx.lines.slice(Math.max(0, sym.line - 1), line).join('\n')
-  const flagged: string[] = []
+  const flagged: string[] = [], tainted = pyCallerTaint(windowText)
   for (const name of kwargNames(args)) {
     const stem = fieldStem(name), value = kwargValue(args, name) ?? ''
-    if (!isSecondaryFkStem(stem, ctx.keys) || SESSION_PY_TOKENS.some(t => value.includes(t))) continue
-    if (CALLER_PY_TOKENS.some(t => value.includes(t)) && !verifiedSecondaryReference(windowText, stem, name)) flagged.push(name)
+    if (!isSecondaryFkStem(stem, ctx.keys) || !pyCallerValue(value, tainted)) continue
+    if (!verifiedSecondaryReference(windowText, stem, name)) flagged.push(name)
   }
   const label = info?.model ?? model
   if (flagged.length > 0) {
@@ -227,6 +254,7 @@ export const pythonDjangoSqlaAdapter: OrmObligationAdapter = {
   },
   collectObligations(_repoRoot: string, keys: SchemaTenantKeys, index: RepoSourceIndex, budgets: DataAccessObligationScanBudgets): AdapterObligationResult {
     const obligations: DataAccessObligation[] = [], sites: OrmAccessSite[] = []
+    let dropped = 0
     for (const f of index.files) {
       if (f.ext !== '.py') continue
       const before = obligations.length, ctx: PyCtx = { f, lines: f.text.split('\n'), at: lineIndexer(f.text), keys, obligations, sites }
@@ -236,9 +264,9 @@ export const pythonDjangoSqlaAdapter: OrmObligationAdapter = {
         if (keys.models.has(m[1]!.toLowerCase())) writeBindings(ctx, m[1]!, 'construct', m.index ?? 0, balancedSlice(f.text, (m.index ?? 0) + m[1]!.length))
       }
       if (f.text.includes('extra') || f.text.includes('__all__')) scanPermissive(ctx)
-      if (obligations.length - before > budgets.maxSitesPerFile) obligations.splice(before + budgets.maxSitesPerFile)
+      dropped += clipFileObligations(obligations, before, budgets.maxSitesPerFile)
     }
-    return { obligations, sites }
+    return { obligations, sites, obligationsDropped: dropped }
   },
 }
 

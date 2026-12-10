@@ -10,11 +10,12 @@
  */
 import { FIELD_AUTHORITY_SCAN_BUDGETS, type DataAccessObligationScanBudgets } from '../../../run-safety-budgets.ts'
 import {
-  balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, hasPostFetchTenantCheck, identifierAt, isFkLikeField,
+  clipFileObligations, balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, identifierAt, isFkLikeField,
   isSecondaryFkStem, lineIndexer, obligationId, tenantFieldNames, tenantStemOf, tenantStemsOfNames, type AdapterObligationResult,
   type DataAccessObligation, type ObligationLanguage, type OrmAccessSite, type OrmObligationAdapter, type RepoSourceFile,
   type RepoSourceIndex, type SchemaTenantKeys, type SymbolStyle, type TenantModelInfo
 } from '../data-access-obligations.ts'
+import { hasPostFetchTenantCheck } from '../post-fetch-guard-shape.ts'
 import { declarationBody, type FieldAuthorityFact, type FieldAuthorityTruncationSink } from '../restricted-field-premises.ts'
 import { phpLaravelEloquentAdapter } from './php-laravel-eloquent.ts'
 
@@ -221,14 +222,15 @@ function scanJava(ctx: ScanCtx, repoEntity: ReadonlyMap<string, string>): void {
 
 function collectFor(index: RepoSourceIndex, keys: SchemaTenantKeys, budgets: DataAccessObligationScanBudgets, exts: readonly string[], scan: (ctx: ScanCtx) => void, language: ObligationLanguage, style: SymbolStyle): AdapterObligationResult {
   const obligations: DataAccessObligation[] = [], sites: OrmAccessSite[] = []
-  if (keys.models.size === 0) return { obligations, sites }
+  let dropped = 0
+  if (keys.models.size === 0) return { obligations, sites, obligationsDropped: dropped }
   for (const f of index.files) {
     if (!exts.includes(f.ext)) continue
     const before = obligations.length
     scan(newCtx(f, keys, language, style, obligations, sites))
-    if (obligations.length - before > budgets.maxSitesPerFile) obligations.splice(before + budgets.maxSitesPerFile)
+    dropped += clipFileObligations(obligations, before, budgets.maxSitesPerFile)
   }
-  return { obligations, sites }
+  return { obligations, sites, obligationsDropped: dropped }
 }
 
 export const rubyActiveRecordAdapter: OrmObligationAdapter = {

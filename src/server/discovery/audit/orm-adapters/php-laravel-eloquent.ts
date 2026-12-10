@@ -12,10 +12,12 @@
  */
 import type { DataAccessObligationScanBudgets } from '../../../run-safety-budgets.ts'
 import {
-  balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, hasPostFetchTenantCheck, isFkLikeField, isSecondaryFkStem, lineIndexer,
-  obligationId, tenantFieldNames, tenantStemOf, tenantStemsIn, tenantStemsOfNames, verifiedSecondaryReference, type AdapterObligationResult,
-  type DataAccessObligation, type OrmAccessSite, type OrmObligationAdapter, type RepoSourceFile, type SchemaTenantKeys, type TenantModelInfo
+  clipFileObligations, balancedSlice, enclosingSymbolAt, fieldStem, hasIdPredicate, isFkLikeField, isSecondaryFkStem,
+  lineIndexer, obligationId, tenantFieldNames, tenantStemOf, tenantStemsIn, tenantStemsOfNames, type AdapterObligationResult,
+  type DataAccessObligation, type OrmAccessSite, type OrmObligationAdapter, type RepoSourceFile, type SchemaTenantKeys,
+  type TenantModelInfo
 } from '../data-access-obligations.ts'
+import { hasPostFetchTenantCheck, verifiedSecondaryReference } from '../post-fetch-guard-shape.ts'
 import { declarationBody, type FieldAuthorityFact, type FieldAuthorityTruncationSink } from '../restricted-field-premises.ts'
 
 type Op = OrmAccessSite['op']
@@ -237,16 +239,18 @@ export const phpLaravelEloquentAdapter: OrmObligationAdapter = {
   id: 'php-laravel-eloquent', language: 'php',
   inferSchemaTenantKeys: (_repoRoot, index) => index.files.filter(f => f.ext === '.php').flatMap(phpModels),
   collectObligations: (_repoRoot, keys, index, budgets: DataAccessObligationScanBudgets): AdapterObligationResult => {
-    const obligations: DataAccessObligation[] = [], sites: OrmAccessSite[] = [], php = index.files.filter(f => f.ext === '.php')
-    if (keys.models.size === 0 || php.length === 0) return { obligations, sites }
+    const obligations: DataAccessObligation[] = [], sites: OrmAccessSite[] = []
+    const php = index.files.filter(f => f.ext === '.php')
+    let dropped = 0
+    if (keys.models.size === 0 || php.length === 0) return { obligations, sites, obligationsDropped: dropped }
     const facts = modelFacts(php)
     for (const f of php) {
       const text = maskComments(f.text), lines = text.split('\n'), before = obligations.length
       const symLines = lines.flatMap((l, i) => (/(?:^|\s)function\s+&?\w+\s*\(/.test(l) ? [i + 1] : []))
       scanPhp({ f, text, lines, at: lineIndexer(text), keys, facts, symLines, obligations, sites })
-      if (obligations.length - before > budgets.maxSitesPerFile) obligations.splice(before + budgets.maxSitesPerFile)
+      dropped += clipFileObligations(obligations, before, budgets.maxSitesPerFile)
     }
-    return { obligations, sites }
+    return { obligations, sites, obligationsDropped: dropped }
   },
 }
 
