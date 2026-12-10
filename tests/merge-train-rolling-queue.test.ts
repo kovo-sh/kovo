@@ -149,6 +149,34 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
     )
   })
 
+  test('fix-on-sight: a failed (branch, sha) re-queues only once main has advanced', t => {
+    const file = join(tmp(t, 'kovo-mtq-m-'), 'merge-train-queue.json')
+    const ticket = (mainSha: string) => ({ branch: 'agents/f', sha: fakeSha(7), mainSha })
+    q.enqueueBranch(ticket(fakeSha(100)), { file })
+    const claimed = q.dequeueReadyBatch({ file })
+    const s = q.applyBatchResults(claimed, [{ branch: 'agents/f', status: 'GATE_FAILED' }], {
+      file,
+      mainSha: fakeSha(100),
+    })
+    assert.deepEqual(s.failed, ['agents/f'])
+    assert.equal(q.readQueue(file).entries[0].failedMainSha, fakeSha(100))
+    const same = q.enqueueBranch(ticket(fakeSha(100)), { file })
+    assert.equal(same.enqueued, false)
+    assert.equal(same.state, 'failed')
+    assert.equal(q.dequeueReadyBatch({ file }).length, 0)
+    const moved = q.enqueueBranch(ticket(fakeSha(101)), { file })
+    assert.equal(moved.enqueued, true)
+    assert.equal(moved.state, 'queued')
+    assert.equal(moved.attempts, 0)
+    assert.equal(moved.failedMainSha, null)
+    assert.deepEqual(
+      q.dequeueReadyBatch({ file }).map((e: { sha: string }) => e.sha),
+      [fakeSha(7)],
+    )
+    assert.equal(q.markFailed('agents/f', fakeSha(7), { file, mainSha: fakeSha(101) }), true)
+    assert.equal(q.enqueueBranch(ticket(fakeSha(101)), { file }).state, 'failed')
+  })
+
   test('SHA-guarded settlement + requeue budget + dead-consumer reclaim', t => {
     const file = join(tmp(t, 'kovo-mtq-g-'), 'merge-train-queue.json')
     q.enqueueBranch({ branch: 'agents/a', sha: fakeSha(1) }, { file })

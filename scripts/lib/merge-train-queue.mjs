@@ -182,8 +182,9 @@ function pidAlive(pid) {
 }
 
 /**
- * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed until the branch
- * moves, so a deterministic failure is never re-gated in a loop); a new SHA re-arms the ticket as `queued`.
+ * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch
+ * and `ticket.mainSha` match the `failedMainSha` it failed on, so a deterministic failure is never re-gated in
+ * a loop); a new branch SHA, or a failed ticket re-enqueued after main advanced, re-arms it as `queued`.
  */
 export function enqueueBranch(
   ticket,
@@ -208,7 +209,11 @@ export function enqueueBranch(
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
-      return { ...cur, enqueued: false }
+      const mainMoved = SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
+      if (cur.state !== 'failed' || !mainMoved) return { ...cur, enqueued: false }
+      Object.assign(cur, { state: 'queued', attempts: 0, status: null, reason: '', logPath: null })
+      Object.assign(cur, { failedMainSha: null, claimedBy: null, claimedAt: null, updatedAt: at })
+      return { ...cur, enqueued: true }
     }
     const entry = {
       branch,
@@ -361,12 +366,9 @@ export function markLanded(branch, sha, { file = queuePath(), landedSha = '' } =
   return withQueue(file, q => settle(q, branch, sha, { state: 'landed', status: 'MERGED', reason }))
 }
 
-export function markFailed(
-  branch,
-  sha,
-  { file = queuePath(), status = 'FAILED', reason = '' } = {},
-) {
-  return withQueue(file, q => settle(q, branch, sha, { state: 'failed', status, reason }))
+export function markFailed(branch, sha, { file = queuePath(), status = 'FAILED', reason = '', mainSha }) {
+  const patch = { state: 'failed', status, reason, failedMainSha: mainSha }
+  return withQueue(file, q => settle(q, branch, sha, patch))
 }
 
 function verdictPatch(r, attempts) {
@@ -391,7 +393,7 @@ function verdictPatch(r, attempts) {
  * MERGED/NOOP -> landed; conflict / base-moved / gate-unavailable -> re-queued (until MAX_ATTEMPTS);
  * red-main / dry-run -> re-queued without spending an attempt; everything else -> failed.
  */
-export function applyBatchResults(claimed, results, { file = queuePath() } = {}) {
+export function applyBatchResults(claimed, results, { file = queuePath(), mainSha }) {
   const byBranch = new Map((results || []).map(r => [r.branch, r]))
   return withQueue(file, q => {
     const out = { landed: [], requeued: [], failed: [], stale: [] }
@@ -403,6 +405,7 @@ export function applyBatchResults(claimed, results, { file = queuePath() } = {})
       const cur = q.entries.find(x => x.branch === c.branch)
       const attempts = cur ? cur.attempts || 0 : 0
       const [patch, bucket] = verdictPatch(r, attempts)
+      patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
       if (settle(q, c.branch, c.sha, patch)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
@@ -427,6 +430,7 @@ function gitOut(repo, args) {
   return { ok: r.status === 0, out: (r.stdout || '').trim() }
 }
 
+const mainHead = repo => gitOut(repo, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).out
 const isKernelPath = path => path === KERNEL_MANIFEST_REL || path.startsWith('src/server/kernel/')
 function changedPaths(repo, range) {
   const diff = gitOut(repo, ['diff', '--name-only', '--no-renames', '-z', range])
@@ -669,7 +673,7 @@ export async function drainRollingTrain(opts, deps) {
     if (existsSync(deps.redLock))
       return { status: 'BLOCKED_RED_LOCK', redLock: describeRedLock(deps.redLock), cycles }
     for (const e of deps.discover ? deps.discover() : [])
-      enqueueBranch({ branch: e.branch, sha: e.head }, { file: deps.file })
+      enqueueBranch({ branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) }, { file: deps.file })
     const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, opts.lockWait || 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
     let r
@@ -822,7 +826,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
       const skipPreflightReview = !preflightVerified && isNonKernelBranch(repo, 'main', sha)
       const ticket = enqueueBranch(
-        { branch, sha, stream, preflightVerified, skipPreflightReview },
+        { branch, sha, stream, preflightVerified, skipPreflightReview, mainSha: mainHead(repo) },
         { file },
       )
       pins.set(branch, sha)
@@ -877,6 +881,7 @@ export async function cli(argv) {
       preflightVerified: o.preflightVerified,
       skipPreflightReview: o.skipPreflightReview,
       opusReviewSha: o['opus-review-sha'],
+      mainSha: mainHead(repo),
     }
     const r = enqueueBranch(ticket)
     process.stdout.write(`${JSON.stringify(r)}\n`)

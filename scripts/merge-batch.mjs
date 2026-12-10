@@ -774,7 +774,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     releaseClaims(claimed, queueOpts)
     throw err
   }
-  return { ...s, queue: { dequeued: claimed.length, settled: applyBatchResults(claimed, s.results, queueOpts) } }
+  return { ...s, queue: { dequeued: claimed.length, settled: applyBatchResults(claimed, s.results, { ...queueOpts, mainSha: s.baseSha }) } }
 }
 
 async function main(argv) {
