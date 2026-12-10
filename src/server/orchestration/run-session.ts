@@ -281,7 +281,6 @@ export function openRunSession(
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
   const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
     ledger: personaLedger,
-    catalog: wireCatalog,
     transport: createSessionSetupTransport(graph, run.id, assignment.id, grant, secrets, metrics),
     allowedOrigins: approvedOrigins,
     actionExports: serverActionExportNames(statics),
