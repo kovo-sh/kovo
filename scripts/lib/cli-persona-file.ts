@@ -52,7 +52,13 @@ export function loadPersonaFile(
   }
 
   if (raw.startsWith('{')) {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(raw) as Record<string, unknown>
+    } catch {
+      // Never forward the SyntaxError message: V8 embeds an input excerpt (credential bytes) in it.
+      throw new Error(`Persona JSON file "${filePath}" is not valid JSON.`)
+    }
     const secret = typeof parsed.secret === 'string' ? parsed.secret.trim() : ''
     if (!secret)
       throw new Error(`Persona JSON file "${filePath}" missing non-empty "secret" field.`)
