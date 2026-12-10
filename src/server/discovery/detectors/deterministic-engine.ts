@@ -5,7 +5,7 @@
  * planning/harvest/probe helpers were retired in Tier-B (PR-N3/PR-N4): the Recall v10 matrix sweep is
  * the sole `--no-llm` path. What remains are the small primitives still consumed by live callers:
  * run budget defaults (`execution.ts`), the conventional-wordlist flag, intent families
- * (`exec-dispatch.ts`), and run-scoped staging cleanup (`run-actor.ts`).
+ * (`exec-dispatch.ts`), and operator-declared staging teardown (`run-actor.ts`).
  */
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { PersonaPrivilege } from '../../../domain.ts'
@@ -33,50 +33,43 @@ export interface EnginePersona {
 }
 
 /**
- * Find the fixture/application run-scoped cleanup hook. Only a declared `POST …/cleanup` route is
- * used, and the run id is passed as a query parameter so teardown can never address a broad sweep.
+ * An operator-declared run-scoped teardown hook from the run's staging/scope configuration. Teardown
+ * is never inferred from discovered routes: a discovered `POST …/cleanup` endpoint is application
+ * surface, and firing an unsolicited mutating request at it is exactly what staging isolation forbids.
  */
-export interface StagingCleanupEndpoint { origin: string; method: string; pathTemplate: string }
-
-export function stagingCleanupTarget(
-  endpoints: readonly StagingCleanupEndpoint[],
-  runId: string,
-): { origin: string; pathAndQuery: string } | null {
-  if (!runId) return null
-  for (const endpoint of endpoints) {
-    if ((endpoint.method || '').toUpperCase() !== 'POST') continue
-    const bare = (endpoint.pathTemplate.split('?')[0] || '/')
-    if (!/(?:^|\/)cleanup$/i.test(bare)) continue
-    return {
-      origin: endpoint.origin,
-      pathAndQuery: `${bare}?runId=${encodeURIComponent(runId)}`,
-    }
-  }
-  return null
-}
+export interface StagingTeardownHook { origin: string; path: string }
 
 /**
- * Every in-scope origin that can host the declared run-scoped cleanup hook. Declared-surface label
- * mapping can associate the hook with any approved target origin (e.g. an app origin that was
- * discovered alongside an h2 origin), so teardown tries each until one acknowledges the run id.
+ * Resolve the declared teardown hooks into concrete targets. The run id is passed as a query
+ * parameter so teardown can never address a broad sweep; hooks whose path is not an absolute,
+ * query-free path are rejected (fail closed) rather than rewritten.
  */
-export function stagingCleanupTargets(
-  endpoints: readonly StagingCleanupEndpoint[],
+function stagingTeardownTargets(
+  hooks: readonly StagingTeardownHook[],
   runId: string,
 ): Array<{ origin: string; pathAndQuery: string }> {
-  const target = stagingCleanupTarget(endpoints, runId)
-  if (!target) return []
-  const origins = [...new Set([target.origin, ...endpoints.map(endpoint => endpoint.origin)])]
-    .filter((origin, index, all) => Boolean(origin) && all.indexOf(origin) === index)
-  return origins.map(origin => ({ origin, pathAndQuery: target.pathAndQuery }))
+  if (!runId) return []
+  const targets: Array<{ origin: string; pathAndQuery: string }> = []
+  const seen = new Set<string>()
+  for (const hook of hooks) {
+    if (!hook.origin || !hook.path.startsWith('/') || hook.path.includes('?') || hook.path.includes('#')) continue
+    const pathAndQuery = `${hook.path}?runId=${encodeURIComponent(runId)}`
+    const key = `${hook.origin} ${pathAndQuery}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    targets.push({ origin: hook.origin, pathAndQuery })
+  }
+  return targets
 }
 
 /**
- * Invoke the run-scoped cleanup hook with an explicit `cleanup` scope context (allowed by the
- * staging contract without weakening it). Returns the number of tagged entities the target removed.
+ * Invoke the operator-declared run-scoped teardown hook with an explicit `cleanup` scope context
+ * (allowed by the staging contract without weakening it), trying each declared origin until one
+ * acknowledges the run id. Returns the number of tagged entities the target removed. With no declared
+ * hook nothing is sent; a `staging.cleanup_skipped` event surfaces the tagged entities left behind.
  */
 export async function cleanupStagedEntities(input: {
-  endpoints: readonly StagingCleanupEndpoint[]
+  teardownHooks: readonly StagingTeardownHook[]
   runId: string
   broker: RequestBroker
   grant: Grant
@@ -84,8 +77,13 @@ export async function cleanupStagedEntities(input: {
   assignmentId?: string
   log?: (kind: string, message: string, data?: Record<string, unknown>) => void
 }): Promise<number> {
-  const targets = stagingCleanupTargets(input.endpoints, input.runId)
-  if (!targets.length) return 0
+  const targets = stagingTeardownTargets(input.teardownHooks, input.runId)
+  if (!targets.length) {
+    input.log?.('staging.cleanup_skipped', 'No operator-declared teardown hook; tagged staging entities were left in place.', {
+      declaredHooks: input.teardownHooks.length,
+    })
+    return 0
+  }
   let lastStatus: number | null = null
   for (const target of targets) {
     try {
