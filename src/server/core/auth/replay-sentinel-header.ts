@@ -1,21 +1,23 @@
 /**
- * C15-A — Pure compiled-replay credential header predicates (shared by the `verify` trace compiler and the `v9` causal
- * auto-compiler via `engine/replay-header-policy.ts`; lives in `core` so both layers import one authoritative copy).
+ * C15-A — Pure compiled-replay credential header predicates (shared by the `verify` trace compiler, its persona /
+ * format helpers, and engine narratives; lives in `core` so every layer imports one authoritative copy).
  *
- * Compiled replay scripts/specs NEVER carry real credentials: `Authorization`, `Proxy-Authorization`, and `Cookie` are
- * stripped (auth is re-bound through persona handles / sealed `cap:*` capabilities at replay time). The single exception
- * is the fixed low-entropy synthetic invalid-Bearer sentinel (`SYNTHETIC_INVALID_BEARER_SENTINEL` in
- * `boundary/transport/request-admission.ts`; drift-guarded by tests) on an anonymous hop: it is the variant arm of the
- * header-presence-only auth-guard differential and the broker only admits it when no persona handle is attached.
+ * Compiled replay scripts/specs NEVER carry real credentials: every `CREDENTIAL_HEADERS` name (`Authorization`,
+ * `Proxy-Authorization`, `Cookie`, `X-API-Key`, ...) is stripped (auth is re-bound through persona handles / sealed
+ * `cap:*` capabilities at replay time). The single exception is the fixed low-entropy synthetic invalid-Bearer sentinel
+ * (`SYNTHETIC_INVALID_BEARER_SENTINEL` in `boundary/transport/request-admission.ts`; drift-guarded by tests) on an
+ * anonymous hop: it is the variant arm of the header-presence-only auth-guard differential and the broker only admits
+ * it when no persona handle is attached.
  */
-const REPLAY_CREDENTIAL_HEADER_RE = /^(?:authorization|proxy-authorization|cookie)$/i
+import { CREDENTIAL_HEADERS } from '../http/credential-headers.ts'
+
 const AUTHORIZATION_NAME_RE = /^authorization$/i
 /** Strict exact match (ASCII space/tab separator only, no surrounding padding, no suffix). */
 const EXACT_SYNTHETIC_SENTINEL_AUTH_RE = /^Bearer[ \t]+kovo-invalid-probe$/i
 
-/** True for the credential-bearing request headers compiled replays strip by default. */
-export function isReplayCredentialHeader(name: string): boolean {
-  return REPLAY_CREDENTIAL_HEADER_RE.test(name)
+/** True for the credential-bearing request headers compiled replays strip by default (the one broker vocabulary). */
+function isReplayCredentialHeader(name: string): boolean {
+  return CREDENTIAL_HEADERS.has(name.trim().toLowerCase())
 }
 
 /** Anonymous hop = no persona handle at all, or the explicit `anon` / `anonymous` label (mirrors the broker's anon set). */
@@ -35,8 +37,8 @@ export function isAnonSyntheticSentinelHeader(name: string, value: string, perso
 }
 
 /**
- * True when an anonymous hop's ONLY credential header is the exact synthetic sentinel (no cookie, proxy auth, or any
- * other Authorization value) — the variant arm of a header-presence-only differential.
+ * True when an anonymous hop's ONLY credential header is the exact synthetic sentinel (no cookie, proxy auth, API key,
+ * or any other Authorization value) — the variant arm of a header-presence-only differential.
  */
 export function isAnonSentinelOnlyRequest(headers: Readonly<Record<string, string>> | undefined, personaId: string | undefined): boolean {
   if (!isAnonReplayPersona(personaId)) return false
