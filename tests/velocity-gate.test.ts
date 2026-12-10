@@ -93,7 +93,11 @@ function runGate(fx: Fixture): GateResult {
         failure: logPath ? { status: t.status, logPath, summary: 'gate failed' } : null,
       }
     })
-    const queue = { schema: 'kovo.merge-train-queue/v1', updatedAt: new Date(now).toISOString(), entries }
+    const queue = {
+      schema: 'kovo.merge-train-queue/v1',
+      updatedAt: new Date(now).toISOString(),
+      entries,
+    }
     writeFileSync(join(root, 'merge-train-queue.json'), JSON.stringify(queue))
   }
   ;(fx.workerLogs ?? []).forEach((pool, i) => {
@@ -278,13 +282,15 @@ describe('velocity-gate tripwires', () => {
     assert.equal(m.merge_bounce_rate.sampleCount, 2)
     assert.deepEqual(m.merge_bounce_rate.byStatus, { GATE_FAILED: 1, MERGED: 1 })
     assert.equal(m.merge_median_sec.value, 20)
-    const sources = (r.metrics.merge_median_sec as unknown as { sources: Record<string, number> }).sources
+    const sources = (r.metrics.merge_median_sec as unknown as { sources: Record<string, number> })
+      .sources
     assert.equal(sources.duplicates, 1)
     assert.equal(sources.mergeStream, 1)
   })
 
   it('trips merge_bounce_rate with byStatus and GATE_FAILED byReason from the gate log', () => {
-    const tsc = '== phase summary\n  FAIL         3.0s  typecheck\nworker-gate: FAILED_PHASES=typecheck\n'
+    const tsc =
+      '== phase summary\n  FAIL         3.0s  typecheck\nworker-gate: FAILED_PHASES=typecheck\n'
     const fast =
       '== phase summary\n  FAIL        20.0s  fast behavioral suites / quarantine / orphan check\n' +
       'worker-gate: FAILED_PHASES=fast behavioral suites / quarantine / orphan check\n'

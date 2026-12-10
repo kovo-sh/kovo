@@ -164,7 +164,9 @@ function gateReason(sample) {
 
 const countBy = (items, key) =>
   Object.fromEntries(
-    Object.entries(Object.groupBy(items, key)).map(([k, v]) => [k, v.length]).sort(([a], [b]) => a.localeCompare(b)),
+    Object.entries(Object.groupBy(items, key))
+      .map(([k, v]) => [k, v.length])
+      .sort(([a], [b]) => a.localeCompare(b)),
   )
 
 function ghTimeoutStallMin(since) {
