@@ -1,5 +1,5 @@
 /**
- * kovo-dispatch resume placement + auto-repair landing guard (extracted from scripts/kovo-dispatch.mjs).
+ * kovo-dispatch resume placement + auto-repair landing guard (the dispatcher CLI wires both).
  *
  *   detachForRemoteResume   A clean resume worktree must stop holding agents/<stream> so the remote pull-back can
  *                           update the ref. `git checkout --detach` first; when it fails, a provably stale
