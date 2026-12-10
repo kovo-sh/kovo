@@ -15,6 +15,9 @@ export type FindingBackingKind = 'receipt' | 'composite_receipt' | 'floor_spec' 
 export type FindingDisposition = 'confirmed' | 'advisory' | 'unverified' | 'suppressed'
 export type FindingBaseDisposition = Exclude<FindingDisposition, 'suppressed'>
 export type FindingExclusionReason = 'superseded' | 'out_of_scope' | 'tainted_fact' | 'disallowed_provenance' | 'missing_evidence'
+/** Server placement of a row folded into a surviving row by chain dedupe or baseline-header collapse. */
+export const MERGED_DUPLICATE_PLACEMENT = 'merged_duplicate'
+export type FindingPlacementExclusion = FindingExclusionReason | typeof MERGED_DUPLICATE_PLACEMENT
 
 export const findingSeverityOrder: Record<Finding['severity'], number> = {
   critical: 0, high: 1, medium: 2, low: 3, informational: 4,
@@ -303,6 +306,8 @@ export interface FindingsViewInputRow {
   hasCompositeReceipt?: boolean
   hasOobBacking?: boolean
   replaySpecKind?: string | null
+  /** Server `runData` placement; absent on raw storage rows. */
+  projection?: { excludedReason: FindingPlacementExclusion | null } | null
 }
 
 export interface FindingsScopeContext {
@@ -462,6 +467,9 @@ export function projectRunFindings<T extends FindingsViewInputRow>(
   const byExclusion: Partial<Record<FindingExclusionReason, number>> = {}
 
   for (const r of rows) {
+    // Idempotence over `runData`: a folded row is already represented by its surviving (merged / collapsed) row,
+    // so re-projecting it would regroup it into a second chain or header-posture row.
+    if (r.projection?.excludedReason === MERGED_DUPLICATE_PLACEMENT) continue
     const st = isStatic(r)
     const rc = !st && r.status === 'confirmed' && (r.verificationStatus == null || r.verificationStatus === 'runtime_confirmed')
     const ts = r.operatorTriage?.status

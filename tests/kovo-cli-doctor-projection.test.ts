@@ -17,6 +17,7 @@ import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
+import { HEADER_POSTURE_CATEGORY, projectRunFindings } from '../src/findings-view.ts'
 import {
   attachFindingProjections,
   buildBoundedRunProjection,
@@ -219,6 +220,48 @@ test('runData projection: the surviving chain row is the merged row its disposit
   const runData = { replaySpecs: [{ id: 'rs-2', findingId: 'c-2', spec: { steps: [] } }] }
   assert.equal(fixPrompt.summarizeFinding(row, runData, 'run-1').replayable, true)
   assert.equal(rows.find(r => r.id === 'c-2')!.projection.excludedReason, 'merged_duplicate')
+})
+
+test('runData projection: re-projecting runData rows (UI path) equals projecting the raw rows', () => {
+  const gap = (id: string, checkId: string, title: string) => ({
+    id,
+    origin: ORIGIN,
+    title,
+    status: 'pending',
+    severity: 'low',
+    cwe: 'CWE-693',
+    findingKind: 'baseline_check',
+    check: { id: checkId },
+    evidenceIds: [`e-${id}`],
+    reason: 'r',
+    remediation: 'r',
+    scopeRevision: 1,
+  })
+  const chain = {
+    origin: ORIGIN,
+    title: 'Shared chain',
+    severity: 'high',
+    cwe: 'CWE-639',
+    findingKind: 'multi_step_chain',
+    reason: 'r',
+    remediation: 'r',
+  }
+  const raw = [
+    gap('h-1', 'nosniff', 'MIME sniffing protection missing'),
+    gap('h-2', 'referrer-policy', 'Referrer-Policy missing'),
+    gap('h-3', 'server-disclosure', 'Response discloses server technology details'),
+    { ...chain, id: 'c-1', status: 'pending', evidenceIds: ['e-1'] },
+    { ...chain, id: 'c-2', status: 'confirmed', replaySpecId: 'rs-2', evidenceIds: ['e-2'] },
+  ] as unknown as Finding[]
+  const direct = projectRunFindings(raw)
+  const reprojected = projectRunFindings(attachFindingProjections(raw, {}, []))
+  assert.deepEqual(reprojected.counts, direct.counts)
+  const titles = (v: typeof direct) => v.items.map(i => (i.finding as Finding).title).sort()
+  assert.deepEqual(titles(reprojected), titles(direct))
+  assert.deepEqual(
+    titles(reprojected).filter(t => t.startsWith(HEADER_POSTURE_CATEGORY)),
+    [`${HEADER_POSTURE_CATEGORY} (3 header gaps)`],
+  )
 })
 
 const projected = (f: Record<string, unknown>, disposition = 'confirmed') => ({

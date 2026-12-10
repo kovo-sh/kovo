@@ -4,11 +4,11 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
+import { MERGED_DUPLICATE_PLACEMENT, projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
 import type {
   CanonicalSeverity,
   FindingDisposition,
-  FindingExclusionReason,
+  FindingPlacementExclusion,
   FindingsViewInputRow,
   RunScopeInput,
 } from '../../../findings-view.ts'
@@ -69,12 +69,13 @@ export interface SerializableRunEvent {
 /**
  * Server-authoritative `projectRunFindings` placement of one persisted finding row, attached to every
  * `runData` finding so headless clients (`kovo runs`, `kovo mcp`) never re-derive report/SARIF buckets.
- * `merged_duplicate` marks a row folded into another row by chain dedupe or baseline-header collapse.
+ * `merged_duplicate` marks a row folded into another row by chain dedupe or baseline-header collapse;
+ * `projectRunFindings` skips such rows so the UI's re-projection of `runData` stays idempotent.
  */
 export interface RunFindingProjection {
   disposition: FindingDisposition
   effectiveSeverity: CanonicalSeverity
-  excludedReason: FindingExclusionReason | 'merged_duplicate' | null
+  excludedReason: FindingPlacementExclusion | null
 }
 
 /** Attach the run-scoped `projectRunFindings` placement (same scope context as the UI headline + SARIF). */
@@ -107,7 +108,7 @@ export function attachFindingProjections<T extends FindingsViewInputRow>(
       projection: {
         disposition: solo.disposition,
         effectiveSeverity: solo.effectiveSeverity,
-        excludedReason: solo.excludedReason ?? 'merged_duplicate',
+        excludedReason: solo.excludedReason ?? MERGED_DUPLICATE_PLACEMENT,
       },
     }
   })
