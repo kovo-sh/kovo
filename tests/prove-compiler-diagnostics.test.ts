@@ -414,7 +414,7 @@ describe('disambiguation, bounds and secret hygiene', () => {
     const none = reject({ oracle: 'browser_exec' }, { reasonCode: 'x' }, r1).hint
     assert.match(none, /contract browser_exec: no ORACLE_SPEC_REGISTRY entry/)
     const multi = reject({ oracle: 'compute_expr' }, { reasonCode: 'x' }, r1).hint
-    assert.match(multi, /mode unresolved \(one of ssti\|code_eval\|stored\)/)
-    assert.match(multi, /fix: pick the script mode: --mode ssti\|code_eval\|stored/)
+    assert.match(multi, /mode unresolved \(one of ssti\|code_eval\|cmdi\|stored\)/)
+    assert.match(multi, /fix: pick the script mode: --mode ssti\|code_eval\|cmdi\|stored/)
   })
 })

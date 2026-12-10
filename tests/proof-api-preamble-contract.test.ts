@@ -20,10 +20,11 @@ import { compileProveScript } from '../src/server/verify/coding-prove/prove-expl
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
 /**
- * ~512 tokens at 4 bytes / token: the static Script API core never regrows into a hand-written SDK copy (the
- * registry-derived oracle menu line grows one row per route, e.g. the `xss_stored` browser_exec route).
+ * ~544 tokens at 4 bytes / token: the static Script API core never regrows into a hand-written SDK copy (the
+ * registry-derived oracle menu line grows one row per route, e.g. the `xss_stored` browser_exec route, and one token
+ * per registry mode: SDK S1 gave every route >= 1 mode row and registered the settlement-accepted modes).
  */
-const CORE_BYTE_BUDGET = 2048
+const CORE_BYTE_BUDGET = 2176
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {

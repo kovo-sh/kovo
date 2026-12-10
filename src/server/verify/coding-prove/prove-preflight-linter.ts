@@ -34,6 +34,7 @@ import { compileProveScript, kovoHttpVerbs, scriptLineOf } from './prove-explore
 import {
   describeOracles,
   oracleNotRoutableHint,
+  type ProveOracleDescriptor,
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
@@ -86,9 +87,28 @@ const BIND_ARRAY_SLOT_TAGS: ReadonlyMap<string, string> = new Map([['controls', 
 const BIND_PARAMS_KEY = 'params'
 
 /**
- * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call: the mode named by `mode`, else by the oracle
- * name itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route; `[]` for
- * an oracle no route settles (registered kernel v8 families, bare kernel vulnClasses).
+ * Every registry mode the route's settlement interprets: the route's own modes first, then those of every route
+ * sharing its settlement (a `tenancy` alias of `cross_tenant_read` settles `--mode write` too).
+ */
+function settlementModesOf(route: ProveOracleDescriptor): readonly OracleModeSpec[] {
+  const siblings = describeOracles().filter(
+    r => r.settlement === route.settlement && r.canonical !== route.canonical,
+  )
+  return [route, ...siblings].flatMap(r => r.spec.modes)
+}
+
+/** Every explicit `--mode` the oracle's settlement accepts (deduplicated, declaration order); `[]` = no route. */
+export function explicitModesOf(oracle: string): readonly string[] {
+  const route = resolveOracleRoute(oracle)
+  return route === null ? [] : [...new Set(settlementModesOf(route).map(m => m.mode))]
+}
+
+/**
+ * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call. An explicit `mode` is authoritative: exactly
+ * the registry row(s) its settlement declares for it (`settlementModesOf`), `[]` when none does (the preflight
+ * rejects that call before any round, `unregisteredModeRejection`). Without one: the mode named by the oracle name
+ * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. `[]` for an
+ * oracle no route settles (registered kernel v8 families, bare kernel vulnClasses).
  */
 export function oracleModeContractsOf(
   oracle: string,
@@ -96,7 +116,12 @@ export function oracleModeContractsOf(
 ): readonly OracleModeSpec[] {
   const route = resolveOracleRoute(oracle)
   if (route === null) return []
-  for (const key of [mode, oracle.trim().toLowerCase(), route.defaultMode]) {
+  if (mode !== undefined) {
+    const hit = settlementModesOf(route).filter(m => m.mode === mode)
+    // The route's own row wins over a same-mode sibling row (first match by declaration order).
+    return hit.length > 0 ? [hit[0]!] : []
+  }
+  for (const key of [oracle.trim().toLowerCase(), route.defaultMode]) {
     const hit = route.spec.modes.filter(m => key !== undefined && m.mode === key)
     if (hit.length > 0) return hit
   }
@@ -498,6 +523,23 @@ function topologyRejection(input: ProofScriptInput, tenantCount: number): ProveD
   }
 }
 
+/** An explicit `--mode` the oracle's route does not declare: fail closed listing the valid modes (no request sent). */
+function unregisteredModeRejection(input: ProofScriptInput): ProveDiagnostic | null {
+  const route = resolveOracleRoute(input.oracle)
+  if (input.mode === undefined || route === null) return null
+  if (oracleModeContractsOf(input.oracle, input.mode).length > 0) return null
+  const modes = explicitModesOf(input.oracle)
+  return {
+    code: 'invalid_mode',
+    observed: `preflight: --mode ${JSON.stringify(input.mode)} is not a mode of ${route.canonical}; no request sent`,
+    expected: `--mode one of: ${modes.join(' | ')} (or omit --mode)`,
+    fix: [
+      `kovo-run --prove ${route.canonical} --mode ${modes[0]!}`,
+      `kovo-run --oracle ${route.canonical} --help lists every mode contract`,
+    ],
+  }
+}
+
 /**
  * Static pre-flight of a `--prove` call; `null` when nothing is unambiguously wrong. Never touches the target,
  * the broker, the mint oracle or a route-family lease (the caller has validated `oracle` / `script` are strings).
@@ -515,6 +557,8 @@ export function lintProofScriptBeforeRun(
     }
     return { diagnostic, scriptError: false }
   }
+  const unregisteredMode = unregisteredModeRejection(input)
+  if (unregisteredMode) return { diagnostic: unregisteredMode, scriptError: false }
   const args: unknown = input.args
   if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
     const diagnostic: ProveDiagnostic = {

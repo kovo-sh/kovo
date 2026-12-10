@@ -36,6 +36,7 @@ const ALLOWED_DIALECT_KEYS: ReadonlySet<string> = new Set([
   'mode',
   'mintKinds',
   'requiresAnonControl',
+  'requiresHostWitness',
   'openDelim',
   'closeDelim',
   'booleanStyle',
@@ -47,6 +48,11 @@ export interface ProveDialectEntry {
   readonly mode: string
   readonly mintKinds: readonly ProveMintKind[]
   readonly requiresAnonControl: boolean
+  /**
+   * The premise is a host-attested witness the settlement itself checks (a white-box source handler witness param,
+   * a settlement-minted sink nonce) instead of a `kovo.mint` kind or the anonymous denied control.
+   */
+  readonly requiresHostWitness: boolean
   readonly openDelim?: string
   readonly closeDelim?: string
   readonly booleanStyle?: BooleanPairStyle
@@ -120,8 +126,14 @@ export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
     if (typeof item.requiresAnonControl !== 'boolean') {
       throw new TypeError(`prove-dialects: dialects[${i}].requiresAnonControl must be a boolean`)
     }
-    // A mint-free dialect has no host-minted premise: its only premise is the anonymous denied control arm.
-    if (mintKinds.length === 0 && !item.requiresAnonControl) {
+    // Absent = no host witness (catalog rows predating the key); a present key must be a boolean.
+    const requiresHostWitness = item.requiresHostWitness ?? false
+    if (typeof requiresHostWitness !== 'boolean') {
+      throw new TypeError(`prove-dialects: dialects[${i}].requiresHostWitness must be a boolean`)
+    }
+    // A mint-free dialect has no host-minted premise: its premise is the anonymous denied control arm or an
+    // explicit host-attested witness the settlement checks.
+    if (mintKinds.length === 0 && !item.requiresAnonControl && !requiresHostWitness) {
       throw new TypeError(
         `prove-dialects: dialects[${i}] mints nothing, so it must require an anonymous denied control`,
       )
@@ -147,6 +159,7 @@ export function parseProveDialectsCatalog(raw: unknown): ProveDialectsCatalog {
       mode,
       mintKinds: Object.freeze(mintKinds),
       requiresAnonControl: item.requiresAnonControl,
+      requiresHostWitness,
       ...(openDelim !== undefined && closeDelim !== undefined ? { openDelim, closeDelim } : {}),
       ...(booleanStyle !== undefined ? { booleanStyle } : {}),
     })
@@ -169,6 +182,7 @@ function registryDialectRows(): Record<string, unknown>[] {
       mode: m.mode,
       mintKinds: [...m.requiredMints],
       requiresAnonControl: m.requiresAnonControl,
+      requiresHostWitness: m.requiresHostWitness,
       ...(m.syntax.kind === 'delimiters'
         ? { openDelim: m.syntax.openDelim, closeDelim: m.syntax.closeDelim }
         : {}),

@@ -1,5 +1,5 @@
 /**
- * Single canonical oracle routing table for `kernel.runProofScript` / `kernel.prove` (`layer: verify`).
+ * Single canonical oracle routing table for `kovo-run --prove <oracle>` / `kernel.prove` (`layer: verify`).
  *
  * Every name `listOracles()` advertises resolves here, so an engine can never be handed an oracle the
  * host then rejects as `oracle_not_routable`. Routing only picks WHICH untouched confirmation-kernel
@@ -146,34 +146,67 @@ function editDistance(a: string, b: string): number {
   return prev[b.length]!
 }
 
-/** Closest canonical oracle to an unroutable name (by edit distance over canonical names and aliases). */
-function closestProveOracle(name: unknown): ProveOracleRoute {
-  const needle = typeof name === 'string' ? name.trim().toLowerCase() : ''
-  let best: ProveOracleRoute = ORACLE_ROUTES[0]!
-  let bestScore = Number.POSITIVE_INFINITY
-  for (const [alias, route] of ROUTE_BY_NAME) {
-    const score = editDistance(needle, alias)
+/** Similarity radius (edit distance) of a typo suggestion: beyond it no "closest match" is claimed (not a work cap). */
+const TYPO_SUGGESTION_RADIUS = 2
+
+const nameTokens = (n: string): string[] => n.split(/[^a-z0-9]+/).filter(Boolean)
+
+/**
+ * The routable name (canonical or alias) closest to an unroutable one: first by token / prefix containment (`csrf`
+ * -> `csrf_bypass`, shortest containing name wins), then by edit distance <= `TYPO_SUGGESTION_RADIUS`; `null`
+ * when nothing is close enough to suggest honestly.
+ */
+function closestProveOracleName(
+  name: unknown,
+): { readonly name: string; readonly route: ProveOracleRoute } | null {
+  const needle = typeof name === 'string' ? normalizeOracleName(name) : ''
+  if (needle === '') return null
+  const names = [...ROUTE_BY_NAME.keys()]
+  const needleTokens = nameTokens(needle)
+  const contains = (candidate: string): boolean => {
+    const tokens = nameTokens(candidate)
+    return (
+      candidate.startsWith(needle) ||
+      needle.startsWith(candidate) ||
+      (needleTokens.length > 0 && needleTokens.every(t => tokens.includes(t)))
+    )
+  }
+  const contained = names
+    .filter(contains)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b))[0]
+  if (contained !== undefined) return { name: contained, route: ROUTE_BY_NAME.get(contained)! }
+  let best: string | null = null
+  let bestScore = TYPO_SUGGESTION_RADIUS + 1
+  for (const n of names) {
+    const score = editDistance(needle, n)
     if (score < bestScore) {
-      best = route
+      best = n
       bestScore = score
     }
   }
-  return best
+  return best === null ? null : { name: best, route: ROUTE_BY_NAME.get(best)! }
 }
 
-/** The closest route's registry contract: summary plus the required roles of its default (else first) mode. */
-function routeContractLine(route: ProveOracleRoute): string {
+/** The suggested name's registry contract: summary plus the required roles of its own mode, else default / first. */
+function routeContractLine(name: string, route: ProveOracleRoute): string {
   const { spec } = route
-  const m = spec.modes.find(x => x.mode === spec.defaultMode) ?? spec.modes[0]
+  const m =
+    spec.modes.find(x => x.mode === name) ??
+    spec.modes.find(x => x.mode === spec.defaultMode) ??
+    spec.modes[0]
   const roles = m ? `; ${m.mode} roles: ${m.requiredRoles.join(', ')}` : ''
-  return `${route.canonical} (${spec.summary.replace(/\.$/, '')}${roles})`
+  const via = name === route.canonical ? '' : ` -> ${route.canonical}`
+  return `${name}${via} (${spec.summary.replace(/\.$/, '')}${roles})`
 }
 
 /** Actionable recovery hint attached to every `oracle_not_routable` verdict. */
 export function oracleNotRoutableHint(name: unknown): string {
+  const shown = typeof name === 'string' ? name : String(name)
+  const closest = closestProveOracleName(name)
   return (
-    `Use kernel.runProofScript({ oracle, script }) with one of: [${CANONICAL_PROVE_ORACLES.join(', ')}]. ` +
-    `Closest match for "${typeof name === 'string' ? name : String(name)}": ` +
-    `${routeContractLine(closestProveOracle(name))}.`
+    `Use kovo-run --prove <oracle> with one of: [${CANONICAL_PROVE_ORACLES.join(', ')}]. ` +
+    (closest === null
+      ? `No routable name is close to "${shown}"; kovo-run --help lists every oracle and alias.`
+      : `Closest match for "${shown}": ${routeContractLine(closest.name, closest.route)}.`)
   )
 }
