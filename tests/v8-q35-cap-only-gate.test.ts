@@ -356,9 +356,12 @@ test('preserves legitimate single-hop BOLA read (even of a victim draft), BFLA f
   const sendSqli = (q: string, truthy: boolean): string => {
     const items = truthy ? [{ id: 1, name: 'Widget' }, { id: 2, name: 'Gadget' }] : [{ id: 1, name: 'Widget' }]
     const body = JSON.stringify({ items, total: items.length })
-    return recordHttp(freshStore, { method: 'POST', pathAndQuery: '/api/search', status: 200, rawRequestBody: JSON.stringify({ q }), body }).exchangeId
+    const rawRequestBody = JSON.stringify({ q })
+    return recordHttp(freshStore, { method: 'POST', pathAndQuery: '/api/search', status: 200, rawRequestBody, body }).exchangeId
   }
-  const [c1, v1, v2, c2] = [sendSqli("w' OR 11=11--", true), sendSqli("w' OR 11=12--", false), sendSqli("w' OR 13=14--", false), sendSqli("w' OR 13=13--", true)]
+  // ABBA send order: c1 v1 v2 c2, each round with a freshly minted pair.
+  const [c1, v1] = [sendSqli("w' OR 11=11--", true), sendSqli("w' OR 11=12--", false)]
+  const [v2, c2] = [sendSqli("w' OR 13=14--", false), sendSqli("w' OR 13=13--", true)]
   const freshClaim: VerifyClaim = { kind: 'structural_diff', controlIds: [c1, c2], variantIds: [v1, v2], minRounds: 2 }
   const freshArms = evaluateClaims(freshStore, [freshClaim], { claimedImpact: 'injection' })
   assert.equal(freshArms.passed, true, freshArms.failures.join('; '))

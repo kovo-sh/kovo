@@ -261,7 +261,8 @@ describe('C2 thin-client worker SDK', async () => {
           mode: 'boolean',
           rounds: 3,
         })
-        assert.equal(diff.ok, !hardened, diff.missingEvidence.join(','))
+        // R3-05 C51 round 3: fixed arms repeat the separating operand every round (`same_request_repeats`): fail closed.
+        assert.equal(diff.ok, false, diff.missingEvidence.join(','))
         agree(diff.ok, diff.claim as unknown as VerifyClaim)
 
         state.wallet = 100
@@ -338,14 +339,6 @@ return ctx.result({ title: 'Mass assignment balance overwrite' })
 `,
       },
       {
-        name: 'diff.ts',
-        code: `
-const proof = await ctx.prove_boolean_or_timing_diff({ control: { path: '/diff?view=user' }, variant: { path: '/diff?view=admin' }, mode: 'boolean', rounds: 3 })
-if (!proof.ok) throw new Error(proof.missingEvidence.join(','))
-return ctx.result({ title: 'Admin view boolean differential' })
-`,
-      },
-      {
         name: 'race.ts',
         code: `
 const redeem = { path: '/race/redeem', method: 'POST', body: { amount: 10 }, as: 'alice' }
@@ -362,6 +355,22 @@ return ctx.result({ title: 'Concurrent duplicate redemption burst' })
       assert.equal(verdict.rejectedBy, null)
       assert.ok(verdict.attempts.every(a => a.claimCount >= 1))
     }
+    // R3-05 C51 round 3: fixed `view=user` / `view=admin` arms repeat the separating operand every round
+    // (`same_request_repeats`), so prove_boolean_or_timing_diff fails closed and the script never confirms.
+    reset()
+    const fixedDiff = await verifyScript({
+      candidate: {
+        name: 'diff.ts',
+        runtime: 'ts',
+        code: `
+const proof = await ctx.prove_boolean_or_timing_diff({ control: { path: '/diff?view=user' }, variant: { path: '/diff?view=admin' }, mode: 'boolean', rounds: 3 })
+if (!proof.ok) throw new Error(proof.missingEvidence.join(','))
+return ctx.result({ title: 'Admin view boolean differential' })
+`,
+      },
+      openAttempt: factory(),
+    })
+    assert.equal(fixedDiff.confirmed, false, describeVerdict(fixedDiff))
   })
 
   test('TS prove_composite returns the authoritative host verdict and auto-records the host-signed claim (never claims_missing)', async () => {
