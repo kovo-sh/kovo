@@ -263,8 +263,6 @@ function readEvents(db, acc) {
     if (COUNTER_SNAPSHOT_KINDS.has(kind))
       foldCounterSnapshot(acc.engineCounters, row.run_id ?? '', d.engineCounters)
     if (kind === 'session.static_surface.built') {
-      acc.paired = maxOf(acc.paired, num(d.serverActionsPaired))
-      acc.sourceOnly = maxOf(acc.sourceOnly, num(d.serverActionsSourceOnly))
       const th = num(d.tenantHeaders) ?? num(d.tenantHeadersObserved) ?? num(d.tenantHeaderHints)
       acc.tenantHeaders = maxOf(acc.tenantHeaders, th)
     } else if (kind === 'autorize.ledger.tenant_headers_hydrated') {
@@ -462,8 +460,6 @@ export async function readFunnel(path) {
   const db = await openReadOnly(path)
   try {
     const acc = {
-      paired: null,
-      sourceOnly: null,
       tenantHeaders: null,
       harvestEvent: null,
       rejections: new Map(),

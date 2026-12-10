@@ -4,11 +4,9 @@
  *
  * Every workspace unit of the mounted repo(s) stays in scope (the host never guesses which sub-app an origin deploys).
  *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once;
- *   2. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (colocated
- *      `app/` page templates), plus the source-only declarations no live id paired with;
- *   3. policy model (walked ONCE per session) + ORM data-access obligations (counts-only telemetry)
- *      + disk GraphQL SDL operations;
- *   4. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
+ *   2. policy model (walked ONCE per session; runtime Server Action records feed its action bindings) + ORM
+ *      data-access obligations (counts-only telemetry) + disk GraphQL SDL operations;
+ *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
  * an empty slice. Telemetry is counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
@@ -36,9 +34,7 @@ import {
   withUnifiedPolicyWalk,
 } from '../discovery/audit/policy-source-walk.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
-import { extractRepoServerActionDeclarations } from '../discovery/server-action-declarations.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
-import { pairStaticServerActions } from '../engine/app-knowledge-static-ops.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
@@ -67,8 +63,6 @@ const SESSION_ORM_ADAPTERS = [
 export interface SessionStaticSurface {
   /** Declared-spec (OpenAPI / Swagger) route IR of the mounted repo(s). */
   readonly routeIr: readonly RouteGuardIRRecord[]
-  /** Live Phase-0 actions paired with their static export, and the static exports no live id paired with. */
-  readonly serverActions: ReturnType<typeof pairStaticServerActions>
   readonly diskSdlOperations: readonly GraphqlSdlOperation[]
   /**
    * From the run's ONE policy model, walked once over the mounted repo(s) (never published to a process-global registry).
@@ -92,7 +86,6 @@ export interface BuildSessionStaticSurfaceInput {
 function emptySurface(): SessionStaticSurface {
   return {
     routeIr: [],
-    serverActions: { live: [], sourceOnly: [] },
     diskSdlOperations: [],
     policyLeads: [],
     hostRolePremises: [],
@@ -124,15 +117,6 @@ export function buildSessionStaticSurface(
     null,
   )
   const routeIr = routeIrStage.value?.records ?? []
-  const actionDeclStage = degradeTo(
-    attempt('session.server_action_declarations', () =>
-      extractRepoServerActionDeclarations({
-        root: repoDir,
-        signal: graph.signal,
-      }),
-    ),
-    null,
-  )
   // Repo-relative files each bounded walk reached (repo topology for `reposIndexed`; never emitted as telemetry).
   const walkedRels: string[] = []
   const policyStage = degradeTo(
@@ -167,16 +151,14 @@ export function buildSessionStaticSurface(
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
   // The obligation stage's bounded index (read through a closure: TS keeps the `let` un-narrowed there).
   const staticSourceIndex = ((): RepoSourceIndex | null => sourceIndex)()
-  reportDegradedStages([routeIrStage, actionDeclStage, policyStage, dataStage], (message, detail) =>
+  reportDegradedStages([routeIrStage, policyStage, dataStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
   const release = (): void => {
     funnel.release()
   }
-  const serverActions = pairStaticServerActions(actions, actionDeclStage.value?.declarations ?? [])
   const surface: SessionStaticSurface = {
     routeIr,
-    serverActions,
     diskSdlOperations,
     policyLeads: policyModel?.missingGuardLeads ?? [],
     hostRolePremises: policyModel ? buildHostRolePremisesFromPolicy(policyModel.rolePremises) : [],
@@ -190,10 +172,6 @@ export function buildSessionStaticSurface(
     ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,
     routeIrTruncated: (routeIrStage.value?.truncated.length ?? 0) > 0,
-    serverActionWalkTruncated: (actionDeclStage.value?.truncated.length ?? 0) > 0,
-    serverActionsPaired: serverActions.live.filter(a => a.source !== undefined).length,
-    serverActionsSourceOnly: serverActions.sourceOnly.length,
-    ...serverActionPairingFunnel(serverActions.live),
     obligations: dataStage.value?.obligations.length ?? 0,
     // Obligation-stage truncation and adapter faults (counts + adapter stage ids only, never fault text / repo paths).
     obligationsTruncated: dataStage.value?.truncated ?? false,
@@ -219,29 +197,6 @@ function labProvisioningCounts(runId: string): Record<string, number> {
     labCrossTenantPairs: lab.crossTenantPairs,
     labIntraTenantRolePairs: lab.intraTenantRolePairs,
     labCustodySentinels: lab.fsCustodySentinels,
-  }
-}
-
-/**
- * Counts-only Server Action pairing funnel: separates "live ids never harvested" (low `serverActionsLive`) from
- * "harvested but unnamed" (no export name to pair on) and "named but no static export matched" (name drift).
- */
-export function serverActionPairingFunnel(live: SessionStaticSurface['serverActions']['live']): {
-  serverActionsLive: number
-  serverActionsLiveNamed: number
-  serverActionsLiveUnnamed: number
-  serverActionsLiveNamedUnmatched: number
-  serverActionsLiveWithPageRoute: number
-} {
-  const named = live.filter(a => Boolean(a.action.exportName))
-  return {
-    serverActionsLive: live.length,
-    serverActionsLiveNamed: named.length,
-    serverActionsLiveUnnamed: live.length - named.length,
-    serverActionsLiveNamedUnmatched: named.filter(a => a.source === undefined).length,
-    serverActionsLiveWithPageRoute: live.filter(a =>
-      Boolean(a.action.pageRoute ?? a.action.pagePath),
-    ).length,
   }
 }
 
