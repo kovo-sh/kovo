@@ -11,13 +11,13 @@ import {
   paramShapeHash,
   type CoverageActor,
   type CoverageWorkItem,
-  type RouteSurfaceSeed,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
   classifyProveOutcome,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { discoveryEdge } from './helpers/coverage-ledger-seed.ts'
 
 const ORIGIN = 'https://clean-twin.test'
 const MEMBER: CoverageActor = { role: 'member', authenticated: true }
@@ -38,14 +38,6 @@ const newLedger = (opts: { whiteBox?: boolean; dynamicDiscovery?: boolean } = {}
     dynamicDiscovery: opts.dynamicDiscovery ?? false,
   })
 
-const route = (method: string, pathTemplate: string): RouteSurfaceSeed => ({
-  method,
-  pathTemplate,
-  sourceFile: 'src/routes/items.ts',
-  guardChain: ['auth'],
-  paramSlots: [{ name: 'id', location: 'path' }],
-})
-
 const explored = (n: number, actorRole = 'member'): CoverageObligationSignature => ({
   origin: ORIGIN,
   method: 'PATCH',
@@ -56,7 +48,10 @@ const explored = (n: number, actorRole = 'member'): CoverageObligationSignature 
 })
 
 const seeded = (ledger: HostCoverageLedger) => {
-  ledger.seedRouteIr(ORIGIN, [route('GET', '/items/:id'), route('PUT', '/items/:id')])
+  ledger.observeDiscoveryEdges([
+    discoveryEdge(ORIGIN, 'GET', '/items/:id'),
+    discoveryEdge(ORIGIN, 'PUT', '/items/:id'),
+  ])
   return ledger
 }
 

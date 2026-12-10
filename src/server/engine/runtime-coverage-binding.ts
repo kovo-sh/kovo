@@ -251,7 +251,7 @@ function shellReadPaths(command: string, cwd?: string): string[] {
 
 /**
  * The ledger's open frontier (`pending` + `blocked`) as one wire template per distinct operation, so engines rank and
- * project the full host-seeded surface (route IR, sink hypotheses, black-box response edges), not only the captured
+ * project the full host-seeded surface (multiplexed wire templates, black-box response edges), not only the captured
  * wire. An operation-suffixed path (`#next-action:<id>`, `#action:<export>`, `#gql:…`) keeps its exact key as `opId`.
  * Operations `wire` (the engine's vault / `/surface/` rows) already carries — compared in ledger-key form, so a
  * concrete-id wire row covers its normalized ledger row — are not re-emitted as id-normalized duplicates.
@@ -312,7 +312,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number => {
     let seeded = 0
     for (const t of templates) {
-      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: route IR / response edges
+      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: response edges
       const pathTemplate = ledgerTemplatePath(t)
       const method = t.method.trim().toUpperCase()
       const surface: CoverageSurface = {

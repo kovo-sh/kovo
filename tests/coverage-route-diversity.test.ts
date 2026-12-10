@@ -5,7 +5,6 @@ import {
   HostCoverageLedger,
   type CoverageActor,
   type CoverageWorkItem,
-  type RouteSurfaceSeed,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import {
   computeObligationRiskScore,
@@ -15,25 +14,30 @@ import {
   type PrioritizedObligation,
 } from '../src/server/core/coverage/obligation-priority.ts'
 import { hasStaticAssetExtension } from '../src/server/core/discovery/harvest-route-class.ts'
+import {
+  discoveryEdge,
+  registerRoutes,
+  type RegisteredRoute,
+} from './helpers/coverage-ledger-seed.ts'
 
 const ORIGIN = 'https://app.test'
 const ANON: CoverageActor = { role: 'anonymous', authenticated: false }
 const MEMBER: CoverageActor = { role: 'member', authenticated: true }
 
+const FAMILY_SET = ['authz', 'tenancy']
 const newLedger = (opts: { dynamicDiscovery?: boolean } = {}): HostCoverageLedger =>
   new HostCoverageLedger({
     actors: [ANON, MEMBER],
-    oracleFamiliesFor: () => ['authz', 'tenancy'],
+    oracleFamiliesFor: () => FAMILY_SET,
     whiteBox: true,
     dynamicDiscovery: opts.dynamicDiscovery ?? false,
   })
 
 /** Guarded route (anonymous actor => tier 0 even for a GET); `[x]` segments carry a path slot. */
-const route = (method: string, pathTemplate: string): RouteSurfaceSeed => ({
+const route = (method: string, pathTemplate: string): RegisteredRoute => ({
   method,
   pathTemplate,
-  sourceFile: 'src/app/api/route.ts',
-  guardChain: ['requireSession'],
+  guarded: true,
   paramSlots: [...pathTemplate.matchAll(/\[(\w+)\]/g)].map(m => ({
     name: m[1]!,
     location: 'path',
@@ -54,7 +58,7 @@ const RESOURCES = [
   'teams',
 ]
 /** Collection GET/POST + per-object GET/PUT/DELETE for 10 v1 resources, plus 2 v2 resources. */
-const API_ROUTES: RouteSurfaceSeed[] = [
+const API_ROUTES: RegisteredRoute[] = [
   ...RESOURCES.flatMap(r => [
     route('GET', `${V1}/${r}`),
     route('POST', `${V1}/${r}`),
@@ -67,6 +71,9 @@ const API_ROUTES: RouteSurfaceSeed[] = [
   route('GET', '/api/v2/management/contacts/bulk'),
 ]
 const FAMILIES = new Set(API_ROUTES.map(r => extractRouteFamily(r.pathTemplate, undefined)))
+
+const seed = (ledger: HostCoverageLedger, routes: readonly RegisteredRoute[]): number =>
+  registerRoutes(ledger, { origin: ORIGIN, actors: [ANON, MEMBER], families: FAMILY_SET }, routes)
 
 const claimedObligation = (w: CoverageWorkItem | undefined) => {
   assert.equal(w?.kind, 'obligation')
@@ -103,19 +110,13 @@ describe('static build assets never become coverage obligations', () => {
       assert.equal(hasStaticAssetExtension(p), false, p)
   })
 
-  test('Route-IR and black-box discovery seeding skip static assets but keep real API paths', () => {
+  test('black-box discovery seeding skips static assets but keeps real API paths', () => {
     const ledger = newLedger({ dynamicDiscovery: true })
-    ledger.seedRouteIr(ORIGIN, [
-      route('GET', '/_next/static/chunks/main-abc.js'),
-      route('POST', '/api/v1/users/foo.bar'),
+    ledger.observeDiscoveryEdges([
+      discoveryEdge(ORIGIN, 'GET', '/_next/static/chunks/main-abc.js'),
+      discoveryEdge(ORIGIN, 'POST', '/api/v1/users/foo.bar'),
     ])
-    const edge = (pathTemplate: string) => ({
-      species: `endpoint|${pathTemplate}`,
-      source: 'GET /',
-      origin: ORIGIN,
-      pathTemplate,
-      method: 'GET',
-    })
+    const edge = (pathTemplate: string) => discoveryEdge(ORIGIN, 'GET', pathTemplate)
     ledger.observeDiscoveryEdges(
       [
         '/_next/static/chunks/main-abc.js?build=1',
@@ -184,7 +185,7 @@ describe('route family, namespace, and structural risk', () => {
 describe('the ledger work order spreads across route families', () => {
   test('the head of the work list spans every family before any family repeats', () => {
     const ledger = newLedger()
-    ledger.seedRouteIr(ORIGIN, API_ROUTES)
+    seed(ledger, API_ROUTES)
     assert.ok(FAMILIES.size >= 10)
     const head = ledger
       .openWork()
@@ -215,7 +216,7 @@ describe('the ledger work order spreads across route families', () => {
 
   test('a single worker advancing through settles rotates families round-robin by attempt history', () => {
     const ledger = newLedger()
-    ledger.seedRouteIr(ORIGIN, API_ROUTES)
+    seed(ledger, API_ROUTES)
     const seen: string[] = []
     for (let i = 0; i < FAMILIES.size; i++) {
       const o = claimedObligation(ledger.openWork()[0])
@@ -232,7 +233,7 @@ describe('the ledger work order spreads across route families', () => {
 
   test('the rendered frontier interleaves families within a tier and keeps tier order', () => {
     const ledger = newLedger()
-    ledger.seedRouteIr(ORIGIN, [...API_ROUTES, route('GET', '/public/page')])
+    seed(ledger, [...API_ROUTES, route('GET', '/public/page')])
     const pending = ledger.frontier().pending
     const head = pending
       .slice(0, FAMILIES.size)
@@ -281,7 +282,7 @@ describe('model route-family ranks drive within-tier work order', () => {
 
   test('ranked families are listed first, beating alphabetical and structural tie-breaks', () => {
     const ledger = newLedger()
-    ledger.seedRouteIr(ORIGIN, API_ROUTES)
+    seed(ledger, API_ROUTES)
     try {
       ledger.setFamilyPriorityRanks(ranksOf(RANKED))
       const head = ledger.frontier().pending.slice(0, 3)
