@@ -144,6 +144,15 @@ export class Plane1ExchangeCapture {
     return this.byId.size
   }
 
+  /**
+   * R305-GRANT-01: every exchange the stage recorded so far (Phase-0 seeds, replay arms, earlier choreography), in
+   * record order. Each adjudication passes it as `priorRunExchanges`; the kernel drops proof ids and alone decides
+   * which entries are effective grants (`priorRunGrantVeto`).
+   */
+  snapshot(): readonly RecordedRequestExchange[] {
+    return [...this.byId.values()]
+  }
+
   dispose(): void {
     this.byId.clear()
     this.steps.clear()
@@ -425,6 +434,7 @@ async function tryFactoryMode1CrossRead(
     mode: 'read',
     vulnClassHint: 'cross_tenant_data_access',
     recordedExchanges: [mintEx, probeEx, anonEx],
+    priorRunExchanges: deps.capture.snapshot(),
     personas: deps.personas,
     terminalExchangeId: probeEx.exchangeId,
     ownerExchangeId: mintEx.exchangeId,
@@ -506,6 +516,7 @@ export async function verifyPlane1Anomalies(
           ...(route.mode ? { mode: route.mode } : {}),
           vulnClassHint: route.vulnClassHint,
           recordedExchanges: recordedWithWitnesses,
+          priorRunExchanges: deps.capture.snapshot(),
           personas: aDeps.personas,
           terminalExchangeId: ids.variant,
           ...(ids.owner ? { ownerExchangeId: ids.owner } : {}),

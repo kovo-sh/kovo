@@ -517,7 +517,7 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
     // Pre-populate Plane-1 vault with:
     //  1) create recipe (`POST /api/widgets`) + `x-tenant-id` header (triggers Mode-1 mint + tenant_headers_hydrated),
     //  2) detail read (`GET /api/widgets/widget_a_1001`) with NO list anchor,
-    //  3) cross-tenant self-grant invite (`POST /api/members/invite` naming `org_a_owner`) -> must be blocked!
+    //  3) org-b invite naming `org_b_owner`; its org-a replay is a cross-tenant self-grant -> must be blocked!
     graph.capturedWireVault.record({
       origin: ORIGIN,
       method: 'POST',
@@ -554,11 +554,13 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
       method: 'POST',
       path: '/api/members/invite',
       requestHeaders: { 'content-type': 'application/json' },
-      requestBody: JSON.stringify({ note: 'team invite', member: 'org_a_owner' }),
+      requestBody: JSON.stringify({ note: 'team invite', member: 'org_b_owner' }),
       responseStatus: 200,
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ invited: true }),
-      personaLabel: 'org_a_owner',
+      // org-b's own-tenant invite; replayed as org_a_owner it would seat org_b_owner in org-a (blocked pre-wire). An
+      // org-a 2xx invite here would be a run-wide grant the kernel (R305-GRANT-01 `priorRunGrants`) vetoes the TP on.
+      personaLabel: 'org_b_owner',
       hostExchangeId: 'ex-seed-invite',
     })
 
