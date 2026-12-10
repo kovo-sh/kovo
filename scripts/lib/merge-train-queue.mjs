@@ -50,6 +50,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { waitForTicket } from './merge-train-dag-wait.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
@@ -689,6 +690,7 @@ export function spawnMergeBatchCycle(opts) {
 /**
  * Sweep cycles until the queue has nothing claimable: each cycle claims EVERY ready ticket into one
  * merge-batch pass; tickets that arrived while the gate ran are picked up by the very next cycle.
+ * Stops with CODE_STALE when merge-train code changed since load (lib/merge-train-code-freshness.mts).
  */
 export async function drainRollingTrain(opts, deps) {
   const cycles = []
@@ -696,6 +698,10 @@ export async function drainRollingTrain(opts, deps) {
     if (deps.stopped()) return { status: 'STOPPED', cycles }
     if (existsSync(deps.redLock))
       return { status: 'BLOCKED_RED_LOCK', redLock: describeRedLock(deps.redLock), cycles }
+    // Cycle boundary (flock released, claims settled): never claim with merge-train code that is now stale.
+    const code = (deps.codeFreshness ?? processCodeFreshness).check()
+    if (code.stale)
+      return { status: 'CODE_STALE', codeStale: { old: code.old, new: code.new }, cycles }
     for (const e of deps.discover ? deps.discover() : [])
       enqueueBranch(
         { branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) },
