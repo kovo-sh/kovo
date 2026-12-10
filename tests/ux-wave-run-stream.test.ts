@@ -496,9 +496,9 @@ test('B7 + C: Verify Fix & Generate verified patch are unified and gated on repl
     canVerifyFix: (f: { status: string; replaySpecId?: string | null }) => boolean
     canGeneratePatch: (f: { status: string; codeLocations?: unknown[] }) => boolean
   }>(
-    ['src', 'components', 'run', 'views', 'findings-inspector.tsx'],
+    ['src', 'components', 'run', 'views', 'finding-verify-dag.tsx'],
     'export function canVerifyFix(',
-    'const TIER_L:',
+    'export const TIER_L:',
     { normFStatus: (s: string) => s === 'verified' || s === 'static_verified' ? 'confirmed' : s },
   )
 
@@ -511,7 +511,9 @@ test('B7 + C: Verify Fix & Generate verified patch are unified and gated on repl
   assert.equal(canGeneratePatch({ status: 'confirmed', codeLocations: [] }), false)
   assert.equal(canGeneratePatch({ status: 'pending', codeLocations: [{ repo: 'app', file: 'a.ts', startLine: 1, endLine: 2 }] }), false)
 
-  const inspectorSrc = readRepoFile('src', 'components', 'run', 'views', 'findings-inspector.tsx')
+  // FindingInspector's footer actions (Verify Fix, Generate patch) live in the finding-footer-actions.tsx sibling.
+  const inspectorSrc = ['findings-inspector.tsx', 'finding-footer-actions.tsx']
+    .map(file => readRepoFile('src', 'components', 'run', 'views', file)).join('\n')
   assert.equal(inspectorSrc.includes('toast.undoable'), false, 'FindingInspector Verify Fix must run immediately without undoable delay')
   assert.equal(inspectorSrc.includes('generatePatchAction'), true, 'FindingInspector must support Generate verified patch')
   assert.equal(inspectorSrc.includes('await refresh()'), true, 'FindingInspector Generate Patch must await refresh()')
