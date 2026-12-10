@@ -14,7 +14,6 @@
     "scripts/lib/cli-bridge-core.mjs",
     "scripts/lib/cli-bridge-providers.mjs",
     "scripts/lib/fast-test-batches.mjs",
-    "scripts/lib/pool-remote-repo-dir.mjs",
     "scripts/lib/recall-canary-collect.mjs",
     "scripts/lib/harness-contracts.mts"
   ]

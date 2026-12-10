@@ -59,7 +59,6 @@
     "scripts/lib/pool-heavy-procs.mjs",
     "scripts/lib/pool-leases.mjs",
     "scripts/lib/pool-profiles.mjs",
-    "scripts/lib/pool-remote-repo-dir.mjs",
     "scripts/lib/pulse-cluster.mjs",
     "scripts/lib/recall-canary-collect.mjs",
     "scripts/lib/recall-ladder-helpers.mjs",

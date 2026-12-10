@@ -7,10 +7,16 @@
  * Registry (first match wins): `KOVO_COMPUTE_POOL` (JSON `[...]` / `{"nodes": [...]}` or a comma list), then
  * `${KOVO_STATE_DIR:-~/.config/kovo}/compute-pool.json`, then pool-profiles `DEFAULT_POOL`. Malformed input throws
  * `PoolConfigError` (never a silent fallback).
+ *
+ * Node entry schema: `name`, `host` (or its synonym `ssh`: the ssh alias), `interactive`, `reserveCoresRatio`,
+ * `reserveRamGb`, `layout{repo,foundry,data,state,tmp,worktrees,warmFarm,vmCache}` (each `~/...` or absolute; the
+ * one layout contract resolved by scripts/lib/kovo-paths.mts; allowed on `local` too), `arch`, `kvm`,
+ * `poolNodeName` (the `KOVO_POOL_NODE` identity exported on the node; default `name`), `disabled`. The legacy
+ * remote `repoDir` maps to `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 
 export class PoolConfigError extends Error {}
@@ -19,7 +25,77 @@ export class PoolConfigError extends Error {}
 export const NODE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const REMOTE_DIR_RE = /^(?:~\/|\/)[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
 
-/** Normalized registry entry. */
+/**
+ * Per-node path layout schema + defaults. This dependency-free leaf holds them so the registry can locate itself
+ * (`state`); every other caller resolves through scripts/lib/kovo-paths.mts (flag > node.layout > env > canonical).
+ */
+export const LAYOUT_KEYS = Object.freeze([
+  'repo',
+  'foundry',
+  'data',
+  'state',
+  'tmp',
+  'worktrees',
+  'warmFarm',
+  'vmCache',
+] as const)
+export type LayoutKey = (typeof LAYOUT_KEYS)[number]
+export type PoolLayout = Readonly<Partial<Record<LayoutKey, string>>>
+
+/** The executing node's env override per layout key. */
+export const LAYOUT_ENV: Readonly<Record<LayoutKey, string>> = Object.freeze({
+  repo: 'KOVO_REPO_DIR',
+  foundry: 'KOVO_FOUNDRY_DIR',
+  data: 'KOVO_DATA_DIR',
+  state: 'KOVO_STATE_DIR',
+  tmp: 'KOVO_TMPDIR',
+  worktrees: 'KOVO_WORKTREES_DIR',
+  warmFarm: 'KOVO_WARM_FARM_DIR',
+  vmCache: 'KOVO_VM_CACHE_DIR',
+})
+
+/** Canonical per-node layout (`~/` = the node's own $HOME). */
+export const CANONICAL_LAYOUT: Readonly<Record<LayoutKey, string>> = Object.freeze({
+  repo: '~/guardian-lab/repo',
+  foundry: '~/guardian-lab/foundry',
+  data: '~/guardian-data',
+  state: '~/.config/kovo',
+  tmp: '~/.cache/kovo/tmp',
+  worktrees: '~/guardian-lab/worktrees',
+  warmFarm: '~/warm-farm',
+  vmCache: '~/.cache/kovo-release-vm',
+})
+
+/** `~/x` on the executing node -> absolute; relative values resolve against the cwd. */
+export function expandHome(dir: string, home: string): string {
+  return resolve(dir === '~' ? home : dir.startsWith('~/') ? join(home, dir.slice(2)) : dir)
+}
+
+/** Executing-node tail of the layout precedence: `$KOVO_*_DIR` (trimmed) > canonical, absolute. */
+export function envLayoutPath(key: LayoutKey, env: Env = process.env): string {
+  const home = env.HOME?.trim() || homedir()
+  return expandHome(env[LAYOUT_ENV[key]]?.trim() || CANONICAL_LAYOUT[key], home)
+}
+type Env = Record<string, string | undefined>
+/** CPU architectures a node may declare (`kvm-cert` VM images are x86_64-only). */
+export const NODE_ARCHES = Object.freeze(['x86_64', 'aarch64'] as const)
+export type NodeArch = (typeof NODE_ARCHES)[number]
+const NODE_KEYS = new Set([
+  'name',
+  'host',
+  'ssh',
+  'interactive',
+  'reserveCoresRatio',
+  'reserveRamGb',
+  'repoDir',
+  'layout',
+  'arch',
+  'kvm',
+  'poolNodeName',
+  'disabled',
+])
+
+/** Normalized registry entry (optional members are present only when the registry declares them). */
 export interface PoolNodeConfig {
   name: string
   local: boolean
@@ -27,9 +103,13 @@ export interface PoolNodeConfig {
   interactive: boolean
   reserveCoresRatio?: number
   reserveRamGb?: number
-  repoDir?: string
+  layout?: PoolLayout
+  arch?: NodeArch
+  kvm?: boolean
+  poolNodeName?: string
 }
-type Env = Record<string, string | undefined>
+type Warn = (message: string) => void
+const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
 
 export function validateRemoteRepoDir(dir: unknown): string {
   if (typeof dir !== 'string' || !REMOTE_DIR_RE.test(dir) || dir.split('/').includes('..')) {
@@ -40,7 +120,34 @@ export function validateRemoteRepoDir(dir: unknown): string {
   return dir
 }
 
-function normalizeNode(entry: unknown, i: number): PoolNodeConfig {
+function normalizeLayout(
+  name: string,
+  raw: unknown,
+  legacyRepoDir: unknown,
+): PoolLayout | undefined {
+  if (raw !== undefined && (raw === null || typeof raw !== 'object' || Array.isArray(raw))) {
+    throw new PoolConfigError(`compute pool node "${name}": layout must be an object`)
+  }
+  const layout: Partial<Record<LayoutKey, string>> = {}
+  for (const [key, dir] of Object.entries((raw ?? {}) as Record<string, unknown>)) {
+    if (!(LAYOUT_KEYS as readonly string[]).includes(key)) {
+      throw new PoolConfigError(
+        `compute pool node "${name}": unknown layout key "${key}" (allowed: ${LAYOUT_KEYS.join(', ')})`,
+      )
+    }
+    layout[key as LayoutKey] = validateRemoteRepoDir(dir)
+  }
+  if (legacyRepoDir !== undefined) {
+    const repo = validateRemoteRepoDir(legacyRepoDir)
+    if (layout.repo !== undefined && layout.repo !== repo) {
+      throw new PoolConfigError(`compute pool node "${name}": repoDir conflicts with layout.repo`)
+    }
+    layout.repo = repo
+  }
+  return Object.keys(layout).length ? layout : undefined
+}
+
+function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   const raw = (typeof entry === 'string' ? { name: entry.trim() } : entry) as Record<
     string,
     unknown
@@ -57,7 +164,13 @@ function normalizeNode(entry: unknown, i: number): PoolNodeConfig {
   }
   const name = raw.name
   const local = name === 'local'
-  const host = local ? undefined : (raw.host ?? name)
+  for (const key of Object.keys(raw)) {
+    if (!NODE_KEYS.has(key)) warn(`compute pool node "${name}": unknown key "${key}" ignored`)
+  }
+  if (raw.ssh !== undefined && raw.host !== undefined && raw.ssh !== raw.host) {
+    throw new PoolConfigError(`compute pool node "${name}": ssh and host name different aliases`)
+  }
+  const host = local ? undefined : (raw.host ?? raw.ssh ?? name)
   if (!local && (typeof host !== 'string' || !NODE_NAME_RE.test(host))) {
     throw new PoolConfigError(
       `compute pool node "${name}" has an invalid ssh host alias ${JSON.stringify(host)}`,
@@ -71,8 +184,26 @@ function normalizeNode(entry: unknown, i: number): PoolNodeConfig {
   if (ram !== undefined && !(typeof ram === 'number' && ram >= 0)) {
     throw new PoolConfigError(`compute pool node "${name}": reserveRamGb must be >= 0`)
   }
-  const repoDir =
-    !local && raw.repoDir !== undefined ? validateRemoteRepoDir(raw.repoDir) : undefined
+  // Legacy `repoDir` was remote-only (a local entry's repoDir never applied); `layout` is allowed everywhere.
+  const layout = normalizeLayout(name, raw.layout, local ? undefined : raw.repoDir)
+  const arch = raw.arch
+  if (arch !== undefined && !(NODE_ARCHES as readonly unknown[]).includes(arch)) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": arch must be one of ${NODE_ARCHES.join(', ')}`,
+    )
+  }
+  if (raw.kvm !== undefined && typeof raw.kvm !== 'boolean') {
+    throw new PoolConfigError(`compute pool node "${name}": kvm must be a boolean`)
+  }
+  const poolNodeName = raw.poolNodeName
+  if (
+    poolNodeName !== undefined &&
+    (typeof poolNodeName !== 'string' || !NODE_NAME_RE.test(poolNodeName))
+  ) {
+    throw new PoolConfigError(
+      `compute pool node "${name}": invalid poolNodeName ${JSON.stringify(poolNodeName)}`,
+    )
+  }
   return {
     name,
     local,
@@ -80,11 +211,18 @@ function normalizeNode(entry: unknown, i: number): PoolNodeConfig {
     interactive: typeof raw.interactive === 'boolean' ? raw.interactive : local,
     ...(ratio !== undefined ? { reserveCoresRatio: ratio as number } : {}),
     ...(ram !== undefined ? { reserveRamGb: ram as number } : {}),
-    ...(repoDir ? { repoDir } : {}),
+    ...(layout ? { layout } : {}),
+    ...(arch !== undefined ? { arch: arch as NodeArch } : {}),
+    ...(typeof raw.kvm === 'boolean' ? { kvm: raw.kvm } : {}),
+    ...(typeof poolNodeName === 'string' ? { poolNodeName } : {}),
   }
 }
 
-function parsePoolSpec(text: string, source: string): PoolNodeConfig[] {
+function parsePoolSpec(
+  text: string,
+  source: string,
+  { warn, includeDisabled }: { warn: Warn; includeDisabled: boolean },
+): PoolNodeConfig[] {
   const t = text.trim()
   let list: unknown
   if (t.startsWith('[') || t.startsWith('{')) {
@@ -101,8 +239,12 @@ function parsePoolSpec(text: string, source: string): PoolNodeConfig[] {
     list = t.split(/[\s,]+/).filter(Boolean)
   }
   const nodes = (list as unknown[])
-    .filter(e => !(e && typeof e === 'object' && (e as { disabled?: unknown }).disabled === true))
-    .map(normalizeNode)
+    .filter(
+      e =>
+        includeDisabled ||
+        !(e && typeof e === 'object' && (e as { disabled?: unknown }).disabled === true),
+    )
+    .map((e, i) => normalizeNode(e, i, warn))
   if (nodes.length === 0) throw new PoolConfigError(`${source}: the compute pool is empty`)
   const names = new Set<string>()
   for (const n of nodes) {
@@ -113,25 +255,31 @@ function parsePoolSpec(text: string, source: string): PoolNodeConfig[] {
 }
 
 export function poolConfigPath(env: Env = process.env): string {
-  return join(
-    env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'),
-    'compute-pool.json',
-  )
+  return join(envLayoutPath('state', env), 'compute-pool.json')
 }
 
-/** Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. */
+/**
+ * Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. `includeDisabled`
+ * keeps `disabled: true` entries (pool-join re-enrollment reads a parked node's layout); `warn` receives the
+ * unknown-key warnings (default: stderr).
+ */
 export function loadPoolConfig({
   env = process.env,
   readFile = (p: string) => readFileSync(p, 'utf8'),
   exists = existsSync,
+  warn = stderrWarn,
+  includeDisabled = false,
 }: {
   env?: Env
   readFile?: (p: string) => string
   exists?: (p: string) => boolean
+  warn?: Warn
+  includeDisabled?: boolean
 } = {}): PoolNodeConfig[] {
+  const parse = { warn, includeDisabled }
   if (env.KOVO_COMPUTE_POOL?.trim())
-    return parsePoolSpec(env.KOVO_COMPUTE_POOL, 'KOVO_COMPUTE_POOL')
+    return parsePoolSpec(env.KOVO_COMPUTE_POOL, 'KOVO_COMPUTE_POOL', parse)
   const path = poolConfigPath(env)
-  if (exists(path)) return parsePoolSpec(readFile(path), path)
+  if (exists(path)) return parsePoolSpec(readFile(path), path, parse)
   return DEFAULT_POOL.map(n => ({ ...n }))
 }

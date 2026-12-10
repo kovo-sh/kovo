@@ -20,9 +20,9 @@
  */
 import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { envLayoutPath, resolveLocalPath } from './lib/kovo-paths.mts'
 
 export const LIVE_START = '<!-- AUTO:LIVE-START -->'
 export const LIVE_END = '<!-- AUTO:LIVE-END -->'
@@ -41,11 +41,12 @@ export const CLOSED_STATUS_RE = /^\s*status\s*:\s*\**\s*(done|closed|complete|co
 const DEFAULT_REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 export function kovoStateDir(env = process.env) {
-  return env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+  return resolveLocalPath('state', { node: null, env })
 }
 export function defaultPaths(env = process.env) {
   const state = kovoStateDir(env)
-  const gate = env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+  // The gate's state dir is its own override over the canonical state dir (it never follows KOVO_STATE_DIR).
+  const gate = env.KOVO_GATE_STATE_DIR || envLayoutPath('state', { HOME: env.HOME })
   return { out: join(state, 'live-status.md'), registry: join(state, 'worker-registry.json'), redLock: join(gate, 'main-red.lock') }
 }
 
