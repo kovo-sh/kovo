@@ -133,6 +133,23 @@ const memo = <T>(f: () => T): (() => T) => {
 /** Least privileged admitted role first: kernel-parity declared rank (undeclared `-1` never dropped), then lexical. */
 const ascending = (roles: readonly string[]): string[] =>
   uniq(roles).sort((a, b) => rankRole(a) - rankRole(b) || a.localeCompare(b))
+/** The entries closest to the anchor line (ties kept, in source order): the anchored guard, not a file-wide pick. */
+const nearest = <T extends { readonly line: number }>(xs: readonly T[], line: number): T[] => {
+  const d = Math.min(...xs.map(x => Math.abs(x.line - line)))
+  return xs.filter(x => Math.abs(x.line - line) === d)
+}
+
+/** A guard site that yielded no role: a vacuous / dead guard, or an entity-bypassable (per-owner / entity-ID) one. */
+interface GuardMiss {
+  readonly line: number
+  readonly reason: 'vacuous_guard' | 'entity_binding_guard'
+}
+/** Reject reason of the guard site nearest the anchor (a dead branch elsewhere never masks an anchored entity guard). */
+const missReason = (misses: readonly GuardMiss[], line: number): CamGuardAnchorRejectReason => {
+  if (misses.length === 0) return 'no_role_guard_ast'
+  const near = nearest(misses, line)
+  return near.some(m => m.reason === 'vacuous_guard') ? 'vacuous_guard' : 'entity_binding_guard'
+}
 
 interface Handler {
   readonly symbol: string
@@ -317,27 +334,31 @@ function tsGuardImporter(policyContext: () => RepoPolicyContext): TsGuardImporte
 }
 
 function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImporter) {
-  const hits: GuardHit[] = []
-  let sawVacuous = false,
-    sawEntity = false
+  const hits: GuardHit[] = [],
+    misses: GuardMiss[] = []
+  /** Why the guard site `push` is evaluating yielded no role (composite entity + role conditions are one site). */
+  let seen = new Set<GuardMiss['reason']>()
   const ra = roleAnalyzer(sf, h.routeParams, importer)
   /** Records the roles `compute` yields at `node`; `crossFile` when an imported guard definition was resolved for them. */
   const push = (node: ts.Node, compute: () => readonly string[]) => {
     const before = importer.resolutions()
+    seen = new Set()
     const roles = compute()
+    const line = lineOf(sf, node.getStart(sf))
     if (roles.length > 0)
       hits.push({
         roles: ascending(roles),
-        line: lineOf(sf, node.getStart(sf)),
+        line,
         pattern: node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120),
         crossFile: importer.resolutions() > before,
       })
+    else for (const reason of seen) misses.push({ line, reason })
   }
   /** Roles one branch requirement contributes: an entity-bypassable or role-denying branch contributes none. */
   const rolesOf = (req: Requirement | null): readonly string[] => {
     if (!req) return []
-    if (req.entity) sawEntity = true
-    else if (req.deniesRole && req.roles.length === 0) sawVacuous = true
+    if (req.entity) seen.add('entity_binding_guard')
+    else if (req.deniesRole && req.roles.length === 0) seen.add('vacuous_guard')
     return req.entity ? [] : req.roles
   }
   /**
@@ -353,7 +374,7 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
   ): string[] => {
     if (caller.inProgress.has(guard)) return []
     if (!hasAnyDenyExit(guard.node)) {
-      sawVacuous = true
+      seen.add('vacuous_guard')
       return []
     }
     // Arguments bind in the CALLER's module scope (`at`); the body reads in the definition's own (`guard.home`).
@@ -395,7 +416,7 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
   const visit = (n: ts.Node): void => {
     if (ts.isIfStatement(n)) {
       if (isFalsy(n.expression)) {
-        sawVacuous = true
+        misses.push({ line: lineOf(sf, n.getStart(sf)), reason: 'vacuous_guard' })
         if (n.elseStatement) visit(n.elseStatement)
         return
       }
@@ -408,7 +429,7 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
     ts.forEachChild(n, visit)
   }
   visit(h.node)
-  return { hits, sawVacuous, sawEntity }
+  return { hits, misses }
 }
 
 /**
@@ -463,14 +484,7 @@ export function verifyCamGuardAnchor(
     // The run's whole-repo policy context is extracted lazily, only once a named import needs resolving.
     const policy = opts.policyContext ?? memo(() => repoPolicyContextOf(realRoot))
     const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
-    if (found.hits.length === 0)
-      return fail(
-        found.sawVacuous
-          ? 'vacuous_guard'
-          : found.sawEntity
-            ? 'entity_binding_guard'
-            : 'no_role_guard_ast',
-      )
+    if (found.hits.length === 0) return fail(missReason(found.misses, line))
     hits = found.hits
     symbol = handler.symbol
   } else {
@@ -480,15 +494,19 @@ export function verifyCamGuardAnchor(
     hits = poly.hits
     symbol = poly.hits[0]!.symbol
   }
-  // Least privileged opaque role every guard path admits (ascending: index 0), unless the caller names a guarded one.
-  const allRoles = ascending(hits.flatMap(h => h.roles))
+  // The guard nearest the anchor line names the role (least privileged it admits, ascending index 0); a caller-named
+  // role must be one some guard of the enclosing handler admits, bound to the nearest guard that admits it.
   const hint = input.requiredRole ? opaqueRole(input.requiredRole) : undefined
-  const requiredRole = hint ? (allRoles.includes(hint) ? hint : undefined) : allRoles[0]
+  const requiredRole = hint
+    ? hits.some(h => h.roles.includes(hint))
+      ? hint
+      : undefined
+    : ascending(nearest(hits, line).flatMap(h => h.roles))[0]
   if (!requiredRole) return fail('role_not_guarded')
-  const best =
-    hits.find(h => h.roles.includes(requiredRole) && Math.abs(h.line - line) <= 3) ??
-    hits.find(h => h.roles.includes(requiredRole)) ??
-    hits[0]!
+  const best = nearest(
+    hits.filter(h => h.roles.includes(requiredRole)),
+    line,
+  )[0]!
   const scope = input.scope ?? 'target'
   // The kernel binds a role only as a bounded identifier token (`requireAdmin` never names `admin`).
   const guardPattern = best.pattern
