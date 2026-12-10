@@ -21,6 +21,7 @@ import type {
   RuntimeLlmRequest,
 } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { CassetteWireTurn } from '../../src/server/engine/cassette.ts'
+import type { SwarmLlmRequest } from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import type { ReplayLlmTelemetry } from './warm-farm-llm-replay.ts'
 import { existsSync, mkdtempSync } from 'node:fs'
@@ -133,7 +134,10 @@ function wireTurnKey(
     body: buildResponsesPayload(KEY_CONFIG, req),
     keyOrigins: origins,
   })
-  const hash = view.sessionKey.split(':').at(-1) ?? view.sessionKey
+  // A seam port keys its wire session on the request's conversation (`kovo:<run>:v9:<asset>:<conversation>`, run-id
+  // stripped by the replay listener): key that conversation, never the run-specific prompt prefix.
+  const { conversation } = req as Partial<Pick<SwarmLlmRequest, 'conversation'>>
+  const hash = conversation?.id ?? view.sessionKey.split(':').at(-1) ?? view.sessionKey
   return {
     assetKey: view.toolNames.length > 0 ? hash : `${hash}${CASSETTE_TEXT_KEY_SUFFIX}`,
     turnIndex: view.conversationTurn + 1,

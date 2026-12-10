@@ -478,7 +478,7 @@ describe('projection wiring in scored runs', () => {
         target: 'loop',
         role: 'app' as const,
         node: null,
-        budgetUsd: 0.01,
+        budgetUsd: 0.1,
         benchCmd: null,
       }
       const res = await runExperimentStep(step, opts)
