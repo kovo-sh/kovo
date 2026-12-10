@@ -42,9 +42,6 @@ export function Dialog({ closeOnEscape = true, onOpenChange, ...props }: DialogP
   )
 }
 
-export const DialogTrigger = DialogPrimitive.Trigger
-export const DialogClose = DialogPrimitive.Close
-
 export function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
