@@ -304,7 +304,27 @@ export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts
  * legacy module, tests, or scripts). A NEW unreachable active-zone module fails the check; once one of these is wired
  * (or deleted) the check prints a prune NOTE — remove it here in the same change.
  */
-export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = []
+export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
+  // C52 Move 3 W1d unwired the sink-hypothesis compiler from the session surface; the Move 3 deletion stream
+  // deletes these 13 modules plus the 4 helpers only they import (and prunes this block) — never wire them back.
+  'src/server/discovery/audit/dotted-module-path.ts',
+  'src/server/discovery/audit/guard-predicate-ast.ts',
+  'src/server/discovery/audit/middleware-passthrough.ts',
+  'src/server/discovery/audit/middleware-path-bypass.ts',
+  'src/server/discovery/audit/sink-auth-family.ts',
+  'src/server/discovery/audit/sink-authz-families.ts',
+  'src/server/discovery/audit/sink-callgraph-binder.ts',
+  'src/server/discovery/audit/sink-entry-index.ts',
+  'src/server/discovery/audit/sink-entry-records.ts',
+  'src/server/discovery/audit/sink-family-sql-polyglot.ts',
+  'src/server/discovery/audit/sink-go-helper-hops.ts',
+  'src/server/discovery/audit/sink-go-request-reads.ts',
+  'src/server/discovery/audit/sink-high-impact-families.ts',
+  'src/server/discovery/audit/sink-hypothesis-compiler.ts',
+  'src/server/discovery/audit/sink-polyglot-families.ts',
+  'src/server/discovery/audit/sink-polyglot-scope.ts',
+  'src/server/discovery/audit/sink-python-helper-hops.ts',
+]
 /** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */
 export const PROOF_KERNEL_CYCLE_PIN: readonly [string, string] = [
   'src/server/composite-receipt.ts',

@@ -115,7 +115,7 @@ describe('funnel ledger attribution', () => {
       const routes = rows.filter(r => r.row_kind === 'route')
       const sinks = rows.filter(r => r.row_kind === 'sink_hypothesis')
       assert.equal(routes.length, 2, 'one route row per declared-spec route IR record')
-      assert.equal(sinks.length, surface.sinkHypotheses.length)
+      assert.equal(sinks.length, 0, 'the session surface binds no compiled sink rows')
       for (const r of rows) {
         assert.match(String(r.sink_key), HEX64)
         assert.match(String(r.line_key), HEX64)
