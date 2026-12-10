@@ -36,12 +36,12 @@
  * code (in completion order); 42 when the only non-zero exits are 42 (dispatch-worker handoffs).
  */
 
-import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
+import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import {
   CAPACITY_WAIT_REASONS,
   DEFAULT_JOB_KIND,
@@ -424,18 +424,7 @@ function clearJobTimers(job) {
   job.timeoutTimer = job.killTimer = undefined
 }
 
-function killGroup(job, signal) {
-  if (!job.child?.pid) return
-  try {
-    process.kill(-job.child.pid, signal)
-  } catch {
-    try {
-      job.child.kill(signal)
-    } catch {
-      // already gone
-    }
-  }
-}
+const killGroup = (job, signal) => signalGroup(job.child?.pid, signal) // ESRCH (already gone) -> false
 
 /** The immediate stderr line for a dispatch-worker handoff (exit 42). */
 export function handoffLine(job) {
@@ -507,6 +496,7 @@ export function runBatch(opts, deps = {}) {
   const stderr = deps.stderr ?? process.stderr
   const killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS
   const hooks = new Set()
+  const groups = new ProcessGroupSet(killGraceMs) // jobs + hooks: leader exit sweeps same-group stragglers
   const signalTarget = deps.signalTarget ?? process
   const logDir = resolveLogDir(opts, env)
   mkdirSync(logDir, { recursive: true, mode: 0o700 })
@@ -550,6 +540,7 @@ export function runBatch(opts, deps = {}) {
         const drainMs = reason === 'SIGTERM' || reason === 'SIGINT' ? killGraceMs : deps.hookDrainMs ?? HOOK_DRAIN_MS
         await Promise.race([Promise.all([...hooks]), new Promise((r) => setTimeout(r, drainMs).unref?.())])
       }
+      await groups.reapAll() // undrained hooks + any grandchild still in a job/hook group: TERM -> grace -> KILL
       let exitCode = batchExitCode(jobs)
       if (reason === 'POOL-ERROR' && exitCode === 0) exitCode = 1
       if (reason === 'SIGTERM') exitCode = 143
@@ -711,7 +702,7 @@ export function runBatch(opts, deps = {}) {
         resolveClosed = r
       })
       try {
-        job.child = spawn(spawnCmd, spawnArgs, { cwd: job.cwd ?? process.cwd(), env: jobEnv, detached: true, stdio: ['ignore', fd, fd] })
+        job.child = groups.spawn(spawnCmd, spawnArgs, { cwd: job.cwd ?? process.cwd(), env: jobEnv, stdio: ['ignore', fd, fd] })
       } catch (err) {
         closeSync(fd)
         job.state = 'done'
@@ -771,7 +762,8 @@ export function runBatch(opts, deps = {}) {
     const runHook = (job) => {
       let hook
       try {
-        hook = spawn('sh', ['-c', opts.onJobDone], { cwd: process.cwd(), env: jobDoneEnv(job, env), stdio: ['ignore', 'pipe', 'pipe'] })
+        const hookOpts = { cwd: process.cwd(), env: jobDoneEnv(job, env), stdio: ['ignore', 'pipe', 'pipe'] }
+        hook = groups.spawn('sh', ['-c', opts.onJobDone], hookOpts)
       } catch (err) {
         stderr.write(`[run-batch] on-job-done hook for ${job.name} failed to start: ${err?.code ?? err?.message}\n`)
         return

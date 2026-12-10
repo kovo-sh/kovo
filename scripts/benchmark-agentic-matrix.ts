@@ -21,7 +21,6 @@
  * Held-out seeds (>= 1000000) require KOVO_RB_HELDOUT_SALT (>= 16 chars, never
  * logged or committed). `--smoke` is the CI preset: 90 s wall cap, $0.25 budget.
  */
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,6 +30,7 @@ import {
 } from './benchmark-parallel.ts'
 import type { AimdStats } from './benchmark-parallel.ts'
 import { benchmarkProviderHooksPreloadArgs } from './lib/benchmark-provider-hooks.ts'
+import { ProcessGroupSet, reapGroup } from './lib/process-group-reaper.mts'
 import {
   MISSING_OBSERVED_EFFECTIVE_CONFIG_HASH,
   prepareIsolatedDataDir,
@@ -619,14 +619,17 @@ export function cellChildArgs(cell: MatrixCell, args: MatrixArgs): string[] {
   return childArgs
 }
 
-/** Spawn one benchmark cell; artifacts land in its own directory. */
+/** Every live cell's process group (benchmark child + its servers / docker CLI / workers). */
+const cellGroups = new ProcessGroupSet()
+
+/** Spawn one benchmark cell in its own process group; artifacts land in its own directory. */
 export const spawnCell: CellExecutor = (cell, args) => {
   const { dir } = cellArtifactPaths(args.outDir, cell)
   const childArgs = cellChildArgs(cell, args)
 
   return new Promise<CellRunOutcome>((resolvePromise, rejectPromise) => {
     const started = Date.now()
-    const child = spawn(process.execPath, [...benchmarkProviderHooksPreloadArgs(), ...childArgs], {
+    const child = cellGroups.spawn(process.execPath, [...benchmarkProviderHooksPreloadArgs(), ...childArgs], {
       cwd: resolve(import.meta.dirname, '..'),
       env: cellEnv(cell, args),
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -637,7 +640,7 @@ export const spawnCell: CellExecutor = (cell, args) => {
     }
     child.stdout.on('data', cap)
     child.stderr.on('data', cap)
-    const timer = setTimeout(() => { child.kill('SIGKILL') }, args.childTimeoutMs)
+    const timer = setTimeout(() => { void reapGroup(child.pid) }, args.childTimeoutMs) // TERM -> grace -> KILL group
     child.on('error', error => {
       clearTimeout(timer)
       rejectPromise(error)
@@ -1135,6 +1138,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   let gate: ModelGate | undefined
   const cells = buildCells(args)
   const reaper = new CellReaper(cells.map(cell => cell.label))
+  // Signals reap every cell group; any exit path (incl. CellReaper's process.exit) SIGKILLs survivors.
+  const unbindCellGroups = cellGroups.bindProcessTeardown()
   const guard = new ResourceGuard({
     minFreeMemBytes: (args.minFreeMemGb ?? DEFAULT_MIN_FREE_MEM_GB) * 1024 ** 3,
     maxActiveWorkers: args.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS,
@@ -1249,6 +1254,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     return 2
   } finally {
     reaper.dispose()
+    await cellGroups.reapAll()
+    unbindCellGroups()
     await reaper.reapAll()
     await gate?.close()
   }

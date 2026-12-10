@@ -32,7 +32,6 @@
  * Exit: 0 = every cell stopped for a host reason and no clean twin confirmed; 1 = broken fixture, engine error,
  * failed shard, or a clean-twin false positive; 2 = usage.
  */
-import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -54,6 +53,7 @@ import {
 import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from './benchmark-realistic.ts'
 import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
 import * as grad from './lib/micro-exercise-graduation.ts'
+import { type ProcessGroupSet, withProcessGroupTeardown } from './lib/process-group-reaper.mts'
 import {
   attemptTap,
   buildScorecard,
@@ -667,22 +667,17 @@ function parseRecord(line: string): MicroDoneRecord | null {
   }
 }
 
-interface ShardOutcome {
-  readonly shard: MicroShard
-  readonly code: number | null
-  readonly scores: readonly MicroExerciseScore[]
-}
-
 function runShard(
   opts: MicroCliOptions,
   shard: MicroShard,
   done: (r: MicroDoneRecord, dbPrefix: string) => void,
-): Promise<ShardOutcome> {
+  groups: ProcessGroupSet,
+): Promise<{ shard: MicroShard; code: number | null; scores: MicroExerciseScore[] }> {
   const { node } = shard
   const job = `micro-${shard.exercises.map(grad.exerciseLabel).join('-')}`
   const cli = ['remote-exec', '--host', node.host, '--node-name', node.name, '--job-name', job]
   const args = [POOL_SCHEDULER, ...cli, '--cmd', shardCommand(opts, shard)]
-  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = groups.spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }) // own pgid: ssh too
   const scores: MicroExerciseScore[] = []
   createInterface({ input: child.stdout }).on('line', line => {
     const record = parseRecord(line)
@@ -710,8 +705,9 @@ async function runRemote(
     stdoutLine,
     grad.graduationRecorder(opts.graduationLedger),
   )
-  const shards = planShards(opts.exercises, nodes)
-  const outcomes = await Promise.all(shards.map(s => runShard(opts, s, done)))
+  const outcomes = await withProcessGroupTeardown(groups =>
+    Promise.all(planShards(opts.exercises, nodes).map(s => runShard(opts, s, done, groups))),
+  )
   let missing = 0
   for (const o of outcomes) {
     const lost = o.shard.exercises.filter(ex => !o.scores.some(s => s.id === ex.id))

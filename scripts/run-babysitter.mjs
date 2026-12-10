@@ -55,7 +55,7 @@
  * else child's code.
  */
 
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   createWriteStream,
   existsSync,
@@ -72,6 +72,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { createInfraErrorTracker, formatInfraErrors } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
+import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -340,20 +341,13 @@ export function sweepLocalTagged(tag, runDir = '', deps = {}) {
   return killed
 }
 
-function killGroup(pid, signal) {
-  try {
-    process.kill(-pid, signal)
-    return true
-  } catch (err) {
-    if (err?.code === 'ESRCH') return false
-    throw err
-  }
-}
-
-/** Spawn a shell command / argv with inherited-to-stderr output; resolves its exit code (127 on spawn error). */
-function runAux(argv, env) {
+/**
+ * Spawn a shell command / argv (own process group, tracked in `ctx.groups` so operator signals escalate
+ * SIGTERM -> SIGKILL to it) with inherited-to-stderr output; resolves its exit code (127 on spawn error).
+ */
+function runAux(ctx, argv, env) {
   return new Promise(res => {
-    const child = spawn(argv[0], argv.slice(1), {
+    const child = ctx.groups.spawn(argv[0], argv.slice(1), {
       cwd: REPO_ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -474,7 +468,7 @@ async function consultBabysitter(ctx, attempt, event) {
   process.stderr.write(
     `[run-babysitter] ANOMALY ${event.kind} (${event.code}) -> waking ${ctx.model} babysitter (${attempt.runTag})\n`,
   )
-  const exitCode = await runAux(argv, env)
+  const exitCode = await runAux(ctx, argv, env)
   const text = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : ''
   const verdict = text ? parseVerdictReport(text) : null
   const error = verdict
@@ -498,13 +492,13 @@ async function abortRun(ctx, attempt) {
   const scope = stopRunScope(attempt.runTag)
   if (scope.stopped) process.stderr.write(`[run-babysitter] stopped ${scope.unit}\n`)
   const groupSignals = []
-  if (!attempt.exited && pid && killGroup(pid, 'SIGTERM')) groupSignals.push('SIGTERM')
+  if (!attempt.exited && pid && signalGroup(pid, 'SIGTERM')) groupSignals.push('SIGTERM')
   if (!attempt.exited && pid) {
     const exited = await Promise.race([
       attempt.exitPromise.then(() => true),
       delay(ctx.graceMs).then(() => false),
     ])
-    if (!exited && killGroup(pid, 'SIGKILL')) groupSignals.push('SIGKILL')
+    if (!exited && signalGroup(pid, 'SIGKILL')) groupSignals.push('SIGKILL')
   }
   const localSwept = sweepLocalTagged(attempt.runTag, ctx.runDir)
   const nodes = []
@@ -541,9 +535,8 @@ export async function superviseRun(ctx, runTag) {
     infra: createInfraErrorTracker(),
   }
   const env = { ...ensureKovoTmpEnv(process.env), KOVO_RUN_TAG: runTag }
-  const child = spawn(ctx.command[0], ctx.command.slice(1), {
+  const child = ctx.groups.spawn(ctx.command[0], ctx.command.slice(1), {
     env,
-    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   attempt.child = child
@@ -559,7 +552,6 @@ export async function superviseRun(ctx, runTag) {
       res({ code, signal })
     })
   })
-  ctx.activeChildren.add(child)
 
   let consultPromise = null
   const seenTicks = new Set() // run-scoped: ticks repeat every period, record each (cell, rule) once
@@ -613,7 +605,6 @@ export async function superviseRun(ctx, runTag) {
   pump(child.stderr, process.stderr)
 
   const childExit = await attempt.exitPromise
-  ctx.activeChildren.delete(child)
   if (childExit.code !== 0 && !attempt.abort && !consultPromise) {
     onAnomaly({
       kind: 'child_exit_nonzero',
@@ -710,7 +701,7 @@ export async function runAutoFix(ctx, attempt, deps = {}) {
     KOVO_BABYSIT_FIX_BRIEF: fixBrief,
     KOVO_BABYSIT_TAG: attempt.runTag,
   }
-  const exitCode = await runAux(argv, env)
+  const exitCode = await runAux(ctx, argv, env)
   return {
     autoFixStatus: exitCode === 0 ? 'fixed' : 'fix_failed',
     fixExitCode: exitCode,
@@ -762,9 +753,10 @@ export async function main(argv = process.argv.slice(2)) {
   const runTag = opts.tag || newRunTag()
   const scratchDir = resolveKovoTmpDir(process.env)
   const out = opts.out || join(scratchDir, `run-babysitter-${runTag}.json`)
-  const ctx = { ...opts, sweepNodes, scratchDir, activeChildren: new Set() }
+  // Run + aux (babysit / fix) groups: operator signals forward, then SIGKILL after --grace-ms (unref'd timer).
+  const ctx = { ...opts, sweepNodes, scratchDir, groups: new ProcessGroupSet(opts.graceMs) }
   const forward = sig => () => {
-    for (const c of ctx.activeChildren) if (c.pid) killGroup(c.pid, sig)
+    ctx.groups.signalAll(sig)
     process.exitCode = 130
   }
   process.on('SIGINT', forward('SIGINT'))
