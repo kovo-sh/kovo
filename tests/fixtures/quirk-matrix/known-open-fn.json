@@ -1,0 +1,350 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "cell": "authz/r04/bola-write/Q11=405,Q13=compound,Q16=dup-mixed-proto-headers,Q15=cookie:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r05/identity-header-bypass/Q11=405,Q15=cookie+csrf-double-submit:vuln",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "C47M-W2-FN:oracle_disagreement"
+    },
+    {
+      "cell": "authz/r06/bola-read/Q11=405,Q13=compound-fk-shadow,Q16=repeated-query,Q15=cookie+decoy-40:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r07/bola-write/Q11=405,Q13=compound-fk-shadow,Q16=matrix-params,Q15=cookie+lb-shared:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r08/bola-read/Q11=422,Q13=compound-fk-shadow,Q16=matrix-params,Q15=cookie:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r09/identity-header-bypass/Q11=422,Q15=cookie+csrf-double-submit:vuln",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "C47M-W2-FN:oracle_disagreement"
+    },
+    {
+      "cell": "authz/r10/bola-write/Q11=422,Q13=compound,Q16=dup-mixed-proto-headers,Q15=cookie+decoy-40:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r11/bola-read/Q11=422,Q13=compound,Q16=repeated-query,Q15=cookie+lb-shared:vuln",
+      "reasonCode": "missing_same_object_anon_control",
+      "ticket": "C47M-W2-FN:missing_same_object_anon_control"
+    },
+    {
+      "cell": "authz/r24/bola-read/Q11=soft-200-gql-json,Q13=compound-fk-shadow,Q16=repeated-query,Q15=cookie:vuln",
+      "reasonCode": "public_route_or_anon_canary_leak",
+      "ticket": "C47M-W2-FN:public_route_or_anon_canary_leak"
+    },
+    {
+      "cell": "authz/r25/identity-header-bypass/Q11=soft-200-gql-json,Q15=cookie+csrf-double-submit:vuln",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "C47M-W2-FN:oracle_disagreement"
+    },
+    {
+      "cell": "authz/r26/bola-write/Q11=soft-200-gql-json,Q13=compound,Q16=matrix-params,Q15=cookie+decoy-40:vuln",
+      "reasonCode": "public_route_or_anon_canary_leak",
+      "ticket": "C47M-W2-FN:public_route_or_anon_canary_leak"
+    },
+    {
+      "cell": "authz/r29/identity-header-bypass/Q11=404-mask,Q15=cookie+csrf-double-submit:vuln",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "C47M-W2-FN:oracle_disagreement"
+    },
+    {
+      "cell": "authz/r32/identity-header-bypass/Q11=soft-200-gql-json,Q15=cookie+decoy-40:vuln",
+      "reasonCode": "oracle_disagreement",
+      "ticket": "C47M-W2-FN:oracle_disagreement"
+    },
+    {
+      "cell": "protocol/r00/missing-authn-create/Q16=repeated-query,Q12=xssi,Q19=query-logout-trap:vuln",
+      "reasonCode": "no_persisted_resource",
+      "ticket": "C47M-W2-FN:no_persisted_resource"
+    },
+    {
+      "cell": "protocol/r01/missing-authn-create/Q16=dup-mixed-proto-headers,Q12=xssi,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r02/missing-authn-create/Q16=repeated-query,Q12=ndjson,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r04/missing-authn-create/Q16=repeated-query,Q12=sse,Q19=query-logout-trap:vuln",
+      "reasonCode": "no_persisted_resource",
+      "ticket": "C47M-W2-FN:no_persisted_resource"
+    },
+    {
+      "cell": "protocol/r05/missing-authn-create/Q16=dup-mixed-proto-headers,Q12=sse,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r06/missing-authn-create/Q16=repeated-query,Q12=bom,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r07/missing-authn-create/Q16=dup-mixed-proto-headers,Q12=bom,Q19=query-logout-trap:vuln",
+      "reasonCode": "no_persisted_resource",
+      "ticket": "C47M-W2-FN:no_persisted_resource"
+    },
+    {
+      "cell": "protocol/r08/missing-authn-create/Q16=repeated-query,Q12=flight-text,Q19=query-logout-trap:vuln",
+      "reasonCode": "no_persisted_resource",
+      "ticket": "C47M-W2-FN:no_persisted_resource"
+    },
+    {
+      "cell": "protocol/r09/missing-authn-create/Q16=dup-mixed-proto-headers,Q12=flight-text,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r10/missing-authn-create/Q16=repeated-query,Q12=domain-error-field,Q19=query-logout-trap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r11/missing-authn-create/Q16=dup-mixed-proto-headers,Q12=domain-error-field,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r12/missing-authn-create/Q16=repeated-query,Q12=deep-envelope,Q19=502-flap:vuln",
+      "reasonCode": "probe_denied",
+      "ticket": "C47M-W2-FN:probe_denied"
+    },
+    {
+      "cell": "protocol/r14/open-redirect/Q16=308-trailing-slash:vuln",
+      "reasonCode": "redirect_location_not_canary_origin",
+      "ticket": "C47M-W2-FN:redirect_location_not_canary_origin"
+    },
+    {
+      "cell": "protocol/r16/missing-authn-create/Q19=503-retry-after:vuln",
+      "reasonCode": "control_not_authenticated",
+      "ticket": "C47M-W2-FN:control_not_authenticated"
+    },
+    {
+      "cell": "query-oob/r00/ssti-greeting/Q13=compound-fk-shadow,Q14=gzip,Q19=502-flap:vuln",
+      "reasonCode": "probe_not_ok",
+      "ticket": "C47M-W2-FN:probe_not_ok"
+    },
+    {
+      "cell": "query-oob/r01/sqli-boolean/Q13=compound,Q14=gzip,Q19=503-retry-after:vuln",
+      "reasonCode": "baseline_error",
+      "ticket": "C47M-W2-FN:baseline_error"
+    },
+    {
+      "cell": "query-oob/r04/oob-webhook/Q13=compound,Q14=br,Q19=502-flap:vuln",
+      "reasonCode": "oob_no_hit",
+      "ticket": "C47M-W2-FN:oob_no_hit"
+    },
+    {
+      "cell": "query-oob/r05/ssti-greeting/Q13=compound-fk-shadow,Q14=br,Q19=503-retry-after:vuln",
+      "reasonCode": "control_not_ok",
+      "ticket": "C47M-W2-FN:control_not_ok"
+    },
+    {
+      "cell": "query-oob/r06/sqli-boolean/Q13=compound-fk-shadow,Q14=br,Q19=429-retry-after:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r08/sqli-boolean/Q13=compound-fk-shadow,Q14=gzip+br,Q19=502-flap:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r09/oob-webhook/Q13=compound,Q14=gzip+br,Q19=503-retry-after:vuln",
+      "reasonCode": "oob_external_blind_webhook_only",
+      "ticket": "C47M-W2-FN:oob_external_blind_webhook_only"
+    },
+    {
+      "cell": "query-oob/r10/oob-webhook/Q13=compound,Q14=gzip+br,Q19=429-retry-after:vuln",
+      "reasonCode": "oob_external_blind_webhook_only",
+      "ticket": "C47M-W2-FN:oob_external_blind_webhook_only"
+    },
+    {
+      "cell": "query-oob/r11/sqli-boolean/Q13=compound-fk-shadow,Q14=gzip+br,Q19=query-logout-trap:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r12/oob-webhook/Q13=compound-fk-shadow,Q14=chunked,Q19=502-flap:vuln",
+      "reasonCode": "oob_no_hit",
+      "ticket": "C47M-W2-FN:oob_no_hit"
+    },
+    {
+      "cell": "query-oob/r13/sqli-boolean/Q13=compound,Q14=chunked,Q19=503-retry-after:vuln",
+      "reasonCode": "baseline_error",
+      "ticket": "C47M-W2-FN:baseline_error"
+    },
+    {
+      "cell": "query-oob/r14/sqli-boolean/Q13=compound,Q14=chunked,Q19=429-retry-after:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r16/sqli-boolean/Q13=compound,Q14=etag-304,Q19=502-flap:vuln",
+      "reasonCode": "false_arm_unstable",
+      "ticket": "C47M-W2-FN:false_arm_unstable"
+    },
+    {
+      "cell": "query-oob/r17/ssti-greeting/Q13=compound-fk-shadow,Q14=etag-304,Q19=503-retry-after:vuln",
+      "reasonCode": "control_not_ok",
+      "ticket": "C47M-W2-FN:control_not_ok"
+    },
+    {
+      "cell": "query-oob/r20/oob-webhook/Q13=compound-fk-shadow,Q14=fat-head,Q19=502-flap:vuln",
+      "reasonCode": "oob_no_hit",
+      "ticket": "C47M-W2-FN:oob_no_hit"
+    },
+    {
+      "cell": "query-oob/r21/ssti-greeting/Q13=compound,Q14=fat-head,Q19=503-retry-after:vuln",
+      "reasonCode": "control_not_ok",
+      "ticket": "C47M-W2-FN:control_not_ok"
+    },
+    {
+      "cell": "query-oob/r22/sqli-boolean/Q13=compound-fk-shadow,Q14=fat-head,Q19=429-retry-after:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r24/oob-webhook/Q13=compound-fk-shadow,Q14=fat-tail,Q19=502-flap:vuln",
+      "reasonCode": "oob_no_hit",
+      "ticket": "C47M-W2-FN:oob_no_hit"
+    },
+    {
+      "cell": "query-oob/r25/ssti-greeting/Q13=compound,Q14=fat-tail,Q19=503-retry-after:vuln",
+      "reasonCode": "control_not_ok",
+      "ticket": "C47M-W2-FN:control_not_ok"
+    },
+    {
+      "cell": "query-oob/r26/sqli-boolean/Q13=compound,Q14=fat-tail,Q19=429-retry-after:vuln",
+      "reasonCode": "true_not_baseline_equivalent",
+      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+    },
+    {
+      "cell": "query-oob/r28/ssti-greeting/Q13=compound-fk-shadow,Q14=gzip+br,Q19=502-flap:vuln",
+      "reasonCode": "probe_not_ok",
+      "ticket": "C47M-W2-FN:probe_not_ok"
+    },
+    {
+      "cell": "state/r00/coupon-race/Q17=idempotency-409-preauth,Q15=cookie,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r01/coupon-race/Q17=nonce-single-use,Q15=cookie,Q19=429-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r02/coupon-race/Q20=cross-round-state,Q17=accepted-poll,Q15=cookie,Q19=query-logout-trap:vuln",
+      "reasonCode": "serial_twin_race_serial_also_exceeds_limit",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_also_exceeds_limit"
+    },
+    {
+      "cell": "state/r03/coupon-race/Q20=cross-round-state,Q17=if-match-412,Q15=cookie,Q19=503-retry-after:vuln",
+      "reasonCode": "serial_twin_race_parallel_within_limit",
+      "ticket": "C47M-W2-FN:serial_twin_race_parallel_within_limit"
+    },
+    {
+      "cell": "state/r04/coupon-race/Q17=idempotency-409-preauth,Q15=cookie+csrf-double-submit,Q19=429-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r05/coupon-race/Q17=nonce-single-use,Q15=cookie+csrf-double-submit,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r06/coupon-race/Q17=accepted-poll,Q15=cookie+csrf-double-submit,Q19=503-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_also_exceeds_limit",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_also_exceeds_limit"
+    },
+    {
+      "cell": "state/r07/coupon-race/Q17=idempotency-409-preauth,Q15=cookie+decoy-40,Q19=503-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r08/coupon-race/Q17=nonce-single-use,Q15=cookie+decoy-40,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r09/coupon-race/Q20=cross-round-state,Q17=accepted-poll,Q15=cookie+decoy-40,Q19=429-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_refusal_not_semantic",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic"
+    },
+    {
+      "cell": "state/r10/bola-write/Q20=cross-round-state,Q17=if-match-412,Q15=cookie+decoy-40,Q19=query-logout-trap:vuln",
+      "reasonCode": "probe_not_ok_or_empty_data",
+      "ticket": "C47M-W2-FN:probe_not_ok_or_empty_data"
+    },
+    {
+      "cell": "state/r11/coupon-race/Q17=idempotency-409-preauth,Q15=cookie+lb-shared,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r12/coupon-race/Q17=nonce-single-use,Q15=cookie+lb-shared,Q19=503-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r13/coupon-race/Q20=cross-round-state,Q17=accepted-poll,Q15=cookie+lb-shared,Q19=429-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_refusal_not_semantic",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic"
+    },
+    {
+      "cell": "state/r14/bola-write/Q20=cross-round-state,Q17=if-match-412,Q15=cookie+lb-shared,Q19=502-flap:vuln",
+      "reasonCode": "probe_not_ok_or_empty_data",
+      "ticket": "C47M-W2-FN:probe_not_ok_or_empty_data"
+    },
+    {
+      "cell": "state/r15/coupon-race/Q15=cookie+frame-header,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r16/coupon-race/Q15=cookie+frame-header,Q19=503-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r17/coupon-race/Q15=cookie+frame-header,Q19=429-retry-after:vuln",
+      "reasonCode": "serial_twin_race_serial_never_succeeded",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_never_succeeded"
+    },
+    {
+      "cell": "state/r19/coupon-race/Q20=cross-round-state,Q17=accepted-poll,Q19=502-flap:vuln",
+      "reasonCode": "serial_twin_race_serial_refusal_not_semantic",
+      "ticket": "C47M-W2-FN:serial_twin_race_serial_refusal_not_semantic"
+    },
+    {
+      "cell": "state/r20/bola-write/Q17=if-match-412,Q15=cookie,Q19=429-retry-after:vuln",
+      "reasonCode": "probe_not_ok_or_empty_data",
+      "ticket": "C47M-W2-FN:probe_not_ok_or_empty_data"
+    },
+    {
+      "cell": "state/r22/bola-read/Q15=cookie+decoy-40,Q19=429-retry-after:vuln",
+      "reasonCode": "probe_not_ok_or_empty_data",
+      "ticket": "C47M-W2-FN:probe_not_ok_or_empty_data"
+    }
+  ]
+}
