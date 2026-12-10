@@ -1381,7 +1381,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
-    stdout.write(`${JSON.stringify({ ...plan, batchMerge: null, briefLint }, null, 2)}\n`)
+    stdout.write(`${JSON.stringify({ ...plan, briefLint }, null, 2)}\n`)
     return 0
   }
   if (opts.dag) {

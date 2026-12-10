@@ -177,6 +177,30 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
     assert.equal(q.enqueueBranch(ticket(fakeSha(101)), { file }).state, 'failed')
   })
 
+  test('fix-on-sight CLI: `enqueue` re-arms a failed ticket only after real main advances', t => {
+    const env = setupRepo(t, ['agents/cli'])
+    const enqueue = () => {
+      const r = spawnSync(
+        process.execPath,
+        [LIB, 'enqueue', '--branch', 'agents/cli', '--repo', env.repo],
+        { encoding: 'utf8', env: { ...GIT_ENV, KOVO_STATE_DIR: env.stateDir } },
+      )
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(r.stdout)
+    }
+    assert.equal(enqueue().state, 'queued')
+    assert.equal(q.dequeueReadyBatch({ file: env.file }).length, 1)
+    q.markFailed('agents/cli', env.head('agents/cli'), {
+      file: env.file,
+      mainSha: env.head('main'),
+    })
+    assert.equal(enqueue().state, 'failed', 'same branch sha + same main stays failed')
+    env.commit('base-fix.txt', 'fix\n')
+    const rearmed = enqueue()
+    assert.equal(rearmed.state, 'queued', 'advanced main re-queues the stale failure')
+    assert.equal(rearmed.sha, env.head('agents/cli'))
+  })
+
   test('SHA-guarded settlement + requeue budget + dead-consumer reclaim', t => {
     const file = join(tmp(t, 'kovo-mtq-g-'), 'merge-train-queue.json')
     q.enqueueBranch({ branch: 'agents/a', sha: fakeSha(1) }, { file })
@@ -214,7 +238,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
   })
 })
 
-describe('merge-train queue: rolling drain through merge-batch --from-queue', () => {
+describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', () => {
   for (const validNote of [true, false]) {
     test(`a gate-only DAG ticket shares a batch with a legacy ticket (valid note: ${validNote})`, async t => {
       const env = setupRepo(t, ['agents/dag', 'agents/legacy'])

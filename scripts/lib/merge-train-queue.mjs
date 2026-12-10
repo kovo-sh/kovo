@@ -6,7 +6,7 @@
  * `${KOVO_STATE_DIR:-$KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-train-queue.json`. Every
  * read-modify-write runs under an exclusive `flock` on `<queue>.lock` (kernel-released on process death,
  * so a crashed producer never wedges the queue) and is published by tmp + rename (readers never see a
- * torn file). The consumer (`merge-queue-daemon.mjs --once|--watch|--drain`) claims every ready
+ * torn file). The consumer (`merge-queue-daemon.mjs --once --queued-only|--drain`) claims every ready
  * ticket with `dequeueReadyBatch()`, gates one merged tip, and settles each claim with `applyBatchResults()` / `markLanded()` /
  * `markFailed()`. Settlement is SHA-guarded: a branch re-enqueued at a new head while its old head was
  * in flight stays queued for the next rolling cycle instead of being marked landed/failed.
@@ -41,7 +41,6 @@ import {
   renameSync,
   rmSync,
   unlinkSync,
-  watch,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -209,7 +208,8 @@ export function enqueueBranch(
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
-      const mainMoved = SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
+      const mainMoved =
+        SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
       if (cur.state !== 'failed' || !mainMoved) return { ...cur, enqueued: false }
       Object.assign(cur, { state: 'queued', attempts: 0, status: null, reason: '', logPath: null })
       Object.assign(cur, { failedMainSha: null, claimedBy: null, claimedAt: null, updatedAt: at })
@@ -366,7 +366,11 @@ export function markLanded(branch, sha, { file = queuePath(), landedSha = '' } =
   return withQueue(file, q => settle(q, branch, sha, { state: 'landed', status: 'MERGED', reason }))
 }
 
-export function markFailed(branch, sha, { file = queuePath(), status = 'FAILED', reason = '', mainSha }) {
+export function markFailed(
+  branch,
+  sha,
+  { file = queuePath(), status = 'FAILED', reason = '', mainSha },
+) {
   const patch = { state: 'failed', status, reason, failedMainSha: mainSha }
   return withQueue(file, q => settle(q, branch, sha, patch))
 }
@@ -430,7 +434,8 @@ function gitOut(repo, args) {
   return { ok: r.status === 0, out: (r.stdout || '').trim() }
 }
 
-const mainHead = repo => gitOut(repo, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).out
+const mainHead = repo =>
+  gitOut(repo, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).out
 const isKernelPath = path => path === KERNEL_MANIFEST_REL || path.startsWith('src/server/kernel/')
 function changedPaths(repo, range) {
   const diff = gitOut(repo, ['diff', '--name-only', '--no-renames', '-z', range])
@@ -673,8 +678,11 @@ export async function drainRollingTrain(opts, deps) {
     if (existsSync(deps.redLock))
       return { status: 'BLOCKED_RED_LOCK', redLock: describeRedLock(deps.redLock), cycles }
     for (const e of deps.discover ? deps.discover() : [])
-      enqueueBranch({ branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) }, { file: deps.file })
-    const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, opts.lockWait || 0)
+      enqueueBranch(
+        { branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) },
+        { file: deps.file },
+      )
+    const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
     let r
     let coalesce
@@ -700,22 +708,16 @@ export async function drainRollingTrain(opts, deps) {
   }
 }
 
-/** Sweep once to exhaustion, or wait for queue updates between sweeps in watch mode. */
+/** Sweep the queue to exhaustion (`--drain` / `--once --queued-only`). */
 export async function runRollingTrain(opts, deps) {
   const file = deps.file || queuePath()
   let stopping = false
-  let wake = () => {}
   const onSignal = () => {
     stopping = true
-    wake()
   }
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   mkdirSync(dirname(file), { recursive: true })
-  const watcher =
-    opts.mode === 'watch'
-      ? watch(dirname(file), (_ev, name) => name === 'merge-train-queue.json' && wake())
-      : null
   const stopped = () => stopping
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
   const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
@@ -725,16 +727,8 @@ export async function runRollingTrain(opts, deps) {
       opts.json ? `${JSON.stringify(r)}\n` : `merge-train: ${r.status} cycles=${r.cycles.length}\n`,
     )
   try {
-    let last = await drainRollingTrain(opts, full)
+    const last = await drainRollingTrain(opts, full)
     print(last)
-    while (opts.mode === 'watch' && !stopping) {
-      await new Promise(r => {
-        const t = setTimeout(r, opts.interval * 1000)
-        wake = () => (clearTimeout(t), r())
-      })
-      if (!stopping) print((last = await drainRollingTrain(opts, full)))
-    }
-    if (opts.mode === 'watch') return 0
     const hasFailures = last.cycles.some(c => c.settled?.failed.length)
     return Number(
       last.status === 'CYCLE_FAILED' ||
@@ -742,7 +736,6 @@ export async function runRollingTrain(opts, deps) {
         (opts.mode === 'once' && hasFailures),
     )
   } finally {
-    watcher?.close()
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
   }

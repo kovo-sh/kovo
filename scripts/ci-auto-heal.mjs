@@ -75,13 +75,13 @@ const TEST_STEP_RE = /\b(?:test|tests|suites?|shard)\b/i
 const TEST_FILE_PATH_RE = /\btests\/[\w./-]+?\.test\.tsx?(?![\w.])/g
 const LOCK_RUN_ID_RE = /^reason=CI \S+ run #(\d+) concluded\b/m
 
+const CI_WORKFLOW = 'verify.yml'
 export const USAGE = `Usage: node scripts/ci-auto-heal.mjs [--check | --heal] [options]
 
   --check               Inspect only (default): classify the latest non-cancelled run, record state.
   --heal                Also run the healing ladder (rerun transient once / Opus fix / escalate).
   --repo <owner/name>   GitHub repo (default: kovo-sh/kovo)
   --branch <name>       Branch to watch (default: main)
-  --workflow <file>     Workflow file (default: verify.yml)
   --max-attempts <n>    Consecutive Opus heal attempts before COORDINATOR_ESCALATE (default: 2)
   --root <dir>          Repository root (default: this checkout)
   --dry-run             Plan only: no dispatch, rerun, merge, push, lock, or state writes.
@@ -95,7 +95,7 @@ Env: KOVO_CI_HEAL_STATE_DIR, KOVO_GATE_STATE_DIR, KOVO_CI_HEAL_PROMPT_DIR, KOVO_
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const o = { mode: 'check', repo: 'kovo-sh/kovo', branch: 'main', workflow: 'verify.yml', maxAttempts: 2, root: REPO_ROOT, dryRun: false, json: false, help: false }
+  const o = { mode: 'check', repo: 'kovo-sh/kovo', branch: 'main', maxAttempts: 2, root: REPO_ROOT, dryRun: false, json: false, help: false }
   for (let i = 0; i < argv.length; i += 1) {
     let flag = argv[i]
     let inline
@@ -113,7 +113,6 @@ export function parseArgs(argv) {
       case '--json': o.json = true; break
       case '--repo': o.repo = val(); break
       case '--branch': o.branch = val(); break
-      case '--workflow': o.workflow = val(); break
       case '--root': o.root = resolve(val()); break
       case '--max-attempts': {
         const n = Number(val())
@@ -507,7 +506,7 @@ export function runCiAutoHeal(opts, deps = {}) {
 
   if (!dry) exec('git', ['-C', root, 'fetch', '--quiet', 'origin', opts.branch])
   const listFields = 'databaseId,headSha,status,conclusion,createdAt,url,attempt'
-  const listArgs = ['run', 'list', '--repo', opts.repo, '--workflow', opts.workflow, '--branch', opts.branch]
+  const listArgs = ['run', 'list', '--repo', opts.repo, '--workflow', CI_WORKFLOW, '--branch', opts.branch]
   const list = exec(gh, [...listArgs, '--event', 'push', '--limit', '20', '--json', listFields])
   let runs
   try { runs = JSON.parse(list.stdout) } catch { runs = null }
@@ -568,7 +567,7 @@ export function runCiAutoHeal(opts, deps = {}) {
   rs.classification = { status: classificationStatus, runAttempt, headSha: run.headSha, at: now() }
   const ensureLock = () => {
     if (dry || existsSync(paths.lockFile)) return
-    const reason = `CI ${opts.workflow} run #${runId} concluded ${run.conclusion} on ${opts.branch}`
+    const reason = `CI ${CI_WORKFLOW} run #${runId} concluded ${run.conclusion} on ${opts.branch}`
     const lockBody = `locked_at=${now()}\nbase=${opts.branch}\nsha=${run.headSha}\nreason=${reason}\nsource=ci_auto_heal\n`
     writeFileAtomic(paths.lockFile, lockBody, 0o644)
   }

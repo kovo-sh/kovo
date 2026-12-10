@@ -23,25 +23,23 @@
  *   node scripts/merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
  *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
  *   node scripts/merge-queue-daemon.mjs --status [--json]
- *   node scripts/merge-queue-daemon.mjs --drain|--watch [--interval 60] [--push] [--json]   (rolling train: every
+ *   node scripts/merge-queue-daemon.mjs --drain [--push] [--json]   (rolling train: every
  *     cycle sweeps all ready merge-train-queue.mjs tickets in one merge-batch)
  *
  * Options:
  *   --base <ref>          Base branch (default: main)
  *   --repo <dir>          Repository to operate on (default: cwd)
- *   --merge-cmd <cmd>     Merge command prefix (default: `bash <scripts>/merge-stream.sh`; env
- *                         KOVO_MERGE_QUEUE_MERGE_CMD). Invoked as `<cmd> --train b1 b2 …` and `<cmd> <branch>`.
- *   --lock-wait <s>       Wait up to <s> seconds for the queue lock (default 0 = skip pass if busy)
- *   --coalesce-ms <ms>    Rolling train (--drain/--watch/--queued-only): hold a LONE claimable ticket up to <ms>
+ *   --merge-cmd <cmd>     Merge command prefix (default: `bash <scripts>/merge-stream.sh`).
+ *                         Invoked as `<cmd> --train b1 b2 …` and `<cmd> <branch>`. A busy queue lock skips the pass.
+ *   --coalesce-ms <ms>    Rolling train (--drain/--queued-only): hold a LONE claimable ticket up to <ms>
  *                         while feeder leases (coding-worker / worker-gate in the pool-leases ledger) are live,
  *                         so concurrently finishing branches share one merge-batch gate (default
  *                         KOVO_MERGE_COALESCE_MS, else 15000; 0 under `node --test` unless set; 0 disables)
- *   --retry-failed        Re-queue branches whose deterministic rework brief matches their head SHA
- *   --prefix <p>          Branch namespace to scan (default: agents/)
+ *   (branch discovery scans refs/heads/agents/)
  *   --remote-gate <mode>  Merged-tree gate placement passed EXPLICITLY to every merge-stream invocation:
  *                         auto (default; leased pool-scheduler pick of the best headless node with a bounded
  *                         wait on transient capacity, local fallback) | local | <host>. Env default:
- *                         KOVO_MERGE_REMOTE_GATE. The rolling --drain/--watch cycle always runs
+ *                         KOVO_MERGE_REMOTE_GATE. The rolling --drain cycle always runs
  *                         `merge-batch.mjs --remote-gate auto`.
  *
  * Exit codes (`--once`): 0 idle / all merged / BLOCKED_RED_LOCK / LOCK_BUSY; 1 a branch failed,
@@ -81,8 +79,8 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
   merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
   merge-queue-daemon.mjs --status [--json]
-  merge-queue-daemon.mjs --drain|--watch [--interval 60] [--push] [--json]
-options: --base <ref> --repo <dir> --merge-cmd <cmd> --lock-wait <s> --coalesce-ms <ms> --retry-failed --prefix <p>
+  merge-queue-daemon.mjs --drain [--push] [--json]
+options: --base <ref> --repo <dir> --merge-cmd <cmd> --coalesce-ms <ms>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
 export function parseArgs(argv) {
@@ -95,10 +93,7 @@ export function parseArgs(argv) {
     interval: 60,
     base: 'main',
     repo: process.cwd(),
-    mergeCmd: process.env.KOVO_MERGE_QUEUE_MERGE_CMD || `bash ${shellQuote(join(SCRIPT_DIR, 'merge-stream.sh'))}`,
-    lockWait: 0,
-    retryFailed: false,
-    prefix: 'agents/',
+    mergeCmd: `bash ${shellQuote(join(SCRIPT_DIR, 'merge-stream.sh'))}`,
     remoteGate: process.env.KOVO_MERGE_REMOTE_GATE || 'auto',
     coalesceMs: null,
     help: false,
@@ -119,29 +114,25 @@ export function parseArgs(argv) {
       case '--daemon': setMode('daemon'); break
       case '--status': setMode('status'); break
       case '--drain': setMode('drain'); break
-      case '--watch': setMode('watch'); break
       case '--push': opts.push = true; break
       case '--cleanup-worktrees': opts.cleanupWorktrees = true; break
       case '--json': opts.json = true; break
-      case '--retry-failed': opts.retryFailed = true; break
       case '--branches':
         opts.branches = need(i, a).split(',').map((s) => s.trim()).filter(Boolean)
         i++
         break
       case '--interval': opts.interval = positiveNumber(need(i, a), a); i++; break
-      case '--lock-wait': opts.lockWait = nonNegativeNumber(need(i, a), a); i++; break
       case '--coalesce-ms': opts.coalesceMs = nonNegativeNumber(need(i, a), a); i++; break
       case '--base': opts.base = need(i, a); i++; break
       case '--repo': opts.repo = resolve(need(i, a)); i++; break
       case '--merge-cmd': opts.mergeCmd = need(i, a); i++; break
-      case '--prefix': opts.prefix = need(i, a); i++; break
       case '--remote-gate': opts.remoteGate = need(i, a); i++; break
       case '-h':
       case '--help': opts.help = true; break
       default: throw new UsageError(`unknown argument: ${a}`)
     }
   }
-  if (!opts.mode && !opts.help) throw new UsageError('one of --once, --daemon, --status, --drain, --watch is required')
+  if (!opts.mode && !opts.help) throw new UsageError('one of --once, --daemon, --status, --drain is required')
   if (opts.branches && opts.branches.length === 0) throw new UsageError('--branches requires at least one branch')
   if (!/^(auto|local|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(opts.remoteGate)) {
     throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local|<host>)`)
@@ -305,11 +296,11 @@ function loadBrief(branch) {
  * (each an array of `{ branch, ... }`). Only `ready` branches are handed to the merge train.
  */
 export function discoverBranches(opts) {
-  const { repo, base, prefix } = opts
+  const { repo, base } = opts
   const explicit = Array.isArray(opts.branches) && opts.branches.length > 0
   const names = explicit
     ? opts.branches
-    : git(repo, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${prefix}`]).out.split('\n').filter(Boolean)
+    : git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/agents/']).out.split('\n').filter(Boolean)
   const worktrees = listWorktrees(repo)
   const wtByBranch = new Map(worktrees.filter((w) => w.branch).map((w) => [w.branch, w]))
   const active = findActiveWorkers(worktrees.filter((w) => !w.primary && w.branch && names.includes(w.branch)).map((w) => w.path))
@@ -325,11 +316,11 @@ export function discoverBranches(opts) {
     if (wt && active.has(wt.path)) { res.inProgress.push({ ...entry, process: active.get(wt.path) }); continue }
     if (wt && isDirty(wt.path)) { res.dirty.push(entry); continue }
     const brief = loadBrief(branch)
-    if (!explicit && !opts.retryFailed && brief && brief.classification === 'deterministic' && brief.headSha === head.out) {
+    if (!explicit && brief && brief.classification === 'deterministic' && brief.headSha === head.out) {
       res.rework.push({ ...entry, check: brief.primaryCheck, brief: join(paths().briefs, `${branchSlug(branch)}.json`) })
       continue
     }
-    if (!explicit && !opts.retryFailed && kernelHeads[branch] === head.out) {
+    if (!explicit && kernelHeads[branch] === head.out) {
       // Unreviewed kernel branch at an unchanged head: merge-stream.sh would only TRAIN_SKIP_KERNEL it again.
       res.kernel.push(entry)
       continue
@@ -768,7 +759,7 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
 export async function runPass(opts) {
   const p = paths()
   const startedAt = new Date().toISOString()
-  const lock = acquireQueueLock(p.queueLock, opts.lockWait)
+  const lock = acquireQueueLock(p.queueLock, 0)
   if (!lock) {
     log(`LOCK_BUSY — another merge-queue pass holds ${p.queueLock}; skipping`)
     return { status: 'LOCK_BUSY', ok: true, startedAt, lockFile: p.queueLock }
@@ -911,7 +902,7 @@ function listBriefs(repo) {
 export function collectStatus(opts) {
   const p = paths()
   const state = readJson(p.state) || {}
-  const found = discoverBranches({ ...opts, retryFailed: false })
+  const found = discoverBranches(opts)
   let lockHolder = null
   const probe = acquireQueueLock(p.queueLock, 0)
   if (probe) probe.release()
