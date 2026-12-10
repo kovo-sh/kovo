@@ -10,18 +10,34 @@
  *     comments, string literals, dead `if (false)` branches, authentication-only checks, resource-binding predicates
  *     (`isOwner(user, doc)`) and resolved bodies with no live deny exit never count.
  *   - Python / Ruby / Go / Java / PHP: the shared polyglot policy extractor's structural guards (decorators /
- *     `Depends`, `before_action`, middleware, `@PreAuthorize`) bound to the anchor by their enclosing handler.
+ *     `Depends`, `before_action`, middleware, `@PreAuthorize`) bound to the anchor by their enclosing handler, read from
+ *     the run-cached WHOLE-REPO policy model so a cross-file policy (Pundit `WebhookPolicy#create?`, a DRF permission
+ *     class, a Go middleware) resolves through exact, structurally verified linkage (`cam-guard-polyglot-linkage.ts`).
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
-import { extractPolicyModel, type PolicyModel } from './policy-model-extractor.ts'
+import {
+  polyglotGuardHits,
+  repoPolicyContextOf,
+  type RepoPolicyContext,
+} from './cam-guard-polyglot-linkage.ts'
 import { canonicalRoleOperationKey } from './policy-schema-premises.ts'
 import { resolveVerifiedRolePremise, type VerifiedRolePremise } from './sibling-role-attestation.ts'
 
 export const CAM_GUARD_ANCHOR_HOST_VERIFIED = 'rbac.cam_guard_anchor.host_verified'
+/** A verified anchor whose role is attested by a linked policy definition in another file (C49 Move 3). */
+export const CAM_GUARD_CROSS_FILE_POLICY_VERIFIED =
+  'rbac.cam_guard_anchor.cross_file_policy_verified'
+/** The port's whole-repo policy context (model + source index) was extracted (once per port, i.e. per run). */
+export const CAM_GUARD_POLICY_MODEL_EXTRACTED = 'rbac.cam_guard_anchor.policy_model_extracted'
+export type CamGuardAnchorCounter =
+  | typeof CAM_GUARD_ANCHOR_HOST_VERIFIED
+  | typeof CAM_GUARD_CROSS_FILE_POLICY_VERIFIED
+  | typeof CAM_GUARD_POLICY_MODEL_EXTRACTED
+type CountCamGuard = (counter: CamGuardAnchorCounter) => void
 
 export interface CamGuardAnchorInput {
   readonly anchor: string
@@ -51,6 +67,7 @@ export type CamGuardAnchorRejectReason =
   | 'no_role_guard_ast'
   | 'vacuous_guard'
   | 'role_not_privileged'
+  | 'cross_file_policy_unverified'
 
 export type CamGuardAnchorVerification =
   | {
@@ -69,6 +86,8 @@ interface GuardHit {
   readonly roles: readonly string[]
   readonly line: number
   readonly pattern: string
+  /** True when a linked policy definition in another file attests the role (polyglot only). */
+  readonly crossFile: boolean
 }
 
 const ANCHOR_RE = /^(.+?):(\d+)(?::\d+)?$/
@@ -87,23 +106,6 @@ const ALIAS: Readonly<Record<string, string>> = {
   administrator: 'admin',
   sysadmin: 'superadmin',
 }
-/** Language definition keywords a polyglot handler declaration line starts with (grammar, not vocabulary). */
-const DECL_HEADS: ReadonlySet<string> = new Set([
-  'def',
-  'func',
-  'fn',
-  'fun',
-  'function',
-  'public',
-  'private',
-  'protected',
-  'internal',
-  'static',
-  'async',
-  'final',
-  'override',
-  'suspend',
-])
 const fail = (reason: CamGuardAnchorRejectReason): CamGuardAnchorVerification => ({
   verified: false,
   reason,
@@ -423,6 +425,7 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
         roles: priv,
         line: lineOf(sf, node.getStart(sf)),
         pattern: node.getText(sf).replace(/\s+/g, ' ').trim().slice(0, 120),
+        crossFile: false,
       })
   }
   /** Same-file guard a plain identifier names (a member callee `auth.x(...)` never resolves to a local `x`). */
@@ -533,47 +536,14 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler) {
   return { hits, sawVacuous }
 }
 
-/** Language-neutral handler declaration line of `symbol` nearest the guard line (comment lines never count). */
-function declLineOf(lines: readonly string[], symbol: string, near: number): number | null {
-  let best: number | null = null
-  lines.forEach((raw, i) => {
-    const t = raw.trim()
-    if (/^(?:#|\/\/|\/\*|\*|--)/.test(t)) return
-    const words = t.split(/[^A-Za-z0-9_$]+/).filter(Boolean)
-    if (!words.includes(symbol) || !DECL_HEADS.has(words[0] ?? '')) return
-    const ln = i + 1
-    if (best === null || Math.abs(ln - near) < Math.abs(best - near)) best = ln
-  })
-  return best
-}
-
-interface PolyglotHit extends GuardHit {
-  readonly symbol: string
-}
-
-/** Polyglot guards via the shared policy extractor, bound to the anchor by guard line or handler declaration line. */
-function polyglotGuardHits(relPath: string, source: string, line: number): PolyglotHit[] {
-  const model = extractPolicyModel({
-    index: {
-      files: [{ rel: relPath, ext: extname(relPath).toLowerCase(), text: source }],
-      truncated: false,
-      bytesRead: Buffer.byteLength(source, 'utf8'),
-    },
-  })
-  const lines = source.split('\n')
-  return model.rules.flatMap(r => {
-    if (r.file !== relPath || r.language === 'typescript' || !isPrivilegedRole(r.role)) return []
-    if (r.line !== line && declLineOf(lines, r.enclosingSymbol, r.line) !== line) return []
-    const pattern = (lines[r.line - 1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
-    return [{ roles: [r.role], line: r.line, pattern, symbol: r.enclosingSymbol }]
-  })
-}
-
-/** Host-verify one `file:line` role-guard anchor in the mounted repository. */
+/**
+ * Host-verify one `file:line` role-guard anchor in the mounted repository. A polyglot anchor reads `policyContext` (the
+ * run's lazily cached whole-repo policy context; a one-off caller without a run cache extracts the whole repo once).
+ */
 export function verifyCamGuardAnchor(
   repoRoot: string,
   input: CamGuardAnchorInput,
-  opts: { readonly count?: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void } = {},
+  opts: { readonly count?: CountCamGuard; readonly policyContext?: () => RepoPolicyContext } = {},
 ): CamGuardAnchorVerification {
   const m = ANCHOR_RE.exec(input.anchor.trim()),
     opKey = input.operationKey.trim()
@@ -624,10 +594,11 @@ export function verifyCamGuardAnchor(
     hits = found.hits
     symbol = handler.symbol
   } else {
-    const poly = polyglotGuardHits(relPath, source, line)
-    if (poly.length === 0) return fail('no_role_guard_ast')
-    hits = poly
-    symbol = poly[0]!.symbol
+    const policy = opts.policyContext?.() ?? repoPolicyContextOf(realRoot)
+    const poly = polyglotGuardHits({ policy, relPath, source, line, operationKey: opKey })
+    if (poly.kind === 'none') return fail(poly.reason)
+    hits = poly.hits
+    symbol = poly.hits[0]!.symbol
   }
   // Least privileged role every guard path admits (ascending rank: index 0), unless the caller names one.
   const allRoles = ascending(hits.flatMap(h => h.roles))
@@ -648,6 +619,7 @@ export function verifyCamGuardAnchor(
     ? best.pattern
     : `${best.pattern} (${requiredRole})`
   opts.count?.(CAM_GUARD_ANCHOR_HOST_VERIFIED)
+  if (best.crossFile) opts.count?.(CAM_GUARD_CROSS_FILE_POLICY_VERIFIED)
   const premise: VerifiedCamGuardPremise = {
     kind: 'whitebox_guard',
     hostVerified: true,
@@ -687,19 +659,22 @@ export type CamGuardAnchorResolution =
  */
 function resolveCamGuardAnchor(
   root: string,
-  model: () => PolicyModel,
+  policyContext: () => RepoPolicyContext,
   operationKey: string,
-  count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
+  count: CountCamGuard,
 ): CamGuardAnchorResolution {
-  const m = model()
-  const hit = resolveVerifiedRolePremise(m, operationKey)
+  const hit = resolveVerifiedRolePremise(policyContext().model, operationKey)
   if (!hit) return { kind: 'unresolved', reason: 'no_verified_route_guard' }
   if (hit.kind === 'sibling_handler_premise')
-    return resolveAttestedSiblingGuard(root, m, hit, operationKey, count)
+    return resolveAttestedSiblingGuard(root, policyContext, hit, operationKey, count)
   if (hit.kind !== 'whitebox_guard_premise')
     return { kind: 'unresolved', reason: `premise_kind_${hit.kind}` }
   const anchor = `${hit.file}:${hit.line}`
-  const verdict = verifyCamGuardAnchor(root, { anchor, operationKey, scope: 'target' }, { count })
+  const verdict = verifyCamGuardAnchor(
+    root,
+    { anchor, operationKey, scope: 'target' },
+    { count, policyContext },
+  )
   return verdict.verified
     ? { kind: 'resolved', anchor, verdict }
     : { kind: 'unresolved', reason: verdict.reason }
@@ -709,17 +684,18 @@ function resolveCamGuardAnchor(
  * The probed handler enforces no role guard but the policy model attests it against verified guarded siblings
  * (`sibling_handler_premise`): the resource group's guard is its policy, so the target binds the SAME-FILE sibling
  * guard of the same resource that passes the full AST verification (resolved deny-exit body requiring the attested
- * role) as a `target` guard, the binding the policy projection gives an attested sibling group. A sibling in another
- * file, of another resource, or whose guard fails verification never binds (`sibling_guard_unverified`).
+ * role) as a `target` guard, the binding the policy projection gives an attested sibling group. The sibling guard may
+ * itself resolve through a verified cross-file policy (same run-cached whole-repo model). A sibling in another file,
+ * of another resource, or whose guard fails verification never binds (`sibling_guard_unverified`).
  */
 function resolveAttestedSiblingGuard(
   root: string,
-  model: PolicyModel,
+  policyContext: () => RepoPolicyContext,
   hit: VerifiedRolePremise,
   operationKey: string,
-  count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
+  count: CountCamGuard,
 ): CamGuardAnchorResolution {
-  for (const g of model.rolePremises) {
+  for (const g of policyContext().model.rolePremises) {
     if (g.kind !== 'whitebox_guard_premise' || g.resource !== hit.resource || g.file !== hit.file)
       continue
     if (canonicalRoleOperationKey(g.operationHint) === hit.operationKey) continue
@@ -727,7 +703,7 @@ function resolveAttestedSiblingGuard(
     const verdict = verifyCamGuardAnchor(
       root,
       { anchor, operationKey, scope: 'target', requiredRole: hit.requiredRole },
-      { count },
+      { count, policyContext },
     )
     if (verdict.verified) return { kind: 'resolved', anchor, verdict }
   }
@@ -736,12 +712,13 @@ function resolveAttestedSiblingGuard(
 
 /**
  * The prove host's guard-anchor port over the run's mounted repository (`ProveGuardAnchorPort`, structurally):
- * `mounted` host-verifies each `--guard-anchor` and auto-resolves an operation's route guard (the policy model is
- * extracted once per port, i.e. per run, on first use); no repository => `unavailable` (anchored rounds fail closed).
+ * `mounted` host-verifies each `--guard-anchor` and auto-resolves an operation's route guard over ONE whole-repo
+ * policy model extracted lazily once per port, i.e. per run (`CAM_GUARD_POLICY_MODEL_EXTRACTED` counts it); no
+ * repository => `unavailable` (anchored rounds fail closed).
  */
 export function camGuardAnchorPortOf(
   repoDir: string | null,
-  count: (counter: typeof CAM_GUARD_ANCHOR_HOST_VERIFIED) => void,
+  count: CountCamGuard,
 ):
   | {
       readonly kind: 'mounted'
@@ -755,11 +732,17 @@ export function camGuardAnchorPortOf(
   | { readonly kind: 'unavailable'; readonly reason: string } {
   const root = repoDir?.trim() ?? ''
   if (!root) return { kind: 'unavailable', reason: 'no_source_repo' }
-  let model: PolicyModel | undefined
-  const modelOf = (): PolicyModel => (model ??= extractPolicyModel({ repoRoot: root }))
+  let policy: RepoPolicyContext | undefined
+  const policyOf = (): RepoPolicyContext => {
+    if (policy === undefined) {
+      policy = repoPolicyContextOf(root)
+      count(CAM_GUARD_POLICY_MODEL_EXTRACTED)
+    }
+    return policy
+  }
   return {
     kind: 'mounted',
-    verify: input => verifyCamGuardAnchor(root, input, { count }),
-    resolve: input => resolveCamGuardAnchor(root, modelOf, input.operationKey, count),
+    verify: input => verifyCamGuardAnchor(root, input, { count, policyContext: policyOf }),
+    resolve: input => resolveCamGuardAnchor(root, policyOf, input.operationKey, count),
   }
 }
