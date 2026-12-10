@@ -10,6 +10,7 @@
 import type { Grant } from '../boundary/transport/broker.ts'
 import type { HostTranscriptEntry } from '../composite-receipt.ts'
 import type { ImpactStep } from '../proof-receipt.ts'
+import { withLabExclusiveLease } from '../runtime/lab/lab-exclusive-lease.ts'
 import { patchRetestKernel } from '../verify/replay/patch-retest-kernel.ts'
 import {
   buildSafeBaselineCandidate, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
@@ -132,20 +133,9 @@ export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams)
   return fromSpec ? { caller: fromSpec, expectStatus: defaultStatuses, source: 'spec_control' } : null
 }
 
-const gate6RunLocks = new Map<string, Promise<void>>()
-
-async function withGate6RunLock<T>(runId: string, fn: () => Promise<T>): Promise<T> {
-  const prev = gate6RunLocks.get(runId) ?? Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>(r => { release = r })
-  const tail = prev.then(() => gate, () => gate)
-  gate6RunLocks.set(runId, tail)
-  await prev.catch(() => undefined)
-  try { return await fn() } finally {
-    release()
-    if (gate6RunLocks.get(runId) === tail) gate6RunLocks.delete(runId)
-  }
-}
+/** Gate-6 trials hold the per-run lab exclusivity lease from patch apply through rollback completion. */
+const withGate6RunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> =>
+  withLabExclusiveLease(runId, 'patch_trial', fn)
 
 export const verifyCompositePatchRetestProofIntegrity = (proof: CompositePatchRetestProof): boolean =>
   hasValidCompositeProofDigest(proof)

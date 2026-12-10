@@ -8,6 +8,7 @@ import type { Finding } from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { redact } from '../../redact.ts'
+import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
 import { LinuxWorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { findings } from '../../storage/schema.ts'
 import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
@@ -182,9 +183,25 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
       // C42: the finding's persisted prove artifact (when present) is the retest's executable proof.
       findingId: findingRow.id,
     }
-    const retestRes = compiledPredicate
-      ? await executeCompiledVerifyFixPredicate(compiledPredicate, retestParams)
-      : await retestReplaySpec(retestParams)
+    // B5 P0-1: a Gate-6 patch trial serves UNCOMMITTED patched code until its rollback completes; serialize behind
+    // the run's lab exclusivity lease so Verify-Fix can never record `fixed` against a temporary trial patch.
+    if (isPatchTrialActive(run.id)) {
+      this.storage.event(
+        run.id,
+        'verify_fix.retest_waiting_on_patch_trial',
+        'Verify Fix retest queued behind an in-flight patch trial',
+        { findingId, assignmentId: job.assignment.id },
+      )
+    }
+    const retestRes = await withLabExclusiveLease(
+      run.id,
+      'verify_fix_retest',
+      async () =>
+        compiledPredicate
+          ? await executeCompiledVerifyFixPredicate(compiledPredicate, retestParams)
+          : await retestReplaySpec(retestParams),
+      job.controller.signal,
+    )
 
     const current = this.storage.run(run.id)
     this.storage.transaction(
