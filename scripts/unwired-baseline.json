@@ -64,6 +64,7 @@
     "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+    "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
     "src/server/engine/tools/verify-finding.ts::executeVerifyFinding",
     "src/server/engine/verify-reject-leads.ts::factLogExchangeResolver",
@@ -84,6 +85,12 @@
     "src/server/oracle-invariants.ts::clearRegisteredCanaryMarkers",
     "src/server/oracle-invariants.ts::registerCanaryMarkers",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
+    "src/server/orchestration/run-session-pre-swarm.ts::PreSwarmStream",
+    "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmConfirm",
+    "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmSweep",
+    "src/server/orchestration/run-session-pre-swarm.ts::resolveMatrixSweepSlotStop",
+    "src/server/orchestration/run-session-pre-swarm.ts::runSessionPreSwarmStage",
+    "src/server/orchestration/run-session-pre-swarm.ts::startAsyncPreSwarmStream",
     "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
@@ -316,6 +323,12 @@
       "expires": "2027-01-15"
     },
     {
+      "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
       "key": "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
       "owner": "bitter-lesson-purge",
       "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
@@ -334,10 +347,22 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/engine/verify-reject-leads.ts::settleV9RejectedVerify",
+      "owner": "dlv-w0-extract-host-tenancy-helpers",
+      "ticket": "DEL-LEGACY-VERIFY-52K",
+      "expires": "2027-01-15"
+    },
+    {
       "key": "src/server/engine/verify-reject-leads.ts::settleVerifyFindingRejection",
       "owner": "bitter-lesson-purge",
       "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/engine/verify-reject-leads.ts::v9RejectCode",
+      "owner": "dlv-w0-extract-host-tenancy-helpers",
+      "ticket": "DEL-LEGACY-VERIFY-52K",
+      "expires": "2027-01-15"
     },
     {
       "key": "src/server/graph-coordinator.ts::decideNext",
@@ -386,6 +411,42 @@
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmConfirm",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::emptyPreSwarmSweep",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::PreSwarmStream",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::resolveMatrixSweepSlotStop",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::runSessionPreSwarmStage",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/orchestration/run-session-pre-swarm.ts::startAsyncPreSwarmStream",
+      "owner": "dlv-w0b-unify-no-llm-turn-source",
+      "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
+      "expires": "2027-01-10"
     },
     {
       "key": "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
@@ -698,18 +759,6 @@
       "owner": "dlv-w0-extract-scoped-browser-and-sdk",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/engine/verify-reject-leads.ts::settleV9RejectedVerify",
-      "owner": "dlv-w0-extract-host-tenancy-helpers",
-      "ticket": "DEL-LEGACY-VERIFY-52K",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/engine/verify-reject-leads.ts::v9RejectCode",
-      "owner": "dlv-w0-extract-host-tenancy-helpers",
-      "ticket": "DEL-LEGACY-VERIFY-52K",
-      "expires": "2027-01-15"
     }
   ]
 }
