@@ -45,7 +45,6 @@ import {
   parseKovoRunArgv,
   proveGuardAnchorOf,
   proveScriptSourceOf,
-  KOVO_RUN_EXIT,
   renderExploreDifferentialFacts,
   renderProveRun,
   statusBucketOf,
@@ -62,7 +61,12 @@ import {
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
-import { errorSummary, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  errorSummary,
+  kovoRunHostError,
+  WorkerScratch,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { spillOversizedOutput } from './spill-output.ts'
 import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
@@ -610,10 +614,7 @@ class MinimalCodingWorker {
       })
     } catch (err) {
       this.counter('kovo_run.error')
-      return {
-        exitCode: KOVO_RUN_EXIT.hostError,
-        text: `kovo-run: host error: ${errorSummary(err)}`,
-      }
+      return kovoRunHostError('kovo-run: host error: ', err)
     }
     const coverage = this.recordRunExchanges(out.exchanges)
     const diff = renderExploreDifferentialFacts(out.exchanges, rt.personas?.length ?? 0)
@@ -623,10 +624,7 @@ class MinimalCodingWorker {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
-      return {
-        exitCode: KOVO_RUN_EXIT.hostError,
-        text: `${text}\nkovo-run: host error: ${errorSummary(err)}`,
-      }
+      return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
     }
     try {
       const { appended, dropped } = appendProbeCoverage(this.scratch.shared, coverage)
@@ -635,10 +633,7 @@ class MinimalCodingWorker {
         rt.telemetry.recordCounter('coding_swarm.probe_coverage.dropped_at_ceiling', dropped)
     } catch (err) {
       this.counter('kovo_run.probe_coverage_error')
-      return {
-        exitCode: KOVO_RUN_EXIT.hostError,
-        text: `${text}\nkovo-run: host error: ${errorSummary(err)}`,
-      }
+      return kovoRunHostError(`${text}\nkovo-run: host error: `, err)
     }
     return { exitCode: out.exitCode, text }
   }
@@ -710,10 +705,7 @@ class MinimalCodingWorker {
       stateSnapshot = readExploreStateSnapshot(this.scratch.root)
     } catch (err) {
       this.counter('prove.state_snapshot_error')
-      return {
-        exitCode: KOVO_RUN_EXIT.hostError,
-        text: `kovo-run --prove: explore kovo.state unreadable: ${errorSummary(err)}`,
-      }
+      return kovoRunHostError('kovo-run --prove: explore kovo.state unreadable: ', err)
     }
     if (!args.dryRun) this.progress?.noteProve(this.turns)
     let outcome: ProofScriptOutcome
@@ -732,8 +724,7 @@ class MinimalCodingWorker {
       })
     } catch (err) {
       this.counter('prove.error')
-      const text = `kovo-run --prove: kernel error: ${errorSummary(err)}`
-      return { exitCode: KOVO_RUN_EXIT.hostError, text }
+      return kovoRunHostError('kovo-run --prove: kernel error: ', err)
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const req = { oracle, dryRun: args.dryRun, ...(args.mode ? { mode: args.mode } : {}) }

@@ -97,6 +97,12 @@ export function errorSummary(err: unknown): string {
   return `${errorName(err) || 'Error'}${status !== undefined ? ` (status ${status})` : ''}: ${msg}`
 }
 
+/** A retryable host / infra failure of `kovo-run` (exit 3): `<prefix><ErrorName (status N)>: <message>`. */
+export const kovoRunHostError = (prefix: string, err: unknown): CodingSwarmToolOutput => ({
+  exitCode: KOVO_RUN_EXIT.hostError,
+  text: `${prefix}${errorSummary(err)}`,
+})
+
 function within(root: string, p: string): boolean {
   const rel = relative(root, p)
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
@@ -297,8 +303,7 @@ export class WorkerScratch {
       return out
     } catch (err) {
       counter('kovo_run.last_run_stage_error')
-      const text = `${out.text}\nkovo-run: host error: ${errorSummary(err)}`
-      return { exitCode: KOVO_RUN_EXIT.hostError, text }
+      return kovoRunHostError(`${out.text}\nkovo-run: host error: `, err)
     }
   }
 
