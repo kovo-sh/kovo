@@ -6,7 +6,9 @@
  * once when no other feeder lease is live, else holds it up to KOVO_MERGE_COALESCE_MS (coalesceSingleTicket).
  *
  * Usage (merge-stream.sh execs it; never a direct-execution knob):
- *   node scripts/lib/merge-train-land.mts <branch> [--push] [--sync-warm-farm] [--remote-gate auto|local] [--json]
+ *   node scripts/lib/merge-train-land.mts <branch> [--push|--no-push] [--sync-warm-farm] [--remote-gate auto|local] [--json]
+ * Push: verified landings push main to origin by default (when an `origin` remote exists); `--no-push` or
+ * KOVO_MERGE_NO_PUSH=1 opts out, `--push` forces it.
  * Prints ONE `merge-stream: <STATUS> ...` line (or a JSON summary with --json) like merge-stream.sh.
  * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved, 2 usage.
  */
@@ -23,7 +25,8 @@ const DIGEST_LINES = 15
 
 type LandOptions = {
   branch: string
-  push: boolean
+  /** null = the train default (push when `origin` exists); true = `--push`; false = `--no-push`. */
+  push: boolean | null
   syncWarmFarm: boolean
   remoteGate: 'auto' | 'local'
   json: boolean
@@ -36,7 +39,7 @@ class LandUsageError extends Error {}
 function parseLandArgs(argv: readonly string[]): LandOptions {
   const o: LandOptions = {
     branch: '',
-    push: false,
+    push: null,
     syncWarmFarm: false,
     remoteGate: 'auto',
     json: false,
@@ -44,6 +47,7 @@ function parseLandArgs(argv: readonly string[]): LandOptions {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--push') o.push = true
+    else if (a === '--no-push') o.push = false
     else if (a === '--sync-warm-farm') o.syncWarmFarm = true
     else if (a === '--json') o.json = true
     else if (a === '--remote-gate') {
@@ -73,7 +77,8 @@ function trainEnv(o: LandOptions, env: Env): Env {
   return {
     ...env,
     KOVO_MERGE_REMOTE_GATE: o.remoteGate,
-    ...(o.push ? { KOVO_MERGE_AUTO_PUSH: '1' } : {}),
+    ...(o.push === true ? { KOVO_MERGE_AUTO_PUSH: '1' } : {}),
+    ...(o.push === false ? { KOVO_MERGE_NO_PUSH: '1' } : {}),
     ...(o.syncWarmFarm ? { KOVO_MERGE_AUTO_SYNC_FARM: '1' } : {}),
   }
 }

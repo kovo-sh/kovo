@@ -79,14 +79,14 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
   merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
   merge-queue-daemon.mjs --status [--json]
-  merge-queue-daemon.mjs --drain [--push] [--json]
+  merge-queue-daemon.mjs --drain [--push|--no-push] [--json]
 options: --base <ref> --repo <dir> --merge-cmd <cmd> --coalesce-ms <ms>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
 export function parseArgs(argv) {
   const opts = {
     mode: '',
-    push: false,
+    push: null, // null = rolling train pushes when origin exists unless KOVO_MERGE_NO_PUSH=1 (trainPush); pass modes: off
     cleanupWorktrees: false,
     json: false,
     branches: null,
@@ -115,6 +115,7 @@ export function parseArgs(argv) {
       case '--status': setMode('status'); break
       case '--drain': setMode('drain'); break
       case '--push': opts.push = true; break
+      case '--no-push': opts.push = false; break
       case '--cleanup-worktrees': opts.cleanupWorktrees = true; break
       case '--json': opts.json = true; break
       case '--branches':
@@ -1001,7 +1002,7 @@ async function runDaemon(opts) {
     if (debounce) return
     debounce = setTimeout(() => { debounce = null; wakeNow() }, 5000)
   })
-  log(`daemon started (base=${opts.base}, interval=${opts.interval}s, push=${opts.push}, cleanup=${opts.cleanupWorktrees})`)
+  log(`daemon started (base=${opts.base}, interval=${opts.interval}s, push=${!!opts.push}, cleanup=${opts.cleanupWorktrees})`)
   try {
     while (!stopping) {
       try {
