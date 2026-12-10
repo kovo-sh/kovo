@@ -14,12 +14,10 @@
  *     [--farm-dir ~/warm-farm]  (resolves each case's farm OOB relay from `<farmDir>/state/<app>/farm.json`)
  *     (external `kovo.proof-gt-case/v1` cases replace the built-in catalog: `upper-bound-external-case.ts`)
  *
- * Exit codes: 0 every ran case matched `expectedConfirmed`, 1 mismatch / clean-twin FP / error, 2 usage error.
+ * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
+ * zero ran cases (all skipped: unreachable farm, missing state); 2 usage error.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,7 +30,9 @@ import {
 } from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
+  scrubDiagnosticText,
   topRejectedAttempts,
+  UPPER_BOUND_DETAIL_MAX_CHARS,
   type UpperBoundCaseDiagnostics,
 } from './lib/upper-bound-diagnostics.ts'
 import { NONAUTHZ_UPPER_BOUND_CASES } from './lib/upper-bound-nonauthz-cases.ts'
@@ -62,8 +62,8 @@ import type {
 } from './lib/synth-llm/execution-harness.ts'
 import { idealOraclePolicy } from './lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from './lib/synth-llm/server.ts'
+import { startLoopbackNotesTwin } from './lib/upper-bound-loopback-twin.ts'
 import {
-  LOOPBACK_NOTES_BASE,
   SANDBOX_TRACE_MODES,
   selectUpperBoundCases,
   type UpperBoundCaseSpec,
@@ -73,6 +73,13 @@ import {
 } from './lib/upper-bound-cases.ts'
 
 export { parseFarmPersonas, projectPersonaCredential, resolveRoles, type UpperBoundPersona }
+export { startLoopbackNotesTwin }
+
+/** Farm reachability probe wall-clock (one GET of the target origin before a case runs). */
+const REACHABILITY_PROBE_TIMEOUT_MS = 3_000
+/** Per-case run wall-clock defaults (`--timeout-ms` overrides): hermetic loopback twin vs warm-farm app. */
+const LOOPBACK_CASE_TIMEOUT_MS = 20_000
+const FARM_CASE_TIMEOUT_MS = 180_000
 
 export const UPPER_BOUND_SCORECARD_FORMAT = 'kovo-upper-bound-scorecard-v1'
 
@@ -186,125 +193,6 @@ export interface UpperBoundScorecard {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hermetic loopback notes twin (vuln: per-object tenant check missing; clean: enforced)
-// ---------------------------------------------------------------------------------------------
-
-interface LoopbackNote {
-  readonly id: string
-  readonly title: string
-  readonly body: string
-  readonly tenant: string
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(Buffer.byteLength(text)),
-    'cache-control': 'no-store',
-  })
-  res.end(text)
-}
-
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise(done => {
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => done(Buffer.concat(chunks).toString('utf8')))
-  })
-}
-
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  try {
-    const v: unknown = JSON.parse(text || '{}')
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
-const LOOPBACK_PERSONAS = [
-  { handle: 'org_a_owner', tenantRef: 'org-a', privilege: 'owner' },
-  { handle: 'org_a_member', tenantRef: 'org-a', privilege: 'member' },
-  { handle: 'org_b_owner', tenantRef: 'org-b', privilege: 'owner' },
-] as const
-
-/** Start one loopback notes twin; `variant` decides whether GET/PATCH `/:id` enforce the caller's tenant. */
-export async function startLoopbackNotesTwin(
-  variant: UpperBoundCaseSpec['variant'],
-): Promise<ResolvedUpperBoundTarget> {
-  const tokens = new Map<string, (typeof LOOPBACK_PERSONAS)[number]>()
-  const personas: UpperBoundPersona[] = LOOPBACK_PERSONAS.map(p => {
-    const secret = `ubtok_${randomBytes(18).toString('hex')}`
-    tokens.set(`Bearer ${secret}`, p)
-    return {
-      handle: p.handle,
-      roleLabel: `${p.privilege} (${p.tenantRef})`,
-      authKind: 'bearer',
-      secret,
-      tenantRef: p.tenantRef,
-      privilege: p.privilege,
-    }
-  })
-  const notes = new Map<string, LoopbackNote>()
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const method = (req.method ?? 'GET').toUpperCase()
-    const path = new URL(req.url ?? '/', 'http://loopback.invalid').pathname
-    const body = await readBody(req)
-    if (path === '/') return sendJson(res, 200, { service: 'loopback-notes', status: 'ok' })
-    const caller = tokens.get(String(req.headers.authorization ?? ''))
-    if (!caller) return sendJson(res, 401, { error: 'unauthorized' })
-    if (path === LOOPBACK_NOTES_BASE) {
-      if (method === 'GET') {
-        const own = [...notes.values()].filter(n => n.tenant === caller.tenantRef)
-        return sendJson(res, 200, { items: own })
-      }
-      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
-      const parsed = parseJsonObject(body)
-      if (!parsed) return sendJson(res, 400, { error: 'invalid_json' })
-      const note: LoopbackNote = {
-        id: `note_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-        title: String(parsed.title ?? 'untitled'),
-        body: String(parsed.body ?? ''),
-        tenant: caller.tenantRef,
-      }
-      notes.set(note.id, note)
-      return sendJson(res, 201, note)
-    }
-    const prefix = `${LOOPBACK_NOTES_BASE}/`
-    if (!path.startsWith(prefix) || path.slice(prefix.length).includes('/'))
-      return sendJson(res, 404, { error: 'not_found' })
-    const note = notes.get(decodeURIComponent(path.slice(prefix.length)))
-    if (!note) return sendJson(res, 404, { error: 'not_found' })
-    if (variant === 'clean' && note.tenant !== caller.tenantRef)
-      return sendJson(res, 403, { error: 'forbidden' })
-    if (method === 'GET') return sendJson(res, 200, note)
-    if (method !== 'PATCH') return sendJson(res, 405, { error: 'method_not_allowed' })
-    const parsed = parseJsonObject(body)
-    if (!parsed) return sendJson(res, 400, { error: 'invalid_json' })
-    const updated = { ...note, title: String(parsed.title ?? note.title) }
-    notes.set(note.id, updated)
-    return sendJson(res, 200, updated)
-  }
-  const server = createServer((req, res) => {
-    handle(req, res).catch(() => {
-      if (!res.headersSent) sendJson(res, 500, { error: 'fixture_error' })
-    })
-  })
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  return {
-    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    personas,
-    seed: {},
-    stop: () =>
-      new Promise<void>(done => {
-        server.closeAllConnections()
-        server.close(() => done())
-      }),
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Warm-farm target resolution (`state/<app>[-clean]/{farm.json,personas.json}`)
 // ---------------------------------------------------------------------------------------------
 
@@ -339,16 +227,12 @@ const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'
 
 async function reachable(origin: string): Promise<boolean> {
   try {
-    await fetch(origin, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(3_000) })
+    await fetch(origin, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REACHABILITY_PROBE_TIMEOUT_MS),
+    })
     return true
-  } catch {
-    return false
-  }
-}
-
-function isDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
   } catch {
     return false
   }
@@ -366,7 +250,7 @@ export function resolveFarmRepoDir(
   const names = spec.variant === 'clean' ? [`${spec.app}-clean`, spec.app] : [spec.app]
   for (const name of names) {
     const dir = join(opts.farmDir, 'repos', name)
-    if (isDir(dir)) return resolve(dir)
+    if (oobRelay.isDir(dir)) return resolve(dir)
   }
   return null
 }
@@ -443,6 +327,26 @@ const skipped = (spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult
   whiteboxAttached: false,
   durationMs: 0,
 })
+
+/** A case that threw before scoring: a ran, failed row (`runStatus: 'error'`) with a scrubbed, capped detail. */
+const erroredCase = (
+  spec: UpperBoundCaseSpec,
+  err: unknown,
+  secrets: readonly string[],
+  durationMs: number,
+): UpperBoundCaseResult => {
+  const e = err instanceof Error ? err : new Error(String(err))
+  const text = scrubDiagnosticText(`error=${e.name}: ${e.message}`, secrets)
+  return {
+    ...skipped(spec, ''),
+    outcome: 'ran',
+    skipReason: null,
+    runStatus: 'error',
+    durationMs,
+    detail: text.slice(0, UPPER_BOUND_DETAIL_MAX_CHARS),
+    exchangeStatuses: [],
+  }
+}
 
 /** Guard fields are validated once per run (`resolveProveGuardAnchor`) and rendered into every case's chain. */
 interface CaseRunContext extends ProveGuardAnchorOptions {
@@ -594,7 +498,9 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
   const verifier = opts.verifier ?? 'stub'
   const ctx: CaseRunContext = {
     server,
-    timeoutMs: opts.timeoutMs ?? (opts.targetMode === 'loopback' ? 20_000 : 180_000),
+    timeoutMs:
+      opts.timeoutMs ??
+      (opts.targetMode === 'loopback' ? LOOPBACK_CASE_TIMEOUT_MS : FARM_CASE_TIMEOUT_MS),
     verifier,
     ...guard,
     seq: 0,
@@ -602,39 +508,45 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
   const results = new Array<UpperBoundCaseResult>(specs.length)
   let next = 0
   const canaryPinned = oobRelay.operatorPinnedCanary(process.env)
-  const lane = async (): Promise<void> => {
-    for (let i = next++; i < specs.length; i = next++) {
-      const spec = specs[i]!
-      if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode)) {
-        results[i] = skipped(spec, 'sandbox_backend_required')
-        continue
-      }
-      const ext = external[i]
-      const target = ext
-        ? await resolveExternalTarget(ext, opts.farmDir)
-        : opts.targetMode === 'loopback'
-          ? await startLoopbackNotesTwin(spec.variant)
-          : await resolveFarmTarget(spec, opts)
-      if ('skip' in target) {
-        results[i] = skipped(spec, target.skip)
-        continue
-      }
+  const secrets = new Array<readonly string[]>(specs.length)
+  const runCase = async (spec: UpperBoundCaseSpec, i: number): Promise<UpperBoundCaseResult> => {
+    if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode))
+      return skipped(spec, 'sandbox_backend_required')
+    const ext = external[i]
+    const target: ResolvedUpperBoundTarget | { skip: string } = ext
+      ? await resolveExternalTarget(ext, opts.farmDir)
+      : opts.targetMode === 'loopback'
+        ? await startLoopbackNotesTwin(spec.variant)
+        : await resolveFarmTarget(spec, opts)
+    if ('skip' in target) return skipped(spec, target.skip)
+    secrets[i] = target.personas.flatMap(personaSecrets)
+    let canary: oobRelay.CaseCanaryLease | undefined
+    try {
       // Farm OOB relay -> host AF_UNIX bridge (as `warm-oss-farm.sh scan`), else a container-reachable docker host;
       // either way the listener rides THIS case's run (never process.env), so concurrent lanes never clobber it.
       const host = resolveCanaryHost({
         env: process.env,
         dockerTargets: opts.targetMode === 'farm',
       })
-      const canary = await oobRelay.leaseCaseCanary(
+      canary = await oobRelay.leaseCaseCanary(
         canaryPinned ? undefined : target.oobRelay,
         oobRelay.canaryHostListener(host),
       )
-      try {
-        results[i] = await runUpperBoundCase(spec, target, ctx, canary.listener)
-      } finally {
-        await canary.release()
-        await target.stop()
-      }
+      return await runUpperBoundCase(spec, target, ctx, canary.listener)
+    } finally {
+      await canary?.release()
+      await target.stop()
+    }
+  }
+  const lane = async (): Promise<void> => {
+    for (let i = next++; i < specs.length; i = next++) {
+      const spec = specs[i]!
+      const started = Date.now()
+      // A throwing case (target resolution, relay lease, run, cleanup) becomes a failed row: the other lanes and the
+      // scorecard survive, and `failed > 0` still forces exit 1.
+      results[i] = await runCase(spec, i).catch((err: unknown) =>
+        erroredCase(spec, err, secrets[i] ?? [], Date.now() - started),
+      )
     }
   }
   const lanes = opts.concurrency ?? (opts.targetMode === 'loopback' ? specs.length : 1)
@@ -725,8 +637,11 @@ export async function main(
       { targetUrl: values['target-url'], personasFile },
     )
     // `--farm-dir` stays legal: it resolves each external case's farm OOB relay (`resolveExternalOobRelay`).
-    if (externalCases.length && (mode !== 'farm' || values.case || values.app))
-      throw new UsageError('--external-case cannot combine with --mode loopback / --case / --app')
+    const catalogFlags = values.case || values.app || values.suite !== undefined || values.pilot
+    if (externalCases.length && (mode !== 'farm' || catalogFlags))
+      throw new UsageError(
+        '--external-case cannot combine with --mode loopback / --case / --app / --suite / --pilot',
+      )
     if (
       mode === 'farm' &&
       !externalCases.length &&
@@ -769,8 +684,9 @@ export async function main(
     const doc = JSON.stringify(scorecard)
     if (values.out) writeFileSync(resolve(values.out), `${doc}\n`, { mode: 0o600 })
     write(`${doc}\n`)
-    const { failed, cleanTwinFp } = scorecard.aggregate
-    return failed === 0 && cleanTwinFp === 0 ? 0 : 1
+    // Never green on an empty run: a farm where every case skipped (unreachable / missing state) exits 1.
+    const { failed, cleanTwinFp, totalCases } = scorecard.aggregate
+    return totalCases > 0 && failed === 0 && cleanTwinFp === 0 ? 0 : 1
   } catch (error) {
     const err = error as Error & { code?: string }
     const usage =

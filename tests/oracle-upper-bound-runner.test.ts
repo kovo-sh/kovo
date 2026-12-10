@@ -23,7 +23,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
+import { EventEmitter } from 'node:events'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -67,7 +68,12 @@ import {
 import { listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { listMountedRepos, projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
+import { PROOF_GT_CASE_SCHEMA } from '../scripts/lib/upper-bound-external-case.ts'
+import { readBody } from '../scripts/lib/upper-bound-loopback-twin.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const RUNNER = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 
 const PILOT_APPS = [
   'chatwoot',
@@ -1011,7 +1017,7 @@ test('farm mode without farm state reports structured skips, and usage errors ex
     }
     assert.ok(card.cases.some(c => c.skipReason === 'farm_state_missing'))
     assert.equal(card.aggregate.totalCases, 0)
-    assert.equal(code, 0)
+    assert.equal(code, 1, 'zero ran cases is never green (unreachable farm / missing state)')
     // `--verifier docker`: sandbox trace modes are no longer skipped up front (here: no farm state at all).
     let dockerOut = ''
     assert.equal(
@@ -1019,7 +1025,7 @@ test('farm mode without farm state reports structured skips, and usage errors ex
         ['--farm-dir', dir, '--app', 'grafana', '--verifier', 'docker'],
         l => void (dockerOut += l),
       ),
-      0,
+      1,
     )
     const dockerCard = JSON.parse(dockerOut) as UpperBoundScorecard
     assert.ok(dockerCard.cases.some(c => SANDBOX_TRACE_MODES.has(c.mode)))
@@ -1030,6 +1036,87 @@ test('farm mode without farm state reports structured skips, and usage errors ex
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('real process: an all-skipped farm run prints a scorecard and exits 1 (never vacuous green)', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-empty-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [RUNNER, '--farm-dir', dir, '--app', 'grafana'],
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    },
+  )
+  let stdout = ''
+  child.stdout?.on('data', c => (stdout += String(c)))
+  const code = await new Promise<number | null>((done, fail) => {
+    child.on('error', fail)
+    child.on('close', done)
+  })
+  const card = JSON.parse(stdout) as UpperBoundScorecard
+  assert.equal(card.aggregate.totalCases, 0)
+  assert.ok(card.aggregate.skipped > 0)
+  assert.equal(code, 1)
+})
+
+test('a throwing case becomes a failed error row; the scorecard survives and exits 1', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-err-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const target = await listenDisposable(t, (_req, res) => res.end('ok'), { host: '127.0.0.1' })
+  const personas = join(dir, 'personas.json')
+  // Malformed persona map: `parseFarmPersonas` throws inside target resolution.
+  writeFileSync(personas, JSON.stringify({ personas: { a: { authKind: 'bearer', secret: '' } } }))
+  let stdout = ''
+  const code = await main(
+    ['--target-url', target.origin, '--personas', personas, '--app', 'grafana'],
+    l => void (stdout += l),
+  )
+  const card = JSON.parse(stdout) as UpperBoundScorecard
+  const errored = card.cases.filter(c => c.runStatus === 'error')
+  assert.ok(errored.length > 0, 'resolution throw recorded per case')
+  for (const c of errored) {
+    assert.equal(c.outcome, 'ran')
+    assert.equal(c.passed, false)
+    assert.match(c.detail ?? '', /^error=Error: persona a: /)
+  }
+  assert.equal(card.aggregate.failed, errored.length)
+  assert.equal(code, 1)
+})
+
+test('--external-case rejects catalog-only --suite / --pilot (usage error, exit 2)', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-ext-flags-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'case.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      schema: PROOF_GT_CASE_SCHEMA,
+      id: 'flag-mix',
+      app: 'flag-mix',
+      oracleRoute: 'tenancy_canary',
+      protocol: 'rest',
+      proveScript: 'const r = await kovo.http("outsider", "GET", "/x")\n',
+      targetOrigin: 'http://127.0.0.1:41001',
+      personasFile: 'personas.json',
+    }),
+  )
+  assert.equal(await main(['--external-case', file, '--suite', 'all'], () => undefined), 2)
+  assert.equal(await main(['--external-case', file, '--pilot'], () => undefined), 2)
+})
+
+test('loopback twin readBody rejects on a client abort or socket error (never pends forever)', async () => {
+  const aborted = new EventEmitter()
+  const pending = readBody(aborted as IncomingMessage)
+  aborted.emit('aborted')
+  await assert.rejects(pending, /request aborted/)
+  const broken = new EventEmitter()
+  const failing = readBody(broken as IncomingMessage)
+  broken.emit('error', new Error('ECONNRESET'))
+  await assert.rejects(failing, /ECONNRESET/)
 })
 
 test('whitebox link: zero-copy CoW attach mounts a real repo dir and teardown never touches the source', () => {
