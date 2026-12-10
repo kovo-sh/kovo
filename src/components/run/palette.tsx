@@ -99,7 +99,8 @@ function useBaseCommands(): PaletteCommand[] {
     const out: PaletteCommand[] = []
     VIEWS.forEach(v => out.push({ id: 'view.' + v.id, section: 'Views', label: 'Go to ' + v.label, icon: v.icon, keys: ['G', v.key.toUpperCase()], run: () => nav.setView(v.id) }))
     runs.forEach(r => out.push({
-      id: 'run.' + r.id, section: 'Runs', label: runLabel(r.goal), sub: r.goal + ' ' + r.projectName + ' ' + r.id,
+      id: 'run.' + r.id, section: 'Runs', label: runLabel(r.goal, r.id === model.run.id ? model.run.label : null),
+      sub: r.goal + ' ' + r.projectName + ' ' + r.id,
       icon: <StatusGlyph status={r.status} />, right: r.projectName + ' · ' + fmtAgo(r.createdAt) + ' · ' + runStatusLabel(r.status), run: () => nav.switchRun(r.id),
     }))
     out.push({ id: 'act.chat', section: 'Actions', label: 'Open the board · message the coordinator', icon: 'chat', keys: ['C'], run: () => nav.openChat(null) })

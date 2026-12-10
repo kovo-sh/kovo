@@ -362,6 +362,8 @@ test('A6: Board autocomplete drops non-wakeable handles, routes @coordinator/@al
   const peerCmd = helpers.composerCommandForText('@auth inspect oauth', '@auth inspect oauth')
   assert.equal(peerCmd.action, 'board_post')
   assert.deepEqual(peerCmd.mentions, ['auth'])
+  const longPeer = `@auth ${'x'.repeat(maxBoardBodyLength + 50)}`
+  assert.equal(helpers.composerCommandForText(longPeer, longPeer).body, longPeer, 'Peer posts are never silently sliced')
 
   const coordSrc = readRepoFile('src', 'components', 'run', 'coordinator.tsx')
   assert.equal(coordSrc.includes("plural(items.length, 'message')"), true, 'Board header count must use items.length')
