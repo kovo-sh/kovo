@@ -13,14 +13,12 @@ import {
   scanMultipartMethodOverrides,
   scanUrlEncodedMethodOverrides,
 } from './policy-override-body-scan.ts'
-import { canonicalMethod, isBodilessReadMethod } from '../http/method-semantics.ts'
 
-/** Scope read-only verb: a bodiless read (`GET`/`HEAD`, shared truth table) or a body-free `OPTIONS`. */
 export function isReadOnlyHttpMethod(method: string, body?: string | null): boolean {
-  if (isBodilessReadMethod(method)) return true
-  return (
-    canonicalMethod(method) === 'OPTIONS' && (body === undefined || body === null || body === '')
-  )
+  const upper = method.toUpperCase()
+  if (upper === 'GET' || upper === 'HEAD') return true
+  if (upper === 'OPTIONS') return body === undefined || body === null || body === ''
+  return false
 }
 
 // ---------------------------------------------------------------------------
