@@ -1,4 +1,3 @@
-import { isHighRiskOrExternalMutationPath } from '../../../domain.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
 import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
 import { redact } from '../../redact.ts'
@@ -350,7 +349,8 @@ export function authorizeStateChange(input: {
 /**
  * Host-derived minimum approval risk floor (`R2-01`) computed strictly from host-inspected
  * request structure (`classifyRequestMutation` signals: `isStructuralMutation`, `jsonrpc_destructive`,
- * method/body) + domain `HIGH_RISK_PATH_TOKENS` (`isHighRiskOrExternalMutationPath`).
+ * method/body). Path vocabulary never lifts the floor (B5-1): the retired English path-token
+ * floor blocked `/roles`, `/invites`, `/permissions`, `/admin` under `auto_review`.
  *
  * Shared by `RequestAdmissionEngine` and `evaluateTier3Approval` so the Safety Judge can never
  * downgrade a host-classified high- or medium-risk request.
@@ -394,8 +394,7 @@ export function computeHostApprovalRiskFloor(input: {
       bodyPreview: input.bodyPreview,
       headers: input.headers,
       hasMultipart: input.hasMultipart,
-    })) ||
-    isHighRiskOrExternalMutationPath(pathAndQuery)
+    }))
   ) {
     return 'high'
   }
