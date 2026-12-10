@@ -40,6 +40,7 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
+    "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
     "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
@@ -49,6 +50,8 @@
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
     "src/server/compose-parse.ts::parseCompose",
+    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
+    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
@@ -171,6 +174,12 @@
   ],
   "ticketedAdditions": [
     {
+      "key": "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
       "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
@@ -205,6 +214,18 @@
       "owner": "purge-3-v8-orchestration",
       "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
       "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",

@@ -405,11 +405,6 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
 } as const
 
 export { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from './core/budgets/run-safety-budgets-swarm.ts'
-/**
- * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work on
- * large HTML shells). Never silent: a side over the ceiling sets `truncated: true` on the diff summary.
- */
-export const RESPONSE_DIFF_MAX_TOKENS = 1_500
 
 // ---- C17: Option 7 investigator turn-output & dossier render ceilings (UTF-16 chars) ----
 
@@ -494,7 +489,7 @@ export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
   maxTokens: 256, maxDepth: 5, maxArrayElements: 32, maxValueChars: 2_048,
 } as const
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
-export { OOB_PERSONA_HINT_BUDGETS } from './core/budgets/run-safety-budgets-nonauthz.ts'
+export { OOB_PERSONA_HINT_BUDGETS, RESPONSE_DIFF_MAX_TOKENS } from './core/budgets/run-safety-budgets-nonauthz.ts'
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { FIELD_AUTHORITY_SCAN_BUDGETS, POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 /** C11 EntityFactory: proof-entity mints per run at the minimum run workload (scales with run workload, see below). */

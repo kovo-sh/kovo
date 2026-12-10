@@ -11,6 +11,15 @@
  * times only — never credential values).
  */
 import { CREDENTIAL_PROVENANCE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+  isAuthCarrierNamespace,
+  matchAuthWireSink,
+  type AuthCustodyRoute,
+  type ObservedAuthCustodyFacts,
+} from '../../core/http/auth-custody-facts.ts'
+import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
@@ -180,6 +189,87 @@ export function credentialMintingOrigins(
   manifest: ObservedCustodyManifest | undefined,
 ): ReadonlySet<string> {
   return new Set((manifest?.refreshTuples ?? []).map(tuple => tuple.origin))
+}
+
+/** First value of a response header (case-insensitive; multi-valued headers keep their first entry). */
+function firstHeaderValue(
+  headers: Readonly<Record<string, string | readonly string[]>>,
+  name: string,
+): string | undefined {
+  const value = Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
+  return typeof value === 'string' ? value : value?.[0]
+}
+
+/** The request went to an IdP: an RFC 6749 authorization request or a SAML `SAMLRequest` (not the SP-bound reply). */
+function isIdpBoundRequest(method: string, url: string): boolean {
+  const sink = matchAuthWireSink({ method, url, body: null })
+  return (
+    sink?.kind === 'oauth2_authorization_request' ||
+    (sink?.kind === 'saml2_message' && sink.message === 'request')
+  )
+}
+
+/**
+ * Frozen, secret-free `ObservedAuthCustodyFacts` from vault custody (the persisted manifest's minting tuples) and one
+ * login capture's exchanges: credential minters (verified login targets), the carriers their credentials rode in,
+ * salted digests of JWT `sub` principals, IdP origins proved by RFC 6749 / SAML wire grammar on a request or a 3xx
+ * redirect target, and bodiless reads that answered 2xx with no credential carrier. Nothing is defaulted: an empty
+ * capture yields empty facts, never a conventional login path.
+ */
+export function deriveObservedAuthCustodyFacts(params: {
+  readonly manifest: ObservedCustodyManifest | null
+  readonly exchanges: readonly CapturedExchange[]
+}): ObservedAuthCustodyFacts {
+  const trace = traceCredentialProvenance(params.exchanges)
+  const verifiedLoginTargets: AuthCustodyRoute[] = [...(params.manifest?.refreshTuples ?? [])]
+  const namespaces = new Set<string>()
+  const principals = new Set<string>()
+  for (const { minter, sink, shape, value } of trace.links) {
+    const origin = normalizeScopeOrigin(minter.origin)
+    if (origin) verifiedLoginTargets.push({ origin, method: minter.method, path: minter.path })
+    const namespace =
+      sink.kind === 'cookie'
+        ? `cookie:${sink.cookieName}`
+        : `header:${sink.headerName.toLowerCase()}`
+    if (isAuthCarrierNamespace(namespace)) namespaces.add(namespace)
+    const sub = shape === 'jwt' ? decodeJwtPayloadObject(credentialPart(value))?.sub : undefined
+    if (typeof sub === 'string' && sub !== '') principals.add(attestPrincipalValue(sub))
+  }
+  const carrierHeaders = new Set(['cookie', 'authorization'])
+  for (const namespace of namespaces) {
+    if (namespace.startsWith('header:')) carrierHeaders.add(namespace.slice('header:'.length))
+  }
+  const idpOrigins = new Set<string>()
+  const publicRoutes: AuthCustodyRoute[] = []
+  for (const exchange of params.exchanges) {
+    if (!URL.canParse(exchange.url)) continue
+    const url = new URL(exchange.url)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') continue
+    if (isIdpBoundRequest(exchange.method, exchange.url)) idpOrigins.add(url.origin)
+    const status = exchange.status ?? 0
+    const location = firstHeaderValue(exchange.responseHeaders, 'location')
+    if (status >= 300 && status < 400 && location && URL.canParse(location, url)) {
+      const target = new URL(location, url)
+      if (isIdpBoundRequest('GET', target.href)) idpOrigins.add(target.origin)
+    }
+    const credentialed = Object.keys(exchange.requestHeaders).some(name =>
+      carrierHeaders.has(name.toLowerCase()),
+    )
+    if (status >= 200 && status < 300 && !credentialed && isBodilessReadMethod(exchange.method)) {
+      publicRoutes.push({
+        origin: url.origin,
+        method: canonicalMethod(exchange.method),
+        path: url.pathname,
+      })
+    }
+  }
+  return freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets,
+    idpOrigins: [...idpOrigins],
+    attestedPrincipalValues: [...principals],
+    authLifecycleNamespaces: [...namespaces],
+    publicRoutes,
+  })
 }
 
 /**
