@@ -551,6 +551,7 @@
     "c10-fp-abuse-oob-c51-lazy-session-envelope-control",
     "c10-fp-abuse-oob-c51-single-key-envelope-control",
     "c10-fp-abuse-oob-missing-post-burst-control",
+    "c10-fp-abuse-oob-r305-custody-bound-principal-liveness",
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
     "c13-fp-compute-query-c51-unicode-clock-drift",
