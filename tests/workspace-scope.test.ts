@@ -10,7 +10,10 @@ import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import { DEFAULT_ROUTE_IR_BUDGET, walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
+import {
+  DEFAULT_ROUTE_IR_BUDGET,
+  walkRouteIRFiles,
+} from '../src/server/discovery/route-ir/walker.ts'
 import type { SurfaceDelta } from '../src/server/discovery/spi.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -118,8 +121,13 @@ describe('code-routes workspace scope', () => {
 
 describe('route-IR source walk', () => {
   test('reads JS/TS only: polyglot sources and tsconfig never consume the maxFiles budget', () => {
-    const files: Record<string, string> = { 'tsconfig.json': '{}', 'z/a.ts': 'export const a = 1\n', 'z/b.mjs': 'export {}\n' }
-    for (const ext of ['py', 'go', 'java', 'rb', 'php', 'rs']) files[`a/f.${ext}`] = '"use server"\n'
+    const files: Record<string, string> = {
+      'tsconfig.json': '{}',
+      'z/a.ts': 'export const a = 1\n',
+      'z/b.mjs': 'export {}\n',
+    }
+    for (const ext of ['py', 'go', 'java', 'rb', 'php', 'rs'])
+      files[`a/f.${ext}`] = '"use server"\n'
     const root = fixture(files)
     const walk = walkRouteIRFiles(root, 'source', { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 })
     assert.deepEqual(
