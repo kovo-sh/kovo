@@ -9,7 +9,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
-import { HostTimeoutBreaker } from '../src/server/engine/host-timeout-breaker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
@@ -384,7 +387,7 @@ describe('live egress stamps the wall clock OOB custody binds to (no hand-stampe
       exchangeMeta: new Map(),
       principalTiers: new Map(),
       deadlineMs: Date.now() + 60_000,
-      breaker: new HostTimeoutBreaker(),
+      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
       factLog,
     } as unknown as V9EgressCtx
     const send = createV9BrokerTransport(e)

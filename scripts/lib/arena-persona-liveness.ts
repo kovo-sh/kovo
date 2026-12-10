@@ -224,7 +224,7 @@ async function runPersonaAuthGate(o: {
 
 /** Scored placeholder of a gate-failed cell: zero spend (no engine ran), `cellFailed`, attested `persona_auth_dead`. */
 function personaAuthDeadCell(
-  step: { readonly engineId: string; readonly target: string; readonly budgetUsd: number },
+  step: Parameters<typeof failedCellResult>[0],
   elapsedSec: number,
 ): ArenaCellOutcome {
   return { ...failedCellResult(step, elapsedSec, 0), stopReason: PERSONA_AUTH_DEAD_STOP_REASON }
@@ -236,7 +236,7 @@ function personaAuthDeadCell(
  * `baseUrl: null` (a cell whose runtime this host does not bind, e.g. an out-of-process bench cell) passes.
  */
 export async function gatePersonaAuthCell(o: {
-  readonly step: { readonly engineId: string; readonly target: string; readonly budgetUsd: number }
+  readonly step: Parameters<typeof failedCellResult>[0]
   readonly baseUrl: string | null
   readonly config: PersonaAuthGateConfig
   readonly loadPersonas: () => Readonly<Record<string, RuntimePersonaWire>>

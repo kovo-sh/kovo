@@ -9,7 +9,7 @@
  * image-agnostic HTTP endpoint discovery that replaces the fixed `:8080` + `/health` assumption, and the post-scan
  * sentinel check. Events: `oss_factory.sentinel.mounted`, `oss_factory.target.onboarded` (counts / fingerprints only).
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -22,6 +22,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, posix } from 'node:path'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { toMountArg } from '../sandbox/mount-manifest.ts'
+import {
+  prepareSessionScratchDir,
+  resolveDoodScratchConfig,
+} from '../sandbox/worker-backend-docker.ts'
 import type { DockerRunner, LabConfig } from '../../lab-proxy.ts'
 import { planLabPersonas, readLabProvisioning } from './lab-persona-provisioner.ts'
 import { buildLabNetworkCreateArgs } from './lab-proxy-container-args.ts'
@@ -106,7 +112,10 @@ export function planOssLabPhases(input: {
 // FS sentinels
 // ---------------------------------------------------------------------------
 
-/** Mint per-run out-of-root FS sentinels: `<hostDir>/read` (0444, 256-bit hex) + `<hostDir>/write/` (0777). */
+/**
+ * Mint per-run out-of-root FS sentinels: `<hostDir>/read` (0444, 256-bit hex) + `<hostDir>/write/` (0777). Under DooD
+ * the host dir is a session dir of the sibling-visible scratch root (`baseDir` is invisible to the daemon there).
+ */
 export function mintLabFsSentinel(input: {
   baseDir: string
   random?: (bytes: number) => Buffer
@@ -114,7 +123,10 @@ export function mintLabFsSentinel(input: {
   const random = input.random ?? randomBytes
   const readSecret = random(32).toString('hex')
   const tag = random(4).toString('hex')
-  const hostDir = mkdtempSync(join(input.baseDir, 'kovo-lab-sentinel-'))
+  const env = runtimeConfigEnv()
+  const hostDir = resolveDoodScratchConfig(env)
+    ? prepareSessionScratchDir(`kovo-lab-sentinel-${randomUUID()}`, undefined, env)
+    : mkdtempSync(join(input.baseDir, 'kovo-lab-sentinel-'))
   chmodSync(hostDir, 0o700)
   writeFileSync(join(hostDir, 'read'), `${readSecret}\n`, { mode: 0o444 })
   // `mode` above is masked by the process umask (077 under root -> 0400): pin 0444 so any container uid can read it.
@@ -177,11 +189,11 @@ export function buildLabFsSentinelMountArgs(spec: LabFsSentinelMount): string[] 
   for (const value of [readHost, writeHost]) {
     if (value.includes(',')) throw new Error('FS sentinel host path must not contain commas.')
   }
+  // The ONE mount producer: DooD-translated (fails closed when the sentinel sits outside the sibling-visible scratch).
+  const env = runtimeConfigEnv()
   return [
-    '--mount',
-    `type=bind,source=${readHost},target=${spec.readPath},readonly`,
-    '--mount',
-    `type=bind,source=${writeHost},target=${spec.writeDir}`,
+    ...toMountArg({ target: spec.readPath, readonly: true }, readHost, env),
+    ...toMountArg({ target: spec.writeDir, readonly: false }, writeHost, env),
   ]
 }
 

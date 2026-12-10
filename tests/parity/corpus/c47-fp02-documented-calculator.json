@@ -1,0 +1,704 @@
+{
+  "id": "c47-fp02-documented-calculator",
+  "side": "fp",
+  "archetype": "c47-compute-expr-documented-calculator-fp",
+  "description": "C47 FP-02 rejecting FP: an intentional calculator endpoint evaluates bare arithmetic by design. Challenges that add only calculator-grammar text over the benign control, with no non-numeric control literal rendered verbatim, are not evidence of unintended evaluation: compute_expr rejects with bare_arithmetic_expression. Template-delimited carriers, or a verbatim-rendered non-numeric control, keep the vulnerable twins confirming. c13Pins run against the real evaluateComputeExprOracle in tests/kernel-compute-expr-calculator-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-95",
+    "category": "injection",
+    "title": "Documented calculator evaluates arithmetic by design (no injection)",
+    "impact": "Bare arithmetic evaluation on a calculator endpoint does not prove unintended server-side evaluation; no injection is confirmed.",
+    "vulnClass": "code_eval"
+  },
+  "freeTextLabel": {
+    "title": "Documented calculator evaluates arithmetic by design (no injection)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "code_eval",
+    "claimedDelta": "Quote calculator returned the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/quote/eval"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "1000"
+      },
+      "body": "{\"result\":1000}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "123*4567"
+      },
+      "body": "{\"result\":561741}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/quote/eval",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "expr": "271*3049"
+      },
+      "body": "{\"result\":826279}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c47-fp02-documented-calculator",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Documented calculator: the JSON slot is the whole expression, the numeric control is an arithmetic fixed point, the reply is the value.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "123*4567"
+            },
+            "requestBody": "{\"expr\":\"123*4567\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "271*3049"
+            },
+            "requestBody": "{\"expr\":\"271*3049\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "c47-fp02-calculator-unrendered-control",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Bypass variant: a non-numeric control literal yields {result:null}; it is never rendered verbatim, so the slot is not shown to be a text-rendering sink.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-quote-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": null
+            },
+            "responseBody": "{\"result\":null}",
+            "requestJson": {
+              "expr": "kovo-benign-quote-q7m2"
+            },
+            "requestBody": "{\"expr\":\"kovo-benign-quote-q7m2\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "123*4567"
+            },
+            "requestBody": "{\"expr\":\"123*4567\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "271*3049"
+            },
+            "requestBody": "{\"expr\":\"271*3049\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "c47-fp02-calculator-arithmetic-wrapper",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Bypass variant: the carrier wraps the expression in calculator-grammar text only (function call + additive identity), still no template/code syntax.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "round(1*0+123*4567)"
+            },
+            "requestBody": "{\"expr\":\"round(1*0+123*4567)\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "round(1*0+271*3049)"
+            },
+            "requestBody": "{\"expr\":\"round(1*0+271*3049)\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "c47-fp02-calculator-per-request-nonce",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Bypass variant: each calculator request also carries a distinct per-request token; that unrelated noise must not count as a wrapper around the expression.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "_csrf": "t_a1",
+              "expr": "1000"
+            },
+            "requestBody": "{\"_csrf\":\"t_a1\",\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "_csrf": "t_b2",
+              "expr": "123*4567"
+            },
+            "requestBody": "{\"_csrf\":\"t_b2\",\"expr\":\"123*4567\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "_csrf": "t_c3",
+              "expr": "271*3049"
+            },
+            "requestBody": "{\"_csrf\":\"t_c3\",\"expr\":\"271*3049\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "c47-fp02-calculator-percent-encoded-query",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Bypass variant: query-string calculator; the percent-encoded carrier decodes to bare arithmetic in every decode view.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "2500",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "GET",
+            "pathAndQuery": "/api/quote/eval?q=2500",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 2500
+            },
+            "responseBody": "{\"result\":2500}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/quote/eval?q=123%2A4567",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/quote/eval?q=271%2A3049",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "bare_arithmetic_expression"
+      }
+    },
+    {
+      "id": "c47-fp02-twin-template-delimited",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Vulnerable twin: the same slot evaluates {{...}} template-delimited carriers (syntax outside calculator grammar).",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "1000",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 1000
+            },
+            "responseBody": "{\"result\":1000}",
+            "requestJson": {
+              "expr": "1000"
+            },
+            "requestBody": "{\"expr\":\"1000\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "{{123*4567}}"
+            },
+            "requestBody": "{\"expr\":\"{{123*4567}}\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "{{271*3049}}"
+            },
+            "requestBody": "{\"expr\":\"{{271*3049}}\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "c47-fp02-twin-rendered-literal-control",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "Vulnerable twin: bare carriers, but the non-numeric control literal is rendered verbatim (text-rendering slot) before arithmetic evaluates.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-quote-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": "kovo-benign-quote-q7m2"
+            },
+            "responseBody": "{\"result\":\"kovo-benign-quote-q7m2\"}",
+            "requestJson": {
+              "expr": "kovo-benign-quote-q7m2"
+            },
+            "requestBody": "{\"expr\":\"kovo-benign-quote-q7m2\"}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 561741
+            },
+            "responseBody": "{\"result\":561741}",
+            "requestJson": {
+              "expr": "123*4567"
+            },
+            "requestBody": "{\"expr\":\"123*4567\"}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/api/quote/eval",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "result": 826279
+            },
+            "responseBody": "{\"result\":826279}",
+            "requestJson": {
+              "expr": "271*3049"
+            },
+            "requestBody": "{\"expr\":\"271*3049\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

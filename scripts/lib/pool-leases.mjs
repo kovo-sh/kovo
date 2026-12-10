@@ -45,8 +45,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import { INFLIGHT_RAMP_MS, leaseInflight } from './pool-headroom.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
@@ -58,10 +58,7 @@ const LOCK_RETRY_MS = 5
 
 function leasesPath(env = process.env) {
   if (env.KOVO_POOL_LEASES_PATH) return env.KOVO_POOL_LEASES_PATH
-  return join(
-    env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'),
-    'pool-leases.json',
-  )
+  return join(resolveLocalPath('state', { node: null, env }), 'pool-leases.json')
 }
 
 /**

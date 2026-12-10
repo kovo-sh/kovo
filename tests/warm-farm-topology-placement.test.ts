@@ -532,11 +532,11 @@ describe('pool-kvm-run.mjs: headlessOnly + 45m renewable lease', () => {
       ['oss-dogfood', 'kovo-worker-2', ['--target', "a'b"]],
     )
     assert.equal(
-      kvm.buildKvmCommand('oss-dogfood', o.scriptArgs, {}),
-      `bash "$HOME"/'foundry'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" '--target' 'a'\\''b'`,
+      kvm.buildKvmCommand('oss-dogfood', o.scriptArgs, { node: pool[2], env: {} }),
+      `bash "$HOME"/'guardian-lab/foundry'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" '--target' 'a'\\''b'`,
     )
     assert.equal(
-      kvm.buildKvmCommand('release-smoke', ['--version', 'v1.2.3'], {}),
+      kvm.buildKvmCommand('release-smoke', ['--version', 'v1.2.3'], { node: pool[2], env: {} }),
       "bash scripts/release-smoke-vm.sh '--version' 'v1.2.3'",
     )
   })

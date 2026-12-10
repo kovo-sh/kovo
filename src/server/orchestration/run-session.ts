@@ -44,7 +44,7 @@ import type { WorldSetupTransport } from '../engine/engine-types.ts'
 import type { RunEntityFactory } from '../engine/entity-factory.ts'
 import { capturedWireTierCounters, sealCapturedWirePhase0 } from '../engine/captured-wire-vault.ts'
 import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
-import { sendThroughHostBreaker } from '../engine/host-timeout-breaker.ts'
+import { sendThroughHostBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import {
   createV9CoverageLedger,
   markV9InvestigationPhase,
@@ -430,7 +430,11 @@ function createSessionSetupTransport(
     aborted: () => graph.signal.aborted,
     emitQuarantined: (msg: string, detail: Record<string, string | number>) => {
       try {
-        graph.storage.event(runId, 'host.quarantined', msg, { assignmentId, ...detail })
+        graph.storage.event(runId, 'host.quarantined', msg, {
+          assignmentId,
+          workerId: assignmentId,
+          ...detail,
+        })
       } catch {
         /* ignore if closed */
       }
@@ -464,6 +468,7 @@ function createSessionSetupTransport(
       exchange: res,
       secrets,
       requestedPersona: req.principalId,
+      attribution: { workerId: assignmentId },
     })
     return {
       status: res.status,

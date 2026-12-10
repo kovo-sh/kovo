@@ -13,7 +13,9 @@
  *      `HEAD == target` remotely, so SYNCED / UP_TO_DATE always mean the checkout itself runs the target commit.
  *   4. Detached, non-fatal `sandbox-dev npm ci` (else `npm ci --ignore-scripts`) ONLY when a lockfile hash drifted;
  *      success re-records `<git-dir>/kovo-sync-deps` and pool-join's `node_modules/.kovo-pool-join-lock.sha256`.
- * Scratch: the local bundle under resolveKovoTmpDir() (never /tmp); the remote copy inside the remote `$GIT_DIR`.
+ * Scratch: the local bundle under resolveKovoTmpDir() (never /tmp); the remote copy under the node's scratch dir
+ * (registry `layout.tmp`, else its `${KOVO_TMPDIR:-~/.cache/kovo/tmp}`; kovo-paths), never inside the remote `$GIT_DIR`.
+ * Targets: `--host` still consults the registry (its layout / repo), falling back to the canonical layout.
  * A per-host lockfile coalesces back-to-back merges (busy -> COALESCED + pending request, re-synced by the
  * holder). `--async` re-spawns detached (-> sync-remote.log). Exit: 0 ok/skip, 1 host error, 2 usage.
  * Low priority: the heavy git work (local `git bundle create` via `lowPriorityArgv`; remote `git fetch`,
@@ -23,11 +25,9 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  DEFAULT_REMOTE_REPO_DIR,
   PoolConfigError,
   REMOTE_PATH_PREFIX,
   loadPoolConfig,
@@ -38,6 +38,7 @@ import {
   validateSha,
 } from './pool-scheduler.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { findRemoteNode, remoteLayoutDir, remoteTmpExpr, resolveLocalPath } from './lib/kovo-paths.mts'
 
 export const USAGE_EXIT_CODE = 2
 export const DEFAULT_CONNECT_TIMEOUT_SEC = 4
@@ -63,7 +64,7 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const USAGE = `usage: node scripts/sync-remote-main.mjs [--sha <sha>] [--branch main] [--host <host>] [--remote-repo <path>] [--async] [--dry-run] [--force] [--json]\n`
 
 export function stateDir(env = process.env) {
-  return env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+  return resolveLocalPath('state', { node: null, env })
 }
 
 export function parseArgs(argv) {
@@ -84,10 +85,21 @@ export function parseArgs(argv) {
   return opts
 }
 
-/** Remote targets: --host overrides the pool; otherwise every non-local pool node. */
+/**
+ * Remote targets: --host narrows to that node (still read from the registry, so its layout applies; an unregistered
+ * host gets the canonical layout), otherwise every non-local pool node. repo: --remote-repo > layout.repo > canonical.
+ */
 export function resolveTargets(opts, { env = process.env, loadPool = loadPoolConfig } = {}) {
-  const nodes = opts.host ? [{ name: opts.host, host: opts.host, local: false }] : loadPool({ env }).filter((n) => !n.local)
-  return nodes.map((n) => ({ name: n.name, host: n.host ?? n.name, repoDir: opts.remoteRepo ?? n.repoDir ?? DEFAULT_REMOTE_REPO_DIR }))
+  const registry = loadPool({ env })
+  const nodes = opts.host
+    ? [findRemoteNode(registry, opts.host) ?? { name: opts.host, host: opts.host, local: false }]
+    : registry.filter((n) => !n.local)
+  return nodes.map((n) => ({
+    name: n.name,
+    host: n.host ?? n.name,
+    repoDir: remoteLayoutDir(n, 'repo', opts.remoteRepo ?? null),
+    ...(n.layout?.tmp ? { tmpDir: n.layout.tmp } : {}),
+  }))
 }
 
 /** Default runner: { code, stdout, stderr }, never rejects. */
@@ -142,7 +154,7 @@ export function lowPriorityArgv(cmd, args, { platform = process.platform, has = 
   return prefix.length ? { cmd: prefix[0], args: [...prefix.slice(1), cmd, ...args] } : { cmd, args }
 }
 
-export function buildQueryScript({ repoDir, branch }) {
+export function buildQueryScript({ repoDir, branch, tmpDir = null }) {
   return [
     `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
     `cd ${remotePathExpr(repoDir)} 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || { echo REPO=missing; exit 0; }`,
@@ -150,6 +162,8 @@ export function buildQueryScript({ repoDir, branch }) {
     `echo "SHA=$(git rev-parse -q --verify ${shellQuote(`refs/heads/${branch}^{commit}`)} || echo none)"`,
     'echo "CHECKED_OUT=$(git symbolic-ref -q HEAD || echo detached)"',
     'echo "GIT_DIR=$(git rev-parse --absolute-git-dir)"',
+    // Bundle staging dir: the node's scratch root (created here), never the repo's $GIT_DIR.
+    `T=${remoteTmpExpr(tmpDir ? { tmp: tmpDir } : {})}; mkdir -p "$T" && echo "TMP=$T"`,
     'echo "HEAD=$(git rev-parse -q --verify \'HEAD^{commit}\' || echo none)"',
     // Tracked edits only (untracked build/ + node_modules links are expected); a failing status is never "clean".
     'ST="$(git status --porcelain --untracked-files=no 2>/dev/null)" &&',
@@ -166,10 +180,12 @@ export function parseQuery(stdout) {
   if (kv.REPO === 'missing') return { repo: 'missing' }
   const sha = /^[0-9a-f]{40}$/.test(kv.SHA ?? '') ? kv.SHA : null
   const deps = (kv.DEPS ?? '').split(',')
-  const gitDir = REMOTE_GIT_DIR_RE.test(kv.GIT_DIR ?? '') && !kv.GIT_DIR.split('/').includes('..') ? kv.GIT_DIR : null
+  const safeDir = (v) => (REMOTE_GIT_DIR_RE.test(v ?? '') && !v.split('/').includes('..') ? v : null)
+  const gitDir = safeDir(kv.GIT_DIR)
   const head = /^[0-9a-f]{40}$/.test(kv.HEAD ?? '') ? kv.HEAD : null
   const checkedOut = kv.CHECKED_OUT ?? 'detached'
-  return { repo: 'ok', sha, checkedOut, head, clean: kv.CLEAN === 'yes', gitDir, deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
+  const tmp = kv.TMP === undefined ? {} : { tmpDir: safeDir(kv.TMP) }
+  return { repo: 'ok', sha, checkedOut, head, clean: kv.CLEAN === 'yes', gitDir, ...tmp, deps: LOCK_FILES.map((_, i) => deps[i] || 'none') }
 }
 
 /** Can the remote working tree be moved to the target? null = yes, else the fail-closed error code. */
@@ -344,11 +360,13 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
   const started = Date.now()
   const base = { host: target.host, repoDir: target.repoDir, targetSha }
   const done = (o) => ({ ...base, ...o, ms: Date.now() - started })
-  const q = await run(sshBin, [...sshOpts(connectSec), '--', target.host, buildQueryScript({ repoDir: target.repoDir, branch })])
+  const query = buildQueryScript({ repoDir: target.repoDir, branch, tmpDir: target.tmpDir ?? null })
+  const q = await run(sshBin, [...sshOpts(connectSec), '--', target.host, query])
   const remote = q.code === 0 ? parseQuery(q.stdout) : null
   if (!remote) return done({ status: 'ERROR', error: q.code === 0 ? 'unparseable_query' : 'ssh_unreachable' })
   if (remote.repo === 'missing') return done({ status: 'ERROR', error: 'remote_repo_missing' })
   if (!remote.gitDir) return done({ status: 'ERROR', error: 'unsafe_remote_git_dir' })
+  if (!remote.tmpDir) return done({ status: 'ERROR', error: 'unsafe_remote_tmp_dir' })
   const plan = await planSync({ remote, targetSha, repoRoot, run, force })
   const local = await localLockHashes({ repoRoot, targetSha, run })
   const drift = depsDrift(local, remote.deps)
@@ -373,7 +391,7 @@ export async function syncHost(target, { branch, targetSha, repoRoot, dryRun, fo
   if (dryRun) return done({ status: 'PLANNED', mode: plan.mode, prereq: plan.prereq, bundleRange, npmCi, ...info })
   const dir = mkdtempSync(join(tmpRoot, 'kovo-sync-'))
   const bundle = join(dir, 'main.bundle')
-  const remoteBundle = `${remote.gitDir}/kovo-sync-${target.host}-${process.pid}-${Date.now()}.bundle`
+  const remoteBundle = `${remote.tmpDir}/kovo-sync-${target.host}-${process.pid}-${Date.now()}.bundle`
   try {
     const git = (...a) => run('git', ['-C', repoRoot, ...a])
     if ((await git('update-ref', bundleRef, targetSha)).code !== 0) return done({ status: 'ERROR', error: 'bundle_failed', ...info })

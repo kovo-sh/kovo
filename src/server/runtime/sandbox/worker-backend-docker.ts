@@ -1,17 +1,15 @@
 /**
  * Docker host plumbing for the worker backend (Council 15 split of `worker-backend.ts`): Docker endpoint
- * allow-listing, sibling-container (DooD) scratch mounts, worker image auto-pull, per-container IPC / PTC /
- * verify-root host dirs, the `kovo_verify` SDK mount, and the Docker verification concurrency gate.
+ * allow-listing, sibling-container (DooD) scratch roots, worker image auto-pull, the `kovo_verify` SDK files, and the
+ * Docker verification concurrency gate. Mount args and mount backing dirs live in `mount-manifest.ts`.
  * Config-free: callers pass `env` / `WorkerHost` explicitly (the facade binds `process.env`).
  */
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   chownSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -19,15 +17,9 @@ import {
   statSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, posix } from 'node:path'
-import { cpus as osCpus, freemem as osFreemem, tmpdir } from 'node:os'
+import { cpus as osCpus, freemem as osFreemem } from 'node:os'
 import ipaddr from 'ipaddr.js'
-import { preparePtcHostDir } from '../tools/ptc-rpc.ts'
-import type {
-  DockerRunner,
-  DoodScratchConfig,
-  PreparedReadableMount,
-  WorkerHost,
-} from './worker-backend-types.ts'
+import type { DockerRunner, DoodScratchConfig, WorkerHost } from './worker-backend-types.ts'
 
 export const DOCKER_VERIFY_RAM_GB_PER_SLOT = 1.0
 export const DOCKER_VERIFY_MAX_CEILING = 8
@@ -287,7 +279,7 @@ function assertValidScratchSessionId(sessionId: string): string {
   return sessionId
 }
 
-function relativeScratchSubpath(containerBase: string, containerPath: string): string {
+export function relativeScratchSubpath(containerBase: string, containerPath: string): string {
   if (
     /[\0,\r\n]/.test(containerPath) ||
     !containerPath.startsWith('/') ||
@@ -349,30 +341,6 @@ export function prepareSessionScratchDir(
   }
   relativeScratchSubpath(baseDir, targetDir)
   return targetDir
-}
-
-export function resolveDoodMountArg(
-  containerPath: string,
-  targetPath: string,
-  options: { readonly?: boolean; env: NodeJS.ProcessEnv },
-): string {
-  if (/[\0,\r\n]/.test(targetPath) || !targetPath.startsWith('/')) {
-    throw new Error('Invalid worker container mount target.')
-  }
-  const readonlySuffix = options.readonly ? ',readonly' : ''
-  const config = resolveDoodScratchConfig(options.env)
-  if (!config) {
-    if (/[\0,\r\n]/.test(containerPath)) {
-      throw new Error('Invalid host mount path.')
-    }
-    return `type=bind,source=${realpathSync(containerPath)},target=${targetPath}${readonlySuffix}`
-  }
-  const rel = relativeScratchSubpath(config.containerScratchDir, containerPath)
-  if (config.mode === 'host_bind') {
-    const hostPath = posix.join(config.hostScratchDir, rel)
-    return `type=bind,source=${hostPath},target=${targetPath}${readonlySuffix}`
-  }
-  return `type=volume,source=${config.volumeName},target=${targetPath},volume-subpath=${rel}${readonlySuffix}`
 }
 
 export const DEFAULT_WORKER_PULL_TIMEOUT_MS = 300_000
@@ -504,40 +472,6 @@ export function allocateSessionIpcDir(host: WorkerHost, prefix: string): string 
   host.trackLiveStagedRepoDir(ipcDir)
   return ipcDir
 }
-export function allocatePtcHostDir(host: WorkerHost, sessionId: string): string {
-  const env = host.env
-  const dir = resolveDoodScratchConfig(env)
-    ? preparePtcHostDir(prepareSessionScratchDir(sessionId, 'ptc', env))
-    : preparePtcHostDir()
-  host.trackLiveStagedRepoDir(dir)
-  return dir
-}
-export function allocateVerifyRootDir(host: WorkerHost): string {
-  const env = host.env
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : -1
-  const dirMode = isContainerUid10001() || hostUid === 0 ? 0o700 : 0o750
-  const raw = resolveDoodScratchConfig(env)
-    ? prepareSessionScratchDir(`vr-${randomUUID().slice(0, 12)}`, 'rpc', env)
-    : (() => {
-        const base = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
-        try {
-          return mkdtempSync(join(base, 'kovo-vr-'))
-        } catch {
-          return mkdtempSync(join(tmpdir(), 'kovo-vr-'))
-        }
-      })()
-  const dir = realpathSync(raw)
-  applyWorkerGroupMode(dir, dirMode, resolveWorkerSharedGid(env))
-  if (hostUid === 0) {
-    try {
-      chownSync(dir, 10001, 10001)
-    } catch {
-      /* non-fatal */
-    }
-  }
-  host.trackLiveStagedRepoDir(dir)
-  return dir
-}
 export function disposePtcHostDir(host: WorkerHost, dir: string | undefined): void {
   if (!dir) return
   host.liveStagedRepoDirs.delete(dir)
@@ -567,90 +501,6 @@ export function cleanupSessionSubdir(dir: string, env: NodeJS.ProcessEnv): void 
 }
 
 const verifySdkFiles = ['kovo_verify.ts'] as const
-
-/**
- * Validate and prepare the `kovo_verify` SDK directory for container UID `10001` readability.
- * Under restrictive host `umask 0077` (e.g. `0o700` dir / `0o600` `kovo_verify.ts`), stages a
- * clean copy in `tmpdir()` with explicit `0o755` directory and `0o644` file permissions without
- * modifying host file modes, and tracks it for process-exit cleanup.
- */
-export function prepareVerifySdkMount(host: WorkerHost, dir: string): PreparedReadableMount {
-  if (/[\0,\r\n]/.test(dir)) {
-    throw new Error('Invalid kovo_verify SDK path.')
-  }
-  if (!existsSync(dir)) {
-    throw new Error('kovo_verify SDK files are unavailable on this host.')
-  }
-  const rootStat = statSync(dir)
-  if (!rootStat.isDirectory()) {
-    throw new Error('kovo_verify SDK path must be a directory.')
-  }
-  const resolved = realpathSync(dir)
-  if (/[\0,\r\n]/.test(resolved)) {
-    throw new Error('Invalid resolved kovo_verify SDK path.')
-  }
-
-  const available: Array<{ name: string; fullPath: string; mode: number }> = []
-  let needsStaging = (rootStat.mode & 0o005) !== 0o005
-  for (const name of verifySdkFiles) {
-    const fullPath = join(resolved, name)
-    if (!existsSync(fullPath)) continue
-    const st = statSync(fullPath)
-    if (!st.isFile()) continue
-    if (st.size > 256 * 1024) throw new Error('kovo_verify SDK file exceeds the size limit.')
-    if ((st.mode & 0o004) !== 0o004) needsStaging = true
-    available.push({ name, fullPath, mode: st.mode })
-  }
-  if (available.length === 0) {
-    throw new Error('kovo_verify SDK files are unavailable on this host.')
-  }
-  if (!needsStaging) {
-    return {
-      mountDir: resolved,
-      staged: false,
-      cleanup() {
-        /* direct host dir: never remove caller's directory */
-      },
-    }
-  }
-
-  const sameContainerUid = isContainerUid10001()
-  const stageDirMode = sameContainerUid ? 0o700 : 0o755
-  const stageFileMode = sameContainerUid ? 0o600 : 0o644
-  const rawStageDir = mkdtempSync(join(tmpdir(), 'kovo-sdk-'))
-  chmodSync(rawStageDir, stageDirMode)
-  const mountDir = realpathSync(rawStageDir)
-  try {
-    for (const file of available) {
-      const dstPath = join(mountDir, file.name)
-      copyFileSync(file.fullPath, dstPath)
-      chmodSync(dstPath, stageFileMode)
-    }
-  } catch (error) {
-    try {
-      rmSync(mountDir, { recursive: true, force: true })
-    } catch {
-      /* ignore */
-    }
-    throw error
-  }
-  host.trackLiveStagedRepoDir(mountDir)
-  let cleaned = false
-  return {
-    mountDir,
-    staged: true,
-    cleanup() {
-      if (cleaned) return
-      cleaned = true
-      host.liveStagedRepoDirs.delete(mountDir)
-      try {
-        rmSync(mountDir, { recursive: true, force: true })
-      } catch {
-        /* best-effort */
-      }
-    },
-  }
-}
 
 /**
  * The worker image predates the SDK, so the host stages it per call. This keeps the container

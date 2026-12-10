@@ -6,7 +6,7 @@
     "maxFileBytes": 45056
   },
   "totals": {
-    "totalBytes": 2958214,
+    "totalBytes": 2963048,
     "overMaxFileBytes": 11,
     "over160CharLines": 473,
     "is2xxCopies": 0,
@@ -35,7 +35,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/core/http/next-flight.ts": {
-      "bytes": 33109,
+      "bytes": 33170,
       "longLines": 6,
       "maxLineLength": 724,
       "is2xxCopies": 0,
@@ -210,7 +210,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/oracles/compute-expr.ts": {
-      "bytes": 25051,
+      "bytes": 27499,
       "longLines": 0,
       "maxLineLength": 124,
       "is2xxCopies": 0,
@@ -504,7 +504,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/kernel/support/missing-authentication.ts": {
-      "bytes": 32271,
+      "bytes": 26096,
       "longLines": 0,
       "maxLineLength": 158,
       "is2xxCopies": 0,
@@ -658,7 +658,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/codecs/graphql.ts": {
-      "bytes": 35830,
+      "bytes": 36432,
       "longLines": 6,
       "maxLineLength": 189,
       "is2xxCopies": 0,
@@ -707,7 +707,7 @@
       "deniedStatusCopies": 0
     },
     "src/server/protocol/operation-ir.ts": {
-      "bytes": 29600,
+      "bytes": 31325,
       "longLines": 4,
       "maxLineLength": 173,
       "is2xxCopies": 0,

@@ -14,7 +14,8 @@
  *     then a tool-less turn that ends the worker.
  *   - Black-box project: 0 personas, 0 OpenAPI specs, 0 mounted repos; v9 Option 7 ON by default.
  *
- * Hard invariants: Phase-0 ran before v9 (`phase0CompletedAt`, >4 endpoints), per-origin coverage
+ * Hard invariants: Phase-0 ran before v9 as root-probe + declared-spec recon only (`phase0CompletedAt`, one `GET /` on
+ * the app origin, no pre-LLM link/script crawl — BL-R5-HARNESS-SIGNOFF-2), the agent discovers the app API paths, per-origin coverage
  * (never one collapsed `asset_domain_misc`), tarpit quarantined after 2 timeouts with fail-fast
  * follow-ups, broker denial telemetry with non-empty reason/method/path (and the mutation never
  * reaches the origin), durable `agent-sessions/<sessionId>.sqlite` transcript read back through
@@ -87,7 +88,7 @@ const closeHttp = (server: HttpServer): Promise<void> => new Promise(resolve => 
 
 interface Origins {
   app: string; waf: string; tarpit: string; api: string
-  hits: { app: string[]; waf: string[]; tarpit: number; api: string[] }
+  hits: { app: string[]; appAt: number[]; waf: string[]; tarpit: number; api: string[] }
   close(): Promise<void>
 }
 
@@ -97,13 +98,14 @@ function send(res: ServerResponse, status: number, type: string, body: string, h
 }
 
 async function startHostileOrigins(): Promise<Origins> {
-  const hits: Origins['hits'] = { app: [], waf: [], tarpit: 0, api: [] }
+  const hits: Origins['hits'] = { app: [], appAt: [], waf: [], tarpit: 0, api: [] }
   const exportBody = JSON.stringify({ items: Array.from({ length: 1400 }, (_, i) => ({ id: `item_${i}`, name: `Catalog item ${i}`, note: 'x'.repeat(40) })) })
   assert.ok(Buffer.byteLength(exportBody) > 64 * 1024, 'export fixture must exceed 64 KB')
 
   const app = createHttpServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0]!
     hits.app.push(`${req.method} ${path}`)
+    hits.appAt.push(Date.now())
     req.resume()
     if (path === '/') {
       return send(res, 200, 'text/html; charset=utf-8', [
@@ -325,12 +327,12 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
 
   const runStart = Date.now()
   execution = new Execution(storage, { backend: createStubWorkerBackend(), deterministicSweep: false, runtime })
-  // Execution.stop() leaves its ScopedBrowser (Phase-0 crawl) to the process owner; close it here.
+  // Execution.stop() leaves its ScopedBrowser to the process owner; close it here.
   phase0Browser = (execution as unknown as { browser?: { close(): Promise<void> } }).browser
   execution.start()
   if (process.env.KOVO_L1_KEEP_DIR) t.diagnostic(`dataDir=${dataDir}`)
   // Wait up to the asserted `runMs < 35_000` bound: the run has a ~6s fixed timer floor (Phase-0 dead-host
-  // detection = 3 sequential 2s probe timeouts on the tarpit) plus browser-crawl settles and CPU work that
+  // detection = 3 sequential 2s probe timeouts on the tarpit) plus browser settles and CPU work that
   // stretch under parallel load, so a shorter wait misreported a slow-but-bounded run as "got running".
   const finalRun = await waitForTerminal(storage, runId, 35_000)
   const runMs = Date.now() - runStart
@@ -347,18 +349,39 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   assert.ok(!kinds.includes('v9.option7.llm_unbound'), 'setup: coding swarm has no seam LLM port (v9.option7.llm_unbound)')
   assert.ok(mock.calls() > 0, 'setup: the coding swarm must drive the scripted mock model')
 
-  // 1. Phase 0 ran before v9 and mapped the SPA surface.
+  // 1. Phase 0 ran before v9 as root-probe + declared-spec recon ONLY (BL-R5-HARNESS-SIGNOFF-2, fc6c212e8): navigation
+  // belongs to the agent, never to a pre-LLM crawler, so the SPA's links (/login, /about) and script (/app.js) are not
+  // harvested before the agent runs.
   assert.ok(finalRun.phase0CompletedAt != null, 'phase0CompletedAt must be set on a black-box scan')
-  const endpoints = storage.listEndpoints(runId, { limit: 500 })
-  const appPaths = new Set(endpoints.filter(e => e.origin === app).map(e => e.pathTemplate))
-  t.diagnostic(`endpoints=${endpoints.length} app=${[...appPaths].join(' ')}`)
-  assert.ok(endpoints.length > 4, `expected > 4 discovered endpoints, got ${endpoints.length}`)
-  for (const p of ['/login', '/api/v1/items']) assert.ok(appPaths.has(p), `Phase-0 must discover ${p} on the app origin`)
-  // Static scripts are fetched + parsed, not inventoried: /app.js was read, and /api/v1/export is referenced ONLY from it.
-  assert.ok(origins.hits.app.includes('GET /app.js'), 'Phase-0 must fetch the SPA script /app.js')
-  assert.ok(appPaths.has('/api/v1/export'), 'Phase-0 must extract /api/v1/export from /app.js')
+  const phase0Discovery = events.find(e => e.kind === 'phase0.discovery')?.detail
+  assert.ok(phase0Discovery, 'Phase-0 must emit its discovery counts')
+  t.diagnostic(`phase0.discovery=${JSON.stringify(phase0Discovery)}`)
+  assert.equal(phase0Discovery.origins, 4, 'Phase-0 root-probes every approved origin')
+  assert.equal((phase0Discovery.declaredSurface as Json | undefined)?.specs, 0, 'black-box: Phase-0 ingests 0 declared specs')
+  assert.equal(phase0Discovery.endpointsDiscovered, 0, 'spec-less black-box: Phase-0 inventories no endpoints (no HTML/JS crawler)')
+  const probedOrigins = new Set(events.filter(e => e.kind === 'phase0.stage' && typeof e.detail.origin === 'string')
+    .map(e => String(e.detail.origin)))
+  assert.deepEqual([...probedOrigins].sort(), [...approvedOrigins].sort(), 'Phase-0 probes the root of each approved origin')
+  const edgeWalls = (phase0Discovery.edgeProtectedOrigins as Json[] | undefined ?? []).map(x => String(x.origin))
+  assert.deepEqual(edgeWalls, [waf], 'root-probe flags the edge-wall origin')
   const evTime = (kind: string): number => (storage!.client.prepare('SELECT MIN(created_at) AS t FROM events WHERE run_id = ? AND kind = ?').get(runId, kind) as { t: number | null }).t ?? NaN
-  const phase0DoneAt = evTime('phase0.completed'), v9DoneAt = evTime('v9.option7.completed'), runStartedAt = evTime('run.effective_config')
+  const phase0DoneAt = evTime('phase0.completed')
+  const appHitsInPhase0 = origins.hits.app.filter((_, i) => origins.hits.appAt[i]! <= phase0DoneAt)
+  t.diagnostic(`app hits: phase0=${JSON.stringify(appHitsInPhase0)} all=${JSON.stringify(origins.hits.app)}`)
+  assert.deepEqual(appHitsInPhase0, ['GET /'], 'Phase-0 sends exactly one root probe to the app origin and crawls no links or scripts')
+
+  // The scripted v9 agent (not Phase-0) discovers the API surface; its brokered probes become per-origin endpoints.
+  const endpoints = storage.listEndpoints(runId, { limit: 500 })
+  const pathsOf = (origin: string): Set<string> => new Set(endpoints.filter(e => e.origin === origin).map(e => e.pathTemplate))
+  const appPaths = pathsOf(app)
+  t.diagnostic(`endpoints=${endpoints.length} app=${[...appPaths].join(' ')}`)
+  for (const p of ['/api/v1/items', '/api/v1/export']) {
+    assert.ok(appPaths.has(p), `the v9 agent must discover ${p} on the app origin`)
+    assert.ok(origins.hits.app.includes(`GET ${p}`), `the v9 agent's probe of ${p} must reach the app origin`)
+  }
+  assert.ok(pathsOf(waf).has('/admin'), 'the v9 agent records the edge-walled /admin probe')
+  assert.ok(pathsOf(api).has('/api/v1/health'), 'the v9 agent records the api health probe')
+  const v9DoneAt = evTime('v9.option7.completed'), runStartedAt = evTime('run.effective_config')
   assert.ok(phase0DoneAt < v9DoneAt, 'Phase-0 must complete before the v9 engine finishes')
   const v9LegMs = v9DoneAt - phase0DoneAt
   t.diagnostic(`timing: phase0=${phase0DoneAt - runStartedAt}ms v9=${v9LegMs}ms total=${runMs}ms`)
@@ -425,6 +448,9 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   assert.equal(retryTools.length, 4, 'every retry-turn kovo-run call persisted')
   assert.ok(controlTools[0]!.argsPreview.startsWith('$ kovo-run (1-line script)'),
     `durable transcript keeps formatted bash tool-call args (got ${controlTools[0]!.argsPreview.slice(0, 60)})`)
+  // The agent-discovered app paths are recorded in the durable transcript (call order = scripted control-turn order).
+  assert.match(controlTools[0]!.resultPreview ?? '', /GET \/api\/v1\/items -> 200/, 'transcript records the /api/v1/items probe')
+  assert.match(controlTools[1]!.resultPreview ?? '', /GET \/api\/v1\/export -> 200/, 'transcript records the /api/v1/export probe')
   assert.ok(runCalls.some(tool => tool.status !== 'pending'), 'tool results matched to calls')
   assert.ok(!events.some(e => e.message.includes(NO_TRANSCRIPT)), 'no run event may report a missing durable transcript')
   // Durable badge of the `kovo-run --prove` row follows the kernel verdict: a finding iff the run confirmed one.

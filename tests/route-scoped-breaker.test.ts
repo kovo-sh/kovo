@@ -14,7 +14,6 @@ import {
 } from '../src/server/boundary/transport/broker.ts'
 import * as transportBreaker from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { OriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import * as engineBreaker from '../src/server/engine/host-timeout-breaker.ts'
 import { resolveThrottleScope } from '../src/server/target-load-policy.ts'
 
 const ORIGIN = 'https://throttle.example.test'
@@ -241,10 +240,7 @@ test('a 30s intentional delay (timing dose) never trips the 15s latency EWMA int
   assert.equal(snap?.slow, true, 'EWMA is telemetry only')
 })
 
-test('host-breaker URL/outcome classifiers are one implementation, re-exported by the engine module', () => {
-  assert.equal(engineBreaker.normalizeBreakerOrigin, transportBreaker.normalizeBreakerOrigin)
-  assert.equal(engineBreaker.isTimeoutError, transportBreaker.isTimeoutError)
-  assert.equal(engineBreaker.isThrottleError, transportBreaker.isThrottleError)
+test('host-breaker URL/outcome classifiers live only on the transport breaker', () => {
   assert.equal(
     transportBreaker.normalizeBreakerOrigin('HTTPS://A.Example.test:443/x?y'),
     'https://a.example.test',

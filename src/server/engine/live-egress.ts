@@ -17,6 +17,11 @@ import {
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
+import {
+  sendThroughHostBreaker,
+  type HostBreakerHooks,
+  type OriginBudgetBreaker,
+} from '../boundary/transport/origin-budget-breaker.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
@@ -45,7 +50,6 @@ import {
   stripNamedSecrets,
   type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
-import { sendThroughHostBreaker, type HostTimeoutBreaker } from './host-timeout-breaker.ts'
 import {
   normalizeHttpMethod,
   tryJson,
@@ -124,7 +128,7 @@ export interface V9EgressCtx {
   readonly exchangeMeta: Map<string, HostExchangeCustodyMeta>
   readonly principalTiers: ReadonlyMap<string, GridPrincipal['privilegeTier']>
   readonly deadlineMs: number
-  readonly breaker: HostTimeoutBreaker
+  readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
   readonly personaLedger?: PersonaObjectLedger
   readonly wireCatalog?: WireTemplateCatalog
@@ -335,12 +339,14 @@ export async function executeV9BrokerWebSocket(
   )
 }
 
-const hostBreakerHooks = (e: V9EgressCtx): Parameters<typeof sendThroughHostBreaker>[2] => ({
+/** Send-seam hooks; quarantine telemetry carries the attested worker identity (one worker = one assignment). */
+const hostBreakerHooks = (e: V9EgressCtx): HostBreakerHooks => ({
   aborted: () => e.host.signal.aborted,
   emitQuarantined: (msg, detail) => {
     try {
       e.host.storage.event(e.run.id, 'host.quarantined', msg, {
         assignmentId: e.assignmentId,
+        workerId: e.assignmentId,
         ...detail,
       })
     } catch {
@@ -503,6 +509,7 @@ function recordV9Exchange(
     exchange: res,
     secrets,
     requestedPersona: req.principalId,
+    attribution: { workerId: assignmentId },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
   host.storage.noteEndpointProbe({

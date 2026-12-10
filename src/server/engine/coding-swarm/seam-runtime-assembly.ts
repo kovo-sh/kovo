@@ -26,7 +26,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
-import { HostQuarantinedError } from '../host-timeout-breaker.ts'
+import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'

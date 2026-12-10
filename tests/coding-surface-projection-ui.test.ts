@@ -465,7 +465,7 @@ describe('projection wiring in scored runs', () => {
     const opts = {
       ...parseArenaArgs(['--engines', 'surface-probe-arena', '--apps', 'loop']),
       targetUrls: { loop: base },
-      repoDir: repo,
+      repoDirs: { loop: repo },
       personasJson,
       templatesJson,
       noLlm: true,

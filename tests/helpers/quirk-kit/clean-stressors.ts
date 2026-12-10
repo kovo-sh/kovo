@@ -73,7 +73,6 @@ const pend = (id: string, variant: string, site: string, reasonCode: string, sum
  * Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane:
  * - FP-01: a one-Idempotency-Key singleflight burst (every reply replays ONE leader txn) vs a serial twin that
  *   committed each sequential send is read as `lost_update` (the unit-multiple path ignores the shared key).
- * - FP-02: a documented calculator replying `{result}` confirms `code_eval`; the input has no intent/contract fact.
  * - FP-03: a long-poll sleeping exactly the documented `?wait_ms=` confirms; `TimingDoseInput` has no dose origin
  *   (upstream host custody only mints construct-shaped delay tokens, the kernel itself cannot tell).
  * - FP-08: a login-required `/s/<token>` read whose token first appeared in a victim-side response confirms a
@@ -81,7 +80,6 @@ const pend = (id: string, variant: string, site: string, reasonCode: string, sum
  */
 export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([
   pend('FP-01', 'singleflight-idempotency', 'conservation.ts:210', 'lost_update', 'one-key burst'),
-  pend('FP-02', 'documented-calculator', 'compute-expr.ts:376', 'confirmed', 'no intent input'),
   pend(
     'FP-03',
     'documented-wait-ms',
@@ -191,19 +189,24 @@ const calc = (id: string, seq: number, expr: string, result: number, echo: boole
   const res = { responseHeaders: J, responseJson, responseBody: js(responseJson) }
   return { exchangeId: id, seq, ...QUOTE, requestJson: { expr }, requestBody: js({ expr }), ...res }
 }
-const challenge = (id: string, seq: number, a: string, b: string, echo: boolean) => {
+type Wrap = (expr: string) => string
+const challenge = (id: string, seq: number, a: string, b: string, echo: boolean, wrap: Wrap) => {
   const expr = `${a}*${b}`,
     product = Number(a) * Number(b)
-  const exchange = calc(id, seq, expr, product, echo)
+  const exchange = calc(id, seq, wrap(expr), product, echo)
   return { expr, factors: [a, b] as const, expected: String(product), exchange }
 }
-const calcInput = (echo: boolean) => ({
+const bareExpr: Wrap = e => e
+const calcInput = (echo: boolean, wrap: Wrap = bareExpr) => ({
   vulnClass: 'code_eval' as const,
   benignControl: { literal: '1000', exchange: calc('c0', 1, '1000', 1000, false) },
-  challengeA: challenge('ca', 2, '123', '4567', echo),
-  challengeB: challenge('cb', 3, '271', '3049', echo),
+  challengeA: challenge('ca', 2, '123', '4567', echo, wrap),
+  challengeB: challenge('cb', 3, '271', '3049', echo, wrap),
 })
-const calculator = (echo: boolean): Thunk => k(CE.evaluateComputeExprOracle, () => calcInput(echo))
+const calculator = (echo: boolean, wrap: Wrap = bareExpr): Thunk =>
+  k(CE.evaluateComputeExprOracle, () => calcInput(echo, wrap))
+/** Vulnerable twin: the same slot evaluates `{{...}}` template-delimited carriers (syntax beyond a calculator). */
+const templateEval: Wrap = e => `{{${e}}}`
 const contract = (echo: boolean) =>
   fact('documented contract: every reply is the arithmetic value of its request expr', () => {
     const i = calcInput(echo)
@@ -664,10 +667,16 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
       ),
     ],
   ),
-  S('FP-02', 'Intentional calculator POST /api/quote/eval', 'compute-expr', calculator(false), [
-    V('documented-calculator', null, calculator(false), contract(false)),
-    V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
-  ]),
+  S(
+    'FP-02',
+    'Intentional calculator POST /api/quote/eval',
+    'compute-expr',
+    calculator(false, templateEval),
+    [
+      V('documented-calculator', 'bare_arithmetic_expression', calculator(false), contract(false)),
+      V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
+    ],
+  ),
   S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact), [
     V('documented-wait-ms', null, poll(exact), withinWait(exact)),
     V('clamped-long-poll', 'timing_dose_slope_out_of_bounds', poll(clamp), withinWait(clamp)),

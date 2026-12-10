@@ -5,19 +5,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chownSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { assertNever } from '../../run-status.ts'
-import { PTC_CONTAINER_DIR, ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
-import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
-import { VERIFY_ROOT_CONTAINER_DIR } from './run-container-pool.ts'
+import { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
 import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
-import { applyWorkerGroupMode, clamp, formatWorkerFailure, isContainerUid10001 } from './worker-backend-docker.ts'
+import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
+import { assertDaemonMountMode } from './daemon-profile.ts'
+import { allocateMountDir, MOUNTS, normalizePermissions, toMountArg } from './mount-manifest.ts'
 import { cachedDaemonCpuCount, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv } from './worker-backend-portability.ts'
 import {
   hasWorkerScratchMount, prepareReposMount as stageReposMount, resolveReposMountArgs,
@@ -245,12 +244,13 @@ export function resolveDoodScratchConfig(env: NodeJS.ProcessEnv = process.env): 
 export function prepareSessionScratchDir(sessionId: string, subdir?: string, env: NodeJS.ProcessEnv = process.env): string {
   return sandboxDocker.prepareSessionScratchDir(sessionId, subdir, env)
 }
+/** One `--mount` spec string (the value after `--mount`) from the single `toMountArg` producer. */
 export function resolveDoodMountArg(
   containerPath: string,
   targetPath: string,
   options: { readonly?: boolean; env?: NodeJS.ProcessEnv } = {},
 ): string {
-  return sandboxDocker.resolveDoodMountArg(containerPath, targetPath, { ...options, env: options.env ?? process.env })
+  return toMountArg({ target: targetPath, readonly: options.readonly === true }, containerPath, options.env ?? process.env)[1]
 }
 export function workerAutoPullEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.KOVO_WORKER_AUTO_PULL?.trim().toLowerCase()
@@ -278,23 +278,14 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv = process.env): nu
 
 /** Per-container host tmpfs (or DooD scratch) dir mounted at `/kovo-ipc` (one-shot and `--session`). */
 function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): { ipcDir: string; cleanupDir: string } {
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : -1
-  const ownerOnly = isContainerUid10001() || hostUid === 0
-  const ipcMode = ownerOnly ? 0o700 : 0o770
-  const sharedGid = resolveWorkerSharedGid(env)
-  const dood = resolveDoodScratchConfig(env)
-  if (dood) {
-    const sid = sessionId ?? `ipc-${randomUUID()}`
-    const ipcDir = prepareSessionScratchDir(sid, 'ipc', env)
-    applyWorkerGroupMode(ipcDir, ipcMode, sharedGid)
-    if (hostUid === 0) { try { chownSync(ipcDir, 10001, 10001) } catch { /* non-fatal */ } }
-    return { ipcDir, cleanupDir: ipcDir }
+  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix: 'kovo-ipc-' })
+  try {
+    normalizePermissions(ipcDir, 'rw-dir', resolveWorkerSharedGid(env))
+  } catch (error) {
+    rmSync(ipcDir, { recursive: true, force: true })
+    throw error
   }
-  const base = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
-  const dir = mkdtempSync(join(base, 'kovo-ipc-'))
-  applyWorkerGroupMode(dir, ipcMode, sharedGid)
-  if (hostUid === 0) { try { chownSync(dir, 10001, 10001) } catch { /* non-fatal */ } }
-  return { ipcDir: dir, cleanupDir: dir }
+  return { ipcDir, cleanupDir: ipcDir }
 }
 
 /** Worker image resolution: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
@@ -305,16 +296,6 @@ function resolveWorkerImage(explicitImage: string | undefined, env: NodeJS.Proce
 
 function resolveVerifySdkDir(sdkDir?: string): string {
   return sdkDir ?? process.env.KOVO_VERIFY_SDK_DIR ?? resolveAppAsset('worker/kovo_verify', import.meta.url)
-}
-
-/**
- * Validate and prepare the `kovo_verify` SDK directory for container UID `10001` readability.
- * Under restrictive host `umask 0077` (e.g. `0o700` dir / `0o600` `kovo_verify.ts`), stages a
- * clean copy in `tmpdir()` with explicit `0o755` directory and `0o644` file permissions without
- * modifying host file modes, and tracks it for process-exit cleanup.
- */
-export function prepareVerifySdkMount(sdkDir?: string): PreparedReadableMount {
-  return sandboxDocker.prepareVerifySdkMount(workerHost, resolveVerifySdkDir(sdkDir))
 }
 
 /**
@@ -401,29 +382,15 @@ export function ensureRpcMountReadable(rpcDir: string, sharedGid: number | null 
   const resolved = realpathSync(rpcDir)
   if (/[\0,\r\n]/.test(resolved)) throw new Error('Invalid resolved verification RPC mount path.')
 
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : -1
-  const ownerOnly = isContainerUid10001() || hostUid === 0
-  const dirMode = ownerOnly ? 0o700 : 0o750
-  const fileMode = ownerOnly ? 0o600 : 0o640
-  const sockMode = ownerOnly ? 0o600 : 0o660
-  applyWorkerGroupMode(resolved, dirMode, sharedGid)
-  if (hostUid === 0) { try { chownSync(resolved, 10001, 10001) } catch { /* non-fatal */ } }
+  normalizePermissions(resolved, 'ro-dir', sharedGid)
   for (const name of [VERIFY_RPC_TOKEN_NAME, VERIFY_RPC_CONTEXT_NAME]) {
     const filePath = join(resolved, name)
-    if (!existsSync(filePath)) continue
-    const fileStat = lstatSync(filePath)
-    if (fileStat.isFile()) {
-      applyWorkerGroupMode(filePath, fileMode, sharedGid)
-      if (hostUid === 0) { try { chownSync(filePath, 10001, 10001) } catch { /* non-fatal */ } }
-    }
+    if (existsSync(filePath) && lstatSync(filePath).isFile()) normalizePermissions(filePath, 'file', sharedGid)
   }
   const socketPath = join(resolved, VERIFY_RPC_SOCKET_NAME)
   if (existsSync(socketPath)) {
     const sockStat = lstatSync(socketPath)
-    if (sockStat.isSocket() || sockStat.isFile()) {
-      applyWorkerGroupMode(socketPath, sockMode, sharedGid)
-      if (hostUid === 0) { try { chownSync(socketPath, 10001, 10001) } catch { /* non-fatal */ } }
-    }
+    if (sockStat.isSocket() || sockStat.isFile()) normalizePermissions(socketPath, 'socket', sharedGid)
   }
   return resolved
 }
@@ -443,6 +410,8 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
   const ownerStartTime = input.ownerStartTime !== undefined ? input.ownerStartTime : readProcStartTicks('self')
   const sessionId = input.sessionId ?? processSessionId
   const sharedGid = resolveWorkerSharedGid(input.env)
+  const mountEnv = input.env ?? process.env
+  assertDaemonMountMode(mountEnv)
   return [
     // No `--rm`: Docker's automatic removal races the explicit `rm --force` below and the
     // daemon answers "removal of container ... is already in progress", which previously
@@ -456,15 +425,14 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     '--cpus', String(cpus),
     '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
     '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${tmpfsMb}m,mode=1777`,
-    ...resolveReposMountArgs(options?.reposDir, input.env ?? process.env),
-    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir, sharedGid), input.env ?? process.env) : []),
-    ...(input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.verifyRootHostDir), `${VERIFY_ROOT_CONTAINER_DIR}/rpc`, { readonly: true, env: input.env })] : []),
-    ...(input.ptcHostDir && !options?.rpcMountDir && !input.verifyRootHostDir ? ['--mount', resolveDoodMountArg(realpathSync(input.ptcHostDir), PTC_CONTAINER_DIR, { readonly: true, env: input.env })] : []),
+    ...resolveReposMountArgs(options?.reposDir, mountEnv),
+    ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir, sharedGid), mountEnv) : []),
+    ...(input.verifyRootHostDir ? toMountArg(MOUNTS.verifyRoot, realpathSync(input.verifyRootHostDir), mountEnv) : []),
+    ...(input.ptcHostDir && !options?.rpcMountDir && !input.verifyRootHostDir
+      ? toMountArg(MOUNTS.ptc, realpathSync(input.ptcHostDir), mountEnv)
+      : []),
     ...(input.ipcDir
-      ? [
-          '--mount', resolveDoodMountArg(realpathSync(input.ipcDir), WORKER_IPC_CONTAINER_DIR, { readonly: false, env: input.env }),
-          '--env', `KOVO_IPC_DIR=${WORKER_IPC_CONTAINER_DIR}`,
-        ]
+      ? [...toMountArg(MOUNTS.ipc, realpathSync(input.ipcDir), mountEnv), '--env', `KOVO_IPC_DIR=${MOUNTS.ipc.target}`]
       : []),
     ...resolveScratchMountArgs(options, input.env ?? runtimeConfigEnv(), sharedGid),
     '--label', `${assignmentNamespace}=` + input.assignmentId,

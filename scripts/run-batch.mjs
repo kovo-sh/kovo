@@ -38,9 +38,9 @@
 
 import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import {
   CAPACITY_WAIT_REASONS,
@@ -350,7 +350,7 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
 export function resolveLogDir(opts, env = process.env) {
   if (opts.logDir) return resolve(opts.logDir)
   if (env.KOVO_DISPATCH_LOG_DIR?.trim()) return resolve(env.KOVO_DISPATCH_LOG_DIR.trim())
-  return join(env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'), 'worker-logs')
+  return join(resolveLocalPath('state', { node: null, env }), 'worker-logs')
 }
 
 /** Batch exit code: first failing code; else 42 if any handoff; else 0. */

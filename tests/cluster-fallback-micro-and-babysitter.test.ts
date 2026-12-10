@@ -211,6 +211,13 @@ for (const e of [{ type: 'thread.started', thread_id: 't' },
 })
 
 describe('3. micro sweep confirmation reconciliation', () => {
+  const confirmedProve = {
+    kind: 'prove',
+    confirmed: true,
+    oracle: 'missing_authentication',
+    reasonCode: null,
+    preflightRejected: false,
+  } as const
   const twin = (mode: ExerciseMode, confirmed: number): MicroTwinResult => ({
     mode,
     runId: `run-${mode}`,
@@ -222,6 +229,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
     spendUsd: 0,
     durationMs: 1,
     dbPath: `/cells/${mode}.sqlite`,
+    providerUsage: { kind: 'unreported', reason: 'stub twin' },
   })
   const sweep = (runTwin: MicroTwinRunner) =>
     runMicroSweep({
@@ -238,7 +246,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
 
   it('a streamed clean-twin confirmation with a persisted 0 is an FP flagged confirm_count_mismatch', async () => {
     const [score] = await sweep(async (_ex, mode, ctl) => {
-      ctl.confirmed(0)
+      ctl.settled(confirmedProve, 0)
       return twin(mode, mode === 'vuln' ? 1 : 0)
     })
     assert.equal(score!.clean.confirmedCount, 1)
@@ -256,7 +264,7 @@ describe('3. micro sweep confirmation reconciliation', () => {
   it('a twin that throws after confirming is an engine-error FP, never a silent TN 0', async () => {
     const [score] = await sweep(async (_ex, mode, ctl) => {
       if (mode === 'vuln') return twin(mode, 0)
-      ctl.confirmed(0)
+      ctl.settled(confirmedProve, 0)
       throw new Error('getMetrics unavailable')
     })
     const rec = microDoneRecord(score!)

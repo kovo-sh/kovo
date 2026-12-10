@@ -5,7 +5,7 @@
  */
 import type { AutorizeReplayTransport } from '../engine/autorize-replay.ts'
 import { stripNamedSecrets } from '../engine/exchange-custody-helpers.ts'
-import { sendThroughHostBreaker } from '../engine/host-timeout-breaker.ts'
+import { sendThroughHostBreaker } from '../boundary/transport/origin-budget-breaker.ts'
 import { normalizeHttpMethod } from '../engine/live-bootstrap.ts'
 import { applySyntheticWireTarget } from '../protocol/wire-target.ts'
 import type { RecordedRequestExchange } from '../verify/compiler/trace-proof-compiler-types.ts'
@@ -48,7 +48,7 @@ export function autorizeSessionTransport(
   const hooks = {
     aborted: () => signal.aborted,
     emitQuarantined: (msg: string, detail: Record<string, string | number>) =>
-      emit('host.quarantined', msg, detail),
+      emit('host.quarantined', msg, { workerId: assignment.id, ...detail }),
   }
   return async req => {
     // ONE wire-target seam for every stage send: a synthetic `#gql:` / `#next-action:` operation key never reaches the
@@ -101,6 +101,7 @@ export function autorizeSessionTransport(
         exchange: res,
         secrets,
         requestedPersona: req.persona,
+        attribution: { workerId: assignment.id },
       })
       graph.storage.noteEndpointProbe({
         runId: run.id,

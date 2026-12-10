@@ -30,6 +30,7 @@ import {
 import {
   probeExchangeOf as probeExchange,
   rejectedProofOutcome,
+  renderPreflightDiagnostic,
   roundRejection,
   type CodingProveRejection,
   type RecordedProveExchange as RecordedRoundExchange,
@@ -71,6 +72,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { settleRound } from './prove-host-settlement.ts'
+import { lintProofScriptBeforeRun } from './prove-preflight-linter.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
@@ -80,14 +82,16 @@ export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALEC
 export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
 export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
 
-/** A proof round's out-facts for rejection diagnostics: its console snapshot and its exact-value mint scrub. */
+/** A proof round's out-facts for rejection diagnostics: console snapshot, mint kinds, exact-value mint scrub. */
 interface ProveRoundOut {
   lines: readonly string[]
+  mintKinds: readonly string[]
   scrub: (text: string) => string
 }
 
 const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
+  mintKinds: [],
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
   },
@@ -96,7 +100,12 @@ const pendingRoundOut = (): ProveRoundOut => ({
 const roundRecordOf = (
   exchanges: readonly RecordedRoundExchange[],
   out: ProveRoundOut,
-): RejectedRoundRecord => ({ exchanges, console: out.lines, scrub: out.scrub })
+): RejectedRoundRecord => ({
+  exchanges,
+  console: out.lines,
+  mintKinds: out.mintKinds,
+  scrub: out.scrub,
+})
 
 export class CodingProveHost {
   private readonly core: ProveHostCore
@@ -177,6 +186,7 @@ export class CodingProveHost {
       await closeAndDrainScope(scope, timeoutMs, this.onCounter)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
+      roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     }
   }
 
@@ -260,7 +270,10 @@ export class CodingProveHost {
     return null
   }
 
-  /** Validate args and routability BEFORE any round runs; apply the route's default `mode`. */
+  /**
+   * Validate args, routability and the static script lint (`lintProofScriptBeforeRun`) BEFORE any round runs, the
+   * broker or a route-family lease is touched; apply the route's default `mode`.
+   */
   private preflightProofScript(
     input: ProofScriptInput,
   ):
@@ -291,10 +304,23 @@ export class CodingProveHost {
         'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer / kovo.note.',
       )
     }
-    const route = resolveOracleRoute(input.oracle)
-    if (!isRoutableOracle(this.core, input.oracle, route)) {
-      return reject('oracle_not_routable', oracleNotRoutableHint(input.oracle))
+    const lint = lintProofScriptBeforeRun(input, {
+      routesOracle: name => this.routesOracle(name),
+      listOracles: () => this.listOracles(),
+    })
+    if (lint) {
+      const { diagnostic: d } = lint
+      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.onCounter))
+      // Script-text lints carry the script error class + line; call-shape lints (oracle / args) carry neither.
+      const scriptFacts = lint.scriptError
+        ? {
+            errorClass: 'script_error' as const,
+            ...(d.errorLine !== undefined ? { errorLine: d.errorLine } : {}),
+          }
+        : {}
+      return { rejected: { ...rejected, ...scriptFacts } }
     }
+    const route = resolveOracleRoute(input.oracle)
     const mode = input.mode ?? route?.defaultMode
     return { input: mode === undefined ? input : { ...input, mode }, route }
   }

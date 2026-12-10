@@ -35,8 +35,8 @@ import {
   DEFAULT_REMOTE_REPO_DIR,
   DEFAULT_SSH_TIMEOUT_MS,
   MIN_HEADROOM,
+  PRELUDE_POOL_ENV,
   PoolConfigError,
-  REMOTE_PATH_PREFIX,
   REMOTE_UNREACHABLE_EXIT_CODE,
   SSH_KILL_GRACE_MS,
   USAGE_EXIT_CODE,
@@ -53,6 +53,7 @@ import {
   validateRemoteRepoDir,
   validateSha,
 } from './pool-scheduler.mjs'
+import { remotePrelude, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import {
   DEFAULT_LEASE_TTL_SEC,
   acquireLease,
@@ -263,6 +264,7 @@ export function buildRemoteExecScript({
   poolEnv = {},
   artifacts = [],
   mirror = null,
+  layout = {},
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
@@ -272,11 +274,16 @@ export function buildRemoteExecScript({
   }
   const transferRef = `refs/kovo-transfer/${runId}`
   const envExports = Object.entries(poolEnv)
-    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k))
+    .filter(([k]) => /^[A-Z_][A-Z0-9_]*$/.test(k) && !PRELUDE_POOL_ENV.has(k))
     .map(([k, v]) => `export ${k}=${shellQuote(v)}`)
   const lines = [
     'set -eu',
-    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    // Identity from poolEnv (runRemoteCommand always sets it); a bare script fails closed at run time instead.
+    ...remotePrelude({
+      nodeName: poolEnv.KOVO_POOL_NODE ?? null,
+      jobKind: poolEnv.KOVO_POOL_JOB_KIND ?? null,
+      layout: { ...layout, repo: remoteRepoDir },
+    }),
     `REMOTE_REPO=${repoExpr}`,
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
     'WT="$REMOTE_TMP/wt"',
@@ -423,7 +430,9 @@ async function runRemoteCommand({
   stderr,
   deps = {},
 }) {
-  const targetRepoDir = validateRemoteRepoDir(remoteRepoDir ?? env.KOVO_REMOTE_REPO_DIR ?? DEFAULT_REMOTE_REPO_DIR)
+  // After placement: --remote-repo > the placed node's layout.repo > KOVO_REMOTE_REPO_DIR > canonical (one registry read).
+  const target = resolveRemoteTarget({ host, nodeName: nodeName ?? null, remoteRepoDir, env, loadPool: deps.loadPool ?? loadPoolConfig })
+  const targetRepoDir = target.repoDir
   const execCmd = deps.execFile ?? execFilePromise
   const streamCmd = deps.spawnStreaming ?? spawnStreaming
   const sshBin = deps.sshBin ?? env.KOVO_SSH_BIN ?? 'ssh'
@@ -436,7 +445,8 @@ async function runRemoteCommand({
   }
   const headSha = validateSha(rev.stdout.trim(), 'sha')
 
-  const preflightRes = await sshProbe(host, buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: headSha }), { sshTimeoutMs })
+  const preflightScript = buildRemotePreflightScript({ remoteRepoDir: targetRepoDir, sha: headSha, layout: target.layout })
+  const preflightRes = await sshProbe(host, preflightScript, { sshTimeoutMs })
   const preflight = preflightRes.code === 0 ? parseRemotePreflight(preflightRes.stdout) : null
   if (!preflight) {
     return { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, fallbackLocal: true, reason: 'ssh_unreachable', error: preflightRes.error }
@@ -517,7 +527,7 @@ async function runRemoteCommand({
     const poolEnv = {
       ...extraEnv,
       ...runTagEnv(env), // the babysitter's tag-scoped remote abort sweep matches this env
-      KOVO_POOL_NODE: nodeName ?? host,
+      KOVO_POOL_NODE: target.nodeName,
       KOVO_POOL_HOST: host,
       KOVO_POOL_REMOTE: '1',
       KOVO_POOL_JOB_KIND: jobKind,
@@ -533,6 +543,7 @@ async function runRemoteCommand({
       poolEnv,
       artifacts,
       mirror,
+      layout: target.layout,
     })
     const runRes = await streamCmd(
       sshBin,
@@ -826,7 +837,7 @@ export async function selectFastTestsPoolTarget({
   if (env?.CI === 'true' || env?.CI === '1') {
     return { usePool: false, reason: 'ci_disabled' }
   }
-  const targetRepoDir = validateRemoteRepoDir(remoteRepoDir ?? env?.KOVO_REMOTE_REPO_DIR ?? DEFAULT_REMOTE_REPO_DIR)
+  if (remoteRepoDir) validateRemoteRepoDir(remoteRepoDir)
 
   let nodesWithHeadroom = null
   if (deps.getDaemonStatus !== null) {
@@ -869,6 +880,14 @@ export async function selectFastTestsPoolTarget({
     }
   }
 
+  // Resolved after placement: --remote-repo > the chosen node's layout.repo > KOVO_REMOTE_REPO_DIR > canonical.
+  const targetRepoDir = resolveRemoteTarget({
+    host: remoteNode.host ?? remoteNode.name,
+    nodeName: remoteNode.name,
+    remoteRepoDir,
+    env: env ?? {},
+    loadPool: () => [remoteNode],
+  }).repoDir
   const nm = await probeRemoteNodeModules(remoteNode.host ?? remoteNode.name, {
     remoteRepoDir: targetRepoDir,
     sshTimeoutMs,

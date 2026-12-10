@@ -15,7 +15,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MERGE_STREAM_SH = join(REPO_ROOT, 'scripts', 'merge-stream.sh')
 const pool = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')).href)
 const batch = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'run-batch.mjs')).href)
-const { resolveRemoteRepoDir } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-remote-repo-dir.mjs')).href)
+const { resolveRemoteRepoDir } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'kovo-paths.mts')).href)
 
 interface NodeState {
   name: string
@@ -622,10 +622,10 @@ describe('pool-scheduler: remote PATH probe and remote-gate execution', () => {
     assert.deepEqual([missingRepo.ok, missingRepo.exitCode, missingRepo.fallbackLocal, missingRepo.reason], [false, pool.REMOTE_UNREACHABLE_EXIT_CODE, true, 'remote_repo_missing'])
   })
 
-  it('runRemoteGate resolves --host to its pool node repoDir before $KOVO_REMOTE_REPO_DIR (sync-remote-main parity)', async () => {
+  it('runRemoteGate resolves --host to its pool node layout.repo before $KOVO_REMOTE_REPO_DIR (sync-remote-main parity)', async () => {
     const { localRepo, remoteHome, mainSha } = initLocalAndRemoteRepo()
     const { sshPath, scpPath } = createFakeSshShims(remoteHome, {})
-    const poolNodes = [{ name: 'kovo-worker-1', host: 'kovo-worker-1', local: false, repoDir: '~/guardian-lab/repo' }]
+    const poolNodes = [{ name: 'kovo-worker-1', host: 'kovo-worker-1', local: false, layout: { repo: '~/guardian-lab/repo' } }]
     const res = await pool.runRemoteGate({
       host: 'kovo-worker-1',
       repoDir: localRepo,
@@ -639,20 +639,20 @@ describe('pool-scheduler: remote PATH probe and remote-gate execution', () => {
     assert.equal(res.ok, true, JSON.stringify(res))
   })
 
-  it('resolveRemoteRepoDir precedence: explicit > pool node (name|host) > env > default', () => {
+  it('resolveRemoteRepoDir precedence: explicit > pool node layout.repo (name|host) > env > canonical', () => {
     const nodes = [
-      { name: 'local', local: true, repoDir: '~/never-local' },
-      { name: 'big', host: 'lab-big', local: false, repoDir: '~/big-repo' },
+      { name: 'local', local: true, layout: { repo: '~/never-local' } },
+      { name: 'big', host: 'lab-big', local: false, layout: { repo: '~/big-repo' } },
       { name: 'plain', local: false },
     ]
     const r = (host: string, remoteRepoDir?: string, env: Record<string, string> = {}) =>
-      resolveRemoteRepoDir({ host, remoteRepoDir, env, loadPool: () => nodes, defaultDir: '~/default-repo' })
+      resolveRemoteRepoDir({ host, remoteRepoDir, env, loadPool: () => nodes })
     assert.equal(r('big', '~/explicit'), '~/explicit')
     assert.equal(r('big', undefined, { KOVO_REMOTE_REPO_DIR: '~/env-repo' }), '~/big-repo')
     assert.equal(r('lab-big'), '~/big-repo')
     assert.equal(r('plain', undefined, { KOVO_REMOTE_REPO_DIR: '~/env-repo' }), '~/env-repo')
-    assert.equal(r('local'), '~/default-repo')
-    assert.equal(r('unknown-host'), '~/default-repo')
+    assert.equal(r('local'), '~/guardian-lab/repo')
+    assert.equal(r('unknown-host'), '~/guardian-lab/repo')
   })
 
   it('merge-stream.sh --remote-gate auto|local|<host>: remote PASS fast-forwards main, FAIL is fail-closed, unreachable falls back to local', () => {

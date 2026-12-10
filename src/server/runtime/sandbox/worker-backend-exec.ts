@@ -9,10 +9,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { readMountedIpcRef } from './worker-ipc.ts'
 import { RunContainerPool, type RunContainerPoolStats } from './run-container-pool.ts'
+import { allocateVerifyRootDir } from './mount-manifest.ts'
 import {
   DockerVerifySemaphore,
   allocateSessionIpcDir,
-  allocateVerifyRootDir,
   clamp,
   cleanupSessionSubdir,
   disposePtcHostDir,

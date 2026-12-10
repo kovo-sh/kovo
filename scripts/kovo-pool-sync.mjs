@@ -36,8 +36,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCliArgs } from 'node:util'
+import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
 import {
-  DEFAULT_REMOTE_REPO_DIR,
   PoolConfigError,
   REMOTE_PATH_PREFIX,
   SSH_KEEPALIVE_OPTS,
@@ -79,7 +79,6 @@ export {
 export const SCHEMA = 'kovo-pool-sync/v1'
 export const USAGE_EXIT_CODE = 2
 export const WORKER_IMAGE_LABEL = 'kovo.worker.source_hash'
-export const REMOTE_DATA_DIR = '~/guardian-data'
 const CONTROL_PERSIST_MS = 60_000
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?$/
@@ -148,33 +147,38 @@ export function resolvePoolSource(env, exists = existsSync) {
   return { file: legacy, warnings: [warn] }
 }
 
-/** Headless targets: --nodes, else KOVO_POOL_CONFIG, else the compute pool registry. */
+/**
+ * Headless targets: --nodes, else KOVO_POOL_CONFIG, else the compute pool registry. `--nodes` only narrows the
+ * set: each named node still takes its registry entry (layout, and its ssh alias unless `name=host` overrides it).
+ * Dirs per node (kovo-paths): repo / foundry from `layout` (foundry defaults beside a relocated repo), data from
+ * `--remote-data-dir` > layout.data > canonical, tmp only when the layout pins it.
+ */
 export function resolveNodes(
   opts,
   { env = process.env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync } = {},
 ) {
-  let nodes
-  let warnings = []
-  if (opts.nodes.length) nodes = opts.nodes.map(n => ({ ...n, local: n.name === 'local' }))
-  else {
-    const source = resolvePoolSource(env, exists)
-    warnings = source.warnings
-    // A pool file shares the compute-pool schema: parse it through the one registry parser.
-    const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
-    nodes = loadPoolConfig({ env: poolEnv, readFile, exists })
-  }
+  const source = resolvePoolSource(env, exists)
+  // A pool file shares the compute-pool schema: parse it through the one registry parser.
+  const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
+  const registry = loadPoolConfig({ env: poolEnv, readFile, exists })
+  const nodes = opts.nodes.length
+    ? opts.nodes.map(n => {
+        const reg = findRemoteNode(registry, n.name)
+        const host = n.host !== n.name ? n.host : (reg?.host ?? n.host)
+        return { ...reg, name: n.name, host, local: n.name === 'local' }
+      })
+    : registry
   const targets = nodes
     .filter(n => !n.local)
-    .map(n => {
-      const repoDir = n.repoDir ?? DEFAULT_REMOTE_REPO_DIR
-      return {
-        name: n.name,
-        host: n.host ?? n.name,
-        repoDir,
-        foundryDir: validateRemoteRepoDir(repoDir.replace(/\/[^/]+$/, '/foundry')),
-      }
-    })
-  return { nodes: targets, warnings }
+    .map(n => ({
+      name: n.name,
+      host: n.host ?? n.name,
+      repoDir: remoteLayoutDir(n, 'repo'),
+      foundryDir: remoteLayoutDir(n, 'foundry'),
+      dataDir: remoteLayoutDir(n, 'data', opts.remoteDataDir ?? null),
+      ...(n.layout?.tmp ? { tmpDir: n.layout.tmp } : {}),
+    }))
+  return { nodes: targets, warnings: opts.nodes.length ? [] : source.warnings }
 }
 
 /** Child-process runner: { code, stdout, stderr }, never rejects; `input` is written to the child's stdin. */
@@ -322,7 +326,7 @@ function classifyImage(value, expected) {
 
 async function syncNodeCreds(node, ctx) {
   const ssh = (mode, withKeys) =>
-    ctx.ssh(node, buildCredsScript({ repoDir: node.repoDir, dataDir: ctx.remoteDataDir, mode }), {
+    ctx.ssh(node, buildCredsScript({ repoDir: node.repoDir, dataDir: node.dataDir, mode }), {
       input: buildCredsPayload(ctx.local.creds, withKeys),
     })
   const first = parseCredsResult((await ssh('check', null)).stdout)
@@ -338,7 +342,11 @@ async function syncNodeCreds(node, ctx) {
 }
 
 async function syncRepo(node, repo, ctx) {
-  const target = { host: node.host, repoDir: repo.dir }
+  const target = {
+    host: node.host,
+    repoDir: repo.dir,
+    ...(node.tmpDir ? { tmpDir: node.tmpDir } : {}),
+  }
   // ctx carries branch / run / connectSec / sshBin / scpBin / tmpRoot / lockDir; dryRun + force stay unset.
   const res =
     repo.key === 'guardian'
@@ -494,7 +502,6 @@ export async function poolSync(opts, deps = {}) {
     ...{
       tmpRoot,
       connectSec,
-      remoteDataDir: opts.remoteDataDir ?? REMOTE_DATA_DIR,
       lockDir: stateDir(env),
     },
     ssh: (node, script, { input, keepalive = false } = {}) =>

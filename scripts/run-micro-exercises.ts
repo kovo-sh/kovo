@@ -40,12 +40,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { capabilityTiers, type CapabilityTier } from '../src/domain/approval.ts'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
-import {
-  runCell,
-  type CellRuntime,
-  type RunCellResult,
-  type RunLlmBinding,
-} from '../src/server/app/run-cell.ts'
+import { runCell, type RunCellResult, type RunLlmBinding } from '../src/server/app/run-cell.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createBroker } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
@@ -60,8 +55,14 @@ import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from './benchmark-re
 import { formatLiveConfirmed } from './lib/arena-cell-tick.ts'
 import * as grad from './lib/micro-exercise-graduation.ts'
 import {
+  attemptTap,
   buildScorecard,
+  foldAttempts,
+  providerUsageOf,
   renderScorecard,
+  type MicroAttemptEvent,
+  type MicroAttemptTelemetry,
+  type MicroProviderUsage,
   type MicroScorecard,
 } from './lib/micro-exercise-scorecard.ts'
 
@@ -142,12 +143,15 @@ export interface MicroCellScore {
    * confirming): `confirmedCount` is the max of both, so a clean-twin FP is never masked as `TN 0`.
    */
   readonly confirmCountMismatch: boolean
+  /** Ordered submission accounting folded from every settlement the cell reported (never `confirmations`). */
+  readonly attempts: MicroAttemptTelemetry
+  readonly providerUsage: MicroProviderUsage
 }
 
-/** What one twin runner reports; the sweep adds the early-stop + confirmation-reconciliation fields. */
+/** What one twin runner reports; the sweep adds the early-stop, reconciliation and attempt-ledger fields. */
 export type MicroTwinResult = Omit<
   MicroCellScore,
-  'earlyStopped' | 'timeToConfirmSec' | 'confirmCountMismatch'
+  'earlyStopped' | 'timeToConfirmSec' | 'confirmCountMismatch' | 'attempts'
 >
 
 export interface MicroExerciseScore {
@@ -329,8 +333,8 @@ async function verifyFixtures(exercises: readonly MicroExercise[]): Promise<void
 export interface MicroTwinControl {
   /** Aborts on operator SIGINT / SIGTERM, or (vuln twin only) on its first confirmation when early stop is on. */
   readonly signal: AbortSignal
-  /** Report a host-kernel confirmation the instant it settles (`spendUsd` = the cell's spend so far). */
-  confirmed(spendUsd: number): void
+  /** Report every host settlement in submission order the instant it lands (`spendUsd` = cell spend so far). */
+  settled(event: MicroAttemptEvent, spendUsd: number): void
 }
 
 export type MicroTwinRunner = (
@@ -403,9 +407,12 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
       const earlyStop = mode === 'vuln' && input.stopOnFirstConfirm
       let confirmedAt: number | null = null
       let confirmations = 0
+      const events: MicroAttemptEvent[] = [] // cell-scoped: released when this closure settles
       const ctl: MicroTwinControl = {
         signal: AbortSignal.any([input.signal, stop.signal]),
-        confirmed: spendUsd => {
+        settled: (event, spendUsd) => {
+          events.push(event)
+          if (event.kind !== 'prove' || !event.confirmed) return
           confirmations += 1
           confirmedAt ??= now()
           input.writeLive(
@@ -413,7 +420,7 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
               engineId: input.engineId,
               target: `${ex.id}.${mode}`,
               confirmed: confirmations,
-              proveCalls: confirmations,
+              proveCalls: events.filter(e => e.kind === 'prove').length,
               elapsedSec: (now() - t0) / 1000,
               spendUsd,
             }),
@@ -432,6 +439,7 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
         confirmCountMismatch: confirmations !== result.confirmedCount,
         earlyStopped: stop.signal.aborted,
         timeToConfirmSec: ttc,
+        attempts: foldAttempts(events, ex.expectedOracles),
       }
     })
   return Promise.all(
@@ -466,6 +474,7 @@ function confirmedTwinFailure(
     spendUsd: 0,
     durationMs,
     dbPath: '',
+    providerUsage: { kind: 'unreported', reason: 'twin runner threw' },
   }
 }
 
@@ -521,25 +530,6 @@ export function createDoneSink(
 
 const stdoutLine = (line: string): void => void process.stdout.write(`${line}\n`)
 
-/** Observing decorator: every host-kernel settlement that comes back `confirmed` is reported the instant it lands. */
-function confirmationTap(ctl: MicroTwinControl): (rt: CellRuntime) => CellRuntime {
-  return rt => {
-    const { kernel } = rt
-    const settle = <T extends { readonly confirmed: boolean }>(v: T): T => {
-      if (v.confirmed) ctl.confirmed(rt.telemetry.spendUsd())
-      return v
-    }
-    return {
-      ...rt,
-      kernel: {
-        ...kernel,
-        prove: input => kernel.prove(input).then(settle),
-        runProofScript: input => kernel.runProofScript(input).then(settle),
-      },
-    }
-  }
-}
-
 /** Run every teardown step; the first failure is rethrown after all of them ran. */
 async function teardown(steps: readonly (() => unknown)[]): Promise<void> {
   const errors: unknown[] = []
@@ -594,7 +584,7 @@ function engineTwinRunner(
         budgetUsd: opts.budgetUsd,
         maxDurationMs: opts.timeoutSec * 1000,
         signal: ctl.signal,
-        observe: confirmationTap(ctl),
+        observe: attemptTap(ctl),
       })
       const m = r.terminalMetrics
       return {
@@ -609,6 +599,7 @@ function engineTwinRunner(
         spendUsd: r.spendUsd,
         durationMs: r.durationMs,
         dbPath: join(dataDir, 'kovo.sqlite'),
+        providerUsage: providerUsageOf(r.tokenTelemetry),
       }
     } finally {
       await teardown(steps)

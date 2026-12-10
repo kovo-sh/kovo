@@ -1,0 +1,159 @@
+/**
+ * C47-MWPI W1-S1: the request broker's run-scoped origin quiesce seam. Every brokered H1/H2 hop enters the run's
+ * {@link OriginQuiesceBarrier} lane for its origin before slot admission and leaves it when the wire lease is released:
+ * with the caller's explicit `leaseToken` (re-entering an `EXCLUSIVE_PROVE` hold) on the lease's own origin, else on a
+ * short per-hop lease (`PASSIVE_READ` for safe reads, `EXPLORE_MUTATION` for mutations). The hop's `originMutationEpoch`,
+ * barrier wait and lease mode are stamped on the exchange.
+ *
+ * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
+ */
+import {
+  type OriginQuiesceBarrier,
+  OriginQuiesceBarrierRegistry,
+  type OriginQuiesceHop,
+  releaseHopLease,
+  type OriginQuiesceLeaseSnapshot,
+} from './origin-quiesce-barrier.ts'
+import type { OriginQuiesceStamp } from './broker-types.ts'
+
+/** Worker identity of a hop / lease on the barrier: the request's assignment (one worker = one assignment). */
+export const quiesceWorkerId = (scope: { readonly assignmentId?: string | undefined }): string =>
+  scope.assignmentId?.trim() || 'default'
+
+export interface QuiesceHopInput {
+  readonly runKey: string
+  readonly origin: string
+  readonly workerId: string
+  /** The caller's explicit lease (its own origin only); `null` = a short per-hop lease. */
+  readonly leaseToken: string | null
+  readonly mutating: boolean
+  readonly signal: AbortSignal
+}
+
+/** One admitted hop: its stamp, and the idempotent release (called when the hop's wire lease is released). */
+export interface QuiesceHopGrant {
+  readonly stamp: OriginQuiesceStamp
+  readonly release: () => void
+}
+
+export class BrokerOriginQuiesce {
+  readonly #registry = new OriginQuiesceBarrierRegistry()
+
+  /** Open an `EXCLUSIVE_PROVE` lease on `origin`, waiting until foreign in-flight mutations drain; returns its token. */
+  async acquireLease(input: {
+    readonly runKey: string
+    readonly origin: string
+    readonly workerId: string
+    readonly signal: AbortSignal | null
+  }): Promise<string> {
+    const barrier = this.#registry.forRun(input.runKey)
+    const leaseToken = barrier.openLease({ origin: input.origin, workerId: input.workerId })
+    try {
+      const hold = await barrier.enterHop({
+        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: false },
+      })
+      hold.release()
+      return leaseToken
+    } catch (err) {
+      barrier.releaseLease(leaseToken)
+      throw err
+    }
+  }
+
+  snapshotLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.#registry.forRun(runKey).snapshotLease(leaseToken)
+  }
+
+  /** Close the lease window (dropping exclusivity) and return its final snapshot. */
+  releaseLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.#registry.forRun(runKey).releaseLease(leaseToken)
+  }
+
+  /** Enter one hop (honoring `signal` and the barrier's registered wait ceiling); fails closed on any barrier error. */
+  async enterHop(input: QuiesceHopInput): Promise<QuiesceHopGrant> {
+    const barrier = this.#registry.forRun(input.runKey)
+    const ownLease = input.leaseToken === null
+    const leaseToken =
+      input.leaseToken ?? barrier.openLease({ origin: input.origin, workerId: input.workerId })
+    const startedAt = performance.now()
+    let hop: OriginQuiesceHop
+    try {
+      hop = await barrier.enterHop({
+        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        mode: input.mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ',
+      })
+    } catch (err) {
+      if (ownLease) releaseHopLease(barrier, leaseToken)
+      throw err
+    }
+    const stamp: OriginQuiesceStamp = {
+      leaseMode: barrier.snapshotLease(leaseToken).holdsExclusive ? 'exclusive' : 'shared',
+      originMutationEpoch: hop.epoch,
+      lockWaitMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    }
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
+      hop.release()
+      if (ownLease) releaseHopLease(barrier, leaseToken)
+    }
+    return { stamp, release }
+  }
+
+  disposeRun(runKey: string): void {
+    this.#registry.disposeRun(runKey)
+  }
+}
+
+/** Per-run persona auth custody v2 counters (`broker.persona_auth.<name>`). */
+export interface PersonaAuthCounters {
+  stale_gen_retried: number
+  single_session_detected: number
+  cookie_escrow_adopted: number
+}
+
+/** The counter a custody event advances (`null` = none). */
+function counterOfCustodyEvent(
+  kind: string,
+  detail: Record<string, unknown>,
+): keyof PersonaAuthCounters | null {
+  switch (kind) {
+    case 'broker.persona_auth.stale_generation_retry':
+      return 'stale_gen_retried'
+    case 'broker.persona_session_concurrency_classified':
+      return detail.mode === 'single_session' ? 'single_session_detected' : null
+    case 'broker.persona_auth.cookie_escrow_adopted':
+      return 'cookie_escrow_adopted'
+    default:
+      return null
+  }
+}
+
+/** Run-keyed tally of custody outcomes, fed by the broker's custody host events and released on `disposeRun`. */
+export class PersonaAuthTally {
+  readonly #byRun = new Map<string, PersonaAuthCounters>()
+
+  noteCustodyEvent(runKey: string, kind: string, detail: Record<string, unknown>): void {
+    const counter = counterOfCustodyEvent(kind, detail)
+    if (counter === null) return
+    let counters = this.#byRun.get(runKey)
+    if (!counters) {
+      counters = { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+      this.#byRun.set(runKey, counters)
+    }
+    counters[counter] += 1
+  }
+
+  counters(runKey: string): Readonly<PersonaAuthCounters> {
+    const counters = this.#byRun.get(runKey)
+    return counters
+      ? { ...counters }
+      : { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+  }
+
+  disposeRun(runKey: string): void {
+    this.#byRun.delete(runKey)
+  }
+}

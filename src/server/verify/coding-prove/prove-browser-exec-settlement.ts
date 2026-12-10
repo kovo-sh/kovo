@@ -1,0 +1,185 @@
+/**
+ * Prove-host `browser_exec` settlement (`layer: verify`) for `xss_stored` / `xss_reflected` / `xss_dom`.
+ *
+ * The host mints a per-round sink nonce (`mintBrowserExecNonce`: its handle substitutes into `kovo.http` sends like
+ * every other mint) that the script plants in its payload and arms a `kovo.browser.visit` / `session` attestation
+ * with. Each armed navigation is recorded as a host-attested C-8 snapshot (`recordBrowserAttestation`), and
+ * `settleBrowserExecRound` shapes the `role: 'probe'` navigation plus its `role: 'control'` clean twin (same page,
+ * no payload, same nonce armed) through the shared `attestedBrowserExecInput` shaper into the UNTOUCHED
+ * `dispatchNonAuthzCustody({ family: 'browser_exec' })` kernel oracle and relays its verdict verbatim.
+ *
+ * Host custody fails closed BEFORE the kernel only when the evidence cannot be shaped at all: no host-minted nonce,
+ * a probe armed with a nonce the host never minted (forged), or a clean twin armed with another nonce. Stored XSS
+ * names the planting write host-side: the recorded exchange whose request carried the minted nonce handle and that
+ * completed before the probe navigation started. The script's return value is never consulted.
+ */
+import { randomBytes } from 'node:crypto'
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import {
+  attestedBrowserExecInput,
+  type CustodyAttestedNavigation,
+} from '../inline/non-authz-custody-observations.ts'
+import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
+import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import {
+  inferPathTemplate,
+  type BrowserAttestationRecord,
+  type BrowserExecNonceMintRecord,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { machineCode } from './prove-terminal-evidence.ts'
+
+/** Role tags of the two judged navigations (the documented `kovo.http` role vocabulary). */
+const PROBE_TAG = 'probe'
+const CLEAN_TWIN_TAG = 'control'
+
+const BROWSER_EXEC_HINT =
+  'Plant the browserExecNonce handle in the payload (kovo.http), then kovo.browser.visit the rendering page with ' +
+  "attestationNonce = that handle and role 'probe', plus a role 'control' visit of the same page template that " +
+  'does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
+  'the oracle name (xss_stored | xss_reflected | xss_dom).'
+
+/** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
+export function mintBrowserExecNonce(
+  state: RoundState,
+  runId: string,
+  nowMs: number,
+): BrowserExecNonceMintRecord {
+  const handle = `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
+  const rec: BrowserExecNonceMintRecord = {
+    handle,
+    runId,
+    nonce: randomBytes(24).toString('base64url'),
+    mintedAtMs: nowMs,
+  }
+  state.mints.set(handle, { handle, kind: 'browserExecNonce', plaintext: rec.nonce })
+  state.browserExecNonces.push(rec)
+  return rec
+}
+
+/** Record one attestation-armed browser navigation of the round (host clock + host-resolved URLs only). */
+export function recordBrowserAttestation(
+  state: RoundState,
+  nav: Omit<BrowserAttestationRecord, 'navigationId'>,
+): BrowserAttestationRecord {
+  const rec: BrowserAttestationRecord = Object.freeze({
+    ...nav,
+    navigationId: `${state.session}:nav:${state.browserAttestations.length + 1}`,
+  })
+  state.browserAttestations.push(rec)
+  return rec
+}
+
+/** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */
+const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
+const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
+
+/** Kernel navigation of one recorded attestation; only a verified callback with the armed nonce is a witness. */
+function attestedNavigationOf(
+  rec: BrowserAttestationRecord,
+  mint: BrowserExecNonceMintRecord,
+): CustodyAttestedNavigation {
+  const frameOrigin = originOf(rec.finalUrl)
+  const verified = rec.attested && rec.attestedAtMs !== null && frameOrigin !== null
+  return {
+    navigationId: rec.navigationId,
+    // One scoped-browser lease per navigation: its context never served the HTTP write.
+    browserContextId: `browser:${rec.navigationId}`,
+    persona: rec.persona,
+    origin: originOf(rec.url) ?? rec.url,
+    pathTemplate: normalizePathTemplate(pathOf(rec.url)),
+    startedAtMs: rec.startedAtMs,
+    endedAtMs: rec.endedAtMs,
+    // A recorded navigation armed the binding by construction (only armed visits are recorded).
+    bindingInstalled: true,
+    carriesNonce: rec.url.includes(mint.nonce) || rec.url.includes(mint.handle),
+    attestation: {
+      nonce: rec.attestationNonce,
+      bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
+      verified,
+      callbackCount: verified ? 1 : 0,
+      rejectedAttempts: 0,
+      attestedSinks: [],
+      frameOrigin: verified ? frameOrigin : null,
+      attestedAt: verified ? rec.attestedAtMs : null,
+    },
+  }
+}
+
+/** The navigation holding `tag`; two navigations claiming one slot is ambiguous and fails closed. */
+function navigationTagged(
+  state: RoundState,
+  tag: string,
+): BrowserAttestationRecord | null | 'ambiguous' {
+  const hits = state.browserAttestations.filter(r => r.roleTag === tag)
+  if (hits.length > 1) return 'ambiguous'
+  return hits[0] ?? null
+}
+
+/** `browser_exec` -> shaped host custody -> the untouched `evaluateBrowserExec` verdict, relayed. */
+export function settleBrowserExecRound(
+  state: RoundState,
+  input: ProofScriptInput,
+  host: { readonly runId: string; readonly targetOrigin: string },
+): RoundExecutionResult {
+  const fallbackPath = inferPathTemplate(input, state.exchanges)
+  const reject = (code: string, path = fallbackPath, hint = BROWSER_EXEC_HINT) => {
+    const reasonCode = machineCode('custody_oracle_rejected', code)
+    return { confirmed: false, pathTemplate: path, failedStage: reasonCode, reasonCode, hint }
+  }
+  const probe = navigationTagged(state, PROBE_TAG)
+  const twin = navigationTagged(state, CLEAN_TWIN_TAG)
+  if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
+  if (probe === null) return reject('browser_exec_missing_probe_navigation')
+  if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
+  const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
+  if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
+  if (twin !== null && twin.attestationNonce !== mint.nonce) {
+    return reject('browser_exec_clean_twin_nonce_mismatch')
+  }
+
+  const write = state.exchanges
+    .slice(0, probe.priorExchangeCount)
+    .filter(e => e.usedHandles.includes(mint.handle))
+    .at(-1)
+  const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
+  const kernelInput = attestedBrowserExecInput({
+    runId: host.runId,
+    vulnClass,
+    targetOrigin: host.targetOrigin,
+    custody: {
+      runId: mint.runId,
+      sinkNonce: mint.nonce,
+      probe: attestedNavigationOf(probe, mint),
+      cleanTwin: twin === null ? null : attestedNavigationOf(twin, mint),
+      // Completed before the probe started (it was recorded when the navigation began).
+      write:
+        write === undefined
+          ? null
+          : {
+              exchangeId: write.exchangeId,
+              browserContextId: `http:${state.session}`,
+              persona: write.actorPersona,
+              completedAtMs: probe.startedAtMs,
+            },
+      reflectedInMarkup: false,
+    },
+  })
+  const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
+  const pathTemplate = kernelInput.probe.pathTemplate
+  if (!out.confirmed) return reject(out.reasonCode, pathTemplate, out.reason)
+  return {
+    confirmed: out.confirmed,
+    pathTemplate,
+    reasonCode: machineCode('kernel_confirmed', out.reasonCode),
+    receipt: {
+      oracle: out.oracle,
+      vulnClass,
+      navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
+      exchangeIds: write ? [write.exchangeId] : [],
+    },
+  }
+}

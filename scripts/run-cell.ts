@@ -9,8 +9,10 @@
  * `--cell-json` declares the cell: `{ target, environment, capabilityTier, goal?, personas: [{ id, tenantId, role,
  * privilegeTier, multiTenant?, authKind, headerName?, secret }] }`. Persona privilege / tenant / role are taken as
  * declared (never classified from the persona id). `--engine` resolves through the arena's experiment registry
- * (default: the production coding swarm). `--data-dir` (else `KOVO_DATA_DIR`) holds the model profiles; the cell's
- * project, personas and run are created there. App-lifetime services are composed by `AppRuntime` exactly as
+ * (default: the production coding swarm). `--data-dir` (else `KOVO_DATA_DIR`) holds the model profiles. The cell never
+ * opens it: it runs over ONE lock-free snapshot (`lib/data-dir-snapshot.mts`, removed on exit), so a live server
+ * holding the source dir's process lock never blocks the cell and the source `kovo.sqlite` is never written; the
+ * cell's project, personas and run live in that snapshot. App-lifetime services are composed by `AppRuntime` exactly as
  * `Execution` composes them. `--repo-dir` runs the cell white-box (the repo is mounted under the project's `/repos`
  * root); without it the cell is black-box. `--record-cassettes` records the cell's LLM turns to
  * `<dir>/<engine>__<target>.jsonl`; `--playback-cassettes` replays them over the `$0` loopback lane (the cell's Store
@@ -19,6 +21,7 @@
  * Exit: 0 = the cell stopped for a host reason (completed / budget / deadline / abort), 1 = engine error, 2 = usage.
  */
 import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
@@ -29,7 +32,9 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import { createBroker } from '../src/server/execution.ts'
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 import { Store } from '../src/server/store.ts'
+import { resolveEnabledProfilesFromDataDir } from '../src/server/app/kovo-scan-runtime-llm-pool.ts'
 import { loadExperimentEngines } from './arena-race.ts'
+import { snapshotDataDir, type DataDirSnapshot } from './lib/data-dir-snapshot.mts'
 import {
   openArenaCellCassette,
   resolveArenaCassetteMode,
@@ -153,9 +158,10 @@ function loadCellFile(path: string): CellFile {
 type RunCellCliResult = RunCellResult & ArenaCellCassetteSummary
 type CellCassette = Awaited<ReturnType<typeof openArenaCellCassette>>
 
-/** The cell over its own Store + app services (all released before the result returns). */
+/** The cell over its own snapshot Store + app services (all released before the result returns). */
 async function runBoundCell(
   opts: RunCellCliOptions,
+  snapshot: DataDirSnapshot,
   cell: CellFile,
   engine: KovoEngine,
   cassette: CellCassette,
@@ -165,8 +171,9 @@ async function runBoundCell(
       ? { kind: 'live' }
       : { kind: 'cassette', mode: opts.cassette.mode, wrap: port => cassette.wrap(port) }
   // Playback: the replay lane's seeded `$0` data dir holds the cell's ONE (replay) model profile.
-  const dataDir = cassette.runtimeOptions.dataDir ?? opts.dataDir
-  const storage = new Store(dataDir)
+  const dataDir = cassette.runtimeOptions.dataDir ?? snapshot.dir
+  // A snapshot never runs startup recovery: its copied run rows belong to the source dir's owner.
+  const storage = new Store(dataDir, { autoRecover: false })
   // One cell, no hosted maintenance: no DB maintenance timers outlive the cell (parity with `scripts/cli.ts`).
   const runtime = getAppRuntime({
     dataDir,
@@ -209,23 +216,31 @@ async function main(argv: readonly string[]): Promise<RunCellCliResult> {
   const cell = loadCellFile(opts.cellJson)
   await loadExperimentEngines()
   const { engine } = resolveExperimentEngine(opts.engine)
-  // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
-  const cassette = await openArenaCellCassette({
-    ...opts.cassette,
-    engineId: engine.id,
-    target: cell.target,
-    dataDir: opts.dataDir,
-    origins: [new URL(cell.target).origin],
-    secrets: cell.personas.map(p => ({ value: p.secret, placeholder: `[persona:${p.id}:secret]` })),
-  })
-  let result: RunCellResult
+  const snapshot = snapshotDataDir(opts.dataDir, tmpdir(), 'kovo-run-cell-data-')
   try {
-    result = await runBoundCell(opts, cell, engine, cassette)
+    // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
+    const cassette = await openArenaCellCassette({
+      ...opts.cassette,
+      engineId: engine.id,
+      target: cell.target,
+      llmPool: resolveEnabledProfilesFromDataDir(snapshot.dir),
+      origins: [new URL(cell.target).origin],
+      secrets: cell.personas.map(p => ({
+        value: p.secret,
+        placeholder: `[persona:${p.id}:secret]`,
+      })),
+    })
+    let result: RunCellResult
+    try {
+      result = await runBoundCell(opts, snapshot, cell, engine, cassette)
+    } finally {
+      await cassette.close()
+    }
+    // After `close()`: secret-free `{ cassetteMode, cassettePath }` (+ replay telemetry); throws on a replay-wire leak.
+    return { ...result, ...cassette.finalSummary() }
   } finally {
-    await cassette.close()
+    snapshot.cleanup()
   }
-  // After `close()`: secret-free `{ cassetteMode, cassettePath }` (+ replay telemetry); throws on a replay-wire leak.
-  return { ...result, ...cassette.finalSummary() }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

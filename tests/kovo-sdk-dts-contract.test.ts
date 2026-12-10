@@ -14,10 +14,12 @@ import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-worksp
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ALLOWED_MINT_KINDS } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
+import { canaryMintFormatOf } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   describeOracles,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const lit = (xs: Iterable<string>) => [...new Set(xs)].map(x => JSON.stringify(x))
@@ -28,20 +30,28 @@ const exact = (name: string, type: string, values: Iterable<string>) =>
   `extends [never] ? true : false) : false = true`
 
 /** The runtime truth a real proof round reports: `kovo.*` members, `kovo.browser` members, admitted mint kinds. */
-async function runtimeSurface() {
-  const host = createCodingProveHost({
+function loopbackHost(sent: string[] = []) {
+  return createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'kovo-sdk-dts-contract',
     targetOrigin: 'http://127.0.0.1:9',
     personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
-    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+    send: async (_persona, req) => {
+      sent.push(req.body ?? '')
+      return { status: 200, headers: {}, body: '{}' }
+    },
   })
-  const out = await host.runProofScript({
+}
+
+async function runtimeSurface() {
+  const out = await loopbackHost().runProofScript({
     oracle: 'tenancy_canary',
     script: `
       kovo.note('members', Object.keys(kovo).sort().join(','))
       kovo.note('browser', Object.keys(kovo.browser).sort().join(','))
-      try { kovo.mint('__unknown_kind__') } catch (e) {
+      // Computed kind: the static pre-flight linter rejects literal unknown kinds before any round runs.
+      const probeKind = ['__unknown', 'kind__'].join('_')
+      try { kovo.mint(probeKind) } catch (e) {
         kovo.note('mintKinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1].split(', ').join(','))
       }
       await kovo.http('alice', { url: '/api/x' })
@@ -119,6 +129,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       async function proof(): Promise<void> {
         const victim = kovo.personas.find(p => p.authenticated)?.id ?? 'anonymous'
         const canary: string = kovo.mint('victimCanary', { format: 'uuid' })
+        const email: string = kovo.mint('mutationCanary', { format: 'email' })
+        const cb: string = kovo.mint('mutationCanary', { format: 'httpsUrl' })
         const setup = await kovo.post(victim, '/api/items', { json: { name: canary }, role: 'victimSetup' })
         const id = kovo.adopt(setup, '/id')
         const probe = await kovo.http('attacker', 'GET /api/items/' + id, { role: 'probe' })
@@ -128,7 +140,21 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const math = kovo.mint('mathChallenge', { mode: 'ssti' })
         const fs = kovo.mint('fsSentinel', { webRoot: '/srv/www' })
         const ops = kovo.mint('booleanOperands', { format: 'alphanumeric' })
-        kovo.note('handles', [math.expr, fs.path, ops.bEqual, kovo.mint('timingDose', { unitSeconds: 1 })])
+        const snap = kovo.mint('fsSnapshot')
+        const fsTriple: [string, string, string] = [fs.path, fs.dir, fs.nonce]
+        kovo.note('handles', [math.id, math.expr, fsTriple, snap.seq, ops.bEqual, email, cb])
+        kovo.note('dose', kovo.mint('timingDose', { unitSeconds: 1 }))
+        const res = await kovo.get(victim, '/x')
+        const text: string = res.text
+        kovo.note('decoded', [text.length, res.json()])
+        // @ts-expect-error: text is a property, not a method
+        res.text()
+        // @ts-expect-error: fsSentinel needs { webRoot }
+        kovo.mint('fsSentinel')
+        // @ts-expect-error: format is not a kind-agnostic option (only victimCanary / mutationCanary take it)
+        kovo.mint('redirectCanary', { format: 'email' })
+        // @ts-expect-error: unknown canary format
+        kovo.mint('mutationCanary', { format: 'phone' })
         kovo.bind({ probe, victimSetup: setup.exchangeId, guardScope: 'target' })
         const cells = await kovo.matrix(['a', 'b'], [1, 2], async (p, v) => (await kovo.get(p, '/x/' + v)).status)
         for (const c of cells) if (c.ok) { const n: number = c.result; kovo.note('cell', n) }
@@ -146,6 +172,56 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       void [noteRoles, proof]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])
+    assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), [...surface.members].sort())
+    assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.mints).sort(), [...surface.mintKinds].sort())
+  })
+
+  it('declares kovo as an ambient global visible to ES-module proof scripts under --strict', () => {
+    const moduleScript = `
+      export async function proof(): Promise<number> {
+        const c: string = kovo.mint('mutationCanary', { format: 'slug' })
+        const res = await kovo.post('alice', '/api/x', { json: { c }, role: 'probe' })
+        return res.status
+      }
+    `
+    assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.mts': moduleScript }), [])
+  })
+
+  it('mutationCanary takes every strict-field format and the wire carries the shaped value verbatim', async () => {
+    const shapes = {
+      slug: /^[0-9a-f]{32}$/,
+      email: /^[0-9a-f]{32}@kovo-mint\.invalid$/,
+      uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      httpsUrl: /^https:\/\/[0-9a-f]{32}\.kovo-mint\.invalid\/cb$/,
+      url: /^https:\/\/[0-9a-f]{32}\.kovo-mint\.invalid\/cb$/,
+    }
+    const formats = Object.keys(shapes)
+    const sent: string[] = []
+    await loopbackHost(sent).runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        for (const format of ${JSON.stringify(formats)}) {
+          await kovo.post('alice', '/api/x', { json: { format, v: kovo.mint('mutationCanary', { format }) } })
+        }
+      `,
+    })
+    const wire = new Map(
+      sent
+        .filter(b => b.startsWith('{'))
+        .map(b => JSON.parse(b) as { format: string; v: string })
+        .map(b => [b.format, b.v]),
+    )
+    for (const [format, re] of Object.entries(shapes))
+      assert.match(wire.get(format) ?? '', re, format)
+    assert.equal(canaryMintFormatOf('mutationCanary', 'default', ['mutationCanary']), undefined)
+    assert.throws(
+      () => canaryMintFormatOf('oobCanary', 'email', ['oobCanary']),
+      /only victimCanary \/ mutationCanary accept/,
+    )
+    assert.throws(
+      () => canaryMintFormatOf('mutationCanary', 'phone', ['mutationCanary']),
+      /got kind/,
+    )
   })
 
   describe('seeded into the run-shared plane', () => {
