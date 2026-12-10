@@ -1,7 +1,6 @@
 {
   "version": 1,
   "allowedCycles": [
-    "src/components/run/views/findings-inspector.tsx -> src/components/run/views/findings.tsx -> src/components/run/views/findings-inspector.tsx",
     "src/server/oracle-invariants.ts -> src/server/v8-oracle-families.ts -> src/server/oracle-invariants.ts"
   ],
   "keepUnwired": [

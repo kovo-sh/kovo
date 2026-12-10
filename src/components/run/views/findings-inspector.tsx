@@ -30,16 +30,14 @@ import {
 } from './finding-proof-cards.tsx'
 import {
   classifyProofFamily, decideControlVariant, extractRateLimitProof, extractUploadPolicyProof, hopStatus, humanizeCategory, presentFinding,
-  reproExchangeIdFor, reproTargetOf,
+  redactSecretText, reproExchangeIdFor, reproTargetOf,
 } from './finding-proof-model.ts'
 import type {
   FindingPresentation, ProofFamily, ProofPairDecision, RateLimitProof, ReproTarget, UploadPolicyProof,
 } from './finding-proof-model.ts'
 import { useServerDraft } from '../../settings/useServerDraft.ts'
-import { getTriageStatusMeta, getTriageStatusOptions } from './findings.tsx'
-import type { FindingWithTriage } from './findings.tsx'
-import { savedTriageDraft, triageDraftEquals } from './triage-draft.ts'
-import type { TriageDraft } from './triage-draft.ts'
+import { getTriageStatusMeta, savedTriageDraft, TRIAGE_STATUS_OPTIONS, triageDraftEquals } from './triage-draft.ts'
+import type { FindingWithTriage, TriageDraft } from './triage-draft.ts'
 import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './queue-read.tsx'
 import {
   canGeneratePatch, compiledPredicateShaOf, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, extractCompositeProofSummary,
@@ -54,16 +52,15 @@ export { canGeneratePatch, canVerifyFix, CompositeProofDagCard, EDGE_KIND_LABEL,
 export type { CompositeDagEdgeSummary, CompositeDagSummary } from './finding-verify-dag.tsx'
 export { PatchProposalCard } from './finding-patch-proposals.tsx'
 
-/** Pre-block text: strings verbatim, structured values pretty-printed (never one compact JSON line). */
-const text = (v: unknown) => v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2)
-
-/** Expected/Observed table cell: strings inline, structured receipts as an indented block, empty as "—". */
+/** Expected/Observed table cell: strings inline, structured receipts as an indented block, empty as "—"; credentials masked. */
 function ObservedValue({ value }: { value: unknown }) {
   if (value == null || value === '') return <span className="font-sans text-fg-subtle">—</span>
-  if (typeof value !== 'object') return <>{String(value)}</>
+  if (typeof value !== 'object') return <>{redactSecretText(String(value))}</>
   const pretty = JSON.stringify(value, (_k, v: unknown) => v === null ? undefined : v, 2)
   if (!pretty || pretty === '{}' || pretty === '[]') return <span className="font-sans text-fg-subtle">—</span>
-  return <pre data-slot="observed-receipt" className={cn(RW.pre, 'm-0 max-h-40 rounded-none border-0 bg-transparent p-0 text-fg')}>{pretty}</pre>
+  return <pre data-slot="observed-receipt" className={cn(RW.pre, 'm-0 max-h-40 rounded-none border-0 bg-transparent p-0 text-fg')}>
+    {redactSecretText(pretty)}
+  </pre>
 }
 
 /** Prose with paired backticks rendered as inline code spans (plain React text nodes, no HTML injection). */
@@ -118,7 +115,7 @@ function TriageForm({ runId, f, onSaved }: { runId: string; f: FindingWithTriage
     <div className="flex flex-wrap items-center gap-1.5">
       <select aria-label="Triage status" className={cn(RW.fieldInput, 'min-w-[130px] flex-1')} value={status} disabled={saving}
         onChange={e => set({ status: e.target.value as OperatorTriageStatus })}>
-        {getTriageStatusOptions().map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+        {TRIAGE_STATUS_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
       </select>
       <select aria-label="Severity override" className={cn(RW.fieldInput, 'min-w-[135px] flex-1')} value={severityOverride ?? ''} disabled={saving}
         onChange={e => set({ severityOverride: (e.target.value || null) as OperatorSeverityOverride | null })}>
@@ -495,7 +492,7 @@ export function FindingInspector({ sel }: InspectorProps) {
         {f.verification && <Section title="Verification"><p>{f.verification}</p></Section>}
         {replay && <Section title="Automated replay" right={replay.verifiedInline ? 'Verified inline' : plural(replay.attemptCount, 'attempt')}>
           <p title={`Replay spec ${replay.id}`}>Automated replay over {(replay.sourceOrigins ?? []).map(host).filter(Boolean).join(', ') || 'the recorded origins'}. {cv.show ? 'Re-sends the recorded HTTP requests directly and compares control vs. variant responses; the structured receipt is under Proof.' : 'Re-sends the recorded HTTP requests directly and re-checks the oracle; the structured receipt is below.'}</p>
-          {typeof diff === 'string' && diff.trim() && <pre className={RW.pre}>{text(diff)}</pre>}
+          {typeof diff === 'string' && diff.trim() && <pre className={RW.pre}>{redactSecretText(diff)}</pre>}
         </Section>}
         {f.counterevidence && <Section title="Counterevidence"><p>{f.counterevidence}</p></Section>}
         {(f.confidenceRationale || f.severityChangeConditions || f.runtimeProofGap) && <Section title="Confidence & proof">
