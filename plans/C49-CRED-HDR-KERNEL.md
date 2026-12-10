@@ -18,9 +18,9 @@ Council #49 Move 1 (kernel, R3-05 review lane). Audit ID: `C49-CRED-HDR-KERNEL`.
   content negotiation, routing, `next-action`, method override, anti-forgery, tenant / role / mode selectors) plus
   volatile transport headers.
 - One principal-credential predicate per exchange (`exchangeAuthHeaderPredicate` = canonical `CREDENTIAL_HEADERS`
-  + that exchange's attested names, shaping names re-rejected) drives `hasAuthHeaders` / `isAnonymous`, `credKey`,
-  the tenancy-visibility `cred()` projection, `nonCredHeadersMatch`, the tenant-context `tenantHeaderSwaps` ignore
-  set (tenant headers are never ignored), and rotated-artifact-replay auth atoms. `AUTH_HDR_KEYS` is deleted.
+  - that exchange's attested names, shaping names re-rejected) drives `hasAuthHeaders` / `isAnonymous`, `credKey`,
+    the tenancy-visibility `cred()` projection, `nonCredHeadersMatch`, the tenant-context `tenantHeaderSwaps` ignore
+    set (tenant headers are never ignored), and rotated-artifact-replay auth atoms. `AUTH_HDR_KEYS` is deleted.
 - Parity is per side: a header is dropped from a side's comparison only if that side attests it (or it is
   canonical), so a one-sided shaping header (`x-mode: admin`) or an unattested copy of an attested header mismatches.
 
