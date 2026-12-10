@@ -9,6 +9,7 @@
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
+ *   - a gate whose failing tests also fail on the base SHA is MAIN_RED (attempt-free; writes main-red.lock);
  *   - every branch clears the independent kernel review lane (R3-05) or is partitioned out as
  *     BLOCKED_KERNEL_REVIEW — it never poisons the rest of the batch;
  *   - gate-green production landing candidates run the 8-Rule seam gate on pinned Claude Opus;
@@ -64,6 +65,7 @@ import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMerge
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
+import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -435,6 +437,7 @@ export function consumeMergeHookEnv(env = process.env) {
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local' }) => Promise<{ ok, unavailable?, host?, logPath? }>
  *   kernelReview({ repo, worktree, base, branch }) => { ok, note? }
+ *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
  *   now() => ms
  */
 export async function runMergeBatch(rawOpts, deps = {}) {
@@ -466,6 +469,8 @@ async function runBatch(rawOpts, deps, buildCache) {
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
   const kernelReview = deps.kernelReview || defaultKernelReview
+  const say = (m) => process.stderr.write(`${m}\n`)
+  const mainRed = createMainRedClassifier({ repo, rerunOnBase: deps.rerunOnBase || rerunTestsOnBase, say })
   const opusReview = deps.opusReview || defaultOpusReview
   const opusCleared = new Map() // branch sha -> 'PASS' | 'SKIP' | 'DEGRADED_ASYNC' (reviewed once; bisect/re-gates reuse it)
   const opusFindings = [] // structured P0 findings per ejected branch set, for coordinator auto-dispatch
@@ -637,6 +642,12 @@ async function runBatch(rawOpts, deps, buildCache) {
       : `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
     for (const b of res.group) set(b.name, status, b.sha, note, res.logPath)
   }
+  /** A failed (non-unavailable) gate whose failing tests ALL fail on its base too is MAIN_RED; else blame/bisect. */
+  async function settleFail(res, retries) {
+    const red = res.unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
+    if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
+    return res.unavailable || res.group.length === 1 ? fail(res) : bisect(res.group, retries)
+  }
   async function bisect(group, retries) {
     const mid = Math.ceil(group.length / 2)
     const halves = [group.slice(0, mid), group.slice(mid)]
@@ -645,9 +656,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     const [l, r] = await Promise.all([test(halves[0], 'remote', hosts?.[0]), test(halves[1], 'local', hosts?.[1])])
     for (const res of [l, r]) if (res.group.length && res.pass) await land(res, retries)
     for (const res of [l, r]) {
-      if (!res.group.length || res.pass) continue
-      if (res.unavailable || res.group.length === 1) fail(res)
-      else await bisect(res.group, retries)
+      if (res.group.length && !res.pass) await settleFail(res, retries)
     }
   }
   async function solve(group, retries) {
@@ -655,8 +664,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     const res = await test(group, 'any')
     if (!res.group.length) return
     if (res.pass) return land(res, retries)
-    if (res.unavailable || res.group.length === 1) return fail(res)
-    return bisect(res.group, retries)
+    return settleFail(res, retries)
   }
   await solve(candidates, 1)
 
@@ -668,6 +676,13 @@ async function runBatch(rawOpts, deps, buildCache) {
       try { spawn(process.execPath, [sync, '--async'], { cwd: repo, detached: true, stdio: 'ignore' }).unref() } catch { /* best-effort */ }
     }
     hooks = runPostLandingHooks(opts, deps)
+  }
+  // One clear signal: tests red on the CURRENT base (no green landing since) lock main until a PASS landing clears it.
+  const redBase = revParse(repo, opts.base)
+  const redTests = mainRed.redOn(redBase)
+  if (redTests.length) {
+    process.stderr.write(`MAIN_RED base=${redBase} tests=${redTests.join(',')}\n`)
+    if (!opts.dryRun) writeMainRedLock(lockFile, { base: opts.base, baseSha: redBase, tests: redTests, at: new Date(now()).toISOString() })
   }
   return summary()
 }

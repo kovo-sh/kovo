@@ -416,7 +416,7 @@ function failureRecord(claim, patch, bucket, mainSha) {
 /**
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; conflict / base-moved / gate-unavailable -> re-queued (until MAX_ATTEMPTS);
- * red-main / dry-run -> re-queued without spending an attempt; everything else -> failed.
+ * red-main / MAIN_RED / dry-run -> re-queued without spending an attempt; everything else -> failed.
  */
 export function applyBatchResults(claimed, results, { file = queuePath(), mainSha }) {
   const byBranch = new Map((results || []).map(r => [r.branch, r]))
