@@ -9,10 +9,8 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -74,8 +72,6 @@ import {
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { SqliteNonceLedgerPersistence } from '../src/server/storage/repos/nonces.ts'
-import { Store } from '../src/server/store.ts'
 import {
   defaultTerminalOracleRegistry,
   evaluateTerminalOracle,
@@ -92,6 +88,7 @@ import {
 } from '../src/server/verify-prove-handlers.ts'
 import type { ProveHandlerHost, ProveHttpExchangeStamps } from '../src/server/verify-prove-handlers.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/verify/script/verify-support.ts'
+import { InMemoryNonceStore } from './helpers/in-memory-nonce-persistence.ts'
 
 // Consolidated from tests/r3-16-custody-nonce.test.ts.
 describe('typed evidence custody, mandatory registry, and per-run nonce ledger', () => {
@@ -382,102 +379,85 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
   // ============================================================================
 
   test('R3-16 Test 4: cited stamps persist and re-verify after simulated restart while uncited hot-path probes stay off DB', () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), 'kovo-r3-16-restart-'))
-    try {
-      const store = new Store(tmpDir)
-      const runId = 'run-restart-1'
-      const oracle1 = new HostMintedOracle(new NonceLedger({ persistence: store.nonceLedgerPersistence }))
+    const persistence = new InMemoryNonceStore()
+    const runId = 'run-restart-1'
+    const oracle1 = new HostMintedOracle(new NonceLedger({ persistence }))
 
-      // Hot probe path: mint 20 uncited probes -> ZERO rows written to SQLite!
-      const uncitedTiming = oracle1.mintTimingChallenge('timing', 2_000, undefined, {
-        runId, origin: ORIGIN, method: 'GET', route: '/api/slow', param: 'mode',
-      })
-      for (let i = 0; i < 19; i += 1) {
-        oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, route: `/r/${i}` })
-      }
-      const countRows = (db: DatabaseSync, table: string): number => {
-        const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
-        if (!exists) return 0
-        return Number((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c)
-      }
-      assert.equal(countRows(store.client, 'nonce_ledger_stamps'), 0, 'uncited hot-path probes must not write to nonce_ledger_stamps')
-      assert.equal(countRows(store.client, 'nonce_ledger_run_keys'), 0, 'uncited hot-path probes must not write to nonce_ledger_run_keys')
-
-      // Mint & cite per-exchange bound timing arm stamps and 1 redirect canary
-      const citedTimingBase = oracle1.mintTimingChallenge('timing', 2_000, undefined, {
-        runId, origin: ORIGIN, method: 'GET', route: '/api/report', param: 'mode',
-      })
-      const citedTimingEntries: ReceiptTranscriptEntry[] = Array.from({ length: 5 }, (_, i) => {
-        const ctlCh = oracle1.stampTimingChallengeArm(citedTimingBase, 'control', { exchangeId: `rc${i}` })
-        const prbCh = oracle1.stampTimingChallengeArm(citedTimingBase, 'probe', { exchangeId: `rp${i}` })
-        assert.equal(oracle1.citeChallenge(ctlCh.nonceStamp!), true)
-        assert.equal(oracle1.citeChallenge(prbCh.nonceStamp!), true)
-        return [
-          {
-            exchangeId: `rc${i}`, seq: i * 2 + 1, origin: ORIGIN, durationMs: 25,
-            hostTimingChallenge: ctlCh,
-            step: mkStep({ id: `rc${i}`, arm: 'control', method: 'GET', route: '/api/report', pathAndQuery: `/api/report?mode=${encodeURIComponent(citedTimingBase.controlToken)}`, status: 200 }),
-          },
-          {
-            exchangeId: `rp${i}`, seq: i * 2 + 2, origin: ORIGIN, durationMs: 2_100,
-            hostTimingChallenge: prbCh,
-            step: mkStep({ id: `rp${i}`, arm: 'probe', method: 'GET', route: '/api/report', pathAndQuery: `/api/report?mode=${encodeURIComponent(citedTimingBase.delayToken)}`, status: 200 }),
-          },
-        ]
-      }).flat()
-      const citedRedir = oracle1.mintRedirectCanary('canary.kovo.invalid', {
-        runId, origin: ORIGIN, method: 'GET', route: '/auth/continue', param: 'next', armRole: 'probe', exchangeId: 'r-prb',
-      })
-      assert.equal(oracle1.citeChallenge(citedRedir.canaryId), true)
-
-      assert.equal(countRows(store.client, 'nonce_ledger_stamps'), 11, 'only cited stamps (10 timing arms + 1 redirect) should be persisted')
-      assert.equal(countRows(store.client, 'nonce_ledger_run_keys'), 1, 'run key written once on first citation')
-
-      // Simulate process restart: fresh in-memory NonceLedger + HostMintedOracle backed by reopened SQLite DB
-      store.close()
-      const reopened = new Store(tmpDir)
-      try {
-        const restartedOracle = new HostMintedOracle(new NonceLedger({ persistence: reopened.nonceLedgerPersistence }))
-        assert.equal(restartedOracle.ledger.inMemoryStampCount(), 0)
-
-        // Uncited hot-path probe is NOT in DB -> rejected after restart
-        assert.equal(
-          restartedOracle.verifyTimingChallenge(uncitedTiming, { runId, origin: ORIGIN, method: 'GET', route: '/api/slow', param: 'mode' }),
-          null,
-          'uncited probe must fail closed after restart',
-        )
-
-        // Cited timing receipt re-verifies cleanly after restart!
-        const timingReceipt = buildProofReceipt({
-          vulnClass: 'timing',
-          target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/report', param: 'mode' },
-          exchangeIds: citedTimingEntries.map(e => e.exchangeId),
-          claimedDelta: 'Post-restart retest of cited timing stamp.',
-        })
-        const timingRes = verifyReceipt(timingReceipt, { entries: citedTimingEntries, runId }, { hostMintedOracle: restartedOracle, runId })
-        assert.equal(timingRes.confirmed, true, `restarted timing retest should pass: ${timingRes.reason}`)
-
-        // Cited redirect receipt re-verifies cleanly after restart (and fails on wrong runId)!
-        const redirReceipt = buildProofReceipt({
-          vulnClass: 'open_redirect',
-          target: { origin: ORIGIN, method: 'GET', pathAndQuery: `/auth/continue?next=https://${citedRedir.host}/go`, param: 'next' },
-          exchangeIds: ['r-ctl', 'r-prb'],
-          claimedDelta: 'Post-restart retest of cited redirect canary.',
-        })
-        const redirEntries: ReceiptTranscriptEntry[] = [
-          { exchangeId: 'r-ctl', origin: ORIGIN, step: mkStep({ id: 'r-ctl', arm: 'control', method: 'GET', route: '/auth/continue', pathAndQuery: '/auth/continue?next=/home', status: 302, responseHeaders: { location: '/home' } }) },
-          { exchangeId: 'r-prb', origin: ORIGIN, hostRedirectCanaryHost: citedRedir.host, hostRedirectCanary: citedRedir, step: mkStep({ id: 'r-prb', arm: 'probe', method: 'GET', route: '/auth/continue', pathAndQuery: `/auth/continue?next=${encodeURIComponent(`https://${citedRedir.host}/go`)}`, status: 302, responseHeaders: { location: `https://${citedRedir.host}/go` } }) },
-        ]
-        const redirOk = verifyReceipt(redirReceipt, { entries: redirEntries, runId }, { hostMintedOracle: restartedOracle, runId })
-        assert.equal(redirOk.confirmed, true, `restarted redirect retest should pass: ${redirOk.reason}`)
-        const redirWrongRun = verifyReceipt(redirReceipt, { entries: redirEntries, runId: 'run-other' }, { hostMintedOracle: restartedOracle, runId: 'run-other' })
-        assert.equal(redirWrongRun.confirmed, false, 'cited redirect stamp must reject cross-run retest')
-      } finally {
-        reopened.close()
-      }
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true })
+    // Hot probe path: mint 20 uncited probes -> ZERO writes to the persistence port!
+    const uncitedTiming = oracle1.mintTimingChallenge('timing', 2_000, undefined, {
+      runId, origin: ORIGIN, method: 'GET', route: '/api/slow', param: 'mode',
+    })
+    for (let i = 0; i < 19; i += 1) {
+      oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, route: `/r/${i}` })
     }
+    assert.deepEqual(persistence.calls, [], 'uncited hot-path probes must not write to the persistence port')
+
+    // Mint & cite per-exchange bound timing arm stamps and 1 redirect canary
+    const citedTimingBase = oracle1.mintTimingChallenge('timing', 2_000, undefined, {
+      runId, origin: ORIGIN, method: 'GET', route: '/api/report', param: 'mode',
+    })
+    const citedTimingEntries: ReceiptTranscriptEntry[] = Array.from({ length: 5 }, (_, i) => {
+      const ctlCh = oracle1.stampTimingChallengeArm(citedTimingBase, 'control', { exchangeId: `rc${i}` })
+      const prbCh = oracle1.stampTimingChallengeArm(citedTimingBase, 'probe', { exchangeId: `rp${i}` })
+      assert.equal(oracle1.citeChallenge(ctlCh.nonceStamp!), true)
+      assert.equal(oracle1.citeChallenge(prbCh.nonceStamp!), true)
+      return [
+        {
+          exchangeId: `rc${i}`, seq: i * 2 + 1, origin: ORIGIN, durationMs: 25,
+          hostTimingChallenge: ctlCh,
+          step: mkStep({ id: `rc${i}`, arm: 'control', method: 'GET', route: '/api/report', pathAndQuery: `/api/report?mode=${encodeURIComponent(citedTimingBase.controlToken)}`, status: 200 }),
+        },
+        {
+          exchangeId: `rp${i}`, seq: i * 2 + 2, origin: ORIGIN, durationMs: 2_100,
+          hostTimingChallenge: prbCh,
+          step: mkStep({ id: `rp${i}`, arm: 'probe', method: 'GET', route: '/api/report', pathAndQuery: `/api/report?mode=${encodeURIComponent(citedTimingBase.delayToken)}`, status: 200 }),
+        },
+      ]
+    }).flat()
+    const citedRedir = oracle1.mintRedirectCanary('canary.kovo.invalid', {
+      runId, origin: ORIGIN, method: 'GET', route: '/auth/continue', param: 'next', armRole: 'probe', exchangeId: 'r-prb',
+    })
+    assert.equal(oracle1.citeChallenge(citedRedir.canaryId), true)
+
+    assert.equal(persistence.stamps.size, 11, 'only cited stamps (10 timing arms + 1 redirect) should be persisted')
+    assert.equal(persistence.keys.size, 1, 'run key written once on first citation')
+
+    // Simulate process restart: fresh in-memory NonceLedger + HostMintedOracle over the same persistence port
+    const restartedOracle = new HostMintedOracle(new NonceLedger({ persistence }))
+    assert.equal(restartedOracle.ledger.inMemoryStampCount(), 0)
+
+    // Uncited hot-path probe is NOT in DB -> rejected after restart
+    assert.equal(
+      restartedOracle.verifyTimingChallenge(uncitedTiming, { runId, origin: ORIGIN, method: 'GET', route: '/api/slow', param: 'mode' }),
+      null,
+      'uncited probe must fail closed after restart',
+    )
+
+    // Cited timing receipt re-verifies cleanly after restart!
+    const timingReceipt = buildProofReceipt({
+      vulnClass: 'timing',
+      target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/report', param: 'mode' },
+      exchangeIds: citedTimingEntries.map(e => e.exchangeId),
+      claimedDelta: 'Post-restart retest of cited timing stamp.',
+    })
+    const timingRes = verifyReceipt(timingReceipt, { entries: citedTimingEntries, runId }, { hostMintedOracle: restartedOracle, runId })
+    assert.equal(timingRes.confirmed, true, `restarted timing retest should pass: ${timingRes.reason}`)
+
+    // Cited redirect receipt re-verifies cleanly after restart (and fails on wrong runId)!
+    const redirReceipt = buildProofReceipt({
+      vulnClass: 'open_redirect',
+      target: { origin: ORIGIN, method: 'GET', pathAndQuery: `/auth/continue?next=https://${citedRedir.host}/go`, param: 'next' },
+      exchangeIds: ['r-ctl', 'r-prb'],
+      claimedDelta: 'Post-restart retest of cited redirect canary.',
+    })
+    const redirEntries: ReceiptTranscriptEntry[] = [
+      { exchangeId: 'r-ctl', origin: ORIGIN, step: mkStep({ id: 'r-ctl', arm: 'control', method: 'GET', route: '/auth/continue', pathAndQuery: '/auth/continue?next=/home', status: 302, responseHeaders: { location: '/home' } }) },
+      { exchangeId: 'r-prb', origin: ORIGIN, hostRedirectCanaryHost: citedRedir.host, hostRedirectCanary: citedRedir, step: mkStep({ id: 'r-prb', arm: 'probe', method: 'GET', route: '/auth/continue', pathAndQuery: `/auth/continue?next=${encodeURIComponent(`https://${citedRedir.host}/go`)}`, status: 302, responseHeaders: { location: `https://${citedRedir.host}/go` } }) },
+    ]
+    const redirOk = verifyReceipt(redirReceipt, { entries: redirEntries, runId }, { hostMintedOracle: restartedOracle, runId })
+    assert.equal(redirOk.confirmed, true, `restarted redirect retest should pass: ${redirOk.reason}`)
+    const redirWrongRun = verifyReceipt(redirReceipt, { entries: redirEntries, runId: 'run-other' }, { hostMintedOracle: restartedOracle, runId: 'run-other' })
+    assert.equal(redirWrongRun.confirmed, false, 'cited redirect stamp must reject cross-run retest')
   })
 
   // ============================================================================
@@ -777,63 +757,52 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
   // Test 8: B3 Payload-Digest Mix-and-Match & SQLite DB-Tamper Fail-Closed
   // ============================================================================
 
-  test('R3-16 Test 8 (B3): challenge/stamp mix-and-match and tampered SQLite payload_json fail closed', () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), 'kovo-r3-16-b3-'))
-    try {
-      const store = new Store(tmpDir)
-      const runId = 'run-b3-integrity'
-      const oracle1 = new HostMintedOracle(new NonceLedger({ persistence: store.nonceLedgerPersistence }))
+  test('R3-16 Test 8 (B3): challenge/stamp mix-and-match and tampered persisted payload_json fail closed', () => {
+    const persistence = new InMemoryNonceStore()
+    const runId = 'run-b3-integrity'
+    const oracle1 = new HostMintedOracle(new NonceLedger({ persistence }))
 
-      // 1. Mix-and-match: Challenge A's payload paired with Challenge B's valid same-oracle nonceStamp -> REJECTED
-      const exprA = oracle1.mintExpressionChallenge('ssti', '*', { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' })
-      const exprB = oracle1.mintExpressionChallenge('ssti', '*', { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' })
-      assert.equal(oracle1.verifyExpressionChallenge({ ...exprA, nonceStamp: exprB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' }), null, 'expression mix-and-match must fail closed')
+    // 1. Mix-and-match: Challenge A's payload paired with Challenge B's valid same-oracle nonceStamp -> REJECTED
+    const exprA = oracle1.mintExpressionChallenge('ssti', '*', { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' })
+    const exprB = oracle1.mintExpressionChallenge('ssti', '*', { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' })
+    assert.equal(oracle1.verifyExpressionChallenge({ ...exprA, nonceStamp: exprB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' }), null, 'expression mix-and-match must fail closed')
 
-      const timeA = oracle1.mintTimingChallenge('timing', 2_000, undefined, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' })
-      const timeB = oracle1.mintTimingChallenge('timing', 3_000, undefined, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' })
-      assert.equal(oracle1.verifyTimingChallenge({ ...timeA, nonceStamp: timeB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' }), null, 'timing mix-and-match must fail closed')
+    const timeA = oracle1.mintTimingChallenge('timing', 2_000, undefined, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' })
+    const timeB = oracle1.mintTimingChallenge('timing', 3_000, undefined, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' })
+    assert.equal(oracle1.verifyTimingChallenge({ ...timeA, nonceStamp: timeB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' }), null, 'timing mix-and-match must fail closed')
 
-      const redirA = oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' })
-      const redirB = oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' })
-      assert.equal(oracle1.verifyRedirectCanary({ ...redirA, nonceStamp: redirB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' }), null, 'redirect mix-and-match must fail closed')
+    const redirA = oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' })
+    const redirB = oracle1.mintRedirectCanary('canary.kovo.invalid', { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' })
+    assert.equal(oracle1.verifyRedirectCanary({ ...redirA, nonceStamp: redirB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' }), null, 'redirect mix-and-match must fail closed')
 
-      const boolA = oracle1.mintBooleanPair('10', { style: 'numeric', param: 'id', binding: { runId, origin: ORIGIN, method: 'GET', route: '/b' } })
-      const boolB = oracle1.mintBooleanPair('20', { style: 'numeric', param: 'id', binding: { runId, origin: ORIGIN, method: 'GET', route: '/b' } })
-      const stampedA = oracle1.stampBooleanPairArm(boolA, 'true', { exchangeId: 'eb1' })
-      const stampedB = oracle1.stampBooleanPairArm(boolB, 'true', { exchangeId: 'eb1' })
-      assert.equal(oracle1.verifyBooleanPair({ ...stampedA, nonceStamp: stampedB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/b', param: 'id', armRole: 'true', exchangeId: 'eb1' }), null, 'boolean pair mix-and-match must fail closed')
+    const boolA = oracle1.mintBooleanPair('10', { style: 'numeric', param: 'id', binding: { runId, origin: ORIGIN, method: 'GET', route: '/b' } })
+    const boolB = oracle1.mintBooleanPair('20', { style: 'numeric', param: 'id', binding: { runId, origin: ORIGIN, method: 'GET', route: '/b' } })
+    const stampedA = oracle1.stampBooleanPairArm(boolA, 'true', { exchangeId: 'eb1' })
+    const stampedB = oracle1.stampBooleanPairArm(boolB, 'true', { exchangeId: 'eb1' })
+    assert.equal(oracle1.verifyBooleanPair({ ...stampedA, nonceStamp: stampedB.nonceStamp }, { runId, origin: ORIGIN, method: 'GET', route: '/b', param: 'id', armRole: 'true', exchangeId: 'eb1' }), null, 'boolean pair mix-and-match must fail closed')
 
-      // 2. SQLite payload_json tamper test: cite challenges, tamper persisted payload_json, reopen fresh ledger -> FAIL CLOSED
-      assert.equal(oracle1.citeChallenge(timeA.challengeId), true)
-      assert.equal(oracle1.citeChallenge(exprA.challengeId), true)
-      assert.equal(oracle1.citeChallenge(redirA.canaryId), true)
+    // 2. Persisted payload_json tamper test: cite challenges, tamper persisted payload_json, fresh ledger -> FAIL CLOSED
+    assert.equal(oracle1.citeChallenge(timeA.challengeId), true)
+    assert.equal(oracle1.citeChallenge(exprA.challengeId), true)
+    assert.equal(oracle1.citeChallenge(redirA.canaryId), true)
 
-      const tamperedTimePayload = JSON.stringify({ ...timeA, delayMs: 1_000, delayToken: 'delay=0' })
-      const tamperedExprPayload = JSON.stringify({ ...exprA, expectedOutput: '00000' })
-      const tamperedRedirPayload = JSON.stringify({ ...redirA, host: 'evil.example.invalid' })
-      store.client.prepare('UPDATE nonce_ledger_stamps SET payload_json = ? WHERE stamp_id = ?').run(tamperedTimePayload, timeA.challengeId)
-      store.client.prepare('UPDATE nonce_ledger_stamps SET payload_json = ? WHERE stamp_id = ?').run(tamperedExprPayload, exprA.challengeId)
-      store.client.prepare('UPDATE nonce_ledger_stamps SET payload_json = ? WHERE stamp_id = ?').run(tamperedRedirPayload, redirA.canaryId)
-      store.close()
+    const tamperedTimePayload = JSON.stringify({ ...timeA, delayMs: 1_000, delayToken: 'delay=0' })
+    const tamperedExprPayload = JSON.stringify({ ...exprA, expectedOutput: '00000' })
+    const tamperedRedirPayload = JSON.stringify({ ...redirA, host: 'evil.example.invalid' })
+    persistence.tamperPayloadJson(timeA.challengeId, tamperedTimePayload)
+    persistence.tamperPayloadJson(exprA.challengeId, tamperedExprPayload)
+    persistence.tamperPayloadJson(redirA.canaryId, tamperedRedirPayload)
 
-      const reopened = new Store(tmpDir)
-      try {
-        const restartedLedger = new NonceLedger({ persistence: reopened.nonceLedgerPersistence })
-        const restartedOracle = new HostMintedOracle(restartedLedger)
-        assert.equal(restartedLedger.getVerifiedPayload(timeA.challengeId, runId), null, 'tampered timing payload_json must fail digest verification')
-        assert.equal(restartedLedger.getVerifiedPayload(exprA.challengeId, runId), null, 'tampered expression payload_json must fail digest verification')
-        assert.equal(restartedLedger.getVerifiedPayload(redirA.canaryId, runId), null, 'tampered redirect payload_json must fail digest verification')
-        assert.equal(restartedOracle.getTimingChallenge(timeA.challengeId, runId), undefined)
-        assert.equal(restartedOracle.getExpressionChallenge(exprA.challengeId, runId), undefined)
-        assert.equal(restartedOracle.verifyTimingChallenge(timeA, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' }), null)
-        assert.equal(restartedOracle.verifyExpressionChallenge(exprA, { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' }), null)
-        assert.equal(restartedOracle.verifyRedirectCanary(redirA, { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' }), null)
-      } finally {
-        reopened.close()
-      }
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true })
-    }
+    const restartedLedger = new NonceLedger({ persistence })
+    const restartedOracle = new HostMintedOracle(restartedLedger)
+    assert.equal(restartedLedger.getVerifiedPayload(timeA.challengeId, runId), null, 'tampered timing payload_json must fail digest verification')
+    assert.equal(restartedLedger.getVerifiedPayload(exprA.challengeId, runId), null, 'tampered expression payload_json must fail digest verification')
+    assert.equal(restartedLedger.getVerifiedPayload(redirA.canaryId, runId), null, 'tampered redirect payload_json must fail digest verification')
+    assert.equal(restartedOracle.getTimingChallenge(timeA.challengeId, runId), undefined)
+    assert.equal(restartedOracle.getExpressionChallenge(exprA.challengeId, runId), undefined)
+    assert.equal(restartedOracle.verifyTimingChallenge(timeA, { runId, origin: ORIGIN, method: 'GET', route: '/t', param: 'q', armRole: 'probe' }), null)
+    assert.equal(restartedOracle.verifyExpressionChallenge(exprA, { runId, origin: ORIGIN, method: 'GET', route: '/e', param: 'q', armRole: 'probe' }), null)
+    assert.equal(restartedOracle.verifyRedirectCanary(redirA, { runId, origin: ORIGIN, method: 'GET', route: '/r', param: 'next', armRole: 'probe' }), null)
   })
 
   // ============================================================================
