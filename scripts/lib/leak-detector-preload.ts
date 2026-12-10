@@ -115,9 +115,8 @@ function installPatches(): void {
   } as typeof origListen
 
   // `spawn` is an untyped internal prototype method every child_process entry point funnels through.
-  const childProto = ChildProcess.prototype as unknown as { spawn: AnyFn }
-  const origSpawn = childProto.spawn
-  childProto.spawn = function patchedSpawn(this: ChildProcess, ...args: unknown[]) {
+  const origSpawn: AnyFn = Reflect.get(ChildProcess.prototype, 'spawn')
+  const patchedSpawn = function (this: ChildProcess, ...args: unknown[]) {
     track(
       this,
       'child',
@@ -132,10 +131,13 @@ function installPatches(): void {
       suppressWrapTracking--
     }
   }
+  Reflect.set(ChildProcess.prototype, 'spawn', patchedSpawn)
 
-  const origSetInterval = globalThis.setInterval as unknown as TimerFn
+  // Untyped `Reflect` slots: the DOM/Node overload unions on these globals are not assignable both ways.
+  const globalSlots: object = globalThis
+  const origSetInterval: TimerFn = Reflect.get(globalSlots, 'setInterval')
   const origClearInterval = globalThis.clearInterval
-  const origSetTimeout = globalThis.setTimeout as unknown as TimerFn
+  const origSetTimeout: TimerFn = Reflect.get(globalSlots, 'setTimeout')
   const origClearTimeout = globalThis.clearTimeout
   const timerLive = (t: NodeJS.Timeout) => () => t.hasRef()
 
@@ -143,7 +145,7 @@ function installPatches(): void {
     const t = origSetInterval.apply(this, args)
     track(t, 'interval', timerLive(t), () => origClearInterval(t))
     return t
-  } as unknown as typeof setInterval
+  }
   const patchedSetTimeout = function (
     this: unknown,
     fn: unknown,
@@ -162,25 +164,27 @@ function installPatches(): void {
     const timer = t
     track(timer, 'timeout', timerLive(timer), () => origClearTimeout(timer))
     return timer
-  } as unknown as typeof setTimeout
+  }
   const untrack = (orig: (t?: NodeJS.Timeout | string | number) => void) =>
     function (t?: NodeJS.Timeout | string | number) {
       if (t !== null && typeof t === 'object') live.delete(t)
       orig(t)
     }
-  const patchedClearInterval = untrack(origClearInterval) as typeof clearInterval
-  const patchedClearTimeout = untrack(origClearTimeout) as typeof clearTimeout
+  const patchedClearInterval = untrack(origClearInterval)
+  const patchedClearTimeout = untrack(origClearTimeout)
   // `util.promisify(setTimeout)` must keep resolving to the promise-returning variant.
   Object.defineProperties(patchedSetTimeout, Object.getOwnPropertyDescriptors(origSetTimeout))
 
-  globalThis.setInterval = patchedSetInterval
-  globalThis.setTimeout = patchedSetTimeout
-  globalThis.clearInterval = patchedClearInterval
-  globalThis.clearTimeout = patchedClearTimeout
-  timers.setInterval = patchedSetInterval
-  timers.setTimeout = patchedSetTimeout
-  timers.clearInterval = patchedClearInterval
-  timers.clearTimeout = patchedClearTimeout
+  const patched: Record<string, unknown> = {
+    setInterval: patchedSetInterval,
+    setTimeout: patchedSetTimeout,
+    clearInterval: patchedClearInterval,
+    clearTimeout: patchedClearTimeout,
+  }
+  for (const [name, fn] of Object.entries(patched)) {
+    Reflect.set(globalThis, name, fn)
+    Reflect.set(timers, name, fn)
+  }
   syncBuiltinESMExports()
 
   if (mode !== 'enforce') return
