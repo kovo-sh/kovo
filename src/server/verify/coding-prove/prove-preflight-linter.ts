@@ -29,6 +29,7 @@ import {
   premiseMintAlternatives,
   SDK_MINT_SPECS,
   type OracleModeSpec,
+  v8FamilySpecOf,
 } from './oracle-spec-registry.ts'
 import { compileProveScript, kovoHttpVerbs, scriptLineOf } from './prove-explore.ts'
 import {
@@ -101,15 +102,20 @@ export function explicitModesOf(oracle: string): readonly string[] {
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call. An explicit `mode` is authoritative: exactly
  * the registry row(s) its settlement declares for it (`settlementModesOf`), `[]` when none does (the preflight
  * rejects that call before any round, `unregisteredModeRejection`). Without one: the mode named by the oracle name
- * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. `[]` for an
- * oracle no route settles (registered kernel v8 families, bare kernel vulnClasses).
+ * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. A registered
+ * kernel v8 family: its sub-rule row named by `mode`, else every row (the kernel infers the sub-rule from the bound
+ * role fields, never from `mode`). `[]` for a bare kernel vulnClass.
  */
 export function oracleModeContractsOf(
   oracle: string,
   mode: string | undefined,
 ): readonly OracleModeSpec[] {
   const route = resolveOracleRoute(oracle)
-  if (route === null) return []
+  if (route === null) {
+    const v8Modes = v8FamilySpecOf(oracle)?.modes ?? []
+    const named = v8Modes.filter(m => m.mode === mode)
+    return named.length > 0 ? named : v8Modes
+  }
   if (mode !== undefined) {
     const hit = settlementModesOf(route).filter(m => m.mode === mode)
     // The route's own row wins over a same-mode sibling row (first match by declaration order).
@@ -633,13 +639,13 @@ const renderItems = (label: string, items: ContractItems): string => {
  */
 export function proofContractChecklist(input: ProofScriptInput): ProofContractChecklist {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
-  const route = resolveOracleRoute(input.oracle)
-  if (route === null || modes.length === 0) {
+  const settlement =
+    resolveOracleRoute(input.oracle)?.settlement ??
+    (v8FamilySpecOf(input.oracle) === null ? null : 'v8_family')
+  if (settlement === null || modes.length === 0) {
     return {
       ready: true,
-      lines: [
-        `${input.oracle}: no registry role contract (kernel-family settlement); preflight passed`,
-      ],
+      lines: [`${input.oracle}: no registry role contract; preflight passed`],
       expectedRoles: null,
     }
   }
@@ -672,7 +678,7 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
     ready: best.gaps === 0,
     lines: rows.map(r => r.line),
     expectedRoles: {
-      settlement: route.settlement,
+      settlement,
       required: [...best.m.requiredRoles],
       present: [...facts.roleTags],
       missing: best.roles.missing,
