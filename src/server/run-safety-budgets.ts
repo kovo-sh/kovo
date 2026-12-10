@@ -432,6 +432,15 @@ export const APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS = 1200
 /** Per-request header entries / per-value chars forwarded to the Judge (headers past the ceiling are counted, not dropped silently). */
 export const APPROVAL_JUDGE_HEADER_MAX_ENTRIES = 32
 export const APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS = 200
+/**
+ * Durable approval-lease body scan ceilings, defined in the pure `core/scope/lease-body-walk.ts` leaf (arch-p1 closure
+ * pin). A body past any ceiling is classified `unscannable` and fails closed, so the bound can never become a bypass.
+ */
+export {
+  LEASE_BODY_SCAN_MAX_CHARS,
+  LEASE_BODY_SCAN_MAX_DEPTH,
+  LEASE_BODY_SCAN_MAX_STEPS,
+} from './core/scope/lease-body-walk.ts'
 
 /**
  * Provider-stall deadline credit ceiling: total wall clock (ms) one run may win back for provider attempts discarded on
