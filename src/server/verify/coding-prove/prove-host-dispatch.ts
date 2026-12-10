@@ -378,7 +378,8 @@ function recordWebsocketExchange(
  * The anonymous control of a `kovo.ws` probe (`kovo.http` control parity): the probe's own conversation re-planned
  * without persona, its URL and framing headers byte-identical (credential / bypass header names stripped), every
  * host-minted secret blanked from its frames (except `keepSecret`, the probe's own mutation canary), upgraded via
- * `wsSend(null, ...)` and recorded as an `anon` WS exchange. A failed upgrade is counted, never silent; settlement still judges the missing control.
+ * `wsSend(null, ...)` and recorded as an `anon` WS exchange. A failed upgrade is counted, never silent; settlement
+ * still judges the missing control.
  */
 async function ensureWsAnonControl(
   core: ProveHostCore,
