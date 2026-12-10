@@ -284,29 +284,48 @@ function topRejectedAttempts(
 }
 
 /**
- * Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter.
- * `confirmedCount` is the run's distinct persisted confirmed findings (a repeat proof the FindingSink merges into an
- * existing finding is not a new one), never the `kernel.confirmed` prove-event counter; unreadable metrics fail the
- * cell closed (no credit, and a twin cell is a failed twin, never a clean 0). The per-oracle confirmation breakdown
- * is only available from the completed engine result.
+ * The ONE confirmation basis every in-process arena cell (completed or stopped) scores: the run's distinct persisted
+ * confirmed findings (the seam's FindingSink-backed `confirmedPersisted`; a repeat proof the sink merges into an
+ * existing finding is not a new one), never the engine's self-reported count or the `kernel.confirmed` prove-event
+ * counter. Unreadable metrics fail the cell closed (no credit; a twin cell is a failed twin, never a clean 0). The
+ * per-oracle split has no persisted basis, so it is zeroed and marked `confirmationBasis` (unscored NON_AUTHZ).
  */
+export function persistedCellConfirmations(
+  metrics: LiveCellCounters['metrics'],
+  cell: {
+    readonly engineId: string
+    readonly target: string
+    readonly phase: 'completed' | 'stopped'
+  },
+): Pick<KovoEngineResult, 'confirmedCount' | 'nonAuthzConfirmedCount' | 'confirmedByOracle'> & {
+  readonly confirmationBasis: 'persisted_findings'
+} {
+  if (metrics.kind !== 'measured')
+    throw new Error(
+      `${cell.engineId}@${cell.target}: ${cell.phase} cell confirmed findings unknown (${metrics.reason}); not credited`,
+    )
+  return {
+    confirmedCount: metrics.confirmedPersisted,
+    nonAuthzConfirmedCount: 0,
+    confirmedByOracle: {},
+    confirmationBasis: 'persisted_findings',
+  }
+}
+
+/** Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter. */
 function stoppedCellResult(
   rt: ArenaStopRuntime,
   counters: Readonly<Record<string, number>>,
   step: { readonly engineId: string; readonly target: string },
   http: Pick<KovoEngineResult, 'distinct2xxOps' | 'twoXxRate'>,
-): KovoEngineResult & { readonly partialResult: true } {
-  const metrics = rt.runMetrics()
-  if (metrics.kind !== 'measured')
-    throw new Error(
-      `${step.engineId}@${step.target}: stopped cell confirmed findings unknown (${metrics.reason}); not credited`,
-    )
+): KovoEngineResult & {
+  readonly partialResult: true
+  readonly confirmationBasis: 'persisted_findings'
+} {
   return {
     engineId: step.engineId,
     target: step.target,
-    confirmedCount: metrics.confirmedPersisted,
-    nonAuthzConfirmedCount: 0,
-    confirmedByOracle: {},
+    ...persistedCellConfirmations(rt.runMetrics(), { ...step, phase: 'stopped' }),
     ...http,
     turnsUsed: counters['llm.calls'] ?? 0,
     spendUsd: rt.telemetry.spendUsd(),

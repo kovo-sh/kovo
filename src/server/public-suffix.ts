@@ -8,8 +8,8 @@
  * upstream list. Plain single-label TLDs are covered by the PSL's implicit `*`
  * default rule, so they are not stored.
  *
- * This module is intentionally dependency-free: it replaces ad-hoc hardcoded suffix
- * lists with structured PSL ICANN vs. PRIVATE section classification so shared
+ * This module is intentionally dependency-free. ICANN vs. PRIVATE classification comes
+ * straight from the upstream PSL section marker kept in the vendored data, so shared
  * platform tenants (`github.io`, `vercel.app`, `fly.dev`, `pages.dev`,
  * `s3.amazonaws.com`, …) are isolated while ICANN multi-part ccTLDs (`co.uk`,
  * `com.au`, `com.co`) resolve accurately.
@@ -17,67 +17,35 @@
 import { domainToASCII } from 'node:url'
 import { publicSuffixRules } from './public-suffix-list.ts'
 
-const RULES: ReadonlySet<string> = new Set(
-  publicSuffixRules
+/**
+ * Upstream PSL section marker, preserved verbatim by `scripts/vendor-public-suffix.ts`: rules
+ * above it come from the ICANN section, rules below it from the PRIVATE section.
+ */
+const PRIVATE_SECTION_MARKER = '===BEGIN PRIVATE DOMAINS==='
+
+function parseSections(data: string): {
+  icann: ReadonlySet<string>
+  privateRules: ReadonlySet<string>
+} {
+  const lines = data
     .split('\n')
     .map(line => line.trim())
-    .filter(Boolean),
-)
+    .filter(Boolean)
+  const markerIndex = lines.indexOf(PRIVATE_SECTION_MARKER)
+  if (markerIndex < 0) {
+    throw new Error(
+      `public-suffix: vendored list lacks ${PRIVATE_SECTION_MARKER}; run scripts/vendor-public-suffix.ts`,
+    )
+  }
+  return {
+    icann: new Set(lines.slice(0, markerIndex)),
+    privateRules: new Set(lines.slice(markerIndex + 1)),
+  }
+}
 
-/**
- * Multi-label generic TLDs that have legitimate ICANN registry sub-trees in the PSL.
- * Every other >2-character non-IDN TLD multi-label entry (e.g. under `.com`, `.net`,
- * `.org`, `.app`, `.dev`, `.aws`, `.cloud`, `.run`, `.site`, `.page`) belongs to the
- * PSL PRIVATE section.
- */
-const ICANN_GENERIC_MULTI_TLDS: ReadonlySet<string> = new Set([
-  'aero', 'arpa', 'edu', 'gov', 'int', 'mil', 'museum', 'pro',
-])
+const { icann: ICANN_RULES, privateRules: PRIVATE_RULES } = parseSections(publicSuffixRules)
 
-/**
- * Standard ICANN second-level registry labels under 2-letter ccTLDs (e.g. `co.uk`,
- * `com.au`, `ac.jp`, `gov.uk`, `com.co`, `edu.cn`, `net.nz`, `org.za`).
- */
-const ICANN_CC_SLDS: ReadonlySet<string> = new Set([
-  'co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'mil', 'int', 'sch', 'ltd', 'plc',
-  'go', 'or', 'ne', 'ed', 'ad', 'gr', 'lg', 'gob', 'gouv', 'asso', 'tm', 'nom', 'name',
-  'info', 'biz', 'pro', 'id', 'me', 'med', 'art', 'firm', 'store', 'web', 'rec', 'ind',
-  'gen', 'cri', 'geek', 'school', 'govt', 'health', 'parliament', 'nhs', 'police', 'mod',
-  'nic', 'coop', 'ngo', 'priv', 'presse', 'asn', 'conf', 'oz', 'csiro', 'iwi', 'maori', 'kiwi',
-  'k12', 'lib', 'cc', 'fed', 'isa', 'nsn', 'dni', 'museum', 'law', 'eng', 'vet', 'bio', 'agr',
-  'adm', 'adv', 'am', 'arq', 'ato', 'bmd', 'cim', 'cng', 'cnt', 'ecn', 'esp', 'etc', 'eti',
-  'far', 'flog', 'fm', 'fnd', 'fot', 'fst', 'g12', 'ggf', 'imb', 'inf', 'jor', 'jus', 'leg',
-  'lel', 'mat', 'mp', 'mus', 'not', 'ntr', 'odo', 'ppg', 'psc', 'psi', 'qsl', 'radio', 'slg',
-  'srv', 'taxi', 'teo', 'tmp', 'trd', 'tur', 'tv', 'vlog', 'wiki', 'zlg', 'in', 'ai', 'sc',
-  'act', 'nsw', 'nt', 'qld', 'sa', 'tas', 'vic', 'wa', 'ab', 'bc', 'mb', 'nb', 'nf', 'nl',
-  'ns', 'nu', 'on', 'pe', 'qc', 'sk', 'yk', 'pp', 'spb', 'msk', 'its', 'res', 'sld', 'fin',
-  'per', 'nat', 'pol', 'soc', 'sci', 'tec', 'ong', 'red', 'gub', 'city', 'pref', 'metro',
-  'state', 'council', 'service', 'api', 'campaign',
-])
-
-/** Commercial ccTLD second-level registries: 3+-label PSL rules beneath them are PRIVATE. */
-const COMMERCIAL_CC_SLDS: ReadonlySet<string> = new Set([
-  'co', 'com', 'net', 'org', 'biz', 'info', 'web', 'me', 'nom', 'name',
-])
-
-/** ccTLDs with 2-letter geographic region/state/province ICANN SLDs (e.g. `ca.us`, `bj.cn`). */
-const GEO_CCTLDS: ReadonlySet<string> = new Set([
-  'jp', 'no', 'it', 'pl', 'ua', 'cn', 'us', 'ru', 'br', 'kr', 'tw', 'au', 'ca', 'in', 'za', 'nz',
-  'ar', 'mx', 'cl', 'pe', 've', 'id', 'my', 'ph', 'th', 'vn', 'tr', 'il', 'sa', 'ae', 'eg', 'ng',
-  'ke', 'gr', 'es', 'fr', 'de', 'nl', 'be', 'ch', 'at', 'se', 'dk', 'fi', 'ie', 'pt', 'hu', 'ro',
-  'bg', 'hr', 'si', 'sk', 'cz', 'ee', 'lv', 'lt', 'by', 'kz',
-])
-
-const MUNICIPAL_CCTLDS: ReadonlySet<string> = new Set(['jp', 'no', 'it', 'pl', 'ua'])
-
-const GOV_EDU_SLDS: ReadonlySet<string> = new Set([
-  'gov', 'edu', 'ac', 'mil', 'sch', 'gob', 'gouv', 'k12', 'lg', 'city', 'pref', 'state',
-])
-
-const GOV_EDU_SUBLABELS: ReadonlySet<string> = new Set([
-  'service', 'api', 'campaign', 'k12', 'lib', 'cc', 'city', 'pref',
-  'nsw', 'vic', 'qld', 'wa', 'sa', 'tas', 'act', 'nt', 'gov', 'edu', 'ac',
-])
+const RULES: ReadonlySet<string> = new Set([...ICANN_RULES, ...PRIVATE_RULES])
 
 /**
  * Minimal supplemental multi-tenant roots omitted at the bare 2-label level in upstream PSL
@@ -90,54 +58,6 @@ const SUPPLEMENTAL_MULTI_TENANT_ROOTS: readonly string[] = [
   'railway.app',
   'glitch.me',
 ]
-
-function isPrivatePslRule(rule: string): boolean {
-  if (rule.startsWith('!')) return false
-  const isWild = rule.startsWith('*.')
-  const bare = isWild ? rule.slice(2) : rule
-  const labels = bare.split('.')
-  if (labels.length < 2) return false
-  const tld = labels[labels.length - 1]!
-  if (tld.length > 2 && !tld.startsWith('xn--')) {
-    return !ICANN_GENERIC_MULTI_TLDS.has(tld)
-  }
-  if (tld.startsWith('xn--')) {
-    return labels.length > 2
-  }
-  if (isWild) {
-    const sld = labels[labels.length - 2]!
-    if (ICANN_CC_SLDS.has(sld) && !COMMERCIAL_CC_SLDS.has(sld)) return false
-    return true
-  }
-  if (labels.length === 2) {
-    const sld = labels[0]!
-    if (ICANN_CC_SLDS.has(sld)) return false
-    if (sld.length === 2 && GEO_CCTLDS.has(tld)) return false
-    if (MUNICIPAL_CCTLDS.has(tld)) return false
-    return true
-  }
-  const sld = labels[labels.length - 2]!
-  if (COMMERCIAL_CC_SLDS.has(sld)) return true
-  if (GOV_EDU_SLDS.has(sld)) {
-    const first = labels[0]!
-    if (GOV_EDU_SUBLABELS.has(first)) return false
-    if (labels.length === 3 && (sld === 'gov' || sld === 'edu' || sld === 'ac' || sld === 'mil' || sld === 'gob' || sld === 'gouv')) {
-      return false
-    }
-  }
-  if ((MUNICIPAL_CCTLDS.has(tld) || tld === 'us') && labels.length === 3 && !labels[0]!.includes('-')) {
-    return false
-  }
-  return true
-}
-
-const PRIVATE_RULES: ReadonlySet<string> = new Set(
-  [...RULES].filter(isPrivatePslRule),
-)
-
-const ICANN_RULES: ReadonlySet<string> = new Set(
-  [...RULES].filter(rule => !PRIVATE_RULES.has(rule)),
-)
 
 /** Lowercase, strip a trailing dot and convert IDN labels to their ASCII form. */
 export function normalizeHostname(hostname: string): string {
@@ -302,7 +222,10 @@ export function registrableApex(hostOrOrigin: string): string | null {
     } catch {
       return null
     }
-  } else if (raw.includes('/') || (raw.includes(':') && !raw.startsWith('[') && raw.indexOf(':') === raw.lastIndexOf(':'))) {
+  } else if (
+    raw.includes('/') ||
+    (raw.includes(':') && !raw.startsWith('[') && raw.indexOf(':') === raw.lastIndexOf(':'))
+  ) {
     host = raw.replace(/\/.*$/, '').replace(/:\d+$/, '')
   }
   const normalized = normalizeHostname(host)

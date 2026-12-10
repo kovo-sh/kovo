@@ -226,7 +226,8 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       continue
     }
     assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), true, kind)
-    assert.equal(hasSection(WORKER_WORKFLOW_LINE), true, kind)
+    // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`))
     assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
@@ -335,7 +336,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '4ab346a7f49a21638351f3917a263565385d958b3ff38e77590aafb9e92976d1',
+    root: '21903ee37ba23e7deecbc152438b063b52b686c021d56d51258fb5e67c7fc07b',
     child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
     child_verify: '569d4b1116d8499fc56e01d2a7e41bcb691a64fe528b4a9b7e95d125862f66c2',
   }

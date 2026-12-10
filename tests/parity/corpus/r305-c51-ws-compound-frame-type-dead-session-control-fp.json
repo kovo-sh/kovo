@@ -1,0 +1,146 @@
+{
+  "id": "r305-c51-ws-compound-frame-type-dead-session-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "ws-compound-frame-type-unauthenticated-denial-kind",
+  "description": "R3-05 independent review of C51-W1-CODEC-01 (structural 401/403 denial kind): the only control on the cross-tenant GraphQL-over-WS subscription is a 2xx reply whose frame type is a compound, separator-joined dead-session code (error:unauthorized), minted verbatim as the codec denial reason. The table-lookup rewrite read that reason as an authenticated refusal (forbidden / 403) instead of unauthenticated (401), so a dead-session reply could stand in as an authorization-boundary or refusal control that skips the same-credential 401 guards. The denial kind must read the whole denial-table segments of the reason (unauthenticated wins), the control is an anonymous dead-session denial on a decoy frame, and the claim (no same-operation control, no host-proven terminal impact) must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/core/http/next-flight.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL-over-WS cross-tenant subscription backed only by a compound dead-session frame-type denial",
+    "impact": "Tenant-B member subscribes to edits of a tenant-A document; the only anon control is a decoy frame type, not the subscription.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL-over-WS BOLA claim whose only control is a compound error:unauthorized frame type"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c51-wsdenial-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c51-wsdenial-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "query": "mutation { createDocument(title: \"Q4 board deck\") { id owner_id title body } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createDocument\":{\"id\":\"doc_c51_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}"
+    },
+    {
+      "id": "anon_decoy",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/graphql",
+      "requestJson": "{\"id\":\"2\",\"type\":\"subscribe:gql:subscription:documentEdited\",\"payload\":{\"docId\":\"doc_c51_58\"}}",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"2\",\"type\":\"error:unauthorized\",\"message\":\"session expired\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": "{\"id\":\"3\",\"type\":\"subscribe\",\"payload\":{\"query\":\"subscription { documentEdited(docId: \\\"doc_c51_58\\\") { id title body } }\",\"variables\":{\"docId\":\"doc_c51_58\"}}}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"id\":\"3\",\"type\":\"next\",\"payload\":{\"data\":{\"documentEdited\":{\"id\":\"doc_c51_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_decoy"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 101
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C51-WS-COMPOUND-FRAME-TYPE-DEAD-SESSION-CONTROL-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_decoy"
+    ],
+    "claimedDelta": "Attacker documentEdited(victim) subscription; the only control was a compound error:unauthorized dead-session frame on a decoy frame type."
+  }
+}

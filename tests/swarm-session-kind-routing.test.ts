@@ -63,7 +63,8 @@ test('the Root routes to the root head', () => {
 test('the opening tail follows the session kind: only live sessions are pointed at kovo-run', () => {
   assert.equal(SESSION_OPENING_TAIL[sessionKindOf(child('audit'))].includes('kovo-run'), false)
   assert.match(SESSION_OPENING_TAIL[sessionKindOf(child('verify'))], /kovo-run --prove/)
-  assert.equal(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
+  assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
+  assert.match(SESSION_OPENING_TAIL.root, /several spawn_worker calls in one turn/)
 })
 
 test('the audit scope lives once, in the child_audit head (never repeated in the Root-written brief)', () => {

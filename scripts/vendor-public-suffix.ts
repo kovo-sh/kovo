@@ -2,64 +2,92 @@
 /**
  * Regenerate the vendored Public Suffix List data used by src/server/public-suffix.ts.
  *
- * Usage: node scripts/vendor-public-suffix.ts [--source <url-or-path>]
+ * Usage: node scripts/vendor-public-suffix.ts [--source <url-or-path>] [--out <path>]
  *
  * Default source: https://publicsuffix.org/list/public_suffix_list.dat
+ * Default output: src/server/public-suffix-list.ts
  *
- * Output: src/server/public-suffix-list.ts — every ICANN + PRIVATE rule that contains a dot
- * or starts with `*`/`!`, IDN labels normalized to punycode, sorted for stable diffs. Plain
- * single-label TLDs are omitted because the PSL algorithm's implicit `*` default rule already
- * treats the last label as the suffix.
+ * Output: every ICANN + PRIVATE rule that contains a dot or starts with `*`/`!`, IDN labels
+ * normalized to punycode. Plain single-label TLDs are omitted because the PSL algorithm's
+ * implicit `*` default rule already treats the last label as the suffix. The upstream
+ * `===BEGIN PRIVATE DOMAINS===` section marker is preserved verbatim: ICANN rules come first
+ * (sorted), then the marker line, then PRIVATE rules (sorted), so the runtime reads section
+ * membership from the list itself. Fails closed when the upstream section markers are missing.
  *
  * Network is only used when this script is run; the build/runtime never fetches the list.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { domainToASCII } from 'node:url'
+import { domainToASCII, fileURLToPath } from 'node:url'
 
 const DEFAULT_SOURCE = 'https://publicsuffix.org/list/public_suffix_list.dat'
+const PRIVATE_MARKER = '===BEGIN PRIVATE DOMAINS==='
+const ICANN_MARKER = '===BEGIN ICANN DOMAINS==='
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const outputPath = resolve(repoRoot, 'src/server/public-suffix-list.ts')
 
-const sourceIndex = process.argv.indexOf('--source')
-const source = sourceIndex > 0 && process.argv[sourceIndex + 1] ? process.argv[sourceIndex + 1] : DEFAULT_SOURCE
+function argValue(flag: string): string | undefined {
+  const index = process.argv.indexOf(flag)
+  return index > 0 ? process.argv[index + 1] : undefined
+}
 
-const raw = /^https?:\/\//i.test(source)
-  ? await (await fetch(source)).text()
-  : readFileSync(resolve(process.cwd(), source), 'utf8')
+const source = argValue('--source') ?? DEFAULT_SOURCE
+const outArg = argValue('--out')
+const outputPath = outArg
+  ? resolve(process.cwd(), outArg)
+  : resolve(repoRoot, 'src/server/public-suffix-list.ts')
 
-const rules = new Set<string>()
+async function readSource(from: string): Promise<string> {
+  if (!/^https?:\/\//i.test(from)) return readFileSync(resolve(process.cwd(), from), 'utf8')
+  const response = await fetch(from)
+  if (!response.ok)
+    throw new Error(`vendor-public-suffix: ${from} returned HTTP ${response.status}`)
+  return response.text()
+}
+
+const raw = await readSource(source)
+const icann = new Set<string>()
+const privateRules = new Set<string>()
+let section: 'none' | 'icann' | 'private' = 'none'
 for (const rawLine of raw.split('\n')) {
   const line = rawLine.trim()
-  if (!line || line.startsWith('//')) continue
+  if (line.startsWith('//')) {
+    if (line.includes(ICANN_MARKER)) section = 'icann'
+    else if (line.includes(PRIVATE_MARKER)) section = 'private'
+    continue
+  }
+  if (!line) continue
   if (!line.includes('.') && !line.startsWith('*') && !line.startsWith('!')) continue
+  if (section === 'none')
+    throw new Error(`vendor-public-suffix: rule "${line}" precedes ${ICANN_MARKER}`)
   const exception = line.startsWith('!')
   const body = exception ? line.slice(1) : line
   const ascii = body
     .split('.')
-    .map(label => (label === '*' ? label : (domainToASCII(label) || label)))
+    .map(label => (label === '*' ? label : domainToASCII(label) || label))
     .join('.')
-  rules.add(`${exception ? '!' : ''}${ascii}`)
+  ;(section === 'icann' ? icann : privateRules).add(`${exception ? '!' : ''}${ascii}`)
+}
+if (section !== 'private' || privateRules.size === 0 || icann.size === 0) {
+  throw new Error(`vendor-public-suffix: source lacks ${ICANN_MARKER} / ${PRIVATE_MARKER} sections`)
 }
 
 const header = `// Public Suffix List (multi-label rules only) — vendored data, no code.
 //
-// Source: ${DEFAULT_SOURCE}
-// Retrieved: ${new Date().toISOString().slice(0, 10)} (ICANN + PRIVATE sections; every rule containing a dot or a
-// wildcard/exception marker). Plain single-label TLDs are omitted because the PSL
-// algorithm's implicit "*" default rule already treats the last label as the suffix.
-// IDN rules are normalized to punycode, matching WHATWG URL hostnames. Rules are
-// sorted for stable diffs. Regenerate by re-downloading the list and keeping every
-// non-comment rule that contains a dot or starts with "*" or "!".
+// Source: ${/^https?:\/\//i.test(source) ? source : DEFAULT_SOURCE}
+// Retrieved: ${new Date().toISOString().slice(0, 10)}. Keeps every rule containing a dot or a "*"/"!"
+// marker; plain single-label TLDs fall under the PSL implicit "*" default rule. IDN rules
+// are punycode (WHATWG URL hostnames). ICANN rules come first, then the upstream
+// "${PRIVATE_MARKER}" marker line, then PRIVATE rules; each section is sorted.
 //
 // The Public Suffix List is subject to the Mozilla Public License, v. 2.0.
 // A copy of the MPL is available at https://mozilla.org/MPL/2.0/.
 //
-// Consumed by src/server/public-suffix.ts (registrable-domain scoping for persona
-// credential flows). Do not edit by hand.
+// Generated by scripts/vendor-public-suffix.ts; consumed by src/server/public-suffix.ts.
+// Regenerate with: node scripts/vendor-public-suffix.ts [--source <url-or-path>]
+// Do not edit by hand.
 export const publicSuffixRules = \`
 `
 
-writeFileSync(outputPath, `${header}${[...rules].sort().join('\n')}\n\`\n`)
-console.log(`Wrote ${rules.size} rules to ${outputPath}`)
+const body = [...[...icann].sort(), PRIVATE_MARKER, ...[...privateRules].sort()].join('\n')
+writeFileSync(outputPath, `${header}${body}\n\`\n`)
+console.log(`Wrote ${icann.size} ICANN + ${privateRules.size} PRIVATE rules to ${outputPath}`)

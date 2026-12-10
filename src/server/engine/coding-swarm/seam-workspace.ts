@@ -20,6 +20,7 @@
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
 import { join } from 'node:path'
+import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type {
   RuntimeSandboxExecRequest,
@@ -103,6 +104,19 @@ async function execOnLease(
   }
 }
 
+/**
+ * UID-safe scratch permission flush, run inside the worker container (GNU find): only entries the container's own UID
+ * owns are widened (a host-written / foreign-UID entry is never chmod-ed: that was a guaranteed EPERM), a foreign
+ * directory the container cannot list is pruned instead of failing the walk, and an own directory missing owner bits
+ * is fixed one at a time BEFORE find descends into it (pre-order `\;`); every other own entry is batched (`+`).
+ * Symlinks are never operands (chmod would follow them out of the scratch), matching `chmod -R` traversal.
+ */
+const SCRATCH_HOST_FLUSH_COMMAND =
+  `u="$(id -u)"; find ${WORKER_SCRATCH_MOUNT_TARGET} ` +
+  '\\( -type d ! -user "$u" \\( ! -readable -o ! -executable \\) \\) -prune ' +
+  '-o -type d -user "$u" ! -perm -u=rwx -exec chmod u+rwX,g+rwX {} \\; ' +
+  '-o ! -type l -user "$u" -exec chmod u+rwX,g+rwX {} +'
+
 export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const { pool, runSignal, bump } = deps
   // `AbortSignal.any` is born aborted when the run signal already is, so a pre-aborted run never opens a lease or
@@ -177,7 +191,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         await held.then(l => l.release(broken)).catch(() => bump('workspace.lease_open_failed'))
     }
     // Non-root worker files (`mkdtemp` 0o700 TMPDIRs, spills) would otherwise stay unreadable / unsweepable by a
-    // different-UID host: while the sticky container is still up, widen the scratch to the owner + shared group.
+    // different-UID host: while the sticky container is still up, widen the scratch to the owner + shared group,
+    // bounded by the swarm's unwind flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`).
     const openScratchForHost = async (): Promise<boolean> => {
       const held = lease
       if (!held) return false
@@ -185,7 +200,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       if (!leased) return false
       const out = await execOnLease(
         leased,
-        { command: `chmod -R u+rwX,g+rwX ${WORKER_SCRATCH_MOUNT_TARGET}` },
+        { command: SCRATCH_HOST_FLUSH_COMMAND, timeoutMs: SWARM_DRAIN_FLUSH_GRACE_MS },
         new AbortController().signal, // never the (possibly aborted) lane signal; bounded by the shell deadline
         bump,
       )

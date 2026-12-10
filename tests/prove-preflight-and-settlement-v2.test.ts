@@ -170,7 +170,11 @@ function assertRejected(out: ProofScriptOutcome, label: string, code?: RegExp): 
     assert.match(out.reasonCode ?? '', code, `${label}: ${out.reasonCode} ${out.hint ?? ''}`)
 }
 
-const ROUTES = { routesOracle: () => true, listOracles: () => [] as const, tenantCount: 2 }
+const ROUTES = {
+  routesOracle: () => true,
+  oracleCapabilityStatus: () => ({ available: true as const }),
+  tenantCount: 2,
+}
 const lint = (script: string, oracle = 'csrf_bypass', mode?: string) =>
   lintProofScriptBeforeRun({ oracle, script, ...(mode ? { mode } : {}) }, ROUTES)
 

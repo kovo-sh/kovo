@@ -148,7 +148,7 @@ interface Target {
   sourceOnlyActions: number | null
   pairedActionRatio: number | null
   turnsTotal: number
-  turnSpendByTool: Array<{ tool: string; count: number }>
+  toolCallsByTool: Array<{ tool: string; count: number }>
   top3Rejections: Array<{ reasonCode: string; count: number }>
   ubCeiling: number | null
   triggers: string[]
@@ -179,8 +179,8 @@ describe('recall-death-map funnel extraction', () => {
     assert.equal(t.sourceOnlyActions, 162)
     assert.ok(t.triggers.includes('FUNNEL_CLIFF'))
     assert.deepEqual(t.cliffReasons, ['low_paired_action_ratio'])
-    assert.deepEqual(t.turnSpendByTool[0], { tool: 'run_sandbox_script', count: 40 })
-    assert.equal(t.turnSpendByTool.length, 3)
+    assert.deepEqual(t.toolCallsByTool[0], { tool: 'run_sandbox_script', count: 40 })
+    assert.equal(t.toolCallsByTool.length, 3)
     assert.equal(t.turnsTotal, 80)
   })
 

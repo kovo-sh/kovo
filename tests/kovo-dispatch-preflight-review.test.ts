@@ -7,7 +7,15 @@
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -212,6 +220,38 @@ describe('preflight review chain', () => {
     assert.match(
       text.join('\n'),
       /SILENT dispatch_rejections\(24h\): 1 — feat:preflight-review-failed@\S+ findings=2/,
+    )
+  })
+
+  test('preflight rejections go through THE dispatch-rejection writer (0700 dir, shared shape, never throws)', t => {
+    const s = setup(t)
+    // Worktree re-attach fails without spawning anything: the cheapest fail-closed path.
+    const noWorktree = { exists: () => false, spawnSync: () => ({ status: 1 }) }
+    const fresh = join(s.state, 'fresh', 'gate')
+    const env = { ...s.deps.env, KOVO_GATE_STATE_DIR: fresh }
+    const out = pr.runPreflightReviewChain(s.job, { ...s.deps, ...noWorktree, env })
+    assert.equal(out.detail, pr.PREFLIGHT_REVIEW_FAILED)
+    assert.equal(statSync(fresh).mode & 0o777, 0o700, 'state dir created 0700 like every rejection')
+    const file = join(fresh, sf.DISPATCH_REJECTIONS_FILE)
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    const rec = JSON.parse(readFileSync(file, 'utf8').trim())
+    assert.equal(rec.reason, pr.PREFLIGHT_REVIEW_FAILED)
+    assert.equal(rec.detail, 'worktree re-attach failed')
+    assert.equal(rec.branch, s.branch)
+    assert.deepEqual([rec.pid, rec.argvSummary, rec.streams], [process.pid, '', ['feat']])
+    assert.ok(
+      s.lines.includes(`[kovo-dispatch] DISPATCH_REJECTED stream=feat reason=${rec.reason}`),
+    )
+    assert.equal(sf.appendDispatchRejection, undefined, 'no second dispatch-rejections writer')
+    // An unwritable ledger is reported on the shared diagnostic line, never thrown to the caller.
+    const blocked = join(s.state, 'not-a-dir')
+    writeFileSync(blocked, '')
+    const blockedEnv = { ...s.deps.env, KOVO_GATE_STATE_DIR: blocked }
+    const again = pr.runPreflightReviewChain(s.job, { ...s.deps, ...noWorktree, env: blockedEnv })
+    assert.equal(again.ok, false)
+    assert.ok(
+      s.lines.some(l => l.includes('DISPATCH_REJECTION_LEDGER_WRITE_FAILED')),
+      s.lines.join('\n'),
     )
   })
 

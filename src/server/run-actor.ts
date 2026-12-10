@@ -505,8 +505,10 @@ export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase
         if (assigned.status === 'complete') reconciledStatus = 'complete'
         else if (assigned.status === 'failed') reconciledStatus = classifyWorkerErrorToStepStatus(assigned.outcome)
         else if (assigned.status === 'canceled') {
-          if (/Canceled by operator|Tier 3 approval/i.test(assigned.outcome ?? '')) reconciledStatus = 'canceled'
-          else { this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null }); updatedAnyStep = true }
+          // Operator / Tier 3 cancels persist the step's own terminal status (never `running`), so a canceled
+          // worker that still owns a `running` step was canceled out from under it: requeue the step.
+          this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null })
+          updatedAnyStep = true
         }
         if (reconciledStatus && isTerminalStepStatus(reconciledStatus)) {
           this.host.storage.updateChainStep(step.id, { status: reconciledStatus, assignedWorkerId: assigned.id })

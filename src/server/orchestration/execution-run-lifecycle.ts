@@ -208,12 +208,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     })
     actor.registerResource('lab:stop', {
       holdIn: ['running', 'paused', 'budget_paused', 'waiting'],
-      dispose: async () => {
-        if (!this.startedLabRuns.has(runId) && !this.startedLabHandles.has(runId)) return
-        this.startedLabRuns.delete(runId)
-        this.startedLabHandles.delete(runId)
-        await this.labRunner.stopLabTarget(runId).catch(() => undefined)
-      },
+      dispose: () => this.stopRunLabTarget(runId),
     })
     const evictWarmPool = async (kind: string) => {
       await settleOrReportAsync(
@@ -316,6 +311,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
         )
       }
       this.evictCapabilityVault(runId)
+      await this.stopRunLabTarget(runId)
       await this.cleanupRunState(runId)
       try {
         this.canaryBroker.unsubscribeRun(runId)
@@ -538,7 +534,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
         /* ignore */
       }
     }
-    const labRunIds = [...new Set([...this.startedLabRuns, ...this.startedLabHandles.keys()])]
+    const labRunIds = this.runState.runIds()
     this.runState.clear({
       onDetLeadConsumedIds: ids => {
         for (const factId of ids) this.detLeadConsumed.delete(factId)
@@ -550,7 +546,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     if (this.ownsLabRunner) {
       await this.labRunner.stopAll().catch(() => undefined)
     } else {
-      await Promise.allSettled(labRunIds.map(runId => this.labRunner.stopLabTarget(runId)))
+      await Promise.allSettled(labRunIds.map(runId => this.stopRunLabTarget(runId)))
     }
     await this.canaryBroker.stopListener().catch(() => undefined)
     const releaseGuard = this.releaseRejectionGuard
@@ -562,8 +558,23 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     }
   }
 
+  /** The run's live lab target; LabRunner's per-run record is the single source of truth (no shadow copy). */
   getLabTargetHandle(runId: string): LabTargetHandle | undefined {
-    return this.startedLabHandles.get(runId)
+    return this.labRunner.getTarget(runId)
+  }
+
+  /**
+   * Idempotent run-end lab teardown over LabRunner's per-run record. A boot in flight is left alone: its
+   * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
+   */
+  private async stopRunLabTarget(runId: string): Promise<void> {
+    if (this.labRunner.supervisor.isBooting(runId) || !this.labRunner.getTarget(runId)) return
+    await settleOrReportAsync(
+      runId,
+      'lab.stop',
+      () => this.labRunner.stopLabTarget(runId),
+      (id, k, m, d) => this.safeEvent(id, k, m, d),
+    )
   }
 
   /**

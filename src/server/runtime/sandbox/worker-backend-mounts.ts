@@ -57,8 +57,6 @@ const scratchMounted = channel('sandbox.dood_scratch_mounted')
 export const WORKER_SCRATCH_MOUNT_TARGET = MOUNTS.scratch.target
 /** Container path of the run-shared, host-written plane (`KOVO_SHARED`): wire index + archived page bundles. */
 export const WORKER_SHARED_MOUNT_TARGET = MOUNTS.shared.target
-/** Container path of the generated proof-script SDK (`KOVO_SDK`): the shared plane's `kovo-sdk/`, read-only. */
-export const WORKER_SDK_MOUNT_TARGET = MOUNTS.sdk.target
 /** Subdirectory of the run-shared plane holding the generated SDK docs (also mounted at `/kovo-sdk`). */
 export const RUN_SHARED_SDK_DIRNAME = 'kovo-sdk'
 /** Directory name of the run-shared plane under the run scratch root (sibling of every `ws-*`, never nested). */
@@ -121,6 +119,30 @@ function mountableRunScratchRoot(env: NodeJS.ProcessEnv, runScratchDir: string):
   return ensureRunScratchRoot(runScratchDir)
 }
 
+/** Host custody precondition shared by the scratch and shared planes: root, UID 10001, or a shared worker group. */
+function workerCustody(env: NodeJS.ProcessEnv, what: string) {
+  const uid = process.getuid?.()
+  const sharedGid = resolveWorkerSharedGid(env)
+  if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
+    throw new Error(`${what} requires UID 10001 or a shared worker group.`)
+  }
+  return { uid, sharedGid }
+}
+
+/** Live-dir registration of one plane root: a persistent root's `cleanup()` only unregisters it. */
+function liveScratchRoot(root: string, persistent: boolean) {
+  const liveScratchDirs = liveStagedScratchDirRegistry()
+  const remove = () => {
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } finally {
+      liveScratchDirs.delete(root)
+    }
+  }
+  const cleanup = persistent ? () => void liveScratchDirs.delete(root) : remove
+  return { remove, cleanup, register: () => void liveScratchDirs.add(root) }
+}
+
 /**
  * Own the backing tree separately from the RPC directory, which the worker can only see read-only. With a mountable
  * `runScratchDir` the tree is a fresh `<runScratchDir>/ws-*` that `cleanup()` only unregisters (`persistent: true`):
@@ -128,11 +150,7 @@ function mountableRunScratchRoot(env: NodeJS.ProcessEnv, runScratchDir: string):
  * session / temp dir that `cleanup()` removes.
  */
 export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: string) {
-  const uid = process.getuid?.()
-  const sharedGid = resolveWorkerSharedGid(env)
-  if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
-    throw new Error('Worker scratch requires UID 10001 or a shared worker group.')
-  }
+  const { uid, sharedGid } = workerCustody(env, 'Worker scratch')
   const runRoot = runScratchDir === undefined ? null : mountableRunScratchRoot(env, runScratchDir)
   const root = realpathSync(
     runRoot !== null
@@ -143,15 +161,7 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: 
   )
   const persistent = runRoot !== null
   const scratchDir = join(root, 'scratch')
-  const liveScratchDirs = liveStagedScratchDirRegistry()
-  const remove = () => {
-    try {
-      rmSync(root, { recursive: true, force: true })
-    } finally {
-      liveScratchDirs.delete(root)
-    }
-  }
-  const cleanup = persistent ? () => void liveScratchDirs.delete(root) : remove
+  const { remove, cleanup, register } = liveScratchRoot(root, persistent)
   try {
     chmodSync(root, 0o700)
     // Precreate the spill and explore-archive directories so a host with a different UID can unlink worker-owned
@@ -165,7 +175,7 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: 
         chmodSync(dir, 0o2770)
       }
     }
-    liveScratchDirs.add(root)
+    register()
     return { scratchDir, cleanup, persistent }
   } catch (error) {
     remove()
@@ -183,11 +193,7 @@ export function prepareStickyScratchDir(env: NodeJS.ProcessEnv, runScratchDir?: 
  * `0o2750`) so the read-only mount validation (`resolvePrivateWorkerDir`) accepts it.
  */
 export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: string) {
-  const uid = process.getuid?.()
-  const sharedGid = resolveWorkerSharedGid(env)
-  if (uid !== 0 && uid !== WORKER_UID && sharedGid === null) {
-    throw new Error('Worker shared plane requires UID 10001 or a shared worker group.')
-  }
+  const { uid, sharedGid } = workerCustody(env, 'Worker shared plane')
   const runRoot = runScratchDir === undefined ? null : mountableRunScratchRoot(env, runScratchDir)
   let root: string
   if (runRoot !== null) {
@@ -203,15 +209,7 @@ export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: stri
     )
   }
   const persistent = runRoot !== null
-  const liveScratchDirs = liveStagedScratchDirRegistry()
-  const remove = () => {
-    try {
-      rmSync(root, { recursive: true, force: true })
-    } finally {
-      liveScratchDirs.delete(root)
-    }
-  }
-  const cleanup = persistent ? () => void liveScratchDirs.delete(root) : remove
+  const { remove, cleanup, register } = liveScratchRoot(root, persistent)
   try {
     if (uid === 0) {
       chownSync(root, WORKER_UID, WORKER_UID)
@@ -222,7 +220,7 @@ export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: stri
     } else chmodSync(root, 0o750)
     // Every plane carries its SDK dir, so every workspace mounting the plane also mounts `/kovo-sdk`.
     mkdirShared(join(root, RUN_SHARED_SDK_DIRNAME))
-    liveScratchDirs.add(root)
+    register()
     return { sharedDir: root, cleanup, persistent }
   } catch (error) {
     if (!persistent) remove()
@@ -357,14 +355,14 @@ function resolveSdkMountArgs(shared: string, env: NodeJS.ProcessEnv): string[] {
   if (!st.isDirectory() || !isWithinDir(shared, resolved) || resolved === shared) {
     throw new Error('Worker SDK mount must be a real directory inside the shared plane.')
   }
-  return [...toMountArg(MOUNTS.sdk, resolved, env), '--env', `KOVO_SDK=${WORKER_SDK_MOUNT_TARGET}`]
+  return [...toMountArg(MOUNTS.sdk, resolved, env), '--env', `KOVO_SDK=${MOUNTS.sdk.target}`]
 }
 
 /**
  * Validate a host `reposDir` (no NUL/comma/newline, existing directory) and return its realpath, or `null` when it is
- * unset or absent. Shared by the `/repos` mount builder and the facade's staged `prepareReposMount`.
+ * unset or absent. Shared by the `/repos` mount builder and the staged `prepareReposMount`.
  */
-export function resolveExistingReposDir(reposDir: string | undefined): string | null {
+function resolveExistingReposDir(reposDir: string | undefined): string | null {
   if (!reposDir) return null
   if (/[\0,\r\n]/.test(reposDir)) {
     throw new Error('Invalid repository mount path.')

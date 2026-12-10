@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { resolveDataAccessObligationScanBudgets, type DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
 import ts from 'typescript'
-import { unwrapHandler } from './sink-callgraph-binder.ts'
+import { unwrapHandler } from './privilege-tier-lattice.ts'
 
 /** One ORM data-access site (input to the query-scoping sibling diff, `engine/sibling-guard-diff.ts#diffOrmQueryScoping`). */
 export interface OrmAccessSite {

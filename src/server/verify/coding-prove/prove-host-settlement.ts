@@ -27,6 +27,7 @@ import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import {
   adoptedVictimBinding,
+  adoptGetFallbackBinding,
   bindMutationCanary,
   bindVictimCanary,
   formattedVictimBinding,
@@ -174,13 +175,21 @@ async function settleTenancy(
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = (input.mode ?? 'read') as TenancyCanaryMode
   if (mode === 'secondary_fk_write') return settleSecondaryFk(core, state, pathTemplate)
-  const victimMint = bindVictimCanary(state.canaries, state.exchanges)
+  const seedMint = bindVictimCanary(state.canaries, state.exchanges)
+  // Read: an owner-GET `kovo.adopt` binds the baseline id when the seed mint's create returned no bindable id.
+  const adoptGet =
+    seedMint && mode === 'read'
+      ? adoptGetFallbackBinding(state.exchanges, state.bindings.adopted, seedMint)
+      : null
+  if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
+  const victimMint = adoptGet ? undefined : seedMint
   // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
   const baseline =
-    victimMint || mode !== 'read'
+    adoptGet ??
+    (victimMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
-        formattedVictimBinding(state.canaries, state.exchanges))
+        formattedVictimBinding(state.canaries, state.exchanges)))
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -228,6 +237,8 @@ async function settleTenancy(
     { mode, canary: victimMint ? victimCanary : null },
   )
   if (beforeReadBasis === 'canary') core.onCounter?.('coding_prove.before_read.canary_matched')
+  if (beforeReadBasis === 'create_reanchored')
+    core.onCounter?.('coding_prove.tenancy.before_read_anchored')
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = state.exchanges.filter(
