@@ -423,6 +423,7 @@ describe('hosted (arena) runtime wires the same sticky workspace', () => {
       assert.equal(closedSessions, 1)
     } finally {
       rt.dispose()
+      server.closeAllConnections()
       await new Promise(r => server.close(r))
     }
   })

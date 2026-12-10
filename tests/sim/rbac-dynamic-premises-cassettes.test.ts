@@ -66,6 +66,7 @@ async function startLoopbackApp(
   t.after(
     () =>
       new Promise<void>(resolve => {
+        server.closeAllConnections()
         server.close(() => resolve())
       }),
   )

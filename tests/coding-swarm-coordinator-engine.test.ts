@@ -229,6 +229,8 @@ const runEngine = (
     target: `${ORIGIN}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: agents },
+    // Bounded horizon: a stalled scripted loop aborts in seconds instead of hanging the file timeout.
+    signal: AbortSignal.timeout(20_000),
     ...cfg,
   }) as Promise<CoordinatorEngineResult>
 
@@ -566,8 +568,12 @@ describe('coding-swarm-coordinator registration', () => {
   }
   const spawnNode = (args: readonly string[]) =>
     new Promise<{ code: number; stdout: string; stderr: string }>(done =>
-      execFile(process.execPath, args, { cwd: ROOT_DIR, env: env() }, (err, stdout, stderr) =>
-        done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }),
+      execFile(
+        process.execPath,
+        args,
+        { cwd: ROOT_DIR, env: env(), timeout: 20_000, killSignal: 'SIGKILL' },
+        (err, stdout, stderr) =>
+          done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }),
       ),
     )
 

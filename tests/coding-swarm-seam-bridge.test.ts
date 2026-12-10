@@ -1583,6 +1583,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       assert.deepEqual(follow.returnValue, [302, 200])
     } finally {
       rt.dispose()
+      srv.closeAllConnections()
       await new Promise<void>(resolve => srv.close(() => resolve()))
     }
   })
@@ -1611,6 +1612,7 @@ describe('coding swarm seam bridge: hosted prove telemetry and repo shell', () =
       assert.equal(rt.counters()['kernel.prove_calls'], 1)
     } finally {
       rt.dispose()
+      srv.closeAllConnections()
       await new Promise<void>(resolve => srv.close(() => resolve()))
     }
   })
@@ -1690,6 +1692,7 @@ describe('coding swarm seam bridge: hosted exact-scrub needles', () => {
       assert.ok(!text.includes(bare) && !text.includes(sid), 'no persona credential fragment leaks')
     } finally {
       rt.dispose()
+      srv.closeAllConnections()
       await new Promise<void>(resolve => srv.close(() => resolve()))
     }
   })
