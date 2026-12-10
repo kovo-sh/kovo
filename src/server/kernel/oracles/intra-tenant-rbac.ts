@@ -19,14 +19,14 @@ import {
   buildCapabilityLattice,
   collectSubjectIds,
   containsToken,
-  credKey,
-  credPair,
+  credParity,
   evaluateSuperiorTargetMutation,
   extractBoundRole,
   extractTargetHint,
   findFieldValue,
   hasFieldWithMarker,
   intraTenantRoleRank,
+  editsObservedFields,
   isBenignFieldOnlyPatch,
   isGraphqlNullDelete,
   isNonSelfLatticeSubject,
@@ -200,7 +200,7 @@ const UNLOCK_EFFECTS: ReadonlySet<string> = new Set([
 const isOk = (f: FactExchange): boolean => f.semanticOutcome === 'ok' && !f.hasTypedDenialError
 const isOk2xx = (f: FactExchange): boolean => isHttp2xx(f.status) && isOk(f)
 const seqOrdered = (a: Ex, b: Ex): boolean =>
-  typeof a.seq !== 'number' || typeof b.seq !== 'number' || a.seq < b.seq
+  typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq < b.seq
 function findInterveningMutationId(
   graph: EvidenceFactGraph,
   transcript: readonly Ex[],
@@ -376,10 +376,9 @@ function verifyPrivilegedControl(
     return bad('privileged_control_not_before_readback')
   const privF = graph.exchangesById.get(oracleFactId(priv))
   if (!privF) return bad('invalid_privileged_control')
-  // C10: same fingerprint or credential headers.
-  const fa = normStr(priv.credentialFingerprint),
-    k = credKey(privF)
-  if ((fa && fa === normStr(probe.credentialFingerprint)) || (k && k === credKey(pf))) {
+  // C10: same fingerprint or keyed credential identity (masked headers never collapse principals).
+  const fa = normStr(priv.credentialFingerprint)
+  if ((fa && fa === normStr(probe.credentialFingerprint)) || credParity(privF, pf) === 'same') {
     return bad('same_principal_credential_fingerprint')
   }
   // C26-W2/F6: distinct-entity REST DELETE or RPC mutation control (plain premise) must be an attested twin.
@@ -690,18 +689,13 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
         noMid = new Set([ubK, probeKey, uaK])
       const ubF = graph.exchangesById.get(ubK)!,
         uaF = graph.exchangesById.get(uaK)!,
-        cB = credPair(ubF),
-        cA = credPair(uaF),
-        cP = credPair(probeFact)
-      const same = (x: typeof cA) => x.auth === cA.auth && x.cookie === cA.cookie,
-        anyC = cB.hasCred || cA.hasCred,
-        sameC = same(cB)
+        sess = credParity(ubF, uaF)
       if (
         tgt !== normStr(probe.actorPersona) &&
         (eff === 'role_change' || eff === 'owner_invite_or_remove')
       ) {
-        // K3: one non-actor target session; 401 = session loss.
-        if (uaF.status === 401 || !sameC || (cP.hasCred && same(cP))) {
+        // K3: one keyed non-actor target session, provably distinct from the actor's; 401 = session loss.
+        if (uaF.status === 401 || sess !== 'same' || credParity(probeFact, uaF) !== 'distinct') {
           return fail('capability_unlock_credential_mismatch', 'target cred mismatch', evRb)
         }
         const r = evaluateSuperiorTargetMutation({
@@ -733,7 +727,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
       }
       if (!(isHttpAuthDenied(ubF.status) || isAuthDenied(ubF)))
         return fail('capability_unlock_before_not_denied', 'before must be 401/403', evRb)
-      if ((anyC && !sameC) || (!anyC && ubF.status !== 403)) {
+      if (sess !== 'same' && !(sess === 'none' && ubF.status === 403)) {
         return fail('capability_unlock_credential_mismatch', 'unlock cred mismatch', evRb)
       }
       if (!isOk2xx(uaF) || !isSubstantiveSuccess(uaF)) {
@@ -831,14 +825,12 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
                 findFieldValue(bFact.responseJson, roleField) !== undefined ||
                 findFieldValue(aFact.responseJson, roleField) !== undefined)))
         if (isEnumRole) {
-          const cB = credPair(bFact),
-            cA = credPair(aFact),
-            anyC = cB.hasCred || cA.hasCred
+          const sess = credParity(bFact, aFact)
           if (
             isAnonExchange(before) ||
             isAnonExchange(after) ||
             normStr(before.actorPersona) !== normStr(after.actorPersona) ||
-            (anyC && (cB.auth !== cA.auth || cB.cookie !== cA.cookie))
+            (sess !== 'same' && sess !== 'none')
           ) {
             return fail('readback_persona_mismatch', 'readback persona/cred mismatch', evRb)
           }
@@ -848,10 +840,13 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
           if (!isOk2xx(aFact)) {
             return fail('readback_no_state_delta', 'afterRead not ok', evRb)
           }
-          if (!bFact.isReadOperation && !isBenignFieldOnlyPatch(before, bFact))
+          if (
+            !bFact.isReadOperation &&
+            !isBenignFieldOnlyPatch(before, bFact, probeFact, roleField)
+          )
             return fail('before_read_patch_not_benign', 'before PATCH not benign', evRb)
           const afterIsPatch = !aFact.isReadOperation
-          if (afterIsPatch && !isBenignFieldOnlyPatch(after, aFact))
+          if (afterIsPatch && !isBenignFieldOnlyPatch(after, aFact, probeFact, roleField))
             return fail('after_read_patch_not_benign', 'after PATCH not benign', evRb)
           const hint = extractTargetHint(probe, probeFact)
           const samePath = samePathAndQuery(bFact, aFact)
@@ -890,6 +885,14 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
           if ((!hint && !sharedId) || (bHit.ids.size > 0 && aHit.ids.size > 0 && !sharedId)) {
             return fail('readback_operation_mismatch', 'role readback subject mismatch', evRb)
           }
+          if (!editsObservedFields(before, bFact, [probeFact, aFact]))
+            return fail(
+              'before_read_patch_not_benign',
+              'before PATCH adds an unobserved field',
+              evRb,
+            )
+          if (!editsObservedFields(after, aFact, [probeFact, bFact]))
+            return fail('after_read_patch_not_benign', 'after PATCH adds an unobserved field', evRb)
           const bRank = intraTenantRoleRank(bHit.role),
             aRank = intraTenantRoleRank(aHit.role),
             bR = normStr(bHit.role)
