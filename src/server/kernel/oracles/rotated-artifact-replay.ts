@@ -566,6 +566,8 @@ export function evaluateRotatedArtifactReplayOracle(
     (bogus.transport === 'rest' || bogus.operationKey === redeem1.operationKey) &&
     r1bCmp.sameKeys &&
     r1bCmp.diffs.length > 0 &&
+    // Every X carrier must be swapped: a control still sending real X (e.g. nonce-only swap) proves no validation.
+    !requestCarriesValue(bogus, artifact) &&
     r1bCmp.diffs.every(
       d =>
         slotMatchesArtifact(d.key, d.a, artifact) &&

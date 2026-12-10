@@ -484,6 +484,7 @@
     "r305-rar-minted-credential-not-live-fp",
     "r305-rar-replay-not-fresh-mint-fp",
     "r305-rar-review-ambient-live-credential-fp",
+    "r305-rar-review-nonce-only-bogus-diff-fp",
     "r305-rar-review-throttled-bogus-control-fp",
     "r305-rar-rotation-not-declared-fp"
   ],

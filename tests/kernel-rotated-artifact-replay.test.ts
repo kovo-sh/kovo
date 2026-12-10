@@ -469,6 +469,21 @@ test('bogus control pairing keeps per-request nonce headers: stale CSRF/idempote
   expectRej(run(dropped), 'bogus_control_not_paired')
 })
 
+test('bogus control pairing: a control that still sends real X in any slot (partial swap) rejects', () => {
+  // X carried twice (body + header); bogus must swap every carrier, not just one (nonce or plain header).
+  for (const hdr of ['idempotency-key', 'x-refresh-token'] as const) {
+    const dual = baseExs().map(e =>
+      e.exchangeId === 'redeem1' || e.exchangeId === 'redeem2'
+        ? { ...e, requestHeaders: { ...e.requestHeaders, [hdr]: ART_X } }
+        : e,
+    )
+    const full = patch(dual, 'bogus', { h: { authorization: ALICE_AUTH, [hdr]: BOGUS } })
+    assert.equal(run(full).confirmed, true, `${hdr}: full-swap twin must confirm`)
+    const partial = patch(full, 'bogus', { q: { token: ART_X } })
+    expectRej(run(partial), 'bogus_control_not_paired')
+  }
+})
+
 interface CorpusDoc {
   id: string
   side: string
@@ -546,6 +561,7 @@ const REQUIRED_PINS: readonly (readonly [string, string])[] = [
   ['r305-rar-review-ambient-live-credential-fp', 'minted_credential_not_live'],
   ['r305-rar-review-throttled-bogus-control-fp', 'artifact_not_validated'],
   ['r305-rar-bogus-csrf-confound-fp', 'bogus_control_not_paired'],
+  ['r305-rar-review-nonce-only-bogus-diff-fp', 'bogus_control_not_paired'],
 ]
 
 test('parity corpus r305-rar-*.json: all rejecting FP bypass pins reject at their exact kernel stage', () => {
