@@ -43,7 +43,7 @@
  * CLI:
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
- *        [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+ *        [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
  *        [--min-headroom <ratio>]   (admission floor override, 0..1; default: the job's admissionFloor tier)
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
@@ -375,14 +375,16 @@ export function admissionFloor(jobKind) {
  * Pick the node for one job (pool-headroom selectNodeForProfile + pool-placement-spread rank-only spread).
  * `poolState` is probePool()'s
  * result (or its `nodes` array); `inflightByNode` maps node name -> { cores, ramGb, jobs } already scheduled there
- * (see inflightLoad / pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
+ * (pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
  * `opts.minHeadroom` defaults to the job's admission tier (`admissionFloor`); an explicit value overrides it.
+ * `opts.profile` replaces the kind's cost profile (pool-daemon per-request cores/ramGb) while `jobKind` stays the
+ * string that drives the gate-priority tier, coordinator reserve and benchmark aversion.
  */
 export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode = {}, opts = {}) {
-  const { requiredCap, minHeadroom = admissionFloor(jobKind), ...rest } = opts
+  const { requiredCap, minHeadroom = admissionFloor(jobKind), profile = resolveProfile(jobKind), ...rest } = opts
   const { capable, rejected } = partitionByCapability(Array.isArray(poolState) ? poolState : poolState?.nodes ?? [], requiredCap)
   const tiered = { ...rest, minHeadroom }
-  const pick = (ns) => selectWithPlacementSpread(ns, resolveProfile(jobKind), jobKind, inflightByNode, tiered) // rank-only spread
+  const pick = (ns) => selectWithPlacementSpread(ns, profile, jobKind, inflightByNode, tiered) // rank-only spread
   const base = pick(capable)
   // Gate kinds score `local` minus its coordinator reserve (non-pool cores) against every admitted remote.
   const d = GATE_PRIORITY_JOB_KINDS.includes(jobKind) ? scoreGatePlacement(capable, base, inflightByNode, pick) : base
@@ -692,6 +694,16 @@ export function buildRemoteJobScript({
   return lines.join('\n')
 }
 
+/**
+ * Best-effort removal of a run's remote 0700 temp dir. The local caller owns the dir from preflight until the remote
+ * script launches (its trap owns it from then on), so bundle / seed / pre-stream failures never leak it.
+ */
+function removeRemoteTmp({ host, remoteTmp, sshTimeoutMs, sshBin, execCmd, env }) {
+  const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
+  const args = ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(remoteTmp)}`]
+  return execCmd(sshBin, args, { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS })
+}
+
 async function prepareAndShipBundle({
   host,
   repoDir,
@@ -701,7 +713,6 @@ async function prepareAndShipBundle({
   runId,
   localTmp,
   sshTimeoutMs,
-  sshBin,
   scpBin,
   execCmd,
   env,
@@ -761,14 +772,7 @@ async function prepareAndShipBundle({
       ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', bundlePath, `${host}:${preflight.remoteTmp}/in.bundle`],
       { env },
     )
-    if (scpRes.code !== 0) {
-      await execCmd(
-        sshBin,
-        ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(preflight.remoteTmp)}`],
-        { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS },
-      )
-      return { error: 'scp_failed', detail: scpRes.stderr || scpRes.error }
-    }
+    if (scpRes.code !== 0) return { error: 'scp_failed', detail: scpRes.stderr || scpRes.error }
     return { hasBundle: true, hasBaseRef: includeBaseRef, bundleMode: prereq ? 'incremental' : 'full' }
   } finally {
     for (const ref of createdRefs) {
@@ -858,6 +862,8 @@ export async function runRemoteGate({
 
   const runId = deps.runId ?? `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
   const localTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-gate-'))
+  const rmIo = { host, remoteTmp: preflight.remoteTmp, sshTimeoutMs, sshBin, execCmd, env }
+  let cleanRemoteTmp = true // owned locally until the gate script (and its trap) launches
   try {
     const shipped = await prepareAndShipBundle({
       host,
@@ -868,7 +874,6 @@ export async function runRemoteGate({
       runId,
       localTmp,
       sshTimeoutMs,
-      sshBin,
       scpBin,
       execCmd,
       env,
@@ -908,6 +913,7 @@ export async function runRemoteGate({
     })
     let tscOut = false
     const onStderrLine = (line) => line.startsWith(REMOTE_TSC_OUT_MARKER) && (tscOut = true)
+    cleanRemoteTmp = false
     const runRes = await streamCmd(
       sshBin,
       ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', ...SSH_KEEPALIVE_OPTS, '--', host, gateScript],
@@ -916,9 +922,7 @@ export async function runRemoteGate({
     if (tscOut) {
       // Green gate kept its temp dir for the buildinfo pull-back: promote it, then always remove the remote dir.
       const seed = await pullBackTscSeed(seedIo, targetSha, baseRef)
-      const rmTmp = `rm -rf ${shellQuote(preflight.remoteTmp)}`
-      const sshOpts = ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, rmTmp]
-      await execCmd(sshBin, sshOpts, { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS })
+      await removeRemoteTmp(rmIo)
       const why = seed.reason ? ` reason=${seed.reason}` : ''
       stderr?.write?.(`[pool-scheduler] remote gate tsc buildinfo: promoted=${seed.promoted}${why} file=${seed.file}\n`)
     }
@@ -950,6 +954,7 @@ export async function runRemoteGate({
       error: runRes.error,
     }
   } finally {
+    if (cleanRemoteTmp) await removeRemoteTmp(rmIo)
     rmSync(localTmp, { recursive: true, force: true })
   }
 }
@@ -1030,7 +1035,7 @@ export async function runRemoteJob({
 
   const runId = deps.runId ?? `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
   const localTmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-remote-job-'))
-  let remoteTmpKept = false
+  let cleanRemoteTmp = true // owned locally until the job script launches; again after a successful pull-back
   const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
   const signalArgs = (tmp) => ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, buildRemoteCmdSignalScript(tmp)]
   const signalTimeoutMs = sshTimeoutMs + SSH_KILL_GRACE_MS + REMOTE_SIGNAL_PID_WAIT_MS
@@ -1047,7 +1052,6 @@ export async function runRemoteJob({
       runId,
       localTmp,
       sshTimeoutMs,
-      sshBin,
       scpBin,
       execCmd,
       env,
@@ -1085,6 +1089,7 @@ export async function runRemoteJob({
     })
     let outSha = null
     if (rescue.signal) return { ok: false, exitCode: remoteJobExitCode(0, rescue.signal), host, baseSha, reason: 'job_failed' }
+    cleanRemoteTmp = false
     const runRes = await streamCmd(
       sshBin,
       ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', ...SSH_KEEPALIVE_OPTS, '--', host, jobScript],
@@ -1114,38 +1119,32 @@ export async function runRemoteJob({
     if (!outSha) return fail ? { ...base, ...fail, error: runRes.error ?? rescue.signal }
       : { ...base, ok: true, exitCode: 0, reason: 'pass' }
 
-    remoteTmpKept = true
+    // The remote trap already deleted the job's refs: out.bundle is the ONLY copy of its commits. Retry the
+    // pull-back once; if it still fails, KEEP the remote dir and hand back its bundle path for manual recovery.
     const outBundle = join(localTmp, 'out.bundle')
-    const pullScp = await execCmd(
-      scpBin,
-      ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', `${host}:${preflight.remoteTmp}/out.bundle`, outBundle],
-      { env },
-    )
-    if (pullScp.code !== 0) {
-      stderr?.write?.(`[pool-scheduler] failed to scp output bundle from ${host}: ${pullScp.stderr || pullScp.error}\n`)
-      return { ...base, ok: false, exitCode: 1, reason: 'pull_bundle_failed', error: pullScp.stderr || pullScp.error }
+    const remoteBundle = `${host}:${preflight.remoteTmp}/out.bundle`
+    const outRef = `+refs/kovo-out/${runId}:refs/heads/${destBranch}`
+    const scpArgs = ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', remoteBundle, outBundle]
+    const fetchArgs = ['-C', repoDir, 'fetch', '--quiet', '--no-tags', '--force', outBundle, outRef]
+    let pull
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const scp = await execCmd(scpBin, scpArgs, { env })
+      pull = scp.code === 0 ? { step: 'fetch', res: await execCmd('git', fetchArgs, { env }) } : { step: 'scp', res: scp }
+      if (pull.res.code === 0) break
+      const why = pull.res.stderr || pull.res.error
+      say(`[pool-scheduler] pull-back ${pull.step} attempt ${attempt}/2 failed for ${destBranch} from ${host}: ${why}`)
     }
-    const fetchRes = await execCmd(
-      'git',
-      ['-C', repoDir, 'fetch', '--quiet', '--no-tags', '--force', outBundle, `+refs/kovo-out/${runId}:refs/heads/${destBranch}`],
-      { env },
-    )
-    if (fetchRes.code !== 0) {
-      stderr?.write?.(`[pool-scheduler] failed to import remote branch ${destBranch} from bundle: ${fetchRes.stderr || fetchRes.error}\n`)
-      return { ...base, ok: false, exitCode: 1, reason: 'pull_bundle_failed', error: fetchRes.stderr || fetchRes.error }
+    if (pull.res.code !== 0) {
+      say(`[pool-scheduler] REMOTE_BUNDLE_KEPT ${remoteBundle} (recover: scp it here, then git fetch <bundle> ${outRef})`)
+      return { ...base, ok: false, exitCode: 1, reason: 'pull_bundle_failed', error: pull.res.stderr || pull.res.error, remoteBundle }
     }
+    cleanRemoteTmp = true
     const rescued = fail ? ` rescued_exit=${fail.exitCode}` : ''
     stderr?.write?.(`[pool-scheduler] REMOTE_PULL host=${host} branch=${destBranch} sha=${outSha.slice(0, 8)}${rescued}\n`)
     return { ok: true, exitCode: 0, ...base, resultSha: outSha, resultBranch: destBranch, reason: 'pass', ...fail }
   } finally {
     unlisten()
-    if (remoteTmpKept) {
-      await execCmd(
-        sshBin,
-        ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(preflight.remoteTmp)}`],
-        { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS },
-      )
-    }
+    if (cleanRemoteTmp) await removeRemoteTmp({ host, remoteTmp: preflight.remoteTmp, sshTimeoutMs, sshBin, execCmd, env })
     rmSync(localTmp, { recursive: true, force: true })
   }
 }
@@ -1157,7 +1156,7 @@ export async function runRemoteJob({
 export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
-      [--lease-pid <pid>] [--lease-ttl-ms <ms>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
+      [--lease-pid <pid>] [--node-name <name>] [--exclude-node <name>] [--require-cap <cap>]
       [--min-headroom <ratio>]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
@@ -1206,7 +1205,6 @@ export function parseCliArgs(argv) {
     noLease: false,
     dryRun: false,
     leasePid: undefined,
-    leaseTtlMs: undefined,
     leaseId: undefined,
     requiredCap: undefined,
     minHeadroom: undefined,
@@ -1225,11 +1223,10 @@ export function parseCliArgs(argv) {
     else if (flag === '--no-lease') opts.noLease = true
     else if (flag === '--dry-run') opts.dryRun = true
     else if (flag === '--lease-id') opts.leaseId = take()
-    else if (flag === '--lease-pid' || flag === '--lease-ttl-ms') {
+    else if (flag === '--lease-pid') {
       const v = take()
       if (!/^[1-9]\d{0,9}$/.test(v)) throw new PoolConfigError(`${flag} must be a positive integer (got "${v}")`)
-      if (flag === '--lease-pid') opts.leasePid = Number(v)
-      else opts.leaseTtlMs = Number(v)
+      opts.leasePid = Number(v)
     }
     else if (flag === '--job') opts.job = take()
     else if (flag === '--host') opts.host = take()
@@ -1347,10 +1344,12 @@ let memoryLeaseStore = null
  * `--exclude-node` drops one (name or ssh host; bisect pins / sibling retries). `--min-headroom` replaces the job's
  * admission floor inside the same transaction (a pinned pick that only has to beat a caller-measured bar, e.g. the
  * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
- * process-local memory store; a ledger error is a `lease_ledger_unavailable` wait, never a lease-less placement.
+ * process-local memory store; a ledger I/O error (a coded fs / lock-busy error) is a `lease_ledger_unavailable` wait,
+ * never a lease-less placement. Any other throw (a TypeError, an unknown job kind) is a bug: it propagates, so a
+ * polling caller fails instead of waiting forever.
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
-  const { job, dryRun = false, noLease = false, leasePid, leaseTtlMs: ttlOverride, nodeName, excludeNode, requiredCap } = opts
+  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap } = opts
   const floor = opts.minHeadroom === undefined ? {} : { minHeadroom: opts.minHeadroom }
   const prof = resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
@@ -1362,7 +1361,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const lease = dryRun || noLease
     ? null
     : () => ({
-      jobKind: job, pid: leasePid ?? process.ppid, ttlMs: ttlOverride ?? leaseTtlMs(job),
+      jobKind: job, pid: leasePid ?? process.ppid, ttlMs: leaseTtlMs(job),
       cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers,
     })
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
@@ -1372,8 +1371,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     for (const line of formatPlaceScores(res.decision, job)) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
-    const reason = err instanceof Error ? err.name : 'Error'
-    process.stderr.write(`[pool-scheduler] POOL_LEASE_UNAVAILABLE job=${job} (${reason}: ${err?.message ?? err}); not placing\n`)
+    if (typeof err?.code !== 'string') throw err
+    process.stderr.write(`[pool-scheduler] POOL_LEASE_UNAVAILABLE job=${job} (${err.code}: ${err.message}); not placing\n`)
     const decision = { action: 'wait', reason: 'lease_ledger_unavailable', bestHeadroom: null, bestNode: null, rejected: [] }
     if (!dryRun) appendPoolEvent({ type: 'wait', jobKind: job }, { env: leaseOpts.env ?? process.env })
     return { decision, lease: null, activeLeases: 0 }
