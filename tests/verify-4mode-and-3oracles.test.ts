@@ -20,6 +20,10 @@ import {
   type VerifyFindingDeps,
   type VerifyFindingSeamEvent,
 } from '../src/server/engine/tools/verify-finding.ts'
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+} from '../src/server/core/http/auth-custody-facts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
@@ -109,6 +113,8 @@ async function recordCall(
     headers?: Record<string, string>
     body?: string
     actor: string | null
+    /** Host wall-clock window start (ms); the window closes 1ms later. */
+    startedAt?: number
   },
 ): Promise<string> {
   const hdrs = { ...(req.headers ?? {}) }
@@ -132,6 +138,9 @@ async function recordCall(
     responseHeaders: res.headers ?? {},
     rawResponseBody: res.bodyText ?? null,
     actor: req.actor,
+    ...(req.startedAt !== undefined
+      ? { startedAt: req.startedAt, endedAt: req.startedAt + 1 }
+      : {}),
     actorTenant: p?.tenantRef ?? null,
     actorPrivilege: p?.privilege ?? null,
     ...(!req.actor
@@ -857,7 +866,16 @@ test('host-claim anti_abuse_parity: confirms unthrottled invalid burst + valid c
     })
     const personas = makePersonas(origin)
     const transport = makeTransport()
-    const factLog = new HostFactLog()
+    // Host login-capture custody: the login route, the attested account, and the session cookie it mints.
+    const factLog = new HostFactLog({
+      authCustodyFacts: freezeObservedAuthCustodyFacts({
+        verifiedLoginTargets: [{ origin, method: 'POST', path: '/api/login' }],
+        attestedPrincipalValues: [attestPrincipalValue('alice@acme.test')],
+        authLifecycleNamespaces: ['cookie:sid'],
+        idpOrigins: [],
+        publicRoutes: [],
+      }),
+    })
     const burstIds: string[] = []
     for (let i = 1; i <= 16; i += 1) {
       const id = await recordCall(factLog, transport, personas, {
@@ -867,6 +885,7 @@ test('host-claim anti_abuse_parity: confirms unthrottled invalid burst + valid c
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: 'alice@acme.test', password: `WrongGuess_${i}_${1000 + i}` }),
         actor: null,
+        startedAt: 1_796_200_000_000 + i * 100,
       })
       if (!dropThrottled || i !== 10) burstIds.push(id)
     }
@@ -877,6 +896,7 @@ test('host-claim anti_abuse_parity: confirms unthrottled invalid burst + valid c
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'alice@acme.test', password: 'CorrectPass99!' }),
       actor: null,
+      startedAt: 1_796_200_000_000 + 17 * 100,
     })
     return executeVerifyFinding(
       { oracle: 'anti_abuse_parity', exchangeIds: [...burstIds, ctrlId] },

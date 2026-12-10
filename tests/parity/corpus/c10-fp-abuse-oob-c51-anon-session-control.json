@@ -5,7 +5,8 @@
   "description": "R3-05 independent review (c51-w1-anti-abuse) rejecting FP bypass variants of the custody-based anti_abuse_parity rewrite. (1) The burst carries an anonymous session cookie in the auth-lifecycle namespace while the control omits it, so the server mints a fresh cookie of that name on a FAILED (locked-out) control - soft-200 error envelope or redirect to a lockout page - which the cookie differential alone mistook for a live login; the minted carrier is only differential when every burst request omitted it too (request-state parity), otherwise anti_abuse_valid_control_failed. (2) A decaying rate-limit/attempt counter (vendor-named header or string JSON leaf) whose values coincide with an agent-chosen varying request field was admitted as request reflection; reflection never applies to response headers or integer-valued leaves, so the decay fails closed as anti_abuse_inconsistent_burst_error_code. The clean twin (cookieless burst, cookieless control minting a fresh custody cookie) still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/anti-abuse-parity.ts"
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/core/http/auth-custody-facts.ts"
     ],
     "classes": [
       "anti_abuse_parity",
