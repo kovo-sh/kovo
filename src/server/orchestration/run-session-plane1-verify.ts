@@ -42,9 +42,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
 import {
-  mintTenancyCanaryIntoLedger,
   seedHostMintLedgerFromGrant,
-  type HostCanaryMintRecord,
   type LiveTenancyOracleId,
   type LiveTenancyVerifyMode,
 } from '../verify/inline/live-tenancy-verifier.ts'
@@ -340,130 +338,6 @@ async function ensureDynamicWitnessesForAnomaly(
   return witnesses.length > 0 ? witnesses : undefined
 }
 
-async function tryNonRestRbacMarkerBracket(
-  anomaly: AutorizeAnomaly,
-  witnesses: readonly LiveDynamicDenialWitness[],
-  ctx: {
-    readonly deps: VerifyPlane1AnomaliesDeps
-    readonly adjudicate: NonNullable<VerifyPlane1AnomaliesDeps['adjudicate']>
-    readonly hostMintLedger: readonly HostCanaryMintRecord[]
-    readonly stopped: () => boolean
-    readonly onDynamicPremiseEvaluated: NonNullable<
-      AdjudicateWithChoreographyInput['onDynamicPremiseEvaluated']
-    >
-  },
-): Promise<TranscriptAdjudicationOutcome | null> {
-  const { deps } = ctx
-  if (ctx.stopped() || !anomaly.ownerPersona) return null
-  const origOwner = anomaly.hostExchangeIds.owner
-    ? deps.capture.get(anomaly.hostExchangeIds.owner)
-    : undefined
-  const origVariant = deps.capture.get(anomaly.hostExchangeIds.variant)
-  const baseBody = origOwner?.requestBody ?? origVariant?.requestBody
-  if (!baseBody || !origVariant) return null
-  const witness = witnesses.find(w => w.memberAliveExchange !== null)
-  if (!witness?.memberAliveExchange) return null
-  const mintBucket: HostCanaryMintRecord[] = []
-  const minted = mintTenancyCanaryIntoLedger(
-    { purpose: 'attacker_mutation', principalId: anomaly.attackerPersona },
-    deps.personas,
-    mintBucket,
-  )
-  if (!minted?.token) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(baseBody) as unknown
-  } catch {
-    return null
-  }
-  const replaceLeaf = (node: unknown, done: { v: boolean }): unknown => {
-    if (done.v || node === null || node === undefined) return node
-    if (Array.isArray(node)) return node.map(x => replaceLeaf(x, done))
-    if (typeof node === 'object') {
-      const out: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        if (
-          !done.v &&
-          typeof v === 'string' &&
-          !/^(?:id|_id|uuid)$/i.test(k) &&
-          !k.toLowerCase().endsWith('id')
-        ) {
-          done.v = true
-          out[k] = minted.token
-        } else {
-          out[k] = replaceLeaf(v, done)
-        }
-      }
-      return out
-    }
-    return node
-  }
-  const done = { v: false }
-  const probeBody = JSON.stringify(replaceLeaf(parsed, done))
-  if (!done.v) return null
-  const baseHeaders = { ...(origOwner?.requestHeaders ?? origVariant.requestHeaders ?? {}) }
-  const readHeaders = { ...(witness.ownerExchange.requestHeaders ?? {}) }
-  const privRes = await deps.transport({
-    origin: anomaly.origin,
-    method: anomaly.method,
-    pathAndQuery: anomaly.pathAndQuery,
-    headers: baseHeaders,
-    body: baseBody,
-    persona: anomaly.ownerPersona,
-    csrfBind: true,
-  })
-  const beforeRes = await deps.transport({
-    origin: witness.ownerExchange.origin,
-    method: 'GET',
-    pathAndQuery: witness.ownerExchange.pathAndQuery,
-    headers: readHeaders,
-    persona: anomaly.ownerPersona,
-  })
-  const probeRes = await deps.transport({
-    origin: anomaly.origin,
-    method: anomaly.method,
-    pathAndQuery: anomaly.pathAndQuery,
-    headers: baseHeaders,
-    body: probeBody,
-    persona: anomaly.attackerPersona,
-    csrfBind: true,
-  })
-  const afterRes = await deps.transport({
-    origin: witness.ownerExchange.origin,
-    method: 'GET',
-    pathAndQuery: witness.ownerExchange.pathAndQuery,
-    headers: readHeaders,
-    persona: anomaly.ownerPersona,
-  })
-  const anonRes = await deps.transport({
-    origin: anomaly.origin,
-    method: anomaly.method,
-    pathAndQuery: anomaly.pathAndQuery,
-    headers: baseHeaders,
-    body: baseBody,
-  })
-  const seq = [privRes, beforeRes, probeRes, afterRes, anonRes]
-    .map(r => (r ? deps.capture.get(r.hostExchangeId) : undefined))
-    .filter((ex): ex is RecordedRequestExchange => ex !== undefined)
-  if (seq.length < 5) return null
-  const [privEx, , probeEx, , anonEx] = seq
-  const prefix = [witness.ownerExchange, witness.memberExchange, witness.memberAliveExchange]
-  return ctx.adjudicate({
-    oracleHint: 'intra_tenant_rbac_bfla',
-    vulnClassHint: 'bfla',
-    recordedExchanges: mergeDynamicWitnessExchanges(seq, prefix),
-    personas: deps.personas,
-    terminalExchangeId: probeEx!.exchangeId,
-    ownerExchangeId: privEx!.exchangeId,
-    controlExchangeId: anonEx!.exchangeId,
-    hostMintLedger: [...mintBucket, ...ctx.hostMintLedger],
-    ...(deps.hostRolePremises ? { hostRolePremises: deps.hostRolePremises } : {}),
-    liveDenialWitnesses: witnesses,
-    onDynamicPremiseEvaluated: ctx.onDynamicPremiseEvaluated,
-    credentialProvenance: deps.credentialProvenance ?? null,
-  })
-}
-
 async function tryFactoryMode1CrossRead(
   anomaly: AutorizeAnomaly,
   ctx: {
@@ -583,17 +457,9 @@ export async function verifyPlane1Anomalies(
     const ids = anomaly.hostExchangeIds
     // Replay-attested actor attribution reaches the kernel (fill-only over operator-declared persona fields).
     const aDeps = { ...deps, personas: attributePlane1Personas(deps.personas, anomaly) }
-    const includeOwnerArm = !(
-      anomaly.kind === 'ANOMALY_INTRA_TENANT_RBAC' &&
-      anomaly.isMutation &&
-      anomaly.transport !== 'rest'
+    const armIds = [ids.owner, ids.ownCtx, ids.variant, ids.anon].filter((id): id is string =>
+      Boolean(id),
     )
-    const armIds = [
-      includeOwnerArm ? ids.owner : undefined,
-      ids.ownCtx,
-      ids.variant,
-      ids.anon,
-    ].filter((id): id is string => Boolean(id))
     const recorded = armIds.map(id => deps.capture.get(id)).filter(ex => ex !== undefined)
     const replayExIds = [ids.variant, ids.anon]
     if (!deps.capture.get(ids.variant)) {
@@ -608,7 +474,7 @@ export async function verifyPlane1Anomalies(
       }
     }
     // The verify window holds every origin it acts on (replay arms + anomaly origin) exclusively on the run quiesce
-    // barrier; every stage send inside it (witness probe, choreographed controls, bracket, factory mint) re-enters it.
+    // barrier; every stage send inside it (witness probe, choreographed controls, factory mint) re-enters it.
     const custodied = await withVerifyQuiesceCustody(
       deps.quiesce,
       [anomaly.origin, ...recorded.map(ex => ex.origin)],
@@ -635,7 +501,7 @@ export async function verifyPlane1Anomalies(
             { captureId: anomaly.captureId, ...detail },
           )
         }
-        let windowOut = await adjudicate({
+        const windowOut = await adjudicate({
           oracleHint: route.oracleHint,
           ...(route.mode ? { mode: route.mode } : {}),
           vulnClassHint: route.vulnClassHint,
@@ -651,38 +517,23 @@ export async function verifyPlane1Anomalies(
           credentialProvenance: deps.credentialProvenance ?? null,
           sendAsPersona,
         })
+        // Residual gap: the shared choreographer cannot yet seed a victim object when a cross-tenant read lacks an
+        // attacker collection baseline, so the run entity factory mints one (retire once the choreographer covers it).
         if (
-          !windowOut.confirmed &&
-          anomaly.kind === 'ANOMALY_INTRA_TENANT_RBAC' &&
-          anomaly.transport !== 'rest' &&
-          liveDenialWitnesses?.length &&
-          windowOut.missingFact === 'before_after_readback'
-        ) {
-          const bracketed = await tryNonRestRbacMarkerBracket(anomaly, liveDenialWitnesses, {
-            deps: wDeps,
-            adjudicate,
-            hostMintLedger,
-            stopped,
-            onDynamicPremiseEvaluated,
-          })
-          if (bracketed) windowOut = bracketed
-        }
-        if (
-          !windowOut.confirmed &&
-          anomaly.kind === 'ANOMALY_CROSS_TENANT_READ' &&
-          (windowOut.missingFact === 'attacker_baseline' || windowOut.missingFact === 'victim_seed')
-        ) {
-          const minted = await tryFactoryMode1CrossRead(anomaly, {
-            deps: wDeps,
-            adjudicate,
-            sendAsPersona,
-            hostMintLedger,
-            stopped,
-            onSetupWrite: () => void (setupWriteExchanges += 1),
-          })
-          if (minted) windowOut = minted
-        }
-        return windowOut
+          windowOut.confirmed ||
+          anomaly.kind !== 'ANOMALY_CROSS_TENANT_READ' ||
+          (windowOut.missingFact !== 'attacker_baseline' && windowOut.missingFact !== 'victim_seed')
+        )
+          return windowOut
+        const minted = await tryFactoryMode1CrossRead(anomaly, {
+          deps: wDeps,
+          adjudicate,
+          sendAsPersona,
+          hostMintLedger,
+          stopped,
+          onSetupWrite: () => void (setupWriteExchanges += 1),
+        })
+        return minted ?? windowOut
       },
       deps.signal,
     )

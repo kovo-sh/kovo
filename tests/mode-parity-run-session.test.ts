@@ -576,6 +576,11 @@ test('C25 W1-B: single Plane-1 pre-swarm cutover wires session.entityFactory (Mo
     assert.ok(headerHydrated, `${mode}: must emit autorize.ledger.tenant_headers_hydrated`)
     assert.ok(Number(headerHydrated.detail?.observed ?? 0) >= 1)
     assert.deepEqual(headerHydrated.detail?.headerNames, ['x-tenant-id'])
+    assert.equal(
+      events.filter(e => e.kind === 'autorize.ledger.tenant_headers_hydrated').length,
+      1,
+      `${mode}: tenant_headers_hydrated is emitted once at session open, never again by the pre-swarm stage`,
+    )
 
     const completedEv = events.find(e => e.kind === 'autorize.pre_swarm.completed')
     assert.ok(completedEv, `${mode}: must emit autorize.pre_swarm.completed`)
