@@ -6,7 +6,12 @@ import {
   type ProfileFormDefaults,
   readAutoLimitFields,
 } from '../src/components/settings/model-profile-form.ts'
-import { DEFAULT_PROVIDER, providerProtocols } from '../src/domain.ts'
+import {
+  DEFAULT_PROVIDER,
+  providerProtocols,
+  providerSettings,
+  providerSettingsInput,
+} from '../src/domain.ts'
 import { normalizeModelProfilePricingInput } from '../src/server/runtime/llm/model-settings-pricing.ts'
 import { CONSERVATIVE_FALLBACK_PRICING } from '../src/server/provider-runtime-policy.ts'
 
@@ -80,11 +85,11 @@ test('model profile form select values narrow to their option tuple', () => {
   )
 })
 
-test('blank custom-model prices reach the server pricing normalizer as absent, so conservative fallback applies', () => {
-  const payload = {
+function blankAutoLimitPayload(model: string) {
+  return {
     name: 'Custom',
     endpoint: 'https://api.example.test/v1',
-    model: 'vendor/model-b',
+    model,
     protocol: 'responses' as const,
     key: 'sk-test-12345678',
     ...readAutoLimitFields(
@@ -96,8 +101,41 @@ test('blank custom-model prices reach the server pricing normalizer as absent, s
       }),
     ),
   }
-  assert.equal('contextWindow' in payload, false)
-  const normalized = normalizeModelProfilePricingInput(payload)
-  assert.equal(normalized.inputCostPerMtok, CONSERVATIVE_FALLBACK_PRICING.inputCostPerMtok)
-  assert.equal(normalized.outputCostPerMtok, CONSERVATIVE_FALLBACK_PRICING.outputCostPerMtok)
+}
+
+test('blank custom-model prices survive the save/test wire validator, so conservative fallback applies', () => {
+  // Production path: server-fn validator (`providerSettingsInput`) -> normalizer -> `providerSettings.parse`.
+  const wire = providerSettingsInput.parse(blankAutoLimitPayload('vendor/model-b'))
+  assert.equal('contextWindow' in wire && wire.contextWindow !== undefined, false)
+  for (const field of [
+    'inputCostPerMtok',
+    'cachedInputCostPerMtok',
+    'outputCostPerMtok',
+  ] as const) {
+    assert.equal(wire[field], undefined, `${field} must stay absent on the wire`)
+  }
+  const saved = providerSettings.parse(normalizeModelProfilePricingInput(wire))
+  assert.equal(saved.inputCostPerMtok, CONSERVATIVE_FALLBACK_PRICING.inputCostPerMtok)
+  assert.equal(saved.cachedInputCostPerMtok, CONSERVATIVE_FALLBACK_PRICING.cachedInputCostPerMtok)
+  assert.equal(saved.outputCostPerMtok, CONSERVATIVE_FALLBACK_PRICING.outputCostPerMtok)
+  assert.ok(saved.inputCostPerMtok > DEFAULT_PROVIDER.inputCostPerMtok)
+  assert.ok(saved.outputCostPerMtok > DEFAULT_PROVIDER.outputCostPerMtok)
+})
+
+test('wire validator keeps explicit prices and the same key rules as providerSettings', () => {
+  const wire = providerSettingsInput.parse({
+    ...blankAutoLimitPayload('vendor/model-b'),
+    inputCostPerMtok: 2.5,
+    outputCostPerMtok: 10,
+  })
+  assert.equal(wire.inputCostPerMtok, 2.5)
+  assert.equal(wire.outputCostPerMtok, 10)
+  const keyless = { ...blankAutoLimitPayload('vendor/model-b'), key: '' }
+  assert.equal(providerSettingsInput.safeParse(keyless).success, false)
+  assert.equal(providerSettings.safeParse(keyless).success, false)
+  assert.equal(
+    providerSettingsInput.safeParse({ ...keyless, id: '00000000-0000-4000-8000-000000000001' })
+      .success,
+    true,
+  )
 })
