@@ -8,7 +8,8 @@
  *   1. leases K = 2..3 online headless pool nodes with >= SHARD_MIN_HEADROOM (`null` => the caller's
  *      single-node gate runs unchanged);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
- *      shards a FULL or merge-GRAPH scope gate (a docs / scripts / `tests/**`-only scope falls back to one node):
+ *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
+ *      scope runs no fast suites and stays on one node):
  *      the selected runnable files are LPT-packed by historical gate timings (`gate-shard-balance.mts`) and
  *      every shard gets its explicit list (`--shard-files`), proven an exact disjoint cover of the selection;
  *   3. ships the merged tip to all K nodes in parallel through `pool-scheduler.mjs remote-gate` (git bundle,
@@ -251,22 +252,23 @@ async function planInTipWorktree(req: ShardedGateRequest, total: number): Promis
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     })
-    let scope: { mode?: unknown; scopedTestFiles?: unknown }
+    let scope: { mode?: unknown; fastTestMode?: unknown; scopedTestFiles?: unknown }
     try {
       scope = JSON.parse(p.stdout) as typeof scope
     } catch (err) {
       return { kind: 'fallback', reason: `gate plan unreadable (${(err as Error).message})` }
     }
-    const graph = scope.mode === 'graph' && Array.isArray(scope.scopedTestFiles)
-    if (scope.mode !== 'full' && !graph)
+    // Any lane whose fast suites run (full, or a scoped graph / scripts selection) shards; a skip lane cannot.
+    const scopedList = scope.fastTestMode === 'scoped' && Array.isArray(scope.scopedTestFiles)
+    if (scope.fastTestMode !== 'full' && !scopedList)
       return {
         kind: 'fallback',
-        reason: `gate scope '${String(scope.mode)}' is neither full nor graph`,
+        reason: `gate scope '${String(scope.mode)}' runs no shardable fast suites`,
       }
     // Runnable inventory (quarantine/tier exclusions applied, validated); the selection is a subset of it.
     const inv = lib.planGateShards({ root: wt, total: 1, env })
     if (!inv.ok) return { kind: 'fallback', reason: inv.reason }
-    const scoped = new Set(graph ? (scope.scopedTestFiles as unknown[]).map(String) : inv.all)
+    const scoped = new Set(scopedList ? (scope.scopedTestFiles as unknown[]).map(String) : inv.all)
     const selection = inv.all.filter(f => scoped.has(f))
     if (selection.length < total)
       return {

@@ -6,7 +6,9 @@
  *   - LPT balancing over gate timings spreads the long suites one per shard, unknown files weigh the median, and a
  *     missing timings store is tolerated; `GATE_FILE_MS` harvest round-trips into the store;
  *   - a tree-seed cache miss still runs the full `tsc` (never skipped) and a hit seeds from the base tree;
- *   - `gate-timing-report.mts` prints the `GATE_TIMING` line and reports per-phase timings + the critical path.
+ *   - `gate-timing-report.mts` prints the `GATE_TIMING` line and reports per-phase timings + the critical path;
+ *   - the sharded-gate planner turns a merge graph plan into timing-balanced explicit shard lists (exact cover) and a
+ *     shard child runs exactly its `--shard-files` list.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -32,6 +34,7 @@ import {
   medianExpectedMs,
   readGateTimings,
 } from '../scripts/lib/gate-shard-balance.mts'
+import { defaultShardedGateDeps } from '../scripts/lib/remote-sharded-gate.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const REPORT = join(ROOT, 'scripts/lib/gate-timing-report.mts')
@@ -82,6 +85,10 @@ function graphRepo(t: TestContext) {
     join(ROOT, 'scripts/lib/gate-graph-select.mts'),
     join(repo, 'scripts/lib/gate-graph-select.mts'),
   )
+  for (const name of ['gen-kernel-manifest.ts', 'test-tiers.ts'])
+    symlinkSync(join(ROOT, 'scripts', name), join(repo, 'scripts', name))
+  put('scripts/kernel-manifest.json', '{"version":1,"files":["scripts/protected.mts"]}\n')
+  put('scripts/protected.mts', 'export {}\n')
   git('add', '-A')
   git('commit', '-qm', 'base')
   git('checkout', '-qb', 'batch')
@@ -396,4 +403,55 @@ test('worker-gate --shard k/K --shard-files runs exactly the coordinator-balance
   assert.doesNotMatch(argv, /--shard/, 'the shard never re-partitions with the checked-in seed')
   assert.match(argv, /--file tests\/a\.test\.ts --file tests\/b\.test\.ts|--files-from /)
   assert.match(res.output, /Fast-test summary \(0\.1s\): 2\/2 files passed/)
+})
+
+test('sharded-gate planner: merge graph selection -> LPT lists by gate timings -> exact cover; docs-only stays 1 node', async t => {
+  const { repo, git, put } = graphRepo(t)
+  // Runnable-inventory stub (run-fast-tests.sh --check-only --json --shard 1/1): every fast test is runnable.
+  const all = ['alpha', 'beta', 'delta', 'eps', 'gamma', 'kernel-spine', 'opaque'].map(
+    n => `tests/${n}.test.ts`,
+  )
+  put('scripts/run-fast-tests.sh', `echo '${JSON.stringify({ ok: true, shardFiles: all })}'\n`)
+  git('add', '-A')
+  git('commit', '-qm', 'inventory stub')
+  git('branch', '-f', 'main', 'HEAD')
+  const base = git('rev-parse', 'HEAD')
+  put('src/m.ts', 'export const m = 11\n')
+  git('commit', '-qam', 'batch')
+  const timingsPath = join(repo, '.kovo', 'gate-test-timings.json')
+  write(
+    timingsPath,
+    JSON.stringify({
+      version: 1,
+      files: { 'tests/opaque.test.ts': 50_000, 'tests/alpha.test.ts': 1_000 },
+    }),
+  )
+  const req = {
+    repo,
+    baseSha: base,
+    tipSha: git('rev-parse', 'HEAD'),
+    baseRef: 'main',
+    label: 'graph-batch',
+    logPath: join(repo, '.kovo', 'gate.log'),
+    gateCmd: 'bash scripts/worker-gate.sh',
+    timingsPath,
+  }
+  const plan = await defaultShardedGateDeps().planShards(req, 2)
+  assert.equal(plan.kind, 'planned', JSON.stringify(plan))
+  if (plan.kind !== 'planned') return
+  assert.deepEqual([plan.files, plan.total], [3, 7])
+  assert.deepEqual(plan.lists, {
+    '1/2': ['tests/opaque.test.ts'],
+    '2/2': ['tests/alpha.test.ts', 'tests/kernel-spine.test.ts'],
+  })
+  assert.deepEqual(plan.expected, { '1/2': 1, '2/2': 2 })
+
+  put('docs/notes.md', '# notes\n')
+  git('add', '-A')
+  git('commit', '-qm', 'docs only')
+  const docs = await defaultShardedGateDeps().planShards(
+    { ...req, baseSha: git('rev-parse', 'HEAD~1'), tipSha: git('rev-parse', 'HEAD') },
+    2,
+  )
+  assert.equal(docs.kind, 'fallback', JSON.stringify(docs))
 })

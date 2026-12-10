@@ -13,12 +13,21 @@
  *       gate's graph selection packed by gate timings (both via the shared LPT packer; estimates, not a gate run)
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { balanceShards, gateTimingsPath, readGateTimings } from './gate-shard-balance.mts'
-import { selectMergeGateTests } from './gate-graph-select.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { listFastTests } from './test-impact.ts'
 
 /** `phase_summary` row: `  <STATUS> <secs>s  <label>`. */
@@ -182,35 +191,114 @@ function reportCmd(dir: string, last: number): GateTimingReport {
   return summarize(samples)
 }
 
+/** Classifier files of THIS checkout replayed onto historical trees (an old tip carries an older classifier). */
+const REPLAY_CLASSIFIER = [
+  'scripts/worker-gate.sh',
+  'scripts/lib/gate-graph-select.mts',
+  'scripts/lib/test-impact.ts',
+]
+
+/** `rev`'s tree + this checkout's classifier files as a commit on `parent` (tip on overlaid base: the real diff). */
+function overlayCommit(root: string, rev: string, tmp: string, parent: string): string {
+  const git = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env }).trim()
+  const env = { ...process.env, GIT_INDEX_FILE: join(tmp, `index-${rev.replace(/\W/g, '_')}`) }
+  git(['read-tree', rev], env)
+  for (const file of REPLAY_CLASSIFIER) {
+    const blob = git(['hash-object', '-w', join(root, file)])
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`], env)
+  }
+  const ident = { GIT_AUTHOR_NAME: 'replay', GIT_AUTHOR_EMAIL: 'replay@kovo.local' }
+  const idEnv = {
+    ...process.env,
+    ...ident,
+    GIT_COMMITTER_NAME: 'replay',
+    GIT_COMMITTER_EMAIL: 'replay@kovo.local',
+  }
+  return git(
+    ['commit-tree', git(['write-tree'], env), '-p', parent, '-m', 'gate replay overlay'],
+    idEnv,
+  )
+}
+
+/** The merge-gate plan (current `worker-gate.sh --print-plan`) of `tip` vs `base`, in a temp worktree. */
+function mergeGatePlan(
+  root: string,
+  base: string,
+  tip: string,
+): { plan: Record<string, unknown>; universe: string[] } {
+  const tmp = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-gate-replay-'))
+  const wt = join(tmp, 'wt')
+  const baseX = overlayCommit(root, base, tmp, base)
+  execFileSync(
+    'git',
+    [
+      '-C',
+      root,
+      'worktree',
+      'add',
+      '--quiet',
+      '--detach',
+      wt,
+      overlayCommit(root, tip, tmp, baseX),
+    ],
+    {
+      stdio: 'ignore',
+    },
+  )
+  try {
+    linkWorktreeDeps(root, wt)
+    const env = {
+      ...process.env,
+      KOVO_GATE_BASE_REF: baseX,
+      KOVO_MERGE_STREAM_BASE: base,
+      KOVO_GATE_SLICED: '1',
+      KOVO_GATE_SHARD_NODES: '0',
+      KOVO_GATE_FULL: '0',
+    }
+    const out = execFileSync('bash', ['scripts/worker-gate.sh', '--print-plan'], {
+      cwd: wt,
+      env,
+      encoding: 'utf8',
+    })
+    return {
+      plan: JSON.parse(out) as Record<string, unknown>,
+      universe: listFastTests(wt).universe,
+    }
+  } finally {
+    execFileSync('git', ['-C', root, 'worktree', 'remove', '--force', wt], { stdio: 'ignore' })
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
 async function replayCmd(root: string, base: string, tip: string, shards: number) {
-  const changed = execFileSync('git', ['diff', '--name-only', '--no-renames', `${base}...${tip}`], {
-    cwd: root,
-    encoding: 'utf8',
-  })
-    .split('\n')
-    .filter(Boolean)
-  const universe = listFastTests(root).universe
+  const { plan, universe } = mergeGatePlan(root, base, tip)
   const seed = readGateTimings(join(root, 'scripts/fast-test-timings.json'))
   const gateTimings = readGateTimings(gateTimingsPath())
   const timings = gateTimings.size > 0 ? gateTimings : seed
-  const sel = selectMergeGateTests(root, changed, base)
+  const scoped = Array.isArray(plan.scopedTestFiles) ? plan.scopedTestFiles.map(String) : []
   const selected =
-    sel.kind === 'graph' ? sel.selectedTests.filter(f => universe.includes(f)) : universe
-  const before = await balanceShards(universe, shards, seed)
-  const after = await balanceShards(
-    selected,
-    Math.min(shards, Math.max(1, selected.length)),
-    timings,
-  )
-  // Wall per shard is estimated from the same timing source for both sides, so only selection + balance differ.
+    plan.fastTestMode === 'full'
+      ? universe
+      : plan.fastTestMode === 'scoped'
+        ? scoped.filter(f => universe.includes(f))
+        : []
+  // Every lane that runs fast suites shards (remote-sharded-gate.mts) once it has >= one file per shard.
+  const k = selected.length >= shards ? shards : 1
+  // Before MERGE-SPEEDUP-5: a merge gate's code diff ran the full suite (graph lane did not exist), seed-packed
+  // shards ran only for full scope, and every other lane ran its selection on one node.
+  const beforeFiles = plan.mode === 'graph' ? universe : selected
+  const beforeK = plan.mode === 'full' || plan.mode === 'graph' ? shards : 1
+  const before = beforeFiles.length > 0 ? await balanceShards(beforeFiles, beforeK, seed) : []
+  const after = selected.length > 0 ? await balanceShards(selected, k, timings) : []
+  // Serial per-shard work from the same timing source on both sides, so only selection + balance differ.
   const est = (list: ReadonlyArray<{ files: string[] }>) =>
     list.map(s => s.files.reduce((n, f) => n + (timings.get(f) ?? seed.get(f) ?? 0), 0))
   return {
     base,
     tip,
-    changedFiles: changed.length,
-    lane: sel.kind,
-    reason: sel.reason,
+    lane: String(plan.mode),
+    reason: String(plan.reason),
     selected: `${selected.length}/${universe.length}`,
     timingSource:
       gateTimings.size > 0 ? 'gate-test-timings.json' : 'scripts/fast-test-timings.json (seed)',
