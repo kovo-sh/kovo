@@ -848,12 +848,20 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       lockPollMs,
     })
   return {
-    async enqueue(branch, { stream, preflightVerified }) {
+    async enqueue(branch, { stream, preflightVerified, priority }) {
       const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
       if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
       const skipPreflightReview = !preflightVerified && isNonKernelBranch(repo, 'main', sha)
       const ticket = enqueueBranch(
-        { branch, sha, stream, preflightVerified, skipPreflightReview, mainSha: mainHead(repo) },
+        {
+          branch,
+          sha,
+          stream,
+          preflightVerified,
+          skipPreflightReview,
+          priority,
+          mainSha: mainHead(repo),
+        },
         { file },
       )
       pins.set(branch, sha)
