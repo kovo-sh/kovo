@@ -82,6 +82,7 @@
     "bfla-in-policy-fp",
     "boundary-same-persona-sibling-object-403-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
+    "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
     "c21-r305-tenancy-baseline-pre-anchor-fp",
     "c21-tenancy-baseline-anon-200-fp",
     "c21-tenancy-baseline-no-context-diff-fp",
