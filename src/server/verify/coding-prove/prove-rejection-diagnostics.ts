@@ -1,24 +1,18 @@
 /**
- * Structured rejection diagnostics for `CodingProveHost` proof scripts (`layer: verify`).
- *
- * Pure formatters over the host-recorded round exchanges of a rejected `--prove` run, so the author can fix the
- * script in one turn instead of re-running blind:
- *   - `trace`: one compact line per exchange of ANY status
- *     (`#1 persona [role] METHOD path -> status subtype | sent:[keys] seen:[keys] ct:"…" loc:"…" body:…`) carrying
- *     JSON / query KEYS, statuses and the raw-wire facts: the response `Content-Type`, the `Location` header, and a
- *     response excerpt (`body:{path=value, …}` scalar leaves of a JSON body, else the collapsed tag-stripped text).
- *     Each line is scrubbed on its own by the round's exact-value mint scrub (minted plaintext -> handle, the same
- *     scrubber as the round's console buffer and response frames), then credential-shape redaction;
- *   - `roundDiff`: Round 1 settled but Round 2 diverged -> the first step whose status changed (`201 -> 409`);
- *   - `expectedRoles`: the role tags the oracle's host settlement looks for vs the tags the round carried;
- *   - `literalIdLint`: id-like path segments hard-coded in the script text that no earlier response of the same
- *     round returned (the classic Round 2 replay bug: Round 1's created id pasted into the script);
- *   - `console` (both rounds, already mint-scrubbed by the round's console buffer; never duplicated into `hint`) and
- *     `errorLine` / `errorSource`;
- *   - a 3-part `ProveDiagnostic` (`code` / `observed` / `expected` / `fix`) appended to `hint` (`observed` renders as
- *     `recorded:`, the host's own facts — never an id the host guessed): `observed` is pure
- *     host counts of the rejecting round (exchanges, personas, role tags, statuses, mint kinds — never values), and
- *     `fix` is derived from the structured facts above (missing role tags, literal ids, Round 2 divergence).
+ * Structured rejection diagnostics for `CodingProveHost` proof scripts (`layer: verify`): pure formatters over the
+ * host-recorded exchanges of a rejected `--prove` run, so the author can fix the script in one turn:
+ *   - `trace`: one line per exchange of ANY status (`#1 persona [roleTag] METHOD path -> status subtype |
+ *     sent:[keys] seen:[keys] ct:"…" loc:"…" body:…`), each scrubbed on its own by the round's exact-value mint
+ *     scrub (plaintext -> handle) then credential-shape redaction;
+ *   - `roundDiff`: Round 2 diverged from a settled Round 1 -> the first step whose status changed;
+ *   - `expectedRoles` / `contract:`: the `ORACLE_SPEC_REGISTRY` mode contract (roles + synonyms, mints, params,
+ *     anonymous control, arm chronology) checked against the rejecting round;
+ *   - `literalIdLint`: id-like path segments hard-coded in the script that no earlier response returned;
+ *   - `console` (both rounds, mint-scrubbed by the console buffer) and `errorLine` / `errorSource`;
+ *   - `ProveDiagnosticV2` appended to `hint`: `recorded:` host counts (never values; `roleTags` = exchange
+ *     annotations vs `actorRoles` = persona account roles, plus the anchor key behind a publicness veto),
+ *     `expected:`, `contract:`, the bounded secret-free `wire:` diff (`prove-wire-diff.ts`), `verdict:`, and
+ *     fact-derived `fix:` lines (omitted when the host holds no concrete correction).
  *
  * Every line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
@@ -33,8 +27,22 @@ import type {
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import {
+  ORACLE_SPEC_REGISTRY,
+  type OracleModeSpec,
+  type RouteOracleSpec,
+} from './oracle-spec-registry.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
+import {
+  headerOf,
+  type ProveStateDelta,
+  proveWireDiffOf,
+  renderProveWireDiff,
+  scriptPathOf,
+  type VisibilityLeaf,
+  visibilityLeafOf,
+} from './prove-wire-diff.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -137,27 +145,12 @@ function keyShapeOf(value: unknown): string {
   return '[]'
 }
 
-/** The response header `name` (case-insensitive), `undefined` when absent. */
-function headerOf(headers: Readonly<Record<string, string>>, name: string): string | undefined {
-  const key = Object.keys(headers).find(k => k.toLowerCase() === name)
-  return key === undefined ? undefined : headers[key]
-}
-
 /** Media subtype of the response `content-type` (`json`, `html`, `x-component`), `-` when absent. */
 function mediaTypeOf(headers: Readonly<Record<string, string>>): string {
   const media = (headerOf(headers, 'content-type') ?? '').split(';')[0]!.trim()
   if (!media) return '-'
   const sub = media.split('/')[1] ?? media
   return sub.split('+').at(-1) ?? sub
-}
-
-/** Script-authored pathname (mint HANDLES, never minted plaintexts); the resolved path when unparseable. */
-function scriptPathOf(ex: RecordedProveExchange): string {
-  try {
-    return new URL(ex.rawRequestUrl, ex.origin).pathname
-  } catch {
-    return ex.path
-  }
 }
 
 /** Request JSON object keys (non-object bodies contribute none). */
@@ -277,38 +270,178 @@ export function roundDiffOf(
   return undefined
 }
 
+/** The registry contract a rejected round is checked against (route spec + resolved script mode). */
+type ResolvedContract =
+  | { readonly kind: 'mode'; readonly spec: RouteOracleSpec; readonly mode: OracleModeSpec }
+  | { readonly kind: 'mode_unresolved'; readonly spec: RouteOracleSpec }
+  | { readonly kind: 'v8_family'; readonly name: string }
+  | { readonly kind: 'unregistered'; readonly name: string }
+
 /**
- * Role tags each host settlement reads (`prove-host.ts` `settle*`); each entry lists the tags that satisfy it.
- * Untagged exchanges may still be inferred by the host, so `missing` is advisory, never a verdict.
+ * Resolve the `ORACLE_SPEC_REGISTRY` contract of `oracle` + `mode`: the explicit mode (or dialect id), else the
+ * oracle name itself naming a mode (sub-oracle aliases), else the route default, else the route's only mode.
  */
-const SETTLEMENT_ROLE_TAGS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  tenancy: [['victimSetup'], ['probe']],
-  intra_tenant_rbac: [['probe'], ['privilegedControl', 'control']],
-  // Same-exchange compute_expr settles on the minted handles alone (no role tag); `mode: 'stored'` reads `afterRead`.
-  compute_expr: [],
-  query_differential: [['baseline']],
-  terminal: [],
+function resolveContract(oracle: string, mode: string | undefined): ResolvedContract {
+  const spec = resolveOracleRoute(oracle)?.spec
+  const named = oracle.trim().toLowerCase()
+  if (!spec) {
+    const v8 = ORACLE_SPEC_REGISTRY.some(s => s.kind === 'v8_family' && s.canonicalName === named)
+    return { kind: v8 ? 'v8_family' : 'unregistered', name: oracle }
+  }
+  const picked =
+    (mode !== undefined
+      ? spec.modes.find(m => m.mode === mode || m.dialectId === mode)
+      : undefined) ??
+    spec.modes.find(m => m.mode === named) ??
+    spec.modes.find(m => m.mode === spec.defaultMode) ??
+    (spec.modes.length === 1 ? spec.modes[0] : undefined)
+  return picked ? { kind: 'mode', spec, mode: picked } : { kind: 'mode_unresolved', spec }
 }
 
-const STORED_COMPUTE_EXPR_ROLE_TAGS: readonly (readonly string[])[] = [['afterRead']]
+/** A role and the registry synonyms the settlement also reads (canonical first). */
+const roleAltsOf = (mode: OracleModeSpec, role: string): readonly string[] => [
+  role,
+  ...(mode.roleAliases[role] ?? []),
+]
 
+/** One registry role slot: matched when any exchange carries the role or a registry synonym. */
+interface RoleCheck {
+  readonly role: string
+  readonly alts: readonly string[]
+  /** 1-based steps carrying the role (or a synonym). */
+  readonly steps: readonly number[]
+}
+
+/** The first chronology inversion: a step of an earlier arm group recorded after a step of a later group. */
+interface ChronologyInversion {
+  readonly early: string
+  readonly earlyStep: number
+  readonly late: string
+  readonly lateStep: number
+}
+
+/**
+ * `contractChecklist`: the rejecting round checked against the resolved registry mode — required roles (with
+ * synonyms) matched / missing, required host mints minted / missing (+ steps that sent any host handle), required
+ * `kovo.args` params, the anonymous-control premise, and the first arm-chronology inversion. Advisory facts only.
+ */
+interface ContractChecklist {
+  readonly contract: ResolvedContract
+  readonly roles: readonly RoleCheck[]
+  readonly mints: readonly { readonly kind: string; readonly minted: boolean }[]
+  readonly handleSteps: readonly number[]
+  readonly params: readonly { readonly name: string; readonly supplied: boolean }[]
+  /** `null` when the mode needs no anonymous control; else whether an unauthenticated step was recorded. */
+  readonly anonControlRecorded: boolean | null
+  readonly chronology: ChronologyInversion | null
+}
+
+function chronologyInversionOf(
+  mode: OracleModeSpec,
+  exchanges: readonly RecordedProveExchange[],
+): ChronologyInversion | null {
+  const stepsOf = (role: string): number[] =>
+    exchanges.flatMap((e, i) =>
+      e.roleTag && roleAltsOf(mode, role).includes(e.roleTag) ? [i + 1] : [],
+    )
+  const groups = mode.chronologyGroups
+  for (let i = 0; i < groups.length; i += 1) {
+    for (const early of groups[i]!) {
+      const earlyLast = Math.max(0, ...stepsOf(early))
+      for (const late of groups.slice(i + 1).flat()) {
+        const lateFirst = Math.min(...stepsOf(late))
+        if (earlyLast > lateFirst) return { early, earlyStep: earlyLast, late, lateStep: lateFirst }
+      }
+    }
+  }
+  return null
+}
+
+function contractChecklistOf(
+  input: ProofScriptInput,
+  record: RejectedRoundRecord,
+): ContractChecklist {
+  const contract = resolveContract(input.oracle, input.mode)
+  const exchanges = record.exchanges
+  const handleSteps = exchanges.flatMap((e, i) => (e.usedHandles.length > 0 ? [i + 1] : []))
+  if (contract.kind !== 'mode') {
+    const empty = { roles: [], mints: [], params: [], anonControlRecorded: null, chronology: null }
+    return { contract, handleSteps, ...empty }
+  }
+  const { mode } = contract
+  const args = input.args ?? {}
+  return {
+    contract,
+    roles: mode.requiredRoles.map(role => {
+      const alts = roleAltsOf(mode, role)
+      const steps = exchanges.flatMap((e, i) =>
+        e.roleTag && alts.includes(e.roleTag) ? [i + 1] : [],
+      )
+      return { role, alts, steps }
+    }),
+    mints: mode.requiredMints.map(kind => ({ kind, minted: record.mintKinds.includes(kind) })),
+    handleSteps,
+    params: mode.requiredParams.map(p => ({ name: p.name, supplied: Object.hasOwn(args, p.name) })),
+    anonControlRecorded: mode.requiresAnonControl
+      ? exchanges.some(e => e.credentialFingerprint === null)
+      : null,
+    chronology: chronologyInversionOf(mode, exchanges),
+  }
+}
+
+/** The `ProofScriptExpectedRoles` projection of a contract checklist (role slots as `canonical|synonym`). */
+function expectedRolesOfChecklist(
+  c: ContractChecklist,
+  exchanges: readonly RecordedProveExchange[],
+): ProofScriptExpectedRoles {
+  const kind = c.contract.kind
+  const settlement =
+    kind === 'mode' || kind === 'mode_unresolved' ? c.contract.spec.settlement : 'terminal'
+  return {
+    settlement,
+    required: c.roles.map(r => r.alts.join('|')),
+    present: [...new Set(exchanges.flatMap(e => (e.roleTag ? [e.roleTag] : [])))],
+    missing: c.roles.filter(r => r.steps.length === 0).map(r => r.alts.join('|')),
+  }
+}
+
+/** Registry-derived role slots `oracle` + `mode` needs vs the tags `exchanges` carried (advisory, never a verdict). */
 export function expectedRolesOf(
   oracle: string,
   exchanges: readonly RecordedProveExchange[],
   mode: string | undefined,
 ): ProofScriptExpectedRoles {
-  const settlement = resolveOracleRoute(oracle)?.settlement ?? 'terminal'
-  const table =
-    settlement === 'compute_expr' && mode === 'stored'
-      ? STORED_COMPUTE_EXPR_ROLE_TAGS
-      : (SETTLEMENT_ROLE_TAGS[settlement] ?? [])
-  const present = [...new Set(exchanges.flatMap(e => (e.roleTag ? [e.roleTag] : [])))]
-  return {
-    settlement,
-    required: table.map(alts => alts.join('|')),
-    present,
-    missing: table.filter(alts => !alts.some(t => present.includes(t))).map(a => a.join('|')),
+  const record = { exchanges, mintKinds: [], console: [], scrub: (t: string) => t }
+  const checklist = contractChecklistOf({ oracle, script: '', ...(mode ? { mode } : {}) }, record)
+  return expectedRolesOfChecklist(checklist, exchanges)
+}
+
+/** One-line rendering of the contract checklist (`contract <route>/<mode>: roles[..] mints[..] ...`). */
+function renderContractChecklist(c: ContractChecklist): string {
+  const ct = c.contract
+  if (ct.kind === 'v8_family')
+    return `contract ${ct.name}: kernel v8 family (no script role contract)`
+  if (ct.kind === 'unregistered') return `contract ${ct.name}: no ORACLE_SPEC_REGISTRY entry`
+  if (ct.kind === 'mode_unresolved') {
+    return `contract ${ct.spec.canonicalName}: mode unresolved (one of ${ct.spec.modes.map(m => m.mode).join('|')})`
   }
+  const roles = c.roles.map(r =>
+    r.steps.length > 0
+      ? `${r.alts.join('|')}:#${r.steps.join('+#')}`
+      : `${r.alts.join('|')}:missing`,
+  )
+  const mints = c.mints.map(m => `${m.kind}:${m.minted ? 'minted' : 'missing'}`)
+  const params = c.params.map(p => `${p.name}:${p.supplied ? 'supplied' : 'missing'}`)
+  const anon =
+    c.anonControlRecorded === null ? 'n/a' : c.anonControlRecorded ? 'recorded' : 'not_recorded'
+  const order = c.chronology
+    ? `${c.chronology.early}(#${c.chronology.earlyStep}) after ${c.chronology.late}(#${c.chronology.lateStep})`
+    : 'ok'
+  return (
+    `contract ${ct.spec.canonicalName}/${ct.mode.mode}: roles[${roles.join(',')}] ` +
+    `mints[${mints.join(' ')}] handlesSent[${c.handleSteps.map(s => `#${s}`).join(',')}] ` +
+    `params[${params.join(' ')}] anonControl:${anon} chronology:${order}`
+  )
 }
 
 /**
@@ -434,30 +567,72 @@ function histogramOf(values: readonly string[]): string {
   return `[${[...counts].map(([k, n]) => `${k}:${n}`).join(',')}]`
 }
 
-/** Host-recorded counts of one round (`exchanges=6, personas=[..], roles=[untagged:6], statuses=[200:6], ...`). */
+/**
+ * Host-recorded counts of one round (`exchanges=6, personas=[..], roleTags=[untagged:6], statuses=[200:6], ...,
+ * actorRoles=[..]`): `roleTags` are the script's exchange annotations, `actorRoles` the personas' account roles.
+ */
 function roundObservationOf(record: RejectedRoundRecord): string {
   const ex = record.exchanges
+  const actorRoles = [...new Set(ex.map(e => `${e.actorPersona}=${e.actorRole ?? 'none'}`))]
   return [
     `exchanges=${ex.length}`,
     `personas=${histogramOf(ex.map(e => e.actorPersona))}`,
-    `roles=${histogramOf(ex.map(e => e.roleTag ?? 'untagged'))}`,
+    `roleTags=${histogramOf(ex.map(e => e.roleTag ?? 'untagged'))}`,
     `statuses=${histogramOf(ex.map(e => String(e.status)))}`,
     `mints=[${record.mintKinds.join(',')}]`,
+    `actorRoles=[${actorRoles.join(',')}]`,
   ].join(', ')
+}
+
+/** Raw factual signal for the author's next move (never a forced stop). */
+type ProveVerdictCategory = 'fix_script' | 'target_enforced_pivot' | 'wrong_oracle_pivot'
+
+/**
+ * `ProveDiagnosticV2`: the 3-part diagnostic plus the registry `contractChecklist`, the secret-free `wireDiff`
+ * and a `verdictCategory`. `fix` is empty (and not rendered) when the host cannot establish a concrete correction.
+ */
+interface ProveDiagnosticV2 extends ProveDiagnostic {
+  readonly contractChecklist: ContractChecklist
+  /** Rendered, bounded wire diff (`''` when no section applies). */
+  readonly wireDiff: string
+  readonly verdictCategory: ProveVerdictCategory
 }
 
 /** Fix lines derived from the structured rejection facts (never from reason-code text). */
 function fixLinesOf(
   input: ProofScriptInput,
   r: RejectedRoundResult,
-  roles: ProofScriptExpectedRoles,
+  checklist: ContractChecklist,
   lint: readonly ProofScriptLiteralIdLint[],
   diff: ProofScriptRoundDiff | undefined,
+  state: ProveStateDelta | null,
 ): string[] {
-  const lines = roles.missing.map(
-    tag =>
-      `tag the step that plays ${tag}: kovo.http(persona, 'METHOD /path', { role: '${tag.split('|')[0]}' })`,
-  )
+  const lines: string[] = []
+  const ct = checklist.contract
+  if (ct.kind === 'mode_unresolved') {
+    lines.push(`pick the script mode: --mode ${ct.spec.modes.map(m => m.mode).join('|')}`)
+  }
+  for (const role of checklist.roles.filter(x => x.steps.length === 0)) {
+    lines.push(
+      `tag the step that plays ${role.alts.join('|')}: kovo.http(persona, 'METHOD /path', { role: '${role.role}' })`,
+    )
+  }
+  for (const m of checklist.mints.filter(x => !x.minted)) {
+    lines.push(`mint the premise: kovo.mint('${m.kind}') and send its handle in this round`)
+  }
+  for (const p of checklist.params.filter(x => !x.supplied)) {
+    lines.push(`supply args.${p.name} (read as kovo.args.${p.name})`)
+  }
+  if (checklist.chronology) {
+    const c = checklist.chronology
+    lines.push(`reorder arms: every ${c.early} step must be recorded before any ${c.late} step`)
+  }
+  if (state?.canaryMatch === 'substring_only') {
+    lines.push(
+      `afterRead carries the minted handle only inside a larger value at ${state.substringPath}: ` +
+        'send the bare kovo.mint(...) handle as the whole field value',
+    )
+  }
   for (const l of lint) {
     lines.push(
       `step ${l.step}: ${l.segment} is hard-coded; read it from this round's setup response instead`,
@@ -472,19 +647,49 @@ function fixLinesOf(
   if (r.errorLine !== undefined) {
     lines.push(`fix script line ${r.errorLine} (errorSource), then re-run`)
   }
-  if (lines.length === 0) lines.push(`supply the missing fact the hint names for ${r.reasonCode}`)
+  if (lines.length === 0) return lines
   lines.push(`re-run: kovo-run --prove ${input.oracle}${input.mode ? ` --mode ${input.mode}` : ''}`)
   return lines
 }
 
+/**
+ * `fix_script` whenever the host holds a concrete script correction; else `wrong_oracle_pivot` when the kernel's
+ * publicness predicates flag an anchor key (the object is public/shared, not tenant-private), else
+ * `target_enforced_pivot` when the probe was denied / concealed (401 / 403 / 404); otherwise `fix_script`.
+ */
+function verdictCategoryOf(
+  fix: readonly string[],
+  visibility: VisibilityLeaf | null,
+  probe: RecordedProveExchange | undefined,
+): ProveVerdictCategory {
+  if (fix.length > 0) return 'fix_script'
+  if (visibility) return 'wrong_oracle_pivot'
+  if (probe && [401, 403, 404].includes(probe.status)) return 'target_enforced_pivot'
+  return 'fix_script'
+}
+
 /** The `hint`-embedded text of a `ProveDiagnostic`, each line clipped to the console line budget. */
-function renderProveDiagnostic(d: ProveDiagnostic, clip: Clip): string {
+function renderProveDiagnostic(
+  d: ProveDiagnostic,
+  clip: Clip,
+  extra: readonly string[] = [],
+): string {
   return [
     `diagnostic ${d.code}${d.errorLine !== undefined ? ` (line ${d.errorLine})` : ''}`,
     clip(`  recorded: ${d.observed}`),
     clip(`  expected: ${d.expected}`),
+    ...extra.map(line => clip(`  ${line}`)),
     ...d.fix.map((line, i) => clip(`  ${i === 0 ? 'fix:' : '    '} ${line}`)),
   ].join('\n')
+}
+
+/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` (when any) and `verdict:` lines. */
+function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
+  return renderProveDiagnostic(d, clip, [
+    `contract: ${renderContractChecklist(d.contractChecklist)}`,
+    ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
+    `verdict: ${d.verdictCategory}`,
+  ])
 }
 
 /** Render a pre-flight `ProveDiagnostic` with the host's console line budget. */
@@ -495,6 +700,53 @@ export function renderPreflightDiagnostic(
   return renderProveDiagnostic(d, clipperOf(onCounter))
 }
 
+/** Role tags (canonical + registry synonyms) of `role` in the resolved mode; the bare role otherwise. */
+const tagsOf = (c: ContractChecklist, role: string): readonly string[] =>
+  c.contract.kind === 'mode' ? roleAltsOf(c.contract.mode, role) : [role]
+
+function proveDiagnosticV2Of(
+  ctx: RejectedProofRunContext,
+  rejecting: RejectedRoundRecord,
+  lint: readonly ProofScriptLiteralIdLint[],
+  diff: ProofScriptRoundDiff | undefined,
+  roles: ProofScriptExpectedRoles,
+): ProveDiagnosticV2 {
+  const { input, result: r } = ctx
+  const checklist = contractChecklistOf(input, rejecting)
+  const wireInput = {
+    rejecting,
+    settledRound1: ctx.round === 2 ? ctx.round1 : null,
+    beforeTags: tagsOf(checklist, 'beforeRead'),
+    afterTags: tagsOf(checklist, 'afterRead'),
+    probeTags: tagsOf(checklist, 'probe'),
+  }
+  const wire = proveWireDiffOf(wireInput)
+  const visibility =
+    r.reasonCode === 'victim_anchor_public_or_shared'
+      ? visibilityLeafOf(rejecting, tagsOf(checklist, 'victimSetup'))
+      : null
+  const veto = visibility
+    ? `; publicness veto key: #${visibility.step}:${visibility.roleTag} ${visibility.side} ` +
+      `${visibility.path} (${visibility.rendered})`
+    : ''
+  const fix = fixLinesOf(input, r, checklist, lint, diff, wire.stateDelta)
+  const probe = rejecting.exchanges.find(
+    e => e.roleTag !== undefined && wireInput.probeTags.includes(e.roleTag),
+  )
+  return {
+    code: r.reasonCode,
+    observed: `round ${ctx.round}: ${roundObservationOf(rejecting)}${veto}`,
+    expected:
+      `${roles.settlement} settlement; role tags [${roles.required.join(', ')}]; ` +
+      `missing [${roles.missing.join(', ')}]`,
+    fix,
+    ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
+    contractChecklist: checklist,
+    wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
+    verdictCategory: verdictCategoryOf(fix, visibility, probe),
+  }
+}
+
 /** The rejected `ProofScriptOutcome`: `hint` (result hint + notes + diagnostic) plus the structured fields. */
 export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptOutcome {
   const { input, result: r } = ctx
@@ -503,18 +755,8 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
   const lint = literalIdLintOf(input.script, rejecting.exchanges)
   const roles = expectedRolesOf(input.oracle, rejecting.exchanges, input.mode)
-  const diagnostic = renderProveDiagnostic(
-    {
-      code: r.reasonCode,
-      observed: `round ${ctx.round}: ${roundObservationOf(rejecting)}`,
-      expected:
-        `${roles.settlement} settlement; role tags [${roles.required.join(', ')}]; ` +
-        `missing [${roles.missing.join(', ')}]`,
-      fix: fixLinesOf(input, r, roles, lint, diff),
-      ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
-    },
-    clip,
-  )
+  const v2 = proveDiagnosticV2Of(ctx, rejecting, lint, diff, roles)
+  const diagnostic = renderProveDiagnosticV2(v2, clip)
   const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic
   const hint = withProveNotes(withDiagnostic, ctx.notes) ?? withDiagnostic
   const source = r.errorLine !== undefined ? input.script.split('\n')[r.errorLine - 1] : undefined

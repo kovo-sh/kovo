@@ -297,7 +297,7 @@ describe('structured rejection diagnostics', () => {
     })
     assert.equal(missing.confirmed, false)
     assert.equal(missing.roundDiff, undefined)
-    assert.deepEqual(missing.expectedRoles?.missing, ['probe', 'privilegedControl|control'])
+    assert.deepEqual(missing.expectedRoles?.missing, ['privilegedControl', 'probe'])
     assert.match(
       missing.trace?.[0] ?? '',
       /^#1 bob \[-\] GET \/api\/admin\/users -> 200 - \| sent:\[\] seen:\[ok\] body:\{ok=true\}$/,
