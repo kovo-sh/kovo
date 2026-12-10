@@ -16,7 +16,11 @@ import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
-import { renderKovoRunDiscoveryLine, renderKovoRunProveArgs } from './kovo-run-render.ts'
+import {
+  renderKovoRunDiscoveryLine,
+  renderKovoRunExploreArgs,
+  renderKovoRunProveArgs,
+} from './kovo-run-render.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -45,7 +49,8 @@ const BASH_TOOL: SwarmLlmToolDef = {
       'reads what a sibling writes): sequence dependent steps in one compound command (`rg -n X src && sed -n',
       '"1,80p" f`) or in the next turn. A kovo-run --prove call or a piped builtin runs alone, in call order.',
       'Host builtins:',
-      "  kovo-run <<'EOF' ... EOF   explore: run a kovo.* script once (never settles); output is tagged [r<N>]",
+      `  kovo-run ${renderKovoRunExploreArgs()} <<'EOF' ... EOF   explore: run a kovo.* script once (never settles);`,
+      '    output is tagged [r<N>]',
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]   verdict (kernel-settled)`,
       renderKovoRunDiscoveryLine(),
       '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',

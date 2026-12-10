@@ -141,10 +141,17 @@ export function renderKovoRunProveArgs(): string {
   return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
 }
 
+/** Explore-mode (no `--prove`) optional flags (`[--args '<json>'] [--json]`), rendered from `KOVO_RUN_FLAG_SPEC`. */
+export function renderKovoRunExploreArgs(): string {
+  return KOVO_RUN_FLAGS.filter(f => EXPLORE_FLAGS.has(f))
+    .map(f => `[${flagUsage(f)}]`)
+    .join(' ')
+}
+
 /** Full `kovo-run` usage (synopsis + one help line per flag), generated from `KOVO_RUN_FLAG_SPEC`. */
 export function renderKovoRunUsage(): string {
   return [
-    `usage: kovo-run [--args '<json>'] [--json] <<'EOF' (explore script)`,
+    `usage: kovo-run ${renderKovoRunExploreArgs()} <<'EOF' (explore script)`,
     `     | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
     `       ${KOVO_RUN_HELP_SYNOPSIS}`,
     ...KOVO_RUN_FLAGS.map(f => `  ${flagUsage(f)}: ${KOVO_RUN_FLAG_SPEC[f].help}`),
