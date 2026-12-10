@@ -396,7 +396,7 @@ describe('greening CLI (real process)', () => {
     assert.match(retired.stderr, /unknown argument "--model"/)
     const ok = run([])
     assert.equal(ok.status, 0, ok.stderr)
-    const jobs = (JSON.parse(readFileSync(out, 'utf8')) as Rec[]).filter((n) => n.stream)
+    const jobs = (JSON.parse(readFileSync(out, 'utf8')) as Rec[]).filter(n => n.stream)
     assert.ok(jobs.length > 0)
     for (const j of jobs) assert.equal(j.model, 'opus')
   })

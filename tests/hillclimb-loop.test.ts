@@ -31,7 +31,11 @@ function shimmed(dockerExit: number) {
   shim('node', `echo "node $*" >> "${calls}"; echo "TOTAL status=VALID confirmed=1/2"`)
   shim('npm', `echo "npm $*" >> "${calls}"; echo "typecheck ok"`)
   shim('docker', `exit ${dockerExit}`)
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HILLCLIMB_OUT: join(root, 'out') }
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    HILLCLIMB_OUT: join(root, 'out'),
+  }
   const run = (...args: string[]) =>
     spawnSync('bash', [SCRIPT, ...args], { cwd: REPO_ROOT, encoding: 'utf8', env, timeout: 5_000 })
   return { run, calls: () => readFileSync(calls, 'utf8').trim().split('\n') }
@@ -45,7 +49,11 @@ describe('hillclimb-loop.sh (real process, PATH shims)', () => {
     const nodeCalls = s.calls().filter(c => c.startsWith('node '))
     assert.equal(nodeCalls.length, 2)
     const deterministic = nodeCalls.find(c => c.includes(' --no-llm '))
-    assert.ok(deterministic?.includes('scripts/benchmark-agentic-matrix.ts --no-llm --apps acme-saas,shopflow,opsportal --seeds 42 '))
+    assert.ok(
+      deterministic?.includes(
+        'scripts/benchmark-agentic-matrix.ts --no-llm --apps acme-saas,shopflow,opsportal --seeds 42 ',
+      ),
+    )
     assert.ok(!nodeCalls.some(c => c.includes('benchmark-realistic-matrix')))
     assert.match(r.stdout, /== realistic Execution --no-llm \(--smoke\) ==\nTOTAL status=VALID/)
   })

@@ -259,7 +259,13 @@ export function buildGreeningDag(opts) {
     const stream = `${prefix}-${ids.length + 1}-${title.replace(/[^\w.-]+/g, '-')}`.slice(0, 64)
     const text = renderPrompt({ stream, title, lease, phases, findings: fs, baseRef })
     prompts.push({ name: `${stream}.md`, text })
-    const job = { id: stream, stream, promptFile: `./${stream}.md`, model: 'opus', mode: 'implement' }
+    const job = {
+      id: stream,
+      stream,
+      promptFile: `./${stream}.md`,
+      model: 'opus',
+      mode: 'implement',
+    }
     dag.push({ ...job, ...(lease && { lease }), dependsOn })
     ids.push(stream)
     return stream

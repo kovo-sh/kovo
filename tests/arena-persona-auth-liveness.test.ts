@@ -287,11 +287,20 @@ async function runArena(url: string, extra: readonly string[]) {
 
 describe('arena-race retired operator hooks (real process)', () => {
   it('rejects --persona-refresh-hook / --restart-hook / --health-path / --cell-timeout-sec with usage exit 2', () => {
-    for (const flag of ['--persona-refresh-hook', '--restart-hook', '--health-path', '--cell-timeout-sec']) {
-      const r = spawnSync(process.execPath, [ARENA, '--engines', 'coordinator', '--apps', 'a', flag, '5'], {
-        encoding: 'utf8',
-        timeout: 15_000,
-      })
+    for (const flag of [
+      '--persona-refresh-hook',
+      '--restart-hook',
+      '--health-path',
+      '--cell-timeout-sec',
+    ]) {
+      const r = spawnSync(
+        process.execPath,
+        [ARENA, '--engines', 'coordinator', '--apps', 'a', flag, '5'],
+        {
+          encoding: 'utf8',
+          timeout: 15_000,
+        },
+      )
       assert.equal(r.status, 2, `${flag}: ${r.stderr}`)
       assert.match(r.stderr, new RegExp(`unknown argument ${flag}`))
     }

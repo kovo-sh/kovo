@@ -360,7 +360,8 @@ describe('dispatch-worker auto-fallback: CLI', () => {
   it('missing opencode binary: exits 42 without spawning anything', () => {
     const bins = makeBins()
     const wt = makeGitWorktree()
-    const r = runCli(implementArgs(wt, '--auto-fallback', 'opencode'), bins, { KOVO_DISPATCH_OPENCODE_BIN: join(tmp('kovo-af-none-'), 'opencode') })
+    const missing = { KOVO_DISPATCH_OPENCODE_BIN: join(tmp('kovo-af-none-'), 'opencode') }
+    const r = runCli(implementArgs(wt, '--auto-fallback', 'opencode'), bins, missing)
     assert.equal(r.status, 42, r.stderr)
     assert.match(r.stdout, /fallback=opencode-failed/)
     assert.match(r.stdout, /outcome=unavailable/)

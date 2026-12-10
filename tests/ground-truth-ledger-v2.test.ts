@@ -114,7 +114,11 @@ describe('ground-truth v2 receipt schema', () => {
       [join(REPO_ROOT, 'scripts/lib/ground-truth-schema.mjs'), '--ledger', path, '--record', '{}'],
       { encoding: 'utf8' },
     )
-    assert.equal(retired.status, 1, 'the write CLI is retired: writers call upsertGroundTruthRecord')
+    assert.equal(
+      retired.status,
+      1,
+      'the write CLI is retired: writers call upsertGroundTruthRecord',
+    )
     assert.match(retired.stderr, /Unknown option '--ledger'/)
   })
 })

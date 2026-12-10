@@ -329,9 +329,7 @@ export function main(
   try {
     const { values } = parseArgs({ args: argv, options: OPTIONS, strict: true })
     const stateDir = resolve(values['state-dir'] ?? env.KOVO_STATE_DIR ?? CONFIG_DIR)
-    const gateStateDir = resolve(
-      values['state-dir'] ?? env.KOVO_GATE_STATE_DIR ?? CONFIG_DIR,
-    )
+    const gateStateDir = resolve(values['state-dir'] ?? env.KOVO_GATE_STATE_DIR ?? CONFIG_DIR)
     const result = evaluateDietGate({
       repo: resolve(values['repo-dir']),
       stateDir,

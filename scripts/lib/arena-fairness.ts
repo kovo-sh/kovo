@@ -363,11 +363,7 @@ export async function runLivenessGuarded<T>(o: {
   }
   const post = await probe()
   const connRefused =
-    'value' in outcome
-      ? o.connRefusedOf(outcome.value)
-      : isConnRefusedError(outcome.error)
-        ? 1
-        : 0
+    'value' in outcome ? o.connRefusedOf(outcome.value) : isConnRefusedError(outcome.error) ? 1 : 0
   const liveness = { pre, post, connRefused }
   const died = targetDied(liveness)
   const notes = died ? [`TARGET_LIVENESS_LOST pre=${probeNote(pre)} post=${probeNote(post)}`] : []
