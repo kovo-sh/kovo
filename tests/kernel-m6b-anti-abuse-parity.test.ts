@@ -9,16 +9,16 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
+import { createKernel, evaluateAntiAbuseParity as evaluateAntiAbuseParityViaIndex } from '../src/server/kernel/index.ts'
 import { evaluateV11Claim } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import * as xffOracleModule from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import {
   createHostVerifiedExchangeWitness,
-  evaluateAntiAbuseParity as evaluateAntiAbuseParityViaXff,
   evaluateXffRateLimitBypass,
   type HostVerifiedExchangeWitness,
   type XffRateLimitBypassInput,
@@ -90,20 +90,26 @@ function makeBaselineInput(count = 15): AntiAbuseParityInput {
 }
 
 describe('Anti-Abuse Parity Oracle (v11 Move 6b, @kernel)', () => {
-  it('re-exports evaluateAntiAbuseParity identically from xff-ratelimit-bypass.ts and delegates cleanly without loosening XFF checks', () => {
-    assert.equal(evaluateAntiAbuseParityViaXff, evaluateAntiAbuseParity)
-    const delegatedTp = evaluateXffRateLimitBypass({ antiAbuseParity: makeBaselineInput(15) } as unknown as XffRateLimitBypassInput)
-    assert.equal(delegatedTp.confirmed, true)
-    assert.equal(delegatedTp.evidence.delegatedOracleId, 'anti_abuse_parity')
+  it('exports evaluateAntiAbuseParity directly from the kernel index; XFF oracle no longer re-exports or delegates it', () => {
+    assert.equal(evaluateAntiAbuseParityViaIndex, evaluateAntiAbuseParity)
+    assert.equal('evaluateAntiAbuseParity' in xffOracleModule, false)
+    assert.equal(evaluateAntiAbuseParityViaIndex(makeBaselineInput(15)).confirmed, true)
+  })
 
-    const delegatedFp = evaluateXffRateLimitBypass({ antiAbuseParity: makeBaselineInput(10) } as unknown as XffRateLimitBypassInput)
-    assert.equal(delegatedFp.confirmed, false)
-    assert.equal(delegatedFp.rejectedBy, 'anti_abuse_insufficient_invalid_burst')
+  it('FP negative control: antiAbuseParity-only input to evaluateXffRateLimitBypass fails closed without rate-limit header custody', () => {
+    // A confirming anti-abuse burst must not be relabeled as an XFF rate-limit bypass verdict.
+    const tpBurst = makeBaselineInput(15)
+    assert.equal(evaluateAntiAbuseParity(tpBurst).confirmed, true)
+    const relabeled = evaluateXffRateLimitBypass({ antiAbuseParity: tpBurst } as unknown as XffRateLimitBypassInput)
+    assert.equal(relabeled.confirmed, false)
+    assert.equal(relabeled.oracleId, 'xff_ratelimit_bypass')
+    assert.equal(relabeled.rejectedBy, 'xff_malformed_input')
+    assert.equal('delegatedOracleId' in relabeled.evidence, false)
 
     // Supplying antiAbuseParity alongside a broken XFF baseline must NOT bypass XFF validation.
     const mixedBypass = evaluateXffRateLimitBypass({
       baseline: [],
-      antiAbuseParity: makeBaselineInput(15),
+      antiAbuseParity: tpBurst,
     } as unknown as XffRateLimitBypassInput)
     assert.equal(mixedBypass.confirmed, false)
     assert.equal(mixedBypass.rejectedBy, 'xff_malformed_input')

@@ -166,7 +166,7 @@ export function buildSessionStaticSurface(
     release,
   }
   // Residual Heuristic (Debt): legacy sink_hypothesis schema column — drop on next kovo.sqlite schema bump
-  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, null, staticSourceIndex)
+  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, staticSourceIndex)
   funnel.persistStaticSurface(staticIndex, event)
   event('session.static_surface.built', 'Run session static surface built', {
     ...repoCoverage(repoDir, routeIr, walkedRels),

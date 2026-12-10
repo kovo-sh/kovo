@@ -294,6 +294,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         dir: options.scratch.dir,
         containerDir: options.scratch.containerDir,
         shared: options.scratch.shared,
+        bundles: options.scratch.bundles,
         onCounter: emitCounter,
       })
     : undefined

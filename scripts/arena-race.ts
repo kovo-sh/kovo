@@ -4,13 +4,15 @@
  *
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>] [--run-dir <dir>]
  *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
+ *        [--variant-leads <target=ghsa-variant-leads.json,...>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
  *        [--dry-run] [--local] [--out <json>] [--timeout-sec <n>]
  *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
  * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
- * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
+ * never shares an app's realpath); `--variant-leads` scopes `KOVO_VARIANT_LEADS_PATH` per in-process cell (an unmapped
+ * cell clears it: never inherits an ambient leads file; a twin is mapped iff its paired app is); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
  *
  * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
  * forwarded) plus quarantined experiments, each resolved by one slug (or a short swarm alias, incl. the single-lane
@@ -130,6 +132,8 @@ export interface ArenaOptions {
   targetUrls: Record<string, string>
   /** White-box repo per target (`--repo-dirs`): complete or empty (`lib/arena-targets.ts`). */
   repoDirs: Record<string, string>
+  /** `ghsa-variant-leads.json` per target (`--variant-leads`); unmapped = unassisted cell (`lib/arena-targets.ts`). */
+  variantLeads: Record<string, string>
   /** Race run dir (`--run-dir`, default `~/.cache/kovo/arena/<runId>`). */
   runDir: string | null
   /** Profile pool loaded once from the startup data-dir snapshot (never argv; empty = no LLM port). */
@@ -187,6 +191,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     budgetUsd: DEFAULT_BUDGET_USD,
     targetUrls: {},
     repoDirs: {},
+    variantLeads: {},
     runDir: null,
     llmPool: [],
     fsSentinels: new Map(),
@@ -219,6 +224,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--budget') opts.budgetUsd = Number(val())
     else if (a === '--out') opts.out = val()
     else if (a === '--repo-dirs') opts.repoDirs = arenaTargets.parseRepoDirs(val())
+    else if (a === '--variant-leads') opts.variantLeads = arenaTargets.parseVariantLeads(val())
     else if (a === '--repo-dir' || a === '--repo')
       throw new ArenaUsageError(
         `${a} was replaced by --repo-dirs <target>=<dir>,... (one repo per target)`,
@@ -247,6 +253,11 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
   }
   if (opts.engines.length === 0) throw new ArenaUsageError('--engines is required')
   arenaTargets.validateArenaTargets(opts)
+  // Only in-process cells project `/surface/`; `kovo-bench` would silently race the default arm unassisted.
+  if (Object.keys(opts.variantLeads).length > 0 && opts.engines.includes(DEFAULT_ENGINE_ID))
+    throw new ArenaUsageError(
+      `--variant-leads applies to in-process experiment cells only (drop '${DEFAULT_ENGINE_ID}' from --engines)`,
+    )
   if (!Number.isFinite(opts.budgetUsd) || opts.budgetUsd <= 0)
     throw new ArenaUsageError('--budget must be a positive USD amount')
   if (new Set(opts.engines.map(arms.resolveArenaEngineSelector)).size !== opts.engines.length)
@@ -423,6 +434,7 @@ export async function runExperimentStep(
     secrets: personaSecrets(loadPersonasForTarget(opts, step.target)),
     seedTemplates: loadTemplatesForTarget(opts, step.target),
     repoDir: arenaTargets.targetRepoDir(opts, step.target),
+    variantLeadsPath: arenaTargets.targetVariantLeads(opts, step.target),
     cellDir: cellTranscriptDir(opts, `${step.engineId}@${step.target}`),
     sourceDataDir: arenaRunDir.resolveArenaSourceDataDir(opts, process.env),
     profileFilter: opts.profileFilter,
@@ -552,6 +564,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         budgetUsdPerCell: opts.budgetUsd,
         topology: topology.source,
         smokePreflight: buildSmokePreflightPlan(opts, plan),
+        variantLeads: opts.variantLeads,
         steps: plan,
       }
       console.log(JSON.stringify(doc, null, 2))

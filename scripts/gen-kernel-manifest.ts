@@ -122,6 +122,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/oracles/browser-exec.ts', symbols: ['evaluateBrowserExec'] },
   { file: 'src/server/kernel/oracles/protocol-state.ts', symbols: ['evaluateProtocolStateOracle'] },
   { file: 'src/server/kernel/oracles/timing-dose.ts', symbols: ['evaluateTimingDose'] },
+  // BLK-P0-XFF-DROP-DELEGATION: pure anti-abuse parity oracle relayed by the v11 claim adjudicator; no longer
+  // reached from `evaluateTerminalOracle` once the XFF delegation was deleted.
+  { file: 'src/server/kernel/oracles/anti-abuse-parity.ts', symbols: ['evaluateAntiAbuseParity'] },
   // Micro-Kernel v2 Cut C3b: pure EvidenceFactGraph builder & live public-access veto (seeds the protocol codec walk).
   { file: 'src/server/kernel/fact-graph/builder.ts', symbols: ['buildEvidenceFactGraph'] },
   { file: 'src/server/kernel/fact-graph/predicates.ts', symbols: ['hasPublicAccessVeto'] },

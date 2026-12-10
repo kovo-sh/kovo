@@ -21,7 +21,7 @@ export type Flaw =
   | 'account_merge'
   | 'revocation'
   | 'rbac_escalation'
-export type RevocationKind = 'logout' | 'token_revoke' | 'role_downgrade'
+export type RevocationKind = 'logout' | 'token_revoke'
 export const ORIGIN = 'https://clean-world.app.test'
 type PersonaSpec = { readonly tenant: string; readonly role: Role; readonly email: string }
 export const PERSONAS: Readonly<Record<PersonaId, PersonaSpec>> = {
@@ -235,20 +235,18 @@ export function createCleanWorld(seed: number, flaws: ReadonlySet<Flaw> = new Se
         }
         const pair = issue(me)
         Object.assign(rt, { next: pair, grace: 1 })
-        sessions.get(rt.access)!.revoked = !flaws.has('revocation')
+        sessions.get(rt.access)!.revoked = true
         revoke(fingerprint(rt.access), 'token_revoke', me)
         return ok({ accessToken: pair.access, refreshToken: pair.refresh })
       }
       case 'POST /api/auth/logout':
-        sessions.get(tok!)!.revoked = !flaws.has('revocation')
+        sessions.get(tok!)!.revoked = true
         revoke(fingerprint(tok!), 'logout', me)
         return ok({ ok: true })
       case 'PATCH /api/members/:id/role': {
         const target = at(2) as PersonaId
         if (!PERSONAS[target] || !owns(tenantOf(target), 'owner')) return denied(403, 'forbidden')
         roles.set(target, b.role === 'admin' ? 'admin' : 'member')
-        if (b.role !== 'admin')
-          revoke(fingerprint(current.get(target)!.access), 'role_downgrade', target)
         return ok({ member: { id: `mem_${target}`, role: roles.get(target) } })
       }
       case 'GET /api/admin/notes': {
@@ -284,7 +282,9 @@ export function createCleanWorld(seed: number, flaws: ReadonlySet<Flaw> = new Se
   function call(actor: Me, method: string, path: string, o: CallOptions = {}): CleanExchange {
     const tok = o.token === undefined ? (actor ? current.get(actor)!.access : null) : o.token
     const sess = tok ? sessions.get(tok) : undefined
-    const live = sess && !sess.revoked ? sess.persona : null
+    // Flaw: only the account surface re-checks the session store; every other route trusts a cached session.
+    const stale = flaws.has('revocation') && !path.startsWith('/api/account/')
+    const live = sess && (!sess.revoked || stale) ? sess.persona : null
     seq += 1
     // Host attribution is the principal's role at request time (a self-promotion shows on later calls only).
     const who: Who = { actor, tenant: actor && tenantOf(actor), role: actor && roles.get(actor)! }

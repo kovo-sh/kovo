@@ -4,12 +4,10 @@
  * `sinkKey(relFile, enclosingFn)` names a sink by its repo-relative file and enclosing function / method symbol, so a
  * ground-truth harness keyed by `(file, function)` joins it across line drift; `lineKey(relFile, line)` pins the exact
  * site. Both are domain-separated SHA-256 hex digests over normalized POSIX paths: no source text, code slice, request
- * body, or secret ever enters a key. `projectStaticSurfaceIndex` projects the session's route IR + compiled sink
- * hypotheses into `static_surface_rows` (structural metadata only) plus a counts-and-digest summary for telemetry.
+ * body, or secret ever enters a key. `projectStaticSurfaceIndex` projects the session's route IR into
+ * `static_surface_rows` (structural metadata only) plus a counts-and-digest summary for telemetry.
  */
 import { createHash } from 'node:crypto'
-import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { StaticSurfaceIndex, StaticSurfaceRow } from '../../storage/repos/run-funnel-ledger.ts'
 import type { RouteIRResult } from '../route-ir/types.ts'
 import {
@@ -17,7 +15,6 @@ import {
   type RepoSourceIndex,
   type SymbolStyle,
 } from './data-access-obligations.ts'
-import type { CompiledSinkReport } from './sink-hypothesis-compiler.ts'
 
 /** Domain-separated SHA-256 hex digest of NUL-joined structural parts (never raw source or secrets). */
 export function structuralDigest(domain: string, parts: readonly (string | number)[]): string {
@@ -84,39 +81,20 @@ function enclosingResolver(source: RepoSourceIndex | null) {
 }
 
 /**
- * `[protocol:]METHOD /path[#opId]` operation key -> its method + suffix-free path template (no route IR record at the
- * entrypoint site), via the canonical key splitters. The row keeps the full key verbatim in `operationKey`, so the
- * protocol opId (`#gql:` / `#next-action:` / `#ns:`) is never lost; `pathTemplate` matches the route-row shape.
- */
-function methodPathOf(operationKey: string): {
-  method: string | null
-  pathTemplate: string | null
-} {
-  const { method: head, path } = splitLeadOperationKey(operationKey)
-  const method = head.substring(head.lastIndexOf(':') + 1)
-  if (!method || method !== method.toUpperCase()) return { method: null, pathTemplate: null }
-  return { method, pathTemplate: splitOperationSuffix(path.split(' ')[0] ?? '').path || null }
-}
-
-/**
- * Project the session static surface into secret-free `static_surface_rows`: one `route` row per route IR record (sink
- * site = its handler body) and one `sink_hypothesis` row per compiled hypothesis. A row is flagged `truncated` when the
- * stage that produced it hit a ceiling, or its enclosing symbol is unresolved because the source index was clipped.
+ * Project the session route IR into secret-free `static_surface_rows`: one `route` row per route IR record (sink site =
+ * its handler body). A row is flagged `truncated` when route IR extraction hit a ceiling, or its enclosing symbol is
+ * unresolved because the source index was clipped.
  */
 export function projectStaticSurfaceIndex(
   routeIr: Pick<RouteIRResult, 'records' | 'truncated'> | null,
-  sinks: Pick<CompiledSinkReport, 'hypotheses' | 'truncated'> | null,
   source: RepoSourceIndex | null,
 ): StaticSurfaceIndex {
   const enclosing = enclosingResolver(source)
   const routeTruncated = (routeIr?.truncated.length ?? 0) > 0
-  const sinkTruncated = sinks?.truncated === true
   const rows: StaticSurfaceRow[] = []
-  const byRecordSite = new Map<string, { method: string; pathTemplate: string }>()
   for (const r of routeIr?.records ?? []) {
     const file = r.handler?.file ?? r.sourceFile
     const line = r.handler?.line ?? r.line
-    byRecordSite.set(`${normalizeRel(r.sourceFile)}:${r.line}`, r)
     const at = enclosing(file, line)
     rows.push({
       sinkKey: sinkKey(file, at.symbol),
@@ -130,24 +108,6 @@ export function projectStaticSurfaceIndex(
       sinkFile: normalizeRel(file),
       sinkLine: line,
       truncated: routeTruncated || !at.indexed,
-    })
-  }
-  for (const h of sinks?.hypotheses ?? []) {
-    const entry = byRecordSite.get(`${normalizeRel(h.entrypointFile)}:${h.entrypointLine}`)
-    const parsed = entry ?? methodPathOf(h.operationKey)
-    const at = enclosing(h.file, h.line)
-    rows.push({
-      sinkKey: sinkKey(h.file, at.symbol),
-      lineKey: lineKey(h.file, h.line),
-      rowKind: 'sink_hypothesis',
-      family: h.family,
-      method: parsed.method,
-      pathTemplate: parsed.pathTemplate,
-      opId: h.id,
-      operationKey: h.operationKey,
-      sinkFile: normalizeRel(h.file),
-      sinkLine: h.line,
-      truncated: sinkTruncated || !at.indexed,
     })
   }
   return { rows, digest: summarizeRows(rows) }

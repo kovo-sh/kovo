@@ -14,14 +14,19 @@
  */
 import { dottedModuleSegment } from '../../core/url/dotted-module-path.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
-import type { SurfaceParamLocation } from '../../probes/context.ts'
+import type { UniversalParamLocation } from '../../../replay-spec.ts'
 import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult } from '../route-ir/types.ts'
 import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 
 const CODE_ROUTES_PROVIDER_ID = 'code-routes'
 
-const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, SurfaceParamLocation>> = { path: 'path', query: 'query', body: 'json', input: 'json' }
+const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, UniversalParamLocation>> = {
+  path: 'path',
+  query: 'query',
+  body: 'json',
+  input: 'json',
+}
 
 export interface CodeRoutesSource {
   /** Repository root (walked only when `files` is absent). */

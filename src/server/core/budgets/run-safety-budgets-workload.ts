@@ -468,11 +468,11 @@ export function withPrepassRequestCeiling<R extends string>(
   }
 }
 
-// ---- C26 W0: unified repo-walk file ceiling (policy model == Code Auditor sink walk) ----
+// ---- C26 W0: unified repo-walk file ceiling ----
 
 /**
- * Default policy-model repo-walk `maxFiles`: the same 50k the Code Auditor `$0` sink walk uses
- * (`resolveCodeAuditorSinkScanBudgets`), so a >20k-file monorepo is never truncated before its server tree is read.
+ * Default policy-model repo-walk `maxFiles` (50k), so a >20k-file monorepo is never truncated before its server tree
+ * is read.
  * `maxTotalBytes` stays the OOM bound; truncation is reported by the walk (`RepoSourceIndex.truncated`).
  */
 export const POLICY_REPO_WALK_MAX_FILES = 50_000

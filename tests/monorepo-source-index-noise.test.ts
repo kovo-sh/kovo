@@ -1,7 +1,6 @@
 /**
- * Large TS / NestJS monorepo static surface: the deployed server package is indexed first and cleanly (frontend,
- * story, e2e, locale and fixture noise never burns the file budget), and row-identifier keys classify by their
- * trailing name token.
+ * Large TS / NestJS monorepo source index: the whole-repo walk drops story, e2e, spec, locale and fixture noise (it
+ * never burns the file budget), and row-identifier keys classify by their trailing name token.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,10 +9,8 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import {
   buildRepoSourceIndex,
-  collectDataAccessObligations,
   isRowIdentifierKey,
 } from '../src/server/discovery/audit/data-access-obligations.ts'
-import { walkRelRoots } from '../src/server/discovery/audit/sink-callgraph-binder.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
@@ -95,23 +92,7 @@ function monorepo(findWhere: string): Record<string, string> {
 }
 const UNSCOPED = '{ universalIdentifier }'
 
-describe('monorepo static surface indexes the deployed server package first', () => {
-  it('a scoped walk under a tight file budget reaches every deployed server source file', () => {
-    const root = repo(monorepo(UNSCOPED))
-    const budgets = { ...resolveDataAccessObligationScanBudgets({}), maxFiles: 5 }
-    const walked = walkRelRoots(
-      { repoDir: root, allowedRelRoots: [SERVER] },
-      budgets,
-      buildRepoSourceIndex,
-    )
-    assert.deepEqual(walked.files.map(f => f.rel).sort(), [
-      `${SERVER}/src/view/view.entity.ts`,
-      `${SERVER}/src/view/view.resolver.ts`,
-      `${SERVER}/src/view/view.service.ts`,
-    ])
-    assert.equal(walked.truncated, false)
-  })
-
+describe('monorepo source index skips non-deployed noise', () => {
   it('the whole-repo walk skips story, e2e, spec, locale and fixture noise', () => {
     const root = repo(monorepo(UNSCOPED))
     const index = buildRepoSourceIndex(root, resolveDataAccessObligationScanBudgets({}))
@@ -129,18 +110,6 @@ describe('monorepo static surface indexes the deployed server package first', ()
     assert.deepEqual(noise, [])
     // 3 server + 40 front widgets + 40 ui icons: every story / e2e / locale / fixture file was dropped.
     assert.equal(index.files.length, 83)
-  })
-
-  it('obligation collection over a prebuilt scoped index never scans quarantined packages', () => {
-    const root = repo(monorepo(UNSCOPED))
-    const budgets = resolveDataAccessObligationScanBudgets({})
-    const index = walkRelRoots(
-      { repoDir: root, allowedRelRoots: [SERVER] },
-      budgets,
-      buildRepoSourceIndex,
-    )
-    const report = collectDataAccessObligations(root, { adapters: [], budgets, index })
-    assert.equal(report.filesScanned, 3)
   })
 })
 

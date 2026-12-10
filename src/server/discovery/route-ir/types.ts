@@ -3,21 +3,16 @@
  *
  * One record per reachable operation (HTTP route, Next server action, tRPC procedure, GraphQL root field, Socket.IO
  * event). The host no longer harvests routes with framework-specific AST extractors: production records come from the
- * repo's declared API documents (`declared-spec-routes.ts`: OpenAPI / Swagger) and GraphQL SDL operations bound by the
- * sink compiler; the agent navigates everything else (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries
- * its path template, mount chain, guard chain (declared labels as written, never classified by vocabulary), declared
- * parameter slots, and a two-tier provenance:
+ * repo's declared API documents (`declared-spec-routes.ts`: OpenAPI / Swagger); the agent navigates everything else
+ * (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries its path template, mount chain, guard chain (declared
+ * labels as written, never classified by vocabulary), declared parameter slots, and a two-tier provenance:
  *   - `proven`   — the operation is declared verbatim by its source (a spec `paths` entry);
  *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
 export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
 
-export type RouteIRFramework =
-  | 'openapi'
-  | 'graphql'
-  // Still referenced by the polyglot sink-entry consumers and their fixtures (`audit/sink-entry-records.ts`, `audit/sink-auth-family.ts`).
-  | 'express' | 'nestjs' | 'gin' | 'net-http' | 'django' | 'rails' | 'laravel'
+export type RouteIRFramework = 'openapi' | 'graphql'
 
 export type RouteIRProvenance = 'proven' | 'inferred'
 

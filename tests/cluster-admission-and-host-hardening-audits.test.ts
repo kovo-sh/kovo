@@ -43,7 +43,7 @@ import {
 import { evaluateScopeRequest, isRouteDenylisted, routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import { responseSimilarity } from '../src/server/probes/context.ts'
+import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   exportRunReceiptBundle,
   getReceiptSigningPublicKey,

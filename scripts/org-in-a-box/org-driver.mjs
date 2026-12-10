@@ -252,7 +252,7 @@ async function inspect() {
       staticSurface: staticSurface ? {
         reposDetected: staticSurface.reposDetected ?? null, reposIndexed: staticSurface.reposIndexed ?? null,
         routeIrRecords: staticSurface.routeIrRecords ?? null, staticRoutes: staticSurface.staticRoutes ?? null,
-        sinkHypotheses: staticSurface.sinkHypotheses ?? null, policyLeads: staticSurface.policyLeads ?? null,
+        policyLeads: staticSurface.policyLeads ?? null,
         deployedApps: workspaceScope?.deployedApps ?? null, quarantinedApps: workspaceScope?.quarantinedApps ?? null,
       } : null,
       llmUnbound,

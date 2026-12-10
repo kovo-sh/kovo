@@ -1129,7 +1129,7 @@ describe('derived RunActivity, STEP_STATUS report metrics, and confirmed parity'
       }, staticSpec.id, [TEST_ORIGIN])
 
       // Apply operator triage overlays & supersession
-      const scoped = store.forTenant('default')
+      const scoped = store.findingsRepo
       scoped.triageFinding(openConfirmedId, { status: 'open' }, { runId })
       scoped.triageFinding(opConfirmedId, { status: 'confirmed_by_operator' }, { runId })
       scoped.triageFinding(fixedConfirmedId, { status: 'fixed' }, { runId })

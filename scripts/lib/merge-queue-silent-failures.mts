@@ -10,8 +10,9 @@
  *                         no consumer holds the queue lock (a detached consumer merged locally and died / never pushed).
  *   postMergeReviewGaps — queue entries landed in the last 24h that no post-merge review ledger event names.
  *   postMergeReviewBlind — POST_MERGE_REVIEW_BLIND: the newest >= 3 review outcomes are all `review_error`, or an
- *                         `auth_missing` error is newer than the latest `review_done` (post-merge-review-ledger
- *                         reviewBlindness); reports the unreplayed errored ranges (`--replay-errors` work list).
+ *                         `auth_missing` error is newer than the latest `review_done`, or an unreplayed range is
+ *                         `review_orphaned` (post-merge-review-ledger reviewBlindness; orphans are ledgered first by
+ *                         recordOrphanedReviews); reports the unreplayed errored ranges (`--replay-errors` work list).
  *   strayConsumers      — `merge-train-queue.mjs consume` processes whose parent does not hold the queue lock, or
  *                         reparented to init (ppid 1) for longer than the longest expected batch.
  *   jobDoneHookFailures — `<state>/job-done-hook-failures.jsonl` records (kovo-dispatch `JOB_DONE_HOOK_FAILED`: a
@@ -32,8 +33,7 @@ import {
 } from './merge-train-orphan-sweep.mts'
 import {
   type ReviewBlindness,
-  ledgerPath,
-  readLedger,
+  recordOrphanedReviews,
   reviewBlindness,
 } from './post-merge-review-ledger.mts'
 
@@ -142,6 +142,8 @@ export interface PostMergeReviewBlind {
   why: ReviewBlindness['why']
   /** Ranges whose latest outcome is still `review_error`, and the oldest such error's ts. */
   unreplayedErrored: number
+  /** Unreplayed ranges whose review child vanished without an outcome (`review_orphaned`). */
+  orphaned: number
   firstErrorAt: string | null
 }
 
@@ -292,7 +294,7 @@ export function findUnpushedMain(deps: SilentFailureDeps): UnpushedMain[] {
 }
 
 export function findReviewGaps(deps: SilentFailureDeps) {
-  const { records, malformed } = readLedger(ledgerPath(deps.stateDir))
+  const { records, malformed } = recordOrphanedReviews(deps.stateDir, deps.nowMs)
   const covered = new Set<string>()
   // A landing is covered by exactly one of the ledger's review kinds (started/done/error, or an intentional
   // `review_skipped`); any other kind covers nothing. A review record without a `landed` array is malformed.
@@ -319,6 +321,7 @@ export function findReviewGaps(deps: SilentFailureDeps) {
     ? {
         why: b.why,
         unreplayedErrored: b.errored.length,
+        orphaned: b.orphaned,
         firstErrorAt: b.errored[0]?.outcomeAt ?? null,
       }
     : null
@@ -410,6 +413,7 @@ export function silentFailureLines(s: SilentFailures): string[] {
   if (blind)
     lines.push(
       `  SILENT POST_MERGE_REVIEW_BLIND: ${blind.why.join('+')} unreplayed_errored=${blind.unreplayedErrored}` +
+        ` orphaned=${blind.orphaned}` +
         ` first=${blind.firstErrorAt ?? '-'} (replay: node scripts/check-post-merge-review.mts --replay-errors)`,
     )
   if (s.strayConsumers.length) {

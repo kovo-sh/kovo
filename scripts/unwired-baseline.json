@@ -40,6 +40,7 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+    "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
     "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
     "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
@@ -54,7 +55,14 @@
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/audit/sink-hypothesis-compiler.ts::compileSinkHypotheses",
+    "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
+    "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
+    "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
+    "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
+    "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
+    "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
@@ -68,7 +76,6 @@
     "src/server/graph-coordinator.ts::extractChainHops",
     "src/server/graph-coordinator.ts::formatChainHopsBrief",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
-    "src/server/kernel/oracles/temporal-revocation.ts::createHostRevocationWitness",
     "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
     "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
     "src/server/oracle-invariants.ts::ROLE_NAMES",
@@ -76,8 +83,6 @@
     "src/server/oracle-invariants.ts::clearRegisteredCanaryMarkers",
     "src/server/oracle-invariants.ts::registerCanaryMarkers",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
-    "src/server/probes/context.ts::injectUniversalParam",
-    "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
@@ -150,6 +155,12 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
@@ -230,9 +241,51 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/discovery/audit/sink-hypothesis-compiler.ts::compileSinkHypotheses",
-      "owner": "c52-w1d-session-surface-rewire",
-      "ticket": "C52-MOVE3-SINK-COMPILER-DELETION",
+      "key": "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
+      "owner": "c52-w2-delete-sink-compiler",
+      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -302,12 +355,6 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/kernel/oracles/temporal-revocation.ts::createHostRevocationWitness",
-      "owner": "bh6-fix-c23-kernel-hardening",
-      "ticket": "BH6-C23-HOST-SEAL-PRODUCER",
-      "expires": "2027-01-05"
-    },
-    {
       "key": "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
@@ -324,12 +371,6 @@
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/probes/context.ts::injectUniversalParam",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",

@@ -7,20 +7,25 @@
  * `appendLedger()` is ONE O_APPEND write, so concurrent writers never interleave records. Records:
  *   finding        { id, severity, ruleId, file, line, edge, proof, branch, blame, landed, base, head, status }
  *   close          { id, by }                        (fix-forward commit; check-post-merge-review.mts --close)
- *   review_started { reviewId, base, head, landed }   (merge-batch parent, before the detached spawn)
+ *   review_started { reviewId, base, head, landed, backstopSec } (merge-batch parent, before the detached spawn;
+ *                                                     backstopSec = the review driver's own kill backstop)
  *   review_done    { reviewId, verdict, findings, openP0 }
  *   review_error   { reviewId, reason, errorClass }   (crash, timeout, unparsable/degraded review, spawn failure;
  *                                                     errorClass `auth_missing` = Claude CLI login prompt / no auth
- *                                                     source before spawn, else `review_failed`)
+ *                                                     source before spawn, `review_orphaned` = a started review
+ *                                                     with no outcome and no live log past its backstop, e.g.
+ *                                                     killed with the consumer's cgroup; else `review_failed`)
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
+ * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
+ * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
  * `reviewBlindness()` is the POST_MERGE_REVIEW_BLIND status alarm (merge-queue `--status`) + the replay selection
  * (`check-post-merge-review.mts --replay-errors`): a range whose latest outcome is `review_error` is unreplayed.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
@@ -54,8 +59,16 @@ export interface CloseRecord {
   by: string
   ts: string
 }
-/** `auth_missing`: the reviewer had no Claude auth (login prompt / pre-spawn probe); else `review_failed`. */
-export type ReviewErrorClass = 'auth_missing' | 'review_failed'
+/**
+ * `auth_missing`: the reviewer had no Claude auth (login prompt / pre-spawn probe); `review_orphaned`: the review
+ * child vanished without an outcome (recordOrphanedReviews); else `review_failed`.
+ */
+export type ReviewErrorClass = 'auth_missing' | 'review_failed' | 'review_orphaned'
+const ERROR_CLASSES: Readonly<Record<ReviewErrorClass, true>> = {
+  auth_missing: true,
+  review_failed: true,
+  review_orphaned: true,
+}
 interface ReviewRangeFields {
   reviewId: string
   base: string
@@ -65,7 +78,14 @@ interface ReviewRangeFields {
 }
 export interface ReviewStartedRecord extends ReviewRangeFields {
   kind: 'review_started'
+  /** The review driver's own kill backstop (post-merge-review.mts REVIEW_BACKSTOP_SEC) at spawn time. */
+  backstopSec: number
 }
+/**
+ * Backstop for `review_started` rows written before `backstopSec` existed (parse-boundary normalization only):
+ * opus-diff-review DEFAULT_TIMEOUT_SEC 1800 + driver grace 30; pinned equal to REVIEW_BACKSTOP_SEC by test.
+ */
+export const LEGACY_REVIEW_BACKSTOP_SEC = 1830
 export interface ReviewDoneRecord extends ReviewRangeFields {
   kind: 'review_done'
   verdict: string
@@ -111,6 +131,9 @@ export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
   resolveKovoStatePath('gate', env)
 export const ledgerPath = (stateDir: string): string => join(stateDir, LEDGER_FILE)
 export const p0LogPath = (stateDir: string): string => join(stateDir, 'merge-logs', P0_LOG_FILE)
+/** Review child log (`startPostMergeReview` / `--replay-errors` both append to it). */
+export const reviewLogPath = (stateDir: string, reviewId: string): string =>
+  join(stateDir, 'merge-logs', `post-merge-review-${reviewId}.log`)
 export const reviewIdFor = (baseSha: string, headSha: string): string =>
   `rv-${baseSha.slice(0, 10)}-${headSha.slice(0, 10)}`
 const nowIso = (): string => new Date().toISOString()
@@ -124,7 +147,8 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
 
 /**
  * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
- * `review_error` written before `errorClass` existed is normalized to `review_failed` here, at the parse boundary.
+ * `review_error` written before `errorClass` existed is normalized to `review_failed`, and a legacy
+ * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC, here at the parse boundary.
  */
 export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
   if (!existsSync(file)) return { records: [], malformed: 0 }
@@ -135,8 +159,10 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
     try {
       const r = JSON.parse(line) as LedgerRecord
       if (!r || typeof r !== 'object' || typeof r.kind !== 'string') malformed += 1
-      else if (r.kind === 'review_error' && r.errorClass !== 'auth_missing')
+      else if (r.kind === 'review_error' && !Object.hasOwn(ERROR_CLASSES, String(r.errorClass)))
         records.push({ ...r, errorClass: 'review_failed' })
+      else if (r.kind === 'review_started' && typeof r.backstopSec !== 'number')
+        records.push({ ...r, backstopSec: LEGACY_REVIEW_BACKSTOP_SEC })
       else records.push(r)
     } catch {
       malformed += 1
@@ -258,15 +284,21 @@ export const BLIND_ERROR_STREAK = 3
 
 export interface ReviewBlindness {
   blind: boolean
-  /** Why the alarm fired: `error_streak` (newest >= 3 outcomes all errors) and/or `auth_missing_since_done`. */
-  why: Array<'error_streak' | 'auth_missing_since_done'>
+  /**
+   * Why the alarm fired: `error_streak` (newest >= 3 outcomes all errors), `auth_missing_since_done`, and/or
+   * `review_orphaned` (an unreplayed range whose review child vanished without an outcome).
+   */
+  why: Array<'error_streak' | 'auth_missing_since_done' | 'review_orphaned'>
   /** Ranges whose latest outcome is `review_error`, oldest error first (the `--replay-errors` work list). */
   errored: FoldedReview[]
+  /** How many of `errored` are `review_orphaned`. */
+  orphaned: number
 }
 
 /**
  * The post-merge review blindness alarm: blind when the newest BLIND_ERROR_STREAK outcomes (review_done /
- * review_error, ledger order) are all errors, or any `auth_missing` error is newer than the latest review_done.
+ * review_error, ledger order) are all errors, any `auth_missing` error is newer than the latest review_done, or any
+ * unreplayed range is `review_orphaned`.
  * A replayed range's review_done supersedes its error in `errored` (fold: latest outcome per range wins).
  */
 export function reviewBlindness(records: readonly LedgerRecord[]): ReviewBlindness {
@@ -288,7 +320,63 @@ export function reviewBlindness(records: readonly LedgerRecord[]): ReviewBlindne
   const errored = foldLedger(records)
     .reviews.filter(r => r.state === 'error')
     .sort((a, b) => String(a.outcomeAt).localeCompare(String(b.outcomeAt)))
-  return { blind: why.length > 0, why, errored }
+  const orphaned = errored.filter(r => r.errorClass === 'review_orphaned').length
+  if (orphaned) why.push('review_orphaned')
+  return { blind: why.length > 0, why, errored, orphaned }
+}
+
+/**
+ * Orphaned review starts (pure): the latest `review_started` of a reviewId with no later done/error/skipped for it,
+ * older than its own `backstopSec`, whose log is absent or untouched past that backstop (`logMtimeMs` null = absent).
+ */
+export function findOrphanedReviews(
+  records: readonly LedgerRecord[],
+  nowMs: number,
+  logMtimeMs: (reviewId: string) => number | null,
+): ReviewErrorRecord[] {
+  const open = new Map<string, ReviewStartedRecord>()
+  for (const r of records) {
+    if (r.kind === 'review_started') open.set(r.reviewId, r)
+    else if (r.kind === 'review_done' || r.kind === 'review_error' || r.kind === 'review_skipped')
+      open.delete(r.reviewId)
+  }
+  const ts = new Date(nowMs).toISOString()
+  const out: ReviewErrorRecord[] = []
+  for (const s of open.values()) {
+    const backstopMs = s.backstopSec * 1000
+    const started = Date.parse(s.ts)
+    if (!Number.isFinite(started) || nowMs - started <= backstopMs) continue
+    const mtime = logMtimeMs(s.reviewId)
+    if (mtime !== null && nowMs - mtime <= backstopMs) continue
+    const { reviewId, base, head, landed } = s
+    out.push({
+      kind: 'review_error',
+      ...{ reviewId, base, head, landed, ts },
+      reason: `orphaned: no outcome within ${s.backstopSec}s`,
+      errorClass: 'review_orphaned',
+    })
+  }
+  return out
+}
+
+/**
+ * Every ledger reader's entry point (`--status`, `--replay-errors`): read the ledger, append one
+ * `review_orphaned` review_error per newly orphaned start (idempotent: the appended error is its outcome), and
+ * return the records including those rows.
+ */
+export function recordOrphanedReviews(
+  stateDir: string,
+  nowMs: number,
+): { records: LedgerRecord[]; malformed: number; orphaned: ReviewErrorRecord[] } {
+  const file = ledgerPath(stateDir)
+  const { records, malformed } = readLedger(file)
+  const orphaned = findOrphanedReviews(
+    records,
+    nowMs,
+    id => statSync(reviewLogPath(stateDir, id), { throwIfNoEntry: false })?.mtimeMs ?? null,
+  )
+  appendLedger(file, orphaned)
+  return { records: [...records, ...orphaned], malformed, orphaned }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'

@@ -5,7 +5,10 @@
  * The merge train (scripts/merge-batch.mjs) never blocks on the general Opus diff review: after a batch lands it
  * calls `startPostMergeReview()`, which records `review_started` and spawns THIS module detached
  * (`node scripts/lib/post-merge-review.mts run ...`, own process group, output to
- * `<state>/merge-logs/post-merge-review-<id>.log`). The child reviews `<pre-batch base>..<landed head>` in its own
+ * `<state>/merge-logs/post-merge-review-<id>.log`). The child escapes the consumer's systemd unit cgroup (a
+ * consumer restart would otherwise kill it) via its own `systemd-run --user --scope` unit `kovo-pmr-<id>` in the
+ * dispatcher's worker slice (worker-memcap config + probe); without a usable user systemd it is a plain detached
+ * spawn. A child killed anyway is ledgered `review_orphaned` by the next ledger reader (recordOrphanedReviews). The child reviews `<pre-batch base>..<landed head>` in its own
  * worktree with the trusted scripts/opus-diff-review.mjs, attributes each finding to the landed branch(es) via
  * merge-batch-blame (git blame + hunk overlap), and appends the outcome to the ledger. The R3-05 kernel review lane
  * stays a hard PRE-merge gate (scripts/check-kernel-review.ts); it is not this module.
@@ -61,6 +64,7 @@ import {
   ledgerPath,
   p0LogPath,
   reviewIdFor,
+  reviewLogPath,
 } from './post-merge-review-ledger.mts'
 
 interface OpusReviewLib {
@@ -80,6 +84,36 @@ const opus = (await import(
 
 /** Grace on top of the reviewer's own runaway ceiling before the driver group is killed (review_error). */
 const DRIVER_BACKSTOP_GRACE_SEC = 30
+/** The review driver's kill backstop; ledgered on `review_started` so readers can detect orphaned children. */
+export const REVIEW_BACKSTOP_SEC = opus.DEFAULT_TIMEOUT_SEC + DRIVER_BACKSTOP_GRACE_SEC
+
+/** The slice of scripts/lib/worker-memcap.mjs (dispatcher scopes) the review child's scope reuses. */
+interface MemCapLib {
+  resolveMemCapConfig(
+    o: Record<string, never>,
+    env: NodeJS.ProcessEnv,
+  ): { enabled: boolean; reason: string | null; slice: string }
+  probeSystemdScope(o: {
+    config: { slice: string }
+    run: SystemRun
+    platform: NodeJS.Platform
+    apply: boolean
+  }): { available: boolean; reason: string | null }
+  makeSystemRunner(env: NodeJS.ProcessEnv): SystemRun
+}
+export type SystemRun = (
+  cmd: string,
+  args: string[],
+) => { status: number | null; error?: Error; stdout?: string; stderr?: string }
+const memcap = (await import(
+  pathToFileURL(join(SCRIPTS_DIR, 'lib', 'worker-memcap.mjs')).href
+)) as MemCapLib
+/** Host probes for the review child's scope (tests inject a fake runner + env). */
+export interface ScopeProbe {
+  env: NodeJS.ProcessEnv
+  run: SystemRun
+  platform: NodeJS.Platform
+}
 
 export interface ReviewRange {
   repo: string
@@ -150,7 +184,7 @@ export const defaultReview: ReviewFn = async ({ repo, baseSha, headSha, queueFil
       join(SCRIPTS_DIR, 'opus-diff-review.mjs'),
       ...['--base', baseSha, '--head', 'HEAD', '--cwd', wt, '--queue-file', queueFile, '--json'],
     ]
-    const backstopMs = (opus.DEFAULT_TIMEOUT_SEC + DRIVER_BACKSTOP_GRACE_SEC) * 1000
+    const backstopMs = REVIEW_BACKSTOP_SEC * 1000
     const r = await opus.runReviewDriver(args, { cwd: wt, env: ensureKovoTmpEnv(), backstopMs })
     const exitAuthMissing = r.code === AUTH_MISSING_EXIT_CODE
     try {
@@ -329,13 +363,35 @@ export interface StartResult {
 }
 
 /**
+ * `systemd-run` argv prefix putting the review child in its own transient scope `kovo-pmr-<reviewId>` in the
+ * dispatcher's worker slice, or the reason it runs as a plain detached child (worker-memcap: `node --test`
+ * hermetic, KOVO_WORKER_MEM_CAP=0, no user systemd). No new caps: the scope only changes cgroup ownership.
+ */
+function reviewScopePrefix(
+  reviewId: string,
+  probe: ScopeProbe,
+): { argv: string[]; reason: null } | { argv: null; reason: string } {
+  const config = memcap.resolveMemCapConfig({}, probe.env)
+  if (!config.enabled) return { argv: null, reason: String(config.reason) }
+  const p = memcap.probeSystemdScope({
+    config,
+    run: probe.run,
+    platform: probe.platform,
+    apply: false,
+  })
+  if (!p.available) return { argv: null, reason: `unavailable:${p.reason}` }
+  const scope = ['--user', '--scope', '--quiet', '--collect', `--unit=kovo-pmr-${reviewId}`]
+  return { argv: ['systemd-run', ...scope, `--slice=${config.slice}`, '--'], reason: null }
+}
+
+/**
  * Fire-and-forget: ledger `review_started`, then spawn the detached review child and return immediately.
  * A test/doc-only range is skipped in-process; a spawn failure is a `review_error` record (never silent). Reviewer
  * auth is never probed here: the child always spawns and the reviewer's own outcome classifies `auth_missing`.
  */
 export function startPostMergeReview(
   range: ReviewRange,
-  deps: { spawnChild?: typeof spawn } = {},
+  deps: { spawnChild?: typeof spawn; scopeProbe?: ScopeProbe } = {},
 ): StartResult {
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
   const landed = range.branches.map(b => b.name)
@@ -355,8 +411,10 @@ export function startPostMergeReview(
     return { started: false, ...out, skipped: 'no_prod_files' }
   }
   const ledger = ledgerPath(range.stateDir)
-  const logPath = join(range.stateDir, 'merge-logs', `post-merge-review-${reviewId}.log`)
-  appendLedger(ledger, [{ kind: 'review_started', ...ctx, ts: nowIso() }])
+  const logPath = reviewLogPath(range.stateDir, reviewId)
+  appendLedger(ledger, [
+    { kind: 'review_started', ...ctx, ts: nowIso(), backstopSec: REVIEW_BACKSTOP_SEC },
+  ])
   const recordError = (reason: string, errorClass: ReviewErrorRecord['errorClass']) =>
     appendLedger(ledger, [{ kind: 'review_error', ...ctx, ts: nowIso(), reason, errorClass }])
   const childEnv = ensureKovoTmpEnv()
@@ -370,7 +428,18 @@ export function startPostMergeReview(
       ...['--state-dir', range.stateDir, '--queue-file', range.queueFile],
       ...range.branches.flatMap(b => ['--branch', `${b.name}=${b.sha}`]),
     ]
-    const child = (deps.spawnChild ?? spawn)(process.execPath, args, {
+    const probe = deps.scopeProbe ?? {
+      env: process.env,
+      run: memcap.makeSystemRunner(process.env),
+      platform: process.platform,
+    }
+    const scope = reviewScopePrefix(reviewId, probe)
+    if (scope.reason?.startsWith('unavailable:'))
+      say(`POST_MERGE_REVIEW_UNSCOPED id=${reviewId} reason=${scope.reason}`)
+    const [cmd, ...cmdArgs] = scope.argv
+      ? [...scope.argv, process.execPath, ...args]
+      : [process.execPath, ...args]
+    const child = (deps.spawnChild ?? spawn)(cmd!, cmdArgs, {
       cwd: range.repo,
       env: childEnv,
       detached: true,
