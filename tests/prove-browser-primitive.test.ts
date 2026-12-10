@@ -233,7 +233,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     ])
     assert.deepEqual(
       result.steps.map(s => s.kind),
-      ['fill', 'click', 'wait_for_selector'],
+      ['fill', 'click', 'waitForSelector'],
     )
     await assert.rejects(api.session('alice', '/app', []), ProveSandboxApiMisuseError)
     await assert.rejects(
