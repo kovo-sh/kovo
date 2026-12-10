@@ -428,6 +428,15 @@ export const TOOL_ARGUMENTS_ERROR_MAX_CHARS = 400
  * `detailBudget: 'TURN_ERROR_REASON_MAX_CHARS'` beside the clipped `detail`.
  */
 export const TURN_ERROR_REASON_MAX_CHARS = 200
+/**
+ * Tier-3 Safety Judge prompt preview ceilings (`boundary/transport/approval-judge.ts`). The full body/path is redacted
+ * BEFORE these slices, and an over-ceiling body is never silent: the prompt carries `bodyPreviewTruncated` + `bodyChars`.
+ */
+export const APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS = 500
+export const APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS = 1200
+/** Per-request header entries / per-value chars forwarded to the Judge (headers past the ceiling are counted, not dropped silently). */
+export const APPROVAL_JUDGE_HEADER_MAX_ENTRIES = 32
+export const APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS = 200
 
 /**
  * Provider-stall deadline credit ceiling: total wall clock (ms) one run may win back for provider attempts discarded on

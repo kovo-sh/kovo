@@ -428,7 +428,8 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   assert.equal(gqlEval.originalJudgeDecision, 'approve')
   assert.equal(gqlEval.originalRiskLevel, 'low')
 
-  // (b) Stage-2 policy normalization preserves originalJudgeDecision='escalate_human' + decidedBy='auto-review:policy'
+  // (b) Monotone Stage 2: a low-floor Judge `escalate_human` is honored (never rewritten to approve);
+  //     an explicit low-risk Judge `approve` is persisted with its audit trail.
   const benignFacts = buildApprovalRequestFacts({
     origin: ORIGIN,
     method: 'POST',
@@ -449,11 +450,24 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     offline: false,
     llmCall: async () => JSON.stringify({ decision: 'escalate_human', riskLevel: 'low', reason: 'Caution on comment POST' }),
   })
-  assert.equal(normalizedEval.decision, 'approve')
-  assert.equal(normalizedEval.decidedBy, 'auto-review:policy')
+  assert.equal(normalizedEval.decision, 'escalate_human')
+  assert.equal(normalizedEval.decidedBy, 'operator')
   assert.equal(normalizedEval.originalJudgeDecision, 'escalate_human')
   assert.equal(normalizedEval.originalRiskLevel, 'low')
   assert.equal(normalizedEval.hostFloor, 'low')
+  const judgeApprovedEval = await evaluateTier3Approval({
+    policy: 'auto_review',
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/api/comments',
+    personaHandle: 'alice',
+    bodyPreview: '{"text":"benign"}',
+    facts: benignFacts,
+    offline: false,
+    llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Benign comment POST' }),
+  })
+  assert.equal(judgeApprovedEval.decision, 'approve')
+  assert.equal(judgeApprovedEval.decidedBy, 'auto-review:judge')
 
   // Persist auto-approval row and assert originalJudgeDecision, originalRiskLevel, hostFloor, failSafeReason, decidedBy!
   const persistedAuto = store.recordAutoApprovalDecision(run, worker, {
@@ -464,23 +478,23 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
     rationale: 'Comment verification',
     requestPreview: '{"text":"benign"}',
     decision: 'approved',
-    decidedBy: resolveAutoApprovalDecidedBy(normalizedEval),
-    riskLevel: normalizedEval.riskLevel,
-    policyNote: normalizedEval.reason,
-    originalJudgeDecision: normalizedEval.originalJudgeDecision ?? null,
-    originalRiskLevel: normalizedEval.originalRiskLevel ?? null,
-    hostFloor: normalizedEval.hostFloor ?? benignFacts.hostFloor,
-    failSafeReason: normalizedEval.failSafeReason ?? null,
+    decidedBy: resolveAutoApprovalDecidedBy(judgeApprovedEval),
+    riskLevel: judgeApprovedEval.riskLevel,
+    policyNote: judgeApprovedEval.reason,
+    originalJudgeDecision: judgeApprovedEval.originalJudgeDecision ?? null,
+    originalRiskLevel: judgeApprovedEval.originalRiskLevel ?? null,
+    hostFloor: judgeApprovedEval.hostFloor ?? benignFacts.hostFloor,
+    failSafeReason: judgeApprovedEval.failSafeReason ?? null,
   })
-  assert.equal(persistedAuto.decidedBy, 'auto-review:policy')
-  assert.equal(persistedAuto.originalJudgeDecision, 'escalate_human')
+  assert.equal(persistedAuto.decidedBy, 'auto-review:judge')
+  assert.equal(persistedAuto.originalJudgeDecision, 'approve')
   assert.equal(persistedAuto.originalRiskLevel, 'low')
   assert.equal(persistedAuto.hostFloor, 'low')
   assert.equal(persistedAuto.failSafeReason, null)
 
   // Read back via getApprovalRequest & runDetail().approvals!
   const reloadedAuto = store.getApprovalRequest(runId, persistedAuto.id)
-  assert.equal(reloadedAuto.originalJudgeDecision, 'escalate_human')
+  assert.equal(reloadedAuto.originalJudgeDecision, 'approve')
   assert.equal(reloadedAuto.originalRiskLevel, 'low')
   assert.equal(reloadedAuto.hostFloor, 'low')
   assert.equal(reloadedAuto.failSafeReason, null)
@@ -527,7 +541,7 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   const detailApprovals = store.runDetail(runId).approvals
   const detailAuto = detailApprovals.find(a => a.id === persistedAuto.id)!
   const detailFailSafe = detailApprovals.find(a => a.id === failSafeCard.id)!
-  assert.equal(detailAuto.originalJudgeDecision, 'escalate_human')
+  assert.equal(detailAuto.originalJudgeDecision, 'approve')
   assert.equal(detailAuto.hostFloor, 'low')
   assert.equal(detailFailSafe.failSafeReason, 'judge_offline')
 
@@ -538,7 +552,7 @@ test('R3-03 Step 3: buildWorkerApprovalRequestFacts aligns mutation classificati
   t.after(() => { try { reopened.close() } catch { /* already closed */ } })
   reopened.verifySchema()
   const reopenedRow = reopened.getApprovalRequest(runId, persistedAuto.id)
-  assert.equal(reopenedRow.originalJudgeDecision, 'escalate_human')
+  assert.equal(reopenedRow.originalJudgeDecision, 'approve')
   assert.equal(reopenedRow.originalRiskLevel, 'low')
   assert.equal(reopenedRow.hostFloor, 'low')
 })

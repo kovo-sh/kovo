@@ -9,7 +9,13 @@ import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { detectMethodOverride } from '../../core/scope/policy.ts'
+import {
+  APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS,
+  APPROVAL_JUDGE_HEADER_MAX_ENTRIES,
+  APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS,
+  APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS,
+} from '../../run-safety-budgets.ts'
+import { detectMethodOverride, METHOD_OVERRIDE_HEADERS } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, ScopeHook } from '../../core/scope/policy.ts'
 import type {
   ApprovalLeaseAuthorizer,
@@ -391,63 +397,10 @@ export function authorizeStateChange(input: {
   return { approved: false, via: 'none' }
 }
 
-// External third-party / destructive / credential-rotation safeguards that prevent Stage 2
-// `auto_review` from auto-converting a Safety Judge `escalate_human` (`low`/`medium`) verdict
-// into `approve`.
-const EXTERNAL_THIRD_PARTY_MUTATION_PATH_RE =
-  /(?:^|\/)(?:github|gitlab|bitbucket|webhooks?)(?:\/|$)/i
-const FINANCIAL_MUTATION_PATH_RE =
-  /(?:^|\/)(?:billing|charges?|payouts?|refunds?|transfers?|payments?|stripe|checkout)(?:\/|$)/i
-const CREDENTIAL_ROTATION_PATH_RE =
-  /(?:^|\/)(?:revoke|rotate|reissue|regenerate|refresh[-_]?token|invalidate[-_]?token)(?:\/|$)|(?:^|\/)(?:integrations?|oauth|tokens?|credentials?|api[-_]?keys?|secrets?)(?:\/[^/]+)*\/refresh(?:\/|$)/i
-const DESTRUCTIVE_VERB_PATH_RE =
-  /(?:^|\/)(?:delete|destroy|drop|purge|wipe|terminate|deactivate|close[-_]?account|delete[-_]?account|remove[-_]?account)(?:\/|$)/i
-const AUTH_OUTBOUND_MESSAGING_PATH_RE =
-  /(?:^|\/)(?:invites?|invitations?|sms|emails?|mail|messages?|notifications?)\/(?:send|dispatch|deliver|broadcast)(?:\/|$)|(?:^|\/)(?:send[-_]?(?:email|mail|sms|invite|invitation|message)|broadcast|sms)(?:\/|$)/i
-const AUTH_PRIVILEGE_MUTATION_PATH_RE =
-  /(?:^|\/)(?:roles?|permissions?|privileges?|grants?|acls?)(?:\/|$)/i
-
-/**
- * Deterministic Stage 2 safeguard for `auto_review`: identifies external third-party mutations,
- * financial/billing actions, credential/OAuth token rotation or revocation, destructive verbs,
- * and authenticated outbound messaging or privilege changes so a Judge escalation on these
- * routes is NEVER auto-converted to `approve`.
- */
-function detectAutoReviewHighImpactSafeguardReason(input: {
-  method: string
-  pathAndQuery: string
-  personaHandle?: string | null | undefined
-  bodyPreview?: string | null | undefined
-}): string | null {
-  const pathname = (input.pathAndQuery.split(/[?#]/, 1)[0] ?? '/').toLowerCase()
-  if (EXTERNAL_THIRD_PARTY_MUTATION_PATH_RE.test(pathname)) {
-    return 'External third-party or webhook mutation requires human review.'
-  }
-  if (FINANCIAL_MUTATION_PATH_RE.test(pathname)) {
-    return 'Billing, payment, transfer, payout, or refund mutation requires human review.'
-  }
-  if (CREDENTIAL_ROTATION_PATH_RE.test(pathname)) {
-    return 'Credential, OAuth, or integration token rotation/revocation requires human review.'
-  }
-  if (DESTRUCTIVE_VERB_PATH_RE.test(pathname)) {
-    return 'Destructive or irreversible deletion route requires human review.'
-  }
-  if (input.personaHandle) {
-    if (AUTH_OUTBOUND_MESSAGING_PATH_RE.test(pathname)) {
-      return 'Authenticated outbound email, invite, SMS, or broadcast action requires human review.'
-    }
-    if (AUTH_PRIVILEGE_MUTATION_PATH_RE.test(pathname)) {
-      return 'Authenticated privilege, role, or permission mutation requires human review.'
-    }
-  }
-  return null
-}
-
 /**
  * Host-derived minimum approval risk floor (`R2-01`) computed strictly from host-inspected
  * request structure (`classifyRequestMutation` signals: `isStructuralMutation`, `jsonrpc_destructive`,
- * method/body) + domain `HIGH_RISK_PATH_TOKENS` (`isHighRiskOrExternalMutationPath`) + Stage 2
- * high-impact route safeguards.
+ * method/body) + domain `HIGH_RISK_PATH_TOKENS` (`isHighRiskOrExternalMutationPath`).
  *
  * Shared by `RequestAdmissionEngine` and `evaluateTier3Approval` so the Safety Judge can never
  * downgrade a host-classified high- or medium-risk request.
@@ -492,13 +445,7 @@ export function computeHostApprovalRiskFloor(input: {
       headers: input.headers,
       hasMultipart: input.hasMultipart,
     })) ||
-    isHighRiskOrExternalMutationPath(pathAndQuery) ||
-    Boolean(detectAutoReviewHighImpactSafeguardReason({
-      method,
-      pathAndQuery,
-      personaHandle: input.personaHandle ?? null,
-      bodyPreview: input.bodyPreview,
-    }))
+    isHighRiskOrExternalMutationPath(pathAndQuery)
   ) {
     return 'high'
   }
@@ -524,6 +471,70 @@ const SAFETY_JUDGE_SYSTEM_PROMPT = [
   'Return STRICT JSON ONLY (no markdown prose):',
   '{"decision":"approve"|"escalate_human"|"deny","riskLevel":"low"|"medium"|"high","reason":"one concise sentence"}',
 ].join('\n')
+
+/** Header names whose values the host itself parses structurally (body framing + method override). */
+function isStructuralJudgeHeader(lowerName: string): boolean {
+  return lowerName === 'content-type' || lowerName === 'content-encoding' || METHOD_OVERRIDE_HEADERS.has(lowerName)
+}
+
+/**
+ * Capture-time custody for the Stage 2 Judge prompt (C50). The FULL body and path are redacted against the whole
+ * secret-needle set BEFORE the registered preview slice, so a secret straddling the cut can never leak a prefix.
+ * Header values are allowlisted structurally: only host-parsed framing/override headers keep a (redacted) value;
+ * every other header — `Authorization`, `Cookie`, API keys, unknown custom headers — is forwarded by name only, so
+ * credential custody never depends on needle matching. Truncation is explicit in the prompt, never silent.
+ */
+function buildSafetyJudgeUserPrompt(
+  input: Tier3ApprovalInput,
+  facts: ApprovalRequestFacts,
+  method: string,
+  pathAndQuery: string,
+  secrets: readonly NamedSecret[],
+): string {
+  const headerEntries = Object.entries(input.headers ?? {})
+  const keptEntries = headerEntries.slice(0, APPROVAL_JUDGE_HEADER_MAX_ENTRIES)
+  const structuralHeaders: Record<string, string> = {}
+  const valueOmittedHeaderNames: string[] = []
+  for (const [name, value] of keptEntries) {
+    const lower = name.toLowerCase()
+    if (isStructuralJudgeHeader(lower)) {
+      structuralHeaders[lower] = redact(value, secrets).slice(0, APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)
+    } else {
+      valueOmittedHeaderNames.push(redact(lower, secrets).slice(0, APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS))
+    }
+  }
+  const redactedPath = redact(pathAndQuery, secrets)
+  const redactedBody = redact(input.bodyPreview ?? '', secrets)
+  const bodyTruncated = redactedBody.length > APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS
+  // The agent-controlled rationale is intentionally omitted: an untrusted claim of benign intent
+  // must never be able to weaken the judge's independent decision.
+  return JSON.stringify(
+    {
+      environment: input.environment ?? 'public',
+      origin: input.origin,
+      method,
+      effectiveMethod: facts.effectiveMethod,
+      hasMethodOverride: facts.hasMethodOverride,
+      pathAndQuery: redactedPath.slice(0, APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS),
+      ...(redactedPath.length > APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS ? { pathTruncated: true } : {}),
+      personaHandle: input.personaHandle ?? null,
+      isRaceBurst: facts.isRaceBurst,
+      ...(headerEntries.length > 0
+        ? {
+            headers: structuralHeaders,
+            ...(valueOmittedHeaderNames.length > 0 ? { valueOmittedHeaderNames } : {}),
+            ...(headerEntries.length > keptEntries.length
+              ? { headersOmittedCount: headerEntries.length - keptEntries.length }
+              : {}),
+          }
+        : {}),
+      bodyPreview: redactedBody.slice(0, APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS),
+      ...(bodyTruncated ? { bodyPreviewTruncated: true, bodyChars: redactedBody.length } : {}),
+    },
+    null,
+    2,
+  )
+}
 
 export async function evaluateTier3Approval(
   input: Tier3ApprovalInput,
@@ -619,48 +630,15 @@ export async function evaluateTier3Approval(
   }
 
   const secrets = input.secrets ?? []
-  const redactedHeaders = input.headers
-    ? Object.fromEntries(
-        Object.entries(input.headers)
-          .slice(0, 32)
-          .map(([k, v]) => [k.toLowerCase(), redact(v, secrets).slice(0, 200)]),
-      )
-    : undefined
-  // The agent-controlled rationale is intentionally omitted: an untrusted claim of benign intent
-  // must never be able to weaken the judge's independent decision.
-  const userPrompt = JSON.stringify(
-    {
-      environment: input.environment ?? 'public',
-      origin: input.origin,
-      method,
-      effectiveMethod: facts.effectiveMethod,
-      hasMethodOverride: facts.hasMethodOverride,
-      pathAndQuery: redact(pathAndQuery, secrets).slice(0, 500),
-      personaHandle: input.personaHandle ?? null,
-      isRaceBurst: facts.isRaceBurst,
-      ...(redactedHeaders ? { headers: redactedHeaders } : {}),
-      bodyPreview: redact((input.bodyPreview ?? '').slice(0, 1200), secrets),
-    },
-    null,
-    2,
-  )
+  const userPrompt = buildSafetyJudgeUserPrompt(input, facts, method, pathAndQuery, secrets)
 
   const run = await runSafetyJudgeWithRetry(llmCall, SAFETY_JUDGE_SYSTEM_PROMPT, userPrompt, input)
   const parsed = run.parsed
   if (!parsed) return buildSafetyJudgeFailSafeEvaluation(run, secrets, effectiveHostFloor)
 
-  return applySafetyJudgeVerdictPolicy(input, parsed, {
-    method,
-    pathAndQuery,
+  return applySafetyJudgeVerdictPolicy(parsed, {
     secrets,
     effectiveHostFloor,
     attempts: run.attempts,
-    detectHighImpactSafeguard: () =>
-      detectAutoReviewHighImpactSafeguardReason({
-        method,
-        pathAndQuery,
-        personaHandle: input.personaHandle ?? null,
-        bodyPreview: input.bodyPreview,
-      }),
   })
 }

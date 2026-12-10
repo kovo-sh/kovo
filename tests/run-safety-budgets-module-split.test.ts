@@ -149,6 +149,11 @@ const FACADE_RUNTIME_EXPORTS = [
   'ORIGIN_QUIESCE_WAIT_MAX_MS',
   'WORKER_TELEMETRY_MAX_BUCKETS',
   'resolveMaxActiveJarsPerRun',
+  // C50-W0: Tier-3 Safety Judge prompt preview ceilings
+  'APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS',
+  'APPROVAL_JUDGE_HEADER_MAX_ENTRIES',
+  'APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS',
+  'APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

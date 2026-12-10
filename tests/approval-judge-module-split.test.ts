@@ -143,19 +143,20 @@ describe('evaluateTier3Approval stage wiring through the facade', () => {
       base({ method: 'DELETE', bodyPreview: null, llmCall }),
     )
     assert.equal(del.stage, 'hard_escalation')
-    const signIn = await facade.evaluateTier3Approval(
-      base({ method: 'POST', pathAndQuery: '/auth/login', bodyPreview: '{"u":"kovo"}', llmCall }),
+    const safeGet = await facade.evaluateTier3Approval(
+      base({ method: 'GET', pathAndQuery: '/auth/login', bodyPreview: null, llmCall }),
     )
-    assert.equal(signIn.stage, 'benign_fast_path')
+    assert.equal(safeGet.stage, 'benign_fast_path')
   })
 
-  test('Safety Judge verdict policy: normalized approve, high-impact safeguard, and fail-safe', async () => {
+  test('Safety Judge verdict policy: honored escalation, host floor, and fail-safe', async () => {
     const normalized = await facade.evaluateTier3Approval(
       base({
         llmCall: judge({ decision: 'escalate_human', riskLevel: 'medium', reason: 'grey area' }),
       }),
     )
-    assert.equal(normalized.decidedBy, 'auto-review:policy')
+    assert.equal(normalized.decision, 'escalate_human')
+    assert.equal(normalized.decidedBy, 'operator')
     assert.equal(normalized.originalJudgeDecision, 'escalate_human')
     assert.equal(normalized.judgeAttempts, 1)
 

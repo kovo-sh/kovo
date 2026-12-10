@@ -121,14 +121,17 @@ describe('fail-closed approval judge, breaker, and admission', () => {
           if (decision === 'deny') {
             assert.equal(res.decision, 'deny', `${label}: deny must be preserved`)
             assert.equal(res.decidedBy, 'auto-review:judge', `${label}: deny attributed to judge`)
-          } else if (hostFloor === 'low' && rl.isExplicitValid && (rl.value === 'low' || rl.value === 'medium')) {
-            assert.equal(res.decision, 'approve', `${label}: low hostFloor + explicit low/medium approves`)
-            assert.equal(
-              res.decidedBy,
-              decision === 'escalate_human' ? 'auto-review:policy' : 'auto-review:judge',
-              `${label}: Stage-2 escalation normalization must credit auto-review:policy, not judge`,
-            )
+          } else if (
+            decision === 'approve' &&
+            hostFloor === 'low' &&
+            rl.isExplicitValid &&
+            (rl.value === 'low' || rl.value === 'medium')
+          ) {
+            assert.equal(res.decision, 'approve', `${label}: low hostFloor + explicit low/medium approve is honored`)
+            assert.equal(res.decidedBy, 'auto-review:judge', `${label}: approve attributed to judge`)
           } else {
+            // Monotone: a Judge `escalate_human` is never rewritten to `approve`.
+
             assert.equal(res.decision, 'escalate_human', `${label}: must fail closed to escalate_human`)
             assert.equal(res.decidedBy, 'operator', `${label}: escalated decision owned by operator`)
           }

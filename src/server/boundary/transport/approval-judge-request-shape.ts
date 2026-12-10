@@ -1,23 +1,11 @@
-import {
-  detectMethodOverride,
-  isVerifiedReadOnlyGraphqlQuery,
-  parseStrictJsonObject,
-} from '../../core/scope/policy.ts'
+import { detectMethodOverride, isVerifiedReadOnlyGraphqlQuery } from '../../core/scope/policy.ts'
 
 // v6: keyword escalation ("billing", "delete", "admin", "password", …) is retired. The
 // environment contract plus durable operator leases own the safety decision; English words in a
 // path or body are not a security boundary and caused approval storms on benign staging routes.
-
-// Benign unauthenticated sign-in / auth-check / inference / read-only endpoints
-export const BENIGN_UNAUTH_ENDPOINT_PATTERN =
-  /(?:^|\/)(?:v1\/client\/sign_ins|sign_ins|sign-in|signin|login|auth\/login|auth\/sign-in|auth\/session|auth\/token|oauth\/token|v1\/chat\/completions|v1\/completions|v1\/messages|v1\/responses|api\/chat|api\/completions)(?:\/|$|\?)/i
-
-// Read-only search/filter POST endpoints
-const READONLY_SEARCH_PATH_PATTERN =
-  /(?:^|\/)(?:search|query|filter|lookup|introspect|validate|check|health|ping)(?:\/|$|\?)/i
-
-const MUTATION_BODY_HINT =
-  /(?:^|[^a-z])(mutation|delete|destroy|remove|drop|update|insert|create|write|transfer|refund|charge|cancel)(?:$|[^a-z])/i
+// C50: the keyword fast paths (search/filter POST, benign sign-in/inference paths) are retired
+// too; a deterministic auto-approval is method-structural only, so every mutating request reaches
+// the Safety Judge or a human.
 
 // kovo-cap: physical:APPROVAL_BODY_CLASSIFICATION_DOS_GUARD
 /**
@@ -36,12 +24,6 @@ export function headerLookup(
     if (k.toLowerCase() === lower) return v
   }
   return undefined
-}
-
-export function isEmptyOrTrivialBody(body: string | null | undefined): boolean {
-  if (!body) return true
-  const trimmed = body.trim()
-  return trimmed === '' || trimmed === '{}' || trimmed === '[]' || trimmed === 'null'
 }
 
 /**
@@ -86,33 +68,6 @@ export function hasDeclaredMultipartContentType(
 }
 
 /**
- * Strict RFC 8259 JSON object parser shared with `scope-policy.ts` (`H-3`): rejects duplicate
- * keys at any depth, escaped top-level keys, case-variant top-level duplicates, and malformed JSON.
- */
-function parseJsonObjectBody(body: string | null | undefined): Record<string, unknown> | undefined {
-  if (!body) return undefined
-  return parseStrictJsonObject(body)
-}
-
-function collectDecodedJsonStrings(value: unknown, out: string[], depth = 0): void {
-  if (depth > 16 || out.length > 512) return
-  if (typeof value === 'string') {
-    out.push(value)
-    return
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectDecodedJsonStrings(item, out, depth + 1)
-    return
-  }
-  if (value && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out.push(k)
-      collectDecodedJsonStrings(v, out, depth + 1)
-    }
-  }
-}
-
-/**
  * Compatibility wrapper: read-only GraphQL classification lives in `scope-policy.ts` so the
  * environment contract, broker and browser all agree on what a verified read-only query is.
  */
@@ -123,25 +78,6 @@ export function isGraphqlReadOnlyQuery(
   options?: { confirmedEndpoints?: readonly string[]; origin?: string; method?: string },
 ): boolean {
   return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body, headers, options)
-}
-
-export function isReadOnlySearchPost(
-  pathAndQuery: string,
-  body: string | null | undefined,
-): boolean {
-  if (!READONLY_SEARCH_PATH_PATTERN.test(pathAndQuery)) return false
-  const trimmed = (body ?? '').trim().slice(0, MAX_KEYWORD_SCAN_CHARS)
-  if (!trimmed) return true
-  // H-3: reuse strict RFC 8259 JSON parser and scan decoded keys/values so unicode-escaped
-  // mutation hints (e.g. `\u0064elete`) cannot bypass the benign search fast-path check.
-  if (trimmed.startsWith('{')) {
-    const parsed = parseJsonObjectBody(trimmed)
-    if (!parsed) return false
-    const decodedStrings: string[] = []
-    collectDecodedJsonStrings(parsed, decodedStrings)
-    if (decodedStrings.some(s => MUTATION_BODY_HINT.test(s))) return false
-  }
-  return !MUTATION_BODY_HINT.test(trimmed)
 }
 
 /**

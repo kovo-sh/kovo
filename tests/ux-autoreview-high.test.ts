@@ -9,7 +9,7 @@ import type { Tier3ApprovalInput } from '../src/server/boundary/transport/approv
 
 const APP_ORIGIN = 'https://app.example.com'
 
-test('auto_review auto-approves unauthenticated auth-boundary POST/PUT/PATCH probes when Judge returns escalate_human with low or medium risk', async () => {
+test('auto_review honors a Judge escalate_human on unauth auth-boundary POST/PUT/PATCH probes (never rewritten)', async () => {
   const probes = [
     {
       method: 'POST',
@@ -63,18 +63,15 @@ test('auto_review auto-approves unauthenticated auth-boundary POST/PUT/PATCH pro
       },
     })
 
-    assert.equal(res.decision, 'approve', `Expected auto-approve for unauth ${probe.method} ${probe.pathAndQuery}`)
-    assert.equal(res.decidedBy, 'auto-review:policy')
+    assert.equal(res.decision, 'escalate_human', `Judge escalation must stand for unauth ${probe.method} ${probe.pathAndQuery}`)
+    assert.equal(res.decidedBy, 'operator')
     assert.equal(res.riskLevel, probe.riskLevel)
     assert.equal(res.originalJudgeDecision, 'escalate_human')
     assert.equal(res.originalRiskLevel, probe.riskLevel)
     assert.equal(res.hostFloor, 'low')
     assert.equal(res.stage, 'safety_judge')
     assert.equal(res.usedLlm, true)
-    assert.match(res.reason, /auto_review/i)
-    assert.match(res.reason, /non-destructive|auth-boundary/i)
     assert.match(res.reason, /State-changing probe against public endpoint\./)
-    assert.equal(res.policyNote, res.reason)
 
     // Safety Judge system prompt explicitly teaches Option 2 auto_review rubric
     assert.match(seenSystemPrompt, /unauthenticated/i)
@@ -82,7 +79,7 @@ test('auto_review auto-approves unauthenticated auth-boundary POST/PUT/PATCH pro
   }
 })
 
-test('auto_review still escalates external GitHub mutations and credential/token rotation even on medium Judge risk', async () => {
+test('auto_review still escalates external GitHub mutations and credential/token rotation even on low/medium Judge risk', async () => {
   const highImpactCases = [
     {
       label: 'external GitHub issue mutation with medium Judge risk',
@@ -91,7 +88,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: null,
       bodyPreview: '{"state":"closed"}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /github|third-party/i,
     },
     {
       label: 'external GitHub issue mutation with high Judge risk',
@@ -100,7 +96,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"body":"probe comment"}',
       judgeRisk: 'high' as const,
-      expectedSafeguard: /github|external/i,
     },
     {
       label: 'integration credential/token refresh rotation (medium Judge risk)',
@@ -109,7 +104,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: null,
       bodyPreview: '{"force":true}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /credential|token|rotation/i,
     },
     {
       label: 'integration credential/token refresh rotation (high Judge risk)',
@@ -118,7 +112,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{}',
       judgeRisk: 'high' as const,
-      expectedSafeguard: /credential|token|rotation|refresh/i,
     },
     {
       label: 'webhook mutation',
@@ -127,7 +120,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: null,
       bodyPreview: '{"url":"https://hook.example.org"}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /webhook|third-party/i,
     },
     {
       label: 'billing/charge execution',
@@ -136,7 +128,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"amount":500}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /billing|payment/i,
     },
     {
       label: 'payout execution',
@@ -145,7 +136,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"amount":100}',
       judgeRisk: 'low' as const,
-      expectedSafeguard: /payout|billing/i,
     },
     {
       label: 'refund execution',
@@ -154,7 +144,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"amount":10}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /refund|billing/i,
     },
     {
       label: 'token revoke',
@@ -163,7 +152,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"token":"probe"}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /credential|token|revocation/i,
     },
     {
       label: 'key rotate',
@@ -172,7 +160,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"keyId":"k1"}',
       judgeRisk: 'low' as const,
-      expectedSafeguard: /credential|token|rotation/i,
     },
     {
       label: 'destructive delete/destroy/drop route',
@@ -181,7 +168,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"confirm":true}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /destructive|deletion/i,
     },
     {
       label: 'destructive destroy route',
@@ -190,7 +176,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: null,
       bodyPreview: '{"confirm":true}',
       judgeRisk: 'low' as const,
-      expectedSafeguard: /destructive|deletion/i,
     },
     {
       label: 'destructive drop route',
@@ -199,7 +184,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: null,
       bodyPreview: '{"table":"users"}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /destructive|deletion/i,
     },
     {
       label: 'authenticated role/privilege change',
@@ -208,7 +192,6 @@ test('auto_review still escalates external GitHub mutations and credential/token
       personaHandle: 'user_a',
       bodyPreview: '{"role":"admin"}',
       judgeRisk: 'medium' as const,
-      expectedSafeguard: /privilege|role/i,
     },
   ]
 
@@ -229,9 +212,8 @@ test('auto_review still escalates external GitHub mutations and credential/token
     })
     assert.equal(res.decision, 'escalate_human', `${tc.label}: must STILL escalate`)
     assert.equal(res.decidedBy, 'operator', `${tc.label}: operator must decide`)
-    assert.equal(res.riskLevel, 'high', `${tc.label}: escalated high-impact risk must be high`)
+    assert.equal(res.originalJudgeDecision, 'escalate_human', `${tc.label}: Judge verdict honored`)
     assert.equal(res.stage, 'safety_judge')
-    assert.match(res.reason, tc.expectedSafeguard, `${tc.label}: reason should explain safeguard`)
   }
 
   // Unauthenticated POST /api/emails matches domain HIGH_RISK_PATH_TOKENS (`emails`),

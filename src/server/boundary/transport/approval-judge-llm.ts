@@ -16,10 +16,6 @@ import type {
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 import { maxApprovalRiskLevel } from './approval-judge-types.ts'
-import {
-  detectNonOverridableEscalationReason,
-  detectRouteStructuralEscalationReason,
-} from './approval-judge-request-shape.ts'
 
 // Fail-closed Safety Judge response schema: NO `.default('medium')` on `riskLevel`.
 // Missing or invalid `riskLevel` is parsed as `null` (`originalRiskLevel: null`) and escalated
@@ -222,27 +218,22 @@ export function buildSafetyJudgeFailSafeEvaluation(
 }
 
 export interface SafetyJudgeVerdictContext {
-  method: string
-  pathAndQuery: string
   secrets: readonly NamedSecret[]
   effectiveHostFloor: ApprovalRiskLevel
   attempts: number
-  /** Deterministic Stage 2 high-impact route safeguard (evaluated lazily, exactly where needed). */
-  detectHighImpactSafeguard: () => string | null
 }
 
 /**
- * Deterministic host policy over a parsed Stage 2 Safety Judge verdict: effective risk is
- * `max(hostFloor, judgeRisk)`, missing/invalid `riskLevel` fails closed, and `escalate_human` is
- * normalized to `approve` only for explicit low/medium risk with no structural or high-impact safeguard.
+ * Monotone deterministic host policy over a parsed Stage 2 Safety Judge verdict: effective risk is
+ * `max(hostFloor, judgeRisk)`, missing/invalid `riskLevel` fails closed, and the host may only make
+ * a verdict stricter. `deny` and `escalate_human` are always honored; an `approve` is downgraded to
+ * human review when the host floor or the Judge's own risk forbids auto-approval.
  */
 export function applySafetyJudgeVerdictPolicy(
-  input: Tier3ApprovalInput,
   parsed: SafetyJudgeResponse,
   ctx: SafetyJudgeVerdictContext,
 ): Tier3ApprovalEvaluation {
-  const { method, pathAndQuery, secrets, effectiveHostFloor, attempts, detectHighImpactSafeguard } =
-    ctx
+  const { secrets, effectiveHostFloor, attempts } = ctx
   const redactedReason = redact(parsed.reason, secrets)
   const originalJudgeDecision = parsed.decision
   const originalRiskLevel = parseExplicitJudgeRiskLevel(parsed.riskLevel)
@@ -284,10 +275,7 @@ export function applySafetyJudgeVerdictPolicy(
       }
     }
     if (effectiveHostFloor !== 'low' || effectiveRisk === 'high') {
-      const highImpactSafeguardReason = detectHighImpactSafeguard()
-      const detail =
-        highImpactSafeguardReason ??
-        `Host risk floor "${effectiveHostFloor}" prohibits auto-approval; escalating to human review.`
+      const detail = `Host risk floor "${effectiveHostFloor}" prohibits auto-approval; escalating to human review.`
       return {
         decision: 'escalate_human',
         decidedBy: 'operator',
@@ -309,67 +297,7 @@ export function applySafetyJudgeVerdictPolicy(
     }
   }
 
-  // Stage 2 deterministic `auto_review` verdict policy (`parsed.decision === 'escalate_human'`):
-  // NEVER convert `escalate_human` -> `approve` unless `hostFloor === 'low'` AND the Judge
-  // explicitly supplied `riskLevel: 'low' | 'medium'` AND no structural or high-impact
-  // safeguard applies. When Stage 2 policy does normalize `escalate_human` -> `approve`,
-  // attribute `decidedBy: 'auto-review:policy'` and preserve `originalJudgeDecision` +
-  // `originalRiskLevel` as structured audit fields.
-  const nonOverridableCheck = detectNonOverridableEscalationReason({
-    method,
-    pathAndQuery,
-    bodyPreview: input.bodyPreview,
-    headers: input.headers,
-    hasMultipart: input.hasMultipart,
-    isRceProof: input.isRceProof,
-    isRaceBurst: input.isRaceBurst,
-    hasCompressedBody: input.hasCompressedBody,
-  })
-  const routeStructuralCheck = detectRouteStructuralEscalationReason({
-    method,
-    pathAndQuery,
-    bodyPreview: input.bodyPreview,
-    headers: input.headers,
-    hasMultipart: input.hasMultipart,
-  })
-  const highImpactSafeguardReason = detectHighImpactSafeguard()
-
-  if (
-    !riskLevelMissingOrInvalid &&
-    effectiveHostFloor === 'low' &&
-    (judgeRisk === 'low' || judgeRisk === 'medium') &&
-    !nonOverridableCheck &&
-    !routeStructuralCheck &&
-    !highImpactSafeguardReason
-  ) {
-    const probeKind =
-      input.personaHandle == null
-        ? 'unauthenticated auth-boundary probe'
-        : 'bounded non-destructive in-app probe'
-    const policyNote = `Auto-approved under auto_review (${effectiveRisk}-risk ${probeKind}; human review reserved for high-risk, destructive, structural, or external-side-effect actions). Judge note: ${redactedReason}`
-    return {
-      decision: 'approve',
-      decidedBy: 'auto-review:policy',
-      riskLevel: effectiveRisk,
-      reason: policyNote,
-      policyNote,
-      ...auditFields,
-      usedLlm: true,
-      stage: 'safety_judge',
-    }
-  }
-
-  if (highImpactSafeguardReason) {
-    return {
-      decision: 'escalate_human',
-      decidedBy: 'operator',
-      riskLevel: 'high',
-      reason: `${redactedReason} (${highImpactSafeguardReason})`,
-      ...auditFields,
-      usedLlm: true,
-      stage: 'safety_judge',
-    }
-  }
+  // `escalate_human` is honored fail-closed: the host never rewrites a Judge escalation to `approve`.
   if (riskLevelMissingOrInvalid) {
     return {
       decision: 'escalate_human',
