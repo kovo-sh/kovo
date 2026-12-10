@@ -110,7 +110,11 @@ export async function runRollingFanout<M, R>(
 }
 
 /** The structured ROLLING_LAND telemetry line (one per rolling group that landed >= 1 passer). */
-export function formatRollingLandLine(s: { group: number; passers: number; waitMs: number }): string {
+export function formatRollingLandLine(s: {
+  group: number
+  passers: number
+  waitMs: number
+}): string {
   return `ROLLING_LAND group=${s.group} passers=${s.passers} wait_ms=${s.waitMs}`
 }
 

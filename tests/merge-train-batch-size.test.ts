@@ -93,7 +93,10 @@ describe('pass-rate-sized merge-train batches', () => {
     assert.equal(batchSizeForPassRate(null, 0), 1)
     for (const p of [0.6, 0.8, 0.9, 0.97]) {
       const n = batchSizeForPassRate(p, 1000)
-      assert.ok(p ** n >= 0.5 && p ** (n + 1) < 0.5, `p=${p}: N=${n} is the largest batch with p^N >= 0.5`)
+      assert.ok(
+        p ** n >= 0.5 && p ** (n + 1) < 0.5,
+        `p=${p}: N=${n} is the largest batch with p^N >= 0.5`,
+      )
     }
   })
 
@@ -118,9 +121,16 @@ describe('pass-rate-sized merge-train batches', () => {
   })
 
   test('dequeueReadyBatch claims N = 6 of 18 at p = 0.9 and logs BATCH_SIZE', t => {
-    const file = queueFile(t, [...history(9, 1), ...Array.from({ length: 18 }, (_, i) => queued(i))])
+    const file = queueFile(t, [
+      ...history(9, 1),
+      ...Array.from({ length: 18 }, (_, i) => queued(i)),
+    ])
     const { branches, stderr } = dequeue(file)
-    assert.deepEqual(branches, Array.from({ length: 6 }, (_, i) => queued(i).branch), 'oldest six')
+    assert.deepEqual(
+      branches,
+      Array.from({ length: 6 }, (_, i) => queued(i).branch),
+      'oldest six',
+    )
     assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=6 p=0\.9 window=10$/m)
     // An explicit caller max still bounds the claim.
     const next = dequeue(file, { max: 2 })
@@ -137,9 +147,17 @@ describe('pass-rate-sized merge-train batches', () => {
   })
 
   test('a ready critical ticket keeps the single-ticket lane whatever p says', t => {
-    const file = queueFile(t, [...history(10, 0), ...Array.from({ length: 5 }, (_, i) => queued(i)), queued(9, 'critical')])
+    const file = queueFile(t, [
+      ...history(10, 0),
+      ...Array.from({ length: 5 }, (_, i) => queued(i)),
+      queued(9, 'critical'),
+    ])
     assert.deepEqual(dequeue(file).branches, [queued(9).branch])
-    assert.equal(dequeue(file).branches.length, 5, 'the normal lane then claims its pass-rate batch')
+    assert.equal(
+      dequeue(file).branches.length,
+      5,
+      'the normal lane then claims its pass-rate batch',
+    )
   })
 
   test('real process: a separate consumer process sizes its claim from the queue file history', t => {

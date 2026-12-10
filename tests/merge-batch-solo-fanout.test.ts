@@ -150,7 +150,11 @@ describe('merge-batch solo fan-out', () => {
     assert.deepEqual(s.failed, ['b3', 'b6'])
     // A member's solo gate is its first one-branch gate; a stale passer's rolling re-gate comes later.
     const solos = names.map(b => gated.find(g => g.members.join() === b)!)
-    assert.equal(maxInFlight, 3, 'max in-flight = eligible node count (rolling gates share the slots)')
+    assert.equal(
+      maxInFlight,
+      3,
+      'max in-flight = eligible node count (rolling gates share the slots)',
+    )
     const hosts = new Set(gated.slice(1).map(g => g.host))
     assert.deepEqual([...hosts].sort(), [
       'kovo-worker-1.internal',
@@ -158,7 +162,8 @@ describe('merge-batch solo fan-out', () => {
       'kovo-worker-3.internal',
     ])
     assert.deepEqual(gated[0].members, names, 'the red batch gate')
-    for (const g of gated.slice(1)) assert.ok(g.members.every(m => !bad.has(m)) || g.members.length === 1)
+    for (const g of gated.slice(1))
+      assert.ok(g.members.every(m => !bad.has(m)) || g.members.length === 1)
     assert.ok(solos.every(Boolean), 'every member was gated solo')
     for (const b of ['b3', 'b6']) {
       const r = row(b)
@@ -174,7 +179,9 @@ describe('merge-batch solo fan-out', () => {
     assert.deepEqual(env.members(main), ['b1', 'b2', 'b4', 'b5'])
     for (const b of ['b1', 'b2', 'b4', 'b5']) {
       // Rolling landings: each passer's row carries the tip it landed at (an ancestor of the final main).
-      const anc = spawnSync('git', ['merge-base', '--is-ancestor', row(b).sha, main], { cwd: env.repo })
+      const anc = spawnSync('git', ['merge-base', '--is-ancestor', row(b).sha, main], {
+        cwd: env.repo,
+      })
       assert.equal(anc.status, 0, `${b} landed at ${row(b).sha}`)
       assert.ok(env.members(row(b).sha).includes(b))
     }

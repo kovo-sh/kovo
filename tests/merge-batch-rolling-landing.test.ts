@@ -87,7 +87,7 @@ function virtualClock() {
         () => (done = true),
         () => (done = true),
       )
-      for (let spins = 0; ; ) {
+      for (let spins = 0; ;) {
         for (let i = 0; i < 4; i++) await idle()
         if (done) return run
         if (!timers.length) {
@@ -106,7 +106,14 @@ function virtualClock() {
 
 /** `branches` = the candidate's own branches; `members(tipSha)` = every branch in the gated tree (landed ones too). */
 type GateReq = { tipSha: string; host?: string; branches: string[] }
-type Row = { branch: string; status: string; sha: string; note: string; elapsedMs: number; logPath?: string }
+type Row = {
+  branch: string
+  status: string
+  sha: string
+  note: string
+  elapsedMs: number
+  logPath?: string
+}
 
 async function run(
   env: ReturnType<typeof setup>,
@@ -151,7 +158,12 @@ async function run(
 }
 
 /** Pre-rolling design (one combined gate after the slowest solo): batch gate + greedy solo makespan + 1 gate. */
-function legacyWallMs(soloMs: readonly number[], slots: number, batchMs: number, combinedMs: number) {
+function legacyWallMs(
+  soloMs: readonly number[],
+  slots: number,
+  batchMs: number,
+  combinedMs: number,
+) {
   const free = new Array<number>(slots).fill(batchMs)
   for (const d of soloMs) {
     const i = free.indexOf(Math.min(...free))
@@ -169,7 +181,8 @@ describe('merge-batch rolling landing', () => {
     const BATCH_MS = 250 * SEC
     const env = setup(t, names)
     const clock = virtualClock()
-    const gates: { members: string[]; host?: string; start: number; end: number; pass: boolean }[] = []
+    const gates: { members: string[]; host?: string; start: number; end: number; pass: boolean }[] =
+      []
     const gate = async ({ tipSha, host, branches }: GateReq) => {
       const start = clock.now()
       await clock.sleep(branches.length === 1 ? soloMs[names.indexOf(branches[0])] : BATCH_MS)
@@ -190,8 +203,16 @@ describe('merge-batch rolling landing', () => {
     for (const b of bad) {
       const solo = gates.indexOf(solos[names.indexOf(b)])
       assert.equal(row(b).status, 'GATE_FAILED')
-      assert.equal(row(b).logPath, join(env.stateDir, `gate-${solo + 1}-${b}.log`), `${b} keeps its solo log`)
-      assert.equal(gates.filter(g => g.members.includes(b)).length, 2, `${b}: batch + solo gate only`)
+      assert.equal(
+        row(b).logPath,
+        join(env.stateDir, `gate-${solo + 1}-${b}.log`),
+        `${b} keeps its solo log`,
+      )
+      assert.equal(
+        gates.filter(g => g.members.includes(b)).length,
+        2,
+        `${b}: batch + solo gate only`,
+      )
     }
     assert.deepEqual([...new Set(solos.map(g => g.host))].sort(), ['w1', 'w2', 'w3'])
 
@@ -250,7 +271,9 @@ describe('merge-batch rolling landing', () => {
       if (first) soloed.add(branches[0])
       await clock.sleep(first ? solo[branches[0]] * SEC : 100 * SEC)
       gates.push({ branches, start, end: clock.now() })
-      return red(env.members(tipSha)) ? { ok: false, logPath: env.log(`g${gates.length}`) } : { ok: true }
+      return red(env.members(tipSha))
+        ? { ok: false, logPath: env.log(`g${gates.length}`) }
+        : { ok: true }
     }
     const { s, row, stderr } = await run(env, clock, names, { gate })
     assert.deepEqual(s.merged, ['a', 'b', 'c', 'd'])
@@ -265,13 +288,27 @@ describe('merge-batch rolling landing', () => {
       )
     const [dSolo, ...dLater] = gates.filter(g => g.branches.join() === 'd')
     for (const g of dLater)
-      assert.ok(g.start >= dSolo.end, `d is re-gated only by its own rolling group: ${JSON.stringify(g)}`)
+      assert.ok(
+        g.start >= dSolo.end,
+        `d is re-gated only by its own rolling group: ${JSON.stringify(g)}`,
+      )
     const eSolo = gates.findIndex(g => g.branches.join() === 'e')
-    assert.equal(row('e').logPath, join(env.stateDir, `g${eSolo + 1}.log`), 'e keeps its exact solo log')
+    assert.equal(
+      row('e').logPath,
+      join(env.stateDir, `g${eSolo + 1}.log`),
+      'e keeps its exact solo log',
+    )
     assert.equal(row('f').status, 'GATE_FAILED')
     assert.ok(row('a').elapsedMs < row('d').elapsedMs, 'a landed while d was still gating')
-    assert.ok(row('c').elapsedMs < row('d').elapsedMs, 'the bisected group landed c before d settled')
-    assert.match(stderr, /^ROLLING_LAND group=\d+ passers=1 wait_ms=0$/m, 'a: fresh lone passer, no extra gate')
+    assert.ok(
+      row('c').elapsedMs < row('d').elapsedMs,
+      'the bisected group landed c before d settled',
+    )
+    assert.match(
+      stderr,
+      /^ROLLING_LAND group=\d+ passers=1 wait_ms=0$/m,
+      'a: fresh lone passer, no extra gate',
+    )
   })
 
   test('base moved externally under a rolling gate: that group retries on the new main', async t => {
@@ -284,7 +321,9 @@ describe('merge-batch rolling landing', () => {
     const gate = async ({ tipSha, branches }: GateReq) => {
       await clock.sleep((branches.length === 1 ? solo[branches[0]] : 50) * SEC)
       const tree = env.members(tipSha)
-      gated.push(`${branches}|${tree}|${env.git('ls-tree', '--name-only', tipSha).includes('external.txt')}`)
+      gated.push(
+        `${branches}|${tree}|${env.git('ls-tree', '--name-only', tipSha).includes('external.txt')}`,
+      )
       // An external push lands on main while b's first rolling gate (b on main+a) runs.
       if (!pushed && branches.join() === 'b' && tree.join() === 'a,b') {
         pushed = true
@@ -300,7 +339,11 @@ describe('merge-batch rolling landing', () => {
     assert.deepEqual(s.merged, ['a', 'b', 'c'])
     const tip = env.git('rev-parse', 'main')
     assert.deepEqual(env.members(tip), names)
-    assert.equal(env.git('show', `${tip}:external.txt`), 'x', 'the external commit stays under the landed group')
+    assert.equal(
+      env.git('show', `${tip}:external.txt`),
+      'x',
+      'the external commit stays under the landed group',
+    )
   })
 
   test('real process: merge-batch.mjs lands solo passers on a rolling basis with a shell gate', t => {
@@ -313,11 +356,23 @@ describe('merge-batch rolling landing', () => {
       KOVO_GATE_STATE_DIR: env.stateDir,
       KOVO_MERGE_LOCK_DIR: join(env.stateDir, 'merge.lock'),
     }
-    for (const k of ['NODE_TEST_CONTEXT', 'KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_AUTO_PUSH'])
+    for (const k of [
+      'NODE_TEST_CONTEXT',
+      'KOVO_GATE_BASE_REF',
+      'KOVO_CONTRACT_BASE',
+      'KOVO_MERGE_AUTO_PUSH',
+    ])
       delete childEnv[k]
     const r = spawnSync(
       process.execPath,
-      [join(REPO_ROOT, 'scripts', 'merge-batch.mjs'), ...names, '--remote-gate', 'off', '--no-opus-review', '--json'],
+      [
+        join(REPO_ROOT, 'scripts', 'merge-batch.mjs'),
+        ...names,
+        '--remote-gate',
+        'off',
+        '--no-opus-review',
+        '--json',
+      ],
       { cwd: env.repo, encoding: 'utf8', env: childEnv },
     )
     const s = JSON.parse(r.stdout.trim().split('\n').pop() ?? '{}')
@@ -325,7 +380,11 @@ describe('merge-batch rolling landing', () => {
     assert.deepEqual(s.failed, ['bad-1'])
     assert.equal(r.status, 1, 'a branch was left behind')
     assert.deepEqual(env.members(env.git('rev-parse', 'main')), ['ok-1'])
-    assert.match(r.stderr, /^ROLLING_LAND group=1 passers=1 wait_ms=\d+$/m, 'fresh lone passer lands without a gate')
+    assert.match(
+      r.stderr,
+      /^ROLLING_LAND group=1 passers=1 wait_ms=\d+$/m,
+      'fresh lone passer lands without a gate',
+    )
     assert.match(r.stderr, /^SOLO_FANOUT batch=2 nodes=2 passed=1 failed=1 wall_ms=\d+$/m)
     assert.match(s.results.find((x: Row) => x.branch === 'bad-1').note, /gate failed .*log: /)
   })
