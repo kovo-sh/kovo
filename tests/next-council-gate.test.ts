@@ -781,7 +781,7 @@ describe('next-council-gate host state resolution (real process)', () => {
   const hostEnv = (over: Record<string, string>) => {
     const env: Record<string, string> = {}
     for (const [k, v] of Object.entries(process.env))
-      if (v !== undefined && !k.startsWith('KOVO_')) env[k] = v
+      if (v !== undefined && !k.startsWith('KOVO_') && k !== 'NODE_TEST_CONTEXT') env[k] = v
     return { ...env, ...over }
   }
   const run = (cwd: string, env: Record<string, string>, args: string[]) => {
@@ -808,7 +808,11 @@ describe('next-council-gate host state resolution (real process)', () => {
   it('yields pool_status_unavailable when the live pool probe fails', () => {
     const { dir: home } = sandbox()
     const { dir: state } = sandbox()
+    // Only the pool probe reads the corrupt registry: the gate's warm-farm topology comes from its own file.
     writeFileSync(join(state, 'compute-pool.json'), '{corrupt')
+    const node = { apps: ['grafana'], role: 'headless', maxStandingContainers: 1 }
+    const topology = { schema: 'warm-farm-topology/v1', nodes: { w1: node } }
+    writeFileSync(join(state, 'warm-farm-topology.json'), JSON.stringify(topology))
     const env = hostEnv({ HOME: home, KOVO_STATE_DIR: state })
     const r = run(state, env, ['--non-test-commits-since-sweep', '0', '--coding-councils', '0'])
     assert.equal(r.code, 0, r.stderr)
