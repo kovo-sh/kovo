@@ -773,6 +773,7 @@
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
     "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
     "r305-flight-text-chunk-forged-denial-control-fp",
+    "r305-gql-canonical-signature-string-whitespace-borrowed-control-fp",
     "r305-gql-string-control-char-borrowed-control-fp",
     "r305-rt-composite-review-bypass-fp",
     "r305-same-persona-bac-numeric-id-create-fp",
