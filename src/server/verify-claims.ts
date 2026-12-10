@@ -2876,6 +2876,15 @@ export function evaluateClaims(
           : hasAuthz
             ? 'authorization'
             : undefined
+    // R3-05 C51-W1: probe text a same-route control also returns is shared noise, not a differential.
+    const ctrlNoise =
+      !effClaimed &&
+      okChecks.some(({ claim: c }) => {
+        if (c.kind !== 'body_contains' || c.absent) return false
+        const r = prbs.find(s => s.id === c.exchangeId)?.route
+        return r !== undefined && ctrls.some(k => k.route === r && !!k.body?.includes(c.text))
+      })
+    if (ctrlNoise) failures.push('confirmation: probe text recurs in a same-route control.')
   }
   const authState = okChecks.some(
     c => c.claim.kind === 'boundary' && c.observed?.arm === AUTH_STATE_ARM,
