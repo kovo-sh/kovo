@@ -541,26 +541,27 @@ function controlLiveness(
     )
       return false
   }
-  return custody.authLifecycleNamespaces.some(namespace => {
+  let live = false // C51-W1-R4: every custody carrier keeps one request state; minted => unsent.
+  const uniform = custody.authLifecycleNamespaces.every(namespace => {
     const name = namespace.slice(namespace.indexOf(':') + 1)
     const cookie = namespace.startsWith('cookie:')
-    const header = cookie ? 'set-cookie' : name
-    const received = getUniqueHeaderCI(ctrl.responseHeaders, header)
-    const ownsCookie = (raw: string, separator: RegExp) =>
-      raw.split(separator).some(pair => pair.trimStart().startsWith(`${name}=`))
-    // Request-state parity: burst and control all omit the carrier, so a minted one is differential.
-    const unsent = (ex: AntiAbuseExchange) => {
+    const owned = (raw: string | null | undefined, separator = /;/) =>
+      (raw ?? '').split(separator).filter(pair => pair.trimStart().startsWith(`${name}=`))
+    const states = [ctrl, ...rows.map(r => r.ex)].map(ex => {
       const sent = getUniqueHeaderCI(ex.requestHeaders, cookie ? 'cookie' : name)
-      return sent.ok && (cookie ? !ownsCookie(sent.value ?? '', /;/) : sent.value === null)
-    }
-    if (!received.ok || !received.value?.trim() || ![ctrl, ...rows.map(r => r.ex)].every(unsent))
-      return false
-    if (!cookie) return rows.every(row => !row.headers.has(name))
-    return (
-      rows.every(row => !ownsCookie(row.headers.get('set-cookie') ?? '', /,(?=\s*[^;,=\s]+=)/)) &&
-      hasLiveCookie(received.value, name, ctrl)
-    )
+      return !sent.ok ? undefined : cookie ? owned(sent.value).join(';').trim() || null : sent.value
+    })
+    const received = getUniqueHeaderCI(ctrl.responseHeaders, cookie ? 'set-cookie' : name).value
+    live ||=
+      states[0] === null &&
+      Boolean(received?.trim()) &&
+      (cookie
+        ? rows.every(row => !owned(row.headers.get('set-cookie'), /,(?=\s*[^;,=\s]+=)/).length) &&
+          hasLiveCookie(received!, name, ctrl)
+        : rows.every(row => !row.headers.has(name)))
+    return states.every(state => state !== undefined && state === states[0])
   })
+  return uniform && live
 }
 export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseParityVerdict {
   if (!input || typeof input !== 'object' || !Array.isArray(input.invalidBurst))

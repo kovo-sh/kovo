@@ -23,6 +23,8 @@ interface AbusePin {
   oracle: 'anti_abuse_parity'
   input: Omit<AntiAbuseParityInput, 'authCustody'>
   expected: { confirmed: boolean; rejectedBy: string | null }
+  /** Optional custody carrier namespaces observed by the login capture (default `cookie:sid`). */
+  authLifecycleNamespaces?: string[]
 }
 interface OobPin {
   id: string; side: 'fp' | 'tp'; oracle: 'oob_custody'; token: string; binding: OobCustodyBinding; consumedTokens?: string[]
@@ -42,14 +44,15 @@ const authCustody = freezeObservedAuthCustodyFacts({
   publicRoutes: [],
 })
 
-function withCustody(input: AbusePin['input']): AntiAbuseParityInput {
+function withCustody(input: AbusePin['input'], namespaces?: string[]): AntiAbuseParityInput {
+  const custody = namespaces ? freezeObservedAuthCustodyFacts({ ...authCustody, authLifecycleNamespaces: namespaces }) : authCustody
   const { invalidBurst, validControl } = input
   const last = invalidBurst.at(-1)
   // These archival pins isolate latency and sequence vetoes. The cadence veto has its own pin.
   if (last?.timestampMs != null && validControl && validControl.seq > last.seq) {
-    return { invalidBurst, validControl: { ...validControl, timestampMs: last.timestampMs + 1000 }, authCustody }
+    return { invalidBurst, validControl: { ...validControl, timestampMs: last.timestampMs + 1000 }, authCustody: custody }
   }
-  return { ...input, authCustody }
+  return { ...input, authCustody: custody }
 }
 
 const runOob = (p: OobPin) => verifySignedOobCustodyToken(p.token, { ...p.binding, consumedTokens: new Set(p.consumedTokens ?? []) })
@@ -73,7 +76,7 @@ describe('c10 corpus pins (@kernel)', () => {
       it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
         if (p.oracle === 'anti_abuse_parity') {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/anti-abuse-parity.ts'))
-          const input = withCustody(p.input)
+          const input = withCustody(p.input, p.authLifecycleNamespaces)
           const v = evaluateAntiAbuseParity(input)
           assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
           assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
