@@ -11,7 +11,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { classifyPairMember } from '../scripts/lib/arena-pair-eligibility.mts'
 import { createTurnProgress } from '../src/server/core/budgets/turn-gate.ts'
 import { peekGroupedToolReplay } from '../src/server/runtime/llm/responses-grouped-tool-replay.ts'
 
@@ -19,10 +20,6 @@ type Rec = Record<string, any>
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'recall-death-map.mjs')
-const ELIGIBILITY = join(REPO_ROOT, 'scripts', 'lib', 'arena-pair-eligibility.mjs')
-const { classifyPairMember } = (await import(pathToFileURL(ELIGIBILITY).href)) as {
-  classifyPairMember: (cell: Rec) => 'target' | 'clean_twin' | 'unknown'
-}
 const TMP_BASE = process.env.KOVO_TMP_DIR || join(homedir(), '.cache/kovo/tmp')
 mkdirSync(TMP_BASE, { recursive: true })
 const ROOT = mkdtempSync(join(TMP_BASE, 'eval-deathmap-'))

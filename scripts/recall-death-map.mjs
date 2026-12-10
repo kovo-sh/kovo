@@ -22,7 +22,7 @@
  * `--corpus-manifest` (`scripts/lib/oss-corpus-manifest.mjs`) tags each target's cohort; held-out targets
  * are firewalled (score counters only, never triggers / rejection detail / RANKED_BOTTLENECK).
  *
- * Pair roles (`scripts/lib/arena-pair-eligibility.mjs`): only `target` cells carry triggers and RANKED_BOTTLENECK
+ * Pair roles (`scripts/lib/arena-pair-eligibility.mts`): only `target` cells carry triggers and RANKED_BOTTLENECK
  * candidacy; `clean_twin` cells are negative controls reported in `fp_safety` (`control_cells`), `unknown` cells are
  * counted and excluded. A DB whose `findings` table is missing / unreadable reports `confirmed: null` and increments
  * `findings_unavailable` (never a silent 0): such a twin makes `fp_safety.status` `unavailable`, never `pass`.
@@ -41,7 +41,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { groundTruthCeilingsByLabel, loadGroundTruthLedger } from './lib/ground-truth-schema.mjs'
-import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mjs'
+import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
 import { cohortForLabel, isHeldOut, loadManifest } from './lib/oss-corpus-manifest.mjs'
 import {
   readAgentSessions,

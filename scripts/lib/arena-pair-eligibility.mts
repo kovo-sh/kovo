@@ -15,28 +15,37 @@ export const PAIR_ROLES = Object.freeze({
   target: 'target',
   cleanTwin: 'clean_twin',
   unknown: 'unknown',
-})
+} as const)
+
+export type PairRole = (typeof PAIR_ROLES)[keyof typeof PAIR_ROLES]
+
+export interface PairCell {
+  readonly target: string
+  readonly cohort?: string | null
+  readonly role?: string | null
+  readonly kind?: string | null
+  readonly variant?: string | null
+  readonly cleanTwin?: boolean | null
+}
 
 /** Warm-farm pair-suffix convention for the clean member (`<app>-clean` / `<app>-twin`). */
 const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
 
-/** Explicit metadata polarity: `true` = clean twin, `false` = target, `null` = no explicit marker. */
-function explicitTwin(cell) {
-  const markers = []
+/** Explicit metadata polarity: `true` = clean twin, `false` = target, `null` = none, `undefined` = contradiction. */
+function explicitTwin(cell: PairCell): boolean | null | undefined {
+  const markers: boolean[] = []
   if (typeof cell.cohort === 'string') markers.push(cell.cohort === 'clean_twin')
   if (typeof cell.role === 'string')
     markers.push(cell.role === 'twin' || cell.role === 'clean_twin')
   if (typeof cell.kind === 'string') markers.push(cell.kind === 'clean_twin')
   if (typeof cell.variant === 'string') markers.push(cell.variant === 'clean')
   if (typeof cell.cleanTwin === 'boolean') markers.push(cell.cleanTwin)
-  if (!markers.length) return null
-  return markers.every(m => m === markers[0]) ? markers[0] : undefined
+  const first = markers[0]
+  if (first === undefined) return null
+  return markers.every(m => m === first) ? first : undefined
 }
 
-/**
- * `cell`: `{ target: string, cohort?, role?, kind?, variant?, cleanTwin? }` -> `'target' | 'clean_twin' | 'unknown'`.
- */
-export function classifyPairMember(cell) {
+export function classifyPairMember(cell: PairCell | null | undefined): PairRole {
   if (!cell || typeof cell.target !== 'string' || cell.target.length === 0)
     return PAIR_ROLES.unknown
   const suffixTwin = TWIN_SUFFIX_RE.test(cell.target)
