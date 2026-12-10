@@ -22,7 +22,7 @@
  * normalized, corrupt files are never overwritten.
  *
  * Reviewer placement (scripts/lib/opus-diff-review-remote.mts): online remote headless `claude` pool nodes in
- * pool-scheduler headroom order over BatchMode ssh (prompt on stdin, node's own login), then local `claude` only when
+ * pool-scheduler order over BatchMode ssh (prompt on stdin, node's own login, reviewed-head worktree) then local `claude` only when
  * this host shows a credential; `--local` / KOVO_OPUS_REVIEW_LOCAL=1 forces local.
  *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
@@ -558,7 +558,8 @@ function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
  */
 export async function runReviewer({
   cwd, prompt, promptFile, base, head, stallSec = DEFAULT_STALL_SEC, ceilingSec = DEFAULT_TIMEOUT_SEC, env = process.env, shard = '1/1',
-  router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV }),
+  router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
+    reviewed: { repoDir: cwd, base, sha: head } }),
 }) {
   const stub = env.KOVO_OPUS_REVIEW_CMD || ''
   const childEnv = {
@@ -576,7 +577,9 @@ export async function runReviewer({
   for (const route of routes) {
     if (router.hasFailed(route.id)) { failures.push(`${route.id}: failed earlier this run`); continue }
     process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id}\n`)
-    const { result, failover } = await run(route.cmd, route.args)
+    const setupError = await route.materialise() // remote: the reviewed head tree, never the node's own checkout
+    const { result, failover } = setupError
+      ? { result: { ok: false, reason: setupError }, failover: 'transport' } : await run(route.cmd, route.args)
     if (result.ok || !(failover === 'auth' || (failover === 'transport' && route.remote))) return result
     router.markFailed(route.id)
     failures.push(`${route.id}: ${result.reason}`)
@@ -662,7 +665,8 @@ export async function runReview({
     const shards = collectDiffShards(cwd, baseSha, headSha, files)
     const diffStat = collectDiffStat(cwd, baseSha, headSha)
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
-    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV })
+    const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
+      reviewed: { repoDir: cwd, base: baseSha, sha: headSha } })
     const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
       router }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
