@@ -47,8 +47,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'HARD_MAX_SEALS_PER_RUN',
   'HARD_MAX_SEAL_ATTEMPTS',
   'HARD_MAX_VAULT_ENTRIES',
-  'MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS',
-  'MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON',
   'LLM_TURN_TIMEOUT_BOUNDS',
   'MAX_PLAN_EXCHANGES',
   'RESPONSE_DIFF_MAX_TOKENS',
@@ -59,7 +57,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'POLICY_MODEL_SCAN_ENV_KEYS',
   'POLICY_MODEL_SCAN_HARD_CEILINGS',
   'POLICY_ROLE_KEY_SCAN_BUDGETS',
-  'PREPASS_REQUEST_CEILING_STOP_REASON',
   'PREPASS_REQUEST_SHARE_DEFAULTS',
   'PROBE_COVERAGE_PLANE_MAX_BYTES',
   'PROBE_INDUCED_EXEMPT_HTTP_STATUSES',
@@ -112,7 +109,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveExternalIpConcurrencyCap',
   'resolveExternalIpRpsCap',
   'resolveLlmTurnTimeoutBudgets',
-  'resolveMatrixSweepConfirmReserveMs',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'resolvePolicyModelScanBudget',
@@ -128,7 +124,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'runBoundedParallel',
   'runKeyedExclusive',
   'settledValuesOrThrow',
-  'withPrepassRequestCeiling',
   // C47-MWPI W0-S1: multi-worker origin isolation physical ceilings
   'ORIGIN_QUIESCE_HOLD_MAX_MS',
   'ORIGIN_QUIESCE_WAIT_MAX_MS',
@@ -177,7 +172,7 @@ test('sub-modules own their tables and resolvers; the facade re-exports the same
     'resolveRunSafetyBudgets',
     'resolvePolicyModelScanBudget',
     'resolveRunWorkerConcurrency',
-    'withPrepassRequestCeiling',
+    'resolvePrepassRequestCeiling',
   ])
     assert.ok(
       owners.some(o => o[name] === facade[name]),
@@ -192,8 +187,10 @@ test('sub-modules own their tables and resolvers; the facade re-exports the same
     'resolveBranchEconomyBudgets',
     'resolveBranchMaxTurns',
     'BRANCH_ECONOMY_DEFAULTS',
+    'withPrepassRequestCeiling',
+    'resolveMatrixSweepConfirmReserveMs',
   ])
-    assert.ok(!(retired in budgets), `${retired}: dead branch-economy surface stays deleted`)
+    assert.ok(!(retired in budgets), `${retired}: dead surface stays deleted`)
   assert.equal(budgets.DEFAULT_MAX_SEALS_PER_RUN, budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun)
   assert.equal(
     budgets.HARD_MAX_SEAL_ATTEMPTS,

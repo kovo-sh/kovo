@@ -55,7 +55,6 @@ import {
   hydratePersonaLedgerFromStorage,
   type PersonaObjectLedger,
 } from '../engine/persona-object-ledger.ts'
-import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
 import {
   LiveRoleDenialLedger,
   personaCustodyIdentifiers,
@@ -240,7 +239,6 @@ export function openRunSession(
   }
   const emitTenantHeaders = createTenantHeaderEmitter(graph, run.id, assignment.id, personaLedger)
   emitTenantHeaders()
-  const autorizeDossiers: AutorizeAnomalyDossier[] = []
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
     // C50: the run's vault personas are the one custody source for every ledger recording path.
@@ -350,7 +348,6 @@ export function openRunSession(
     hostRolePremises: statics.hostRolePremises,
     staticSurface: statics,
     reviewLeadEscrow,
-    autorizeDossiers,
     liveRoleDenialLedger,
     sdlOperations,
     turnSource: source.kind,

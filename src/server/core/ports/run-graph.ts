@@ -95,20 +95,6 @@ const SEAM_COUNTER_SET: ReadonlySet<string> = new Set(SEAM_COUNTERS)
 export const isSeamCounter = (name: string): name is SeamCounter => SEAM_COUNTER_SET.has(name)
 type SeamTraceSnapshot = Readonly<Record<SeamCounter, number>>
 
-/**
- * Record a string-typed seam counter (verify / kernel callbacks name counters as `string`) on the run trace. Only a
- * registered `SEAM_COUNTERS` name lands; an unregistered one returns `false` so the caller's event stream stays the record.
- */
-export function countSeamCounter(
-  trace: Pick<SeamTrace, 'count'>,
-  counter: string,
-  by = 1,
-): boolean {
-  if (!isSeamCounter(counter)) return false
-  trace.count(counter, by)
-  return true
-}
-
 export interface SeamTrace {
   count(counter: SeamCounter, by?: number): void
   get(counter: SeamCounter): number
