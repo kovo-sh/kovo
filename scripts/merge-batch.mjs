@@ -174,8 +174,13 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   return parsePickDecision(r?.stdout) // its scores -> the gate log GATE_PLACEMENT header
 }
 
-/** Headless rescue floor: below the scheduler's 15% gate floor, any online headless node >= 10% still beats `local`. */
-export const HEADLESS_RESCUE_MIN_RATIO = 0.1
+/**
+ * Headless rescue floor: below the scheduler's 15% gate floor, any online headless node >= 5% still beats `local`.
+ * Gates run in kovo-gates.slice (CPUWeight 400 vs workers 100, worker-memcap SLICE_CAPS) with a 4800% quota on headless
+ * nodes, while local's gate slice is capped at 1200%: a full gate took 250-295 s on local vs 100-145 s on a busy worker.
+ * Same floor as SHARD_GATE_MIN_HEADROOM (pool-headroom.mjs).
+ */
+export const HEADLESS_RESCUE_MIN_RATIO = 0.05
 
 /**
  * Pure: a merge-gate selectNode() decision over ONLINE headless (non-local, non-interactive) nodes only, admitted
