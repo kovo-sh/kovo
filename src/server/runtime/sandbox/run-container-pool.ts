@@ -1,12 +1,15 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { chmodSync, chownSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
+// Type-only: `mount-manifest.ts` imports this module's `VERIFY_ROOT_CONTAINER_DIR`, so its runtime
+// `normalizePermissions` is injected by the backend (`RunContainerPoolOptions.normalizeAttemptPermissions`).
+import type { MountPermissionKind } from './mount-manifest.ts'
 
 /** Container mount point for per-run warm `kovo_verify` RPC roots (readonly bind mount). */
 export const VERIFY_ROOT_CONTAINER_DIR = '/kovo-verify-root'
@@ -54,6 +57,11 @@ export interface RunContainerPoolOptions {
   readonly disposeIpcDir: (dir: string) => void
   readonly trackContainer: (name: string) => void
   readonly untrackContainer: (name: string) => void
+  /**
+   * Hand one per-attempt RPC path to container UID 10001: the canonical fail-closed `normalizePermissions`
+   * bound to the worker shared GID (`KOVO_WORKER_SHARED_GID`), so attempt dirs match the `--group-add` GID.
+   */
+  readonly normalizeAttemptPermissions: (path: string, kind: MountPermissionKind) => void
   readonly onRunDisposed?: (runId: string) => void
 }
 
@@ -91,12 +99,11 @@ export function readVerifyContextRunId(rpcMountDir: string): string | undefined 
   } catch { return undefined }
 }
 
-function setAttemptMode(targetPath: string, mode: number, hostUid: number): void {
-  chmodSync(targetPath, mode)
-  if (hostUid === 0) { try { chownSync(targetPath, 10001, 10001) } catch { /* ignore */ } }
-}
+type AttemptPermissionNormalizer = RunContainerPoolOptions['normalizeAttemptPermissions']
 
-async function startUnixSocketProxy(targetSocketPath: string, listenSocketPath: string, sockMode: number, hostUid: number): Promise<() => Promise<void>> {
+async function startUnixSocketProxy(
+  targetSocketPath: string, listenSocketPath: string, normalize: AttemptPermissionNormalizer,
+): Promise<() => Promise<void>> {
   const openSockets = new Set<Socket>()
   const server: Server = createServer(client => {
     const upstream = createConnection(targetSocketPath)
@@ -116,33 +123,41 @@ async function startUnixSocketProxy(targetSocketPath: string, listenSocketPath: 
     const onListen = () => { server.off('error', onError); resolve() }
     server.once('error', onError); server.once('listening', onListen); server.listen(listenSocketPath)
   })
-  setAttemptMode(listenSocketPath, sockMode, hostUid)
-  return async () => {
+  const close = async () => {
     for (const sock of [...openSockets]) { try { sock.destroy() } catch { /* ignore */ } }
     openSockets.clear()
     await new Promise<void>(resolve => server.close(() => resolve()))
   }
+  // Fail closed: a socket the worker cannot reach (failed chgrp/chown) never stays listening.
+  try { normalize(listenSocketPath, 'socket') } catch (error) { await close(); throw error }
+  return close
 }
 
-async function bridgeAttemptRpcDir(sourceRpcDir: string, hostAttemptDir: string): Promise<() => Promise<void>> {
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : -1
-  const ownerOnly = hostUid === 10001 || hostUid === 0
-  const [dirMode, fileMode, sockMode] = ownerOnly ? [0o700, 0o600, 0o600] : [0o750, 0o640, 0o660]
-  mkdirSync(hostAttemptDir, { recursive: true, mode: dirMode })
-  setAttemptMode(hostAttemptDir, dirMode, hostUid)
-  for (const fileName of [VERIFY_RPC_TOKEN_NAME, VERIFY_RPC_CONTEXT_NAME]) {
-    const src = join(sourceRpcDir, fileName)
-    if (!existsSync(src) || !lstatSync(src).isFile()) continue
-    const dst = join(hostAttemptDir, fileName)
-    copyFileSync(src, dst); setAttemptMode(dst, fileMode, hostUid)
-  }
+async function bridgeAttemptRpcDir(
+  sourceRpcDir: string, hostAttemptDir: string, normalize: AttemptPermissionNormalizer,
+): Promise<() => Promise<void>> {
+  // Created owner-only; `normalize` applies the explicit worker modes + shared GID (never the host umask).
+  mkdirSync(hostAttemptDir, { recursive: true, mode: 0o700 })
   let closeProxy: (() => Promise<void>) | undefined
-  const srcSocket = join(sourceRpcDir, VERIFY_RPC_SOCKET_NAME)
-  if (existsSync(srcSocket)) {
-    const sockStat = lstatSync(srcSocket)
-    const dstSocket = join(hostAttemptDir, VERIFY_RPC_SOCKET_NAME)
-    if (sockStat.isSocket()) closeProxy = await startUnixSocketProxy(srcSocket, dstSocket, sockMode, hostUid)
-    else if (sockStat.isFile()) { copyFileSync(srcSocket, dstSocket); setAttemptMode(dstSocket, sockMode, hostUid) }
+  try {
+    normalize(hostAttemptDir, 'ro-dir')
+    for (const fileName of [VERIFY_RPC_TOKEN_NAME, VERIFY_RPC_CONTEXT_NAME]) {
+      const src = join(sourceRpcDir, fileName)
+      if (!existsSync(src) || !lstatSync(src).isFile()) continue
+      const dst = join(hostAttemptDir, fileName)
+      copyFileSync(src, dst); normalize(dst, 'file')
+    }
+    const srcSocket = join(sourceRpcDir, VERIFY_RPC_SOCKET_NAME)
+    if (existsSync(srcSocket)) {
+      const sockStat = lstatSync(srcSocket)
+      const dstSocket = join(hostAttemptDir, VERIFY_RPC_SOCKET_NAME)
+      if (sockStat.isSocket()) closeProxy = await startUnixSocketProxy(srcSocket, dstSocket, normalize)
+      else if (sockStat.isFile()) { copyFileSync(srcSocket, dstSocket); normalize(dstSocket, 'socket') }
+    }
+  } catch (error) {
+    // Fail closed without leaking the half-built attempt dir (it may hold a copied RPC token).
+    rmSync(hostAttemptDir, { recursive: true, force: true })
+    throw error
   }
   let releasePromise: Promise<void> | undefined
   return () => (releasePromise ??= (async () => {
@@ -410,7 +425,7 @@ export class RunContainerPool {
     const attemptId = randomBytes(8).toString('hex')
     const hostAttemptDir = join(slot.verifyRootHostDir, attemptId)
     let releaseBridge: () => Promise<void>
-    try { releaseBridge = await bridgeAttemptRpcDir(input.rpcMountDir, hostAttemptDir) }
+    try { releaseBridge = await bridgeAttemptRpcDir(input.rpcMountDir, hostAttemptDir, this.opts.normalizeAttemptPermissions) }
     catch (error) {
       slot.activeAttempts = Math.max(0, slot.activeAttempts - 1)
       if (slot.retired && slot.activeAttempts === 0) void this.destroySlotResources(slot)
