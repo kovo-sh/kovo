@@ -182,7 +182,7 @@ describe('merge-batch speculative train', () => {
         cwd: env.repo, encoding: 'utf8', timeout: 5000,
         env: { ...GIT_ENV, KOVO_TMPDIR: env.stateDir, KOVO_GATE_STATE_DIR: env.stateDir, KOVO_STATE_DIR: env.stateDir,
           KOVO_GATE_CACHE_BYPASS: '1', KOVO_MERGE_BATCH_GATE_CMD: 'test -f b1.txt', KOVO_NO_OPUS_REVIEW: '1',
-          KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0' },
+          KOVO_MERGE_AUTO_PUSH: '0', KOVO_MERGE_AUTO_SYNC_FARM: '0', KOVO_POOL_OFF: '1' },
       })
       assert.equal(result.status, 0, result.stderr)
       return result
