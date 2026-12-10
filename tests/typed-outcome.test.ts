@@ -190,9 +190,11 @@ describe('structured unauthenticated-vs-forbidden denial reasons', () => {
    * mis-read as `forbidden` (403). A dead/absent-session control is no authorization boundary — these fold `unauthenticated`.
    */
   const HARDENED_UNAUTH = new Set(['NOT_AUTHENTICATED', 'AUTHENTICATION_REQUIRED', 'SESSION_EXPIRED'])
+  /** C51-W1: a reason no codec mints (`AUTH_LOGIN` is no denial code) only matched the retired prose `LOGIN` token. */
+  const PROSE_ONLY = new Set(['auth.login'])
   for (const reason of CODEC_REASONS) {
     test(`reason ${reason || '(empty)'} matches the retired 401/403 split (hardened authN codes read 401)`, () => {
-      assert.equal(isUnauthenticatedDenialReason(reason), HARDENED_UNAUTH.has(reason) || RETIRED.test(reason))
+      assert.equal(isUnauthenticatedDenialReason(reason), HARDENED_UNAUTH.has(reason) || (RETIRED.test(reason) && !PROSE_ONLY.has(reason)))
     })
   }
   /** Explicit partition of EVERY codec denial code: a new code must be classified here deliberately (no silent 403 drift). */

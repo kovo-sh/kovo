@@ -41,6 +41,7 @@ import {
 import {
   decodeRestRequest,
   decodeRestResponse,
+  denialKindOfReason,
   isRecord,
   isSubstantive,
   parseJsonLoose,
@@ -51,6 +52,7 @@ export type { GraphqlSlotInfo, GraphqlSlotSelection }
 /** Codecs stay internal to `./codecs/*`: the multipart envelope + WS frame primitives are reached only through here. */
 export {
   decodeMultipartEnvelope,
+  MAX_JSON_PARSE_CHARS,
   type MultipartEnvelope,
   type MultipartPart,
 } from './codecs/rest.ts'
@@ -489,40 +491,7 @@ function socketIoOperationsOverlap(anonReq: DecodedRequest, probeReq: DecodedReq
   return (probeReq.subOperations ?? [probeReq.opId]).some(op => anonOps.has(op))
 }
 
-/**
- * Structured denial-reason tokens that mean "the caller is not authenticated" (vs. authenticated-but-forbidden).
- * Reasons are codec-produced codes (`UNAUTHENTICATED`, `http_401`, `status_401`, `auth_redirect`, ...); matching is
- * exact over `[A-Z0-9]` tokens — a unigram, an adjacent bigram, or a trailing `401` status token — never prose.
- */
-const UNAUTH_TOKENS: ReadonlySet<string> = new Set([
-  'UNAUTHENTICATED',
-  'UNAUTHORIZED',
-  'UNAUTHORISED',
-  'LOGIN',
-])
-const UNAUTH_BIGRAMS: ReadonlySet<string> = new Set([
-  'AUTH REQUIRED',
-  'AUTH REDIRECT',
-  'NOT AUTHENTICATED',
-  'AUTHENTICATION REQUIRED',
-  'SESSION EXPIRED',
-])
-const UNAUTH_STATUS_TOKEN = '401'
-const REASON_TOKEN_SPLIT_RE = /[^A-Z0-9]+/
-const MAX_REASON_CHARS = 256
-/** True when a codec denial reason names an unauthenticated (rather than forbidden) denial. */
+/** True when a codec denial reason names an unauthenticated (rather than forbidden) denial (structural, no prose scan). */
 export function isUnauthenticatedDenialReason(reason: string | null | undefined): boolean {
-  if (typeof reason !== 'string' || reason.length === 0) return false
-  const tokens = reason
-    .slice(0, MAX_REASON_CHARS)
-    .toUpperCase()
-    .split(REASON_TOKEN_SPLIT_RE)
-    .filter(t => t.length > 0)
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i]!
-    if (UNAUTH_TOKENS.has(t)) return true
-    if (i > 0 && (t === UNAUTH_STATUS_TOKEN || UNAUTH_BIGRAMS.has(`${tokens[i - 1]} ${t}`)))
-      return true
-  }
-  return false
+  return denialKindOfReason(reason) === 'unauthenticated'
 }
