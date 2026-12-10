@@ -1,0 +1,394 @@
+/**
+ * P0-AUTO-OWN: every open post-merge P0 gets exactly one claimed fix-forward worker (scripts/lib/post-merge-p0-dispatch.mts).
+ *   - a P0 review dispatches one `fix-p0-<id>` worker with the opus/auto/auto-merge/auto-repair argv and a lint-clean brief;
+ *   - a confirmation-kernel file adds `--allow-kernel --kernel-review`;
+ *   - a second run sees the live claim and never dispatches again; a dead claimant is reclaimable once;
+ *   - dispatcher exit 2 -> `p0_dispatch_error` + `POST_MERGE_P0_UNOWNED` and the claim is released;
+ *   - a landing whose commit carries `Fixes-post-merge: <id>` closes the finding;
+ *   - real processes: check-post-merge-review --dispatch-open against a stub scripts/kovo-dispatch.mjs, then
+ *     merge-queue-daemon --status (JSON + text) reports owner / claim state / last dispatch error.
+ * Hermetic: temp git repos + temp state dirs; injected spawn or a repo-local stub dispatcher (never a real dispatch).
+ */
+import assert from 'node:assert/strict'
+import { type spawn, spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import * as p0 from '../scripts/lib/post-merge-p0-dispatch.mts'
+import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
+import * as pmr from '../scripts/lib/post-merge-review.mts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
+const DAEMON = join(ROOT, 'scripts', 'merge-queue-daemon.mjs')
+const { lintWorkerBrief } = (await import(join(ROOT, 'scripts', 'check-worker-brief.mjs'))) as {
+  lintWorkerBrief(text: string): { ok: boolean }
+}
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'p0-test',
+  GIT_AUTHOR_EMAIL: 'p0@test.local',
+  GIT_COMMITTER_NAME: 'p0-test',
+  GIT_COMMITTER_EMAIL: 'p0@test.local',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+const ON_ENV = { ...process.env, [p0.AUTODISPATCH_ENV]: '1' }
+const KERNEL_FILE = 'src/server/kernel/k.ts'
+
+function setup(t: TestContext) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-p0-repo-'))
+  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-p0-state-'))
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const commit = (files: Record<string, string>, msg: string) => {
+    for (const [f, c] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, f)), { recursive: true })
+      writeFileSync(join(repo, f), c)
+    }
+    git('add', '-A')
+    git('commit', '-q', '-m', msg)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  const base = commit(
+    {
+      'src/base.ts': 'export {}\n',
+      'scripts/kernel-manifest.json': JSON.stringify({ version: 1, files: [KERNEL_FILE] }),
+    },
+    'base',
+  )
+  const head = commit(
+    { 'src/feature.ts': 'export const f = 1\n', [KERNEL_FILE]: 'export {}\n' },
+    'feat',
+  )
+  return { repo, stateDir, git, commit, base, head }
+}
+type Env = ReturnType<typeof setup>
+
+/** Injected spawn: writes the dispatcher's output to the log fd, then optionally exits with `code`. */
+function fakeSpawn(behavior: { marker?: boolean; out?: string; code?: number }) {
+  const calls: Array<{ argv: string[]; cwd: string }> = []
+  const fn = ((
+    _cmd: string,
+    argv: string[],
+    opts: { cwd: string; stdio: [unknown, number, number] },
+  ) => {
+    calls.push({ argv, cwd: opts.cwd })
+    if (behavior.marker) writeSync(opts.stdio[2], `${p0.START_MARKER}jobs=1 pool=auto\n`)
+    if (behavior.out) writeSync(opts.stdio[2], behavior.out)
+    const child = Object.assign(new EventEmitter(), { pid: 900_000 + calls.length, unref() {} })
+    if (behavior.code !== undefined) setImmediate(() => child.emit('exit', behavior.code, null))
+    return child
+  }) as unknown as typeof spawn
+  return { fn, calls }
+}
+
+const P0 = {
+  severity: 'P0',
+  ruleId: 'R6',
+  file: 'src/feature.ts',
+  line: 1,
+  edge: 'caller -> callee',
+  proof: 'catch {} drops the probe error',
+}
+
+async function review(
+  env: Env,
+  findings: Array<Record<string, unknown>>,
+  dispatch: p0.P0DispatchDeps,
+) {
+  return pmr.runPostMergeReview(
+    {
+      repo: env.repo,
+      baseSha: env.base,
+      headSha: env.head,
+      branches: [{ name: 'agents/feat', sha: env.head }],
+      stateDir: env.stateDir,
+      queueFile: join(env.stateDir, 'q.json'),
+    },
+    { review: async () => ({ verdict: 'BLOCK', findings }), say: () => {}, dispatch },
+  )
+}
+const records = (env: Env) => ledger.readLedger(ledger.ledgerPath(env.stateDir)).records
+const ownerKinds = (env: Env) =>
+  records(env)
+    .filter(r => r.kind.startsWith('p0_'))
+    .map(r => r.kind)
+const openP0Id = (env: Env) => ledger.foldLedger(records(env)).findings.find(ledger.isOpenP0)!.id
+
+describe('post-merge P0 auto-dispatch', () => {
+  test('a P0 review dispatches exactly one fix-forward worker with the opus argv and a lint-clean brief', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ marker: true })
+    await review(env, [P0], { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 })
+    assert.equal(sp.calls.length, 1)
+    const id = openP0Id(env)
+    const stream = `fix-p0-${id}`
+    const promptFile = join(env.stateDir, 'post-merge-p0', `${id}.prompt.md`)
+    assert.deepEqual(sp.calls[0]!.argv, [
+      ...['scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile],
+      ...[
+        '--model',
+        'opus',
+        '--mode',
+        'implement',
+        '--pool',
+        'auto',
+        '--auto-merge',
+        '--auto-repair',
+        '1',
+      ],
+    ])
+    assert.equal(sp.calls[0]!.cwd, env.repo)
+    const brief = readFileSync(promptFile, 'utf8')
+    for (const want of [
+      'src/feature.ts:1',
+      `${env.base}..${env.head}`,
+      'agents/feat',
+      `Fixes-post-merge: ${id}`,
+      P0.edge,
+      P0.proof,
+    ])
+      assert.ok(brief.includes(want), `brief mentions ${want}`)
+    assert.ok(lintWorkerBrief(brief).ok, 'generated brief passes check-worker-brief')
+    assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatched'])
+    assert.ok(
+      readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(`POST_MERGE_P0_OWNED id=${id}`),
+    )
+    const [st] = p0.collectP0Status(env.stateDir, { isAlive: () => true })
+    assert.deepEqual(
+      [st!.owner, st!.claim, st!.pid, st!.lastDispatchError],
+      [stream, 'live', 900_001, null],
+    )
+  })
+
+  test('a confirmation-kernel file adds --allow-kernel --kernel-review; quoted evidence alone adds the raw-terms flag', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ marker: true })
+    const kernelP0 = { ...P0, file: KERNEL_FILE, proof: 'the SSRF guard is skipped' }
+    await review(env, [kernelP0], { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 })
+    const argv = sp.calls[0]!.argv
+    assert.deepEqual(argv.slice(-3), [
+      '--allow-kernel',
+      '--kernel-review',
+      '--allow-raw-security-terms',
+    ])
+    assert.ok(readFileSync(argv[4]!, 'utf8').includes('R3-05 independent kernel'))
+  })
+
+  test('a second run sees the live claim and never dispatches again', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ marker: true })
+    const deps = { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 }
+    await review(env, [P0], deps)
+    await review(env, [P0], deps)
+    const again = await p0.dispatchOpenP0s(
+      {
+        repo: env.repo,
+        stateDir: env.stateDir,
+        findings: ledger.foldLedger(records(env)).findings,
+      },
+      deps,
+    )
+    assert.equal(sp.calls.length, 1)
+    assert.deepEqual(
+      again.map(r => [r.status, r.pid]),
+      [['owned', 900_001]],
+    )
+    assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatched'])
+  })
+
+  test('a dead claimant without branch progress is reclaimed once, then the P0 is reported unowned', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ marker: true })
+    const dead = { env: ON_ENV, spawn: sp.fn, isAlive: () => false, pollMs: 5, say: () => {} }
+    await review(env, [P0], dead)
+    const findings = ledger.foldLedger(records(env)).findings
+    const second = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
+    assert.equal(second[0]!.status, 'dispatched')
+    const third = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
+    assert.equal(third[0]!.status, 'error')
+    assert.match(third[0]!.reason!, /reclaim budget already spent/)
+    assert.equal(sp.calls.length, 2)
+    const claims = records(env).filter(r => r.kind === 'p0_claimed') as Array<{ reclaim: boolean }>
+    assert.deepEqual(
+      claims.map(c => c.reclaim),
+      [false, true],
+    )
+    // Branch progress on agents/<stream> keeps a dead claimant's ownership.
+    const id = openP0Id(env)
+    env.git('branch', `agents/fix-p0-${id}`, env.head)
+    env.git('checkout', '-q', `agents/fix-p0-${id}`)
+    env.commit({ 'src/feature.ts': 'export const f = 2\n' }, 'wip')
+    const fourth = await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      dead,
+    )
+    assert.equal(fourth[0]!.status, 'progressed')
+  })
+
+  test('dispatcher exit 2 records p0_dispatch_error + an UNOWNED line and releases the claim', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ code: 2, out: '[kovo-dispatch] BRIEF_LINT_FAILED rule=x\n' })
+    const said: string[] = []
+    await review(env, [P0], { env: ON_ENV, spawn: sp.fn, pollMs: 5, say: m => said.push(m) })
+    const id = openP0Id(env)
+    assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatch_error'])
+    const err = records(env).find(r => r.kind === 'p0_dispatch_error') as { reason: string }
+    assert.match(err.reason, /^dispatcher exit 2: .*BRIEF_LINT_FAILED rule=x/)
+    const log = readFileSync(ledger.p0LogPath(env.stateDir), 'utf8')
+    assert.ok(
+      log.includes(`POST_MERGE_P0_UNOWNED id=${id} stream=fix-p0-${id} reason=dispatcher exit 2`),
+      log,
+    )
+    assert.ok(said.some(l => l.startsWith('POST_MERGE_P0_UNOWNED')))
+    assert.equal(existsSync(p0.p0ClaimPaths(env.stateDir, id).pidFile), false, 'claim released')
+    const [st] = p0.collectP0Status(env.stateDir)
+    assert.deepEqual([st!.claim, st!.lastDispatchError?.reason], ['unowned', err.reason])
+  })
+
+  test('a spawn error and a missing kernel manifest are dispatch errors, never silent', async t => {
+    const env = setup(t)
+    const boom = (() => {
+      throw new Error('EAGAIN')
+    }) as unknown as typeof spawn
+    await review(env, [P0], { env: ON_ENV, spawn: boom, say: () => {} })
+    rmSync(join(env.repo, 'scripts', 'kernel-manifest.json'))
+    const findings = ledger.foldLedger(records(env)).findings
+    await p0.dispatchOpenP0s(
+      { repo: env.repo, stateDir: env.stateDir, findings },
+      { env: ON_ENV, say: () => {} },
+    )
+    const reasons = (
+      records(env).filter(r => r.kind === 'p0_dispatch_error') as Array<{ reason: string }>
+    ).map(r => r.reason.split(':')[0])
+    assert.deepEqual(reasons, ['spawn error', 'brief'])
+  })
+
+  test('KOVO_POST_MERGE_P0_AUTODISPATCH=0 opts out without touching the ledger', async t => {
+    const env = setup(t)
+    const sp = fakeSpawn({ marker: true })
+    await review(env, [P0], { env: { [p0.AUTODISPATCH_ENV]: '0' }, spawn: sp.fn })
+    assert.equal(sp.calls.length, 0)
+    assert.deepEqual(ownerKinds(env), [])
+  })
+
+  test('landing a commit with a Fixes-post-merge trailer closes the finding by that commit', async t => {
+    const env = setup(t)
+    await review(env, [P0], { env: { [p0.AUTODISPATCH_ENV]: '0' } })
+    const id = openP0Id(env)
+    const fix = env.commit(
+      { 'src/feature.ts': 'export const f = 3\n' },
+      `fix it\n\nFixes-post-merge: ${id}`,
+    )
+    const spawned: string[][] = []
+    const out = pmr.startPostMergeReview(
+      {
+        repo: env.repo,
+        baseSha: env.head,
+        headSha: fix,
+        branches: [{ name: `agents/fix-p0-${id}`, sha: fix }],
+        stateDir: env.stateDir,
+        queueFile: join(env.stateDir, 'q.json'),
+      },
+      {
+        spawnChild: ((_c: string, args: string[]) => {
+          spawned.push(args)
+          return Object.assign(new EventEmitter(), { pid: 1, unref() {} })
+        }) as unknown as typeof spawn,
+      },
+    )
+    assert.deepEqual(out.closed, [{ id, by: fix }])
+    assert.equal(spawned.length, 1, 'the landed fix range is still reviewed')
+    const f = ledger.foldLedger(records(env)).findings.find(x => x.id === id)!
+    assert.deepEqual([f.status, f.closedBy], ['closed', fix])
+    assert.ok(
+      readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(
+        `POST_MERGE_P0_CLOSED id=${id} by=${fix}`,
+      ),
+    )
+  })
+})
+
+describe('P0 dispatch + status (real processes)', () => {
+  test('check-post-merge-review --dispatch-open runs the repo dispatcher; daemon --status reports the owner', async t => {
+    const env = setup(t)
+    const argvFile = join(env.stateDir, 'dispatch-argv.json')
+    writeFileSync(
+      join(env.repo, 'scripts', 'kovo-dispatch.mjs'),
+      `import { writeFileSync } from 'node:fs'\n` +
+        `writeFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(process.argv.slice(2)))\n` +
+        `process.stderr.write(${JSON.stringify(p0.START_MARKER)} + 'jobs=1\\n')\n`,
+    )
+    await review(env, [P0], { env: { [p0.AUTODISPATCH_ENV]: '0' } })
+    const id = openP0Id(env)
+    const hermetic = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^KOVO_(?:GATE_)?STATE_DIR$/.test(k)),
+    )
+    const runEnv = { ...hermetic, [p0.AUTODISPATCH_ENV]: '1', FAKE_ARGV_FILE: argvFile }
+    const cli = spawnSync(
+      process.execPath,
+      [CHECK, '--dispatch-open', '--json', '--state-dir', env.stateDir, '--root', env.repo],
+      { cwd: env.repo, encoding: 'utf8', env: runEnv, timeout: 10_000 },
+    )
+    assert.equal(cli.status, 0, cli.stderr)
+    assert.deepEqual(
+      JSON.parse(cli.stdout).outcomes.map((o: { status: string }) => o.status),
+      ['dispatched'],
+    )
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
+    assert.deepEqual(argv.slice(0, 2), ['--stream', `fix-p0-${id}`])
+
+    const stateEnv = {
+      ...hermetic,
+      KOVO_GATE_STATE_DIR: env.stateDir,
+      KOVO_STATE_DIR: env.stateDir,
+    }
+    const status = (extra: string[]) =>
+      spawnSync(process.execPath, [DAEMON, '--status', '--repo', env.repo, ...extra], {
+        cwd: env.repo,
+        encoding: 'utf8',
+        env: stateEnv,
+        timeout: 10_000,
+      })
+    const json = status(['--json'])
+    assert.equal(json.status, 0, json.stderr)
+    const [row] = JSON.parse(json.stdout).postMergeP0
+    assert.deepEqual(
+      [row.id, row.owner, row.claim],
+      [id, `fix-p0-${id}`, 'dead'],
+      'the stub dispatcher exited',
+    )
+    const text = status([])
+    assert.equal(text.status, 0, text.stderr)
+    assert.match(
+      text.stdout,
+      new RegExp(`post_merge_p0: +${id} src/feature.ts:1 age=\\d+m owner=fix-p0-${id} claim=dead`),
+    )
+  })
+})
