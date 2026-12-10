@@ -3,7 +3,13 @@
  * single-session concurrency classification, and the broker-bound custody host that issues liveness probes through the
  * full broker pipeline (no auto re-auth) and bounds re-mints by the caller signal plus the broker re-auth deadline.
  */
-import { classifyForbiddenDrift, reauthErrorClass } from '../auth/session-liveness.ts'
+import {
+  classifyForbiddenDrift,
+  type KeeperRefreshTrigger,
+  reauthErrorClass,
+  type SessionExpiryReason,
+} from '../auth/session-liveness.ts'
+import { isLogoutPath } from './session-destructive-path.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
@@ -124,4 +130,17 @@ export function createCustodyHost(io: {
     },
     now: io.now,
   }
+}
+
+/**
+ * Keeper trigger of a session-expiry signal: a request-context soft-200 RPC expiry (`soft200`), a status / redirect /
+ * envelope expiry (`status`), or `null` for a login redirect answered by a logout route (no refresh applies).
+ */
+export function sessionExpiryTrigger(
+  reason: SessionExpiryReason | null,
+  pathname: string,
+): KeeperRefreshTrigger | null {
+  if ((reason === 'login_redirect' || reason === 'clerk_signed_out') && isLogoutPath(pathname))
+    return null
+  return reason === 'rpc_login_redirect' || reason === 'spa_login_shell' ? 'soft200' : 'status'
 }

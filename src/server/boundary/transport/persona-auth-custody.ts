@@ -24,10 +24,8 @@
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import {
-  type KeeperRefreshTrigger,
   type PersonaSessionKeeper,
   reauthErrorClass,
-  type SessionExpiryReason,
   type SessionExpirySignal,
 } from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -41,7 +39,6 @@ import {
   remintDegradedReason,
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
-import { isLogoutPath } from './session-destructive-path.ts'
 import { normalizeRunKey } from './broker-types.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
@@ -51,6 +48,7 @@ import {
   livenessProbeOutcome,
   type LivenessTemplate,
   type SessionConcurrencyMode,
+  sessionExpiryTrigger,
 } from './persona-custody-host.ts'
 
 export {
@@ -116,19 +114,6 @@ class PersonaAuthHealthFeed {
   }
 }
 export const personaAuthHealthFeed = new PersonaAuthHealthFeed()
-
-/**
- * Keeper trigger of a session-expiry signal: a request-context soft-200 RPC expiry (`soft200`), a status / redirect /
- * envelope expiry (`status`), or `null` for a login redirect answered by a logout route (no refresh applies).
- */
-export function sessionExpiryTrigger(
-  reason: SessionExpiryReason | null,
-  pathname: string,
-): KeeperRefreshTrigger | null {
-  if ((reason === 'login_redirect' || reason === 'clerk_signed_out') && isLogoutPath(pathname))
-    return null
-  return reason === 'rpc_login_redirect' || reason === 'spa_login_shell' ? 'soft200' : 'status'
-}
 
 /** One persona-bound exchange as the custody sees it (shared session only; isolated sessions are re-minted). */
 export interface CustodyExchange {
