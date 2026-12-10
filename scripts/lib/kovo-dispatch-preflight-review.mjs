@@ -127,7 +127,10 @@ export function repairFindings(review) {
 function preflightFindingLines(stream, round, findings) {
   return findings.map(f => {
     const at = f.line ? `${f.file}:${f.line}` : f.file
-    const claim = String(f.proof ?? '').replace(/\s+/g, ' ').trim().slice(0, FINDING_LOG_CHARS)
+    const claim = String(f.proof ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, FINDING_LOG_CHARS)
     return `[kovo-dispatch] PREFLIGHT_FINDING job=${stream} round=${round} sev=${f.severity} rule=${f.ruleId} file=${at} ${claim}`
   })
 }
@@ -435,7 +438,9 @@ export function runPreflightReviewChain(job, deps) {
       const file = appendDispatchRejection(record, env)
       say(`[kovo-dispatch] PREFLIGHT_REJECTION_RECORDED job=${job.stream} ledger=${file}`)
     } catch (err) {
-      say(`[kovo-dispatch] PREFLIGHT_REJECTION_LEDGER_ERROR job=${job.stream} ${err?.message ?? err}`)
+      say(
+        `[kovo-dispatch] PREFLIGHT_REJECTION_LEDGER_ERROR job=${job.stream} ${err?.message ?? err}`,
+      )
     }
     return { ok: false, detail: PREFLIGHT_REVIEW_FAILED, reason }
   }

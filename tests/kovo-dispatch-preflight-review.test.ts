@@ -156,7 +156,10 @@ describe('preflight review chain', () => {
 
   test('dirty after max self-repairs: one PREFLIGHT_FINDING line per finding + a ledger record --status reports', t => {
     const s = setup(t)
-    const multiline = { ...finding('R3', 'P0'), proof: `unregistered cap\n  in walk ${'x'.repeat(400)}` }
+    const multiline = {
+      ...finding('R3', 'P0'),
+      proof: `unregistered cap\n  in walk ${'x'.repeat(400)}`,
+    }
     const r = runners(s, [{ verdict: 'BLOCK', findings: [finding('R1', 'P1'), multiline] }])
     const out = pr.runPreflightReviewChain(s.job, { ...s.deps, ...r })
     assert.equal(out.detail, pr.PREFLIGHT_REVIEW_FAILED)
@@ -172,7 +175,9 @@ describe('preflight review chain', () => {
     const r3 = found.find(l => l.includes(`round=${lastRound} sev=P0 rule=R3`)) ?? ''
     assert.match(r3, / file=scripts\/feature\.mjs:3 unregistered cap in walk x+$/)
     assert.ok(r3.length < 400 && !r3.includes('\n'))
-    const ledger = readFileSync(join(s.state, sf.DISPATCH_REJECTIONS_FILE), 'utf8').trim().split('\n')
+    const ledger = readFileSync(join(s.state, sf.DISPATCH_REJECTIONS_FILE), 'utf8')
+      .trim()
+      .split('\n')
     assert.equal(ledger.length, 1)
     const rec = JSON.parse(ledger[0])
     assert.equal(rec.stream, 'feat')
@@ -197,13 +202,17 @@ describe('preflight review chain', () => {
     assert.equal(st.status, 0, st.stderr)
     const status = JSON.parse(st.stdout.trim().split('\n').at(-1) ?? '{}')
     assert.deepEqual(
-      status.dispatchRejections.map((x: { record: { stream: string; reason: string } }) =>
-        `${x.record.stream}:${x.record.reason}:${x.record.findings.length}`,
+      status.dispatchRejections.map(
+        (x: { record: { stream: string; reason: string; findings: unknown[] } }) =>
+          `${x.record.stream}:${x.record.reason}:${x.record.findings.length}`,
       ),
       [`feat:${pr.PREFLIGHT_REVIEW_FAILED}:2`],
     )
     const text = sf.silentFailureLines(status)
-    assert.match(text.join('\n'), /SILENT dispatch_rejections\(24h\): 1 — feat:preflight-review-failed@\S+ findings=2/)
+    assert.match(
+      text.join('\n'),
+      /SILENT dispatch_rejections\(24h\): 1 — feat:preflight-review-failed@\S+ findings=2/,
+    )
   })
 
   test('a failing static preflight repairs with the gate tail; advisory R8 P1 never triggers repair', t => {
