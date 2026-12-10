@@ -358,7 +358,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
   it('(b)+(d) inlines the ledger frontier (tier-0 + unattempted sink leads) in the reflection', async () => {
     const pending = [
       ...Array.from({ length: 11 }, (_, i) =>
-        obligation({ tier: 0, kind: 'route_ir', attempts: 0, i }),
+        obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
       ),
       obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 2, i: 20 }),
       obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 0, i: 21 }),

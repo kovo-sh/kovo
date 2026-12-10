@@ -29,12 +29,7 @@ import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
-export type ObligationKind =
-  | 'route_ir'
-  | 'sink_hypothesis'
-  | 'blackbox_frontier'
-  | 'variant_sweep'
-  | 'attempt'
+export type ObligationKind = 'sink_hypothesis' | 'blackbox_frontier' | 'variant_sweep' | 'attempt'
 
 export interface LedgerObligation extends CoverageObligation {
   readonly kind: ObligationKind
@@ -51,7 +46,7 @@ export interface CoverageSurface {
   readonly pathTemplate: string
   readonly paramOrBodyShapeHash: string
   readonly handlerRef: string | null
-  /** Structural guard present (non-empty Route-IR guard chain). */
+  /** Structural guard present (attested guard chain; carried by resumed snapshot surfaces). */
   readonly guarded: boolean
   /** Any caller-controlled path / query / body / input slot. */
   readonly callerControlledInput: boolean
@@ -68,8 +63,6 @@ export interface CoverageLedgerSnapshot {
   readonly version: 1
   readonly whiteBox: boolean
   readonly dynamicDiscovery: boolean
-  /** Route-IR records seeded (`0` on a white-box scan gates exit on uninspected handler modules). */
-  readonly routeIrRecords: number
   readonly obligations: readonly LedgerObligation[]
   readonly surfaces: readonly CoverageSurface[]
   readonly sourceModules: readonly CoverageSourceModule[]
@@ -86,7 +79,7 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
     readonly inspected: number
     /** Uninspected modules, best tier first (the white-box framework-blind-spot frontier). */
     readonly uninspected: readonly CoverageSourceModule[]
-    /** Uninspected modules block completion (white-box scan whose Route-IR found zero routes). */
+    /** Uninspected handler-shaped modules block completion (white-box scan). */
     readonly gatesCompletion: boolean
   }
   readonly expansions: { readonly variantSweep: number }
@@ -105,7 +98,6 @@ export const OBLIGATION_OUTCOMES: readonly ObligationOutcome[] = [
 ]
 const TIERS: readonly ObligationTier[] = [0, 1, 2]
 const KINDS: readonly ObligationKind[] = [
-  'route_ir',
   'sink_hypothesis',
   'blackbox_frontier',
   'variant_sweep',
@@ -118,16 +110,6 @@ const KINDS: readonly ObligationKind[] = [
 export interface CoverageActor {
   readonly role: string
   readonly authenticated: boolean
-}
-
-/** Structural subset of `RouteGuardIRRecord` (discovery layer). */
-export interface RouteSurfaceSeed {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly sourceFile: string
-  readonly guardChain: readonly string[]
-  readonly paramSlots: readonly { readonly name: string; readonly location: string }[]
-  readonly handler?: { readonly file: string } | undefined
 }
 
 /** Structural subset of `CompiledSinkHypothesis` (discovery layer). */
@@ -322,10 +304,12 @@ export function summarizeCoverage(
   }
 }
 
-/** Framework-blind-spot rule: a white-box scan whose Route-IR found zero routes must inspect its handler modules. */
-export const sourceModulesGateCompletion = (
-  s: Pick<CoverageLedgerSnapshot, 'whiteBox' | 'routeIrRecords'>,
-): boolean => s.whiteBox && s.routeIrRecords === 0
+/**
+ * Framework-blind-spot rule: a white-box scan must inspect its handler modules. No static route table is seeded (it
+ * carries no live parameter shape), so no route count can stand in for reading the handlers.
+ */
+export const sourceModulesGateCompletion = (s: Pick<CoverageLedgerSnapshot, 'whiteBox'>): boolean =>
+  s.whiteBox
 
 // ---- fail-closed snapshot validation -------------------------------------------------------------------------
 
@@ -425,7 +409,6 @@ export function parseCoverageLedgerSnapshot(input: unknown): CoverageLedgerSnaps
     version: 1,
     whiteBox: bool(input.whiteBox, 'whiteBox'),
     dynamicDiscovery: bool(input.dynamicDiscovery, 'dynamicDiscovery'),
-    routeIrRecords: count(input.routeIrRecords, 'routeIrRecords'),
     obligations,
     surfaces: rows(input.surfaces, 'surfaces').map(parseSurface),
     sourceModules: rows(input.sourceModules, 'sourceModules').map(parseSourceModule),
