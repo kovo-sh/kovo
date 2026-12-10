@@ -41,6 +41,7 @@ import {
 } from '../browser/launch.ts'
 export { formatChromiumSandboxError as formatChromiumSandboxLaunchError }
 import { defaultEgressBoundary as egressBoundary } from '../egress/spi.ts'
+import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type {
   BrowserStorageBundle,
@@ -55,7 +56,7 @@ export type {
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
 }
-import { normalizeHostname } from '../../public-suffix.ts'
+import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts'
@@ -69,10 +70,13 @@ import { credentialMintingOrigins, isRefreshRequestAllowed } from './observed-cu
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
   assertAllowedBrowserHost,
-  normalizeTargetOrigin,
+  isInteractiveConnectPortAllowed,
+  isInteractiveTargetOrigin,
+  admitBrowserHttpUrl,
   validateAndNormalizeOriginEntry,
   wwwSiblingOrigin,
 } from './browser-session-auth-origins.ts'
+import type { InteractiveCaptureOriginPolicy } from './browser-session-auth-origins.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   CaptureSessionState,
@@ -438,7 +442,7 @@ export function classifyInteractiveCapturedOrigins(
  * Unattended `refreshBrowserSession` NEVER calls this — it uses strict `evaluateBrowserSessionProxyOrigin`.
  */
 export function evaluateInteractiveCaptureOrigin(
-  policy: { allowLocalLab: boolean; scopePolicy?: ScopePolicy | undefined },
+  policy: InteractiveCaptureOriginPolicy,
   origin: string,
   method: string,
   url: URL,
@@ -461,6 +465,17 @@ export function evaluateInteractiveCaptureOrigin(
   if (!normalized) {
     return { allowed: false, reason: `Interactive sign-in browser refused malformed origin "${origin}".` }
   }
+  // B5: local-lab loopback/private literals and plaintext HTTP are reachable ONLY on granted target origins, so a
+  // third-party script cannot probe arbitrary localhost/LAN ports (DNS names are pinned public by the gateway).
+  if (policy.allowLocalLab && !isInteractiveTargetOrigin(policy, normalized)) {
+    if (url.protocol === 'http:') {
+      return { allowed: false, reason: `Interactive sign-in browser refused plaintext HTTP to non-target origin "${normalized}".` }
+    }
+    const bare = url.hostname.replace(/^\[|\]$/g, '')
+    if (isLoopbackLiteral(bare) || (isIpLiteralHost(bare) && classifyDetailedAddress(bare) !== 'public')) {
+      return { allowed: false, reason: `Interactive sign-in browser refused non-target local address "${normalized}".` }
+    }
+  }
   if (policy.scopePolicy) {
     const role = scopeEvaluator.originRole(policy.scopePolicy, normalized)
     const upperMethod = (method || 'GET').toUpperCase()
@@ -478,25 +493,18 @@ export function evaluateInteractiveCaptureOrigin(
 }
 
 async function createInteractiveCaptureProxy(params: {
-  allowLocalLab: boolean
-  scopePolicy?: ScopePolicy | undefined
+  policy: InteractiveCaptureOriginPolicy
   resolveHost?: ((hostname: string) => Promise<string[]>) | undefined
   timeoutMs?: number | undefined
 }): Promise<EgressLoopbackProxy> {
-  const { allowLocalLab, scopePolicy, resolveHost, timeoutMs } = params
+  const { policy, resolveHost, timeoutMs } = params
+  const { allowLocalLab } = policy
   return await egressBoundary.createLoopbackProxy({
     allowLocalLab,
     ...(allowLocalLab ? { allowHttp: true } : {}),
-    allowConnectPort: (port, hostname) => {
-      if (!Number.isInteger(port) || port < 1 || port > 65_535) return false
-      try {
-        assertAllowedBrowserHost(hostname, allowLocalLab, 'Interactive sign-in browser')
-      } catch {
-        return false
-      }
-      return allowLocalLab ? true : port === 443
-    },
-    allowOrigin: (origin, method, url) => evaluateInteractiveCaptureOrigin({ allowLocalLab, scopePolicy }, origin, method, url),
+    allowLocalLabOrigin: origin => isInteractiveTargetOrigin(policy, origin),
+    allowConnectPort: (port, hostname) => isInteractiveConnectPortAllowed(policy, port, hostname),
+    allowOrigin: (origin, method, url) => evaluateInteractiveCaptureOrigin(policy, origin, method, url),
     ...(resolveHost ? { resolveHost } : {}),
     timeoutMs: timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
     maxResponseBytes: 12 * 1024 * 1024,
@@ -505,7 +513,7 @@ async function createInteractiveCaptureProxy(params: {
 
 async function installInteractiveCaptureContextGuards(
   context: PlaywrightContextLike,
-  policy: { allowLocalLab: boolean; scopePolicy?: ScopePolicy | undefined },
+  policy: InteractiveCaptureOriginPolicy,
 ): Promise<void> {
   await installBrowserContextEgressGuards(context, {
     blockedReason: 'Blocked by Kovo browser session policy.',
@@ -565,7 +573,7 @@ export async function startInteractiveLoginCapture(
   options: StartInteractiveCaptureOptions,
 ): Promise<InteractiveLoginCaptureSession> {
   const allowLocalLab = Boolean(options.allowLocalLab)
-  const targetUrl = normalizeTargetOrigin(options.targetOrigin, allowLocalLab)
+  const targetUrl = admitBrowserHttpUrl(options.targetOrigin, allowLocalLab, 'targetOrigin')
   const viewport = {
     width: Math.max(320, Math.min(1920, Math.floor(options.viewport?.width ?? DEFAULT_CAPTURE_VIEWPORT.width))),
     height: Math.max(240, Math.min(1200, Math.floor(options.viewport?.height ?? DEFAULT_CAPTURE_VIEWPORT.height))),

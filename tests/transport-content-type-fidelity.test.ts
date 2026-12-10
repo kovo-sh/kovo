@@ -2,7 +2,7 @@
  * Content-type fidelity on the RequestBroker Layer-1 transports (HTTP/2 + proxied HTTP/1.1):
  * the caller's body bytes and headers reach the wire unchanged. When the caller omits
  * content-type none is invented; when the caller supplies one it is passed through verbatim.
- * Observed on 127.0.0.1 loopback servers (h2c prior-knowledge + plain HTTP proxy, absolute-form).
+ * Observed on 127.0.0.1 loopback servers (h2c prior-knowledge + plain HTTP proxy, pinned-IP absolute-form).
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -143,7 +143,14 @@ for (const c of cases) {
     assert.equal(res.status, 204)
     assert.equal(lb.seen.length, 1)
     const [got] = lb.seen
-    assert.equal(got?.url, target.href, 'plain HTTP proxy receives the absolute-form target')
+    // B5: the absolute-form names the PINNED IP (the proxy never re-resolves the hostname);
+    // the real hostname rides the Host header.
+    assert.equal(
+      got?.url,
+      `http://${loopbackAddress.address}:${target.port}${target.pathname}${target.search}`,
+      'plain HTTP proxy receives the pinned-IP absolute-form target',
+    )
+    assert.equal(got?.headers.host, target.host, 'Host header keeps the real hostname')
     assert.equal(got?.headers['content-type'], c.contentType)
     const expected = Buffer.from(c.options.body ?? '')
     assert.equal(got?.headers['content-length'], String(expected.byteLength))

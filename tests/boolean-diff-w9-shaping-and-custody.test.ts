@@ -1,6 +1,7 @@
 /**
  * Wave #9 Lane W9-A unit & loopback vulnerable-vs-clean-twin (0 FP) suite:
- *   - S1–S10 boolean-diff placeholder shaping & normalizer upgrades
+ *   - S1/S2/S4/S5 host base / delimiter inference in the boolean arm normalizer (canonical placeholders only)
+ *   - S6 scalar-only `booleanBase` (arrays, booleans and objects fail closed)
  *   - Top-level `reason` on `rejectDifferential`
  *   - Modes A/B/C custody hints & `query_differential` family script hint bounds
  *   - Loopback `VerifyRpcServer` -> `queryDifferentialCustodyFromFacts` against vulnerable twin + 3 clean twins (0 FP)
@@ -26,19 +27,12 @@ import {
   normalizeBooleanDiffArgs,
 } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import {
-  canonicalizeBooleanPlaceholders,
-  expandSingleTemplateBooleanArgs,
-  extractBasePairDelimiterStyle,
-  extractScalarBaseValue,
   inferDelimiterStyle,
   inferUnanchoredDelimiterPrefix,
   stripTrailingSqlComment,
-} from '../src/server/verify/inline/boolean-diff-placeholder-shaping.ts'
+} from '../src/server/verify/inline/boolean-diff-base-inference.ts'
 import { rejectDifferential } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import {
-  BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-  shapeDifferentialArgs,
-} from '../src/server/verify/inline/differential-arg-shaping.ts'
+import { BOOLEAN_DIFF_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { ProveHandlerHost } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
@@ -62,7 +56,6 @@ const body = (k: string) => ({
   ],
 })
 const BASE = { method: 'POST', path: FILTER_ROUTE, persona: 'p_member' } as const
-const postArm = (k: string) => ({ ...BASE, json: body(k) })
 const arms = (c: string, v: string, extra: Record<string, unknown> = {}) => ({
   ...BASE,
   ...extra,
@@ -75,10 +68,33 @@ const expectStyle = (
   base: string,
   style: string | null,
 ) => assert.deepEqual(actual, { base, style })
+/** A bare JSON body arm becomes the canonical `{ method, path, persona, json }` request arm (full arms pass through). */
+const canonicalArm = (arm: unknown): unknown =>
+  arm && typeof arm === 'object' && !('path' in arm) ? { ...BASE, json: arm } : arm
+/** Canonical request arms -> the host boolean arm normalizer (the unit under test). */
 const shapeAndNorm = (args: Record<string, unknown>) => {
-  const shaped = shapeDifferentialArgs(args)
-  if (!shaped.ok) assert.fail(shaped.error)
-  return normalizeBooleanDiffArgs(ORIGIN, shaped.args, 's1')
+  const { method: _m, path: _p, persona: _ps, ...rest } = args
+  return normalizeBooleanDiffArgs(
+    ORIGIN,
+    {
+      ...rest,
+      control: canonicalArm(rest.control),
+      variant: canonicalArm(rest.variant),
+      ...(rest.baseline !== undefined ? { baseline: canonicalArm(rest.baseline) } : {}),
+    },
+    's1',
+  )
+}
+/** The same call as the canonical RPC args the strict `prove.booleanDiff` schema accepts. */
+const rpcArgs = (args: Record<string, unknown>): Record<string, unknown> => {
+  const wrap = (arm: unknown) =>
+    arm && typeof arm === 'object' && !('path' in arm) ? { json: arm } : arm
+  return {
+    ...args,
+    control: wrap(args.control),
+    variant: wrap(args.variant),
+    ...(args.baseline !== undefined ? { baseline: wrap(args.baseline) } : {}),
+  }
 }
 const attrOf = (arm: unknown): string | undefined =>
   (arm as { json?: { payload?: Array<{ attribute_key?: string }> } } | undefined)?.json
@@ -294,7 +310,7 @@ const assertTokens = (text: string, tokens: readonly string[]) => {
   for (const tok of tokens) assert.ok(text.includes(tok), `missing ${tok}`)
 }
 
-describe('W9-A shaping & canonicalization (S1–S10)', () => {
+describe('W9-A host base / delimiter inference (S1, S2, S4, S5, S6)', () => {
   test('S1: combinator glue before placeholders canonicalizes safely and rejects multi-clause/conflicts', () => {
     expectStyle(inferDelimiterStyle("status' AND ", 'status'), 'status', 'single_quote')
     expectStyle(inferDelimiterStyle('status" OR ', 'status'), 'status', 'double_quote')
@@ -381,40 +397,6 @@ describe('W9-A shaping & canonicalization (S1–S10)', () => {
     )
   })
 
-  test('S3: {{boolBase}} + quote/combinator + placeholder collapses and preserves delimiter style', () => {
-    assert.equal(extractBasePairDelimiterStyle("{{boolBase}}'{{boolTrueSuffix}}"), 'single_quote')
-    assert.equal(extractBasePairDelimiterStyle('{{base}}" AND {{true}}'), 'double_quote')
-    assert.equal(extractBasePairDelimiterStyle('{{boolBase}} AND {{boolTrue}}'), null)
-    assert.equal(canonicalizeBooleanPlaceholders("{{boolBase}}'{{boolTrueSuffix}}"), '{{boolTrue}}')
-    assert.equal(canonicalizeBooleanPlaceholders("{{boolBase}}' {{boolTrue}}"), '{{boolTrue}}')
-    assert.equal(canonicalizeBooleanPlaceholders('{{boolBase}} AND {{boolFalse}}'), '{{boolFalse}}')
-
-    const s3Cases: ReadonlyArray<readonly [string, string, string, string | null]> = [
-      [
-        'quote+suffix',
-        "{{boolBase}}'{{boolTrueSuffix}}",
-        "{{boolBase}}'{{boolFalseSuffix}}",
-        'single_quote',
-      ],
-      ['quote+full', "{{boolBase}}' {{boolTrue}}", "{{boolBase}}' {{boolFalse}}", 'single_quote'],
-      ['combinator', '{{boolBase}} AND {{boolTrue}}', '{{boolBase}} AND {{boolFalse}}', null],
-      [
-        'dquote+comb+cmt',
-        '{{boolBase}}" AND {{boolTrue}}--',
-        '{{boolBase}}" AND {{boolFalse}}--',
-        'double_quote',
-      ],
-    ]
-    for (const [label, c, v, style] of s3Cases) {
-      assertHostOk(label, arms(c, v, { booleanBase: 'status' }), 'status', style)
-    }
-    assertDefect(
-      'mismatched quote delimiters',
-      arms("{{boolBase}}'{{boolTrue}}", '{{boolBase}}"{{boolFalse}}', { booleanBase: 'status' }),
-      'placeholder_affix_mismatch',
-    )
-  })
-
   test('S4: unanchored full-placeholder delimiter prefix infers base/style; semantic ns: fails closed', () => {
     expectStyle(inferUnanchoredDelimiterPrefix("status'"), 'status', 'single_quote')
     expectStyle(inferUnanchoredDelimiterPrefix("status' AND "), 'status', 'single_quote')
@@ -486,81 +468,20 @@ describe('W9-A shaping & canonicalization (S1–S10)', () => {
     )
   })
 
-  test('S6 & S7: scalar-array/bool/unrooted/partial-object booleanBase resolve; invalid forms fail closed', () => {
-    assert.deepEqual(extractScalarBaseValue(['open']), { kind: 'scalar', value: 'open' })
-    assert.deepEqual(extractScalarBaseValue(true), { kind: 'scalar', value: 'true' })
-    assert.deepEqual(extractScalarBaseValue([]), { kind: 'scalar', value: '' })
-    assert.deepEqual(extractScalarBaseValue(['a', 'b']), { kind: 'array_invalid' })
-
-    assertHostOk('1-elem array', phArms({ booleanBase: ['open'] }), 'open')
-    assertHostOk('bool base', phArms({ booleanBase: true }), 'true')
-    assertHostOk('unrooted bare JSON', {
-      booleanBase: body('status'),
-      baseline: postArm('{{boolBase}}'),
-      control: postArm('{{boolTrue}}'),
-      variant: postArm('{{boolFalse}}'),
-    })
-    assertHostOk('partial obj top-level', phArms({ booleanBase: { attribute_key: 'status' } }))
-    assertHostOk('partial obj arm-routed', {
-      booleanBase: { attribute_key: 'status' },
-      control: postArm('{{boolTrue}}'),
-      variant: postArm('{{boolFalse}}'),
-    })
-
-    assertDefect('empty array', phArms({ booleanBase: [] }), 'empty_boolean_base')
-    assertDefect('multi array', phArms({ booleanBase: ['a', 'b'] }), 'invalid_boolean_base_object')
-    const badObj = assertDefect(
-      'method-only obj',
-      phArms({ booleanBase: { method: 'POST' } }),
-      'invalid_boolean_base_object',
-    )
-    if (!badObj.ok)
-      assert.ok(badObj.reason.startsWith('Object booleanBase is not a request target'))
-  })
-
-  test('S8 & S10: bare-scalar baseline diagnostic, shorthand unique-leaf Form 2, and baseline template', () => {
-    const bare = assertDefect(
-      'bare scalar baseline',
-      phArms({ baseline: 'status' }),
-      'baseline_arm_identity_mismatch',
-    )
-    if (!bare.ok) {
-      assert.ok(bare.reason.includes("pass booleanBase: '<value>' and omit baseline"), bare.reason)
+  test('S6: scalar string / number booleanBase resolve; arrays, booleans and objects fail closed', () => {
+    assertHostOk('string base', phArms({ booleanBase: 'open' }), 'open')
+    assertHostOk('number base', phArms({ booleanBase: 7 }), '7')
+    assertDefect('empty string', phArms({ booleanBase: '' }), 'empty_boolean_base')
+    for (const [label, booleanBase] of [
+      ['1-elem array', ['open']],
+      ['empty array', []],
+      ['bool base', true],
+      ['partial obj', { attribute_key: 'status' }],
+      ['method-only obj', { method: 'POST' }],
+    ] as const) {
+      const bad = assertDefect(label, phArms({ booleanBase }), 'invalid_boolean_base_object')
+      if (!bad.ok) assert.equal(bad.reason, 'booleanBase must be a scalar string or finite number.')
     }
-
-    assertHostOk('shorthand leaf + json', { ...BASE, json: body('status'), param: 'attribute_key' })
-    assertHostOk('shorthand body:leaf + baseline', {
-      ...BASE,
-      baseline: body('status'),
-      param: 'body:attribute_key',
-    })
-    assertHostOk('full baseline + shorthand', {
-      baseline: postArm('status'),
-      param: 'attribute_key',
-    })
-    assertHostOk('Form 1 {{bool}} in baseline', {
-      ...BASE,
-      booleanBase: 'status',
-      baseline: body('{{bool}}'),
-    })
-
-    const dupBody = {
-      payload: [
-        { attribute_key: 'status', values: ['open'] },
-        { attribute_key: 'priority', values: ['high'] },
-      ],
-    }
-    assert.equal(
-      expandSingleTemplateBooleanArgs(
-        { ...BASE, json: dupBody, param: 'attribute_key' },
-        { ...BASE },
-      ),
-      null,
-    )
-    assert.equal(
-      shapeDifferentialArgs({ ...BASE, json: dupBody, param: 'attribute_key' }).ok,
-      false,
-    )
   })
 })
 
@@ -601,7 +522,7 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
     }
   })
 
-  test('Modes A/B/C custody hints & the query_differential family hint teach Mode D ONLY 1-template {{bool}} within bounds', async () => {
+  test('Modes A/B/C custody hints & the query_differential family hint teach Mode D ONLY template + slot within bounds', async () => {
     const log = new HostFactLog({ runId: 'run-w9-hints' })
     recordFilterEx(log, 'ex-1')
     const sqliBool = await verifyNonAuthzFinding({
@@ -614,7 +535,7 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
       assertTokens(sqliBool.nextHint, [
         'OMIT exchangeIds/scriptRunId/reproducer',
         'Mode D ONLY verify_finding({ oracle: "sqli_boolean", script })',
-        "'{{bool}}'",
+        "slot: 'body.items.0.<f>'",
         BOOLEAN_DIFF_SCRIPT_EXAMPLE,
       ])
       assert.equal(sqliBool.nextHint.includes('attribute_key'), false)
@@ -622,7 +543,7 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
     assertTokens(queryDifferentialCustodyHint('sqli_error', 'host_boolean_pair_custody_missing'), [
       'OMIT exchangeIds/scriptRunId/reproducer',
       '"sqli_boolean"',
-      "'{{bool}}'",
+      "slot: 'body.items.0.<f>'",
       BOOLEAN_DIFF_SCRIPT_EXAMPLE,
       'ctx.prove.timingDiff',
       'ctx.prove.injection',
@@ -631,8 +552,8 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
     assert.ok(fam.length <= 320, `${fam.length} chars > 320`)
     assertTokens(fam, [
       BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-      '1-template',
-      "'{{bool}}'",
+      '{template:',
+      "slot:'body.f'",
       'non-owner persona',
       'title',
     ])
@@ -643,38 +564,25 @@ describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
   const NEW_FORMS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     [
       'S1+S2 combinator + comment',
-      arms("status' AND {{boolTrue}}--", "status' AND {{boolFalse}}--", {
-        booleanBase: 'status',
-        baseline: body('{{boolBase}}'),
-      }),
+      rpcArgs(
+        arms("status' AND {{boolTrue}}--", "status' AND {{boolFalse}}--", {
+          booleanBase: 'status',
+          baseline: body('{{boolBase}}'),
+        }),
+      ),
     ],
-    [
-      'S3 {{boolBase}} quote + *Suffix',
-      arms("{{boolBase}}'{{boolTrueSuffix}}", "{{boolBase}}'{{boolFalseSuffix}}", {
-        booleanBase: 'status',
-      }),
-    ],
-    ['S5 (benign_base, {{boolFalse}})', arms('status', '{{boolFalse}}')],
+    ['S5 (benign_base, {{boolFalse}})', rpcArgs(arms('status', '{{boolFalse}}'))],
     [
       'S5 ({{boolBase}}, {{boolFalse}})',
-      arms('{{boolBase}}', '{{boolFalse}}', { booleanBase: 'status' }),
+      rpcArgs(arms('{{boolBase}}', '{{boolFalse}}', { booleanBase: 'status' })),
     ],
     [
-      'S7 unrooted bare JSON booleanBase',
-      {
-        booleanBase: body('status'),
-        baseline: postArm('{{boolBase}}'),
-        control: postArm('{{boolTrue}}'),
-        variant: postArm('{{boolFalse}}'),
-      },
-    ],
-    [
-      'S10 shorthand param + baseline template',
-      { ...BASE, baseline: body('status'), param: 'attribute_key' },
+      'template + slot',
+      { ...BASE, template: { json: body('status') }, slot: 'body.payload.0.attribute_key' },
     ],
   ]
 
-  test('every W9-A shaped form confirms on vulnerable twin and rejects on all 3 clean twins (0 FP)', async () => {
+  test('every W9-A canonical form confirms on vulnerable twin and rejects on all 3 clean twins (0 FP)', async () => {
     for (const [label, args] of NEW_FORMS) {
       const vuln = await runFilterLoopback('vulnerable', args)
       assert.equal(vuln.resp.ok, true, `${label}: ${vuln.resp.error ?? ''}`)
@@ -706,7 +614,7 @@ describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
   test('negative security case: sqli_error concrete arms against clean_error send 0 traffic and steer cleanly (0 FP)', async () => {
     const clean = await runFilterLoopback(
       'clean_error',
-      arms('status', 'status_bad_syntax', { vulnClass: 'sqli_error' }),
+      rpcArgs(arms('status', 'status_bad_syntax', { vulnClass: 'sqli_error' })),
       'sqli_error',
     )
     assert.equal(clean.sentCount, 0, 'zero traffic before preflight reject')

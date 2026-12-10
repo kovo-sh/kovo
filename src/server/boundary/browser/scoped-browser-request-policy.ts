@@ -13,6 +13,8 @@ import {
   isReadOnlyGraphqlPayload,
 } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { isIpLiteralHost } from '../../public-suffix.ts'
+import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
@@ -202,6 +204,13 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
   }
   const hostAndPort = parsed.host.toLowerCase()
   const hostOnly = parsed.hostname.toLowerCase()
+  // B5: host-only / wildcard patterns name a public HTTPS host: they match port 443 only (never every port) and
+  // never grant a loopback/private address (an explicit `scheme://host:port` entry or the allowlist must name it).
+  const bareHost = hostOnly.replace(/^\[|\]$/g, '')
+  const localHost =
+    isLoopbackLiteral(bareHost) ||
+    (isIpLiteralHost(bareHost) && classifyDetailedAddress(bareHost) !== 'public')
+  const hostPatternEligible = !localHost && effectiveAssetPort(parsed) === 443
   for (const raw of scope.origins ?? []) {
     const pattern = raw.trim().toLowerCase()
     if (!pattern || pattern === '*' || pattern === '*/*') continue
@@ -215,13 +224,19 @@ export function isAssetOriginAllowed(origin: string, scope: AssetOriginScope | u
     }
     if (pattern.startsWith('*.')) {
       const bare = pattern.slice(2)
-      if (!bare) continue
+      if (!bare || !hostPatternEligible) continue
       if (hostOnly !== bare && hostOnly.endsWith(`.${bare}`)) return true
       continue
     }
-    if (pattern === hostAndPort || pattern === hostOnly) return true
+    if (pattern === hostOnly && hostPatternEligible) return true
+    if (pattern !== hostOnly && pattern === hostAndPort && !localHost) return true
   }
   return false
+}
+
+function effectiveAssetPort(url: URL): number {
+  if (url.port) return Number(url.port)
+  return url.protocol === 'https:' ? 443 : 80
 }
 
 /** Read-only GraphQL body via the token parser shared with the oracle plane (`isReadOnlyGraphqlPayload`). */

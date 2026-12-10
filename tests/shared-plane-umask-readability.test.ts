@@ -7,8 +7,8 @@
  * primitive: each host-created directory below the plane root ends `0o755`, each host-written file `0o644`. The root
  * itself keeps its private mount mode (`prepareRunSharedDir`: other bits cleared), so the test leaves it untouched.
  *
- * Writers driven: the app-runtime seeder (`createRuntimeSurfaceBinding().seedSharedPlane` -> `writeRepoTopologyDigest`), the live seam
- * topology writer (`writeRepoTopologyDocs`), `publishObservedSurface` / `publishRepoTree`, the page-bundle archive
+ * Writers driven: the live seam seeder (`createSeamSurface().seedSharedPlane` -> `writeRepoTopologyDocs`), a topology
+ * reseed in place, `publishObservedSurface` / `publishRepoTree`, the page-bundle archive
  * (`bundles/<sha12>.{html,js}`) and the browser wire index (`wire-index.jsonl`, into a not-yet-existing nested plane).
  *
  * Defensive QA verification only: temp dirs, benign canary contents, no network.
@@ -18,12 +18,12 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
-import { createRuntimeSurfaceBinding } from '../src/server/app/kovo-scan-runtime-surface.ts'
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import {
   buildRepoTopologyDigest,
   writeRepoTopologyDocs,
 } from '../src/server/discovery/repo-topology.ts'
+import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import {
   publishObservedSurface,
   publishRepoTree,
@@ -61,16 +61,13 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     const plane = { hostDir: shared, mountedAt: '/kovo-shared' }
 
     assert.equal(publishRepoTree(plane, '# canary tree\n'), '/kovo-shared/repo-tree.md')
-    createRuntimeSurfaceBinding({
-      origin: 'http://127.0.0.1:1',
-      targetUrl: 'http://127.0.0.1:1/',
-      repoDir: repo,
-      personas: [],
+    createSeamSurface({
+      repoRoot: repo,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},
     }).seedSharedPlane(shared)
-    writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // live seam reseed overwrites in place
+    writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // a topology reseed overwrites in place
     publishObservedSurface(plane, [
       { protocol: 'rest', record: { method: 'GET', path: '/canary' } },
     ])
@@ -79,8 +76,10 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       scrub: text => text,
       onCounter: undefined,
     })
-    assert.match(archive.save('html', '<html>canary</html>').path, /^\/kovo-shared\/bundles\//)
-    archive.save('js', 'console.log("canary")')
+    const page = { url: '/', persona: 'alice', upstreamTruncated: false }
+    const saved = archive.save({ kind: 'html', body: '<html>canary</html>', ...page })
+    assert.match(saved.path, /^\/kovo-shared\/bundles\//)
+    archive.save({ kind: 'js', body: 'console.log("canary")', ...page, url: '/app.js' })
 
     // Wire index into a not-yet-existing nested plane: every ancestor the sink creates is widened too.
     const nestedPlane = join(shared, 'nested', 'plane')
@@ -104,7 +103,8 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         .sort(),
       ['nested/plane/wire-index.jsonl', 'observed-surface.jsonl', 'repo-files.txt', 'repo-tree.md'],
     )
-    assert.equal(files.filter(f => rel(f).startsWith('bundles/')).length, 2)
+    // Two content-addressed bodies + the append-only `bundles/index.jsonl`, all world-readable.
+    assert.equal(files.filter(f => rel(f).startsWith('bundles/')).length, 3)
     for (const dir of dirs) {
       assert.equal(statSync(dir).mode & 0o755, 0o755, `dir ${rel(dir)} traversable by uid 10001`)
     }

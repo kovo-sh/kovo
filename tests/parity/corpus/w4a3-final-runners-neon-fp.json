@@ -98,20 +98,6 @@
       "body": "{\"state\":\"ok\",\"correlationId\":\"aaaa1111-bbbb-4ccc-8ddd-eeeeffff0002\",\"serverTime\":\"2026-11-29T18:00:02Z\"}"
     },
     {
-      "id": "w4a3_neon_sd_ctl_2",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/exports/health?scope=reports",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"state\":\"ok\",\"correlationId\":\"22221111-3333-4444-8555-666666666603\",\"serverTime\":\"2026-11-29T18:00:03Z\"}"
-    },
-    {
       "id": "w4a3_neon_sd_var_2",
       "arm": "probe",
       "role": "probe",
@@ -124,6 +110,20 @@
         "content-type": "application/json"
       },
       "body": "{\"state\":\"ok\",\"correlationId\":\"bbbb2222-cccc-4ddd-8eee-ffff00001104\",\"serverTime\":\"2026-11-29T18:00:04Z\"}"
+    },
+    {
+      "id": "w4a3_neon_sd_ctl_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/health?scope=reports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"state\":\"ok\",\"correlationId\":\"22221111-3333-4444-8555-666666666603\",\"serverTime\":\"2026-11-29T18:00:03Z\"}"
     },
     {
       "id": "w4a3_neon_prb_presign",

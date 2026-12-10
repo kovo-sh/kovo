@@ -10,9 +10,17 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { mintScopedRepoPath } from '../core/fs/scoped-path.ts'
 import { isSecretWorkspacePath } from '../static-workspace-snapshot.ts'
-import { isLikelyBinarySource as isLikelyBinary } from '../discovery/providers/phase0/untrusted-task-worker-entry.ts'
 
 const MAX_SOURCE_FILE_BYTES = 256 * 1024
+
+/** NUL byte in the first 4 KiB: treated as a binary file and never returned. */
+function isLikelyBinarySource(buf: Buffer): boolean {
+  const limit = Math.min(buf.length, 4096)
+  for (let i = 0; i < limit; i += 1) {
+    if (buf[i] === 0) return true
+  }
+  return false
+}
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
@@ -96,6 +104,9 @@ export function loadJailedSourceLines(rootDir: string, rawPath: string): JailedS
   try { buf = readFileSync(jailed.fullPath) } catch (err) {
     return { ok: false, errorCode: 'READ_ERROR', message: (err instanceof Error ? err.message : String(err)).slice(0, 260), hint: 'Retry on another readable source file.' }
   }
-  if (isLikelyBinary(buf)) return { ok: false, errorCode: 'BINARY_FILE', message: `'${jailed.relPath}' appears to be a binary file.`, hint: 'Read UTF-8 source files only.' }
+  if (isLikelyBinarySource(buf)) {
+    const message = `'${jailed.relPath}' appears to be a binary file.`
+    return { ok: false, errorCode: 'BINARY_FILE', message, hint: 'Read UTF-8 source files only.' }
+  }
   return { ok: true, relPath: jailed.relPath, lines: buf.toString('utf8').split('\n').map(l => (l.endsWith('\r') ? l.slice(0, -1) : l)) }
 }

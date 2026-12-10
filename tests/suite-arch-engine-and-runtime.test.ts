@@ -688,9 +688,11 @@ describe('W2-A transport and broker pipeline', () => {
       ctx.hop.wire = {
         ...base,
         protocol: 'ws',
-        session: null,
         graphqlWs: null,
-        options: { headers: {}, sendMessages: [], maxFrames: 1, maxBytes: 1024, timeoutMs: 500, rejectUnauthorized: true },
+        options: {
+          headers: {}, sendMessages: [], maxFrames: 1, maxBytes: 1024, timeoutMs: 500, rejectUnauthorized: true,
+          egress: { proxy: null, mtls: null },
+        },
       }
     } else if (ctx.protocol === 'h2') {
       ctx.hop.wire = {
@@ -1149,7 +1151,7 @@ describe('W2-A transport and broker pipeline', () => {
   })
 
   test('W2-A confinement: new transport SPI/pipeline/adapter files never dial or touch EgressGateway', () => {
-    const files = ['spi.ts', 'pipeline.ts', 'wire-helpers.ts', 'index.ts', 'transports/h1.ts', 'transports/h2.ts', 'transports/ws.ts']
+    const files = ['spi.ts', 'pipeline.ts', 'wire-helpers.ts', 'transports/h1.ts', 'transports/h2.ts', 'transports/ws.ts']
     for (const file of files) {
       const raw = readFileSync(join(REPO_ROOT, 'src/server/boundary/transport', file), 'utf8')
       const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   missingVictimCanaryDiagnostic,
@@ -63,7 +63,7 @@ async function startNotesApp(): Promise<{ origin: string; setClean: () => void }
 
 async function harness() {
   const app = await startNotesApp()
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: app.origin,
     personas: {
       org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -227,7 +227,7 @@ describe('c) victim_object_binding_missing reports anchor + publicness facts (ke
   for (const anonStatus of [200, 403] as const) {
     it(`loopback: non-echoing create, anonymous read answers ${anonStatus}`, async () => {
       const target = await startItemsApp(anonStatus)
-      const rt = createKovoScanRuntime({
+      const rt = await createSeamScanRuntime({
         target,
         personas: {
           org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

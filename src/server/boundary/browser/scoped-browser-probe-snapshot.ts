@@ -4,7 +4,6 @@
  * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitResult}. Execution attestation is
  * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
  */
-import { scanSecondOrderMarkers } from '../transport/canary-broker.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
@@ -441,7 +440,7 @@ export interface ProbeVisitResultInput {
   origin: string
   /** Absolute URL of the visited (or current session) path, before redirects. */
   initialHref: string
-  /** Second-order marker scan: endpoint label + request identity + optional store. */
+  /** Unread since the gn2o_ scan was deleted; callers (outside this lease) still pass them — drop in follow-up. */
   endpoint: string
   identity: {
     runId?: string | undefined
@@ -470,7 +469,7 @@ export async function assembleProbeVisitResult(
   input: ProbeVisitResultInput,
 ): Promise<BrowserVisitResult> {
   const { page, snapshot, origin, exchanges, exchangeIds, blockedOrigins } = input
-  const { actionResults, builtinResults } = input.actions
+  const { actionResults } = input.actions
   const finalUrlRaw = page.url()
   const egress = createEgressSanitizer({ secrets: input.runtimeSecrets })
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
@@ -494,21 +493,6 @@ export async function assembleProbeVisitResult(
     finalOrigin,
     redirectOrigins,
     blockedRedirectAttempt: blockedOrigins.size > 0,
-  }
-
-  if (input.secondOrderStorage && input.identity.runId && snapshot.domHtml) {
-    scanSecondOrderMarkers({
-      text: snapshot.domHtml,
-      runId: input.identity.runId,
-      ...(input.identity.assignmentId !== undefined
-        ? { assignmentId: input.identity.assignmentId }
-        : {}),
-      origin: finalOrigin,
-      endpoint: input.endpoint,
-      persona: input.identity.persona ?? null,
-      exchangeId: exchangeIds[0] ?? null,
-      storage: input.secondOrderStorage,
-    })
   }
 
   const safeSelectorResult: BrowserSelectorResult | null = snapshot.selectorResult
@@ -587,7 +571,6 @@ export async function assembleProbeVisitResult(
     attestedSinks,
     domSinkTraces: safeSinkTraces,
     ...(actionResults.length > 0 ? { actionResults } : {}),
-    ...(Object.keys(builtinResults).length > 0 ? { builtinResults } : {}),
     selectorResult: safeSelectorResult,
     fetchResult: safeFetchResult,
     redirectSummary,
@@ -604,6 +587,9 @@ export interface PooledVisitResultInput {
   runtimeSecrets: NamedSecret[]
   state: PooledVisitState
   sockets: Map<string, BrowserWebSocketRecord>
+  socketAttribution:
+    | { kind: 'anonymous' }
+    | { kind: 'session'; canCarryCredentials: (socketOrigin: string) => boolean }
   initialOrigin: string
   targetHref: string
   navResponse: { status(): number } | null
@@ -613,11 +599,11 @@ export interface PooledVisitResultInput {
   startedAt: number
 }
 
-/** Egress-sanitized pooled visit result (WebSocket handshakes are folded into `allRequests`). */
+/** Egress-sanitized pooled visit result with CDP diagnostics and eligible handshake request summaries. */
 export async function assemblePooledVisitResult(
   input: PooledVisitResultInput,
 ): Promise<BrowserVisitResult> {
-  const { page, snapshot, state, initialOrigin, navResponse } = input
+  const { page, snapshot, state, initialOrigin, navResponse, socketAttribution } = input
   const finalUrlRaw = page.url()
   const egress = createEgressSanitizer({ secrets: input.runtimeSecrets })
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
@@ -636,26 +622,30 @@ export async function assemblePooledVisitResult(
   const initialRedactedUrl = egress.redactText(input.targetHref, 'browser_result')
   const webSockets = [...input.sockets.values()].map(socket => ({
     ...socket,
+    credentialed:
+      socketAttribution.kind === 'session' &&
+      socket.origin !== '' &&
+      socketAttribution.canCarryCredentials(socket.origin),
     frames: socket.frames.map(frame => ({
       ...frame,
       preview: egress.redactText(frame.preview, 'browser_result'),
     })),
   }))
   let droppedSockets = 0
-  if (webSockets.length > 0) {
-    for (const socket of webSockets) {
-      if (state.allRequests.length >= 200) {
-        droppedSockets += 1
-        continue
-      }
-      state.allRequests.push({
-        method: 'GET',
-        url: socket.url,
-        origin: socket.origin || finalOrigin,
-        resourceType: 'websocket',
-        status: socket.handshakeStatus,
-      })
+  for (const socket of webSockets) {
+    // A summary row inherits the visit's session attribution. Uncredentialed sockets remain in CDP diagnostics.
+    if (socketAttribution.kind === 'session' && !socket.credentialed) continue
+    if (state.allRequests.length >= 200) {
+      droppedSockets += 1
+      continue
     }
+    state.allRequests.push({
+      method: 'GET',
+      url: socket.url,
+      origin: socket.origin || finalOrigin,
+      resourceType: 'websocket',
+      status: socket.handshakeStatus,
+    })
   }
   const attestation = input.attestation()
   const attestedSinks = input.verifyTraceSinks({ attestation })

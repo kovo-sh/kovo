@@ -8,6 +8,8 @@
  *   equivalent composite bundle so a Set-Cookie overlay never drops the base credential.
  */
 import type { MintedPersonaSession, PersonaCookieRecord, PersonaCredentialBundle } from '../custody/vault.ts'
+import { defaultCookiePath } from '../custody/vault-bundle.ts'
+import { isPublicSuffixHost } from '../../public-suffix.ts'
 
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
@@ -39,59 +41,106 @@ export function mergeBundleCookies(
   return { ...rest, v: 2, ...(all.length ? { cookies: all } : {}) }
 }
 
+/** One RFC 6265 §5.2-parsed `Set-Cookie` line (the single codec behind the persona and broker jars). */
+export interface ParsedSetCookie {
+  name: string
+  value: string
+  /** Request-host-only scope (no `Domain`, or a `Domain` equal to a public-suffix request host). */
+  hostOnly: boolean
+  /** Lower-cased scope hostname: the request host when host-only, else the `Domain` attribute. */
+  domain: string
+  /** Absolute `Path` attribute; `undefined` when omitted or non-absolute (caller applies the default-path rule). */
+  path: string | undefined
+  secure: boolean
+  httpOnly: boolean
+  sameSite: 'Strict' | 'Lax' | 'None' | undefined
+  /** Epoch-ms expiry (Max-Age wins over Expires in either order); `undefined` = session cookie. */
+  expiresAt: number | undefined
+  /** True when Max-Age <= 0 or the effective expiry is already past (a server-side deletion). */
+  expired: boolean
+}
+
+const MAX_AGE_RE = /^-?\d+$/
+
+/**
+ * Parse one `Set-Cookie` line received from `requestUrl`. Returns `null` for a malformed name/value or a `Domain`
+ * the user agent must ignore (RFC 6265 §5.3 steps 5-6): a foreign domain, or a public suffix other than the request
+ * host itself (which degrades to host-only).
+ */
+export function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): ParsedSetCookie | null {
+  const parts = line.split(';')
+  const first = parts[0] ?? ''
+  const eq = first.indexOf('=')
+  if (eq <= 0) return null
+  const name = first.slice(0, eq).trim()
+  const value = first.slice(eq + 1).trim()
+  if (!name || /[\r\n\0;]/.test(name) || /[\r\n\0]/.test(value)) return null
+  let domainAttr: string | undefined
+  let path: string | undefined
+  let secure = false
+  let httpOnly = false
+  let sameSite: ParsedSetCookie['sameSite']
+  let maxAgeExpires: number | undefined
+  let expiresAttr: number | undefined
+  for (const rawAttr of parts.slice(1)) {
+    const attrEq = rawAttr.indexOf('=')
+    const key = (attrEq >= 0 ? rawAttr.slice(0, attrEq) : rawAttr).trim().toLowerCase()
+    const val = attrEq >= 0 ? rawAttr.slice(attrEq + 1).trim() : ''
+    if (key === 'domain' && val) domainAttr = val.replace(/^\.+/, '').toLowerCase()
+    else if (key === 'path') path = val.startsWith('/') ? val : undefined
+    else if (key === 'httponly') httpOnly = true
+    else if (key === 'secure') secure = true
+    else if (key === 'samesite') {
+      const normalized = val.toLowerCase()
+      sameSite = normalized === 'strict' ? 'Strict' : normalized === 'lax' ? 'Lax' : normalized === 'none' ? 'None' : undefined
+    } else if (key === 'max-age' && MAX_AGE_RE.test(val)) {
+      const secs = Number(val)
+      maxAgeExpires = secs <= 0 ? 0 : now + secs * 1000
+    } else if (key === 'expires') {
+      const at = Date.parse(val)
+      if (Number.isFinite(at)) expiresAttr = at
+    }
+  }
+  const host = requestUrl.hostname.toLowerCase()
+  let hostOnly = domainAttr === undefined
+  // `localhost` is not a registry suffix: `Domain=localhost` keeps sharing across `*.localhost` authorized labs.
+  if (domainAttr !== undefined && domainAttr !== 'localhost' && isPublicSuffixHost(domainAttr)) {
+    if (domainAttr !== host) return null
+    hostOnly = true
+  }
+  if (domainAttr !== undefined && domainAttr !== host && !host.endsWith(`.${domainAttr}`)) return null
+  const expiresAt = maxAgeExpires ?? expiresAttr
+  return {
+    name,
+    value,
+    hostOnly,
+    domain: hostOnly ? host : domainAttr!,
+    path,
+    secure,
+    httpOnly,
+    sameSite,
+    expiresAt,
+    expired: expiresAt !== undefined && expiresAt <= now,
+  }
+}
+
 /**
  * Parse one `Set-Cookie` line scoped to `origin`. Deletions return a tombstone (`value: ''`,
  * `expires: 0`) rather than `null` so callers can mask the previously jarred cookie.
  */
 export function parseSetCookieLine(line: string, origin: URL): PersonaCookieRecord | null {
-  const parts = line.split(';')
-  const first = parts[0]?.trim() ?? ''
-  const eq = first.indexOf('=')
-  if (eq <= 0) return null
-  const name = first.slice(0, eq).trim()
-  const value = first.slice(eq + 1).trim()
-  if (!name) return null
-  let domain = origin.hostname.toLowerCase()
-  let path = '/'
-  let httpOnly: boolean | undefined
-  let secure: boolean | undefined
-  let sameSite: PersonaCookieRecord['sameSite']
-  let maxAgeExpires: number | undefined
-  let expiresAttr: number | undefined
-  for (const attr of parts.slice(1)) {
-    const [rawKey = '', ...rest] = attr.split('=')
-    const key = rawKey.trim().toLowerCase()
-    const val = rest.join('=').trim()
-    if (key === 'domain' && val) domain = val.replace(/^\.+/, '').toLowerCase()
-    else if (key === 'path' && val.startsWith('/')) path = val
-    else if (key === 'httponly') httpOnly = true
-    else if (key === 'secure') secure = true
-    else if (key === 'samesite') {
-      const normalized = val.toLowerCase()
-      if (normalized === 'strict') sameSite = 'Strict'
-      else if (normalized === 'lax') sameSite = 'Lax'
-      else if (normalized === 'none') sameSite = 'None'
-    } else if (key === 'max-age') {
-      const secs = Number(val)
-      if (Number.isFinite(secs)) {
-        // RFC 6265 §5.2.2: Max-Age wins over Expires; zero/negative means "expire now".
-        maxAgeExpires = secs <= 0 ? 0 : Date.now() + secs * 1000
-      }
-    } else if (key === 'expires') {
-      const at = Date.parse(val)
-      if (Number.isFinite(at)) expiresAttr = at <= 0 ? 0 : at
-    }
-  }
-  const expires = maxAgeExpires ?? expiresAttr
-  const base = { name, domain, path }
-  if (!value || (expires !== undefined && expires <= Date.now())) return { ...base, value: '', expires: 0 }
+  const parsed = parseSetCookie(line, origin)
+  if (!parsed) return null
+  // RFC 6265 §5.2.4: an omitted or non-absolute `Path` falls back to the request path's directory.
+  const base = { name: parsed.name, domain: parsed.domain, path: parsed.path ?? defaultCookiePath(origin.pathname) }
+  if (!parsed.value || parsed.expired) return { ...base, value: '', expires: 0 }
   return {
     ...base,
-    value,
-    ...(httpOnly ? { httpOnly } : {}),
-    ...(secure ? { secure } : {}),
-    ...(sameSite ? { sameSite } : {}),
-    ...(expires !== undefined ? { expires } : {}),
+    value: parsed.value,
+    ...(parsed.httpOnly ? { httpOnly: true } : {}),
+    ...(parsed.secure ? { secure: true } : {}),
+    ...(parsed.sameSite ? { sameSite: parsed.sameSite } : {}),
+    ...(parsed.expiresAt !== undefined ? { expires: parsed.expiresAt } : {}),
   }
 }
 

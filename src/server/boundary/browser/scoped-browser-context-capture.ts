@@ -32,6 +32,12 @@ export interface BrowserWebSocketRecord {
   closeCode?: number | null
   frames: BrowserWebSocketFrame[]
   frameCount: number
+  /**
+   * Whether the handshake may carry the persona's real credentials. Set at result assembly: `false` for
+   * anonymous visits and whenever the context holds wire placeholders for the socket origin (CONNECT-tunnelled
+   * upgrades are never substituted), so placeholder handshakes never count as persona-authenticated evidence.
+   */
+  credentialed: boolean
 }
 
 /** Pooled-visit recording: passive assets are logged as `asset:` rows only; failed primary navigations surface as errors. */
@@ -200,6 +206,7 @@ export async function attachWebSocketCapture(
       openedAt: Date.now(),
       frames: [],
       frameCount: 0,
+      credentialed: false,
     }
     sockets.set(requestId, record)
     return record

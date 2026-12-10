@@ -134,7 +134,7 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
 
 /** Hard stops first (never auto-repaired), then mechanical gate / rebase bounces in priority order. */
 const HARD_STOPS = [
-  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|locked red/],
+  ['red-main', /BLOCKED_RED_MAIN|LOCKED_RED|\bMAIN_RED\b|locked red/],
   [
     'kernel-review',
     /BLOCKED_KERNEL_REVIEW|KERNEL_REVIEW_FAILED|check-kernel-review|Reviewed-by|R3-05|kernel review lane/i,
@@ -285,7 +285,7 @@ export function parseMergeBatchResult(
 }
 
 /**
- * Land the green branches of a deferred --batch --auto-merge run: >= 2 -> ONE merge-batch.mjs under the
+ * Land the green branches of a deferred --batch auto-merge run: >= 2 -> ONE merge-batch.mjs under the
  * repo-wide merge lock (one gate + O(log N) bisect); 1 -> merge-stream.sh WITHOUT the outer lock (it
  * pre-gates speculatively and locks only to land). When the repo has no
  * merge-batch.mjs yet, falls back to serial merge-stream.sh calls with an explicit MERGE_BATCH_UNAVAILABLE.

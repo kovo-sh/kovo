@@ -22,6 +22,7 @@ import {
   computeGraphqlJsonInlineSpans,
   decodeGraphqlJsonFraming,
   detectGraphqlFormat,
+  graphqlOperationNameOfEntries,
   patchGraphqlFraming,
   scanGraphqlInlineLiteralSpans,
 } from './slot-codec-graphql.ts'
@@ -30,10 +31,11 @@ import {
   decodeComponentSafe, decodeMultipartFraming, decodeTrpcFraming, detectJsonRpcFormat, detectTrpcFormat,
   getJsonAtPath, isImmutableProtocolControlSlot, isMutableHeaderSlot, isPlainObj, MAX_SLOT_BODY_BYTES,
   normalizeHeaderNameSet, normalizeSlotPath, occurrenceSlotPath, parseJsonSafe, patchMultipartFraming, patchQueryEntry,
-  projectBatchToEnvelopeInput, registerGroup, registerLeaf, resolveSlotPath, serializeMultipartEnvelope, writeJsonSlot,
-  type JsonSlotWriteMode,
+  projectBatchToEnvelopeInput, registerGroup, registerLeaf, resolveSlotPath, serializeMultipartEnvelope,
+  serializeRawKvList, updateContentLengthHeader, writeJsonSlot, type JsonSlotWriteMode,
 } from './slot-codec-framings.ts'
 import { multipartBoundaryOf } from './codecs/rest.ts'
+import { placeholderName } from '../core/url/route-template.ts'
 
 export type WireEnvelopeFormat =
   | 'json'
@@ -197,7 +199,6 @@ export interface BuildIndexCtx {
 export type FramingInput = Omit<WireFramingState, 'targets'>
 
 const LEADING_METHOD_RE = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/.*)$/i
-const PARAM_TOKEN_RE = /^(?::([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\}|\[(?:\.\.\.)?([A-Za-z_][A-Za-z0-9_]*)\])$/
 const ABSOLUTE_URL_PREFIX_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i
 
 function headerCI(headers: Readonly<Record<string, string>> | undefined, name: string): string | undefined {
@@ -257,7 +258,7 @@ function detectFormat(input: WireEnvelopeInput, pathOnly: string, queryEntries: 
   if (ct.includes('application/x-www-form-urlencoded')) return 'form-urlencoded'
 
   const parsedBody = parseJsonSafe(input.body)
-  const graphqlFormat = detectGraphqlFormat(input, ct, pathOnly, parsedBody)
+  const graphqlFormat = detectGraphqlFormat(input, ct, parsedBody)
   if (graphqlFormat) return graphqlFormat
 
   const jsonrpcFormat = detectJsonRpcFormat(input, parsedBody)
@@ -273,8 +274,7 @@ function buildPathSlots(pathTemplate: string | undefined, framing: FramingInput,
   if (segs.length === 0) return null
   const tplSegs = pathTemplate ? (stripLeadingMethod(pathTemplate).split('?')[0] ?? '').split('/').filter(Boolean) : []
   const pathChildren = segs.map((seg, idx) => {
-    const tplMatch = tplSegs.length === segs.length ? PARAM_TOKEN_RE.exec(tplSegs[idx] ?? '') : null
-    const paramName = tplMatch ? (tplMatch[1] ?? tplMatch[2] ?? tplMatch[3] ?? String(idx)) : undefined
+    const paramName = tplSegs.length === segs.length ? placeholderName(tplSegs[idx] ?? '') : undefined
     return registerLeaf(ctx, {
       path: `path.${idx}`,
       name: paramName ?? String(idx),
@@ -398,7 +398,7 @@ function serializePathFromFraming(framing: FramingInput): string {
   const rebuilt = framing.pathOnly.split('/').map(seg => (seg ? (framing.rawPathSegments[k++] ?? seg) : seg)).join('/')
   const pathPart = framing.pathDirty ? (rebuilt.startsWith('/') ? rebuilt : `/${rebuilt}`) : framing.pathOnly
   if (framing.queryEntries.length === 0) return framing.hasQueryMark && !framing.queryDirty ? `${pathPart}?` : pathPart
-  const qs = framing.queryEntries.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
+  const qs = serializeRawKvList(framing.queryEntries)
   return `${pathPart}?${qs}`
 }
 
@@ -418,7 +418,8 @@ function decodeBodyFraming(
   if (format === 'graphql-json') return decodeGraphqlJsonFraming(method, queryEntries, body)
   if (format === 'graphql-raw') {
     const doc = body ?? ''
-    return { graphqlRaw: { document: doc, spans: scanGraphqlInlineLiteralSpans(doc) } }
+    const spans = scanGraphqlInlineLiteralSpans(doc, graphqlOperationNameOfEntries(queryEntries))
+    return { graphqlRaw: { document: doc, spans } }
   }
   if (format === 'form-urlencoded') return { formEntries: parseRawKvList(body ?? '', true) }
   if (format === 'multipart' || format === 'next-flight-multipart') {
@@ -660,7 +661,7 @@ export function encodeWireEnvelope(tree: SlotTree): WireEnvelopeOutput {
       if (f.multipart) body = serializeMultipartEnvelope(f.multipart)
     } else if (f.format === 'form-urlencoded') {
       if (f.formEntries) {
-        body = f.formEntries.map(e => (e.hasEquals ? `${e.rawKey}=${e.rawValue}` : e.rawKey)).join('&')
+        body = serializeRawKvList(f.formEntries)
       }
     } else if (f.format === 'graphql-raw') {
       if (f.graphqlRaw) body = f.graphqlRaw.document
@@ -669,13 +670,7 @@ export function encodeWireEnvelope(tree: SlotTree): WireEnvelopeOutput {
     }
   }
 
-  let headers: Record<string, string> = { ...tree.headers }
-  if (f.bodyDirty && body !== undefined) {
-    const clKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-length')
-    if (clKey) {
-      headers = { ...headers, [clKey]: String(new TextEncoder().encode(body).byteLength) }
-    }
-  }
+  const headers = f.bodyDirty && body !== undefined ? updateContentLengthHeader(tree.headers, body) : { ...tree.headers }
 
   return {
     method: tree.method,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -101,7 +101,7 @@ async function startNotesApp(): Promise<{ origin: string; setMode: (m: Mode) => 
 
 async function harness() {
   const app = await startNotesApp()
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: app.origin,
     personas: {
       org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

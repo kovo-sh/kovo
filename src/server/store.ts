@@ -132,6 +132,9 @@ export {
 /** Finite per-exchange cap on persisted (already redacted) request bodies; truncation is reported to the caller. */
 const REQ_BODY_ARTIFACT_MAX_BYTES = 256 * 1024
 export type KernelInputSnapshotRow = typeof tables.kernelInputSnapshots.$inferSelect
+/** KIS insert input: the store allocates `attemptIndex` (and defaults `id` / `createdAt`). */
+export type KernelInputSnapshotInsert =
+  Omit<KernelInputSnapshotRow, 'id' | 'createdAt' | 'attemptIndex'> & { id?: string; createdAt?: string }
 
 /**
  * Install fail-closed confirmation-evidence triggers on `findings`.
@@ -535,12 +538,15 @@ export class Store {
     this.client.prepare('UPDATE broker_exchanges SET req_body_artifact_id = ? WHERE id = ? AND run_id = ?').run(artifactId, exchangeId, runId)
     return { artifactId, truncated: capped.length < body.length }
   }
-  insertKernelInputSnapshot(r: Omit<KernelInputSnapshotRow, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): KernelInputSnapshotRow {
-    const row = { ...r, id: r.id ?? randomUUID(), createdAt: r.createdAt ?? new Date().toISOString() }
-    this.client.prepare('INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, op_id, outcome, reason_code, snapshot_json, created_at) '
-      + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(row.id, row.runId, row.attemptIndex, row.oracle, row.opId, row.outcome, row.reasonCode, row.snapshotJson, row.createdAt)
-    return row
+  /** `attempt_index` is allocated atomically in SQL (per-run `MAX + 1`), so restarts/resumes and concurrent writers never collide. */
+  insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
+    const id = r.id ?? randomUUID(), createdAt = r.createdAt ?? new Date().toISOString()
+    const out = this.client.prepare('INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, op_id, outcome, reason_code, '
+      + 'snapshot_json, created_at) SELECT ?, ?, COALESCE(MAX(attempt_index), -1) + 1, ?, ?, ?, ?, ?, ? FROM kernel_input_snapshots '
+      + 'WHERE run_id = ? RETURNING attempt_index AS attemptIndex')
+      .get(id, r.runId, r.oracle, r.opId, r.outcome, r.reasonCode, r.snapshotJson, createdAt, r.runId) as { attemptIndex: number }
+    return { id, runId: r.runId, attemptIndex: out.attemptIndex, oracle: r.oracle, opId: r.opId, outcome: r.outcome,
+      reasonCode: r.reasonCode, snapshotJson: r.snapshotJson, createdAt }
   }
   listKernelInputSnapshots(runId?: string): KernelInputSnapshotRow[] {
     const cols = 'id, run_id AS runId, attempt_index AS attemptIndex, oracle, op_id AS opId, outcome, reason_code AS reasonCode, '

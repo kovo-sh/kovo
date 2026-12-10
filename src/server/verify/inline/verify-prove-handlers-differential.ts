@@ -6,9 +6,9 @@ import { randomBytes } from 'node:crypto'
 import { HostFactLog } from '../../host-fact-log.ts'
 import { liftTemplateCarriers } from './arm-request-document.ts'
 import {
+  assessStructuralEquivalence,
   evaluateWorkerStructuralDiff,
-  normalizeStructuralTokens,
-  structuralDiffNormalized,
+  type StructuralRead,
 } from '../../kernel/support/structural-diff.ts'
 import {
   defaultHostMintedOracle,
@@ -31,6 +31,7 @@ import {
 } from './boolean-diff-arm-normalizer.ts'
 import {
   checkDifferentialArmParity,
+  fixedRoundArms,
   normalizeBooleanStyleArg,
   preflightPrivilegedPersona,
   prepareBooleanCandidate,
@@ -219,17 +220,14 @@ export function prepareTimingPlan(
     ok: true,
     plan: {
       mode: 'timing',
-      booleanPair: null,
       timingChallenge,
       boolParity: null,
-      baseControlArgs,
-      baseVariantArgs,
-      baseBaselineArgs,
       differingParam: parity.differingParam,
       controlBoolArm: 'true',
       variantBoolArm: 'false',
       targetBind: targetBindingFromArgs(host, baseVariantArgs, parity.differingParam),
-      startRound: 0,
+      armPersona: armPersonaOf(baseVariantArgs),
+      mintRound: fixedRoundArms(baseBaselineArgs, baseControlArgs, baseVariantArgs),
     },
   }
 }
@@ -312,7 +310,13 @@ export async function prepareBooleanPlan(
       explicitStyle,
     )
     if (!prep.ok) return prep
-    const privPre = preflightPrivilegedPersona(host, 'boolean', nonAuthz, prep.plan.baseVariantArgs)
+    // Preview arms only feed the persona preflight; every round mints its own fresh pair via `plan.mintRound`.
+    const privPre = preflightPrivilegedPersona(
+      host,
+      'boolean',
+      nonAuthz,
+      prep.previewArms.variantArgs,
+    )
     if (privPre) return { ok: false, response: privPre }
     return {
       ok: true,
@@ -320,7 +324,7 @@ export async function prepareBooleanPlan(
         ...prep.plan,
         booleanPairResolution: {
           style: explicitStyle,
-          persona: armPersonaOf(prep.plan.baseVariantArgs),
+          persona: prep.plan.armPersona,
           candidateMatrix: [],
         },
       },
@@ -383,17 +387,15 @@ export async function prepareBooleanPlan(
     ok: true,
     plan: {
       mode: 'boolean',
-      booleanPair: null,
       timingChallenge: null,
       boolParity,
-      baseControlArgs,
-      baseVariantArgs,
-      baseBaselineArgs,
       differingParam: parity.differingParam,
       controlBoolArm,
       variantBoolArm: controlBoolArm === 'true' ? 'false' : 'true',
       targetBind: targetBindingFromArgs(host, baseVariantArgs, parity.differingParam),
-      startRound: 0,
+      armPersona: armPersonaOf(baseVariantArgs),
+      // Caller-supplied arms carry no host pair: `finishBooleanDifferential` keeps host-pair claims fail-closed.
+      mintRound: fixedRoundArms(baseBaselineArgs, baseControlArgs, baseVariantArgs),
     },
   }
 }
@@ -553,9 +555,15 @@ export function finishBooleanDifferential(
     maxSimilarity,
     ...(message ? { message } : {}),
   }
+  const readOf =
+    (arm: StructuralRead['arm']) =>
+    (ex: ProveHttpExchangeResult): StructuralRead => ({
+      arm,
+      seq: host.transcript.get(ex.exchangeId)?.seq ?? Number.NaN,
+      body: ex.body,
+    })
   const workerDiff = evaluateWorkerStructuralDiff(
-    controlExchanges.map(ex => ex.body),
-    variantExchanges.map(ex => ex.body),
+    [...controlExchanges.map(readOf('control')), ...variantExchanges.map(readOf('variant'))],
     {
       minDeltaTokens,
       maxSimilarity,
@@ -568,17 +576,14 @@ export function finishBooleanDifferential(
     boolParity?.ok &&
     (boolParity.controlTruth === true || boolParity.variantTruth === true)
   ) {
-    const normBase = baselineExchanges.map(ex => normalizeStructuralTokens(ex.body))
+    // Drift-masked: baseline vs true-arm differences must sit where an arm's own repeats drifted.
     const trueBodies = (boolParity.controlTruth === true ? controlExchanges : variantExchanges).map(
-      ex => normalizeStructuralTokens(ex.body),
+      ex => ex.body,
     )
-    const stableBase = !normBase.some(
-      b => !structuralDiffNormalized(normBase[0]!, b).normalizedEqual,
+    baselineOk = assessStructuralEquivalence(
+      baselineExchanges.map(ex => ex.body),
+      trueBodies,
     )
-    baselineOk =
-      stableBase &&
-      trueBodies.length > 0 &&
-      structuralDiffNormalized(normBase[0]!, trueBodies[0]!).normalizedEqual
   }
   const cx = (ex: ProveHttpExchangeResult) => custodyExchangeOf(host.transcript, ex)
   const controlIsTrue = boolParity?.ok === true && boolParity.controlTruth === true
@@ -668,6 +673,7 @@ export function finishBooleanDifferential(
       rounds,
       stableControl: workerDiff.stableControl,
       stableVariant: workerDiff.stableVariant,
+      structuralOutcome: workerDiff.outcome,
       differingParam: a.differingParam,
       ...(boolParity?.ok && boolParity.sharedBase !== null
         ? { sharedBase: boolParity.sharedBase }

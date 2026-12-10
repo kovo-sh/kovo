@@ -15,7 +15,6 @@
  * Every collection is bounded; drops are counted in `snapshot().truncated` and announced once per kind
  * through a `truncated` event (never silent). Listener failures are isolated and reported once.
  */
-import { structuralPriorityTier } from '../discovery/audit/sink-hypothesis-slices.ts'
 import { MAX_SINK_CALL_DEPTH } from '../run-safety-budgets.ts'
 import type { SwarmModuleSignal, SwarmUnitTier, SwarmUnitTrack } from './swarm-unit-planning.ts'
 
@@ -62,8 +61,6 @@ export interface SwarmWorkUnit {
   readonly brief?: string
   /** Route module of a `bp/*` unit's endpoint (binds the compiled sink dossier to the blueprint hunter). */
   readonly routeModule?: string
-  /** Max `structuralPriorityTier` (0..2) of the hypotheses a `hyp/*` unit binds (fair `bp/*` admission). */
-  readonly structuralPriorityTier?: number
   /** Impact-first fair-share scheduling track (`interleaveImpactFirst`); untracked units ride `rest`. */
   readonly track?: SwarmUnitTrack
   /** Claim keys of the single-endpoint micro-units a coalesced unit also covers (`coalesceMicroUnits`). */
@@ -84,15 +81,21 @@ export interface SwarmSinkHypothesisRef {
   readonly requestShapeHint?: string
 }
 
+/** A concrete `k=v` dispatch guard (a literal value, never a `<expr>` placeholder) inside a request-shape hint. */
+const DISPATCH_GUARD_RE = /[A-Za-z_]\w*=[^<\s,;]+/
+
+/** Request-shape hint strength: 2 = concrete dispatch guard, 1 = free hint only, 0 = no hint. */
+const requestShapeHintRank = (hint: string | undefined): 0 | 1 | 2 =>
+  !hint ? 0 : DISPATCH_GUARD_RE.test(hint) ? 2 : 1
+
 /**
- * Structural risk score of a sink hypothesis (higher first): the shared `structuralPriorityTier` (request-shape hint
- * strength: concrete `k=v` dispatch guard > free hint > none; the same primitive ranks code slices), then
- * the base score (unchecked caller-controlled names weigh double, fewer call hops rank higher) squashed into `[0, 1)`
+ * Structural risk score of a sink hypothesis (higher first): the request-shape hint strength
+ * (concrete `k=v` dispatch guard > free hint > none), then the base score (unchecked caller-controlled names weigh double, fewer call hops rank higher) squashed into `[0, 1)`
  * so no unbound count can cross a band. No vocabulary.
  */
 export function sinkHypothesisRisk(
   h: Pick<SwarmSinkHypothesisRef, 'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint'>,
 ): number {
   const base = h.unboundParams.length * 2 + Math.max(0, MAX_SINK_CALL_DEPTH - h.hops)
-  return structuralPriorityTier(h) + Math.floor((base / (base + 1)) * 1000) / 1000
+  return requestShapeHintRank(h.requestShapeHint) + Math.floor((base / (base + 1)) * 1000) / 1000
 }

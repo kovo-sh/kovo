@@ -23,8 +23,6 @@ import { fileURLToPath } from 'node:url'
 import { type DeclarativeReplaySpec, declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   generateTotp,
-  importHar,
-  importStorageState,
   normalizeTotpSeed,
   PersonaAuthError,
   PersonaAuthManager,
@@ -63,12 +61,10 @@ import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
 import {
   awaitReplayCanary,
-  intersectStructuralDeltas,
-  normalizeStructuralTokens,
-  structuralDiff,
   structuralSimilarity,
   verifyReplaySpec,
 } from '../src/server/verify/replay/replay-verifier.ts'
+import { assessStructuralDifferential } from '../src/server/kernel/support/structural-diff.ts'
 import {
   createLocalAttemptFactory,
   parseVerifyScriptResult,
@@ -540,81 +536,6 @@ describe('v6-auth', () => {
     assert.throws(() => generateTotp('bad seed!'), (err: unknown) => err instanceof PersonaAuthError)
   })
 
-  test('storageState import hydrates HttpOnly cookies and per-origin storage without network access', async t => {
-    const storage = makeStorage(t)
-    const { projectId, persona } = makeLoginPersona(storage)
-    const manager = new PersonaAuthManager()
-
-    const result = await manager.importSession(storage, projectId, persona.id, {
-      cookies: [
-        {
-          name: 'app_sid',
-          value: 'imported-cookie-value-1122334455',
-          domain: 'app.example.com',
-          path: '/',
-          expires: Math.floor(Date.now() / 1000) + 3600,
-          httpOnly: true,
-          secure: true,
-          sameSite: 'Lax',
-        },
-        {
-          name: 'api_sid',
-          value: 'imported-api-cookie-value-6677889900',
-          domain: 'api.example.com',
-          path: '/',
-          httpOnly: true,
-          secure: true,
-        },
-      ],
-      origins: [
-        {
-          origin: appOrigin,
-          localStorage: [{ name: 'app.jwt', value: 'imported-storage-jwt-value-556677' }],
-        },
-      ],
-    }, 'storage-state')
-
-    assert.equal(result.adapterUsed, 'import')
-    assert.equal(result.headerType, 'cookie')
-    const resolved = resolvedPersona(storage, projectId, persona.id)
-    assert.deepEqual(buildPersonaHeader(resolved, appOrigin), { Cookie: 'app_sid=imported-cookie-value-1122334455' })
-    assert.deepEqual(buildPersonaHeader(resolved, apiOrigin), { Cookie: 'api_sid=imported-api-cookie-value-6677889900' })
-
-    const app = buildPersonaBrowserAttachment(resolved, appOrigin)
-    assert.equal(app?.cookies.find(cookie => cookie.name === 'app_sid')?.httpOnly, true)
-    assert.deepEqual(app?.storage?.localStorage, { 'app.jwt': 'imported-storage-jwt-value-556677' })
-    assert.equal(buildPersonaBrowserAttachment(resolved, apiOrigin)?.storage, null)
-
-    // HAR import: Authorization + tenant header scoped to the API origin only.
-    const har = importHar({
-      log: {
-        entries: [
-          {
-            request: {
-              url: `${apiOrigin}/v1/me`,
-              headers: [
-                { name: 'Authorization', value: 'Bearer har-imported-token-value-1234567890' },
-                { name: 'X-Tenant-Id', value: 'tenant-har' },
-                { name: 'X-Org-Id', value: 'org-har' },
-                { name: 'X-CSRF-Token', value: 'csrf-har-value-99887766' },
-                { name: 'Accept', value: 'application/json' },
-              ],
-              cookies: [{ name: 'api_sid', value: 'har-cookie-value-1234567890', domain: 'api.example.com', path: '/' }],
-            },
-          },
-        ],
-      },
-    }, [appOrigin, apiOrigin])
-    assert.ok(har.session.bundle)
-    const harApiHeaders = har.session.bundle?.attachments?.find(rule => rule.origin === apiOrigin)?.headers
-    assert.ok(harApiHeaders)
-    assert.equal(harApiHeaders!.Authorization, 'Bearer har-imported-token-value-1234567890')
-    assert.equal(harApiHeaders!['X-Tenant-Id'], 'tenant-har')
-    assert.equal(harApiHeaders!['X-Org-Id'], 'org-har')
-    assert.equal(harApiHeaders!['X-CSRF-Token'], 'csrf-har-value-99887766')
-    assert.equal(harApiHeaders!.Accept, undefined)
-  })
-
   test('CAPTCHA: a script tag alone never blocks, a rendered widget does, and a post-submit challenge is terminal', async t => {
     // 1. Script-tag-only page: login succeeds.
     {
@@ -717,18 +638,6 @@ describe('v6-auth', () => {
       assert.ok(!scrubbed.includes(value), `${value} must be scrubbed from logs`)
     }
 
-    // Import failure for an out-of-scope origin does not echo the credential value.
-    assert.throws(
-      () => importStorageState({
-        cookies: [{ name: 'x', value: 'out-of-scope-secret-value-99887766', domain: 'evil.example.net', path: '/' }],
-        origins: [],
-      }, [appOrigin]),
-      (err: unknown) => {
-        assert.ok(err instanceof PersonaAuthError)
-        assert.ok(!err.message.includes('out-of-scope-secret-value-99887766'))
-        return true
-      },
-    )
   })
 })
 
@@ -831,11 +740,13 @@ describe('v6-sdk-helpers', () => {
       return json(res, 200, { ok: true })
     }
     if (url.pathname === '/diff') {
+      // A stable element separates the rotating nonce attribute from the content: a delta contiguous with a drift
+      // slot is ambiguous (never evidence) under the drift-only kernel.
       const view = url.searchParams.get('view') ?? 'user'
       if (fixtureState.diffHardened || view !== 'admin') {
-        return html(res, 200, `<html><body data-request-id="${nonce}"><p>Access denied</p></body></html>`)
+        return html(res, 200, `<html><body data-request-id="${nonce}"><nav>Home</nav><p>Access denied</p></body></html>`)
       }
-      return html(res, 200, `<html><body data-request-id="${nonce}"><h1>Welcome administrator</h1><table id="admin-panel"><tr><td>ledger-secret</td></tr></table></body></html>`)
+      return html(res, 200, `<html><body data-request-id="${nonce}"><nav>Home</nav><h1>Welcome administrator</h1><table id="admin-panel"><tr><td>ledger-secret</td></tr></table></body></html>`)
     }
     if (url.pathname === '/timing') {
       const requested = Number(url.searchParams.get('ms') ?? '0')
@@ -1168,12 +1079,15 @@ describe('v6-sdk-helpers', () => {
     try {
       const ctx = new VerifyContext()
       const booleanProof = await ctx.proveBooleanOrTimingDiff({
-        control: '/diff?view=user',
-        variant: '/diff?view=admin',
+        control: { path: '/diff?view=user' },
+        variant: { path: '/diff?view=admin' },
         mode: 'boolean',
         rounds: 3,
       })
-      assert.equal(booleanProof.ok, true, booleanProof.missingEvidence.join(','))
+      // R3-05 C51 round 3: fixed arms (`view=user` / `view=admin` every round) repeat the separating operand, so a
+      // value frozen per request could fake the delta; the worker diff separates, the kernel claim fails closed.
+      assert.equal(booleanProof.ok, false)
+      assert.ok(booleanProof.missingEvidence.includes('claim_evidence'), booleanProof.missingEvidence.join(','))
       assert.equal(booleanProof.claim.kind, 'structural_diff')
       // R3-H-2: the stable delta is reported as a count + keyed HMAC digests only; raw lowercased
       // body fragments (rotating `data-request-id` nonces stripped) must never reach the worker.
@@ -1185,13 +1099,14 @@ describe('v6-sdk-helpers', () => {
       const statsText = JSON.stringify(booleanProof.stats).toLowerCase()
       assert.ok(!statsText.includes('welcome') && !statsText.includes('administrator') && !statsText.includes('ledger-secret'))
       assert.deepEqual([...new Set(booleanProof.transcriptSummary.map(entry => entry.role))].sort(), ['control', 'probe'])
-      const oracle = evaluateClaims(server.transcript, ctx.claims)
-      assert.equal(oracle.passed, true, oracle.failures.join('; '))
+      const oracle = evaluateClaims(server.transcript, [booleanProof.claim])
+      assert.equal(oracle.passed, false)
+      assert.ok(oracle.failures.some(f => f.includes('same_request_repeats')), oracle.failures.join('; '))
 
       fixtureState.diffHardened = true
       const hardened = await ctx.proveBooleanOrTimingDiff({
-        control: '/diff?view=user',
-        variant: '/diff?view=admin',
+        control: { path: '/diff?view=user' },
+        variant: { path: '/diff?view=admin' },
         mode: 'boolean',
         rounds: 3,
       })
@@ -3027,25 +2942,27 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
 </head><body><main class="shell">${rows.join('')}</main></body></html>`
   }
 
-  test('structural normalisation ignores rotating tokens but detects a real field delta', () => {
-    const nonceA = randomUUID()
-    const nonceB = randomUUID()
-    const shellA = bigShell(nonceA, 'admin')
-    const shellB = bigShell(nonceB, 'admin')
-    const shellDelta = bigShell(nonceB, 'user')
-
-    const normalized = normalizeStructuralTokens(shellA)
-    assert.equal(normalized.includes(nonceA), false, 'CSRF nonce must be stripped')
-    assert.equal(normalized.includes('2026-01-02T03:04:05.678Z'), false, 'ISO timestamp must be stripped')
-    assert.equal(normalized.includes('<dynamic>'), true)
-    assert.equal(normalizeStructuralTokens(`bare ${randomUUID()} id`).includes('<uuid>'), true)
-    assert.equal(normalized.includes('<hex>'), true)
-
-    assert.equal(structuralSimilarity(shellA, shellB), 1, 'rotating nonce/timestamp/uuid must not create a differential')
-    const delta = structuralDiff(shellA, shellDelta)
+  test('drift-masked structural differential ignores rotating tokens but detects a real field delta', () => {
+    const reads = (control: readonly string[], variant: readonly string[]) =>
+      // ABBA host send order (c v v c ...), as the live prove loop sends.
+      control.flatMap((c, i) => {
+        const pair = [
+          { arm: 'control' as const, body: c },
+          { arm: 'variant' as const, body: variant[i]! },
+        ]
+        return (i % 2 ? pair.reverse() : pair).map((r, j) => ({ ...r, seq: 2 * i + j + 1 }))
+      })
+    const shells = (role: string, n: number) => Array.from({ length: n }, () => bigShell(randomUUID(), role))
+    // No key-name / shape masking: a lone pair of reads keeps the rotating nonce + request id as changed tokens.
+    assert.notEqual(structuralSimilarity(bigShell(randomUUID(), 'admin'), bigShell(randomUUID(), 'admin')), 1)
+    const noise = assessStructuralDifferential(reads(shells('admin', 2), shells('admin', 2)))
+    assert.equal(noise.kind, 'compared')
+    assert.equal(noise.kind === 'compared' && noise.normalizedEqual, true, 'rotating nonce/uuid sit in drift slots')
+    const delta = assessStructuralDifferential(reads(shells('admin', 2), shells('user', 2)))
+    assert.equal(delta.kind, 'compared')
+    if (delta.kind !== 'compared') return
     assert.ok(delta.similarity > 0.9, `large shells stay similar, got ${delta.similarity}`)
-    assert.deepEqual(delta.changedTokens.sort(), ['admin', 'user'])
-    assert.deepEqual(intersectStructuralDeltas([delta.changedTokens, delta.changedTokens]), ['admin', 'user'])
+    assert.deepEqual([...delta.delta], ['admin', 'user'])
   })
 
   test('retired sql_boolean_diff without floorRecipe fails closed without executing legacy VM code', async () => {

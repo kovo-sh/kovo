@@ -2,7 +2,7 @@
  * Hermetic loopback tests for the unified `kovo-run` primitive on `CodingProveHost`:
  *   1. explore mode (1 round, never settles): 1-liner expression value, statement scripts, structured exchanges;
  *   2. buffered `console.*` keeps target-returned tokens readable (no pattern redaction) while broker custody still
- *      scrubs exact-value echoes of Kovo's injected persona credentials (real `createKovoScanRuntime` broker path),
+ *      scrubs exact-value echoes of Kovo's injected persona credentials (real `createSeamScanRuntime` broker path),
  *      and rejected proof rounds carry Round 1's console lines + notes in the verdict hint;
  *   3. line-numbered compile / runtime errors (wrapper offset), timeout with partial output + deferred cleanup;
  *   4. broker refusals are catchable script errors with a structured `reasonCode`;
@@ -18,7 +18,7 @@ import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
@@ -272,9 +272,8 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
 test('rejected proofs carry round-1 console + notes through the hosted runtime; target tokens stay readable', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const lb = await startHttpLoopback(t)
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: lb.origin,
-    runId: 'run-kovo-run-console',
     personas: {
       alice: { headers: { Authorization: `Bearer ${BEARER}` }, tenant: 't1', role: 'user' },
     },
@@ -298,7 +297,7 @@ test('rejected proofs carry round-1 console + notes through the hosted runtime; 
     })
     assert.ok(!hint.includes('jwt '), 'the console is structural, never duplicated into the hint')
   } finally {
-    rt.dispose()
+    await rt.dispose()
     await lb.close()
   }
 })

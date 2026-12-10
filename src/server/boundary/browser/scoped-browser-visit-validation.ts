@@ -1,6 +1,6 @@
 /**
- * Fail-closed pre-flight validation shared by every {@link ScopedBrowser} entry point (pooled visits, isolated visits,
- * and multi-step sessions): Tier-0 refusal, visit path / scope checks, interactive action and same-site fetch
+ * Fail-closed pre-flight validation shared by every {@link ScopedBrowser} entry point (pooled and isolated visits):
+ * Tier-0 refusal, visit path / scope checks, interactive action and same-site fetch
  * screening. Everything here runs BEFORE Playwright launches; the destructive-payload predicate stays owned by the
  * `scoped-browser.ts` facade and is passed in.
  */
@@ -11,7 +11,6 @@ import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import type {
   BrowserInteractiveAction,
   BrowserSameSiteFetchRequest,
-  BrowserSessionStep,
   BrowserVisitRequest,
 } from './scoped-browser-types.ts'
 
@@ -26,13 +25,6 @@ export interface ValidatedSameSiteFetch {
   origin: string
   method: 'GET' | 'HEAD' | 'OPTIONS'
   credentials: 'include' | 'same-origin' | 'omit'
-}
-
-export interface ValidatedSessionStep {
-  step: BrowserSessionStep
-  origin: string
-  actions: BrowserInteractiveAction[]
-  validatedFetch: ValidatedSameSiteFetch | null
 }
 
 /** Tier 0 (offline prepared mode) never drives a browser; returns the effective tier otherwise. */
@@ -158,96 +150,4 @@ export function validateSameSiteFetch(
     method: fetchMethod,
     credentials: target.credentials ?? 'include',
   }
-}
-
-/** Explicit `actions`, else the legacy single `action` shorthand, plus an implied `builtinCheck` evaluation. */
-function sessionStepActions(step: BrowserSessionStep): BrowserInteractiveAction[] {
-  const actions: BrowserInteractiveAction[] = [...(step.actions ?? [])]
-  if (actions.length === 0 && step.action) {
-    if (step.action === 'fill' && step.selector) {
-      actions.push({ type: 'fill', selector: step.selector, value: step.value ?? '' })
-    } else if (step.action === 'click' && step.selector) {
-      actions.push({ type: 'click', selector: step.selector })
-    } else if (step.action === 'select_option' && step.selector) {
-      actions.push({ type: 'select_option', selector: step.selector, value: step.value ?? '' })
-    } else if (step.action === 'wait_for_selector' && step.selector) {
-      actions.push({
-        type: 'wait_for_selector',
-        selector: step.selector,
-        ...(step.waitAfterLoadMs !== undefined ? { timeoutMs: step.waitAfterLoadMs } : {}),
-      })
-    } else if (step.action === 'wait_for_xhr') {
-      actions.push({
-        type: 'wait_for_xhr',
-        ...(step.urlPattern !== undefined ? { urlPattern: step.urlPattern } : {}),
-        ...(step.waitAfterLoadMs !== undefined ? { timeoutMs: step.waitAfterLoadMs } : {}),
-      })
-    } else if (step.action === 'evaluate_builtin' && step.builtinCheck) {
-      actions.push({ type: 'evaluate_builtin', builtinCheck: step.builtinCheck })
-    } else if (step.action === 'dom_xss_sink_hook') {
-      actions.push({ type: 'dom_xss_sink_hook' })
-    }
-  }
-  if (
-    step.builtinCheck &&
-    !actions.some(a => a.type === 'evaluate_builtin' && a.builtinCheck === step.builtinCheck)
-  ) {
-    actions.push({ type: 'evaluate_builtin', builtinCheck: step.builtinCheck })
-  }
-  return actions
-}
-
-/** Pre-validate every session step before launching Playwright. */
-export function validateSessionSteps(
-  steps: readonly BrowserSessionStep[],
-  grant: Grant,
-  hasDestructiveInput: DestructiveInputCheck,
-): ValidatedSessionStep[] {
-  return steps.map((step, idx) => {
-    const origin = new URL(step.origin).origin
-    if (!grant.canRead(origin)) {
-      grant.audit('denied', origin)
-      throw new BrokerDenied('Browser destination is outside the current assignment scope.')
-    }
-    if (idx === 0 && !step.pathAndQuery) {
-      throw new BrokerDenied('First browser session step must specify pathAndQuery.')
-    }
-    if (step.pathAndQuery !== undefined) {
-      if (isMalformedVisitPath(step.pathAndQuery)) {
-        grant.audit('denied', origin)
-        throw new BrokerDenied('Invalid browser visit path.')
-      }
-      if (hasDestructiveInput(step.pathAndQuery)) {
-        grant.audit('denied', origin)
-        throw new BrokerDenied('Browser visit blocked by destructive-payload denylist.')
-      }
-      const targetUrl = new URL(step.pathAndQuery, origin)
-      if (targetUrl.origin !== origin) {
-        grant.audit('denied', origin)
-        throw new BrokerDenied('Browser destination escaped approved origin.')
-      }
-    }
-    if (step.selector !== undefined) validateSafeSelector(step.selector, origin, grant)
-    if (step.value !== undefined && (step.value.length > 2048 || hasDestructiveInput(step.value))) {
-      grant.audit('denied', origin)
-      throw new BrokerDenied(
-        'Browser step value blocked by destructive-payload denylist or length limit.',
-      )
-    }
-    if (
-      step.postMessagePayload !== undefined &&
-      hasDestructiveInput(JSON.stringify(step.postMessagePayload))
-    ) {
-      grant.audit('denied', origin)
-      throw new BrokerDenied('Browser postMessage payload blocked by destructive-payload denylist.')
-    }
-
-    const actions = sessionStepActions(step)
-    validateVisitActions(actions, origin, grant, hasDestructiveInput)
-    const validatedFetch = step.fetchTarget
-      ? validateSameSiteFetch(step.fetchTarget, grant, hasDestructiveInput)
-      : null
-
-    return { step, origin, actions: actions.slice(0, maxInteractiveActions), validatedFetch }
-  })
 }

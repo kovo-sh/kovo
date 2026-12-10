@@ -387,6 +387,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         grant,
         origin,
         {
+          reasonCode: decision.reasonCode,
           reason: decision.reason,
           method: decision.normalizedMethod,
           path: req.pathAndQuery,
@@ -493,12 +494,16 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     const localLab =
       allowLocalLabOverride !== undefined ? allowLocalLabOverride : isLocalLabEnabled(grant)
     const customResolve = this.options.resolve
-    const bare = hostname.replace(/^\[|\]$/g, '')
-    const validationUrl = `https://${bare.includes(':') ? `[${bare}]` : bare}/`
+    const validationUrl = brokerValidationUrl(hostname, originForAudit)
+    const validationOrigin = new URL(validationUrl).origin
     try {
       const validated = await withAbort(
         EgressGateway.resolveAndValidateHost(validationUrl, {
           allowLocalLab: localLab,
+          // Scheme admission is the broker's; the gateway validates the dialed host/port/addresses only.
+          allowHttp: true,
+          // The broker already scope-admitted THIS origin, so it is the explicit local-lab grant (B5 rebind guard).
+          allowLocalLabOrigin: origin => origin === validationOrigin,
           ...(customResolve
             ? { resolveHost: async host => (await customResolve(host)).map(a => a.address) }
             : {}),
@@ -517,6 +522,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           grant,
           originForAudit,
           {
+            reasonCode: err.code,
             reason,
             ...(auditContext?.method ? { method: auditContext.method } : {}),
             ...(auditContext?.path ? { path: auditContext.path } : {}),
@@ -529,4 +535,19 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       throw err
     }
   }
+}
+
+/**
+ * B5: the gateway validates the REAL scheme + port the broker dials (from the admitted origin; `ws`/`wss` map to
+ * `http`/`https`), never a hardcoded `https://<host>/` port 443, so Docker control ports (`:2375`) are refused on
+ * every H1/WS/race/TLS path.
+ */
+function brokerValidationUrl(hostname: string, origin: string): string {
+  const parsed = new URL(origin)
+  const scheme = parsed.protocol === 'http:' || parsed.protocol === 'ws:' ? 'http:' : 'https:'
+  const defaultPort = scheme === 'https:' ? 443 : 80
+  const port = parsed.port ? Number(parsed.port) : defaultPort
+  const bare = hostname.replace(/^\[|\]$/g, '')
+  const host = bare.includes(':') ? `[${bare}]` : bare
+  return `${scheme}//${host}${port === defaultPort ? '' : `:${port}`}/`
 }

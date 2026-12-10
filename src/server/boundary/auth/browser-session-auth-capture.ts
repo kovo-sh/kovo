@@ -33,7 +33,10 @@ import {
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
-import { assertAllowedBrowserHost } from './browser-session-auth-origins.ts'
+import {
+  admitBrowserHttpUrl,
+  withInteractiveOperatorGrant,
+} from './browser-session-auth-origins.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
@@ -101,7 +104,7 @@ async function openInteractiveCaptureResources(
   interactivePolicy: InteractiveCapturePolicy,
   onRequest: InteractiveRequestObserver['onRequest'],
 ): Promise<InteractiveCaptureResources> {
-  const { allowLocalLab, viewport } = geometry
+  const { viewport } = geometry
   let proxy: EgressLoopbackProxy | undefined
   let browser: PlaywrightBrowserLike | undefined
   let context: PlaywrightContextLike | undefined
@@ -110,8 +113,7 @@ async function openInteractiveCaptureResources(
   const launch = options.launchBrowser ?? host.launchDefaultBrowserSessionChromium
   try {
     proxy = await host.createInteractiveCaptureProxy({
-      allowLocalLab,
-      scopePolicy: options.scopePolicy,
+      policy: interactivePolicy,
       resolveHost: options.resolveHost,
     })
     browser = await launch(buildPlaywrightChromiumLaunchOptions())
@@ -188,25 +190,9 @@ function admitInteractiveNavigationUrl(
   interactivePolicy: InteractiveCapturePolicy,
   rawUrl: string,
 ): URL {
-  const { allowLocalLab } = interactivePolicy
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl.trim())
-  } catch {
-    throw new Error('Navigation URL must be a valid HTTP(S) URL.')
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Navigation URL must use http:// or https://.')
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error('Navigation URL must not contain embedded credentials.')
-  }
-  if (parsed.protocol === 'http:' && !allowLocalLab) {
-    throw new Error('Plaintext HTTP navigation is blocked outside local-lab mode.')
-  }
-  assertAllowedBrowserHost(parsed.hostname, allowLocalLab, 'Navigation URL')
+  const parsed = admitBrowserHttpUrl(rawUrl, interactivePolicy.allowLocalLab, 'Navigation URL')
   const verdict = host.evaluateInteractiveCaptureOrigin(
-    interactivePolicy,
+    withInteractiveOperatorGrant(interactivePolicy, parsed.origin),
     parsed.origin,
     'GET',
     parsed,
@@ -364,11 +350,14 @@ export async function runInteractiveLoginCapture(
   const createdAt = Date.now()
   const expiresAt = createdAt + ttlMs
 
-  const interactivePolicy = {
-    allowLocalLab,
-    ...(options.scopePolicy ? { scopePolicy: options.scopePolicy } : {}),
-  }
   const initialAllowedOrigins = [targetUrl.origin, ...(options.allowedOrigins ?? [])]
+  // Live grant list shared with the proxy + context guards; operator address-bar navigations append to it.
+  const grantedOrigins = [...initialAllowedOrigins, ...(options.idpOrigins ?? [])]
+  const interactivePolicy: InteractiveCapturePolicy = {
+    allowLocalLab,
+    targetOrigins: grantedOrigins,
+    scopePolicy: options.scopePolicy,
+  }
   const visitedDocOrigins = new Set<string>()
   const recordVisitedUrl = createVisitedUrlRecorder(visitedDocOrigins, allowLocalLab)
   recordVisitedUrl(targetUrl.origin)
@@ -589,6 +578,7 @@ export async function runInteractiveLoginCapture(
     async navigate(rawUrl: string): Promise<{ url: string }> {
       assertActive()
       const parsed = admitInteractiveNavigationUrl(host, interactivePolicy, rawUrl)
+      if (!grantedOrigins.includes(parsed.origin)) grantedOrigins.push(parsed.origin)
       try {
         const navRes = await page.goto(parsed.toString(), CAPTURE_NAVIGATION_OPTIONS)
         const proxyErr = await detectInteractiveProxyResponseError(navRes, parsed.toString())

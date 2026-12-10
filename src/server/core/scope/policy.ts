@@ -8,7 +8,6 @@ import {
   apqPersistedQuery,
   graphqlEnvelopeKeys,
   isDocumentBoundApqExtension,
-  isGraphqlEndpointPath,
   isStrictReadOnlyGraphqlDocument,
   matchesConfirmedGraphqlEndpoint,
 } from './policy-graphql.ts'
@@ -280,12 +279,11 @@ const parseJsonObject = parseStrictJsonObject
 /**
  * Verified read-only GraphQL (`H-3`):
  *  - MUST NOT carry any method-override header or `_method` parameter/field.
- *  - MUST target a host-confirmed GraphQL endpoint (or, when `confirmedEndpoints` is omitted in
- *    legacy callers, a canonical mount path — never an arbitrary REST route segment).
+ *  - MUST target a host-confirmed GraphQL endpoint; omitted/empty `confirmedEndpoints` never qualifies (no path guess).
  *  - MUST NOT carry duplicate `content-type` / `content-encoding`, non-identity encoding,
  *    multipart, or loose non-GraphQL/non-JSON media types.
  *  - MUST carry either a strict, ambiguity-free JSON `query` envelope or a raw GraphQL `query`
- *    document whose parsed AST is strictly a single read-only `query` operation.
+ *    document whose selected operation is a `query` with no mutation/subscription sibling.
  */
 export function isVerifiedReadOnlyGraphqlQuery(
   pathAndQuery: string,
@@ -300,13 +298,9 @@ export function isVerifiedReadOnlyGraphqlQuery(
   const override = detectMethodOverride({ method: options?.method ?? 'POST', pathAndQuery, headers, body })
   if (override.hasOverrideRisk) return false
 
-  if (options?.confirmedEndpoints !== undefined) {
-    if (!matchesConfirmedGraphqlEndpoint(pathAndQuery, options.confirmedEndpoints, options.origin)) return false
-  } else if (options?.requireConfirmedEndpoint) {
-    return false
-  } else if (!isGraphqlEndpointPath(pathAndQuery)) {
-    return false
-  }
+  // 0-FP: only a host-confirmed endpoint qualifies; a cold-start POST (any path, even a valid shorthand document) is a write.
+  const confirmed = options?.confirmedEndpoints ?? []
+  if (!matchesConfirmedGraphqlEndpoint(pathAndQuery, confirmed, options?.origin)) return false
 
   // H-3: reject duplicate content-type or content-encoding headers.
   if (hasDuplicateHeader(headers, 'content-type') || hasDuplicateHeader(headers, 'content-encoding')) return false
@@ -320,7 +314,7 @@ export function isVerifiedReadOnlyGraphqlQuery(
 
   const isRawGraphqlHeader = mediaType === 'application/graphql'
   if (isRawGraphqlHeader) {
-    return isStrictReadOnlyGraphqlDocument(trimmed)
+    return isStrictReadOnlyGraphqlDocument(trimmed, null)
   }
 
   const isJsonOrUnspecified = !mediaType || mediaType === 'application/json' || mediaType === 'application/graphql+json' || /^application\/[a-z0-9.+-]+\+json$/i.test(mediaType)
@@ -343,12 +337,13 @@ export function isVerifiedReadOnlyGraphqlQuery(
       const ext = envelope.extensions as Record<string, unknown>
       if (Object.keys(ext).length > 0 && !isDocumentBoundApqExtension(ext, document)) return false
     }
-    const expectedOp = typeof envelope.operationName === 'string' ? envelope.operationName : null
+    // Same `operationName` view as the protocol codec (trimmed, empty = absent) so both select the same operation.
+    const expectedOp = typeof envelope.operationName === 'string' && envelope.operationName.trim() ? envelope.operationName.trim() : null
     return isStrictReadOnlyGraphqlDocument(document, expectedOp)
   }
 
   if (mediaType) return false
-  return isStrictReadOnlyGraphqlDocument(trimmed)
+  return isStrictReadOnlyGraphqlDocument(trimmed, null)
 }
 
 /**

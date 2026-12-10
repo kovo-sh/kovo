@@ -33,8 +33,10 @@ import { connect as http2Connect } from 'node:http2'
 import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import {
   classifyAddress,
@@ -48,15 +50,18 @@ import {
 } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  CROSS_ORIGIN_STRIP_HEADERS,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
   headersToRecord,
   isRedirectStatus,
   killSwitchAwareEgressError,
   normalizeRequestBody,
 } from './gateway-headers.ts'
-import { dialPinnedRawHttp1, dialSinglePinnedHttp1 } from './gateway-http1.ts'
+import {
+  announcePinnedDial,
+  dialPinnedRawHttp1,
+  dialSinglePinnedHttp1,
+  resolveEgressDialFloors,
+  urlDialPort,
+} from './gateway-http1.ts'
 import { dialPinnedHttp2 } from './gateway-http2.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { dialPinnedFetchStream } from './gateway-stream.ts'
@@ -126,6 +131,12 @@ export interface EgressPolicy {
    * RFC1918/ULA, metadata, and Docker control endpoints stay refused.
    */
   allowLoopbackOrigin?: (origin: string) => boolean
+  /**
+   * B5 rebind guard: under `allowLocalLab`, a DNS NAME resolving to loopback/private is admitted only when this returns
+   * `true` for the exact origin (or `allowedOrigins` lists it). Absent = deny: arbitrary third-party hostnames must
+   * resolve to public addresses, so a rebinding name can never reach localhost/LAN ports. IP literals are unaffected.
+   */
+  allowLocalLabOrigin?: (origin: string) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -230,7 +241,7 @@ function collectAllowedPortsFromPolicy(policy: EgressPolicy, scopePolicy?: Scope
     for (const raw of origins ?? []) {
       try {
         const parsed = new URL(raw)
-        const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
+        const port = urlDialPort(parsed)
         if (Number.isInteger(port) && port >= 1 && port <= 65_535) ports.add(port)
       } catch {
         // Ignore malformed entries.
@@ -244,6 +255,17 @@ function collectAllowedPortsFromPolicy(policy: EgressPolicy, scopePolicy?: Scope
     addOrigins(scopePolicy.assetOrigins)
   }
   return ports
+}
+
+/** B5: a loopback proxy's local-lab grant = the caller's explicit grant OR a ScopePolicy `target`/`auth` origin. */
+function isLoopbackPolicyLocalLabGrant(
+  explicit: EgressPolicy['allowLocalLabOrigin'],
+  scopePolicy: ScopePolicy | undefined,
+  origin: string,
+): boolean {
+  if (explicit?.(origin) === true) return true
+  const role = scopePolicy ? defaultScopeEvaluator.originRole(scopePolicy, origin) : null
+  return role === 'target' || role === 'auth'
 }
 
 function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
@@ -262,6 +284,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowedPrivateHosts ? { allowedPrivateHosts: state.allowedPrivateHosts } : {}),
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
       ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
+      allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.maxResponseBytes !== undefined ? { maxResponseBytes: state.maxResponseBytes } : {}),
@@ -311,9 +334,7 @@ export async function egressFetch(
   const { ks, tenantId } = resolveEgressKillSwitch(policy)
   ks.assertAllowed(tenantId)
 
-  const timeoutMs = Math.max(250, policy.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-  const maxResponseBytes = Math.max(1024, policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
-  const rejectUnauthorized = policy.rejectUnauthorized ?? true
+  const floors = resolveEgressDialFloors(policy)
   const followRedirects = Boolean(policy.followRedirects && init.redirect !== 'manual')
   const maxRedirects = Math.max(0, Math.min(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS, HARD_MAX_REDIRECTS))
 
@@ -331,22 +352,13 @@ export async function egressFetch(
       const hopPolicy: EgressPolicy = hop === 0 ? policy : freshHopPolicy
       const validated = await resolveAndValidateHost(currentUrl, hopPolicy, method)
       ks.assertAllowed(tenantId)
-      policy.onAllow?.({
-        url: validated.url.href,
-        origin: validated.url.origin,
-        pinnedAddress: validated.addresses[0]!.address,
-      })
-
+      announcePinnedDial(policy, validated.url, validated.addresses[0]!)
       const response = await dialSinglePinnedHttp1(GATEWAY_HOST, {
-        url: validated.url,
-        hostname: validated.hostname,
-        addresses: validated.addresses,
+        ...validated,
+        ...floors,
         method,
         headers,
         body,
-        timeoutMs,
-        maxResponseBytes,
-        rejectUnauthorized,
         signal: ksBound.signal,
       })
 
@@ -384,7 +396,7 @@ export async function egressFetch(
         const stripped: Record<string, string> = {}
         for (const [k, v] of Object.entries(headers)) {
           const lower = k.toLowerCase()
-          if (CROSS_ORIGIN_STRIP_HEADERS.has(lower) || lower === 'host') continue
+          if (CREDENTIAL_HEADERS.has(lower) || lower === 'host') continue
           stripped[k] = v
         }
         headers = stripped

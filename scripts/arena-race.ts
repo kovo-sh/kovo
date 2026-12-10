@@ -18,8 +18,9 @@
  * Every experiment dir is validated by `scripts/check-experiments.ts` first and its inventory (count/ageDays/loc) is printed.
  * Placement: every app / twin runs on its topology home node (`scripts/lib/warm-farm-topology.mjs`); `--local`
  * runs on this host instead. `--budget` is the USD cap per (engine, target) cell.
- * Live experiment cells run in-process: `createKovoScanRuntime` (`src/server/app/kovo-scan-runtime-adapter.ts`) binds the
- * host runtime ports (broker, kernel, vault, browser, repo, personas, priority-pool LLM) against the target's
+ * Live experiment cells run in-process over the production Execution spine: `runCell` (`src/server/app/run-cell.ts`,
+ * via `lib/arena-race-cell.ts`) composes the seam (broker, kernel, vault, browser, repo mount, declared personas with
+ * their auth kind / secret custody / privilege tier, the cell Store's LLM profiles) against the target's
  * `--target-urls` base URL, then `engine.run(rt, cfg)` executes. Per-target errors are caught and reported without
  * aborting the remaining cells in the race.
  *
@@ -50,25 +51,21 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
   KovoEngineResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { loadLabFsSentinelFromEnv } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
-import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  createSwarmRoleMeter,
-  type SwarmRoleCost,
-} from '../src/server/engine/coding-swarm/types.ts'
 import * as arms from './lib/arena-engine-arms.ts'
-import * as llmLatency from './lib/arena-llm-latency.ts'
-import { createArenaCellTick } from './lib/arena-cell-tick.ts'
-import { openArenaCellCassette, resolveArenaCassetteMode } from './lib/arena-cassette.mts'
-import type { CellHostStop } from './lib/arena-host-coverage.ts'
-import { createHostedRepoShell } from './lib/hosted-repo-shell.ts'
+import { resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import { createArenaOobBroker, type ArenaOobBroker } from './lib/arena-oob-broker.ts'
+import {
+  ArenaCellFailure,
+  loadArenaPersonaConfigs,
+  runArenaCell,
+  type ArenaCellResult,
+} from './lib/arena-race-cell.ts'
 import { loadTemplatesForTarget } from './lib/arena-templates.ts'
 import * as arenaStop from './lib/arena-graceful-stop.ts'
 import * as personaAuth from './lib/arena-persona-liveness.ts'
@@ -82,22 +79,16 @@ import {
   type ArenaCellOutcome,
 } from './lib/arena-scoring.ts'
 import {
-  countConnRefused,
-  formatPrematureStop,
-  isPrematureNonBudgetStop,
   runLivenessGuarded,
   settleGuardedCell,
   UNREPORTED_STOP_REASON,
 } from './lib/arena-fairness.ts'
 import {
   ArenaUsageError,
-  buildArenaCellTelemetry,
-  createArenaTranscriptSink,
   loadArenaPersonas,
   personaSecrets,
-  type ArenaCellTelemetry,
+  type ArenaPersonaSources,
 } from './lib/arena-cell-runtime.ts'
-import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import * as arenaTargets from './lib/arena-targets.ts'
 import * as arenaRunDir from './lib/arena-run-dir.ts'
 import {
@@ -105,12 +96,7 @@ import {
   registerExperimentEngine,
 } from '../src/server/experiments/registry.ts'
 import { formatExperimentsReport, validateExperimentsDir } from './check-experiments.ts'
-import {
-  evaluateSmokeLiveness,
-  parseSmokeArgs,
-  removeSurfaceDir,
-  runLiveSmoke,
-} from './experiment-smoke.ts'
+import { evaluateSmokeLiveness, parseSmokeArgs, runLiveSmoke } from './experiment-smoke.ts'
 
 /** Typed view of the zero-dependency `scripts/lib/warm-farm-topology.mjs` exports this runner uses. */
 interface WarmFarmTopologyLib {
@@ -121,7 +107,8 @@ interface WarmFarmTopologyLib {
 export { buildScoreRows, formatArenaScorecard, type ArenaScoreRow } from './lib/arena-scoring.ts'
 export { ArenaCellStrandedError, settleOrStrand } from './lib/arena-graceful-stop.ts'
 export type { ArenaCellError, SmokePreflightRecord } from './lib/arena-graceful-stop.ts'
-const { runCellTeardown, settleOrStrand } = arenaStop
+const { settleOrStrand } = arenaStop
+export { ArenaCellFailure, type ArenaCellResult } from './lib/arena-race-cell.ts'
 
 export const DEFAULT_ENGINE_ID = 'default'
 
@@ -271,13 +258,18 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
 export function loadPersonasForTarget(
   opts: ArenaOptions,
   target: string,
-): Record<string, RuntimePersonaWire> {
-  return loadArenaPersonas(target, {
+): ReturnType<typeof loadArenaPersonas> {
+  return loadArenaPersonas(target, personaSources(opts, target))
+}
+
+/** The ONE persona source resolution for `target` (wire map and declared `runCell` personas alike). */
+function personaSources(opts: ArenaOptions, target: string): ArenaPersonaSources {
+  return {
     personasJson: opts.personasJson,
     personasDir: opts.personasDir ?? process.env.KOVO_WARM_FARM_STATE_DIR?.trim() ?? null,
     isTwin: opts.twins.includes(target),
     targetUrl: opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null),
-  })
+  }
 }
 
 /** Validate the quarantine, print its inventory, and register every experiment that ships an `engine.ts`. */
@@ -389,30 +381,7 @@ export function experimentTargetUrl(opts: ArenaOptions, target: string): string 
   return url
 }
 
-/** One in-process experiment cell's result plus its secret-free transcript / token telemetry. */
-export type ArenaCellResult = ArenaCellOutcome & {
-  readonly telemetry: ArenaCellTelemetry
-  /** Teardown failures (dispose / transcript close / surface removal) recorded without discarding the result. */
-  readonly teardownErrors: readonly string[]
-  /** Measured per-role LLM cost (all-zero when the cell bound no LLM port). */
-  readonly roleCost: SwarmRoleCost
-  /** Raw per-call LLM latency + provider back-pressure counters (pure numbers, never prompts or bodies). */
-  readonly llmLatency: llmLatency.ArenaLlmLatency
-}
-
-/** A failed in-process cell, carrying its own teardown failures so the race records both. */
-export class ArenaCellFailure extends Error {
-  readonly teardownErrors: readonly string[]
-  /** Spend the runtime metered before the failure (never zeroed: a crash is not a free cell). */
-  readonly spendUsd: number
-  constructor(cause: unknown, teardownErrors: readonly string[], spendUsd = 0) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-    this.teardownErrors = teardownErrors
-    this.spendUsd = spendUsd
-  }
-}
-
-/** Durable transcript root for one cell: `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
+/** Durable cell data dir (Store + `agent-sessions/`): `--transcript-dir`, else `<out>.transcripts`, else ephemeral. */
 function cellTranscriptDir(
   opts: ArenaOptions,
   cellId: string,
@@ -423,148 +392,39 @@ function cellTranscriptDir(
   return { dir: join(resolve(root), cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
 }
 
-/** Live experiment cell: bind the host runtime and run the resolved engine in-process (always disposed). */
+/** Declared `runCell` personas for `target` (auth kind, secret custody and privilege tier intact). */
+export function loadPersonaConfigsForTarget(
+  opts: ArenaOptions,
+  target: string,
+): InProcessPersonaConfig[] {
+  return loadArenaPersonaConfigs(target, personaSources(opts, target))
+}
+
+/** Live experiment cell: the resolved engine over the production spine (`runCell`; always torn down). */
 export async function runExperimentStep(
   step: ArenaStep,
   opts: ArenaOptions,
   raceStop = arenaStop.unarmedArenaRaceStop(),
-  oob: Pick<ArenaOobBroker, 'runtimeOptions'> | null = null, // null: OOB rounds fail closed
+  oob: Pick<ArenaOobBroker, 'canaryBroker'> | null = null, // null: OOB rounds fail closed
 ): Promise<ArenaCellResult> {
   const url = experimentTargetUrl(opts, step.target)
-  const { engine } = arms.resolveArenaEngine(step.engineId)
-  const personas = loadPersonasForTarget(opts, step.target)
-  const seedTemplates = loadTemplatesForTarget(opts, step.target)
-  const repoDir = arenaTargets.targetRepoDir(opts, step.target)
-  const cellId = `${step.engineId}@${step.target}`
-  const secrets = personaSecrets(personas)
-  // Opened before any binding: a missing playback cassette / record cell without a live profile fails fast.
-  const cassette = await openArenaCellCassette({
-    ...opts.cassette,
-    ...step,
+  return runArenaCell({
+    step,
+    url,
+    engine: arms.resolveArenaEngine(step.engineId).engine,
+    personas: loadPersonaConfigsForTarget(opts, step.target),
+    secrets: personaSecrets(loadPersonasForTarget(opts, step.target)),
+    seedTemplates: loadTemplatesForTarget(opts, step.target),
+    repoDir: arenaTargets.targetRepoDir(opts, step.target),
+    cellDir: cellTranscriptDir(opts, `${step.engineId}@${step.target}`),
+    sourceDataDir: arenaRunDir.resolveArenaSourceDataDir(opts, process.env),
+    profileFilter: opts.profileFilter,
+    noLlm: opts.noLlm,
+    cassette: opts.cassette,
     llmPool: opts.llmPool,
-    origins: [url],
-    secrets,
+    raceStop,
+    oob,
   })
-  const roleMeter = createSwarmRoleMeter() // per-cell coordinator vs worker LLM cost (observing decorator)
-  const latency = llmLatency.createArenaLlmLatencyMeter() // per-cell call latency (observing decorator)
-  // Any binding failure before the cell's teardown list owns it still stops the cassette's replay listener.
-  const bound = await (async () => {
-    try {
-      const tick = createArenaCellTick(step) // live `[cell-tick]` heartbeat; env validated before any binding
-      const transcriptRoot = cellTranscriptDir(opts, cellId)
-      // White-box cells: `sandbox.execBash` runs only in a Docker worker session over the staged repo.
-      const repoShell = createHostedRepoShell({ repoDir, runId: cellId })
-      const transcript = createArenaTranscriptSink({
-        directory: transcriptRoot.dir,
-        cellId,
-        secrets,
-      })
-      const rt = createKovoScanRuntime({
-        target: url,
-        repoDir,
-        ...(repoShell.shellSession ? { shellSession: repoShell.shellSession } : {}),
-        ...(repoShell.workspaceSessions ? { workspaceSessions: repoShell.workspaceSessions } : {}),
-        personas,
-        seedTemplates,
-        budgetUsd: step.budgetUsd,
-        llmPool: opts.llmPool, // playback: the cassette's replay pool below replaces it
-        transcript,
-        // An external (containerized) target reaches only its lab's mounted sentinel (origin-bound descriptor hand-off).
-        fsSentinel: labFsSentinelPortOf(
-          loadLabFsSentinelFromEnv([url], { ...process.env }).mount,
-          'arena_target_no_lab_fs_sentinel_descriptor',
-        ),
-        ...cassette.runtimeOptions,
-        ...oob?.runtimeOptions,
-      })
-      // Scored cells read the same `/surface/` projection the smoke gate projects (`rt.surface` feeds engine seeding).
-      // The projection lives in a per-cell temp dir (never inside `--repo-dir`) removed once the runtime is disposed;
-      // workers read the topology docs from the run-shared `/kovo-shared` plane the runtime's workspace binding seeds.
-      const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
-      const refused = countConnRefused(rt.broker)
-      const llm = cassette.wrap(rt.llm)
-      const meteredLlm = llm && latency.wrap(roleMeter.wrap(llm))
-      const cellRt = tick.start({ ...rt, broker: refused.broker, llm: meteredLlm })
-      return { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt }
-    } catch (err) {
-      await cassette.close()
-      throw err
-    }
-  })()
-  const { tick, transcriptRoot, repoShell, transcript, rt, surfaceDir, refused, cellRt } = bound
-  const cellStop = raceStop.cell(rt, step) // `--timeout-sec` / SIGTERM: host-attested partial result
-  type CellRun = { result: KovoEngineResult; counters: Record<string, number>; stop: CellHostStop }
-  type CellOutcome = Readonly<CellRun> | { readonly error: unknown }
-  let outcome: CellOutcome
-  try {
-    const projection = await settleOrStrand(
-      rt.projectSurface({
-        outDir: surfaceDir,
-        mode: repoDir !== null ? 'accelerated' : 'minimal',
-      }),
-      `${cellId} surface projection`,
-    )
-    const cfg = { target: url, budgetUsd: step.budgetUsd, ...cellStop.engineStop }
-    const result = await settleOrStrand(
-      cellStop.run(engine.run(cellRt, cfg)),
-      `${cellId} engine run`,
-    )
-    const counters = rt.counters()
-    // Secret-free projection telemetry.
-    const surface = {
-      templates: projection.templatesProjected,
-      roleDenialPairs: projection.roleDenialPairs,
-    }
-    const head = `${cellId}: llm=${rt.llm?.model ?? 'none'} personas=${rt.personas.length}`
-    console.error(`${head} surface=${JSON.stringify(surface)} runtime=${JSON.stringify(counters)}`)
-    outcome = { result, counters, stop: cellStop.hostStop(counters, step.budgetUsd) }
-  } catch (error) {
-    outcome = { error }
-  }
-  const spentBeforeTeardown = rt.telemetry.spendUsd()
-  const teardownErrors = await runCellTeardown(cellId, [
-    ['cell tick', () => tick.stop()],
-    ['cell stop', () => cellStop.dispose()],
-    // Dispose the exact runtime handed to the engine (closure-bound; only its broker is wrapped).
-    ['dispose', () => cellRt.dispose()],
-    ['repo shell close', () => repoShell.close()],
-    ['transcript close', () => transcript.close()],
-    ['surface removal', () => removeSurfaceDir(surfaceDir)],
-    ['cassette close', () => cassette.close()],
-  ])
-  if ('error' in outcome) {
-    if (outcome.error instanceof ArenaUsageError) throw outcome.error
-    throw new ArenaCellFailure(outcome.error, teardownErrors, spentBeforeTeardown)
-  }
-  const cassetteSummary = (() => {
-    try {
-      return cassette.finalSummary() // fails closed on a replay-wire secret leak
-    } catch (err) {
-      throw new ArenaCellFailure(err, teardownErrors, spentBeforeTeardown)
-    }
-  })()
-  const { result, counters, stop } = outcome
-  const telemetry = buildArenaCellTelemetry({
-    counters,
-    turnsUsed: result.turnsUsed,
-    sink: transcript,
-    persisted: transcriptRoot.persisted,
-  })
-  if (!transcriptRoot.persisted) rmSync(transcriptRoot.dir, { recursive: true, force: true })
-  console.error(`${cellId}: cell telemetry=${JSON.stringify(telemetry)}`)
-  const cell = {
-    ...result,
-    ...stop,
-    connRefused: refused.count(),
-    roleCost: roleMeter.snapshot(),
-    llmLatency: latency.snapshot(counters),
-    ...cassetteSummary,
-    engineId: step.engineId,
-    target: step.target,
-    role: step.role,
-  }
-  if (isPrematureNonBudgetStop(cell)) console.error(`[arena-race] ${formatPrematureStop(cell)}`)
-  return { ...cell, telemetry, teardownErrors }
 }
 
 /** The preflight's target: the first app, else (a twin-only race) the first twin. */

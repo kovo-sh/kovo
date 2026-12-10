@@ -1,10 +1,10 @@
 /**
  * C3-P1 Kernel-Input Snapshot sink for live v11 claim adjudication, so live scans fill `kernel_input_snapshots` in
- * `kovo.sqlite` for offline `scripts/kovo-why.ts` counterfactual diffing. It uses a per-run monotone `attemptIndex`.
+ * `kovo.sqlite` for offline `scripts/kovo-why.ts` counterfactual diffing. The per-run monotone `attemptIndex` is
+ * allocated atomically by the store's SQL insert (no process-memory counter: restart/resume/concurrency safe).
  * Persistence is best-effort, and failures surface as a secret-free `v11.kis.persist_failed` event. Every persisted
  * capsule is written through the generic `KernelCallRecorder` codec and counted as `kis.generic_record.written`.
  */
-import { registerRunDisposer } from '../../run-disposers.ts'
 import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
 import type { KisStoreLike } from './kernel-input-snapshot.ts'
 
@@ -15,22 +15,6 @@ const KIS_GENERIC_RECORD_WRITTEN = 'kis.generic_record.written'
 /** Minimal storage surface: structured run events (+ optional KIS table insert). */
 export interface LiveKisEventSink {
   event(runId: string, kind: string, message: string, detail?: Record<string, unknown>): unknown
-}
-
-/** Per-run attempt counters, released by the run disposer. The oldest-run eviction past the cap is a backstop for runs never cleaned up. */
-const MAX_TRACKED_KIS_RUNS = 1024
-const kisAttemptByRun = new Map<string, number>()
-registerRunDisposer('v11:live-kis-attempts', (runId: string): void => {
-  kisAttemptByRun.delete(runId)
-})
-
-function nextKisAttemptIndex(runId: string): number {
-  const next = kisAttemptByRun.get(runId) ?? 0
-  kisAttemptByRun.delete(runId)
-  kisAttemptByRun.set(runId, next + 1)
-  if (kisAttemptByRun.size > MAX_TRACKED_KIS_RUNS)
-    kisAttemptByRun.delete(kisAttemptByRun.keys().next().value!)
-  return next
 }
 
 const hasKisStore = (store: unknown): store is KisStoreLike & Partial<LiveKisEventSink> =>
@@ -71,7 +55,6 @@ export function liveKisSink(
   return {
     store,
     runId,
-    attemptIndex: nextKisAttemptIndex(runId),
     ...(opId ? { opId } : {}),
     onResult,
   }

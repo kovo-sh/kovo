@@ -94,12 +94,22 @@ interface KovoPageBundleFile {
   readonly bodyTruncated: boolean
 }
 
-/** Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed. */
+/** One body to archive: what it is, where it came from (url + persona NAME) and whether the response was clipped. */
+export interface PageBundleSaveInput {
+  readonly kind: 'html' | 'js'
+  readonly body: string
+  readonly url: string
+  readonly persona: string
+  /** The fetched response body was already clipped upstream (before the archive's own ceiling). */
+  readonly upstreamTruncated: boolean
+}
+
+/**
+ * Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed, and appends
+ * its `{url, persona, path, bytes, bodyTruncated}` line to `bundles/index.jsonl`.
+ */
 export interface PageBundleArchive {
-  save(
-    kind: 'html' | 'js',
-    body: string,
-  ): { readonly path: string; readonly bytes: number; readonly clipped: boolean }
+  save(input: PageBundleSaveInput): Omit<KovoPageBundleFile, 'url'>
 }
 
 export type KovoFetchPageBundles = (
@@ -334,9 +344,9 @@ export function kovoFetchPageBundles(
     const bundleFiles: KovoPageBundleFile[] = []
     const persist = (url: string, kind: 'html' | 'js', view: PageResponseView) => {
       if (!archive || view.body.length === 0) return
-      const saved = archive.save(kind, view.body)
-      const bodyTruncated = saved.clipped || view.bodyTruncated === true
-      bundleFiles.push({ url, path: saved.path, bytes: saved.bytes, bodyTruncated })
+      const upstreamTruncated = view.bodyTruncated === true
+      const saved = archive.save({ kind, body: view.body, url, persona, upstreamTruncated })
+      bundleFiles.push({ url, ...saved })
     }
     persist(pagePath, 'html', page)
     for (const f of fetched) persist(f.url, 'js', f.view)

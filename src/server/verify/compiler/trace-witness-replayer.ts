@@ -6,7 +6,7 @@
 import {
   detectCrossTenantSelfGrant,
   selfGrantGuardIndexFor,
-} from '../../boundary/cross-tenant-self-grant-guard.ts'
+} from '../cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
@@ -14,7 +14,7 @@ import {
   ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
   compileIdentityEnvelope,
-  compileReadbackEnvelope,
+  compileRestReadback,
   compileVariant,
   decodeTemplate,
   type CompiledRequestTemplate,
@@ -345,11 +345,7 @@ function readbackFrame(plan: TracePlan, ctx: RoundCtx): CompileVariantResult | n
   const target = rebind(plan.terminal.tpl)
   if (plan.mode === 'read') return target
   if (plan.terminal.tpl.decoded.transport !== 'rest') return null
-  return target.ok
-    ? compileReadbackEnvelope({ ...plan.terminal.tpl, tree: target.tree }, undefined, {
-        kind: 'none',
-      })
-    : target
+  return target.ok ? compileRestReadback({ ...plan.terminal.tpl, tree: target.tree }) : target
 }
 
 function compileStrippedBaseline(

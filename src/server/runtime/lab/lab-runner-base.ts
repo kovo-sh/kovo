@@ -19,6 +19,7 @@ import {
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { createProjectPersona, listProjectPersonas } from '../../boundary/custody/vault.ts'
 import type { Store } from '../../store.ts'
+import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
 import type {
   LabRunnerOptions,
@@ -185,6 +186,11 @@ export abstract class LabRunnerBase {
     return seededPersonas
   }
 
+  /**
+   * Apply `patchDiff` and swap the run's lab container under the per-run lab exclusivity lease, so no Verify-Fix
+   * retest can replay mid-swap. Reentrant: a Gate-6 trial already holding the lease (apply → retest → rollback)
+   * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes.
+   */
   async rebuildWithPatch(
     runId: string,
     patchDiff: string,
@@ -192,80 +198,87 @@ export abstract class LabRunnerBase {
   ): Promise<LabTargetHandle> {
     assertLocalLabAllowed('local-lab')
     validateLabRunId(runId)
-    const state = this.supervisor.getActiveRun(runId)
-    if (!state) {
-      throw new Error(`No active local-lab target found for run ${runId}.`)
-    }
-
-    applyUnifiedDiffToDirectory(state.handle.sanitizedRepoDir, patchDiff)
-
-    const prevContainer = state.handle.containerName
-    const prevContainerId = state.containerIds[state.containerNames.indexOf(prevContainer)]
-    const prevBuiltImage = state.builtImages.includes(state.handle.imageName)
-      ? state.handle.imageName
-      : undefined
-
-    const launched = await this.launchServiceContainer({
+    return withLabExclusiveLease(
       runId,
-      networkName: state.handle.networkName,
-      sanitizedRepoDir: state.handle.sanitizedRepoDir,
-      service: state.primaryService,
-      labConfig: state.labConfig,
-      isPrimary: true,
-      storage: state.storage,
+      'patch_trial',
+      async () => {
+        const state = this.supervisor.getActiveRun(runId)
+        if (!state) {
+          throw new Error(`No active local-lab target found for run ${runId}.`)
+        }
+
+        applyUnifiedDiffToDirectory(state.handle.sanitizedRepoDir, patchDiff)
+
+        const prevContainer = state.handle.containerName
+        const prevContainerId = state.containerIds[state.containerNames.indexOf(prevContainer)]
+        const prevBuiltImage = state.builtImages.includes(state.handle.imageName)
+          ? state.handle.imageName
+          : undefined
+
+        const launched = await this.launchServiceContainer({
+          runId,
+          networkName: state.handle.networkName,
+          sanitizedRepoDir: state.handle.sanitizedRepoDir,
+          service: state.primaryService,
+          labConfig: state.labConfig,
+          isPrimary: true,
+          storage: state.storage,
+          signal,
+        })
+
+        writeLabProxyTarget(state.proxyDir, launched.containerName, state.handle.internalPort)
+
+        try {
+          await waitForHealthCheck(
+            state.handle.origin,
+            state.handle.healthPath,
+            state.labConfig.healthTimeoutMs ?? 30_000,
+            signal,
+          )
+        } catch (err) {
+          writeLabProxyTarget(state.proxyDir, prevContainer, state.handle.internalPort)
+          this.supervisor.markContainerOrphaned(state.storage, runId, launched.containerName)
+          await this.supervisor.removeContainerAndRow(state.storage, runId, launched.containerName)
+          await this.supervisor.cleanupDockerArtifacts({
+            volumes: launched.volumes,
+            images: launched.builtImage ? [launched.imageName] : [],
+          })
+          throw err
+        }
+
+        const prevIndex = state.containerNames.indexOf(prevContainer)
+        state.containerNames = state.containerNames.filter(c => c !== prevContainer)
+        state.containerNames.push(launched.containerName)
+        if (prevIndex >= 0) state.containerIds.splice(prevIndex, 1)
+        state.containerIds.push(launched.containerId)
+        state.volumes.push(...launched.volumes)
+        if (launched.builtImage) state.builtImages.push(launched.imageName)
+
+        state.handle = {
+          ...state.handle,
+          targetId: `${runId}:${launched.containerName}`,
+          containerName: launched.containerName,
+          containerNames: [...state.containerNames],
+          containerIp: launched.containerIp,
+          imageName: launched.imageName,
+          startedAt: Date.now(),
+        }
+
+        await this.supervisor.removeContainerAndRow(state.storage, runId, prevContainer)
+        if (prevBuiltImage && prevBuiltImage !== launched.imageName) {
+          state.builtImages = state.builtImages.filter(i => i !== prevBuiltImage)
+          await this.docker(
+            ['image', 'rm', '--force', prevBuiltImage],
+            AbortSignal.timeout(5_000),
+          ).catch(() => undefined)
+        }
+        state.containerIds = state.containerIds.filter(id => id !== prevContainerId)
+        this.supervisor.persistState(runId)
+
+        return state.handle as LabTargetHandle
+      },
       signal,
-    })
-
-    writeLabProxyTarget(state.proxyDir, launched.containerName, state.handle.internalPort)
-
-    try {
-      await waitForHealthCheck(
-        state.handle.origin,
-        state.handle.healthPath,
-        state.labConfig.healthTimeoutMs ?? 30_000,
-        signal,
-      )
-    } catch (err) {
-      writeLabProxyTarget(state.proxyDir, prevContainer, state.handle.internalPort)
-      this.supervisor.markContainerOrphaned(state.storage, runId, launched.containerName)
-      await this.supervisor.removeContainerAndRow(state.storage, runId, launched.containerName)
-      await this.supervisor.cleanupDockerArtifacts({
-        volumes: launched.volumes,
-        images: launched.builtImage ? [launched.imageName] : [],
-      })
-      throw err
-    }
-
-    const prevIndex = state.containerNames.indexOf(prevContainer)
-    state.containerNames = state.containerNames.filter(c => c !== prevContainer)
-    state.containerNames.push(launched.containerName)
-    if (prevIndex >= 0) state.containerIds.splice(prevIndex, 1)
-    state.containerIds.push(launched.containerId)
-    state.volumes.push(...launched.volumes)
-    if (launched.builtImage) state.builtImages.push(launched.imageName)
-
-    state.handle = {
-      ...state.handle,
-      targetId: `${runId}:${launched.containerName}`,
-      containerName: launched.containerName,
-      containerNames: [...state.containerNames],
-      containerIp: launched.containerIp,
-      imageName: launched.imageName,
-      startedAt: Date.now(),
-    }
-
-    await this.supervisor.removeContainerAndRow(state.storage, runId, prevContainer)
-    if (prevBuiltImage && prevBuiltImage !== launched.imageName) {
-      state.builtImages = state.builtImages.filter(i => i !== prevBuiltImage)
-      await this.docker(
-        ['image', 'rm', '--force', prevBuiltImage],
-        AbortSignal.timeout(5_000),
-      ).catch(() => undefined)
-    }
-    state.containerIds = state.containerIds.filter(id => id !== prevContainerId)
-    this.supervisor.persistState(runId)
-
-    return state.handle as LabTargetHandle
+    )
   }
 
   reclaimPersisted(

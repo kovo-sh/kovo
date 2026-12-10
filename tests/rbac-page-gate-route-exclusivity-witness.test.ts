@@ -64,6 +64,10 @@ const witness = (routeExclusiveVerified?: boolean): LiveDynamicDenialWitness => 
     responseHeaders: { 'content-type': 'application/json' },
     responseJson: { userId: 'u_member_7' },
   }),
+  // C50: the member's provisioning owner id is its custody anchor (no key names are read).
+  memberCustody: ['u_member_7'],
+  attestedAuthHeaders: [],
+  aliveSameGeneration: true,
   ...(routeExclusiveVerified !== undefined ? { routeExclusiveVerified } : {}),
 })
 

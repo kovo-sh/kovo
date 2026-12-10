@@ -17,9 +17,11 @@
  *
  * Pure: zero I/O, zero module-level mutable state, no app- or route-specific knowledge.
  */
+import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
+import { isSharedUtilityRoute } from './origin-policy.ts'
 import type { VerifyTranscriptLike } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
@@ -66,23 +68,23 @@ const MINT_BOUNDARY_CLASSES: ReadonlySet<string> = new Set<RootViolationBoundary
 const OPAQUE_CAP_HANDLE_RE = /^cap:/i
 /** Host-bound principal authority token (`principal:<tenant>:<role>` -> tenant scope `principal:<tenant>`). */
 const PRINCIPAL_TENANT_SCOPE_RE = /^principal:([^:\s]+)(?::.*)?$/i
-const SHARED_AUTH_UTILITY_ROUTE_RE =
-  /^(?:\/(?:api|v\d+)(?:\/v\d+)?)?(?:\/(?:login|logout|me|health|healthz|token|session)|\/oauth\/token|\/auth(?:\/(?:login|logout|callback|token|session|me|refresh))?)$/i
 const LEADING_VERB_RE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)\s+(.+)$/i
 const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const TIER_RANK: Readonly<Record<string, number>> = { exec_or_mutation: 4, secret_read: 3, data_read: 2, metadata_read: 1 }
 const SEVERITY_RANK: Readonly<Record<string, number>> = { critical: 5, high: 4, medium: 3, low: 2, informational: 1 }
-const EXEC_OR_MUTATION_LABEL_RE =
-  /(?:^|_)(?:exec|rce|command|cmdi|admin|privesc|privilege|escalation|mutation|mutate|write|tamper|takeover|delete|destructive)(?:_|$)/
-const SECRET_LABEL_RE = /(?:^|_)(?:secrets?|credentials?|keys?|tokens?|passwords?)(?:_|$)/
-const DATA_LABEL_RE = /(?:^|_)(?:cross_tenant|tenant|private|pii|data|bola|idor|disclosure|exposure|leak|read)(?:_|$)/
+/**
+ * Terminal impact tier keyed by the taxonomy entry's canonical CWE (MITRE ids, never label text): 4 = code/command
+ * execution, privileged function, or over-posted write; 3 = sensitive-information / credential exposure; 2 =
+ * object-level cross-tenant data access. Any other taxonomy class falls through to the method tier.
+ */
+const IMPACT_TIER_BY_CANONICAL_CWE: ReadonlyMap<string, number> = new Map([
+  ['CWE-78', 4], ['CWE-1336', 4], ['CWE-502', 4], ['CWE-285', 4], ['CWE-915', 4],
+  ['CWE-200', 3],
+  ['CWE-639', 2],
+])
 
-/** True for shared login/logout/health/session/token/auth utility routes that never make a shared root by themselves. */
+/** True for shared auth/session/utility routes (`isSharedUtilityRoute`) that never make a shared root by themselves. */
 export function isGenericSharedAuthOrUtilityEndpoint(normalizedEndpoint: string): boolean {
-  const trimmed = normalizedEndpoint.trim()
-  if (!trimmed) return false
-  const clean = trimmed.length > 1 ? trimmed.replace(/\/+$/, '') : trimmed
-  return SHARED_AUTH_UTILITY_ROUTE_RE.test(clean)
+  return normalizedEndpoint.trim() !== '' && isSharedUtilityRoute(normalizedEndpoint.trim())
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
@@ -105,17 +107,15 @@ export function personaForHopActor<F extends string | null>(actor: string | null
   return isUnauthenticatedActor(actor) ? null : (actor ?? fallback)
 }
 
-/** Request header names that carry a credential (names only; values are never read). */
-const CREDENTIAL_HEADER_NAME_RE = /^(?:(?:proxy-)?authorization|cookie|(?:x-)?(?:api|auth|access|session|bearer|jwt|token|secret|csrf|xsrf)[-_]?(?:key|token|id|secret)?)$/i
-
 /**
  * True when an observed exchange carries no credential: every identity marker (persona handle, capability handle,
  * host-bound tenant / role / label, session) is empty AND `headerNames` was observed (non-null) with no
- * credential-bearing header name. An unobserved header map (`null`) is never treated as credentialless.
+ * credential-bearing header name (the shared fail-closed `isRedactionCandidateHeader` vocabulary; names only).
+ * An unobserved header map (`null`) is never treated as credentialless.
  */
 export function isCredentiallessExchange(identityMarkers: readonly unknown[], headerNames: Iterable<string> | null | undefined): boolean {
   if (!headerNames || identityMarkers.some(m => (Array.isArray(m) ? m.length > 0 : Boolean(text(m))))) return false
-  for (const name of headerNames) if (CREDENTIAL_HEADER_NAME_RE.test(String(name).trim())) return false
+  for (const name of headerNames) if (isRedactionCandidateHeader(String(name))) return false
   return true
 }
 const snake = (v: unknown): string => (text(v) ?? '').toLowerCase().replace(/[\s-]+/g, '_')
@@ -626,18 +626,16 @@ const oracleFamilyOf = (subject: DedupSubject): string | null =>
   text(subject.terminalOracleFamily) ?? text(receiptOf(subject)?.terminalOracleFamily)
 
 /**
- * Structural terminal impact tier: 4 = exec / privileged / state mutation, 3 = secret or credential read,
- * 2 = cross-tenant or private data read, 1 = generic read / metadata, 0 = unknown.
+ * Structural terminal impact tier: the highest of the state-changing terminal method (4) and the canonical-CWE tier
+ * of every taxonomy-resolved class / oracle label (`IMPACT_TIER_BY_CANONICAL_CWE`), else 1 for a bodiless read and
+ * 0 when unknown. Unresolved labels carry no impact signal (no label-text guessing).
  */
 export function computeSubjectImpactRank(subject: DedupSubject): number {
-  if (subject.impactTier && TIER_RANK[subject.impactTier]) return TIER_RANK[subject.impactTier]!
-  const labels = [subject.terminalOracleFamily, subject.vulnClass, receiptOf(subject)?.terminalOracleFamily, receiptOf(subject)?.terminalVulnClass]
-    .map(snake).filter(Boolean)
+  const receipt = receiptOf(subject)
   const method = terminalOf(subject).method ?? ''
-  if (labels.some(l => EXEC_OR_MUTATION_LABEL_RE.test(l)) || MUTATING_METHODS.has(method)) return 4
-  if (labels.some(l => SECRET_LABEL_RE.test(l))) return 3
-  if (labels.some(l => DATA_LABEL_RE.test(l))) return 2
-  return isBodilessReadMethod(method) ? 1 : 0
+  const tiers = [subject.terminalOracleFamily, subject.vulnClass, receipt?.terminalOracleFamily, receipt?.terminalVulnClass]
+    .map(label => IMPACT_TIER_BY_CANONICAL_CWE.get(lookupVulnTaxonomy(text(label))?.canonicalCwe ?? '') ?? 0)
+  return Math.max(MUTATING_METHODS.has(method) ? 4 : isBodilessReadMethod(method) ? 1 : 0, ...tiers)
 }
 
 const severityRankOf = (subject: DedupSubject): number => SEVERITY_RANK[subject.severity ?? ''] ?? 0

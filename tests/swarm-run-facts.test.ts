@@ -6,6 +6,7 @@
  *   - `PassiveRunFactsLedger`: counts kernel requests through a forwarding decorator + board events by cursor, and
  *     emits a verified host summary (`telemetry.host_summary_emitted`) or, when inconsistent, the violations instead.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -149,7 +150,17 @@ describe('PassiveRunFactsLedger', () => {
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.deepEqual(calls, ['prove', 'script'])
     const tel = telemetry(0.5, 3.25)
-    const summary = facts.emitHostSummary(tel.port, { distinct2xxOps: 7, stopReason: 'usd_budget' })
+    const summary = facts.emitHostSummary(tel.port, {
+      distinct2xxOps: 7,
+      stopReason: 'usd_budget',
+      terminal: {
+        provesAuthz: 0,
+        provesNonAuthz: 0,
+        unprobedSinkLeads: 0,
+        tier0Open: 0,
+        personaAuthDegradedActive: 0,
+      },
+    })
     assert.deepEqual(summary, {
       distinct2xxOps: 7,
       proveCalls: 2,
@@ -177,7 +188,17 @@ describe('PassiveRunFactsLedger', () => {
     board.markConfirmed({ workerId: 'w1', oracle: 'bola', receiptId: 'r1' })
     board.recordWorkerLifecycle('ghost', { phase: 'stopped', reason: 'finished' })
     const tel = telemetry()
-    const summary = facts.emitHostSummary(tel.port, { distinct2xxOps: 0, stopReason: '' })
+    const summary = facts.emitHostSummary(tel.port, {
+      distinct2xxOps: 0,
+      stopReason: '',
+      terminal: {
+        provesAuthz: 0,
+        provesNonAuthz: 0,
+        unprobedSinkLeads: 0,
+        tier0Open: 0,
+        personaAuthDegradedActive: 0,
+      },
+    })
     assert.equal(summary.verified, false)
     assert.deepEqual([...summary.violations].sort(), [
       'confirmed_without_kernel_call',
@@ -194,6 +215,7 @@ describe('production coding swarm emits the passive host summary', () => {
   function engineRuntime(llm: SwarmLlmPort | null) {
     const tel = telemetry(0, 2)
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: ['http://127.0.0.1:9'],
       llm,
       personas: [],

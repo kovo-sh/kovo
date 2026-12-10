@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -63,7 +63,7 @@ describe('compute_expr custom delimiters (same exchange)', () => {
       if (url.pathname === '/macro') res.end(`out:${evalBetween('[[', ']]', v)}`)
       else res.end(`out:${v}`)
     })
-    const rt = createKovoScanRuntime({ target: origin })
+    const rt = await createSeamScanRuntime({ target: origin })
     disposers.push(() => rt.dispose())
     const script = (path: string) => `
       const m = kovo.mint('mathChallenge', { openDelim: '[[', closeDelim: ']]' })
@@ -104,7 +104,7 @@ describe('compute_expr stored mode (store -> afterRead render)', () => {
       }
       res.writeHead(404).end()
     })
-    const rt = createKovoScanRuntime({ target: origin })
+    const rt = await createSeamScanRuntime({ target: origin })
     disposers.push(() => rt.dispose())
     const script = (board: string, baseline: boolean) => `
       const m = kovo.mint('mathChallenge')

@@ -115,7 +115,9 @@ const queryDiff = spec<QdIn>('query_differential', {
     const path = r.pick(['/api/v1/catalog/items', '/api/v2/products/search', '/shop/listing'])
     const item = { id: r.int(2, 9_999), name: `widget-${alpha(r, 5)}`, price: r.int(100, 99_999) }
     const qx = (n: number, items: unknown[]): QD.QueryDiffExchange => {
-      const base = { exchangeId: `qd-${n}`, method: 'GET', status: 200, responseHeaders: JH }
+      // Nested (ABBA) send order: baseline 1, t1 2, f1 3, f2 4, t2 5 (arm numbers 1..5 = b, t1, f1, t2, f2).
+      const seq = [0, 1, 2, 3, 5, 4][n]!
+      const base = { exchangeId: `qd-${n}`, seq, method: 'GET', status: 200, responseHeaders: JH }
       const pathAndQuery = `${path}?id=${item.id}&arm=${n}`
       return { ...base, pathAndQuery, responseBody: qdBody(items, n) }
     }

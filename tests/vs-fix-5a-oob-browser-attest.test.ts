@@ -305,7 +305,6 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
             } as unknown as BrowserVisitResult
           },
           visitPages: async () => [],
-          runBrowserSession: async () => [],
         },
         close: async () => undefined,
       }),

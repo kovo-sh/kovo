@@ -21,8 +21,8 @@ import {
   hardMaxBodyBytes,
   maxRedirects,
 } from './broker-types.ts'
+import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
 import {
-  csrfCookieNameRegex,
   type ExchangeHopState,
   type HopCookieBinding,
   type VaultHeaderNames,
@@ -555,7 +555,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       'response-capture': ctx => {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
-        this.observeExchangeResponse(s, ctx, req, grant)
+        this.observeExchangeResponse(s, req, grant)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):

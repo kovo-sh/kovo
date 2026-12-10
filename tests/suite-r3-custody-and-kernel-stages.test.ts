@@ -668,8 +668,8 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     seenStamps.length = 0
     await handleProveInjection(mockHost, {
       expressionFamily: 'expression',
-      control: '/api/Calc?expr=1',
-      probe: '/api/Calc?expr={{expr}}',
+      control: { path: '/api/Calc?expr=1' },
+      probe: { path: '/api/Calc?expr={{expr}}' },
     }, 'n3')
     const exprStamps = seenStamps.filter(s => s?.hostExpressionChallenge)
     assert.equal(exprStamps.length, 2)
@@ -931,7 +931,7 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     })
     const boolOut = await handleProveDifferential(boolHarness.host, {
       mode: 'boolean', booleanBase: '7', booleanStyle: 'numeric', rounds: 2,
-      baseline: '/api/Items?id={{boolBase}}', control: '/api/Items?id={{boolTrue}}', variant: '/api/Items?id={{boolFalse}}',
+      baseline: { path: '/api/Items?id={{boolBase}}' }, control: { path: '/api/Items?id={{boolTrue}}' }, variant: { path: '/api/Items?id={{boolFalse}}' },
     }, 'n-e2e-b') as { ok: boolean; baselineIds: string[]; controlIds: string[]; variantIds: string[] }
     assert.equal(boolOut.ok, true)
     const boolTx = boolHarness.toTranscript()
@@ -962,7 +962,7 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
       return { status: 200, body: m ? `Rendered ${Number(m[1]) * Number(m[2])}` : `Rendered ${q}` }
     })
     const exprOut = await handleProveInjection(exprHarness.host, {
-      expressionFamily: 'ssti', control: '/api/Render?tpl=hello', probe: '/api/Render?tpl={{expr}}',
+      expressionFamily: 'ssti', control: { path: '/api/Render?tpl=hello' }, probe: { path: '/api/Render?tpl={{expr}}' },
     }, 'n-e2e-e') as { ok: boolean; control: { exchangeId: string }; probe: { exchangeId: string }; probe2: { exchangeId: string }; control2: { exchangeId: string } }
     assert.equal(exprOut.ok, true)
     const exprTx = exprHarness.toTranscript()

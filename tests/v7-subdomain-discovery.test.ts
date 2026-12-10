@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
+import { collectCtHosts, rankAndCapCandidates } from '../src/server/discovery/surface/subdomain-discovery-candidates.ts'
 import {
   apexDomainOfHost,
   applyDiscoveredSubdomainsToRun,
   classifyThirdPartyCname,
   CLERK_FRONTEND_API_VENDOR,
   discoverSubdomainsForOrigins,
-  extractCtCandidates,
   extractDiscoverableApex,
   THIRD_PARTY_SAAS_CNAME_SUFFIXES,
   type SubdomainDnsResolver,
@@ -69,24 +69,23 @@ test('local-lab, localhost, IP literals, and internal suffixes skip with zero ne
   assert.equal(result.skippedOrigins.length, skippedInputs.length)
 })
 
-test('CT candidate parsing normalizes wildcards, dedupes, includes www, filters invalid/foreign hosts, and caps at 40', () => {
+test('crt.sh candidate pipeline normalizes wildcards, dedupes, filters invalid/foreign hosts, collapses sprawl, and caps', () => {
   const entries = [
     { name_value: '*.api.acme.example\napi.acme.example\nAPP.ACME.EXAMPLE.', common_name: 'auth.acme.example' },
     { name_value: 'evil.otherdomain.example\nnot a host\nuser@acme.example\nacme.example' },
-    ...Array.from({ length: 80 }, (_, i) => ({
-      name_value: `svc-${String(i + 1).padStart(3, '0')}.acme.example`,
-    })),
+    ...Array.from({ length: 30 }, (_, i) => ({ name_value: `pr-${i + 1}.acme.example` })),
+    ...Array.from({ length: 80 }, (_, i) => ({ name_value: `svc${i + 1}.acme.example` })),
   ]
 
   const excluded = new Set(['acme.example'])
-  const candidates = extractCtCandidates(entries, 'acme.example', excluded, 40)
+  const candidates = rankAndCapCandidates(collectCtHosts(entries, 'acme.example', excluded), 'acme.example', 40)
 
   assert.equal(candidates.length, 40)
   assert.equal(new Set(candidates).size, 40)
-  assert.ok(candidates.includes('www.acme.example'))
   assert.ok(candidates.includes('api.acme.example'))
   assert.ok(candidates.includes('app.acme.example'))
   assert.ok(candidates.includes('auth.acme.example'))
+  assert.equal(candidates.filter(h => h.startsWith('pr-')).length <= 1, true, 'preview sprawl collapses to one representative')
   assert.equal(candidates.some(h => h.includes('*') || h.includes('@') || !h.endsWith('.acme.example')), false)
   assert.equal(candidates.includes('acme.example'), false)
 })

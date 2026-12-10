@@ -34,12 +34,9 @@ import type {
   BrokerRaceBurstResult,
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
-  BrokerWebsocketTurn,
-  DnsInspectionResult,
   Grant,
   PublicAddress,
   RawHttpResponse,
-  TlsInspectionResult,
   Transport as HttpWireTransport,
   WebsocketTransport,
 } from './broker.ts'
@@ -96,8 +93,6 @@ export type WireRequest = WireRequestBase & (
   | {
     readonly protocol: 'ws'
     readonly options: WebsocketWireOptions
-    /** Multi-turn session plan (`wsSessionEnabled` + `turns`); `null` for the one-shot probe. */
-    readonly session: { readonly turns: readonly BrokerWebsocketTurn[] } | null
     /** GraphQL-over-WS subscription conversation (`ws-broker.ts`); `null` for raw frame probes. */
     readonly graphqlWs: GraphqlWsSubscriptionPlan | null
   }
@@ -258,8 +253,6 @@ export interface BrokerPort {
   executeBatch(reqs: readonly BrokerHttpRequest[], grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult[]>
   executeRaceBurst(requests: readonly BrokerHttpRequest[], grant: Grant, signal: AbortSignal): Promise<BrokerRaceBurstResult>
   probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
-  inspectDns(origin: string, grant: Grant, signal: AbortSignal): Promise<DnsInspectionResult>
-  inspectTls(origin: string, grant: Grant, signal: AbortSignal): Promise<TlsInspectionResult>
   disposeRun(runId: string): void
 }
 

@@ -1,5 +1,5 @@
 /**
- * Regression: an isolated visit / session creates its per-visit loopback proxy before Chromium launches. A launch
+ * Regression: an isolated visit creates its per-visit loopback proxy before Chromium launches. A launch
  * rejection (missing binary, timeout, resource limit) must still close that proxy listener — otherwise every failed
  * launch leaks a listening socket plus captured proxy policy state for the lifetime of the process.
  */
@@ -9,7 +9,6 @@ import { describe, test } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { runIsolatedVisit } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import { runIsolatedSession } from '../src/server/boundary/browser/scoped-browser-isolated-session.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 
@@ -98,21 +97,6 @@ describe('scoped browser loopback proxy cleanup on launch failure', () => {
       runIsolatedVisit(
         host,
         { origin: TARGET, pathAndQuery: '/app' },
-        makeGrant(),
-        AbortSignal.timeout(4_000),
-      ),
-      err => err === launchError,
-    )
-    await assertProxyReleased(proxies)
-  })
-
-  test('runIsolatedSession closes the loopback proxy and rethrows the launch error', async t => {
-    const { scoped, host, proxies, launchError } = makeFailingLaunchHost()
-    t.after(() => scoped.close())
-    await assert.rejects(
-      runIsolatedSession(
-        host,
-        [{ id: 's1', role: 'probe', origin: TARGET, pathAndQuery: '/app' }],
         makeGrant(),
         AbortSignal.timeout(4_000),
       ),

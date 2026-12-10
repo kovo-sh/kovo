@@ -4,8 +4,8 @@
  *   - structured (record-returning) mint metadata has one source: `SDK_MINT_SPECS` (`oracle-spec-registry.ts`); the
  *     generated `kovo.d.ts` surface (`SDK_SURFACE_SPEC.mints`) covers exactly its kinds with matching shapes, and the
  *     rendered swarm prompts hand-type no mint-kind list;
- *   - an attested single-tenant topology omits the cross-tenant mutation oracles from `Run facts:` while keeping
- *     `cross_tenant_read`, `intra_tenant_rbac` and the non-AuthZ oracles; two tenants or an unresolved tenant keep all;
+ *   - zero or one attested tenant marks cross-tenant mutation unavailable in the run facts;
+ *     two tenants or an unresolved tenant add no topology restrictions;
  *   - the static head stays byte-identical across topologies (KV prefix).
  */
 import { describe, test } from 'node:test'
@@ -16,8 +16,10 @@ import {
   buildWorkerSystemPrompt,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { SDK_MINT_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import {
+  ORACLE_SPEC_REGISTRY,
+  SDK_MINT_SPECS,
+} from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
 describe('structured mint specs derive from the one registry', () => {
@@ -30,7 +32,7 @@ describe('structured mint specs derive from the one registry', () => {
   })
 
   test('rendered Root / child prompts hand-type no mint-kind list (kinds live in the generated kovo.d.ts)', () => {
-    for (const kind of ['root', 'child'] as const) {
+    for (const kind of ['root', 'child_verify'] as const) {
       const prompt = render([persona('a', 't1')], kind)
       for (const mint of Object.keys(SDK_MINT_SPECS))
         assert.ok(
@@ -49,48 +51,37 @@ const persona = (id: string, tenant: string | null): SwarmFloorPersona => ({
   role: 'member',
 })
 
-function render(personas: readonly SwarmFloorPersona[], kind: 'root' | 'child' = 'child'): string {
+const oracleNames = ORACLE_SPEC_REGISTRY.map(spec => spec.canonicalName)
+
+function render(
+  personas: readonly SwarmFloorPersona[],
+  kind: 'root' | 'child_verify' = 'child_verify',
+): string {
   const rt: WorkerPromptRuntime = {
     repo: null,
     allowedOrigins: ['http://app.test'],
     personas,
-    kernel: { listOracles: () => CANONICAL_PROVE_ORACLES },
+    kernel: { listOracles: () => oracleNames },
     telemetry: { recordCounter: () => {} },
   }
   return buildWorkerSystemPrompt(rt, 'http://app.test/', kind)
 }
 
-const oracleLine = (prompt: string): string => {
-  const line = prompt.split('\n').find(l => l.startsWith('Confirmation-kernel oracles: '))
-  assert.ok(line !== undefined, 'oracle line present')
-  return line
-}
-const advertised = (prompt: string): string[] =>
-  oracleLine(prompt)
-    .replace(/^Confirmation-kernel oracles: /, '')
-    .replace(/ \(omitted.*$/, '')
-    .split(', ')
+const exceptions = (prompt: string): string[] =>
+  prompt.split('\n').filter(line => line.startsWith('Unavailable this run '))
 
-describe('Run facts: oracle line follows the attested tenant topology', () => {
-  test('one attested tenant omits cross_tenant_write, keeps read / rbac / non-AuthZ', () => {
+describe('Run facts: oracle exceptions follow the attested tenant topology', () => {
+  test('one attested tenant marks only cross_tenant_write unavailable', () => {
     const prompt = render([ANON, persona('owner', 't1'), persona('member', 't1')])
-    const kept = advertised(prompt)
-    assert.ok(!kept.includes('cross_tenant_write'))
-    for (const o of [
-      'cross_tenant_read',
-      'intra_tenant_rbac',
-      'query_differential',
-      'missing_authentication',
+    assert.deepEqual(exceptions(prompt), [
+      'Unavailable this run (personas attest 1 tenant): cross_tenant_write',
     ])
-      assert.ok(kept.includes(o), o)
-    assert.match(
-      oracleLine(prompt),
-      /\(omitted, personas attest 1 tenant\(s\): cross_tenant_write\)$/,
-    )
   })
 
-  test('anonymous-only runs omit cross-tenant mutation too', () => {
-    assert.ok(!advertised(render([ANON])).includes('cross_tenant_write'))
+  test('anonymous-only runs mark cross-tenant mutation unavailable', () => {
+    assert.deepEqual(exceptions(render([ANON])), [
+      'Unavailable this run (personas attest 0 tenants): cross_tenant_write',
+    ])
   })
 
   test('two tenants, or an unresolved tenant, keep every oracle', () => {
@@ -98,8 +89,7 @@ describe('Run facts: oracle line follows the attested tenant topology', () => {
       [persona('a', 't1'), persona('b', 't2')],
       [persona('a', 't1'), persona('b', null)],
     ]) {
-      assert.deepEqual(advertised(render(personas)), [...CANONICAL_PROVE_ORACLES])
-      assert.doesNotMatch(oracleLine(render(personas)), /omitted/)
+      assert.deepEqual(exceptions(render(personas)), [])
     }
   })
 

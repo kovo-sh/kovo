@@ -79,7 +79,6 @@ export function renderRootBrief(f: RootBriefFacts): string {
       ? `Repository topology ($0 digest; full doc ${f.repoTopology.path}):\n${f.repoTopology.text}`
       : '',
     LIVE_WIRE_SCOUT_LINE,
-    'finish_scan({ disposition, summary }) is the only way the scan ends: a reply without a tool call never ends it.',
   ]
     .filter(Boolean)
     .join('\n')
@@ -90,14 +89,7 @@ export function renderRootWorkerBrief(
   workerId: string,
   spec: { readonly mode: RootWorkerMode; readonly area: string; readonly brief: string },
 ): string {
-  const modeLine =
-    spec.mode === 'audit'
-      ? 'Audit mode: you have no target egress (kovo-run is refused). Read and analyse the source of your area, ' +
-        'post concrete leads with kovo-board lead <area> <text>, and reply without a tool call with your findings.'
-      : 'Verify mode: prove every real defect with kovo-run --prove; reply without a tool call with a concise ' +
-        'summary (covered, confirmed, ruled out, open leads) once this area is confirmed or verified secure.'
-  const head = `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]`
-  return [head, spec.brief, modeLine].join('\n')
+  return `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]\n${spec.brief}`
 }
 
 // ---- Narration-only Root turn ----

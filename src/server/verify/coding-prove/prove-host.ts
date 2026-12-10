@@ -14,13 +14,6 @@
 import type { Context } from 'node:vm'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
-  type ProveDialectEntry,
-  type ProveDialectsCatalog,
-} from './prove-dialects-catalog.ts'
-import {
   closeAndDrainScope,
   isProveTimeoutError,
   runDeferredCleanups,
@@ -68,7 +61,6 @@ import {
   hostReasonCodeOf,
   inferPathTemplate,
   scrubMintedSecretsFromBody,
-  type ProveMintKind,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
@@ -82,9 +74,7 @@ import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
-export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
-export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
-export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
+export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
 
 /** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
 export interface ProveRunOptions {
@@ -120,7 +110,6 @@ const roundRecordOf = (
 export class CodingProveHost {
   private readonly core: ProveHostCore
   private readonly defaultRoundTimeoutMs: number
-  private readonly onCounter: ((name: string, delta?: number) => void) | undefined
   private readonly onRejected: CodingProveHostOptions['onRejected']
   private readonly onOutcome: CodingProveHostOptions['onOutcome']
   private sessionSeq = 0
@@ -131,7 +120,6 @@ export class CodingProveHost {
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,
       opts.defaultRoundTimeoutMs ?? DEFAULT_PROVE_ROUND_TIMEOUT_MS,
     )
-    this.onCounter = opts.onCounter
     this.onRejected = opts.onRejected
     this.onOutcome = opts.onOutcome
   }
@@ -185,15 +173,15 @@ export class CodingProveHost {
         settlementTransportRejection(
           err,
           inferPathTemplate(input, state.exchanges),
-          this.onCounter,
+          this.core.onCounter,
         ),
       )
     } finally {
       // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
-      await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
+      await runDeferredCleanups(state.deferred, timeoutMs, this.core.onCounter)
       // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
       // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
-      await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      await closeAndDrainScope(scope, timeoutMs, this.core.onCounter)
       releaseRoundQuiesce(this.core, state.session)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
@@ -220,7 +208,7 @@ export class CodingProveHost {
         start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
         scope,
         abort: roundAbort,
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
       })
       const floating = scope.unhandled()
       if (floating) {
@@ -303,6 +291,7 @@ export class CodingProveHost {
         failedStage: reasonCode,
         reasonCode,
         hint,
+        preflightRefused: true,
       },
     })
     if (typeof input?.oracle !== 'string' || input.oracle.trim().length === 0) {
@@ -324,7 +313,7 @@ export class CodingProveHost {
     })
     if (lint) {
       const { diagnostic: d } = lint
-      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.onCounter))
+      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.core.onCounter))
       // Script-text lints carry the script error class + line; call-shape lints (oracle / args) carry neither.
       const scriptFacts = lint.scriptError
         ? {
@@ -386,7 +375,7 @@ export class CodingProveHost {
       },
       {
         timeoutMs: this.roundTimeoutOf(input?.timeoutMs),
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
         reasonCodeOf: hostReasonCodeOf,
         errorClassOf: err =>
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
@@ -415,7 +404,7 @@ export class CodingProveHost {
    * (always `confirmed: false`, never tapped to `onOutcome`).
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
-    this.onCounter?.('coding_prove.dry_run')
+    this.core.onCounter?.('coding_prove.dry_run')
     const preflight = this.preflightProofScript(rawInput)
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
@@ -447,10 +436,10 @@ export class CodingProveHost {
     rawInput: ProofScriptInput,
     decisive: { probe: string | null },
   ): Promise<ProofScriptOutcome> {
-    this.onCounter?.('coding_prove.calls')
+    this.core.onCounter?.('coding_prove.calls')
     const preflight = this.preflightProofScript(rawInput)
     if ('rejected' in preflight) {
-      this.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
+      this.core.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
       return preflight.rejected
     }
     const { input } = preflight
@@ -463,7 +452,7 @@ export class CodingProveHost {
       rounds: RejectedProofRounds,
     ) => {
       const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
-      this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+      this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
       this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
       return rejectedProofOutcome({
@@ -471,7 +460,7 @@ export class CodingProveHost {
         input,
         result: r,
         notes,
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
       })
     }
     const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
@@ -485,7 +474,7 @@ export class CodingProveHost {
       return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
     }
 
-    this.onCounter?.('coding_prove.confirmed')
+    this.core.onCounter?.('coding_prove.confirmed')
     decisive.probe = probeExchange(ex2)?.exchangeId ?? null
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {

@@ -46,7 +46,6 @@ export {
   MAX_STRUCTURAL_NORMALIZE_BYTES,
   computeWorkerVisibleBodyDigest,
   evaluateWorkerStructuralDiff,
-  intersectStructuralDeltas,
   normalizeStructuralTokens,
   structuralDiff,
   structuralDiffNormalized,

@@ -23,7 +23,6 @@ const FACADE_VALUE_EXPORTS = [
   'defaultSubdomainDnsResolver',
   'discoverSubdomainsForOrigins',
   'extractCertspotterCandidates',
-  'extractCtCandidates',
   'extractDiscoverableApex',
   'extractHackerTargetCandidates',
   'formatSubdomainOrigin',
@@ -33,10 +32,7 @@ const FACADE_VALUE_EXPORTS = [
   'isMultiTenantSaasHost',
   'isMultiTenantSaasOrigin',
   'isPublicDiscoverableOrigin',
-  'isSharedPaasHost',
-  'isSharedPaasOrigin',
   'matchesAutoAdmitAnchor',
-  'rankDiscoveredAssets',
   'rankScopeAssets',
   'registrableApex',
   'runDiscoverySubdomainsForRun',
@@ -62,7 +58,8 @@ test('facade keeps the exact runtime export surface and re-exports sub-module bi
   assert.equal(facade.formatSubdomainOrigin, hosts.formatSubdomainOrigin)
   assert.equal(facade.collapseSprawlCandidates, candidates.collapseSprawlCandidates)
   assert.equal(facade.applyDiscoveredSubdomainsToRun, apply.applyDiscoveredSubdomainsToRun)
-  assert.equal(facade.rankDiscoveredAssets, facade.rankScopeAssets)
+  // One shared-tenant predicate: the PSL-only subset (`isSharedPaas*`) was collapsed into `isMultiTenantSaas*`.
+  assert.equal('isSharedPaasHost' in hosts || 'isSharedPaasOrigin' in hosts, false)
 })
 
 test('multi-apex pass keeps per-apex source state isolated and streams every host exactly once', async () => {

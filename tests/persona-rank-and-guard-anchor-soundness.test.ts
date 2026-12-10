@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
@@ -325,22 +325,22 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
 
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
-    kovo.defer(async () => { await kovo.http('adminA', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
-    await kovo.http('adminA', { method: 'PATCH', url: '${path}', json: { title: 'seed' }, role: 'privilegedControl' });
-    await kovo.http('adminA', { method: 'GET', url: '${path}', role: 'beforeRead' });
-    await kovo.http('memberA', { method: '${method}', url: '${path}', json: { title: m }, role: 'probe' });
-    await kovo.http('adminA', { method: 'GET', url: '${path}', role: 'afterRead' });
+    kovo.defer(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
+    await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' }, role: 'privilegedControl' });
+    await kovo.http('admin_a', { method: 'GET', url: '${path}', role: 'beforeRead' });
+    await kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m }, role: 'probe' });
+    await kovo.http('admin_a', { method: 'GET', url: '${path}', role: 'afterRead' });
   `
 
   it('confirms target + non-self sibling guards on the vulnerable twin; 0 FP on clean twin, self and GET', async () => {
     const secure = { on: false }
     const origin = await startApp(secure)
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
       repoDir: repo,
       personas: {
-        adminA: { headers: { 'x-session': 'tok-admin' }, tenant: 'tenant-a', role: 'admin' },
-        memberA: { headers: { 'x-session': 'tok-member' }, tenant: 'tenant-a', role: 'member' },
+        admin_a: { headers: { 'x-session': 'tok-admin' }, tenant: 'tenant-a', role: 'admin' },
+        member_a: { headers: { 'x-session': 'tok-member' }, tenant: 'tenant-a', role: 'member' },
       },
     })
     disposers.push(() => rt.dispose())
@@ -359,7 +359,7 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
     assert.equal(s.confirmed, true, JSON.stringify(s))
 
     const self = await prove({
-      script: script('/api/teams/101/members/memberA'),
+      script: script('/api/teams/101/members/member_a'),
       guardAnchor: sibling,
     })
     assert.equal(self.confirmed, false, `self-mutation: ${JSON.stringify(self)}`)

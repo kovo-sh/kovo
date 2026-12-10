@@ -22,15 +22,10 @@ import {
   type FlagGrantIndex,
 } from './policy-nest-permission-flags.ts'
 import { pairServerActionHolders } from './policy-source-walk.ts'
-import {
-  isRec,
-  jsdocOpenApiDocs,
-  parseYamlSubset,
-  SPEC_TEXT_RE,
-  type SchemaFile,
-} from './openapi-yaml-reader.ts'
+import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
+import { isRec, jsdocOpenApiDocs, SPEC_TEXT_RE, type SchemaFile } from './openapi-yaml-reader.ts'
 
-export { parseYamlSubset, readOpenApiSpecFiles } from './openapi-yaml-reader.ts'
+export { readOpenApiSpecFiles } from './openapi-yaml-reader.ts'
 
 // ---- operation keys (one formatter per multiplexed transport) ------------------------------------------------------
 
@@ -502,15 +497,7 @@ export function extractSchemaRolePremises(
     if (f.text.includes('type Query') || f.text.includes('type Mutation'))
       out.push(...sdlPremises(f, tools))
     if ((f.ext === '.json' || f.ext === '.yaml' || f.ext === '.yml') && SPEC_TEXT_RE.test(f.text)) {
-      let doc: unknown
-      if (f.ext === '.json') {
-        try {
-          doc = JSON.parse(f.text) as unknown
-        } catch {
-          doc = undefined
-        }
-      } else doc = parseYamlSubset(f.text)
-      out.push(...openApiPremises(doc, f.rel, f.text, tools))
+      out.push(...openApiPremises(parseJsonOrYaml(f.text), f.rel, f.text, tools))
     } else if (f.text.includes('@openapi') || f.text.includes('@swagger')) {
       for (const doc of jsdocOpenApiDocs(f.text))
         out.push(...openApiPremises(doc, f.rel, f.text, tools))

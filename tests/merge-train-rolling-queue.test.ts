@@ -240,7 +240,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
 
 describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', () => {
   for (const validNote of [true, false]) {
-    test(`a gate-only DAG ticket shares a batch with a legacy ticket (valid note: ${validNote})`, async t => {
+    test(`a DAG ticket shares a batch with a legacy ticket and still gets the post-merge review (valid note: ${validNote})`, async t => {
       const env = setupRepo(t, ['agents/dag', 'agents/legacy'])
       const dagSha = env.head('agents/dag')
       const legacySha = env.head('agents/legacy')
@@ -263,9 +263,9 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
         {
           gate: async () => ({ ok: true }),
           kernelReview: okKernel,
-          opusReview: async () => {
+          postMergeReview: () => {
             reviews++
-            return { verdict: 'PASS' }
+            return { started: true }
           },
           skipSync: true,
         },
@@ -273,7 +273,8 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
       )
       assert.deepEqual(s.merged, ['agents/dag', 'agents/legacy'])
       assert.equal(s.gateCalls, 1)
-      assert.equal(reviews, validNote ? 0 : 1)
+      // The DAG ticket has no premerge note, so the landed range is reviewed either way.
+      assert.equal(reviews, 1)
     })
   }
 
@@ -357,7 +358,7 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
   })
 })
 
-describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
+describe('merge-batch: tree-SHA-bound premerge Opus review note skips the post-merge review', () => {
   async function reviewCalls(
     t: TestContext,
     stamp: (env: ReturnType<typeof setupRepo>) => void,
@@ -365,7 +366,7 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
   ) {
     const env = setupRepo(t, ['agents/r'])
     const prevKill = process.env.KOVO_NO_OPUS_REVIEW
-    delete process.env.KOVO_NO_OPUS_REVIEW // these cases assert whether the seam review runs at all
+    delete process.env.KOVO_NO_OPUS_REVIEW // these cases assert whether the post-merge review starts at all
     t.after(() => {
       if (prevKill !== undefined) process.env.KOVO_NO_OPUS_REVIEW = prevKill
     })
@@ -388,9 +389,9 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
           gates += 1
           return { ok: true }
         },
-        opusReview: async () => {
+        postMergeReview: () => {
           reviews += 1
-          return { verdict: 'PASS' }
+          return { started: true }
         },
       },
     )
@@ -401,7 +402,7 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
   const tree = (env: ReturnType<typeof setupRepo>, ref: string) =>
     env.git('rev-parse', `${ref}^{tree}`)
 
-  test('fresh note bound to exact tree + base skips only the per-branch seam review', async t => {
+  test('fresh note bound to exact tree + base skips only the post-merge seam review', async t => {
     const n = await reviewCalls(t, env =>
       env.note(env.head('agents/r'), {
         tree: tree(env, 'agents/r'),

@@ -11,4 +11,5 @@ export type {
   ArgSlot, DecodedRequest, DecodedResponse, OperationKey, ProtocolRequestInput, ProtocolResponseInput, ProtocolTransport, SemanticOutcome,
 } from './operation-ir.ts'
 export { decodeMultipartEnvelope } from './codecs/rest.ts'
+export { encodeWsFramesJson } from './codecs/jsonrpc-ws.ts'
 export type { MultipartEnvelope, MultipartPart } from './codecs/rest.ts'

@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { prepareVerifyScript, stripCodeFences } from '../../core/ports/runtime-execution-ports.ts'
+import { prepareVerifyScript, stripCodeFences, verifyScriptShape } from '../../core/ports/runtime-execution-ports.ts'
 import { redact } from '../../redact.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
@@ -62,16 +62,14 @@ export const KOVO_VERIFY_STDERR_PREVIEW_MAX_CHARS = 400
 export const KOVO_VERIFY_USAGE_HINT =
   'Inline TS scripts receive `ctx` directly (no imports required): `await ctx.prove_access_boundary({ controlPersona, probePersona, route }); return ctx.result({ title: "..." })` (or `export default async (ctx) => { ... }`).'
 
-const CODE_FENCE_RE = /^```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n```$/
-const BARE_SDK_IMPORT_RE = /\b(?:from\s*|import\(\s*)(['"])(?:\.\/)?kovo_verify(?:\.(?:mts|js|mjs))?\1/
-const DEFINE_VERIFICATION_RE = /\bdefineVerification\s*\(/
-const EXPORT_DEFAULT_ALIAS_RE = /(^|;[ \t]*|\n[ \t]*)export\s+default\s+/
-const NAMED_VERIFY_ALIAS_RE = /^[ \t]*(?:export\s+)?(?:(?:async\s+)?function\s+verify\s*\(|(?:const|let|var)\s+verify\s*=)/m
-const SDK_PERSONA_ALIAS_RE = /[{,]\s*persona\s*:/
-const SDK_VARIANT_ALIAS_RE = /[{,]\s*variant\s*:/
-const SDK_EDGES_ALIAS_RE = /[{,]\s*edges\s*:/
-const SDK_ABLATION_ALIAS_RE = /[{,]\s*ablationExchange\s*:/
-const SDK_ENDPOINT_TARGET_ALIAS_RE = /[{,]\s*endpoint\s*:/
+/** SDK argument keys whose presence in an object literal marks a legacy SDK alias. */
+const SDK_ARG_ALIASES: ReadonlyArray<readonly [string, KovoVerifyAliasKey]> = [
+  ['persona', 'sdk_arg:persona'],
+  ['variant', 'sdk_arg:variant'],
+  ['edges', 'sdk_arg:edges'],
+  ['ablationExchange', 'sdk_arg:ablationExchange'],
+  ['endpoint', 'sdk_arg:endpoint_target'],
+]
 /** Code-shaped host preflight rejector carried on a claim-free script result (`oob_privileged_persona_forbidden`). */
 const PREFLIGHT_REJECTED_BY_RE = /^[a-z][a-z0-9_]{1,47}$/
 const GENERIC_REJECTORS: ReadonlySet<string> = new Set(['execution', 'claims', 'sdk_preflight'])
@@ -94,17 +92,14 @@ export function detectKovoVerifyScriptAliases(rawCode: string): KovoVerifyAliasK
   const hits: KovoVerifyAliasKey[] = []
   const trimmed = (rawCode ?? '').trim()
   if (!trimmed) return hits
-  if (CODE_FENCE_RE.test(trimmed)) hits.push('script:code_fence')
   const unfenced = stripCodeFences(rawCode)
-  if (BARE_SDK_IMPORT_RE.test(unfenced)) hits.push('script:bare_sdk_import')
-  if (DEFINE_VERIFICATION_RE.test(unfenced)) hits.push('script:define_verification')
-  if (EXPORT_DEFAULT_ALIAS_RE.test(unfenced)) hits.push('script:export_default')
-  else if (NAMED_VERIFY_ALIAS_RE.test(unfenced)) hits.push('script:named_verify_fn')
-  if (SDK_PERSONA_ALIAS_RE.test(unfenced)) hits.push('sdk_arg:persona')
-  if (SDK_VARIANT_ALIAS_RE.test(unfenced)) hits.push('sdk_arg:variant')
-  if (SDK_EDGES_ALIAS_RE.test(unfenced)) hits.push('sdk_arg:edges')
-  if (SDK_ABLATION_ALIAS_RE.test(unfenced)) hits.push('sdk_arg:ablationExchange')
-  if (SDK_ENDPOINT_TARGET_ALIAS_RE.test(unfenced)) hits.push('sdk_arg:endpoint_target')
+  if (unfenced !== rawCode) hits.push('script:code_fence')
+  const shape = verifyScriptShape(unfenced)
+  if (shape.sdkSpecifiers.some(spec => !spec.endsWith('.ts'))) hits.push('script:bare_sdk_import')
+  if (shape.callsDefineVerification) hits.push('script:define_verification')
+  if (shape.exportsDefault) hits.push('script:export_default')
+  else if (shape.hooks.has('verify')) hits.push('script:named_verify_fn')
+  for (const [key, alias] of SDK_ARG_ALIASES) if (shape.propertyKeys.has(key)) hits.push(alias)
   return hits
 }
 
@@ -393,8 +388,11 @@ async function runAttempt(
     const serverErrorFailures = serverError5xx
       ? [`HTTP ${serverError5xx.response!.status} server error on ${serverError5xx.exchangeId} (${serverError5xx.request?.method ?? 'HTTP'} ${serverError5xx.request?.pathAndQuery ?? '/'}); verification fails closed on 5xx responses.`]
       : []
-    const effectiveRejectedBy = oracle.passed && serverError5xx ? 'server_error' : (oracle.rejectedBy ?? null)
-    const missingEvidence = oracle.passed && serverError5xx ? ['non_5xx_clean_response'] : (oracle.missingEvidence ?? []).map(item => redact(item))
+    // An unhandled 5xx always fails closed, even when the claim oracle also failed: it must stay visible to the
+    // composite-receipt clean-session gate (`evaluateCompositeScriptVerdict`), never be masked by the oracle reason.
+    const oracleMissing = (oracle.missingEvidence ?? []).map(item => redact(item))
+    const effectiveRejectedBy = serverError5xx ? 'server_error' : (oracle.rejectedBy ?? null)
+    const missingEvidence = serverError5xx ? ['non_5xx_clean_response', ...(oracle.passed ? [] : oracleMissing)] : oracleMissing
     const repairFeedback = oraclePassed ? [] : [
       `rejected-by: ${effectiveRejectedBy ?? 'unknown'}`,
       ...missingEvidence.map(item => `missing-evidence: ${item}`),

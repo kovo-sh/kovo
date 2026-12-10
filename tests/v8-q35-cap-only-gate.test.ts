@@ -191,17 +191,18 @@ test('rejects standalone parser-differential draft creation via boundary, struct
     }
   })
   const dRes = await handleProveDifferential(dHost, {
-    control: { target: '/v1/disbursements', method: 'POST', as: 'member_a', body: '{"amountCents":500000}' },
-    variant: { target: '/v1/disbursements', method: 'POST', as: 'member_a', body: '{"amountCents":100,"amountCents":500000}' },
+    control: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":500000}' },
+    variant: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":100,"amountCents":500000}' },
     mode: 'boolean',
     rounds: 3,
   }, 'n2') as { ok: boolean; rejectedBy: string | null; missingEvidence: string[]; endpoint: string | null; claim: VerifyClaim }
   // Contract (H-15 / C-7 strict arm identity parity): a duplicate-key parser-differential body is not a
-  // single-parameter differential, so the draft-creation diff now fails closed BEFORE any traffic is issued.
+  // single-parameter differential, so the strict prove-arg schema rejects it BEFORE any traffic is issued.
   assert.equal(dRes.ok, false)
   assert.equal((dRes as { confirmed?: boolean }).confirmed, false)
-  assert.equal(dRes.rejectedBy, 'structural_diff')
-  assert.deepEqual(dRes.missingEvidence, ['arm_identity_parity'])
+  assert.equal(dRes.rejectedBy, 'invalid_prove_args')
+  assert.deepEqual(dRes.missingEvidence, ['canonical_prove_args'])
+  assert.match((dRes as unknown as { reason: string }).reason, /arm identity parity/)
   assert.equal(dRes.endpoint, '/v1/disbursements')
   assert.equal(dRes.claim, undefined, 'a parity-rejected differential must not emit a claim')
   assert.equal(dStore.list().length, 0, 'a parity-rejected differential must not issue any traffic')
@@ -339,14 +340,31 @@ test('preserves legitimate single-hop BOLA read (even of a victim draft), BFLA f
     return { status: 200, body: JSON.stringify({ items, total: items.length }) }
   })
   const sqliRes = await handleProveDifferential(sqliHost, {
-    control: { target: '/api/search', method: 'POST', body: { q: 'w' } },
-    variant: { target: '/api/search', method: 'POST', body: { q: "w' OR 1=1--" } },
+    control: { path: '/api/search', method: 'POST', json: { q: 'w' } },
+    variant: { path: '/api/search', method: 'POST', json: { q: "w' OR 1=1--" } },
     mode: 'boolean',
     rounds: 3,
   }, 'n-sqli') as { ok: boolean; endpoint: string | null; claim: VerifyClaim }
-  assert.equal(sqliRes.ok, true)
+  // R3-05 C51 round 3: fixed arms repeat the separating operand every round, so a value frozen per request (operand-keyed
+  // cache) could fake the delta; the kernel claim rejects `same_request_repeats`. Fresh operands per round still confirm.
+  assert.equal(sqliRes.ok, false)
   assert.equal(sqliRes.endpoint, '/api/search')
-  assert.equal(evaluateClaims(sqliStore, [sqliRes.claim], { claimedImpact: 'injection' }).passed, true)
+  const fixedArms = evaluateClaims(sqliStore, [sqliRes.claim], { claimedImpact: 'injection' })
+  assert.equal(fixedArms.passed, false)
+  assert.ok(fixedArms.failures.some(f => f.includes('same_request_repeats')), fixedArms.failures.join('; '))
+  const freshStore = new TranscriptStore()
+  const sendSqli = (q: string, truthy: boolean): string => {
+    const items = truthy ? [{ id: 1, name: 'Widget' }, { id: 2, name: 'Gadget' }] : [{ id: 1, name: 'Widget' }]
+    const body = JSON.stringify({ items, total: items.length })
+    const rawRequestBody = JSON.stringify({ q })
+    return recordHttp(freshStore, { method: 'POST', pathAndQuery: '/api/search', status: 200, rawRequestBody, body }).exchangeId
+  }
+  // ABBA send order: c1 v1 v2 c2, each round with a freshly minted pair.
+  const [c1, v1] = [sendSqli("w' OR 11=11--", true), sendSqli("w' OR 11=12--", false)]
+  const [v2, c2] = [sendSqli("w' OR 13=14--", false), sendSqli("w' OR 13=13--", true)]
+  const freshClaim: VerifyClaim = { kind: 'structural_diff', controlIds: [c1, c2], variantIds: [v1, v2], minRounds: 2 }
+  const freshArms = evaluateClaims(freshStore, [freshClaim], { claimedImpact: 'injection' })
+  assert.equal(freshArms.passed, true, freshArms.failures.join('; '))
 
   // 2e. Legitimate SSTI evaluated-expression differential even on a POST returning a draft object
   const { host: sstiHost, transcript: sstiStore } = makeInMemoryHost((args) => {
@@ -356,10 +374,10 @@ test('preserves legitimate single-hop BOLA read (even of a victim draft), BFLA f
     return { status: 201, body: JSON.stringify({ id: '00000000-0000-4000-8000-000000000009', status: 'draft', rendered }) }
   })
   const sstiRes = await handleProveInjection(sstiHost, {
-    url: '/api/templates/preview',
+    path: '/api/templates/preview',
     method: 'POST',
-    controlBody: { tpl: 'plain-preview' },
-    probeBody: { tpl: '{{{{expr}}}}' },
+    control: { json: { tpl: 'plain-preview' } },
+    probe: { json: { tpl: '{{{{expr}}}}' } },
     expressionFamily: 'ssti',
     vulnClass: 'ssti',
   }, 'n-ssti') as { ok: boolean; endpoint: string | null; claims: VerifyClaim[] }
@@ -468,15 +486,15 @@ test('end-to-end VerifyRpcServer + VerifyContext rejects 201 draft parser-differ
   assert.ok(boundaryProof.missingEvidence.includes('terminal_impact_unproven'))
 
   const diffProof = await ctx.prove_boolean_or_timing_diff({
-    control: { target: '/v1/disbursements', method: 'POST', as: 'member_a', body: '{"amountCents":500000}' },
-    variant: { target: '/v1/disbursements', method: 'POST', as: 'member_a', body: '{"amountCents":100,"amountCents":500000}' },
+    control: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":500000}' },
+    variant: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":100,"amountCents":500000}' },
     mode: 'boolean',
     rounds: 2,
   })
-  // H-15 / C-7: the duplicate-key differential fails closed at arm identity parity before issuing traffic.
+  // H-15 / C-7: the duplicate-key differential fails closed at the strict schema's arm identity parity, no traffic.
   assert.equal(diffProof.ok, false)
-  assert.equal(diffProof.rejectedBy, 'structural_diff')
-  assert.deepEqual(diffProof.missingEvidence, ['arm_identity_parity'])
+  assert.equal(diffProof.rejectedBy, 'invalid_prove_args')
+  assert.deepEqual(diffProof.missingEvidence, ['canonical_prove_args'])
 
   // The stub gate is pinned on the boundary handler result above. With the parity-rejected diff emitting no
   // claim, the whole-transcript oracle over the remaining claims must still fail closed (at an earlier gate).

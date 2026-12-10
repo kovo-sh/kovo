@@ -10,8 +10,8 @@
  *  4. Pinned-IP HTTP/2 execution (`egressHttp2`) + SSRF enforcement.
  *  5. Host loopback HTTP + HTTPS `CONNECT` proxy (`createLoopbackProxy`): pinned IP dialing, header
  *     injection/stripping hooks, and SSRF/metadata/scope refusal on both HTTP and CONNECT tunnels.
- *  6. `ScopedBrowser` integration: loopback proxy wired into `visitPage`, `visitPages`, and
- *     `runBrowserSession`, origin-locked storage hydration (`window.location.origin === targetOrigin`),
+ *  6. `ScopedBrowser` integration: loopback proxy wired into `visitPage` and `visitPages`,
+ *     origin-locked storage hydration (`window.location.origin === targetOrigin`),
  *     and `EgressSanitizer` scrubbing.
  *  7. Static TypeScript AST contract test scanning `src/server/*.ts` for raw `fetch(`, `http.request(`,
  *     `https.request(`, `http2.connect(`, `undici.request(` against a tightly documented, shrinking
@@ -33,6 +33,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import ts from 'typescript'
+import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -271,6 +272,7 @@ describe('EgressGateway: SSRF address classification & pinned-DNS enforcement', 
     let resolveCalls = 0
     const res = await egressFetch(`http://app.local-pin.test:${srv.port}/ping`, { method: 'GET' }, {
       allowLocalLab: true,
+      allowLocalLabOrigin: origin => origin === `http://app.local-pin.test:${srv.port}`,
       resolveHost: async () => {
         resolveCalls += 1
         // Second call would rebind to metadata — must NEVER be consulted during dial!
@@ -371,7 +373,7 @@ describe('EgressGateway: redirect-hop re-validation & header stripping', () => {
     )
   })
 
-  test('strips Authorization and Cookie headers on cross-origin redirect hops', async t => {
+  test('strips every canonical CREDENTIAL_HEADERS carrier on cross-origin redirect hops', async t => {
     let secondHopHeaders: Record<string, string | string[] | undefined> = {}
     const second = await startLocalHttpServer(t, (req, res) => {
       secondHopHeaders = { ...req.headers }
@@ -387,6 +389,10 @@ describe('EgressGateway: redirect-hop re-validation & header stripping', () => {
       headers: {
         Authorization: 'Bearer super_secret_token_1234',
         Cookie: 'sid=secret_cookie_5678',
+        'X-Api-Key': 'secret_api_key_1',
+        'X-Auth-Token': 'secret_auth_token_2',
+        'X-Access-Token': 'secret_access_token_3',
+        'X-Session-Token': 'secret_session_token_4',
         'X-Custom-Trace': 'keep-me',
       },
     }, {
@@ -398,6 +404,12 @@ describe('EgressGateway: redirect-hop re-validation & header stripping', () => {
     assert.equal(await res.text(), 'landed')
     assert.equal(secondHopHeaders.authorization, undefined, 'Authorization must be stripped on cross-origin hop')
     assert.equal(secondHopHeaders.cookie, undefined, 'Cookie must be stripped on cross-origin hop')
+    for (const name of CREDENTIAL_HEADERS) {
+      assert.equal(secondHopHeaders[name], undefined, `${name} must be stripped on cross-origin hop`)
+    }
+    for (const name of ['x-api-key', 'x-auth-token', 'x-access-token', 'x-session-token']) {
+      assert.ok(CREDENTIAL_HEADERS.has(name), `${name} must stay in the canonical credential vocabulary`)
+    }
     assert.equal(secondHopHeaders['x-custom-trace'], 'keep-me')
   })
 })
@@ -425,6 +437,7 @@ describe('EgressGateway: egressHttp2 pinned-IP HTTP/2 helper', () => {
       headers: { 'x-probe': 'alpha' },
     }, {
       allowLocalLab: true,
+      allowLocalLabOrigin: origin => origin === `http://h2.local-pin.test:${port}`,
       resolveHost: async () => {
         resolves += 1
         return ['127.0.0.1']
@@ -482,15 +495,18 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     const tcpPort = (tcpServer.address() as AddressInfo).port
 
     const deniedEvents: Array<{ code: string; url: string }> = []
+    const labOrigins = (origin: string) =>
+      origin === `http://allowed.local:${httpTarget.port}` ||
+      origin === `http://tunnel.local:${tcpPort}` ||
+      origin === `https://tunnel.local:${tcpPort}` ||
+      origin === 'http://169.254.169.254' ||
+      origin === 'https://169.254.169.254' ||
+      origin === 'https://rebound.local'
     const proxy = await createLoopbackProxy({
       allowLocalLab: true,
-      allowOrigin: origin =>
-        origin === `http://allowed.local:${httpTarget.port}` ||
-        origin === `http://tunnel.local:${tcpPort}` ||
-        origin === `https://tunnel.local:${tcpPort}` ||
-        origin === 'http://169.254.169.254' ||
-        origin === 'https://169.254.169.254' ||
-        origin === 'https://rebound.local',
+      allowOrigin: labOrigins,
+      // B5: local-lab DNS names reach loopback/private only as explicitly granted origins.
+      allowLocalLabOrigin: labOrigins,
       resolveHost: async host => {
         if (host === 'allowed.local' || host === 'tunnel.local') return ['127.0.0.1']
         if (host === 'rebound.local') return ['fe80::1']

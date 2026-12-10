@@ -16,7 +16,7 @@ import {
   stripStrings,
   trpcProcedureEnd,
 } from './policy-callee-guards.ts'
-import { maskDeadCode } from './guard-body-liveness.ts'
+import { maskDeadCode } from './dead-code-mask.ts'
 import {
   classDecoratorGroupStart,
   classDecoratorRoutePrefix,

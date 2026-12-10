@@ -68,7 +68,7 @@ test('takeBuffered detaches the reader so later chunks are not hoarded and lefto
   const signal = AbortSignal.timeout(2_000)
   const tunneled = await httpProxyTunnel(
     socket,
-    { host: 't.test', port: 443 },
+    { address: '127.0.0.1', port: 443 },
     proxyAt('http:', lb.port),
     signal,
   )
@@ -110,7 +110,7 @@ test('HTTP CONNECT 407 destroys the proxy socket', async t => {
   await assert.rejects(
     httpProxyTunnel(
       socket,
-      { host: 't.test', port: 443 },
+      { address: '127.0.0.1', port: 443 },
       proxyAt('http:', lb.port),
       AbortSignal.timeout(2_000),
     ),
@@ -129,8 +129,8 @@ test('SOCKS5 method refusal destroys the proxy socket', async t => {
   await assert.rejects(
     socks5Tunnel(
       socket,
-      { host: 't.test', port: 443 },
-      proxyAt('socks5h:', lb.port),
+      { address: '127.0.0.1', port: 443 },
+      proxyAt('socks5:', lb.port),
       AbortSignal.timeout(2_000),
     ),
     /rejected all authentication methods/,

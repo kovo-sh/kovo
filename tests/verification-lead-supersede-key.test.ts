@@ -173,5 +173,6 @@ test('in-session: the tap keeps the opId in the saved key and #A never suppresse
   observeLeadConfirmed(same.escrow, same.graph.trace, ORIGIN, 'POST', ROTATE, CREATE)
   const res2 = settleRunSessionLeads(same.graph as never, { id: 'run-1' }, same.escrow)
   assert.equal(res2.persisted, 0)
-  assert.equal(res2.suppressedByConfirmed + (res2.evaluated - res2.admitted), 1)
+  assert.equal(res2.evaluated - res2.admitted, 1)
+  assert.equal(res2.suppressedByConfirmed, 1)
 })

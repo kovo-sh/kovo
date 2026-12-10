@@ -385,7 +385,9 @@ export interface ExploreRoundDeps {
    * persistent `kovo.state` (`<scratchDir>/state.json`) is handed to the sandbox opener as `io.state`. `shared` is
    * the run-shared plane (browser wire index + `kovo.fetchPageBundles` bundle archive).
    */
-  readonly archive?: NonNullable<ExploreScriptInput['archive']> & { readonly runTag?: string }
+  readonly archive?: Omit<NonNullable<ExploreScriptInput['archive']>, 'runTag'> & {
+    readonly runTag?: string
+  }
 }
 
 /** Host-owned explore round I/O the sandbox opener binds: `kovo.state` exists only with a scratch dir. */
@@ -514,7 +516,8 @@ export async function runExploreRound(
       : 'coding_prove.explore.ok',
   )
   const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
-  const runTag = deps.archive?.runTag
+  // The caller's script id (`r<N>`) names the archive; a host-pinned archive without one gets a fresh random tag.
+  const runTag = archive?.runTag
   const archiveTarget = archive && {
     exchangesDir: join(archive.scratchDir, 'exchanges'),
     containerDir: archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,

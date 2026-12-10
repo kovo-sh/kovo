@@ -120,39 +120,6 @@ export interface BrowserVisitRequest {
   onExchange?: (exchange: BrokerExchangeResult) => string | void
 }
 
-export interface BrowserSessionStep {
-  id: string
-  role: 'setup' | 'control' | 'probe' | 'cleanup'
-  description?: string
-  origin: string
-  pathAndQuery?: string
-  persona?: string
-  session?: string
-  csrfBind?: CsrfBind
-  runId?: string
-  assignmentId?: string
-  traceId?: string
-  action?: string
-  checkKind?: 'dom_xss' | 'postmessage' | 'client_storage' | 'xhr_leak'
-  canaryToken?: string
-  /** Optional host-minted per-probe nonce for isolated `exposeBinding` execution attestation (C-8). */
-  attestationNonce?: string
-  selector?: string
-  value?: string
-  builtinCheck?: BrowserBuiltinCheck
-  urlPattern?: string
-  enableSinkHook?: boolean
-  reusePage?: boolean
-  resetContext?: boolean
-  actions?: BrowserInteractiveAction[]
-  fetchTarget?: BrowserSameSiteFetchRequest
-  postMessageOrigin?: string
-  postMessagePayload?: unknown
-  waitAfterLoadMs?: number
-  secrets?: readonly NamedSecret[]
-  onExchange?: (exchange: BrokerExchangeResult) => string | void
-}
-
 export interface BrowserFormSummary {
   action: string
   method: string

@@ -18,7 +18,7 @@ import {
   detectCrossTenantSelfGrant,
   selfGrantGuardIndexFor,
   type SelfGrantPersona,
-} from '../src/server/boundary/cross-tenant-self-grant-guard.ts'
+} from '../src/server/verify/cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -158,16 +158,17 @@ test('classifier: foreign persona email/handle/login in a POST/PUT body or query
   assert.equal(post('org_a_owner', JSON.stringify({ note: 'ping ben@org-b.test later' })), null)
   assert.equal(post('', JSON.stringify({ loginOrEmail: 'org_b_owner' })), null)
   const body = JSON.stringify({ loginOrEmail: 'org_b_owner' })
-  for (const method of ['GET', 'DELETE', 'PATCH'])
-    assert.equal(
-      detectCrossTenantSelfGrant(index, {
-        personaHandle: 'org_a_owner',
-        method,
-        url: '/x',
-        bodyText: body,
-      }),
-      null,
-    )
+  const viaMethod = (method: string) =>
+    detectCrossTenantSelfGrant(index, {
+      personaHandle: 'org_a_owner',
+      method,
+      url: '/x',
+      bodyText: body,
+    })
+  // Only RFC 9110 replay-safe reads are exempt; every other method (PATCH, DELETE, extension verbs) is guarded.
+  for (const method of ['GET', 'head', 'OPTIONS']) assert.equal(viaMethod(method), null, method)
+  for (const method of ['PATCH', 'DELETE', 'MERGE'])
+    assert.equal(viaMethod(method)?.granteeHandle, 'org_b_owner', method)
 })
 
 test('classifier: short, ambiguous, and role-vocabulary identifiers never match', () => {
@@ -469,7 +470,10 @@ test('taint classifier is the guard detector: PUT path, GraphQL literal, PATCH, 
   assert.equal(detect('org_b_owner', 'PUT', '/t/7/u/org_a_member')?.granteeTenant, 'org-a')
   const gql = { query: 'mutation { add(login: "org_a_owner@a.example") { ok } }' }
   assert.equal(detect('org_b_owner', 'POST', '/graphql', gql)?.granteeHandle, 'org_a_owner')
-  assert.equal(detect('org_b_owner', 'PATCH', '/x', { loginOrEmail: 'org_a_owner' }), null)
+  assert.equal(
+    detect('org_b_owner', 'PATCH', '/x', { loginOrEmail: 'org_a_owner' })?.granteeTenant,
+    'org-a',
+  )
   assert.equal(detect('org_a_member', 'POST', '/x', { loginOrEmail: 'org_a_owner' }), null)
   assert.equal(detect('ghost', 'POST', '/x', { loginOrEmail: 'org_a_owner' })?.grantorTenant, null)
   // Unattributed grantor with no recorded actor tenant fails closed in the taint ledger.

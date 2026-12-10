@@ -29,6 +29,7 @@ import { CAM_GUARD_ANCHOR_HOST_VERIFIED } from '../../src/server/discovery/audit
 import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
+  personaCustodyIdentifiers,
 } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { resolveHostRolePremises } from '../../src/server/engine/tools/verify-finding-premises.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
@@ -45,8 +46,17 @@ import {
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { brokerQuiesceLeaseMethods } from '../helpers/verify-quiesce-custody.ts'
 
-const OWNER_TOKEN = `tok_c32_owner_${randomUUID().replace(/-/g, '')}`
-const MEMBER_TOKEN = `tok_c32_member_${randomUUID().replace(/-/g, '')}`
+/** C50: a vault-attested JWT bearer whose RFC 7519 `sub` is the persona's app user id (its custody anchor). */
+const subjectJwt = (sub: string): string =>
+  [
+    { alg: 'none', typ: 'JWT' },
+    { sub, jti: randomUUID() },
+  ]
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .concat('kovo-fixture-signature')
+    .join('.')
+const OWNER_TOKEN = subjectJwt('u_owner1')
+const MEMBER_TOKEN = subjectJwt('u_member3')
 
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = []
@@ -1023,7 +1033,10 @@ describe('C32-E5 CAM guard anchor host verification & verify-finding-premises dy
     )
 
     // Also verify resolveHostRolePremises dynamic ledger fallback (repoRoot: null) injects witnesses into round.factLog.
-    const ledger = new LiveRoleDenialLedger()
+    // C50: the run personas' vault custody (JWT `sub`) is the ledger's one custody source, as in `run-session.ts`.
+    const ledger = new LiveRoleDenialLedger({
+      custodyOf: credKey => personaCustodyIdentifiers(personas.get(credKey)),
+    })
     ledger.recordExchange({
       exchangeId: 'dyn_owner_sib',
       origin,

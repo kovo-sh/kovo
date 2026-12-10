@@ -3,6 +3,7 @@
  *
  * Prevents runtime ↔ prompt/skill ↔ tool-schema drift and hardcoded micro-cap regressions:
  *   1. Prompt ↔ Skill ↔ Runtime Contract Lint:
+ *      - Checks the live coding-swarm prompts, tool schemas and SDK docs against the CLI and oracle registry.
  *      - Extracts every fenced ts/typescript/js snippet mentioning `kovo_verify`, `ctx.`, or
  *        `seal_capability` from `src/server/agent-prompts.ts`.
  *      - Asserts zero retired selectors (`regex` in `seal_capability`/`seal`), zero metadata-only
@@ -107,12 +108,43 @@ import {
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
-import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
-import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import {
+  CODING_SWARM_TOOLS,
+  splitCommandLine,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
+import {
+  COORDINATOR_SWARM_TOOLS,
+  FINISH_SCAN_PI_TOOL,
+  MESSAGE_WORKER_PI_TOOL,
+  ROOT_TERMINAL_DISPOSITIONS,
+  ROOT_WORKER_MODES,
+} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  renderRootBrief,
+  renderRootWorkerBrief,
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { ROOT_SESSION_TOOLS, sessionTools } from '../src/server/engine/coding-swarm/root-session.ts'
+import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import {
+  buildWorkerSystemPrompt,
+  sessionKindOf,
+  WORKER_WORKFLOW_LINE,
+  type SwarmSessionKind,
+  type WorkerPromptRuntime,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import {
+  KOVO_SDK_DIR,
+  KOVO_SDK_DTS_FILE,
+  KOVO_SDK_RECIPES_FILE,
+  kovoRunHelpOf,
+  parseKovoRunArgv,
+  renderKovoRunDiscoveryLine,
+  renderKovoSdkRecipes,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
-import { CANONICAL_PROVE_ORACLES, describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
@@ -129,39 +161,209 @@ import {
   BOOLEAN_DIFF_SCRIPT_EXAMPLE,
   INJECTION_EXAMPLE_ARGS,
   INJECTION_SCRIPT_EXAMPLE,
-  shapeDifferentialArgs,
-  shapeInjectionArgs,
 } from '../src/server/verify/inline/differential-arg-shaping.ts'
+import {
+  canonicalArmRequest,
+  validateBooleanDiffArgs,
+  validateInjectionArgs,
+} from '../src/server/verify/inline/prove-arg-schemas.ts'
 import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-test('worker --prove oracle menu advertises every routable oracle, alias and catalog dialect (no prompt drift)', () => {
-  const menuStart = CODING_SWARM_PROOF_API_PREAMBLE.indexOf('Oracles, name (aliases')
-  const menu = CODING_SWARM_PROOF_API_PREAMBLE.slice(menuStart, CODING_SWARM_PROOF_API_PREAMBLE.indexOf('Each script runs TWICE'))
-  assert.ok(menuStart >= 0, 'menu header present')
-  const listed = new Set(
-    menu
-      .split('\n')
-      .filter(line => /^  \w/.test(line))
-      .map(line => line.trim().split(/[ :]/)[0]!),
-  )
-  assert.deepEqual([...listed], [...CANONICAL_PROVE_ORACLES], 'menu lists exactly the canonical routes, in order')
-  for (const route of describeOracles()) {
-    for (const alias of route.aliases) assert.ok(menu.includes(alias), `${route.canonical} alias ${alias} advertised`)
+const promptOrigin = 'https://first.test'
+const oracleNames = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
+const promptRuntime: WorkerPromptRuntime = {
+  allowedOrigins: [promptOrigin],
+  personas: [{ id: 'first', authenticated: true, tenant: 'tenant-a', role: 'member' }],
+  repo: null,
+  kernel: { listOracles: () => oracleNames },
+  telemetry: { recordCounter: () => {} },
+}
+const sessionKinds = [
+  'root',
+  'child_audit',
+  'child_verify',
+] as const satisfies readonly SwarmSessionKind[]
+const workerPrompt = (kind: SwarmSessionKind) =>
+  buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
+
+test('live worker prompts and schemas advertise one registry catalog to each verification session', () => {
+  const docs = renderKovoSdkDts()
+  const menuStart = 'Oracles, name (aliases'
+  for (const kind of sessionKinds) {
+    const prompt = workerPrompt(kind)
+    const tools =
+      kind === 'root'
+        ? ROOT_SESSION_TOOLS
+        : sessionTools({
+            kind: 'child',
+            mode: kind === 'child_audit' ? 'audit' : 'verify',
+            brief: '',
+          })
+    const opening = [
+      prompt,
+      ...tools.map(t => `${t.function.name}\n${t.function.description}`),
+    ].join('\n')
+    // The CLI forms are documented once, in the generated bash tool schema; the prompt never restates them.
+    assert.equal(prompt.includes('--dry-run'), false, kind)
+    assert.equal(prompt.includes('--oracle'), false, kind)
+    assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, kind === 'root' ? 1 : 0, kind)
+    assert.equal(
+      opening.match(/^Oracles, name \(aliases/gm)?.length ?? 0,
+      kind === 'child_audit' ? 0 : 1,
+      kind,
+    )
+    const [head, facts] = prompt.split('\nRun facts:\n') as [string, string]
+    const factLines = facts.split('\n')
+    const hasSection = (section: string) => head.includes(section)
+    if (kind === 'child_audit') {
+      // Audit sessions carry neither the Script API nor the live workflow nor any oracle availability facts.
+      assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), false)
+      assert.equal(hasSection(WORKER_WORKFLOW_LINE), false)
+      assert.equal(factLines.some(line => line.startsWith('Unavailable this run')), false)
+      assert.equal(head.split('\n').some(line => line.startsWith('Target egress is disabled')), true)
+      continue
+    }
+    assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), true, kind)
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), true, kind)
+    assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`))
+    assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
+    const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
+    assert.equal(bash.filter(line => line === renderKovoRunDiscoveryLine()).length, 1, kind)
+    assert.equal(opening.match(/kovo-board fact /g)?.length, 1, kind)
+    assert.equal(opening.match(/--mode <mode>/g)?.length, 1, kind)
+    assert.equal(factLines.at(-1), 'Unavailable this run (personas attest 1 tenant): cross_tenant_write')
+    assert.deepEqual(oracleNames.filter(name => facts.includes(name)), ['cross_tenant_write'])
+    const menu = prompt.slice(prompt.indexOf(menuStart), prompt.indexOf('Each script runs TWICE'))
+    const listed = [...menu.matchAll(/^  (\w+)/gm)].map(m => m[1])
+    assert.deepEqual(listed, oracleNames, kind)
+    for (const route of describeOracles()) {
+      for (const alias of route.aliases)
+        assert.ok(menu.includes(alias), `${route.canonical} alias ${alias}`)
+    }
+    for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
+      assert.ok(menu.includes(d.mode), `dialect ${d.id} mode ${d.mode} advertised`)
+      assert.ok(docs.includes(d.id), `dialect ${d.id} documented in kovo.d.ts`)
+      for (const mint of d.mintKinds)
+        assert.ok(docs.includes(mint), `dialect ${d.id} mint ${mint} in kovo.d.ts`)
+    }
   }
-  // Mint kinds and dialect ids are read on demand from the generated kovo.d.ts the Script API points at.
-  const dts = renderKovoSdkDts()
-  for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
-    assert.ok(menu.includes(d.oracle), `dialect ${d.id} oracle ${d.oracle} advertised`)
-    assert.ok(menu.includes(d.mode), `dialect ${d.id} mode ${d.mode} advertised`)
-    assert.ok(dts.includes(d.id), `dialect ${d.id} documented in kovo.d.ts`)
-    for (const kind of d.mintKinds) assert.ok(dts.includes(kind), `dialect ${d.id} mint ${kind} in kovo.d.ts`)
+  assert.ok(FINISH_SCAN_PI_TOOL.description.includes(ROOT_TERMINAL_DISPOSITIONS.join(' | ')))
+  type ToolSchema = { required: string[]; properties: Record<string, { enum?: string[] }> }
+  const finishSchema = FINISH_SCAN_PI_TOOL.parameters as ToolSchema
+  assert.deepEqual(finishSchema.properties.disposition!.enum, [...ROOT_TERMINAL_DISPOSITIONS])
+  assert.deepEqual(finishSchema.required, ['disposition', 'summary'])
+  assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, ['workerId', 'message'])
+})
+
+test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
+  const rootBrief = renderRootBrief({
+    target: promptOrigin,
+    targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
+    floorSummary: 'no confirmations',
+    maxChildren: 1,
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+    repoTopology: null,
+  })
+  assert.equal(rootBrief.includes(FINISH_SCAN_PI_TOOL.name), false)
+  const sources = [
+    ...sessionKinds.map(workerPrompt),
+    rootBrief,
+    ...(['audit', 'verify'] as const).map(mode =>
+      renderRootWorkerBrief('fixture', { mode, area: 'src', brief: 'Review the assigned area.' }),
+    ),
+    ...ROOT_SESSION_TOOLS.map(t => t.function.description),
+    ...ROOT_SESSION_TOOLS.map(t => JSON.stringify(t.function.parameters)),
+    renderKovoSdkDts(),
+    renderKovoSdkRecipes(),
+  ]
+  let helpCalls = 0
+  let proveCalls = 0
+  let exploreCalls = 0
+  const helpRoute = describeOracles()[0]!
+  for (const source of sources) {
+    // The SDK docs are mounted at KOVO_SDK_DIR; the surface index only under the shared plane.
+    assert.equal(source.includes(`/kovo-shared${KOVO_SDK_DIR}`), false)
+    assert.equal(source.split('/kovo-shared/surface/').join('').includes('/surface/'), false)
+    for (const m of source.matchAll(/(?<=`)\bkovo-run\b|\bkovo-run(?= +\[?(?:--|<<))/g)) {
+      const rest = source.slice(m.index + m[0].length)
+      // A prose reference to a call type has no argv example.
+      if (rest.startsWith(' --prove call ')) continue
+      const syntax = rest.split(/\n|`| {2,}| \| | \(| \[?<<| prints /, 1)[0]!
+      const argv = splitCommandLine(
+        syntax.replace(/\[(--[^\]]+)\]/g, '$1').replaceAll("'<json>'", "'{}'"),
+      )
+      assert.ok(argv, syntax)
+      // The worker dispatches help before the script parser. Substitute a registry name for the help placeholder.
+      const helpArgs = argv.map(arg => {
+        if (arg === '<oracle>' || arg === '<o>') return helpRoute.canonical
+        if (arg === '<mode>') return helpRoute.spec.modes[0]!.mode
+        return arg
+      })
+      const help = kovoRunHelpOf(helpArgs)
+      const scriptArgv =
+        help === null
+          ? argv
+          : argv
+              .filter(arg => arg !== '--help' && arg !== '-h')
+              .map(arg => (arg === '--oracle' ? '--prove' : arg))
+      const args = parseKovoRunArgv(scriptArgv)
+      assert.ok(typeof args !== 'string', `kovo-run${syntax}: ${String(args)}`)
+      if (help !== null) {
+        assert.equal(help.exitCode, 0, help.text)
+        helpCalls += 1
+      } else if (args.prove !== undefined) {
+        proveCalls += 1
+      } else {
+        exploreCalls += 1
+      }
+    }
   }
+  assert.ok(helpCalls > 0 && proveCalls > 0 && exploreCalls > 0)
+})
+
+test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
+  const otherRuntime: WorkerPromptRuntime = {
+    ...promptRuntime,
+    allowedOrigins: ['https://second.test'],
+    repo: { rootDir: '/repos', readSlice: async () => '' },
+    personas: [
+      ...promptRuntime.personas!,
+      { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner' },
+    ],
+    kernel: { listOracles: () => oracleNames.slice(1) },
+  }
+  const expected = {
+    root: 'b560810b38cd38926109901131817404868cc29ea814f7fdd725185a8a8eaef8',
+    child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
+    child_verify: '5e2e3d1263502c30024fcffed6069c26d3c2c1637cd39b4639dfdf975ed77d84',
+  }
+  const split = (prompt: string) => {
+    const [head, facts] = prompt.split('\nRun facts:\n')
+    assert.ok(head && facts)
+    return { head, facts }
+  }
+  for (const kind of sessionKinds) {
+    const { head, facts } = split(workerPrompt(kind))
+    const other = split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', kind))
+    assert.notEqual(other.facts, facts, kind)
+    if (kind !== 'child_audit')
+      assert.equal(other.facts.split('\n').at(-1), 'Unavailable this run (kernel): cross_tenant_read')
+    assert.equal(other.head, head, kind)
+    assert.equal(sha256(head), expected[kind], kind)
+    assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
+  }
+  // Every live session role routes to its own head: each Root-spawn mode owns exactly one child kind.
+  const routed = [
+    sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
+    ...ROOT_WORKER_MODES.map(mode => sessionKindOf({ kind: 'child', mode, brief: '' })),
+  ]
+  assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
-  assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.split('\n').includes('  auth_bypass: client_supplied_identity'))
+  assert.ok(workerPrompt('root').split('\n').includes('  auth_bypass: client_supplied_identity'))
   // The control-vs-identity-variant choreography is the registry route note, rendered into the generated kovo.d.ts.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
@@ -1688,7 +1890,7 @@ test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plai
   }
 })
 
-test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host differential arm shaping never drift', () => {
+test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host strict prove arg schemas never drift', () => {
   const declared = new Set<string>([...UNIVERSAL_PROVE_SDK_METHODS, ...NON_AUTHZ_PROVE_SDK_METHODS])
   // The recovery hint verify_finding returns for a non-AuthZ oracle rejection (`verifyNonAuthzFinding` nextHint).
   const nonAuthzHint = (oracle: string): string => nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
@@ -1699,11 +1901,16 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
     for (const m of hint.matchAll(/ctx\.prove\.([A-Za-z_]\w*)/g)) assert.ok(declared.has(m[1]!), `${oracle}: ctx.prove.${m[1]} is a declared SDK method`)
   }
   assert.ok(nonAuthzHint('sqli_boolean').includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
-  // The documented example must be accepted verbatim by the host executor's shaping + arm identity parity.
-  const shaped = shapeDifferentialArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS })
-  assert.equal(shaped.ok, true, 'documented booleanDiff example shapes cleanly')
+  // The documented example must be accepted verbatim by the host's strict schema + arm identity parity.
+  const shaped = validateBooleanDiffArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
+  assert.equal(shaped.ok, true, `documented booleanDiff example validates: ${shaped.ok ? '' : shaped.message}`)
   if (!shaped.ok) return
-  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', shaped.args[k])
+  const canonicalArms: Record<string, Record<string, unknown>> = {
+    control: canonicalArmRequest(shaped.canonical.control),
+    variant: canonicalArmRequest(shaped.canonical.variant),
+    ...(shaped.canonical.baseline ? { baseline: canonicalArmRequest(shaped.canonical.baseline) } : {}),
+  }
+  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', canonicalArms[k])
   const parity = checkArmIdentityParity('http://127.0.0.1:9', arm('control'), arm('variant'))
   assert.equal(parity.ok, true, 'example arms share origin/method/path/persona and differ in one JSON leaf')
   for (const k of ['baseline', 'control', 'variant']) {
@@ -1715,11 +1922,11 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
   for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
     assert.ok(nonAuthzHint(oracle).includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
   }
-  const injection = shapeInjectionArgs({ ...INJECTION_EXAMPLE_ARGS })
-  assert.equal(injection.ok, true, 'documented injection example shapes cleanly')
+  const injection = validateInjectionArgs({ ...INJECTION_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
+  assert.equal(injection.ok, true, `documented injection example validates: ${injection.ok ? '' : injection.message}`)
   if (!injection.ok) return
-  const control = normalizeArmTarget('http://127.0.0.1:9', injection.args.control)
-  const probe = normalizeArmTarget('http://127.0.0.1:9', injection.args.probe)
+  const control = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.control))
+  const probe = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.probe))
   assert.equal(checkArmIdentityParity('http://127.0.0.1:9', control, probe).ok, true, 'example arms differ in one query slot')
   assert.equal(probe.persona, INJECTION_EXAMPLE_ARGS.persona)
   assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')

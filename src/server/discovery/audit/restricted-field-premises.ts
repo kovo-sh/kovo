@@ -24,7 +24,8 @@ import {
   type DataAccessObligation,
   type RepoSourceFile,
 } from './data-access-obligations.ts'
-import { parseYamlSubset, readOpenApiSpecFiles } from './policy-schema-premises.ts'
+import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
+import { isRec, readOpenApiSpecFiles } from './openapi-yaml-reader.ts'
 
 export type FieldAuthorityMarker =
   | 'declarative_non_editable'
@@ -138,10 +139,9 @@ export interface RestrictedFieldPremiseReport {
 
 // ---- OpenAPI ----------------------------------------------------------------------------------------------------
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
-const isTrue = (v: unknown): boolean => v === true || v === 'true'
-const isFalse = (v: unknown): boolean => v === false || v === 'false'
+// Typed booleans only: the YAML 1.2 / JSON parser yields `true` / `false`; a quoted `'true'` string is not a schema keyword value.
+const isTrue = (v: unknown): boolean => v === true
+const isFalse = (v: unknown): boolean => v === false
 const WRITE_METHODS: readonly string[] = ['post', 'put', 'patch']
 const MAX_SCHEMA_DEPTH = FIELD_AUTHORITY_SCAN_BUDGETS.maxSchemaDepth
 
@@ -340,16 +340,6 @@ export function openApiRestrictedFieldPremises(
   return out
 }
 
-function parseSpec(f: { readonly ext: string; readonly text: string }): unknown {
-  if (f.ext !== '.json') return parseYamlSubset(f.text)
-  try {
-    return JSON.parse(f.text) as unknown
-  } catch (err) {
-    if (err instanceof SyntaxError) return undefined // malformed spec: no premises, never a fault
-    throw err
-  }
-}
-
 // ---- white-box join ---------------------------------------------------------------------------------------------
 
 /**
@@ -435,7 +425,7 @@ export function extractRestrictedFieldPremises(
     scanTruncations[cap] = (scanTruncations[cap] ?? 0) + 1
   }
   for (const f of walk.files)
-    raw.push(...openApiRestrictedFieldPremises(parseSpec(f), f.rel, f.text, onTruncated))
+    raw.push(...openApiRestrictedFieldPremises(parseJsonOrYaml(f.text), f.rel, f.text, onTruncated))
   for (const collect of input.collectors) {
     try {
       facts.push(...collect(input.files, onTruncated))

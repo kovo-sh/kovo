@@ -38,7 +38,10 @@ import {
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
-import { PassiveRunFactsLedger } from '../../core/coverage/host-run-telemetry.ts'
+import {
+  PassiveRunFactsLedger,
+  type HostRunTerminalFacts,
+} from '../../core/coverage/host-run-telemetry.ts'
 import type {
   CoverageObligation,
   KovoEngine,
@@ -75,6 +78,8 @@ import {
 import { COORDINATOR_BOARD_ID, observeWorkerRuntime, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import {
   createSwarmRoleMeter,
+  STOP_GATE_TRIPPED_COUNTER_PREFIX,
+  STOP_REASON_COUNTER_PREFIX,
   TERMINAL_DISPOSITION_COUNTER_PREFIX,
   type SwarmRoleCost,
 } from './types.ts'
@@ -121,7 +126,10 @@ class RunStopGate {
   }
 
   stop(reason: string): false {
-    if (this.first === null) this.first = reason
+    if (this.first === null) {
+      this.first = reason
+      this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
+    }
     if (!this.signal.aborted)
       this.controller.abort(new Error(`${CODING_SWARM_COORDINATOR_ID} stopped: ${reason}`))
     return false
@@ -171,6 +179,10 @@ interface AgenticContext {
   readonly floorSummary: string
   readonly counter: Counter
   readonly now: () => number
+  /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class (the floor's ran before). */
+  readonly provesRun: { authz: number; nonAuthz: number }
+  /** The host coverage ledger's frontier facts; `null` when the runtime tracks none. */
+  readonly coverageFacts: CoverageFacts | null
 }
 
 /** What the Root's brief needs beyond the run context. */
@@ -225,29 +237,33 @@ function oracleClassSplit(byOracle: Readonly<Record<string, number>>): OracleCla
   return { authz, nonAuthz }
 }
 
+function untrackedCoverageFacts(counter: Counter): CoverageFacts {
+  counter('root.coverage_facts_untracked')
+  return UNTRACKED_COVERAGE_FACTS
+}
+
 /** The host ledger's frontier rows are `LedgerObligation`s (their seed `kind` and `handlerRef` ride the port row). */
 function isLedgerObligation(o: CoverageObligation): o is LedgerObligation {
   return 'kind' in o && 'handlerRef' in o
 }
 
+type CoverageFacts = Pick<RootOrchestrationHost, 'openFrontier' | 'sourceModulesProgress'>
+
+/** A runtime without a coverage ledger: an empty frontier and `0/0` (the Root counts `root.coverage_facts_untracked`). */
+const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
+  openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
+  sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
+}
+
 /**
- * The Root's per-turn coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open
- * frontier (tier-0 obligations and unattempted `$0` sink-hypothesis leads, frontier order) and inspected / seeded
- * source modules. A runtime that tracks no ledger (or whose summary carries no source-module progress) reports an
- * empty frontier and `0/0`, counted once as `root.coverage_facts_untracked`.
+ * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open frontier (tier-0
+ * obligations and unattempted `$0` sink-hypothesis leads, frontier order) and inspected / seeded source modules —
+ * read per turn by the Root and once at stop for the host summary. `null` when the summary carries no source-module
+ * progress.
  */
-function rootCoverageFacts(
-  srt: MinimalSwarmRuntime,
-  counter: Counter,
-): Pick<RootOrchestrationHost, 'openFrontier' | 'sourceModulesProgress'> {
-  const read = srt.getCoverageSummary?.bind(srt)
-  if (read === undefined || !hasSourceModuleProgress(read())) {
-    counter('root.coverage_facts_untracked')
-    return {
-      openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
-      sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
-    }
-  }
+function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
+  const read = srt.getCoverageSummary.bind(srt)
+  if (!hasSourceModuleProgress(read())) return null
   const full = (): CoverageSummary => {
     const summary = read()
     if (!hasSourceModuleProgress(summary))
@@ -312,7 +328,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     })
     // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before),
     // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
-    const provesRun = { authz: 0, nonAuthz: 0 }
+    const { provesRun } = ctx
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: input => {
@@ -360,7 +376,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         provesRun: () => ({ ...provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
-        ...rootCoverageFacts(srt, counter),
+        ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,
@@ -432,28 +448,62 @@ function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
   }
 }
 
+export interface PersonaAuthNotesBinding {
+  /** Unsubscribe from the run's persona auth health feed (idempotent). */
+  unbind(): void
+  /** Personas whose latest health event (highest generation) is `degraded`. */
+  degradedActive(): number
+}
+
 /**
  * Post ONE host system alert (delivered to every worker's scoped view) per (persona, generation) from the broker's
- * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`); returns the unsubscribe. A runtime
- * without a run id has no feed.
+ * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) and track each persona's latest
+ * health state. A runtime without a run id has no feed.
  */
 export function bindPersonaAuthNotes(
   srt: MinimalSwarmRuntime,
   board: SwarmBoard,
   counter: Counter,
-): () => void {
+): PersonaAuthNotesBinding {
   if (srt.runId === undefined) {
     counter('persona_auth.feed_unbound')
-    return () => undefined
+    return { unbind: () => undefined, degradedActive: () => 0 }
   }
   const posted = new Set<string>()
-  return personaAuthHealthFeed.subscribe(srt.runId, event => {
+  const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
+  const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
     const key = `${event.kind}\0${event.persona}\0${event.generation}`
     if (posted.has(key)) return
     posted.add(key)
+    const prior = latest.get(event.persona)
+    if (prior === undefined || event.generation >= prior.generation)
+      latest.set(event.persona, { generation: event.generation, kind: event.kind })
     counter(`persona_auth.${event.kind}`)
     board.postSystemAlert(HOST_ID, renderPersonaAuthNote(event))
   })
+  return {
+    unbind: () => {
+      unbind()
+      posted.clear()
+    },
+    degradedActive: () => [...latest.values()].filter(s => s.kind === 'degraded').length,
+  }
+}
+
+/** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */
+function terminalFacts(
+  provesRun: { readonly authz: number; readonly nonAuthz: number },
+  coverage: CoverageFacts | null,
+  authNotes: PersonaAuthNotesBinding,
+): HostRunTerminalFacts {
+  const frontier = (coverage ?? UNTRACKED_COVERAGE_FACTS).openFrontier()
+  return {
+    provesAuthz: provesRun.authz,
+    provesNonAuthz: provesRun.nonAuthz,
+    unprobedSinkLeads: frontier.unprobedSinkLeads.length,
+    tier0Open: frontier.tier0Open.length,
+    personaAuthDegradedActive: authNotes.degradedActive(),
+  }
 }
 
 function reconcile(board: SwarmBoard, ledger: SwarmRunLedger): Error[] {
@@ -478,14 +528,17 @@ async function runCodingSwarmCoordinator(
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
   facts.observeBoard(board)
-  const unbindAuthNotes = bindPersonaAuthNotes(srt, board, counter)
+  const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
   const gate = new RunStopGate(hostRt, cfg, now)
   const failures: unknown[] = []
   const upstreamAbort = () => gate.stop('upstream_aborted')
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
-  let stopReason = 'engine_error'
+  const provesRun = { authz: 0, nonAuthz: 0 }
+  const coverageFacts = coverageFactsOf(srt)
+  let bodyCompleted = false
+  let summaryError: unknown = null
   let accepted: TerminalDisposition | null = null
   try {
     const floor = await runSwarmDeterministicFloor({
@@ -507,11 +560,11 @@ async function runCodingSwarmCoordinator(
     board.postNote(FLOOR_ID, floorSummary)
     if (llm === null) counter('no_llm_floor_only')
     else {
-      const ctx = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      accepted = await runAgentic(ctx)
+      const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
+      accepted = await runAgentic({ ...shared, provesRun, coverageFacts })
     }
     failures.push(...reconcile(board, ledger))
-    stopReason = gate.first ?? (llm === null ? 'floor_complete' : 'finished')
+    bodyCompleted = true
     if (failures.length > 0) {
       const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
       throw new AggregateError(
@@ -521,16 +574,35 @@ async function runCodingSwarmCoordinator(
     }
   } finally {
     cfg.signal?.removeEventListener('abort', upstreamAbort)
-    if (failures.length > 0) stopReason = gate.first ?? 'engine_error'
-    counter(`stop.${stopReason}`)
+    // ONE stop reason on every exit path: the gate's first trip, else how the body ended.
+    const failed = !bodyCompleted || failures.length > 0
+    const stopReason =
+      gate.first ?? (failed ? 'engine_error' : llm === null ? 'floor_complete' : 'finished')
+    hostRt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
     const disposition = terminalDisposition(accepted, gate.first)
     hostRt.telemetry.recordCounter(`${TERMINAL_DISPOSITION_COUNTER_PREFIX}${disposition}`, 1)
     gate.stop('run_end')
-    await hostRt.transcript?.flush()
-    facts.emitHostSummary(hostRt.telemetry, { distinct2xxOps: ledger.ok2xxOps.size, stopReason })
-    unbindAuthNotes()
-    board.dispose()
+    // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
+    try {
+      const terminal = terminalFacts(provesRun, coverageFacts, authNotes)
+      facts.emitHostSummary(hostRt.telemetry, {
+        distinct2xxOps: ledger.ok2xxOps.size,
+        stopReason,
+        terminal,
+      })
+    } catch (err) {
+      counter('host_summary.emit_failed')
+      summaryError = err
+    }
+    try {
+      await hostRt.transcript.flush()
+    } finally {
+      authNotes.unbind()
+      board.dispose()
+    }
   }
+  // A summary failure on an otherwise clean exit fails the run closed (a body failure already propagated above).
+  if (summaryError !== null) throw summaryError
   const role = roleMeter.snapshot()
   const b = role.roleBreakdown
   counter('role.coordinator_calls', b.coordinatorCalls)

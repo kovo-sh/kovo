@@ -175,7 +175,7 @@ describe('scope policy and admission (formerly v6-scope)', () => {
   })
 
   test('v6 scope: prod_readonly blocks mutations but permits verified read-only GraphQL', () => {
-    const scope = policy()
+    const scope = policy({ confirmedGraphqlEndpoints: ['/graphql'] })
     assert.equal(evaluateScopeRequest(scope, { origin: appOrigin, method: 'GET', pathAndQuery: '/items' }).allowed, true)
     const mutation = evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/api/items', body: '{"name":"x"}',
@@ -184,10 +184,15 @@ describe('scope policy and admission (formerly v6-scope)', () => {
     assert.equal(mutation.code, 'readonly_environment')
 
     const queryBody = '{"query":"query Viewer { viewer { id } }","variables":{}}'
-    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), true)
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody, undefined, { confirmedEndpoints: ['/graphql'] }), true)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
     }).allowed, true)
+    // Cold start: without a host-confirmed endpoint the same read is a write.
+    assert.equal(isVerifiedReadOnlyGraphqlQuery('/graphql', queryBody), false)
+    assert.equal(evaluateScopeRequest(policy(), {
+      origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: queryBody,
+    }).allowed, false)
     assert.equal(evaluateScopeRequest(scope, {
       origin: appOrigin, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"mutation { nuke }"}',
     }).allowed, false)
@@ -1197,7 +1202,8 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.equal(isReadOnlyGraphqlOperation('{"mutation":"DeleteUser","variables":{}}'), false)
       assert.equal(isReadOnlyGraphqlOperation('[{"query":"query A { a }"},{"query":"mutation B { b }"}]'), false)
       const rpcUrl = new URL('https://app.example/rpc')
-      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.list","params":{}}' }), true)
+      // A JSON-RPC POST is never read-only, whatever its method name (read-ness is the HTTP method).
+      assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.list","params":{}}' }), false)
       assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"jsonrpc":"2.0","method":"users.delete","params":{}}' }), false)
       assert.equal(isReadOnlyProtocolPost({ url: rpcUrl, body: '{"method":"billing.charge","id":1}' }), false)
     })
@@ -1343,8 +1349,9 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'ftp://proxy.example' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'not a url' }), TransportConfigError)
     assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'http://' }), TransportConfigError)
-    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://user:pass@proxy.example:1081' })
-    assert.equal(proxy.proxy?.protocol, 'socks5h:')
+    assert.throws(() => resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5h://proxy.example:1081' }), TransportConfigError)
+    const proxy = resolveTransportConfig({ KOVO_EGRESS_PROXY: 'socks5://user:pass@proxy.example:1081' })
+    assert.equal(proxy.proxy?.protocol, 'socks5:')
     assert.equal(proxy.proxy?.port, 1081)
     assert.ok(proxy.proxy?.authorization?.startsWith('Basic '))
 
@@ -1845,7 +1852,12 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     const session = await WebSocketSession.connect(
       new URL(`ws://127.0.0.1:${port}/socket`),
       localAddr,
-      { cookie: 'sid=v6-session', headers: { Origin: `http://127.0.0.1:${port}` }, timeoutMs: 5_000 },
+      {
+        egress: { proxy: null, mtls: null },
+        cookie: 'sid=v6-session',
+        headers: { Origin: `http://127.0.0.1:${port}` },
+        timeoutMs: 5_000,
+      },
     )
     t.after(() => session.close())
     assert.equal(session.handshake.accepted, true)
@@ -1862,31 +1874,18 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.deepEqual(json, { next: true })
 
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      // Opt-in broker wiring: turns are ignored unless wsSessionEnabled is set.
-      const brokerDefault = new RequestBroker({ resolve: async () => [localAddr], transportConfig: { http2: false } })
-      const brokerOptIn = new RequestBroker({
-        resolve: async () => [localAddr],
-        transportConfig: { http2: false },
-        wsSessionEnabled: true,
-      })
-      t.after(() => { brokerDefault.closeTransport(); brokerOptIn.closeTransport() })
-      const grant = labGrant(`http://127.0.0.1:${port}`)
-      // Without opt-in the legacy probe path runs (and simply sees the handshake + no turns).
-      const legacy = await brokerDefault.probeWebsocket(
-        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket', turns: [{ send: 'hi', awaitMessages: 1 }] },
-        grant,
+      // The broker's one-shot probe rides the same session: continuations reassemble across the interleaved ping.
+      const broker = new RequestBroker({ resolve: async () => [localAddr], transportConfig: { http2: false } })
+      t.after(() => broker.closeTransport())
+      const probe = await broker.probeWebsocket(
+        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket' },
+        labGrant(`http://127.0.0.1:${port}`),
         AbortSignal.timeout(10_000),
       )
-      assert.equal(legacy.connected, true)
-      // With opt-in the turn-aware session path runs.
-      const optIn = await brokerOptIn.probeWebsocket(
-        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket', turns: [{ awaitMessages: 1 }] },
-        grant,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(optIn.connected, true)
-      assert.ok(optIn.receivedFrames >= 1)
-      assert.match(optIn.frames.find(frame => frame.direction === 'received')?.data ?? '', /hello world/)
+      assert.equal(probe.connected, true)
+      assert.equal(probe.error, null)
+      const received = probe.frames.filter(frame => frame.direction === 'received').map(frame => frame.data)
+      assert.deepEqual(received, ['hello world', '{"next":true}'])
     })
   })
 })

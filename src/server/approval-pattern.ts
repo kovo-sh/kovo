@@ -230,9 +230,8 @@ export function deriveOperatorPrefixPattern(pathAndQuery: string): string | null
 // Queue UI so enforcement and operator consent copy can never drift apart.
 // ---------------------------------------------------------------------------
 
-const LEASE_JSONRPC_READ_METHOD_RE =
-  /^(?:[a-z][a-z0-9_-]*[./:])?(?:get|list|read|find|fetch|query|search|describe|inspect|show|view|check|ping|health|status|version|info|echo)(?:[A-Z_].*)?$/
-const LEASE_JSONRPC_DESTRUCTIVE_METHOD_RE =
+/** Sole JSON-RPC destructive-method verb list, shared by lease eligibility and admission classification. */
+export const JSONRPC_DESTRUCTIVE_METHOD_RE =
   /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
 
 const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
@@ -402,10 +401,11 @@ function isGraphqlMutationBodyForLease(
   return false
 }
 
+/** Lease-side JSON-RPC envelope parse; like admission, a method name never proves a read. */
 function classifyJsonRpcForLease(
   body: string | null | undefined,
   headers?: Record<string, string>,
-): 'none' | 'read' | 'mutation' | 'destructive' | 'malformed' {
+): 'none' | 'mutation' | 'destructive' | 'malformed' {
   const trimmed = (body ?? '').trim()
   if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[') || trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'none'
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
@@ -423,16 +423,13 @@ function classifyJsonRpcForLease(
   if (!items.some(item => Boolean(item && typeof item === 'object' && !Array.isArray(item) && 'jsonrpc' in (item as Record<string, unknown>)))) {
     return 'none'
   }
-  let hasMutation = false
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return 'malformed'
     const rec = item as Record<string, unknown>
     if (rec.jsonrpc !== '2.0' || typeof rec.method !== 'string' || !rec.method.trim()) return 'malformed'
-    const rpcMethod = rec.method.trim()
-    if (LEASE_JSONRPC_DESTRUCTIVE_METHOD_RE.test(rpcMethod)) return 'destructive'
-    if (!LEASE_JSONRPC_READ_METHOD_RE.test(rpcMethod)) hasMutation = true
+    if (JSONRPC_DESTRUCTIVE_METHOD_RE.test(rec.method.trim())) return 'destructive'
   }
-  return hasMutation ? 'mutation' : 'read'
+  return 'mutation'
 }
 
 /**
@@ -506,7 +503,6 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     input.mutationKind === 'jsonrpc_destructive' ? 'destructive'
     : input.mutationKind === 'jsonrpc_malformed' ? 'malformed'
     : input.mutationKind === 'jsonrpc_mutation' ? 'mutation'
-    : input.mutationKind === 'jsonrpc_read_method' ? 'read'
     : classifyJsonRpcForLease(input.body ?? null, input.headers)
 
   const graphqlMutation =

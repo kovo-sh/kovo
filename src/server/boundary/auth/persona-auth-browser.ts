@@ -20,11 +20,7 @@ import {
   revokePersona,
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
-import {
-  BrowserSessionRefreshBlockedError,
-  isVerifyPathModifiedByRun,
-  refreshBrowserSession,
-} from './browser-session-auth.ts'
+import { BrowserSessionRefreshBlockedError, refreshBrowserSession } from './browser-session-auth.ts'
 import { CAPTCHA_PATTERN } from './persona-auth-tokens.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -237,26 +233,8 @@ export async function browserSessionLoginStrategy(
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
   const allowLocalLab = project.environment === 'local-lab' && isLocalLabEnvEnabled()
-  const verifyPath = (() => {
-    if (
-      typeof config.verifyPath === 'string' &&
-      config.verifyPath.startsWith('/') &&
-      !config.verifyPath.startsWith('//')
-    ) {
-      return config.verifyPath
-    }
-    if (config.loginUrl) {
-      try {
-        const u = new URL(config.loginUrl)
-        if (u.origin === targetOrigin && u.pathname.startsWith('/')) {
-          return `${u.pathname}${u.search}`
-        }
-      } catch {
-        // Ignore malformed loginUrl.
-      }
-    }
-    return '/'
-  })()
+  // Resolved per refresh by the refresher from this or the bundle's same-origin calibration URL — never `loginUrl`.
+  const explicitVerifyPath = typeof config.verifyPath === 'string' ? config.verifyPath : undefined
 
   const approvedIdpOrigins = Array.isArray(config.idpOrigins)
     ? [
@@ -299,11 +277,6 @@ export async function browserSessionLoginStrategy(
             approvedIdpOrigins,
             runId,
           )
-          const verifyPathModifiedByRun = isVerifyPathModifiedByRun(
-            verifyPath,
-            targetOrigin,
-            modifiedPaths,
-          )
           const revocationEpoch = personaRevocationEpoch(revocationRunKey, persona.id)
           const refreshed = await refreshBrowserSession({
             storageState: bundle.storageState,
@@ -315,8 +288,10 @@ export async function browserSessionLoginStrategy(
             scopePolicy,
             requireScopePolicy: true,
             modifiedPaths,
-            verifyPathModifiedByRun,
-            verifyPath,
+            // R3-08: `refreshBrowserSessionWith` is the single verify-path owner — it resolves the path (explicit or
+            // same-origin calibration) and matches it against `modifiedPaths`; this caller has no extra signal.
+            verifyPathModifiedByRun: false,
+            ...(explicitVerifyPath !== undefined ? { verifyPath: explicitVerifyPath } : {}),
             loginUrl: config.loginUrl,
             livenessCalibration: bundle.livenessCalibration,
             custodyManifest: bundle.custodyManifest,

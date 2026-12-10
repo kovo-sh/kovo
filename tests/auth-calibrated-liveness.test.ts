@@ -181,10 +181,14 @@ test('anonymous shells must differ from authenticated and catch-all responses', 
   checkParity({ status: 200, body: ANONYMOUS }, 'spa_login_shell')
   checkParity({ status: 200, body: ANONYMOUS }, null, { authenticatedBodyFp: anonymousFp })
   checkParity({ status: 200, body: ANONYMOUS }, null, { spaCatchallFp: anonymousFp })
-  checkParity({ status: 200, body: ANONYMOUS }, null, {
-    verifyPath: '/resume',
-    loginUrl: `${APP}/resume`,
-  })
+  // A verify path that IS the login page can never establish liveness (it renders 2xx for a dead session).
+  assert.deepEqual(
+    classifyLivenessProbe(
+      { status: 200, body: ANONYMOUS },
+      { ...SIGNATURE, verifyPath: '/resume', loginUrl: `${APP}/resume` },
+    ),
+    { status: 'inconclusive', reason: 'incomplete_evidence' },
+  )
 })
 
 test('successful application payloads do not supply typed auth denials', () => {

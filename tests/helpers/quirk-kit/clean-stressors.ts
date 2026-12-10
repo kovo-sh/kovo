@@ -24,6 +24,7 @@ import {
   type WitnessedWireExchange,
 } from '../../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
+import { nestedArmSeq } from '../query-diff-send-order.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -486,7 +487,13 @@ type ArmKey = (typeof ARMS)[number]
 type Q = Record<ArmKey, string>
 const qx = (id: string, query: string, body: unknown): QD.QueryDiffExchange => {
   const res = { status: 200, responseHeaders: J, responseBody: js(body) }
-  return { exchangeId: id, method: 'GET', pathAndQuery: `/api/v1/docs/search?${query}`, ...res }
+  return {
+    exchangeId: id,
+    seq: nestedArmSeq(id),
+    method: 'GET',
+    pathAndQuery: `/api/v1/docs/search?${query}`,
+    ...res,
+  }
 }
 const qd = (q: Q, body: (a: ArmKey) => unknown): QD.QueryDiffInput => {
   const x = (a: ArmKey) => qx(a, q[a], body(a))

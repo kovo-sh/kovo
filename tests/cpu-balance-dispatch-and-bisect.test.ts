@@ -297,7 +297,7 @@ describe('merge-batch bisect placement', () => {
     assert.equal(mb.defaultBisectHosts.length, 0)
   })
 
-  it('runMergeBatch hands the picked hosts to the two bisect halves', async () => {
+  it('runMergeBatch pins solo gates one per fan-out host and a rolling gate to the freed slot host', async () => {
     const root = tmp()
     const repo = join(root, 'repo')
     mkdirSync(repo)
@@ -330,14 +330,15 @@ describe('merge-batch bisect placement', () => {
         kernelReview: () => ({ ok: true }),
         skipSync: true,
         pickBisectHosts: async () => ['kovo-worker-1', 'kovo-worker-2'],
+        pickSoloFanoutHosts: async () => ['kovo-worker-3', 'kovo-worker-4'],
       },
     )
+    // Red batch -> b1 solo on worker-3, b2 solo on worker-4. b1 passes first and lands as-is (gated on the current
+    // base); b2 is then stale and re-gates in a rolling group on worker-3, the slot that just freed. Bisect-half
+    // pinning of a red rolling group: tests/merge-batch-rolling-landing.test.ts.
     assert.deepEqual(
-      calls
-        .filter(c => c.hint !== 'any')
-        .map(c => c.host)
-        .sort(),
-      ['kovo-worker-1', 'kovo-worker-2'],
+      calls.filter(c => c.hint !== 'any').map(c => c.host),
+      ['kovo-worker-3', 'kovo-worker-4', 'kovo-worker-3'],
     )
   })
 })

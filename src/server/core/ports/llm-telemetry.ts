@@ -1,7 +1,7 @@
 /**
- * Canonical LLM signal telemetry vocabulary shared by the production provider path (`runtime/llm/provider*.ts` →
- * `token-telemetry.ts`) and the arena scan runtime (`app/kovo-scan-runtime-*.ts`): one set of counter keys, one
- * finish-bucket enum, and one refusal / empty-response classifier, so prod and arena never drift.
+ * Canonical LLM signal telemetry vocabulary of the production provider path (`runtime/llm/provider*.ts` →
+ * `token-telemetry.ts`), which arena cells share through `runCell`: one set of counter keys, one finish-bucket enum,
+ * and one refusal / empty-response classifier.
  *
  * Finish buckets are normalized wire-protocol enum values (Chat Completions `finish_reason`, Responses
  * `status` / `incomplete_details.reason`, Messages `stop_reason`), never free text.

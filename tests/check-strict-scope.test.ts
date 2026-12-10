@@ -9,8 +9,6 @@ import {
   isWorkerAnalyzersPath,
   runStrictScope,
 } from '../scripts/check-strict-scope.ts'
-import { diffResponse as hostDiffResponse } from '../src/server/core/text/response-diff.ts'
-import { RESPONSE_DIFF_MAX_TOKENS } from '../src/server/run-safety-budgets.ts'
 
 function withFixtureRepo(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-strict-scope-'))
@@ -121,88 +119,5 @@ describe('strict scope down-only ratchet', () => {
       assert.equal(lowered.ok, true)
       assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).files, { 'src/a.ts': 1 })
     })
-  })
-})
-
-describe('host response-diff is the single control-vs-variant diff primitive', () => {
-  const cases: Array<
-    [string, Parameters<typeof hostDiffResponse>[0], Parameters<typeof hostDiffResponse>[1]]
-  > = [
-    ['empty sides', {}, {}],
-    [
-      'spa shell twins',
-      {
-        status: 200,
-        body: '<html><div id="root">App shell loading</div></html>',
-        mediaType: 'text/html',
-      },
-      {
-        status: 200,
-        body: '<html><div id="root">App shell loading</div></html>',
-        mediaType: 'text/html; charset=utf-8',
-      },
-    ],
-    [
-      'status + media change',
-      { status: 404, body: 'not found here', mediaType: 'text/plain' },
-      { status: 200, body: '{"items":[{"name":"widget"}]}', mediaType: 'application/json' },
-    ],
-    [
-      'partial overlap',
-      { status: 200, body: 'alpha beta gamma delta', mediaType: 'text/html' },
-      { status: 200, body: 'alpha beta epsilon zeta theta', mediaType: 'text/html' },
-    ],
-  ]
-  const expected: Record<string, Partial<ReturnType<typeof hostDiffResponse>>> = {
-    'empty sides': {
-      statusChanged: false,
-      tokenSimilarity: 1,
-      likelySpaCatchall: false,
-      lengthDelta: 0,
-    },
-    'spa shell twins': {
-      statusChanged: false,
-      mediaTypeChanged: true,
-      tokenSimilarity: 1,
-      likelySpaCatchall: true,
-    },
-    'status + media change': {
-      statusChanged: true,
-      controlStatus: 404,
-      probeStatus: 200,
-      likelySpaCatchall: false,
-    },
-    'partial overlap': { tokenSimilarity: 0.2857, likelySpaCatchall: false },
-  }
-  for (const [name, control, probe] of cases) {
-    test(name, () => {
-      const host = hostDiffResponse(control, probe)
-      assert.deepEqual({ ...host, ...expected[name] }, host)
-      assert.equal(host.truncated, false)
-    })
-  }
-
-  test('token ceiling is registered and over-ceiling sides report truncated (never silent)', () => {
-    const words = (count: number, prefix: string) =>
-      Array.from({ length: count }, (_, index) => `${prefix}${index}`).join(' ')
-    const atCeiling = {
-      status: 200,
-      body: words(RESPONSE_DIFF_MAX_TOKENS, 'tok'),
-      mediaType: 'text/html',
-    }
-    const overCeiling = {
-      status: 200,
-      body: `${atCeiling.body} ${words(50, 'tail')}`,
-      mediaType: 'text/html',
-    }
-    for (const [control, probe, truncated] of [
-      [atCeiling, atCeiling, false],
-      [atCeiling, overCeiling, true],
-      [overCeiling, atCeiling, true],
-    ] as const) {
-      const host = hostDiffResponse(control, probe)
-      assert.equal(host.truncated, truncated)
-    }
-    assert.equal(hostDiffResponse(atCeiling, overCeiling).tokenSimilarity, 1)
   })
 })

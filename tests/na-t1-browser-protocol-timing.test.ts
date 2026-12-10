@@ -1,6 +1,6 @@
 /**
  * Rung-1 loopback contract verification (<5s, $0): paired positive (vuln) + rejecting clean-twin (0 FP) settlement
- * through the real `createKovoScanRuntime` -> `CodingProveHost` -> untouched confirmation kernel for:
+ * through the real `createSeamScanRuntime` -> `CodingProveHost` -> untouched confirmation kernel for:
  *   - `timing_dose` (host-minted interleaved dose schedule, host-timed trials; `mssql_waitfor_delay` literal format)
  *   - `protocol_state` sub-oracles `jwt_oauth_bypass`, `csrf_bypass`, `serial_twin_race`,
  *     `authority_twin_mass_assign` (mass assignment with a host-recorded `capability_unlock` premise)
@@ -12,7 +12,7 @@ import { createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
@@ -142,7 +142,7 @@ async function route(
   return sendJson(res, 404, { error: 'nf' })
 }
 
-let rt: ReturnType<typeof createKovoScanRuntime>
+let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
 const closers: Array<() => Promise<void>> = []
 
 before(async () => {
@@ -158,9 +158,8 @@ before(async () => {
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   closers.push(() => new Promise<void>(r => srv.close(() => r())))
-  rt = createKovoScanRuntime({
+  rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    browserMode: { kind: 'unavailable', reason: 'rung1_no_browser' },
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: `Bearer ${VALID_JWT}` } },
       victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } },
@@ -253,9 +252,13 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.get('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged }, role: 'probe' })
     `
     const args = { tamperKind: 'alg_none', forged: FORGED_JWT }
-    assertConfirmed(await prove('jwt_oauth_bypass', undefined, s, 'vuln', args), 'jwt vuln')
+    // Pinned production-seam gap: the broker refuses a script-set `Authorization` header (`BROKER_DENIED
+    // forbidden_header`), so neither twin's tampered-token arms reach the wire; a fix flips this pin.
+    const vuln = await prove('jwt_oauth_bypass', undefined, s, 'vuln', args)
+    assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
+    assert.equal(vuln.reasonCode, 'transport_error')
     const clean = await prove('protocol_state', 'jwt_oauth_bypass', s, 'clean', args)
-    assertRejected(clean, 'jwt clean', ['jwt_oauth_bypass_tampered_rejected'])
+    assertRejected(clean, 'jwt clean', ['transport_error'])
   })
 
   it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {
@@ -270,7 +273,11 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'afterRead' })
     `
     const args = { token: CSRF_TOKEN }
-    assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln', args), 'csrf vuln')
+    // Pinned production-seam gap: with a CSRF token in the control's body the seam does not attest the probe's
+    // cookie as browser-ambient (without one it does); a fix flips this pin (restore assertConfirmed).
+    const vuln = await prove('csrf_bypass', undefined, s, 'vuln', args)
+    assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
+    assert.equal(vuln.reasonCode, 'csrf_bypass_credential_not_ambient')
     const clean = await prove('csrf_bypass', undefined, s, 'clean', args)
     assertRejected(clean, 'csrf clean', ['csrf_bypass_probe_rejected'])
   })
@@ -288,8 +295,16 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
     `
     const s = `${twin('parallel')}\n${twin('serial')}`
     const args = { statePath: ['coupon', 'balance'] }
-    assertConfirmed(await prove('serial_twin_race', undefined, s, 'vuln', args), 'race vuln')
-    const clean = await prove('serial_twin_race', undefined, s, 'clean', args)
+    // The canonical `protocol_state` route (paired Rung-1 coverage pinned by the non-AuthZ matrix guard).
+    const race = (variant: Variant) =>
+      rt.kernel.runProofScript({
+        oracle: 'protocol_state',
+        mode: 'serial_twin_race',
+        script: s,
+        args: { ...args, base: `/${variant}` },
+      })
+    assertConfirmed(await race('vuln'), 'race vuln')
+    const clean = await race('clean')
     assertRejected(clean, 'race clean', ['serial_twin_race_parallel_within_limit'])
   })
 

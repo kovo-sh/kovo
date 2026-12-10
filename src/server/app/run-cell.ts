@@ -319,11 +319,16 @@ function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
 }
 
 /** The runtime `runCodingSwarmOnSeam` hands the engine: always the seam bridge's (fail closed otherwise). */
-type SeamCellRuntime = CellRuntime & Pick<SeamCodingSwarmRuntime, 'kernel' | 'coverage'>
+type SeamCellRuntime = CellRuntime &
+  Pick<SeamCodingSwarmRuntime, 'kernel' | 'coverage' | 'seedCoverageFromProjection'>
 
 function seamRuntimeOf(rt: CellRuntime): SeamCellRuntime {
-  const { kernel, coverage } = rt as Partial<SeamCellRuntime>
-  if (typeof kernel?.liveCounters !== 'function' || typeof coverage?.exportSnapshot !== 'function')
+  const { kernel, coverage, seedCoverageFromProjection } = rt as Partial<SeamCellRuntime>
+  if (
+    typeof kernel?.liveCounters !== 'function' ||
+    typeof coverage?.exportSnapshot !== 'function' ||
+    typeof seedCoverageFromProjection !== 'function'
+  )
     throw new Error('runCell: the engine runtime is not the seam bridge runtime')
   return rt as SeamCellRuntime
 }
@@ -430,7 +435,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       if (resume) coverageResumed = resumeCellCoverage(seamRt.coverage, resume)
       opts.onLiveCountersReady?.(() => settled ?? read('running'))
       if (opts.surfaceOutDir !== undefined) {
-        const projection = await projectCellSurface(opts.surfaceOutDir, opts, cell, rt)
+        // Adapter parity (`projectSurface`): the projected static layers + wire templates seed the coverage ledger.
+        const projection = seamRt.seedCoverageFromProjection(
+          await projectCellSurface(opts.surfaceOutDir, opts, cell, rt),
+        )
         surface = { kind: 'projected', projection }
       }
       const bound = bindCellLlm(rt, opts.llm)
@@ -438,7 +446,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
         return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
       } finally {
         // `runCodingSwarmOnSeam` closes the bridge (disposing the ledger) right after this returns: read it now.
-        coverageSummary = rt.getCoverageSummary?.() ?? null
+        coverageSummary = rt.getCoverageSummary()
         coverageSnapshot = seamRt.coverage.exportSnapshot()
         settled = read('settled')
       }

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Mode = 'public_route' | 'auth_required'
 
@@ -56,7 +56,7 @@ async function startFixture(mode: Mode) {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
     personas: {
       victim: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

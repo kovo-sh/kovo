@@ -55,7 +55,6 @@ const SEAM_COUNTERS = [
   'seam.frontier.resumed',
   'seam.coverage_summary.persisted',
   'seam.canary.detached',
-  'seam.credprov.instances',
   'seam.breaker.observed',
   'seam.session.closed',
   'seam.scope.registered',
@@ -76,6 +75,7 @@ const SEAM_COUNTERS = [
   'swarm.sibling_sweep.spawned',
   // C19 W1 review-lead escrow seam edges (C19-E1..E7).
   'seam.lead.tapped',
+  'seam.lead.kis_unbound',
   'seam.lead.flushed',
   'seam.lead.evaluated',
   'seam.lead.admitted',
@@ -298,7 +298,6 @@ interface RunGraphBindings {
   readonly quarantine: unknown
   readonly coverageRecorder: unknown
   readonly canaryRegistry: unknown
-  readonly credentialProvenance: unknown
   readonly originBudgetBreaker: unknown
   readonly personaLedger: unknown
   readonly frontierStore: unknown
@@ -324,7 +323,6 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly priorQuarantine: (run: T['run']) => readonly T['quarantine'][]
   readonly recordCoverage: T['coverageRecorder']
   readonly canaryRegistry: T['canaryRegistry']
-  readonly credentialProvenance: T['credentialProvenance']
   readonly originBudgetBreaker: T['originBudgetBreaker']
   readonly personaLedger: T['personaLedger']
   readonly frontierStore: T['frontierStore']

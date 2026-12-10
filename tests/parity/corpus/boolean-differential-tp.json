@@ -111,22 +111,6 @@
       "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
     },
     {
-      "id": "ctl2",
-      "arm": "control",
-      "role": "control",
-      "booleanPairArm": "true",
-      "booleanPairRound": 2,
-      "method": "GET",
-      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2",
-      "persona": null,
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
-    },
-    {
       "id": "prb2",
       "arm": "probe",
       "role": "probe",
@@ -141,6 +125,22 @@
         "content-type": "application/json"
       },
       "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
     }
   ],
   "proofReceipt": {

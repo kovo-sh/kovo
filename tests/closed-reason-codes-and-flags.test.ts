@@ -118,11 +118,21 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   test('every spec flag is a flag the parser accepts (and includes --hypothesis)', () => {
     assert.ok(flags.includes('hypothesis'))
     for (const f of flags) {
-      const argv = f === 'prove' ? ['--prove', 'x'] : ['--prove', 'x', `--${f}`, ...sampleOf(f)]
-      const parsed = parseKovoRunArgv(argv)
-      assert.equal(typeof parsed, 'object', `--${f} rejected: ${String(parsed)}`)
+      const flagArgv = f === 'prove' ? [] : [`--${f}`, ...sampleOf(f)]
+      // A flag is accepted in prove mode or (explore-only switches like --json) in explore mode.
+      const prove = parseKovoRunArgv(['--prove', 'x', ...flagArgv])
+      const explore = f === 'prove' ? prove : parseKovoRunArgv(flagArgv)
+      const ok = typeof prove === 'object' || typeof explore === 'object'
+      assert.ok(ok, `--${f} rejected: ${String(prove)} / ${String(explore)}`)
     }
     assert.equal(typeof parseKovoRunArgv(['--prove', 'x', '--not-a-flag', 'v']), 'string')
+  })
+
+  test('--json is explore-only: accepted without --prove, refused with it', () => {
+    assert.equal(typeof parseKovoRunArgv(['--json']), 'object')
+    const refused = parseKovoRunArgv(['--prove', 'x', '--json'])
+    assert.equal(typeof refused, 'string')
+    assert.ok((refused as string).includes('only valid for explore runs'))
   })
 
   test('every flag appears in renderKovoRunUsage() and the offered bash tool description', () => {

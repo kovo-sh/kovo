@@ -432,8 +432,8 @@ test('R3-H-2: prove.differential emits NO plaintext stableDelta fragments, hashe
   // 1) Differential between a literal value and a reflected sealed value:
   //    ZERO lowercased/punctuation-split plaintext fragments of VAULT_SECRET_A may appear anywhere!
   const diff1 = await rpcCall(rpc, 'prove.differential', {
-    control: `/api/echo?x=public_plain_word`,
-    variant: `/api/echo?x=${hA}`,
+    control: { path: `/api/echo?x=public_plain_word` },
+    variant: { path: `/api/echo?x=${hA}` },
     mode: 'boolean',
     rounds: 2,
   })
@@ -467,8 +467,8 @@ test('R3-H-2: prove.differential emits NO plaintext stableDelta fragments, hashe
 
   // 2) Differential between two reflected sealed vault secrets: normalized scrubbed bodies are identical -> ok: false!
   const diff2 = await rpcCall(rpc, 'prove.differential', {
-    control: `/api/echo?x=${hA}`,
-    variant: `/api/echo?x=${hB}`,
+    control: { path: `/api/echo?x=${hA}` },
+    variant: { path: `/api/echo?x=${hB}` },
     mode: 'boolean',
     rounds: 2,
   })
@@ -743,26 +743,27 @@ test('R3-C-4: prove.differential rejects mismatched boolean base values (integer
   // 1) Integer-coercion bypass attempt (baseline=1, true='1 AND 1=1', false='999 AND 1=2')
   //    MUST be rejected BEFORE sending any HTTP traffic!
   const forgeAttempt = await rpcCall(rpc, 'prove.differential', {
-    baseline: '/api/coerce?id=1',
-    control: '/api/coerce?id=1%20AND%201%3D1',
-    variant: '/api/coerce?id=999%20AND%201%3D2',
+    baseline: { path: '/api/coerce?id=1' },
+    control: { path: '/api/coerce?id=1%20AND%201%3D1' },
+    variant: { path: '/api/coerce?id=999%20AND%201%3D2' },
     mode: 'boolean',
     rounds: 2,
   })
   assert.equal(forgeAttempt.ok, true)
   const forgeOut = forgeAttempt.result as { ok: boolean; rejectedBy: string; missingEvidence: string[] }
   assert.equal(forgeOut.ok, false, 'mismatched boolean base values (1 vs 999) MUST be rejected')
-  assert.equal(forgeOut.rejectedBy, 'boolean_base_mismatch')
-  assert.ok(forgeOut.missingEvidence.includes('boolean_base_value_parity'))
+  assert.equal(forgeOut.rejectedBy, 'invalid_prove_args')
+  assert.deepEqual(forgeOut.missingEvidence, ['canonical_prove_args'])
+  assert.match((forgeOut as unknown as { reason: string }).reason, /boolean base parity/)
   assert.equal(coerceHits, 0, 'mismatched base values must fail closed before issuing traffic')
 
   // 2) Host-minted boolean pair against integer-coercing SAFE endpoint: all 3 arms share base='1' -> identical 200 -> rejected!
   const safeHostPair = await rpcCall(rpc, 'prove.differential', {
     booleanBase: '1',
     booleanStyle: 'numeric',
-    baseline: '/api/coerce?id={{boolBase}}',
-    control: '/api/coerce?id={{boolTrue}}',
-    variant: '/api/coerce?id={{boolFalse}}',
+    baseline: { path: '/api/coerce?id={{boolBase}}' },
+    control: { path: '/api/coerce?id={{boolTrue}}' },
+    variant: { path: '/api/coerce?id={{boolFalse}}' },
     mode: 'boolean',
     rounds: 2,
   })
@@ -776,9 +777,9 @@ test('R3-C-4: prove.differential rejects mismatched boolean base values (integer
   const vulnHostPair = await rpcCall(rpc, 'prove.differential', {
     booleanBase: '1',
     booleanStyle: 'numeric',
-    baseline: '/api/sqli-bool?id={{boolBase}}',
-    control: '/api/sqli-bool?id={{boolTrue}}',
-    variant: '/api/sqli-bool?id={{boolFalse}}',
+    baseline: { path: '/api/sqli-bool?id={{boolBase}}' },
+    control: { path: '/api/sqli-bool?id={{boolTrue}}' },
+    variant: { path: '/api/sqli-bool?id={{boolFalse}}' },
     mode: 'boolean',
     rounds: 2,
   })

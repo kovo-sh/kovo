@@ -3,7 +3,7 @@
  *   - `--args '<json>'` forwarding (explore + prove), `--dry-run` switch grammar;
  *   - `kovo-run --help` / `--oracle <id> --help` rendered from `ORACLE_SPEC_REGISTRY` in <5ms (no host call);
  *   - first-miss zero-turn recipe card (once per (oracle, mode) per session);
- *   - loopback: a real worker session over the real hosted runtime (`createKovoScanRuntime` -> `CodingProveHost`)
+ *   - loopback: a real worker session over the real hosted runtime (`createSeamScanRuntime` -> `CodingProveHost`)
  *     against one 127.0.0.1 app: `--args` reaches `kovo.args`, `--dry-run` sends 0 requests and never settles,
  *     `--help` never reaches the kernel;
  *   - `/kovo-sdk`: every shared plane carries `kovo-sdk/`, the worker backend mounts it read-only with `KOVO_SDK`,
@@ -17,7 +17,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   KOVO_SDK_DOCS,
@@ -62,9 +62,10 @@ describe('kovo-run --args / --dry-run grammar', () => {
     assert.deepEqual(parseKovoRunArgv(['--args', '{"base":"/v","n":2}']), {
       args: { base: '/v', n: 2 },
       dryRun: false,
+      json: false,
     })
     const prove = parseKovoRunArgv(['--prove', 'bola', '--dry-run', '--args={"k":[1]}'])
-    assert.deepEqual(prove, { prove: 'bola', args: { k: [1] }, dryRun: true })
+    assert.deepEqual(prove, { prove: 'bola', args: { k: [1] }, dryRun: true, json: false })
     for (const [argv, why] of [
       [['--args', '[1,2]'], /must be one JSON object.*an array/],
       [['--args', 'null'], /got null/],
@@ -162,7 +163,7 @@ describe('first-miss zero-turn recipe card', () => {
     assert.equal(ready.exitCode, 0)
     assert.equal((JSON.parse(ready.text) as { ready: boolean }).ready, true)
     const gaps = renderProveRun(req, out('dry_run_contract_gaps'), new KovoRunRecipeCards())
-    assert.equal(gaps.exitCode, 1)
+    assert.equal(gaps.exitCode, 2, 'contract gaps are a preflight refusal: 0 requests sent')
     assert.match(gaps.recipe ?? '', /--prove cross_tenant_read --mode read/)
   })
 })
@@ -187,9 +188,8 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
   after(() => close())
 
   it('--help never reaches the kernel, --args reaches kovo.args, --dry-run sends nothing', async () => {
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target,
-      browserMode: { kind: 'unavailable', reason: 'rung1_no_browser' },
       personas: {
         alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-1' } },
       },
@@ -248,7 +248,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       assert.match(exploreOut!, /return: "\/fixture-a"/)
       const sentByExplore = sends
       assert.equal(sentByExplore, 0, 'the explore script returned without a request')
-      assert.match(dryOut!, /^exit=[01]\n/)
+      assert.match(dryOut!, /^exit=[02]\n/)
       const dry = JSON.parse(dryOut!.slice(dryOut!.indexOf('\n') + 1)) as {
         dryRun: boolean
         checklist: string[]
@@ -259,7 +259,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       const counters = rt.counters()
       assert.equal(counters['kernel.prove_calls'] ?? 0, 0, 'a dry run is not a kernel prove call')
     } finally {
-      rt.dispose()
+      await rt.dispose()
     }
   })
 })

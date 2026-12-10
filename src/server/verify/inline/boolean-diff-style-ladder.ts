@@ -22,7 +22,7 @@ import {
   type BooleanArmParityResult,
   type BooleanParityDefect,
 } from './boolean-diff-arm-normalizer.ts'
-import { checkBaselineArmIdentityParity } from './boolean-diff-placeholder-shaping.ts'
+import { checkBaselineArmIdentityParity } from './boolean-diff-base-inference.ts'
 import { BOOLEAN_DIFF_STYLE_CATALOG } from './boolean-diff-style-catalog.ts'
 import {
   armPersonaOf,
@@ -38,13 +38,6 @@ import {
   type DifferentialRoundStop,
 } from './differential-arg-shaping.ts'
 import {
-  custodyExchangeOf,
-  dispatchNonAuthzCustody,
-  queryDiffCustodyRequest,
-  queryDiffVulnClassOf,
-} from './non-authz-dispatch.ts'
-import {
-  bindDifferentialExchangeStamp,
   checkArmIdentityParity,
   hostAssignedStamp,
   normalizeArmTarget,
@@ -108,23 +101,50 @@ export function normalizeBooleanStyleArg(raw: unknown): BooleanStyleArgParse {
   }
 }
 
+/** One round's arms; a host-pair boolean round carries the pair minted for that round alone. */
+export interface DifferentialRoundArms {
+  readonly booleanPair: HostMintedBooleanPairChallenge | null
+  readonly baselineArgs: Record<string, unknown> | null
+  readonly controlArgs: Record<string, unknown>
+  readonly variantArgs: Record<string, unknown>
+}
+
+export type DifferentialRoundMint =
+  | { readonly ok: true; readonly arms: DifferentialRoundArms }
+  | { readonly ok: false; readonly response: Record<string, unknown> }
+
 export interface PreparedDifferentialPlan {
   readonly mode: 'boolean' | 'timing'
-  readonly booleanPair: HostMintedBooleanPairChallenge | null
   readonly timingChallenge: HostMintedTimingChallenge | null
   readonly boolParity: BooleanArmParityResult | null
-  readonly baseControlArgs: Record<string, unknown>
-  readonly baseVariantArgs: Record<string, unknown>
-  readonly baseBaselineArgs: Record<string, unknown> | null
   readonly differingParam: string
   readonly controlBoolArm: 'true' | 'false'
   readonly variantBoolArm: 'true' | 'false'
   readonly targetBind: ReturnType<typeof targetBindingFromArgs>
+  readonly armPersona: string | null
   readonly booleanPairResolution?: BooleanPairResolution
-  readonly seedBaseline?: ProveHttpExchangeResult | null
-  readonly seedControl?: ProveHttpExchangeResult
-  readonly seedVariant?: ProveHttpExchangeResult
-  readonly startRound: number
+  /**
+   * Arms for the next round, called once per round. Host-pair boolean plans mint fresh operands on every call so no
+   * request operand repeats across rounds; style-ladder probe exchanges are never recycled as round custody.
+   */
+  readonly mintRound: () => DifferentialRoundMint
+}
+
+/** Round arms for plans without a host boolean pair (timing / caller-supplied boolean arms; fail closed downstream). */
+export function fixedRoundArms(
+  baselineArgs: Record<string, unknown> | null,
+  controlArgs: Record<string, unknown>,
+  variantArgs: Record<string, unknown>,
+): () => DifferentialRoundMint {
+  return () => ({
+    ok: true,
+    arms: {
+      booleanPair: null,
+      baselineArgs: baselineArgs ? { ...baselineArgs } : null,
+      controlArgs: { ...controlArgs },
+      variantArgs: { ...variantArgs },
+    },
+  })
 }
 
 export function rejectDifferential(
@@ -286,14 +306,22 @@ export function checkTranscriptPrivilegedPersona(
   return response
 }
 
-export function prepareBooleanCandidate(
+interface RenderedBooleanCandidate {
+  readonly arms: DifferentialRoundArms
+  readonly boolParity: BooleanArmParityResult
+  readonly differingParam: string
+  readonly controlBoolArm: 'true' | 'false'
+}
+
+/** Mint ONE fresh host pair for `style`, render the arm templates with it, and re-check arm + base-value parity. */
+function renderBooleanCandidate(
   host: ProveHandlerHost,
   args: Record<string, unknown>,
   session: string,
   baseVal: string,
   style: BooleanPairStyle,
 ):
-  | { ok: true; plan: PreparedDifferentialPlan; style: BooleanPairStyle }
+  | { ok: true; candidate: RenderedBooleanCandidate }
   | { ok: false; response: Record<string, unknown> } {
   const baseRejection = booleanPairBaseValueRejection(baseVal, style)
   if (baseRejection) {
@@ -320,34 +348,28 @@ export function prepareBooleanCandidate(
   const repl: Record<string, string> = Object.fromEntries(
     BOOLEAN_DIFF_STYLE_CATALOG.templatePlaceholders.map(p => [p.token, booleanPair[p.pairField]]),
   )
-  const baseControlArgs = normalizeArmTarget(
+  const controlArgs = normalizeArmTarget(
     host.defaultOrigin,
     renderTemplateStrings(args.control, repl),
     { sessionGroupRole: 'control', session },
   )
-  const baseVariantArgs = normalizeArmTarget(
+  const variantArgs = normalizeArmTarget(
     host.defaultOrigin,
     renderTemplateStrings(args.variant, repl),
     { sessionGroupRole: 'probe', session },
   )
-  const baseBaselineArgs =
+  const baselineArgs =
     args.baseline !== undefined && args.baseline !== null
       ? normalizeArmTarget(host.defaultOrigin, renderTemplateStrings(args.baseline, repl), {
           sessionGroupRole: 'setup',
           session,
         })
       : null
-  const parity = checkDifferentialArmParity(
-    host,
-    'boolean',
-    baseControlArgs,
-    baseVariantArgs,
-    baseBaselineArgs,
-  )
+  const parity = checkDifferentialArmParity(host, 'boolean', controlArgs, variantArgs, baselineArgs)
   if (!parity.ok) return parity
-  const ctlP = paramMapFromArmArgs(baseControlArgs)
-  const varP = paramMapFromArmArgs(baseVariantArgs)
-  const baseP = baseBaselineArgs ? paramMapFromArmArgs(baseBaselineArgs) : null
+  const ctlP = paramMapFromArmArgs(controlArgs)
+  const varP = paramMapFromArmArgs(variantArgs)
+  const baseP = baselineArgs ? paramMapFromArmArgs(baselineArgs) : null
   const boolParity = checkBooleanArmBaseParity({
     controlValue: ctlP[parity.differingParam] ?? '',
     variantValue: varP[parity.differingParam] ?? '',
@@ -364,7 +386,7 @@ export function prepareBooleanCandidate(
         'boolean_base_mismatch',
         'boolean_base_value_parity',
         `Boolean base-value parity rejected: ${boolParity.reason}`,
-        String(baseVariantArgs.path ?? ''),
+        String(variantArgs.path ?? ''),
         { differingParam: parity.differingParam },
         {
           parityDefect: defect,
@@ -373,23 +395,73 @@ export function prepareBooleanCandidate(
       ),
     }
   }
-  const controlBoolArm: 'true' | 'false' = boolParity.controlTruth === false ? 'false' : 'true'
+  return {
+    ok: true,
+    candidate: {
+      arms: { booleanPair, baselineArgs, controlArgs, variantArgs },
+      boolParity,
+      differingParam: parity.differingParam,
+      controlBoolArm: boolParity.controlTruth === false ? 'false' : 'true',
+    },
+  }
+}
+
+/**
+ * Validate `style` against the arm templates. `previewArms` (one fresh pair) serve preflight and style-ladder
+ * discovery probes only; every verification round mints its own pair through `plan.mintRound`.
+ */
+export function prepareBooleanCandidate(
+  host: ProveHandlerHost,
+  args: Record<string, unknown>,
+  session: string,
+  baseVal: string,
+  style: BooleanPairStyle,
+):
+  | {
+      ok: true
+      plan: PreparedDifferentialPlan
+      style: BooleanPairStyle
+      previewArms: DifferentialRoundArms
+    }
+  | { ok: false; response: Record<string, unknown> } {
+  const first = renderBooleanCandidate(host, args, session, baseVal, style)
+  if (!first.ok) return first
+  const c = first.candidate
+  const mintRound = (): DifferentialRoundMint => {
+    const next = renderBooleanCandidate(host, args, session, baseVal, style)
+    if (!next.ok) return next
+    const n = next.candidate
+    if (n.differingParam !== c.differingParam || n.controlBoolArm !== c.controlBoolArm) {
+      return {
+        ok: false,
+        response: rejectDifferential(
+          host,
+          'boolean',
+          'boolean_base_mismatch',
+          'arm_identity_parity',
+          `Freshly minted round arms drifted from the validated plan (param "${n.differingParam}" vs ` +
+            `"${c.differingParam}", control arm ${n.controlBoolArm} vs ${c.controlBoolArm}).`,
+          String(n.arms.variantArgs.path ?? ''),
+          { differingParam: c.differingParam },
+        ),
+      }
+    }
+    return { ok: true, arms: n.arms }
+  }
   return {
     ok: true,
     style,
+    previewArms: c.arms,
     plan: {
       mode: 'boolean',
-      booleanPair,
       timingChallenge: null,
-      boolParity,
-      baseControlArgs,
-      baseVariantArgs,
-      baseBaselineArgs,
-      differingParam: parity.differingParam,
-      controlBoolArm,
-      variantBoolArm: controlBoolArm === 'true' ? 'false' : 'true',
-      targetBind: targetBindingFromArgs(host, baseVariantArgs, parity.differingParam),
-      startRound: 0,
+      boolParity: c.boolParity,
+      differingParam: c.differingParam,
+      controlBoolArm: c.controlBoolArm,
+      variantBoolArm: c.controlBoolArm === 'true' ? 'false' : 'true',
+      targetBind: targetBindingFromArgs(host, c.arms.variantArgs, c.differingParam),
+      armPersona: armPersonaOf(c.arms.variantArgs),
+      mintRound,
     },
   }
 }
@@ -436,11 +508,6 @@ export async function probeBooleanStyleLadder(
   const ladder = admissible.length > 0 ? admissible : orderedLadder
   const candidateMatrix: BooleanPairCandidateEntry[] = []
   const ladderSummary: Array<Record<string, unknown>> = []
-  const twoXx: Array<{
-    baseEx: ProveHttpExchangeResult | null
-    trueEx: ProveHttpExchangeResult
-    falseEx: ProveHttpExchangeResult
-  }> = []
   let ladderStop: DifferentialRoundStop | null = null
   let lastEndpoint: string | null = null
   let lastDiffParam: string | null = null
@@ -464,15 +531,17 @@ export async function probeBooleanStyleLadder(
     const prep = prepareBooleanCandidate(host, args, session, baseVal, style)
     if (!prep.ok) return prep
     const cand = prep.plan
-    lastEndpoint = String(cand.baseVariantArgs.path ?? '')
+    // Discovery probes only pick the style: they stay unstamped and are never recycled as round custody.
+    const probe = prep.previewArms
+    lastEndpoint = String(probe.variantArgs.path ?? '')
     lastDiffParam = cand.differingParam
-    resolvedPersona = armPersonaOf(cand.baseVariantArgs)
-    const privPre = preflightPrivilegedPersona(host, 'boolean', nonAuthz, cand.baseVariantArgs)
+    resolvedPersona = cand.armPersona
+    const privPre = preflightPrivilegedPersona(host, 'boolean', nonAuthz, probe.variantArgs)
     if (privPre) return { ok: false, response: privPre }
 
     let baseEx: ProveHttpExchangeResult | null = null
-    if (cand.baseBaselineArgs) {
-      const r = await sendProbe({ ...cand.baseBaselineArgs }, 'setup')
+    if (probe.baselineArgs) {
+      const r = await sendProbe({ ...probe.baselineArgs }, 'setup')
       if (!r.ok) {
         ladderStop = { kind: 'exchange_failed', round: 1, error: r.error }
         candidateMatrix.push(candidateRow(style, 'exchange_failed', null, null, null))
@@ -502,7 +571,7 @@ export async function probeBooleanStyleLadder(
       }
     }
 
-    const ctlR = await sendProbe({ ...cand.baseControlArgs }, 'control')
+    const ctlR = await sendProbe({ ...probe.controlArgs }, 'control')
     if (!ctlR.ok) {
       ladderStop = { kind: 'exchange_failed', round: 1, error: ctlR.error }
       candidateMatrix.push(
@@ -534,7 +603,7 @@ export async function probeBooleanStyleLadder(
       continue
     }
 
-    const varR = await sendProbe({ ...cand.baseVariantArgs }, 'probe')
+    const varR = await sendProbe({ ...probe.variantArgs }, 'probe')
     if (!varR.ok) {
       ladderStop = { kind: 'exchange_failed', round: 1, error: varR.error }
       candidateMatrix.push(
@@ -583,53 +652,16 @@ export async function probeBooleanStyleLadder(
         falseDiffersFromTrue,
       ),
     )
-    if (!matched) {
-      twoXx.push({ baseEx, trueEx, falseEx })
-      continue
-    }
-    if (baseEx) {
-      bindDifferentialExchangeStamp(host, baseEx.exchangeId, cand.targetBind, {
-        booleanPair: cand.booleanPair,
-        boolArm: 'baseline',
-      })
-    }
-    bindDifferentialExchangeStamp(host, ctlEx.exchangeId, cand.targetBind, {
-      booleanPair: cand.booleanPair,
-      boolArm: cand.controlBoolArm,
-    })
-    bindDifferentialExchangeStamp(host, varEx.exchangeId, cand.targetBind, {
-      booleanPair: cand.booleanPair,
-      boolArm: cand.variantBoolArm,
-    })
+    if (!matched) continue
     return {
       ok: true,
       plan: {
         ...cand,
-        booleanPairResolution: {
-          style,
-          persona: resolvedPersona,
-          candidateMatrix,
-        },
-        seedBaseline: baseEx,
-        seedControl: ctlEx,
-        seedVariant: varEx,
-        startRound: 1,
+        booleanPairResolution: { style, persona: resolvedPersona, candidateMatrix },
       },
     }
   }
 
-  const cx = (ex: ProveHttpExchangeResult) => custodyExchangeOf(host.transcript, ex)
-  const fallbackReq =
-    twoXx.length >= 2 && twoXx[0]!.baseEx
-      ? queryDiffCustodyRequest({
-          vulnClass: queryDiffVulnClassOf(
-            typeof args.vulnClass === 'string' ? args.vulnClass : undefined,
-          ),
-          baseline: cx(twoXx[0]!.baseEx),
-          trueArms: [cx(twoXx[0]!.trueEx), cx(twoXx[1]!.trueEx)],
-          falseArms: [cx(twoXx[0]!.falseEx), cx(twoXx[1]!.falseEx)],
-        })
-      : null
   const verdict = unresolvedBooleanStyleVerdict({
     endpoint: lastEndpoint,
     rounds,
@@ -638,7 +670,6 @@ export async function probeBooleanStyleLadder(
     leaf,
     candidateMatrix,
     stop: ladderStop,
-    kernelCustody: fallbackReq ? dispatchNonAuthzCustody(fallbackReq) : undefined,
     transcriptSummary: ladderSummary,
   })
   const unresolved = host.scrubRecord(verdict)

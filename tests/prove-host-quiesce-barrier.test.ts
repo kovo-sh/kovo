@@ -14,15 +14,18 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   OriginQuiesceBarrierRegistry,
   type OriginQuiesceBarrier,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { barrierQuiescePort } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { enterBarrierLikeTransport, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  barrierQuiescePort,
+  enterBarrierLikeTransport,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const WORKER = 'test:prove'
@@ -155,43 +158,6 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
     })
     assert.deepEqual(leases, [undefined])
     assert.equal(counters.get('coding_prove.quiesce.lease_requested'), undefined)
-  })
-
-  test('hosted adapter: proof hops re-enter the round lease on the wire and rounds stay contiguous', async () => {
-    const tags: string[] = []
-    const srv = createServer((req, res) => {
-      req.resume()
-      const tag = req.headers['x-tag']
-      if (typeof tag === 'string') tags.push(tag)
-      setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{}'), 10)
-    })
-    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-    disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-    const address = srv.address()
-    assert.ok(address && typeof address === 'object')
-    const rt = createKovoScanRuntime({
-      target: `http://127.0.0.1:${address.port}`,
-      browserMode: { kind: 'unavailable', reason: 'rung-1 hermetic' },
-    })
-    disposers.push(() => rt.dispose())
-    await Promise.all(
-      ['A', 'B'].map(tag =>
-        rt.kernel.runProofScript({
-          oracle: 'tenancy_canary',
-          timeoutMs: 2_000,
-          script: WRITE_SCRIPT(tag),
-        }),
-      ),
-    )
-    assert.ok(new Set(tags).size >= 2, `both scripts reached the wire: ${tags.join(',')}`)
-    assert.ok(contiguous(tags), `rounds interleaved on the wire: ${tags.join(',')}`)
-    const counters = rt.counters()
-    assert.ok((counters['broker.quiesce.hosted_round_reentered'] ?? 0) >= tags.length)
-    assert.equal(counters['broker.quiesce.hosted_refused'], undefined)
-    assert.equal(
-      counters['coding_prove.quiesce.lease_released'],
-      counters['coding_prove.quiesce.lease_requested'],
-    )
   })
 })
 

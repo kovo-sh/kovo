@@ -1,0 +1,7 @@
+# Generated / append-only JSON: three-way set merge driver (scripts/lib/merge-driver-generated-json.mts).
+# Keep this list identical to GENERATED_JSON_MERGE_FILES there (pinned by tests/merge-driver-generated-json.test.ts).
+# Without the local `merge.kovo-generated-json.driver` config git falls back to its normal text merge.
+scripts/kernel-manifest.json merge=kovo-generated-json
+scripts/unwired-baseline.json merge=kovo-generated-json
+scripts/security-optional-baseline.json merge=kovo-generated-json
+tests/parity/kernel-parity-pin-fp-signatures.json merge=kovo-generated-json

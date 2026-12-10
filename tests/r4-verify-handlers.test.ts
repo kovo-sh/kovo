@@ -311,9 +311,20 @@ test('R4-C-6: 400 validation-error control rejects Variant B; anonymous 401 same
   assert.equal(bad400Proof.confirmed, false)
   assert.equal(bad400Proof.rejectedBy, 'signed_url_control_not_auth_denied')
 
-  const ok401Rpc = await rpcCall(rpc, 'prove.signedUrlMint', {
+  // A probe-only header (indistinguishable from a probe-only API key) cannot explain away the 401 control.
+  const probeOnlyHeaderRpc = await rpcCall(rpc, 'prove.signedUrlMint', {
     control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
     probe: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1', 'x-bypass-auth': '1' }, body: { filename: 'report.json' } },
+  })
+  assert.equal(probeOnlyHeaderRpc.ok, true)
+  const probeOnlyHeaderProof = probeOnlyHeaderRpc.result as { confirmed: boolean; rejectedBy: string }
+  assert.equal(probeOnlyHeaderProof.confirmed, false)
+  assert.equal(probeOnlyHeaderProof.rejectedBy, 'signed_url_control_request_plane_mismatch')
+
+  // Fail-open on omission: the anonymous probe drops the header the denied control carried and still mints.
+  const ok401Rpc = await rpcCall(rpc, 'prove.signedUrlMint', {
+    control: { path: '/api/upload-token', method: 'POST', headers: { 'x-require-auth': '1' }, body: { filename: 'report.json' } },
+    probe: { path: '/api/upload-token', method: 'POST', headers: {}, body: { filename: 'report.json' } },
   })
   assert.equal(ok401Rpc.ok, true)
   const ok401Proof = ok401Rpc.result as { confirmed: boolean; variant: string; claim: { replayMode?: string } }
@@ -421,8 +432,8 @@ test('R4-C-2: prove.injection stamps hostExpressionChallenge on transcript recor
   t.after(() => rpc.close())
 
   const resp = await rpcCall(rpc, 'prove.injection', {
-    control: '/api/eval?expr=benign',
-    probe: '/api/eval?expr=eval:{{expr}}',
+    control: { path: '/api/eval?expr=benign' },
+    probe: { path: '/api/eval?expr=eval:{{expr}}' },
     expressionFamily: 'ssti',
   })
   assert.equal(resp.ok, true, `prove.injection RPC failed: ${resp.error ?? ''}`)
@@ -517,9 +528,9 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
     mode: 'boolean',
     booleanBase: '7',
     booleanStyle: 'numeric',
-    baseline: '/api/items?id={{boolBase}}',
-    control: '/api/items?id={{boolTrue}}',
-    variant: '/api/items?id={{boolFalse}}',
+    baseline: { path: '/api/items?id={{boolBase}}' },
+    control: { path: '/api/items?id={{boolTrue}}' },
+    variant: { path: '/api/items?id={{boolFalse}}' },
     rounds: 2,
   })
   assert.equal(diffResp.ok, true, `prove.differential failed: ${diffResp.error ?? ''}`)
@@ -536,9 +547,12 @@ test('R4-C-1: verify-support enforces canonical skeleton / equal-length / same-c
 
   // Every baseline/control/variant transcript record carries its hostBooleanPair stamp
   const factLog = rpc.buildHostFactLog()
+  // Every round mints a fresh pair: each round's baseline carries its own challenge; `hostBooleanPair` is round 1's.
+  const roundChallenges = out.baselineIds.map(id => rpc.transcript.get(id)?.hostBooleanPair?.challengeId)
+  assert.equal(roundChallenges[0], out.hostBooleanPair.challengeId)
+  assert.equal(new Set(roundChallenges).size, out.baselineIds.length, 'no pair is replayed across rounds')
   for (const id of out.baselineIds) {
     assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.arm, 'baseline')
-    assert.equal(rpc.transcript.get(id)?.hostBooleanPair?.challengeId, out.hostBooleanPair.challengeId)
     assert.equal(factLog.getExchange(id)?.hostBooleanPair?.arm, 'baseline')
   }
   for (const id of out.controlIds) {
@@ -666,7 +680,7 @@ test('R4-H-2: VerifyRpcServer getKernelSecrets scrubs weak operator primary cred
   const dictPassword = 'password'
   const genericHexCookie = 'a1b2c3d4e5f6'
   const protocolCookieVal = 'response.output_text.delta'
-  const benignPrefVal = 'dark_mode_enabled'
+  const benignPrefVal = '%2Fsettings%2Fappearance'
 
   const srv = await startStubServer(() => ({
     status: 200,

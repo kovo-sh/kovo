@@ -767,17 +767,26 @@ describe('causal fingerprints and verify-claims budgets', () => {
       openAttempt: makeMockOpenAttempt((transcript, attempt, nonce) => {
         const id = attempt === 1 ? 'acc_101' : 'acc_202'
         const balance = attempt === 1 ? 1000 : 2500
-        const controls = [0, 1, 2].map(i => recordHttp(transcript, {
-          method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}`, status: 200,
-          body: `{"items":["base"],"balance":${balance},"marker":"ok"}`, nonce,
-        }).exchangeId)
-        const variants = [0, 1, 2].map(i => recordHttp(transcript, {
-          method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&extra=1`, status: 200,
-          body: attempt === 1
-            ? `{"items":["base","extra_alpha"],"balance":${balance},"marker":"ok"}`
-            : `{"items":["base","extra_beta","extra_gamma"],"balance":${balance},"marker":"ok"}`,
-          nonce,
-        }).exchangeId)
+        // structural_diff needs ABBA send order (c v | v c | c v): batched or strictly alternating arms fail closed.
+        const controls: string[] = []
+        const variants: string[] = []
+        const sendControl = (i: number) =>
+          controls.push(recordHttp(transcript, {
+            // R3-05 C51 round 3: every separating operand is fresh per read (same_request_repeats otherwise).
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&view=base-${attempt}-${i}`, status: 200,
+            body: `{"items":["base"],"balance":${balance},"marker":"ok"}`, nonce,
+          }).exchangeId)
+        const sendVariant = (i: number) =>
+          variants.push(recordHttp(transcript, {
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&view=extra-${attempt}-${i}`, status: 200,
+            body: attempt === 1
+              ? `{"items":["base","extra_alpha"],"balance":${balance},"marker":"ok"}`
+              : `{"items":["base","extra_beta","extra_gamma"],"balance":${balance},"marker":"ok"}`,
+            nonce,
+          }).exchangeId)
+        for (const i of [0, 1, 2]) {
+          for (const send of i % 2 ? [sendVariant, sendControl] : [sendControl, sendVariant]) send(i)
+        }
         return {
           result: {
             sdk: 'kovo_verify.ts',

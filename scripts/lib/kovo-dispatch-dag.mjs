@@ -1,8 +1,8 @@
 /**
  * kovo-dispatch dependency-DAG runner (`--dag <dag.json>`) + hot-resume merge repair (`--auto-repair <N>`).
  *
- * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `autoMerge?`
- * (per-job override of `--auto-merge`) and `cmd?` (a local post-dependency shell command instead of a
+ * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `hold?` /
+ * `autoMerge?` (per-job override of the auto-merge default; kovo-dispatch-auto-merge.mts) and `cmd?` (a local post-dependency shell command instead of a
  * worker). Validated up front (missing reference / cycle fail fast). `runDag()` launches every ready
  * node the moment its upstreams succeed (no wave barriers); a failure skips only its transitive
  * dependents (`skipped-upstream-failed`) while independent branches finish.
@@ -55,6 +55,10 @@ import {
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
+import { isCodexModel } from './dispatch-codex.mjs'
+import * as escalate from './kovo-dispatch-repair-brief.mts'
+import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
+import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import {
   LABEL_KEYS,
@@ -66,7 +70,6 @@ export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
   auditNodeLease,
-  branchLeaseRange,
   branchTouchedFiles,
 } from './kovo-dispatch-dag-lease.mjs'
 
@@ -79,8 +82,8 @@ export const RED_LOCK_POLL_MS = 15_000
 const CMD_KILL_GRACE_MS = 3000
 export const DEFAULT_AUTO_REPAIR = 2
 export const MAX_AUTO_REPAIR = 10
-export const REPAIR_BASE_REF = 'main'
-const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'cmd', 'lease', 'allowLedgers'])
+export { REPAIR_BASE_REF, buildRepairPrompt }
+const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'hold', 'cmd', 'lease', 'allowLedgers'])
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
 const REBASE_ONLY = new Set(['conflict', 'base-moved'])
@@ -113,9 +116,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
   if (!Array.isArray(dependsOn) || dependsOn.some(d => typeof d !== 'string' || !d)) {
     throw new UsageError(`${where}: dependsOn must be an array of job ids`)
   }
-  if (raw.autoMerge !== undefined && typeof raw.autoMerge !== 'boolean') {
-    throw new UsageError(`${where}: autoMerge must be a boolean`)
-  }
+  const autoMerge = resolveDagNodeAutoMerge(raw, where, UsageError)
   if (raw.allowLedgers !== undefined && typeof raw.allowLedgers !== 'boolean') {
     throw new UsageError(`${where}: allowLedgers must be a boolean`)
   }
@@ -127,7 +128,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     }
     if (
       Object.keys(jobFields).some(k => !LABEL_KEYS.includes(k)) ||
-      raw.autoMerge !== undefined ||
+      autoMerge !== undefined ||
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined
     ) {
@@ -153,7 +154,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     id,
     kind: 'job',
     job,
-    autoMerge: raw.autoMerge,
+    autoMerge,
     dependsOn: deps,
     ...(lease ? { lease } : {}),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
@@ -381,14 +382,20 @@ export function rebaseStreamOntoMain({
     if (r.status !== 0)
       return { ok: false, conflict: false, note: 'local worktree re-create failed' }
   }
+  // head: the pre-repair tip, so an escalated attempt can cite the previous attempt's diff summary.
+  const headOf = () => {
+    const r = git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])
+    return r.code === 0 ? String(r.stdout).trim() : null
+  }
   if (git(worktree, ['rebase', REPAIR_BASE_REF]).code === 0) {
-    return { ok: true, conflict: false, note: `rebased onto ${REPAIR_BASE_REF}` }
+    return { ok: true, conflict: false, note: `rebased onto ${REPAIR_BASE_REF}`, head: headOf() }
   }
   const unmerged = git(worktree, ['diff', '--name-only', '--diff-filter=U']).stdout
   git(worktree, ['rebase', '--abort'])
   const files = unmerged.split('\n').filter(Boolean).slice(0, 20)
   return files.length
     ? {
+        head: headOf(),
         ok: false,
         conflict: true,
         note: `rebase onto ${REPAIR_BASE_REF} conflicts in: ${files.join(', ')}`,
@@ -398,47 +405,6 @@ export function rebaseStreamOntoMain({
         conflict: false,
         note: `rebase onto ${REPAIR_BASE_REF} failed (dirty worktree?); aborted`,
       }
-}
-
-export function buildRepairPrompt({
-  stream,
-  branch,
-  reason,
-  summary,
-  phaseTails,
-  rebase,
-  attempt,
-  attempts,
-}) {
-  const rebaseLine = rebase.conflict
-    ? `Rebasing onto ${REPAIR_BASE_REF} hit conflicts and was aborted (${rebase.note}). ` +
-      `Run \`git merge ${REPAIR_BASE_REF}\` in this worktree and resolve the conflicts first.`
-    : `Branch state: ${rebase.note}.`
-  return [
-    `# Auto-repair ${attempt}/${attempts}: merge gate bounce on ${branch} (stream ${stream})`,
-    '',
-    `\`scripts/merge-stream.sh ${branch}\` failed with a mechanical bounce (reason: ${reason}).`,
-    rebaseLine,
-    '',
-    ...(phaseTails
-      ? [
-          'Failing worker-gate phases (FAILED_PHASES, root causes only):',
-          '```',
-          phaseTails,
-          '```',
-          '',
-        ]
-      : []),
-    'Structured failure summary (secret-free excerpt of the merge log):',
-    '```',
-    summary || '(no summary lines captured)',
-    '```',
-    '',
-    'Fix ONLY what this failure needs (formatting, wiring, ratchets, types, the failing test); keep the',
-    "original stream's intent and file lease. Re-run the targeted check locally (e.g.",
-    '`node scripts/check-oxfmt-changed.mjs --write --base main`, `npx tsc --noEmit`, the failing test),',
-    `then commit on ${branch}. Do not push or merge.`,
-  ].join('\n')
 }
 
 /**
@@ -454,6 +420,10 @@ export async function runAutoRepair(
   let current = row
   let repaired = 0
   let opusRepairs = 0
+  // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
+  let tier = { model: row.model ?? null, effort: row.effort ?? null }
+  let escalation = null
+  let fingerprint = escalate.repairFailureFingerprint(row)
   for (let k = 1; k <= attempts; k++) {
     const text = current.merge?.summary || current.merge?.line || ''
     const verdict = classifyMergeFailure(text)
@@ -493,12 +463,26 @@ export async function runAutoRepair(
           attempt: k,
           attempts,
         })
+    const brief = escalation ? `${prompt}\n\n${escalate.buildEscalationBrief(escalation)}` : prompt
     const next =
       fmt?.fixed || (REBASE_ONLY.has(verdict.reason) && rb.ok)
         ? await remerge(row)
-        : await redispatch(row, prompt, k, { opus })
+        : await redispatch(row, brief, k, { opus, ...tier })
     current = { ...current, ...next, opusFindings: opusFindingsOf(next) } // never reuse stale findings
     if (current.exit === 0 || current.detail !== 'merge-failed') break
+    const previous = fingerprint
+    fingerprint = escalate.repairFailureFingerprint(current)
+    const attemptDiff = next.attemptDiff ?? null
+    const step = escalate.nextRepairTier({
+      stream: row.stream,
+      tier,
+      previous,
+      current: fingerprint,
+      attemptDiff,
+      isCodexModel,
+    })
+    if (step.log) say(step.log)
+    ;({ tier, escalation } = step)
   }
   return { ...current, repaired }
 }
@@ -563,20 +547,28 @@ export async function repairMergeFailedRow(row, deps) {
     const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}^{commit}`])
     return r?.code === 0 && r.stdout ? String(r.stdout).trim() : null
   }
-  const redispatch = async (_row, prompt, k, { opus = false } = {}) => {
+  const redispatch = async (
+    _row,
+    prompt,
+    k,
+    { opus = false, model = row.model, effort = null } = {},
+  ) => {
     const promptFile = join(tmp, `repair-${k}.md`)
     writeFileSync(promptFile, prompt, { mode: 0o600 })
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
     const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
     const jobs = [
-      // serviceTier: a codex (scripts/lib/dispatch-codex.mjs) job repairs on the same tier it ran with.
+      // serviceTier: a codex (scripts/lib/dispatch-codex.mjs) job repairs on the same tier it ran with;
+      // an escalated (REPAIR_ESCALATE) attempt runs the tier's model/effort with the same kernel flags.
       {
         stream: row.stream,
         promptFile,
-        model: row.model,
+        model,
         mode: 'implement',
         allowKernel,
-        ...(job?.serviceTier ? { serviceTier: job.serviceTier } : {}),
+        ...(job?.kernelReview ? { kernelReview: true } : {}),
+        ...(effort && !isCodexModel(model) ? { effort } : {}),
+        ...(job?.serviceTier && model === row.model ? { serviceTier: job.serviceTier } : {}),
       },
     ]
     const timeoutSec = plan.timeoutSec ?? undefined
@@ -591,7 +583,11 @@ export async function repairMergeFailedRow(row, deps) {
       dispatchRepair({ jobs, pool, autoMerge: !opus, autoRepair: 0, timeoutSec })
     const lockDeps = { ...mergeDeps?.lockDeps, say }
     const { rows } = await withMergeLockReleased(plan.mergeLock, spawnRepair, lockDeps)
-    if (!opus) return rows[0]
+    const head = lastRebase?.head
+    const diff = head
+      ? git(repoRoot, ['diff', '--stat', `${head}..refs/heads/${row.branch}`])
+      : null
+    if (!opus) return { ...rows[0], attemptDiff: diff ? `${diff.stdout ?? ''}`.trim() : null }
     const worker = rows[0] ?? { exit: 1, detail: 'no-result' }
     if (worker.exit !== 0) return { ...worker, merge: null }
     const newTip = tipOf()
@@ -615,7 +611,8 @@ export async function repairMergeFailedRow(row, deps) {
       { env, say, git, base: REPAIR_BASE_REF },
     )
   try {
-    return await runAutoRepair(row, { attempts, rebase, remerge, redispatch, reformat, say })
+    const start = { ...row, effort: row.effort ?? job?.effort ?? null }
+    return await runAutoRepair(start, { attempts, rebase, remerge, redispatch, reformat, say })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

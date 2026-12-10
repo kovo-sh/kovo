@@ -1,5 +1,5 @@
 /**
- * `PersonaAuthManager` base layer: owned state (session pool, run refreshers, raw reauth handlers, host-safety
+ * `PersonaAuthManager` base layer: owned state (session pool, run refreshers, host-safety
  * cache), the credential transport (`credentialFetch` / `assertCredentialTarget` / `browserHostSafety` / form
  * loopback proxy), session-clone + reauth coordination, and run-refresher lifecycle. The `persona-auth.ts` facade
  * subclass supplies adapter resolution, provider discovery, and the drizzle-backed refresher scope inputs.
@@ -7,8 +7,6 @@
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
-  EphemeralPersonaSessionHandle,
-  EphemeralSessionBootstrapOptions,
   PersonaAuthStrategyDeps,
   PersonaSessionClone,
   PersonaSessionRegistration,
@@ -44,14 +42,15 @@ import {
   resolveIsolatedPersonaTarget,
 } from '../../broker-session-isolation.ts'
 import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
-import { PersonaSessionPool, normalizePoolRunId, personaPoolKey } from './persona-auth-pool.ts'
-import {
-  bootstrapEphemeralPersonaSessions,
-  startPersonaRunRefreshers,
-} from './persona-auth-refresh.ts'
+import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
+import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
-import { poolRefreshToReauthOutcome, reauthErrorClass, reauthSucceeded } from './session-expiry.ts'
-import type { ReauthOutcome } from './session-expiry.ts'
+import {
+  poolRefreshToReauthOutcome,
+  reauthErrorClass,
+  reauthSucceeded,
+} from './session-liveness.ts'
+import type { ReauthOutcome } from './session-liveness.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -102,7 +101,6 @@ export abstract class PersonaAuthManagerBase {
     | ((opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>)
     | undefined
   private readonly timeoutMs: number
-  private readonly reauthMinIntervalMs: number
   private readonly resolveHost: (hostname: string) => Promise<string[]>
   protected readonly killSwitch: GlobalKillSwitch
   private readonly hostSafety = new Map<
@@ -111,15 +109,6 @@ export abstract class PersonaAuthManagerBase {
   >()
   private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
   private readonly runControllers = new Map<string, RunRefresherControllerEntry>()
-  private readonly reauthHandlers = new Map<
-    string,
-    {
-      fn: () => Promise<void>
-      lastAt: number
-      inFlight?: Promise<ReauthOutcome> | undefined
-      tenantId?: string | null
-    }
-  >()
   private readonly sessionPool: PersonaSessionPool
   protected readonly authAdapters: AuthAdapterRegistry
   protected readonly egress: EgressBoundary
@@ -135,9 +124,6 @@ export abstract class PersonaAuthManagerBase {
     this.launchBrowser = options.launchBrowser ?? launchDefaultChromium
     this.launchBrowserSession = options.launchBrowserSession
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    // Legacy pacing for raw registerReauth() handlers only. Session clones (the product path)
-    // coordinate through PersonaSessionPool generations + per-entry pacing/circuit breaker.
-    this.reauthMinIntervalMs = Math.max(1_000, options.reauthMinIntervalMs ?? 60_000)
     this.resolveHost = options.resolveHost ?? defaultResolveHost
     this.killSwitch = options.killSwitch ?? globalKillSwitch
     this.sessionPool = new PersonaSessionPool(options.sessionPoolOptions)
@@ -373,22 +359,6 @@ export abstract class PersonaAuthManagerBase {
   }
 
   /**
-   * Register a raw 401 re-authentication callback for a persona handle.
-   *
-   * Kept for embedders/tests that do not use the session pool. These raw handlers retain the
-   * legacy per-handle pacing; personas registered through `registerSession()` use coordinated
-   * single-flight refresh with no global 60 s lockout.
-   */
-  registerReauth(handle: string, fn: () => Promise<void>, runId?: string): () => void {
-    const key = personaPoolKey(handle, runId)
-    this.reauthHandlers.set(key, { fn, lastAt: 0 })
-    return () => {
-      const current = this.reauthHandlers.get(key)
-      if (current?.fn === fn) this.reauthHandlers.delete(key)
-    }
-  }
-
-  /**
    * Register a persona's composite session for clone/refresh coordination.
    * `refresh` runs at most once for concurrent 401s across every clone of the handle.
    */
@@ -420,9 +390,9 @@ export abstract class PersonaAuthManagerBase {
 
   /**
    * Invoked on a persona-bound expiry (401, session-expired 403, login redirect, GraphQL/tRPC UNAUTHENTICATED, SPA
-   * login shell). Returns a typed {@link ReauthOutcome}: refresh failures, kill-switch trips, pacing, and handler
-   * throws stay distinguishable instead of erasing into `false`. Pool-backed personas coordinate via generation
-   * dedup + per-entry pacing/circuit breaker and are always gated by `killSwitch`.
+   * login shell). Returns a typed {@link ReauthOutcome}: refresh failures, kill-switch trips, and missing pool
+   * registrations stay distinguishable instead of erasing into `false`. Pool-backed personas coordinate via
+   * generation dedup + per-entry pacing/circuit breaker and are always gated by `killSwitch`.
    */
   async requestReauthOutcome(
     handle: string,
@@ -455,32 +425,7 @@ export abstract class PersonaAuthManagerBase {
         }
       }
     }
-    const entry = normalizedRunId
-      ? this.reauthHandlers.get(personaPoolKey(handle, normalizedRunId))
-      : this.reauthHandlers.get(handle)
-    if (!entry) return { kind: 'skipped', reason: 'no_handler' }
-    if (this.killSwitch.isActive(entry.tenantId ?? null))
-      return { kind: 'skipped', reason: 'kill_switch' }
-    if (entry.inFlight) return entry.inFlight
-    const now = Date.now()
-    if (now - entry.lastAt < this.reauthMinIntervalMs) return { kind: 'skipped', reason: 'paced' }
-    entry.lastAt = now
-    const run = (async (): Promise<ReauthOutcome> => {
-      try {
-        await entry.fn()
-        return { kind: 'refreshed' }
-      } catch (err) {
-        return {
-          kind: 'failed',
-          reason: err instanceof KillSwitchTrippedError ? 'kill_switch_tripped' : 'handler_threw',
-          errorClass: reauthErrorClass(err),
-        }
-      } finally {
-        entry.inFlight = undefined
-      }
-    })()
-    entry.inFlight = run
-    return run
+    return { kind: 'skipped', reason: 'no_handler' }
   }
 
   private finishSession(
@@ -625,31 +570,6 @@ export abstract class PersonaAuthManagerBase {
     )
   }
 
-  /**
-   * H-23: Bootstrap ephemeral, short-lived persona sessions for post-completion retests; returns an
-   * `inconclusive` handle (never a stale session) when any required login persona cannot be refreshed.
-   */
-  async bootstrapEphemeralRunSessions(
-    storage: Store,
-    opts: EphemeralSessionBootstrapOptions,
-  ): Promise<EphemeralPersonaSessionHandle> {
-    return await bootstrapEphemeralPersonaSessions(this.refresherHost, storage, opts)
-  }
-
-  /** Run a post-completion retest callback inside an auto-disposed ephemeral session scope. */
-  async withEphemeralRunSessions<T>(
-    storage: Store,
-    opts: EphemeralSessionBootstrapOptions,
-    fn: (handle: EphemeralPersonaSessionHandle) => Promise<T>,
-  ): Promise<T> {
-    const handle = await this.bootstrapEphemeralRunSessions(storage, opts)
-    try {
-      return await fn(handle)
-    } finally {
-      handle.dispose()
-    }
-  }
-
   stopRunRefreshers(runId: string): void {
     const timers = this.runTimers.get(runId)
     if (timers) {
@@ -666,10 +586,6 @@ export abstract class PersonaAuthManagerBase {
       }
     }
     this.sessionPool.unregisterRun(runId)
-    const prefix = `${runId}:`
-    for (const key of [...this.reauthHandlers.keys()]) {
-      if (key.startsWith(prefix)) this.reauthHandlers.delete(key)
-    }
   }
 
   stopAll(): void {
@@ -679,7 +595,6 @@ export abstract class PersonaAuthManagerBase {
     }
     this.runTimers.clear()
     this.runControllers.clear()
-    this.reauthHandlers.clear()
   }
 
   /** Adapter-resolving persona login (facade-owned; dispatched through the `AuthAdapterRegistry`). */

@@ -59,19 +59,20 @@ function applyHeuristicRedaction(text: string): RedactedWireBody {
     out = out.replace(credentialPatterns[1]!, '[redacted]')
   }
   out = redactPemPrivateKeys(out)
+  // Structured capability tags are masked from the heuristic header / key-value patterns; replacements always render from
+  // the original text, so an unmasked view (no `cap:` tag present) behaves exactly like a plain `replace`.
   if (out.includes(':')) {
-    const view = maskStructuredCapabilityTags(out)
-    out =
-      view === out
-        ? out.replace(credentialPatterns[2]!, redactHeaderLineMatch)
-        : replacePatternOnView(out, view, credentialPatterns[2]!, (m, orig) => {
-            const origMatch = orig.slice(m.index, m.index + m[0].length)
-            const colon = origMatch.indexOf(':')
-            const hdrVal = colon >= 0 ? origMatch.slice(colon + 1).trim() : ''
-            return OPAQUE_V9_CAP_HEADER_RE.test(hdrVal)
-              ? origMatch
-              : redactHeaderLineMatch(origMatch)
-          })
+    out = replacePatternOnView(
+      out,
+      maskStructuredCapabilityTags(out),
+      credentialPatterns[2]!,
+      (m, orig) => {
+        const origMatch = orig.slice(m.index, m.index + m[0].length)
+        const colon = origMatch.indexOf(':')
+        const hdrVal = colon >= 0 ? origMatch.slice(colon + 1).trim() : ''
+        return OPAQUE_V9_CAP_HEADER_RE.test(hdrVal) ? origMatch : redactHeaderLineMatch(origMatch)
+      },
+    )
   }
   out = out.replace(credentialPatterns[3]!, (m: string, index: number, orig: string) =>
     isSyntheticProbeSentinelMatch(orig, m, index) ? m : '[redacted]',
@@ -80,59 +81,37 @@ function applyHeuristicRedaction(text: string): RedactedWireBody {
     isTokenShaped(value) ? '[redacted]' : m,
   )
   if (out.includes(':') || out.includes('=')) {
-    const view = maskStructuredCapabilityTags(out)
-    out =
-      view === out
-        ? out.replace(
-            credentialPatterns[4]!,
-            (
-              m: string,
-              jsonPrefix: string | undefined,
-              preserved: string | undefined,
-              index: number,
-              orig: string,
-            ) =>
-              isSyntheticProbeSentinelKeyValue(m, jsonPrefix, orig.slice(index + m.length))
-                ? m
-                : jsonPrefix
-                  ? `${jsonPrefix}${preserved !== undefined ? preserved : '"[redacted]"'}`
-                  : '[redacted]',
-          )
-        : replacePatternOnView(out, view, credentialPatterns[4]!, (m, orig) => {
-            const origMatch = orig.slice(m.index, m.index + m[0].length)
-            const jsonPrefix = m[1]
-            if (
-              isSyntheticProbeSentinelKeyValue(
-                origMatch,
-                jsonPrefix,
-                orig.slice(m.index + m[0].length),
-              )
-            )
-              return origMatch
-            if (!jsonPrefix) {
-              const sep = origMatch.search(/[:=]/)
-              let kvVal = sep >= 0 ? origMatch.slice(sep + 1).trim() : ''
-              if (
-                kvVal.length >= 2 &&
-                ((kvVal[0] === '"' && kvVal[kvVal.length - 1] === '"') ||
-                  (kvVal[0] === "'" && kvVal[kvVal.length - 1] === "'"))
-              ) {
-                kvVal = kvVal.slice(1, -1)
-              }
-              if (OPAQUE_V9_CAP_HANDLE_RE.test(kvVal)) return origMatch
-              if (
-                /^bearer$/i.test(kvVal) &&
-                OPAQUE_V9_CAP_FOLLOWING_RE.test(orig.slice(m.index + m[0].length))
-              )
-                return origMatch
-              return '[redacted]'
-            }
-            const origPrefix = orig.slice(m.index, m.index + jsonPrefix.length)
-            const origValue = orig.slice(m.index + jsonPrefix.length, m.index + m[0].length)
-            if (OPAQUE_V9_CAP_HANDLE_QUOTED_RE.test(origValue)) return `${origPrefix}${origValue}`
-            const preserved = m[2]
-            return `${origPrefix}${preserved !== undefined ? preserved : '"[redacted]"'}`
-          })
+    out = replacePatternOnView(
+      out,
+      maskStructuredCapabilityTags(out),
+      credentialPatterns[4]!,
+      (m, orig) => {
+        const origMatch = orig.slice(m.index, m.index + m[0].length)
+        const following = orig.slice(m.index + m[0].length)
+        const jsonPrefix = m[1]
+        if (isSyntheticProbeSentinelKeyValue(origMatch, jsonPrefix, following)) return origMatch
+        if (!jsonPrefix) {
+          const sep = origMatch.search(/[:=]/)
+          let kvVal = sep >= 0 ? origMatch.slice(sep + 1).trim() : ''
+          if (
+            kvVal.length >= 2 &&
+            ((kvVal[0] === '"' && kvVal[kvVal.length - 1] === '"') ||
+              (kvVal[0] === "'" && kvVal[kvVal.length - 1] === "'"))
+          ) {
+            kvVal = kvVal.slice(1, -1)
+          }
+          if (OPAQUE_V9_CAP_HANDLE_RE.test(kvVal)) return origMatch
+          if (/^bearer$/i.test(kvVal) && OPAQUE_V9_CAP_FOLLOWING_RE.test(following))
+            return origMatch
+          return '[redacted]'
+        }
+        const origPrefix = orig.slice(m.index, m.index + jsonPrefix.length)
+        const origValue = orig.slice(m.index + jsonPrefix.length, m.index + m[0].length)
+        if (OPAQUE_V9_CAP_HANDLE_QUOTED_RE.test(origValue)) return `${origPrefix}${origValue}`
+        const preserved = m[2]
+        return `${origPrefix}${preserved !== undefined ? preserved : '"[redacted]"'}`
+      },
+    )
   }
   return out as RedactedWireBody
 }
@@ -249,8 +228,10 @@ export function redactHeaders(
   return out
 }
 
+/** Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret). */
 export function scrubSensitiveSubtree(value: unknown): unknown {
-  if (typeof value === 'string') return '[redacted]'
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint')
+    return '[redacted]'
   if (Array.isArray(value)) return value.map(item => scrubSensitiveSubtree(item))
   if (value && typeof value === 'object') {
     const src = value as Record<string, unknown>
@@ -263,37 +244,46 @@ export function scrubSensitiveSubtree(value: unknown): unknown {
   return value
 }
 
+/** Per-pass scrubbers for one structural JSON walk (secret-only redaction or the ZDR PII layer). */
+interface JsonLeafScrub {
+  /** Scrubs a decoded string leaf AND every object key. */
+  readonly text: (value: string) => string
+  /** Scrubs the literal text of a number / boolean leaf; a changed literal becomes its redacted string. */
+  readonly literal: (literal: string) => string
+  /** PII-named key class (ZDR) whose scalar becomes `[pii:redacted]`; `null` when the pass has none. */
+  readonly piiKey: RegExp | null
+}
+
 /**
  * Structural JSON redaction: every string leaf AND object key is scrubbed as decoded text, and a numeric/boolean
- * leaf whose literal text carries an exact needle becomes its redacted string. Redaction therefore never runs over
+ * leaf whose literal text carries a needle becomes its redacted string. Redaction therefore never runs over
  * serialized JSON syntax, so a needle can never eat a quote/escape or replace a bare token (`true`, a number) with an
  * unquoted placeholder — the result always re-serializes to valid JSON. Prefer this over
  * `JSON.parse(redact(JSON.stringify(x)))`, which corrupts the document whenever a needle meets JSON syntax.
  */
-function redactJsonNode<T>(value: T, matcher?: SecretMatcher, forExport = false): T {
+export function redactJsonTree<T>(value: T, scrub: JsonLeafScrub): T {
   const { sensitiveCredentialKeyPattern } = redactHost()
-  if (typeof value === 'string') {
-    const out = redactWithMatcher(value, matcher)
-    return (forExport ? redactSignedUrlQueryParams(out) : out) as unknown as T
-  }
+  if (typeof value === 'string') return scrub.text(value) as unknown as T
   if (typeof value === 'number' || typeof value === 'boolean') {
-    if (!matcher) return value
     const literal = String(value)
-    const scrubbed = matcher.redact(literal)
+    const scrubbed = scrub.literal(literal)
     return (scrubbed === literal ? value : scrubbed) as unknown as T
   }
-  if (Array.isArray(value))
-    return value.map(item => redactJsonNode(item, matcher, forExport)) as unknown as T
+  if (Array.isArray(value)) return value.map(item => redactJsonTree(item, scrub)) as unknown as T
   if (value && typeof value === 'object') {
     const src = value as Record<string, unknown>
     const out = createSafeRedactedObject<Record<string, unknown>>(src)
     for (const [k, v] of Object.entries(src)) {
       defineSafeOwnProperty(
         out,
-        redactWithMatcher(k, matcher),
+        scrub.text(k),
         sensitiveCredentialKeyPattern.test(k) || SENSITIVE_HTTP_HEADER_RE.test(k)
           ? scrubSensitiveSubtree(v)
-          : redactJsonNode(v, matcher, forExport),
+          : scrub.piiKey?.test(k)
+            ? typeof v === 'string' || typeof v === 'number'
+              ? '[pii:redacted]'
+              : scrubSensitiveSubtree(v)
+            : redactJsonTree(v, scrub),
       )
     }
     return out as T
@@ -301,15 +291,24 @@ function redactJsonNode<T>(value: T, matcher?: SecretMatcher, forExport = false)
   return value
 }
 
-export function redactJsonValue<T>(value: T, secrets: readonly NamedSecret[] = []): T {
+function secretJsonScrub(secrets: readonly NamedSecret[], forExport: boolean): JsonLeafScrub {
   const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
-  return redactJsonNode(value, matcher)
+  return {
+    text: forExport
+      ? text => redactSignedUrlQueryParams(redactWithMatcher(text, matcher))
+      : text => redactWithMatcher(text, matcher),
+    literal: literal => (matcher ? matcher.redact(literal) : literal),
+    piiKey: null,
+  }
+}
+
+export function redactJsonValue<T>(value: T, secrets: readonly NamedSecret[] = []): T {
+  return redactJsonTree(value, secretJsonScrub(secrets, false))
 }
 
 /** `redactJsonValue` for user-facing / external JSON (adds the export-only signed-URL query-param scrub to every string). */
 export function redactJsonValueForExport<T>(value: T, secrets: readonly NamedSecret[] = []): T {
-  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
-  return redactJsonNode(value, matcher, true)
+  return redactJsonTree(value, secretJsonScrub(secrets, true))
 }
 
 /**

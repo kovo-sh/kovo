@@ -33,6 +33,7 @@ import {
   openExploreState,
   readExploreStateSnapshot,
 } from '../src/server/verify/coding-prove/prove-explore-state.ts'
+import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -289,6 +290,35 @@ describe('explore-only kovo.state', () => {
     )
   })
 
+  test('explore file and prove snapshot share one validator set (key, JSON, stateBytes + rollback)', () => {
+    const counters = new Map<string, number>()
+    const onCounter = (n: string, d = 1) => counters.set(n, (counters.get(n) ?? 0) + d)
+    const stores = [
+      openExploreState(scratch(), { onCounter }),
+      createProveSnapshotState({ keep: 1 }, { realm: () => undefined, onCounter }),
+    ]
+    const huge = 'x'.repeat(PROVE_SCRIPT_IO_BUDGETS.stateBytes)
+    for (const store of stores) {
+      store.set('keep', 1)
+      const reasons = [
+        () => store.get(''),
+        () => store.set('n', 1n),
+        () => store.set('keep', huge),
+      ].map(fn => {
+        try {
+          fn()
+          return 'none'
+        } catch (e) {
+          return e instanceof ExploreStateError ? e.reasonCode : 'untyped'
+        }
+      })
+      assert.deepEqual(reasons, ['state_invalid_key', 'state_not_serializable', 'state_too_large'])
+      // An over-bound write never lands: the previous value survives.
+      assert.deepEqual(store.all(), { keep: 1 })
+    }
+    assert.equal(counters.get('coding_prove.explore.state_too_large'), 2)
+  })
+
   test('values read back are built inside the VM realm, never with the host Object.prototype', async () => {
     const dir = scratch()
     const counters = new Map<string, number>()
@@ -330,14 +360,14 @@ describe('kovo.state through the real CodingProveHost', () => {
     const h = host()
     const first = await h.runExploreScript({
       script: "kovo.state.set('cursor', { page: 3 }); return kovo.round",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(first.ok, true, JSON.stringify(first.error))
     assert.equal(first.returnValue, 0)
     const second = await h.runExploreScript({
       script:
         "const c = kovo.state.get('cursor')\nreturn { c, realm: c instanceof Object, keys: kovo.state.keys() }",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(second.ok, true, JSON.stringify(second.error))
     assert.deepEqual(second.returnValue, { c: { page: 3 }, realm: true, keys: ['cursor'] })
@@ -350,7 +380,7 @@ describe('kovo.state through the real CodingProveHost', () => {
     writeFileSync(join(corrupt, 'state.json'), 'not json')
     const bad = await h.runExploreScript({
       script: "kovo.state.get('k')",
-      archive: { scratchDir: corrupt, shared: sharedOf(corrupt) },
+      archive: { scratchDir: corrupt, shared: sharedOf(corrupt), runTag: 'r1' },
     })
     assert.equal(bad.ok, false)
     assert.equal(bad.error?.reasonCode, 'state_corrupt')
@@ -375,7 +405,7 @@ describe('kovo.state through the real CodingProveHost', () => {
     const dir = scratch()
     const out = await host().runExploreScript({
       script: "(await kovo.get('alice', '/api/health')).status",
-      archive: { scratchDir: dir, shared: sharedOf(dir) },
+      archive: { scratchDir: dir, shared: sharedOf(dir), runTag: 'r1' },
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const ref = (out.exchanges[0] as ProveExploreExchange).archive

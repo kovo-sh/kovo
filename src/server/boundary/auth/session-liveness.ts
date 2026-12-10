@@ -263,6 +263,10 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   const base = requestOrigin ?? requested?.origin ?? PROBE_BASE
   const final = httpUrl(input.finalUrl, base)
   const login = httpUrl(input.loginUrl, base)
+  // A verification route that IS the login page renders `2xx` for a dead session: it can never establish liveness.
+  const verifyTarget = login && input.verificationPath !== undefined
+    ? httpUrl(input.verificationPath, requestOrigin ?? login.origin) : null
+  if (verifyTarget && matchesLoginUrl(verifyTarget, login)) return { status: 'inconclusive', reason: 'incomplete_evidence' }
   const location = (input.location ?? (status !== undefined && REDIRECT_STATUSES.has(status) ? headers.location : undefined))?.trim()
   const landed = location ? httpUrl(location, final?.href ?? requested?.href ?? base) : final
   const moved = landed && (Boolean(location) || !requested || landed.origin !== requested.origin ||
@@ -430,14 +434,15 @@ const MAX_STORAGE_SCAN_DEPTH = 3
 /** Storage values larger than this are never parsed for tokens. */
 const MAX_STORAGE_VALUE_BYTES = 65_536
 
-function isJwtShaped(value: string): boolean {
+/** One JWT-shape predicate (storage scan, wire bearer, login-body discovery): JSON header + decodable object payload. */
+export function isJwtShaped(value: string): boolean {
   if (value.length <= 40 || value.length >= 8192 || !value.startsWith('eyJ')) return false
   const parts = value.split('.')
   if (parts.length !== 3 || parts[0]!.length < 8 || parts[1]!.length < 8) return false
   for (let index = 0; index < value.length; index += 1) {
     if (!isJwtTokenCharCode(value.charCodeAt(index))) return false
   }
-  return true
+  return decodeJwtPayloadObject(value) !== null
 }
 
 const bearerTokenOf = (value: string): string | null => /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1] ?? null
@@ -648,7 +653,7 @@ export type KeeperRefreshTrigger = 'status' | 'soft200'
 export interface KeeperGateDecision {
   readonly refresh: boolean
   readonly reason: 'status_expiry' | 'known_good_template' | 'consecutive_failures' | 'first_seen_template' | 'paced' | 'joined_in_flight'
-  /** Consecutive auth failures of the persona since its last success / refresh. */
+  /** Consecutive auth failures of the persona since its last observed success (a refresh alone never resets it). */
   readonly consecutive: number
 }
 
@@ -734,9 +739,9 @@ export class PersonaSessionKeeper {
     this.inflight.set(personaKey, started)
     this.counters.refreshes += 1
     try {
-      const result = await started
-      if (result.ok) this.failures.delete(personaKey)
-      return { result, joined: false }
+      // A refresh is not a success: the failure streak resets only on an observed `2xx` (`noteSuccess`), so a
+      // refreshed session that immediately fails again keeps counting toward the threshold.
+      return { result: await started, joined: false }
     } finally {
       this.inflight.delete(personaKey)
     }

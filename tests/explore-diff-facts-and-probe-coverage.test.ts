@@ -2,6 +2,7 @@
  * Explore-round `[differential facts]` footer, the `kovo-run --prove --from r<N>` `kovo.state` replay, and the
  * run-shared `/kovo-shared/probe-coverage.jsonl` plane (deduplicated, secret-free, mode 0644 under umask 0077).
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -168,6 +169,7 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
       ],
     }
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
       llm,
       personas: [
@@ -219,7 +221,10 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
     const [exploreOut, proveOut] = seen[1]!
       .slice(-2)
       .map(m => (JSON.parse(m) as { content: string }).content)
-    assert.ok(exploreOut!.endsWith('[diff] GET /api/items/:id: 200(20B) vs 500(9B)'), exploreOut)
+    assert.ok(
+      exploreOut!.includes('\n[diff] GET /api/items/:id: 200(20B) vs 500(9B)\nartifacts: '),
+      exploreOut,
+    )
     assert.ok(!proveOut!.startsWith('exit=2'), proveOut)
     // The proof reads the host's frozen explore-state snapshot, so a kovo.state script replays verbatim.
     assert.equal(proofs.length, 1, 'the --from replay reached the proof round')

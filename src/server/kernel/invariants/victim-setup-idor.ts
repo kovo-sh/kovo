@@ -51,16 +51,13 @@ import {
   outcomeIsAuthDenial,
   outcomeIsNotFound,
 } from '../support/typed-outcome.ts'
+import { leafVisitor, walkJsonBounded, type BoundedJsonWalk } from '../support/bounded-json-walk.ts'
 
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 const CREATE_METHOD_RE = /^(?:POST|PUT)$/i
 const BASELINE_READ_METHOD_RE = /^(?:GET|HEAD)$/i
 const LOGIN_OR_CRED_PATH_RE =
   /(?:^|\/)(?:login|signin|sign-in|authenticate|oauth\/token|scim\/tokens?|auth\/(?:token|session|refresh)|sessions?|api[_-]?keys?|personal[_-]?access[_-]?tokens?|keys?|tokens?|credentials?)(?:\/|$)/i
-const SHARE_OR_GRANT_PATH_RE =
-  /(?:^|\/)(?:shares?|grants?|invites?|collaborators?|members?|permissions?|acl|access|visibility|publish)(?:\/|$)/i
-const SHARE_OR_GRANT_OP_RE =
-  /(?:^|[^A-Za-z])(?:[Ss]hares?|[Gg]rants?|[Ii]nvites?|[Cc]ollaborators?|[Pp]ermissions?|[Aa][Cc][Ll]|[Vv]isibility|[Pp]ublish)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])(?:share|grant|invite|collaborator|permission|visibility|publish)[A-Z]|(?:Share|Grant|Invite|Collaborator|Permission|Visibility|Publish)(?:[A-Z]|[^A-Za-z]|$)/
 const SCOPE_OR_META_ID_KEY_RE =
   /^(?:tenant|tenant_?id|org|org_?id|organization|organization_?id|workspace|workspace_?id|role|roles|status|status_?code|state|ok|success|error|errors|message|detail|code|kind|type|method|version)$/i
 const CREDENTIAL_KEY_RE =
@@ -438,38 +435,23 @@ const isStrictlyBefore = (a: HostTranscriptEntry, b: HostTranscriptEntry): boole
       typeof b.seq === 'number' &&
       a.seq < b.seq))
 
+/** Budgeted leaf walk (`walkJsonBounded`): a `budget_exhausted` walk never proves a value unseen. */
 function walkJson(
   node: unknown,
   onLeaf: (val: string | number | boolean, key: string) => void,
   opts: {
     skipObj?: (obj: Record<string, unknown>) => boolean
     skipKey?: (key: string) => boolean
-    stop?: () => boolean
   } = {},
-  depth = 0,
-  key = '',
-): void {
-  if (
-    depth > 5 ||
-    node === null ||
-    node === undefined ||
-    opts.stop?.() ||
-    (key && opts.skipKey?.(key))
-  )
-    return
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
-    onLeaf(node, key)
-    return
-  }
-  if (Array.isArray(node)) {
-    for (const x of node.slice(0, 32)) walkJson(x, onLeaf, opts, depth + 1, key)
-    return
-  }
-  if (typeof node === 'object') {
-    const obj = node as Record<string, unknown>
-    if (opts.skipObj?.(obj)) return
-    for (const [k, v] of Object.entries(obj)) walkJson(v, onLeaf, opts, depth + 1, k)
-  }
+): BoundedJsonWalk['kind'] {
+  const { skipObj, skipKey } = opts
+  return walkJsonBounded(
+    node,
+    leafVisitor(onLeaf, {
+      ...(skipObj ? { skipObject: skipObj } : {}),
+      ...(skipKey ? { onEntry: (k: string) => (skipKey(k) ? 'skip' : 'descend') } : {}),
+    }),
+  ).kind
 }
 
 function isUnauthenticatedEntry(e: HostTranscriptEntry): boolean {
@@ -620,6 +602,7 @@ function collectSetupResponseIdLeaves(
   digestToScopeOnly: Map<string, boolean>
   credentialDigests: Set<string>
   allValueDigests: Set<string>
+  walk: BoundedJsonWalk['kind']
 } {
   const tokens = new Set<string>(),
     digestToScopeOnly = new Map<string, boolean>()
@@ -637,7 +620,7 @@ function collectSetupResponseIdLeaves(
     digestToScopeOnly.set(dig, digestToScopeOnly.get(dig) === false ? false : isScopeOnly)
     if (!isScopeOnly) tokens.add(t.toLowerCase())
   }
-  walkJson(parseJsonBody(e), (node, key) => {
+  const walk = walkJson(parseJsonBody(e), (node, key) => {
     if (typeof node !== 'string' && typeof node !== 'number') return
     const s = String(node).trim()
     if (s.length >= 3)
@@ -680,7 +663,7 @@ function collectSetupResponseIdLeaves(
   if (e.entityId?.trim()) record(e.entityId.trim(), false, false)
   for (const tok of [...tokens])
     if (credentialDigests.has(sha256Hex(tok).toLowerCase())) tokens.delete(tok)
-  return { tokens, digestToScopeOnly, credentialDigests, allValueDigests }
+  return { tokens, digestToScopeOnly, credentialDigests, allValueDigests, walk }
 }
 
 /** N4: Header-agnostic digest collector across ALL non-transport attacker request headers, including Basic auth decoding. */
@@ -739,21 +722,24 @@ const setupGrantsAccessOrTargetsAttacker = (
 function collectNonCredRequestValues(
   entry: HostTranscriptEntry,
   includeBody: boolean,
-): Set<string> {
+): { values: Set<string>; walk: BoundedJsonWalk['kind'] } {
   const out = new Set<string>()
+  let walk: BoundedJsonWalk['kind'] = 'complete'
   const add = (raw: string): void => {
     const t = raw.trim()
     if (t.length > 0 && t.length <= 2048) out.add(t)
   }
-  const walkOpts = { skipKey: (k: string) => CREDENTIAL_KEY_RE.test(k), stop: () => out.size > 256 }
-  const walkVal = (node: unknown): void =>
-    walkJson(
+  const walkOpts = { skipKey: (k: string) => CREDENTIAL_KEY_RE.test(k) }
+  const walkVal = (node: unknown): void => {
+    const kind = walkJson(
       node,
       v => {
         if (typeof v === 'string' || typeof v === 'number') add(String(v))
       },
       walkOpts,
     )
+    if (kind === 'budget_exhausted') walk = kind
+  }
   const tryWalkJsonStr = (s: string): void => {
     if (s && /^[\[{]/.test(s)) {
       try {
@@ -790,19 +776,21 @@ function collectNonCredRequestValues(
     if (entry.step.requestJson === undefined && typeof entry.step.requestBody === 'string')
       tryWalkJsonStr(entry.step.requestBody.trim())
   }
-  return out
+  return { values: out, walk }
 }
 
+/** `onExhausted` is the fail-closed answer when the request walk hit its budget without a match (absence unproven). */
 function entryContainsTokenInNonCredTarget(
   e: HostTranscriptEntry,
   tokens: ReadonlySet<string>,
   includeBody: boolean,
+  onExhausted: 'match' | 'no_match',
 ): boolean {
   if (tokens.size === 0) return false
   if (e.entityId?.trim() && tokens.has(e.entityId.trim().toLowerCase())) return true
-  for (const val of collectNonCredRequestValues(e, includeBody))
-    if (tokens.has(val.toLowerCase())) return true
-  return false
+  const { values, walk } = collectNonCredRequestValues(e, includeBody)
+  for (const val of values) if (tokens.has(val.toLowerCase())) return true
+  return walk === 'budget_exhausted' && onExhausted === 'match'
 }
 
 function matchesIdQuerySlotControl(
@@ -836,8 +824,12 @@ function matchesIdQuerySlotControl(
   return diffs === 1
 }
 
-function collectJsonLeaves(node: unknown, out: Set<string>, nonMetaOnly: boolean): void {
-  walkJson(
+function collectJsonLeaves(
+  node: unknown,
+  out: Set<string>,
+  nonMetaOnly: boolean,
+): BoundedJsonWalk['kind'] {
+  return walkJson(
     node,
     (val, parentKey) => {
       if (typeof val !== 'string' && (nonMetaOnly || typeof val !== 'number')) return
@@ -860,7 +852,6 @@ function collectJsonLeaves(node: unknown, out: Set<string>, nonMetaOnly: boolean
     {
       skipObj: isErrorOrDenialJsonObject,
       skipKey: k => ECHO_RESPONSE_KEY_RE.test(k) || (nonMetaOnly && CREDENTIAL_KEY_RE.test(k)),
-      stop: () => out.size > 512,
     },
   )
 }
@@ -878,15 +869,21 @@ function readResponseProvesVictimResource(
   const priorAttacker = new Set<string>()
   for (const other of allEntries) {
     if (other.exchangeId === termEx.exchangeId || other.exchangeId === setupEx.exchangeId) continue
-    if (is2xx(other.step.status) && isStrictlyBefore(other, termEx) && sameAccount(other, termEx))
-      collectJsonLeaves(parseJsonBody(other), priorAttacker, false)
+    // Prior-visibility FP guard: a truncated prior read never proves a victim value unseen.
+    if (
+      is2xx(other.step.status) &&
+      isStrictlyBefore(other, termEx) &&
+      sameAccount(other, termEx) &&
+      collectJsonLeaves(parseJsonBody(other), priorAttacker, false) === 'budget_exhausted'
+    )
+      return false
   }
   const victimContent = new Set<string>()
   collectJsonLeaves(parseJsonBody(setupEx), victimContent, true)
   collectJsonLeaves(setupEx.step.requestJson, victimContent, true)
-  const termReq = new Set<string>(
-    [...collectNonCredRequestValues(termEx, true)].map(v => v.toLowerCase()),
-  )
+  const termReqValues = collectNonCredRequestValues(termEx, true)
+  if (termReqValues.walk === 'budget_exhausted') return false
+  const termReq = new Set<string>([...termReqValues.values].map(v => v.toLowerCase()))
   const dropSubs = new Set<string>([...mintedIdTokens].filter(s => s.length >= 4))
   if (termExact.length >= 4) dropSubs.add(termExact.toLowerCase())
   for (const v of termReq) if (v.length >= 4 && isDynamicResourceIdSegment(v)) dropSubs.add(v)
@@ -910,25 +907,21 @@ function collectWrittenMutationValues(
   node: unknown,
   kvOut: Set<string>,
   strOut: Set<string>,
-): void {
-  walkJson(
-    node,
-    (val, key) => {
-      const lk = key.trim().toLowerCase()
-      if (
-        lk &&
-        (NON_SUBSTANTIVE_READ_KEY_RE.test(lk) ||
-          SCOPE_OR_META_ID_KEY_RE.test(lk) ||
-          CREDENTIAL_KEY_RE.test(lk))
-      )
-        return
-      const str = String(val).trim().toLowerCase()
-      if (!str) return
-      if (lk) kvOut.add(`${lk}=${str}`)
-      if (typeof val === 'string' && str.length >= 3) strOut.add(str)
-    },
-    { stop: () => kvOut.size > 128 },
-  )
+): BoundedJsonWalk['kind'] {
+  return walkJson(node, (val, key) => {
+    const lk = key.trim().toLowerCase()
+    if (
+      lk &&
+      (NON_SUBSTANTIVE_READ_KEY_RE.test(lk) ||
+        SCOPE_OR_META_ID_KEY_RE.test(lk) ||
+        CREDENTIAL_KEY_RE.test(lk))
+    )
+      return
+    const str = String(val).trim().toLowerCase()
+    if (!str) return
+    if (lk) kvOut.add(`${lk}=${str}`)
+    if (typeof val === 'string' && str.length >= 3) strOut.add(str)
+  })
 }
 
 /** Item 5(a): True when >=1 attacker-written non-meta value appears in `rb` and was absent from `setupEx` & prior reads. */
@@ -946,8 +939,12 @@ function readbackReflectsNewAttackerWrite(
   if (reqKv.size === 0 && reqStr.size === 0) return false
   const preKv = new Set<string>(),
     preStr = new Set<string>()
-  collectWrittenMutationValues(setupEx.step.requestJson, preKv, preStr)
-  collectWrittenMutationValues(parseJsonBody(setupEx), preKv, preStr)
+  // Previously-seen values: a truncated walk cannot prove a written value new (fail closed).
+  const preWalks = [
+    collectWrittenMutationValues(setupEx.step.requestJson, preKv, preStr),
+    collectWrittenMutationValues(parseJsonBody(setupEx), preKv, preStr),
+  ]
+  if (preWalks.includes('budget_exhausted')) return false
   const rbReq = decodeEntryRequest(rb),
     rbPath = cleanExactPath(entryRawPath(rb))
   for (const other of allEntries) {
@@ -969,7 +966,8 @@ function readbackReflectsNewAttackerWrite(
       protocolOperationsAgree(oReq, rbReq, other, rb) &&
       cleanExactPath(entryRawPath(other)) === rbPath
     ) {
-      collectWrittenMutationValues(parseJsonBody(other), preKv, preStr)
+      if (collectWrittenMutationValues(parseJsonBody(other), preKv, preStr) === 'budget_exhausted')
+        return false
     }
   }
   const rbParsed = parseJsonBody(rb)
@@ -1012,7 +1010,7 @@ function hasInterveningMutation(
     const oExact = cleanExactPath(entryRawPath(other))
     return (
       Boolean(oExact && (oExact === termExact || (rbExact && oExact === rbExact))) ||
-      entryContainsTokenInNonCredTarget(other, mintedIdTokens, true)
+      entryContainsTokenInNonCredTarget(other, mintedIdTokens, true, 'match')
     )
   })
 }
@@ -1090,8 +1088,11 @@ export function findVictimSetupCandidate(
   const attackerTenant = normTenant(helpers.tenantOf(termEx))
   const hopsById = new Map(receipt.hops.map(h => [h.hopId, h])),
     allEntries = [...entriesById.values()]
+  const termReqValues = collectNonCredRequestValues(termEx, true)
+  // Unseen request values could hide reflection / minted-id echoes: never qualify on a truncated walk.
+  if (termReqValues.walk === 'budget_exhausted') return null
   const termNonCredDigests = new Set(
-    [...collectNonCredRequestValues(termEx, true)].map(v => helpers.sha256Hex(v).toLowerCase()),
+    [...termReqValues.values].map(v => helpers.sha256Hex(v).toLowerCase()),
   )
   const termAllHeaderDigests = collectAllAttackerHeaderDigests(
     termEx.step.requestHeaders,
@@ -1184,7 +1185,9 @@ export function findVictimSetupCandidate(
       digestToScopeOnly,
       credentialDigests,
       allValueDigests,
+      walk: setupWalk,
     } = collectSetupResponseIdLeaves(setupEx, helpers.sha256Hex)
+    if (setupWalk === 'budget_exhausted') continue
     if ([...allValueDigests].some(d => termAllHeaderDigests.has(d))) continue
     if (boundDigest) {
       if (
@@ -1228,7 +1231,7 @@ export function findVictimSetupCandidate(
         continue
       if (
         setupIdTokens.size === 0 ||
-        !entryContainsTokenInNonCredTarget(termEx, setupIdTokens, true)
+        !entryContainsTokenInNonCredTarget(termEx, setupIdTokens, true, 'no_match')
       )
         continue
     }
@@ -1237,7 +1240,7 @@ export function findVictimSetupCandidate(
     for (const tok of setupIdTokens) {
       if (
         (boundDigest && helpers.sha256Hex(tok).toLowerCase() === boundDigest) ||
-        entryContainsTokenInNonCredTarget(termEx, new Set([tok]), true)
+        entryContainsTokenInNonCredTarget(termEx, new Set([tok]), true, 'no_match')
       )
         mintedIdTokens.add(tok)
     }
@@ -1245,6 +1248,7 @@ export function findVictimSetupCandidate(
     if (termEx.entityId?.trim() && setupIdTokens.has(termEx.entityId.trim().toLowerCase()))
       mintedIdTokens.add(termEx.entityId.trim().toLowerCase())
 
+    // Any landed victim mutation naming the minted id in-window vetoes (share/link/visibility shapes are open-ended).
     const victimSharedLater = allEntries.some(o => {
       if (o.exchangeId === setupEx.exchangeId || o.exchangeId === termEx.exchangeId) return false
       const oReq = decodeEntryRequest(o)
@@ -1253,12 +1257,7 @@ export function findVictimSetupCandidate(
         helpers.canonKey(actorOf(o)) === victimCanonKey &&
         (!isFiniteTs(o.timestampMs) ||
           (o.timestampMs >= setupEx.timestampMs! && o.timestampMs <= termEx.timestampMs!)) &&
-        entryContainsTokenInNonCredTarget(o, mintedIdTokens, true) &&
-        (SHARE_OR_GRANT_PATH_RE.test(
-          (o.step.route ?? o.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '',
-        ) ||
-          (oReq.transport !== 'rest' && SHARE_OR_GRANT_OP_RE.test(oReq.opId)) ||
-          setupGrantsAccessOrTargetsAttacker(o, attackerActor, attackerCanonKey))
+        entryContainsTokenInNonCredTarget(o, mintedIdTokens, true, 'match')
       )
     })
     if (victimSharedLater) continue
@@ -1581,8 +1580,8 @@ export function evaluateVictimSetupIdorQualification(
         }
       } else if (
         !(rbReq.transport !== 'rest'
-          ? entryContainsTokenInNonCredTarget(rb, mintedIdTokens, true)
-          : exactRb || entryContainsTokenInNonCredTarget(rb, mintedIdTokens, false))
+          ? entryContainsTokenInNonCredTarget(rb, mintedIdTokens, true, 'no_match')
+          : exactRb || entryContainsTokenInNonCredTarget(rb, mintedIdTokens, false, 'no_match'))
       ) {
         return false
       }

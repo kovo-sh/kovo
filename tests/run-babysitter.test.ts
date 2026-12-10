@@ -715,6 +715,7 @@ printf '\`\`\`json\\n%s\\n\`\`\`\\n' '{"verdict":"CONTINUE","isKernelFile":false
     assert.equal(r.report.autoFix.autoFixStatus, 'requires_r305_review')
     assert.deepEqual(r.report.autoFix.kernelFiles, [kernelFile])
     assert.ok(r.report.autoFix.suggestedCommand.includes('--kernel-review'))
+    assert.ok(r.report.autoFix.suggestedCommand.includes('--hold'))
     assert.ok(!r.report.autoFix.suggestedCommand.includes('--auto-merge'))
     assert.equal(existsSync(join(dir, 'fixed.marker')), false)
     assert.equal(r.report.attempts.length, 1)

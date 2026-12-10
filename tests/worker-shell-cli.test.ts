@@ -45,7 +45,6 @@ import {
   type ShellExecRequest as HostShellExecRequest,
   type ShellExecResult as HostShellExecResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const BRIDGE = join(ROOT, 'worker', 'bridge.ts')
@@ -580,91 +579,5 @@ describe('shell_exec result is a discriminated union on truncated', () => {
     // @ts-expect-error spilled results MUST carry head/tail/outputPath/spillTruncated
     const spillBare: ShellExecResult = { ...BASE, truncated: true, stdout: '', stderr: '' }
     assert.equal([inlineWithPath, spillBare].length, 2)
-  })
-})
-
-describe('KovoScanRuntime.sandbox.execBash -> WorkerSession.shellExec', () => {
-  const SPILL: HostShellExecResult = {
-    exitCode: 3,
-    signal: null,
-    timedOut: false,
-    durationMs: 12,
-    stdout: '',
-    stderr: '',
-    totalBytes: MAX_SHELL_SPILL_BYTES + 7,
-    truncated: true,
-    head: 'line-1\n',
-    tail: 'tail-marker\n',
-    outputPath: '/tmp/kovo-scratch/outputs/turn-1.txt',
-    spillTruncated: true,
-  }
-
-  test('invokes shellExec (never legacy exec) and preserves every result field', async () => {
-    const calls: Array<{ req: HostShellExecRequest; signal: AbortSignal }> = []
-    const shellSession = {
-      async shellExec(req: HostShellExecRequest, signal: AbortSignal) {
-        calls.push({ req, signal })
-        return SPILL
-      },
-      async exec() {
-        throw new Error('legacy exec must never back sandbox.execBash')
-      },
-    }
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9/', shellSession })
-    try {
-      assert.ok(rt.sandbox, 'sandbox port is bound when a shell session is supplied')
-      const res = await rt.sandbox.execBash({
-        command: 'printf x',
-        cwd: '/repos',
-        env: { LANG: 'C.UTF-8' },
-        timeoutMs: 5_000,
-      })
-      assert.equal(calls.length, 1)
-      assert.deepEqual(calls[0]?.req, {
-        command: 'printf x',
-        cwd: '/repos',
-        env: { LANG: 'C.UTF-8' },
-        timeoutMs: 5_000,
-      })
-      const { exitCode, head, tail, totalBytes, outputPath, truncated, spillTruncated } = res
-      assert.deepEqual(
-        { exitCode, head, tail, totalBytes, outputPath, truncated, spillTruncated },
-        {
-          exitCode: SPILL.exitCode,
-          head: SPILL.head,
-          tail: SPILL.tail,
-          totalBytes: SPILL.totalBytes,
-          outputPath: SPILL.outputPath,
-          truncated: true,
-          spillTruncated: true,
-        },
-      )
-      assert.deepEqual(res, SPILL)
-      const counters = rt.counters()
-      assert.equal(counters['sandbox.shell_exec.calls'], 1)
-      assert.equal(counters['sandbox.shell_exec.spilled'], 1)
-      assert.equal(counters['sandbox.shell_exec.spill_truncated'], 1)
-
-      assert.equal(calls[0]?.signal.aborted, false)
-      rt.dispose()
-      assert.equal(calls[0]?.signal.aborted, true, 'dispose aborts in-flight shell turns')
-      await assert.rejects(rt.sandbox.execBash({ command: 'true' }), /disposed/)
-      assert.equal(calls.length, 1)
-    } finally {
-      rt.dispose()
-    }
-  })
-
-  test('no shell session => no sandbox port; a session without shellExec fails fast', () => {
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9/' })
-    try {
-      assert.equal(rt.sandbox, undefined)
-    } finally {
-      rt.dispose()
-    }
-    assert.throws(
-      () => createKovoScanRuntime({ target: 'http://127.0.0.1:9/', shellSession: {} }),
-      /shellExec/,
-    )
   })
 })

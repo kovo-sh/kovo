@@ -41,15 +41,8 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
-    "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
-    "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
-    "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
-    "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
-    "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
-    "src/server/compose-parse.ts::isValidOciImageReference",
-    "src/server/compose-parse.ts::parseCompose",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
@@ -62,20 +55,14 @@
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-    "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
-    "src/server/core/graphql/lexer.ts::isWireConfirmedGraphqlResponse",
-    "src/server/core/graphql/lexer.ts::parseGraphqlExecutableDocument",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
     "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
-    "src/server/core/text/response-diff.ts::diffResponse",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
-    "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
@@ -128,8 +115,6 @@
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/replay-feedback.ts::verifyReplaySpecInline",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-    "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
-    "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
@@ -152,16 +137,10 @@
     "src/server/surface-engine.ts::runSafeTemplates",
     "src/server/surface-engine.ts::templateLimitCeiling",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/tier3-approval.ts::bindBatchApprovalDecision",
-    "src/server/tier3-approval.ts::registerBatchStateChangeGrants",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
     "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
-    "src/server/verify/inline/prove-arg-schemas.ts::canonicalArmRequest",
-    "src/server/verify/inline/prove-arg-schemas.ts::encodeQueryHashInPath",
-    "src/server/verify/inline/prove-arg-schemas.ts::validateBooleanDiffArgs",
-    "src/server/verify/inline/prove-arg-schemas.ts::validateInjectionArgs",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
     "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
@@ -176,36 +155,6 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
@@ -286,12 +235,6 @@
       "expires": "2026-12-17"
     },
     {
-      "key": "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
@@ -304,18 +247,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/graphql/lexer.ts::isWireConfirmedGraphqlResponse",
-      "owner": "c50-w0-graphql-single-lexer",
-      "ticket": "C50-W1-GRAPHQL-LEXER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/graphql/lexer.ts::parseGraphqlExecutableDocument",
-      "owner": "c50-w0-graphql-single-lexer",
-      "ticket": "C50-W1-GRAPHQL-LEXER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
       "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
       "owner": "bl-r5-stream-4",
       "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
@@ -326,12 +257,6 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/core/text/response-diff.ts::diffResponse",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/cve-broker.ts::parsePomDependencies",
@@ -568,18 +493,6 @@
       "expires": "2026-12-31"
     },
     {
-      "key": "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
       "owner": "c47-mwpi-w0-s1",
       "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
@@ -620,30 +533,6 @@
       "owner": "c25-w1a-verify-finding-factory",
       "ticket": "C25-W1A-DELETE-EXECUTE-EXPERIMENT-PLAN",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::canonicalArmRequest",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::encodeQueryHashInPath",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::validateBooleanDiffArgs",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::validateInjectionArgs",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",

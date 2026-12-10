@@ -6,7 +6,7 @@
  *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once;
  *   2. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (colocated
  *      `app/` page templates), plus the source-only declarations no live id paired with;
- *   3. policy model (walked ONCE and reused by `verify_finding` premise resolution) + ORM data-access obligations
+ *   3. policy model (walked ONCE per session) + ORM data-access obligations
  *      (+ disk GraphQL SDL operations);
  *   4. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR;
  *   5. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
@@ -68,7 +68,6 @@ import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
 import { diffOrmQueryScoping } from '../engine/sibling-guard-diff.ts'
-import { attachSessionPolicySurface } from '../engine/tools/verify-finding-premises.ts'
 import {
   resolveDataAccessObligationScanBudgets,
   resolvePolicyModelScanBudget,
@@ -108,8 +107,7 @@ export interface SessionStaticSurface {
   readonly obligations: readonly DataAccessObligation[]
   readonly diskSdlOperations: readonly GraphqlSdlOperation[]
   /**
-   * From the run's ONE policy model, walked once over the mounted repo(s); `verify_finding` premise resolution reads
-   * that same model (`attachSessionPolicySurface`, detached on release), never a second repo walk.
+   * From the run's ONE policy model, walked once over the mounted repo(s) (never published to a process-global registry).
    */
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
@@ -167,7 +165,7 @@ export function buildSessionStaticSurface(
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
       extractDeclaredRouteIR({
-        source: { kind: 'root', root: repoDir, allowedRelRoots: null },
+        source: { kind: 'root', root: repoDir },
         signal: graph.signal,
       }),
     ),
@@ -178,7 +176,6 @@ export function buildSessionStaticSurface(
     attempt('session.server_action_declarations', () =>
       extractRepoServerActionDeclarations({
         root: repoDir,
-        allowedRelRoots: null,
         signal: graph.signal,
       }),
     ),
@@ -196,9 +193,6 @@ export function buildSessionStaticSurface(
     null,
   )
   const policyModel = policyStage.value
-  const detachPolicy = policyModel
-    ? attachSessionPolicySurface(repoDir, { policyModel, mountPrefixes })
-    : () => {}
   // The sink index's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
   let sourceIndex: RepoSourceIndex | null = null
@@ -282,7 +276,6 @@ export function buildSessionStaticSurface(
         walkTruncated: sinkReport.walkTruncated,
         templateWalkTruncated: sinkReport.templateWalkTruncated,
         oversizeSkipped: sinkReport.oversizeSkipped,
-        slicesDropped: sinkReport.slicesDropped,
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         summariesClipped: sinkReport.summariesClipped,
@@ -304,7 +297,6 @@ export function buildSessionStaticSurface(
     )
   }
   const release = (): void => {
-    detachPolicy()
     funnel.release()
   }
   const serverActions = pairStaticServerActions(actions, actionDeclStage.value?.declarations ?? [])

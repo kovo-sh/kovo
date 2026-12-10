@@ -723,9 +723,9 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
     const proof = await ctx.prove_injection_differential({
       path: '/api/v1/templates/render',
       method: 'POST',
-      controlBody: { template: 'hello-world' },
+      control: { json: { template: 'hello-world' } },
       // R2-C-6: the host mints randomized operands into `{{expr}}`; the worker never picks the marker.
-      probeBody: { template: '{{' + '{{expr}}' + '}}' },
+      probe: { json: { template: '{{' + '{{expr}}' + '}}' } },
       expressionFamily: 'ssti',
       vulnClass: 'ssti',
     })
@@ -768,8 +768,8 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
     const markerProof = await ctx.prove_injection_differential({
       path: '/api/v1/echo',
       method: 'POST',
-      controlBody: { template: 'hello-world' },
-      probeBody: { template: '546860' },
+      control: { json: { template: 'hello-world' } },
+      probe: { json: { template: '546860' } },
       expectedOutput: '546860',
       vulnClass: 'ssti',
     })
@@ -787,8 +787,8 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
     const echoProof = await ctx.prove_injection_differential({
       path: '/api/v1/echo',
       method: 'POST',
-      controlBody: { template: 'hello-world' },
-      probeBody: { template: '{{' + '{{expr}}' + '}}' },
+      control: { json: { template: 'hello-world' } },
+      probe: { json: { template: '{{' + '{{expr}}' + '}}' } },
       expressionFamily: 'ssti',
       vulnClass: 'ssti',
     }) as Awaited<ReturnType<VerifyContext['prove_injection_differential']>> & {
@@ -834,8 +834,8 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
   try {
     const ctx = new VerifyContext()
     await ctx.prove_injection_differential({
-      control: '/api/v1/search?q=benign',
-      probe: '/api/v1/search?q=SYNTAX_ERR',
+      control: { path: '/api/v1/search?q=benign' },
+      probe: { path: '/api/v1/search?q=SYNTAX_ERR' },
       vulnClass: 'sqli',
     })
     const oracle = evaluateClaims(rpcSqlErr.transcript, ctx.claims as never, { claimedImpact: 'injection' })
@@ -870,8 +870,8 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ho
   try {
     const ctx = new VerifyContext()
     const bareProof = await ctx.prove_injection_differential({
-      control: '/api/v1/search?q=benign',
-      probe: '/api/v1/search?q=BARE_500',
+      control: { path: '/api/v1/search?q=benign' },
+      probe: { path: '/api/v1/search?q=BARE_500' },
       vulnClass: 'sqli',
     }) as Awaited<ReturnType<VerifyContext['prove_injection_differential']>> & { claim?: Record<string, unknown> }
     // The host rejects the status-only divergence up front: no claim is recorded for the worker.
@@ -934,8 +934,8 @@ test('Seam 3 end-to-end: POST & GET ctx.prove_injection_differential confirms ev
 await ctx.prove_injection_differential({
   path: '/api/v1/templates/render',
   method: 'POST',
-  controlBody: { template: 'hello-world' },
-  probeBody: { template: '{{{{expr}}}}' },
+  control: { json: { template: 'hello-world' } },
+  probe: { json: { template: '{{{{expr}}}}' } },
   expressionFamily: 'ssti',
   vulnClass: 'ssti',
 })

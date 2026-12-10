@@ -9,10 +9,7 @@
  *   - `wire-index.jsonl` + `bundles/`: appended / archived live by every worker's `kovo.browser` /
  *     `kovo.fetchPageBundles` rounds (`har-scratch-sink.ts`, `prove-shared-plane.ts`); this module only counts frames;
  *   - `repo-tree.md` (+ `repo-files.txt` when the live seam seeded it): the `$0` repo topology digest
- *     (`discovery/repo-topology.ts`) the surface port serves; published into the plane when absent so both runtimes
- *     cite one path;
- *   - `sink-hypotheses.jsonl` + `source-modules.jsonl`: the hosted runtime's already-projected `$0` static layers
- *     (route-bound sink leads, ranked source modules), one record per line (`publishPlaneJsonl`);
+ *     (`discovery/repo-topology.ts`) the surface port serves; published into the plane when absent;
  *   - `probe-coverage.jsonl`: deduplicated `(method, pathTemplate, persona, statusBucket)` lines appended after every
  *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`.
  *
@@ -31,6 +28,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
 import { PROBE_COVERAGE_PLANE_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** Plane file holding the raw observed runtime surface. */
@@ -79,21 +77,6 @@ export function publishRepoTree(plane: RunSharedPlane, repoTree: string): string
     writeFileAtomic(host, repoTree, SHARED_FILE_MODE)
   }
   return planePath(plane, REPO_TREE_DOC)
-}
-
-/**
- * Atomically publish one host-computed JSONL doc (one JSON object per line) into the plane's host dir, so the
- * Coordinator and every worker read the same `/kovo-shared/<file>` (read-only mount). Returns the line count.
- */
-export function publishPlaneJsonl(
-  sharedHostDir: string,
-  file: string,
-  records: readonly unknown[],
-): number {
-  mkdirShared(sharedHostDir)
-  const body = records.map(r => `${JSON.stringify(r)}\n`).join('')
-  writeFileAtomic(join(sharedHostDir, file), body, SHARED_FILE_MODE)
-  return records.length
 }
 
 /** Plane file holding the run's deduplicated explore probe coverage. */
@@ -185,7 +168,8 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     `Run-shared plane (read-only, the same for every worker): ${plane.mountedAt} — ` +
     `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
     'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; every kovo-run ' +
-    `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}.`
+    `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}; ` +
+    `${SHARED_PLANE_README_FILE} documents every file's schema with a jq one-liner.`
   )
 }
 

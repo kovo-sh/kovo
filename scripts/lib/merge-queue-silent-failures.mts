@@ -1,0 +1,334 @@
+/**
+ * `merge-queue-daemon.mjs --status`: surface every silent merge-train failure class in one place.
+ *
+ *   dispatchRejections  — `<state>/dispatch-rejections.jsonl` records (kovo-dispatch brief-lint / heal rejections)
+ *                         from the last 24h, newest first; a missing ledger is empty, unparsable lines are counted.
+ *   unownedFailed       — `failed` queue entries (any status but DROPPED / HELD_DECISION) whose stream has no live
+ *                         owner: no process holds `<queue-state>/repair-claims/<stream>.lock` and no live
+ *                         `kovo-dispatch` names the stream via `--stream` or a `--dag` / `--batch` job list.
+ *   unpushedMain        — `origin/<base>..<base>` ahead count (after a quiet fetch), flagged only when ahead > 0 and
+ *                         no consumer holds the queue lock (a detached consumer merged locally and died / never pushed).
+ *   postMergeReviewGaps — queue entries landed in the last 24h that no post-merge review ledger event names.
+ *   strayConsumers      — `merge-train-queue.mjs consume` processes whose parent does not hold the queue lock, or
+ *                         reparented to init (ppid 1) for longer than the longest expected batch.
+ *
+ * Every probe is injectable (`SilentFailureDeps`) so the guard test runs against fixtures in well under 5s.
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import {
+  liveDispatchStreams,
+  readProcessTable,
+  type ProcessRow,
+} from './merge-train-orphan-sweep.mts'
+import { foldLedger, ledgerPath, readLedger } from './post-merge-review-ledger.mts'
+
+export const DISPATCH_REJECTIONS_FILE = 'dispatch-rejections.jsonl'
+export const SILENT_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000
+/** Longest a single merge-batch cycle (full worker-gate on the merged tree + landing) is expected to run. */
+export const LONGEST_EXPECTED_BATCH_MS = 2 * 60 * 60 * 1000
+/** Parked statuses a human/decision lane owns on purpose: never an unowned silent failure. */
+const PARKED_ON_PURPOSE: readonly string[] = Object.freeze(['DROPPED', 'HELD_DECISION'])
+const CONSUMER_SCRIPT = 'merge-train-queue.mjs'
+
+export interface QueueEntryView {
+  branch: string
+  sha: string
+  stream?: string
+  state: string
+  status: string | null
+  reason?: string
+  updatedAt: string
+}
+export interface ConsumerProcessRow {
+  readonly pid: number
+  readonly ppid: number
+  readonly ageMs: number
+  readonly args: string
+}
+export interface GitResult {
+  ok: boolean
+  out: string
+  err: string
+}
+export interface SilentFailureDeps {
+  readonly stateDir: string
+  readonly repo: string
+  readonly base: string
+  readonly entries: readonly QueueEntryView[]
+  /** Queue-lock probe from collectStatus: owner pid (null when the lock is free). */
+  readonly queueLock: { readonly held: boolean; readonly ownerPid: number | null }
+  readonly nowMs: number
+  readonly git: (args: readonly string[]) => GitResult
+  readonly consumerTable: () => readonly ConsumerProcessRow[]
+  readonly dispatchTable: () => readonly ProcessRow[]
+  readonly claimHeld: (stream: string) => boolean
+}
+
+export interface DispatchRejection {
+  ts: string | null
+  record: Record<string, unknown>
+}
+export interface UnownedFailed {
+  branch: string
+  stream: string
+  sha: string
+  status: string | null
+  reason: string
+  updatedAt: string
+  ageMs: number
+}
+export interface UnpushedMain {
+  base: string
+  ahead: number
+  consumerRunning: false
+  fetchError: string | null
+}
+export interface ReviewGap {
+  branch: string
+  sha: string
+  landedAt: string
+  reason: string
+}
+export interface StrayConsumer {
+  pid: number
+  ppid: number
+  ageMs: number
+  why: 'parent_not_lock_owner' | 'orphaned_past_longest_batch'
+  args: string
+}
+export interface SilentFailures {
+  dispatchRejections: DispatchRejection[]
+  dispatchRejectionsMalformed: number
+  unownedFailed: UnownedFailed[]
+  unpushedMain: UnpushedMain[]
+  postMergeReviewGaps: ReviewGap[]
+  postMergeLedgerMalformed: number
+  strayConsumers: StrayConsumer[]
+  silentFailureCount: number
+}
+
+function recordTs(r: Record<string, unknown>): string | null {
+  for (const k of ['ts', 'at', 'timestamp']) if (typeof r[k] === 'string') return r[k] as string
+  return null
+}
+
+export function readDispatchRejections(stateDir: string, nowMs: number) {
+  const file = join(stateDir, DISPATCH_REJECTIONS_FILE)
+  const out: DispatchRejection[] = []
+  let malformed = 0
+  if (!existsSync(file)) return { list: out, malformed }
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue
+    let rec: unknown
+    try {
+      rec = JSON.parse(line)
+    } catch {
+      malformed += 1 // counted and printed: a torn line never vanishes silently
+      continue
+    }
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
+      malformed += 1
+      continue
+    }
+    const ts = recordTs(rec as Record<string, unknown>)
+    const t = ts === null ? Number.NaN : Date.parse(ts)
+    // An undated record cannot be proven stale: surface it rather than drop it.
+    if (Number.isFinite(t) && nowMs - t > SILENT_FAILURE_WINDOW_MS) continue
+    out.push({ ts, record: rec as Record<string, unknown> })
+  }
+  out.sort((a, b) => (Date.parse(b.ts ?? '') || Infinity) - (Date.parse(a.ts ?? '') || Infinity))
+  return { list: out, malformed }
+}
+
+export function findUnownedFailed(deps: SilentFailureDeps): UnownedFailed[] {
+  const failed = deps.entries.filter(
+    e => e.state === 'failed' && !PARKED_ON_PURPOSE.includes(String(e.status)),
+  )
+  if (!failed.length) return []
+  const live = liveDispatchStreams(deps.dispatchTable())
+  // An unreadable DAG manifest is an unknown owner: it may own any stream, so nothing is reported unowned.
+  if (live.unknown.length) return []
+  const out: UnownedFailed[] = []
+  for (const e of failed) {
+    const stream = e.stream || e.branch.replace(/^agents\//, '')
+    if (live.streams.has(stream) || deps.claimHeld(stream)) continue
+    const ageMs = deps.nowMs - Date.parse(e.updatedAt)
+    out.push({
+      branch: e.branch,
+      stream,
+      sha: e.sha,
+      status: e.status,
+      reason: e.reason ?? '',
+      updatedAt: e.updatedAt,
+      ageMs,
+    })
+  }
+  return out
+}
+
+export function findUnpushedMain(deps: SilentFailureDeps): UnpushedMain[] {
+  const fetch = deps.git(['fetch', '--quiet', 'origin', deps.base])
+  const ref = `refs/remotes/origin/${deps.base}`
+  if (!deps.git(['rev-parse', '--verify', '--quiet', ref]).ok) return [] // no upstream: nothing to push to
+  const count = deps.git(['rev-list', '--count', `${ref}..refs/heads/${deps.base}`])
+  if (!count.ok) throw new Error(`unpushedMain: git rev-list failed: ${count.err}`)
+  const ahead = Number(count.out)
+  if (!(ahead > 0) || deps.queueLock.held) return []
+  return [
+    {
+      base: deps.base,
+      ahead,
+      consumerRunning: false,
+      fetchError: fetch.ok ? null : fetch.err || 'fetch failed',
+    },
+  ]
+}
+
+export function findReviewGaps(deps: SilentFailureDeps) {
+  const { records, malformed } = readLedger(ledgerPath(deps.stateDir))
+  const covered = new Set<string>()
+  for (const r of foldLedger(records).reviews) for (const b of r.landed ?? []) covered.add(b)
+  // Forward-compatible explicit skip records (`review_skipped` / `skipped` with `landed`).
+  for (const r of records as readonly { kind: string; landed?: unknown }[]) {
+    if ((r.kind === 'review_skipped' || r.kind === 'skipped') && Array.isArray(r.landed))
+      for (const b of r.landed) if (typeof b === 'string') covered.add(b)
+  }
+  const gaps = deps.entries
+    .filter(
+      e => e.state === 'landed' && deps.nowMs - Date.parse(e.updatedAt) <= SILENT_FAILURE_WINDOW_MS,
+    )
+    .filter(e => !covered.has(e.branch))
+    .map(e => ({ branch: e.branch, sha: e.sha, landedAt: e.updatedAt, reason: e.reason ?? '' }))
+  return { gaps, malformed }
+}
+
+export function findStrayConsumers(deps: SilentFailureDeps): StrayConsumer[] {
+  const out: StrayConsumer[] = []
+  for (const p of deps.consumerTable()) {
+    const words = p.args.split(/\s+/)
+    const at = words.findIndex(w => w.endsWith(CONSUMER_SCRIPT))
+    if (at < 0 || words[at + 1] !== 'consume') continue
+    if (p.ppid === 1 && p.ageMs > LONGEST_EXPECTED_BATCH_MS)
+      out.push({ ...p, why: 'orphaned_past_longest_batch' })
+    else if (!deps.queueLock.held || p.ppid !== deps.queueLock.ownerPid)
+      out.push({ ...p, why: 'parent_not_lock_owner' })
+  }
+  return out
+}
+
+export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
+  const rej = readDispatchRejections(deps.stateDir, deps.nowMs)
+  const unownedFailed = findUnownedFailed(deps)
+  const unpushedMain = findUnpushedMain(deps)
+  const review = findReviewGaps(deps)
+  const strayConsumers = findStrayConsumers(deps)
+  const lists = [rej.list, unownedFailed, unpushedMain, review.gaps, strayConsumers]
+  return {
+    dispatchRejections: rej.list,
+    dispatchRejectionsMalformed: rej.malformed,
+    unownedFailed,
+    unpushedMain,
+    postMergeReviewGaps: review.gaps,
+    postMergeLedgerMalformed: review.malformed,
+    strayConsumers,
+    silentFailureCount: lists.reduce((n, l) => n + l.length, 0) + rej.malformed + review.malformed,
+  }
+}
+
+const age = (ms: number) =>
+  ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : `${Math.round(ms / 60_000)}m`
+
+/** One human line per non-empty category (plus malformed-ledger lines); empty when nothing is wrong. */
+export function silentFailureLines(s: SilentFailures): string[] {
+  const lines: string[] = []
+  if (s.dispatchRejections.length) {
+    const what = s.dispatchRejections.map(r => {
+      const rec = r.record
+      const tag = [rec.stream, rec.reason ?? rec.code].filter(x => typeof x === 'string').join(':')
+      return `${tag || 'record'}@${r.ts ?? 'undated'}`
+    })
+    lines.push(
+      `  SILENT dispatch_rejections(24h): ${s.dispatchRejections.length} — ${what.join(', ')}`,
+    )
+  }
+  if (s.dispatchRejectionsMalformed)
+    lines.push(
+      `  SILENT dispatch_rejections ledger: ${s.dispatchRejectionsMalformed} unparsable line(s)`,
+    )
+  if (s.unownedFailed.length) {
+    const what = s.unownedFailed.map(e => `${e.branch} [${e.status}, ${age(e.ageMs)}]`)
+    lines.push(`  SILENT unowned_failed: ${what.join(', ')}`)
+  }
+  for (const u of s.unpushedMain) {
+    const fetch = u.fetchError ? ` (fetch failed: ${u.fetchError})` : ''
+    lines.push(
+      `  SILENT unpushed_main: ${u.base} is ${u.ahead} commit(s) ahead of origin and no consumer is running${fetch}`,
+    )
+  }
+  if (s.postMergeReviewGaps.length) {
+    const what = s.postMergeReviewGaps.map(g => `${g.branch}@${g.landedAt}`)
+    lines.push(`  SILENT post_merge_review_gaps: ${what.join(', ')}`)
+  }
+  if (s.postMergeLedgerMalformed)
+    lines.push(
+      `  SILENT post_merge_review ledger: ${s.postMergeLedgerMalformed} unparsable line(s)`,
+    )
+  if (s.strayConsumers.length) {
+    const what = s.strayConsumers.map(
+      c => `pid=${c.pid} ppid=${c.ppid} age=${age(c.ageMs)} ${c.why}`,
+    )
+    lines.push(`  SILENT stray_consumers: ${what.join(', ')}`)
+  }
+  return lines
+}
+
+/** `ps` rows (pid, ppid, elapsed seconds, full args); a missing/failed `ps` is a hard error, never an empty table. */
+export function readConsumerTable(): ConsumerProcessRow[] {
+  const r = spawnSync('ps', ['-eo', 'pid=,ppid=,etimes=,args='], {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  })
+  if (r.error || r.status !== 0)
+    throw new Error(`strayConsumers: ps failed: ${r.error?.message ?? r.stderr}`)
+  const rows: ConsumerProcessRow[] = []
+  for (const line of r.stdout.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+    if (m && m[4].includes(CONSUMER_SCRIPT))
+      rows.push({ pid: Number(m[1]), ppid: Number(m[2]), ageMs: Number(m[3]) * 1000, args: m[4] })
+  }
+  return rows.filter(p => p.pid !== process.pid)
+}
+
+/** Production deps (real fs/ps/git); `acquireLock` is the queue flock probe (released immediately). */
+export function defaultSilentFailureDeps(o: {
+  stateDir: string
+  repo: string
+  base: string
+  entries: readonly QueueEntryView[]
+  queueLock: { held: boolean; ownerPid: number | null }
+  acquireLock: (lockPath: string, waitSeconds: number) => { release(): void } | null
+}): SilentFailureDeps {
+  return {
+    ...o,
+    nowMs: Date.now(),
+    git: args => {
+      const r = spawnSync('git', ['-C', o.repo, ...args], { encoding: 'utf8', timeout: 30_000 })
+      return {
+        ok: r.status === 0,
+        out: (r.stdout || '').trim(),
+        err: (r.stderr || r.error?.message || '').trim(),
+      }
+    },
+    consumerTable: readConsumerTable,
+    dispatchTable: () => readProcessTable(),
+    claimHeld: stream => {
+      const lock = o.acquireLock(repairClaimPath(stream), 0)
+      if (!lock) return true
+      lock.release()
+      return false
+    },
+  }
+}

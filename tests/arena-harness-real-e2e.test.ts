@@ -1,7 +1,7 @@
 /**
  * Real-process arena harness E2E: spawns the ACTUAL `node scripts/arena-race.ts` binary (no stub engine, no
  * `--dry-run`) with the production `coding-swarm-coordinator` engine bound to the real host runtime (broker, kernel,
- * coverage ledger, white-box repo shell) against loopback multi-tenant targets and a temp `repoRoot`:
+ * coverage ledger) against loopback multi-tenant targets and a temp `repoRoot`:
  *
  *   1. a full cell runs the engine through real kernel prove calls and flushes a complete `--out` JSON;
  *   2. `--timeout-sec 2` against a target that holds the engine's requests open stops the cell on the wall clock and
@@ -16,26 +16,12 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  createSwarmRunLedger,
-  runMinimalCodingWorker,
-} from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
@@ -384,70 +370,4 @@ describe('arena-race real-process harness E2E', { concurrency: true }, () => {
     assert.ok(readFileSync(report.attempts[0]!.logPath, 'utf8').includes(TICK), 'tick in run log')
     assert.equal(readCell(out, run).results[0]!.stopReason, 'wall_clock')
   })
-})
-
-it('the real worker lists multiple repo paths and rejects operands outside the read-only root', async () => {
-  const repoDir = tempDir('kovo-arena-e2e-ls-repo-')
-  const outside = tempDir('kovo-arena-e2e-ls-outside-')
-  mkdirSync(join(repoDir, 'dir1'))
-  mkdirSync(join(repoDir, 'dir2'))
-  writeFileSync(join(repoDir, 'dir1', 'one.ts'), '')
-  writeFileSync(join(repoDir, 'dir2', 'two.ts'), '')
-  symlinkSync(outside, join(repoDir, 'linked'))
-  const target = 'https://repo-listing.test'
-  const rt = createKovoScanRuntime({ target, repoDir, llm: null })
-  const board = new SwarmBoard(() => {})
-  const commands = ['ls -la dir1', 'ls -l dir1 dir2/two.ts', 'ls -l dir1 ../', 'ls -la linked']
-  const replies: string[] = []
-  let turns = 0
-  try {
-    await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
-      rt,
-      board,
-      llm: {
-        model: 'test',
-        calls: () => turns,
-        spendUsd: () => 0,
-        async complete({ messages }) {
-          const first = turns++ === 0
-          for (const message of messages) {
-            if (message.role === 'tool') replies.push(message.content ?? '')
-          }
-          return {
-            text: first ? '' : 'listed',
-            toolCalls: first
-              ? commands.map((command, i) => ({
-                  id: `ls-${i}`,
-                  type: 'function',
-                  function: { name: 'bash', arguments: JSON.stringify({ command }) },
-                }))
-              : [],
-            finishReason: first ? 'tool_calls' : 'stop',
-            usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
-            model: 'test',
-          }
-        },
-      },
-      ledger: createSwarmRunLedger(),
-      workerId: 'repo-reader',
-      area: 'repo:dir1',
-      target,
-      sessionId: 'repo-listing',
-      scratchDir: tempDir('kovo-arena-e2e-ls-scratch-'),
-      signal: new AbortController().signal,
-      admitTurn: () => true,
-      contextWindow: 32_000,
-      toolOutputMaxBytes: 1_024,
-    })
-  } finally {
-    board.dispose()
-    rt.dispose()
-  }
-  assert.deepEqual(replies, [
-    'exit=0\ndir1/one.ts',
-    'exit=0\ndir1/one.ts\ndir2/two.ts',
-    'exit=1\nls: path outside the read-only root: ../',
-    'exit=1\nls: path outside the read-only root: linked',
-  ])
 })

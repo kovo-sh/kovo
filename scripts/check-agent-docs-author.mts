@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import { branchOwnChanges } from './lib/dispatch-branch-changes.mts'
 
 const AGENT_DOC_FILES = ['AGENTS.md', 'CLAUDE.md']
 const AGENT_DOC_DIR = '.agents/'
@@ -74,8 +75,11 @@ function agentDocPaths(output: string): string[] {
   return output.split('\0').filter(isAgentDocPath)
 }
 
-function commitChanges(git: ReturnType<typeof gitReader>, range: string): AgentDocsChange[] {
-  const shas = git('rev-list', '--full-history', range, '--', ...AGENT_DOC_PATHS)
+function commitChanges(
+  git: ReturnType<typeof gitReader>,
+  revs: readonly string[],
+): AgentDocsChange[] {
+  const shas = git('rev-list', '--full-history', ...revs, '--', ...AGENT_DOC_PATHS)
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -107,31 +111,20 @@ export function checkAgentDocsDispatch(
   { repoRoot, say }: { repoRoot: string; say: (line: string) => void },
 ): { ok: false; detail: string } | undefined {
   const base = job.baseSha ?? 'main'
-  const branch = `refs/heads/${job.branch}`
-  const git = gitReader(repoRoot)
   let detail: string
   try {
-    const diff = git(
-      'diff',
-      '--name-only',
-      '-z',
-      '--no-renames',
-      '--ignore-submodules=none',
-      `${base}...${branch}`,
-      '--',
-      ...AGENT_DOC_PATHS,
+    // Only the branch's own commits (and hand-edited merge resolutions) count, so a worker that merged
+    // current main is not blamed for agent-doc commits main already landed.
+    const files = new Set(
+      branchOwnChanges({ repoRoot, branch: job.branch, baseSha: base }).filter(isAgentDocPath),
     )
-    const files = new Set([
-      ...agentDocPaths(diff),
-      ...commitChanges(git, `${base}..${branch}`).flatMap(c => c.files),
-    ])
     if (files.size === 0) return
     detail = `files=${[...files]
       .sort()
       .map(path => JSON.stringify(path))
       .join(', ')}`
   } catch (err) {
-    detail = `cannot verify ${base}...${branch}: ${err instanceof Error ? err.message.trim() : String(err)}`
+    detail = `cannot verify ${base}..${job.branch}: ${err instanceof Error ? err.message.trim() : String(err)}`
   }
   say(`[kovo-dispatch] ${AGENT_DOCS_NEON_ONLY} job=${job.stream} branch=${job.branch} ${detail}`)
   return { ok: false, detail: `AGENT_DOCS_NEON_ONLY ${detail}` }
@@ -146,7 +139,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const git = gitReader(process.cwd())
     const base = git('rev-parse', '--verify', '--end-of-options', `${values.base}^{commit}`).trim()
     const branch = git('rev-parse', '--abbrev-ref', 'HEAD').trim()
-    const commits = commitChanges(git, `${base}..HEAD`).map(change => ({
+    const commits = commitChanges(git, [`${base}..HEAD`]).map(change => ({
       ...change,
       authorTrailers: git(
         'show',

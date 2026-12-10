@@ -8,19 +8,23 @@
  *   2. Scope & personas — rendered per run into the opening facts; {@link OBSERVED_SURFACE_SEED_NOTE} is its one
  *      universal sentence about the observed-surface seed.
  *   3. Non-destructive safety rules.
- *   4. Tools + the canonical kernel oracle catalog (rendered by each engine from `describeOracles()`) + raw host
+ *   4. Tools + the canonical oracle catalog for verification sessions + raw host
  *      telemetry; each research-workflow line lives once, in its recipient's system prompt (never repeated in briefs).
  *
  * `buildWorkerSystemPrompt` (C44; C47-MWPI W1-S4) is the ONE session system prompt of the production swarm: every
  * session of a role (the Root, a Root-spawned sub-worker, a checkpoint reset) opens with the same byte-identical
- * prompt, and its run-invariant static head (goal, safety, tools, Script API; the Root adds its control tools) precedes
+ * prompt, and its run-invariant static head (goal, safety and role-specific workflow) precedes
  * every per-run fact (target, origins, personas, oracles), so that head is byte-identical across runs and targets too.
  */
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
+import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
+import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import {
   resolveOracleRoute,
   tenancyRouteForMethod,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import type { SwarmSessionRole } from './root-session.ts'
+import { assertNever } from './seam-contracts.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
@@ -29,7 +33,8 @@ export const SWARM_IMPACT_GOAL =
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
-  'observed-surface.jsonl, /surface/ and the wire index are advisory seeds, not complete.'
+  'The shared plane provides advisory seeds. Consult /kovo-shared/README.md and /kovo-shared/surface/ when present, ' +
+  'alongside observed-surface.jsonl and the wire index.'
 
 /** Part 3 — non-destructive safety rules. */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
@@ -44,15 +49,12 @@ export const WORKER_TOOL_DOCS = `\
 Worker tools (the Root and every sub-worker have them in their own workspace):
 - bash: rg / jq / sed -n / ls / find over /repos (white-box source mount), /kovo-scratch (your spilled outputs and
   browser HAR captures) and the run-shared read-only plane /kovo-shared (wire-index.jsonl browser frames, bundles/
-  page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.
-- kovo-run (one explore round of a kovo.* script: kovo.get / kovo.http / kovo.fetchPageBundles / kovo.browser /
-  kovo.ws; never settles) and kovo-run --prove <oracle> --mode <mode> (kernel verdict): host builtins of bash.
-- kovo-board fact <text> | kovo-board lead <area> <text>: the shared SwarmBoard (facts, leads, kernel confirmations).`
+  page bundles, observed-surface.jsonl, and on white-box runs repo-tree.md + repo-files.txt) every worker shares.`
 
-/** Research workflow: every session (the Root and its sub-workers). */
+/** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
-  'escalate a promising differential straight to kovo-run --prove.'
+  'submit a promising differential through the verdict channel.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -127,34 +129,29 @@ function isCrossTenantMutationOracle(name: string): boolean {
 }
 
 /**
- * The `Run facts:` oracle line: on an attested `< 2`-tenant topology the cross-tenant mutation oracles are omitted
- * (named, so the omission is a stated fact); the cross-tenant read (incl. its unauthenticated control) stays.
+ * Run facts list only exceptions to the static oracle catalog. Cross-tenant mutation routes need two attested
+ * tenants when the topology is known. Unknown topology leaves the kernel's advertised routes available.
  */
 function runFactsOracleLine(
   oracles: readonly string[],
   personas: readonly SwarmFloorPersona[],
 ): string {
+  const available = new Set(oracles)
+  const unsupported = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName).filter(o => !available.has(o))
   const tenants = attestedTenantCount(personas)
   const omitted = tenants !== null && tenants < 2 ? oracles.filter(isCrossTenantMutationOracle) : []
-  const kept = oracles.filter(o => !omitted.includes(o))
-  const line = `Confirmation-kernel oracles: ${kept.length > 0 ? kept.join(', ') : 'none registered'}`
-  return omitted.length > 0
-    ? `${line} (omitted, personas attest ${tenants} tenant(s): ${omitted.join(', ')})`
-    : line
+  return [
+    unsupported.length > 0 ? `Unavailable this run (kernel): ${unsupported.join(', ')}` : '',
+    omitted.length > 0
+      ? `Unavailable this run (personas attest ${tenants} ${tenants === 1 ? 'tenant' : 'tenants'}): ${omitted.join(', ')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
-/** The Root's control tools (Root sessions only; schemas: `coordinator-tool-surface.ts`). */
-export const ROOT_CONTROL_TOOL_DOCS = `\
-Root control tools (you also run bash, kovo-run and kovo-board yourself):
-- spawn_worker({ mode, area, brief }): one sub-worker on a path-prefix area lease. mode=audit reads source only
-  (kovo-run is refused: zero target egress); mode=verify probes and proves live. Refused with raw [host facts] when
-  no sub-worker slot is free (max_children may be 0) or the area overlaps a held lease.
-- wait_for_workers({ waitSec? }): the next worker report / board event or a host heartbeat, as raw JSON facts.
-- message_worker({ workerId, message }): a targeted board note the worker reads before its next turn.
-- finish_scan({ disposition, summary }): the ONLY end of the scan (verified | inconclusive | budget | deadline);
-  in-flight sub-workers are awaited. A reply without a tool call never ends the scan. While budget and time remain,
-  the first finish_scan answers once with raw [host facts] instead; calling finish_scan again always finishes.
-Every [host progress] line also reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
+/** Raw progress fields the Root reads on each turn. */
+const ROOT_PROGRESS_DOCS = `Every [host progress] line reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
 active_children, max_children, proves_run (kernel prove calls so far), confirmed (kernel confirmations),
 tier0_open (tier-0 coverage obligations still owed an attempt) and source_modules=<inspected>/<total> (white-box
 source modules read so far).`
@@ -175,27 +172,67 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
-    ROOT_CONTROL_TOOL_DOCS,
+    ROOT_PROGRESS_DOCS,
     WORKER_WORKFLOW_LINE,
     codingSwarmProofApiPreamble('bash'),
   ].join('\n'),
-  child: [
-    'You are one autonomous worker in a concurrent defensive QA swarm verifying an authorized target.',
+  child_audit: [
+    'You are a source audit worker for an authorized target. Review your leased area for Critical and High impact defects.',
+    OBSERVED_SURFACE_SEED_NOTE,
+    WORKER_TOOL_DOCS,
+    'Target egress is disabled and kovo-run calls are refused. Post each concrete lead with ' +
+      '`kovo-board lead <targetArea> <text>` and report your findings in a text-only reply.',
+  ].join('\n'),
+  child_verify: [
+    'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
     SWARM_IMPACT_GOAL,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
     codingSwarmProofApiPreamble('bash'),
+    'When your assignment is complete, provide a text-only summary of what you covered, confirmed, ruled out and left open.',
   ].join('\n'),
 }
 
+/** The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). */
+const LIVE_OPENING_TAIL =
+  'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
+  'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
+  'are exhausted.'
+export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
+  root: LIVE_OPENING_TAIL,
+  child_audit:
+    'Orient from your brief and the run-shared plane, read the source for your area, and reply without a tool ' +
+    'call once its concrete leads are posted.',
+  child_verify: LIVE_OPENING_TAIL,
+}
+
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
-export type SwarmSessionKind = 'root' | 'child'
+export type SwarmSessionKind = 'root' | 'child_audit' | 'child_verify'
+
+/** The one role → prompt-head mapping: a sub-worker's head follows its spawn `mode` (audit vs verify). */
+export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
+  switch (role.kind) {
+    case 'root':
+      return 'root'
+    case 'child':
+      switch (role.mode) {
+        case 'audit':
+          return 'child_audit'
+        case 'verify':
+          return 'child_verify'
+        default:
+          return assertNever(role.mode, 'RootWorkerMode')
+      }
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
 
 /**
- * Built per session: the role's static head first, then the per-run facts (target, origins, personas, mode,
- * oracles). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
+ * Built per session: the role's static head first, then the per-run facts (target, origins, personas, source mount,
+ * oracle availability). Every session of a role in a run receives the byte-identical prompt; runs share the static head.
  */
 export function buildWorkerSystemPrompt(
   rt: WorkerPromptRuntime,
@@ -211,7 +248,7 @@ export function buildWorkerSystemPrompt(
       ].filter(Boolean),
     )
   }
-  const oracles = kernel.listOracles()
+  const audit = kind === 'child_audit'
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
@@ -220,10 +257,12 @@ export function buildWorkerSystemPrompt(
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
     'Configured personas (never invent credentials): ' +
-      (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : 'anonymous'),
+      (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : ANONYMOUS_PERSONA),
     rt.repo
       ? 'A read-only source checkout is mounted at /repos: follow concrete handlers and data flows.'
-      : 'Black-box run (no source): resolve live routes and state flows with kovo-run.',
-    runFactsOracleLine(oracles, personas),
-  ].join('\n')
+      : 'Black-box run: no source checkout is mounted.',
+    audit ? '' : runFactsOracleLine(kernel.listOracles(), personas),
+  ]
+    .filter(Boolean)
+    .join('\n')
 }

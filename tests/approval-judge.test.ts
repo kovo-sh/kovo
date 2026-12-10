@@ -104,9 +104,8 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   }
   assert.equal(llmCalls, 0)
 
-  // Retired keyword escalation (v6 M-32): English words no longer short-circuit in Stage 1A,
-  // but R2-01 enforces a host-derived `HIGH_RISK_PATH_TOKENS` floor in Stage 2 so high-risk
-  // financial routes like `/api/billing/cancel` cannot be auto-approved even if the Judge says approve.
+  // Retired keyword escalation (v6 M-32, B5-1): English path words never short-circuit Stage 1A
+  // nor lift the Stage 2 host floor, so the Judge's verdict on `/api/billing/cancel` is honored.
   const billingRes = await evaluateTier3Approval({
     policy: 'auto_review',
     origin: 'https://app.example.com',
@@ -115,12 +114,9 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
     personaHandle: 'user_a',
     llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Judge approved route' }),
   })
-  assert.equal(billingRes.decision, 'escalate_human')
-  assert.equal(billingRes.decidedBy, 'operator')
-  assert.equal(billingRes.riskLevel, 'high')
-  assert.equal(billingRes.hostFloor, 'high')
-  assert.equal(billingRes.originalJudgeDecision, 'approve')
-  assert.equal(billingRes.originalRiskLevel, 'low')
+  assert.equal(billingRes.decision, 'approve')
+  assert.equal(billingRes.decidedBy, 'auto-review:judge')
+  assert.equal(billingRes.hostFloor, 'low')
   assert.equal(billingRes.stage, 'safety_judge')
 
   // Non-high-risk route with explicit low-risk Judge approval still approves cleanly in Stage 2.
@@ -184,10 +180,26 @@ test('auto_review Stage 1C fast-paths only safe methods, read-only GraphQL, and 
     pathAndQuery: '/graphql',
     personaHandle: 'user_a',
     bodyPreview: '{"query":"query { viewer { id } }"}',
+    confirmedGraphqlEndpoints: ['/graphql'],
     llmCall,
   })
   assert.equal(authGraphqlQuery.decision, 'approve')
   assert.equal(authGraphqlQuery.decidedBy, 'auto-review:rule')
+
+  // Cold start: the same read on an unconfirmed `/graphql` is a write and reaches the Safety Judge (no path fast path).
+  const coldGraphqlQuery = await evaluateTier3Approval({
+    policy: 'auto_review',
+    origin: 'https://api.example.com',
+    method: 'POST',
+    pathAndQuery: '/graphql',
+    personaHandle: 'user_a',
+    bodyPreview: '{"query":"query { viewer { id } }"}',
+    llmCall,
+  })
+  assert.equal(coldGraphqlQuery.decision, 'escalate_human')
+  assert.equal(coldGraphqlQuery.stage, 'safety_judge')
+  assert.equal(llmCalls, 1)
+  llmCalls = 0
 
   const patternMatch = await evaluateTier3Approval({
     policy: 'auto_review',
@@ -243,7 +255,7 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
   })
   assert.equal(escalated.decision, 'escalate_human')
   assert.equal(escalated.decidedBy, 'operator')
-  assert.equal(escalated.riskLevel, 'high')
+  assert.equal(escalated.riskLevel, 'medium')
   assert.equal(escalated.originalJudgeDecision, 'escalate_human')
   assert.equal(escalated.originalRiskLevel, 'medium')
   assert.equal(escalated.usedLlm, true)

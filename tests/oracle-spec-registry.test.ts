@@ -14,9 +14,8 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import {
   ALLOWED_MINT_KINDS,
+  buildProveDialectsCatalog,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
 } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -154,18 +153,19 @@ describe('required oracles are routable and documented', () => {
     }
   })
 
-  it('a mint-free dialect still needs an anonymous denied control', () => {
-    const row = {
-      id: 'x',
-      oracle: 'auth_bypass',
-      mode: 'm',
-      mintKinds: [],
-      requiresAnonControl: false,
-    }
+  it('a mint-free dialect still needs an anonymous denied control or a host witness', () => {
+    const [spec] = ROUTE_ORACLE_SPECS
+    assert.ok(spec?.modes[0])
+    const bare = { ...spec.modes[0], requiredMints: [], requiresAnonControl: false }
     assert.throws(
-      () => parseProveDialectsCatalog({ schema: PROVE_DIALECTS_SCHEMA, dialects: [row] }),
+      () =>
+        buildProveDialectsCatalog([{ ...spec, modes: [{ ...bare, requiresHostWitness: false }] }]),
       /anonymous denied control/,
     )
+    const witnessed = buildProveDialectsCatalog([
+      { ...spec, modes: [{ ...bare, requiresHostWitness: true }] },
+    ])
+    assert.equal(witnessed.dialects[0]?.requiresHostWitness, true)
   })
 
   it('not-routable hint names the closest route with its registry contract', () => {

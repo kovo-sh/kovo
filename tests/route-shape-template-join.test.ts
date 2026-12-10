@@ -183,4 +183,52 @@ describe('coverage-gap template join', () => {
     )
     assert.deepEqual(blocked?.sampleStatuses, [503])
   })
+
+  test('per-origin gaps key on structured event kinds, never on English message text', t => {
+    const { storage } = makeStore(t, 'kovo-route-shape-kinds-')
+    const run = seedRun(storage)
+    storage.setEnvironmentMode(storage.run(run.runId), 'staging_isolated')
+    const detail = { origin: ORIGIN }
+    const decoys = [
+      'auth failed: session expired',
+      'waf_blocked 429 rate_limit captcha',
+      'prod_readonly refused',
+      'oob unreachable',
+    ]
+    for (const message of decoys) storage.event(run.runId, 'agent.note', message, detail)
+    storage.event(run.runId, 'v9.state_change_denied', 'v9 state change denied', detail)
+    storage.flushNow()
+    const quiet = buildCoverageGapReport(storage, run.runId).countsByKind
+    assert.deepEqual(
+      [quiet.auth_failed, quiet.waf_blocked, quiet.prod_readonly_skipped, quiet.oob_unreachable],
+      [0, 0, 0, 0],
+    )
+
+    storage.setEnvironmentMode(storage.run(run.runId), 'prod_readonly')
+    storage.event(
+      run.runId,
+      'broker.persona_auth.degraded',
+      'Persona session confirmed dead.',
+      detail,
+    )
+    storage.event(run.runId, 'broker.target_throttled', 'Target returned HTTP 429.', detail)
+    storage.event(run.runId, 'scope.denied', 'refused', { ...detail, code: 'readonly_environment' })
+    storage.event(run.runId, 'broker.denied', 'refused', {
+      ...detail,
+      reasonCode: 'readonly_environment',
+    })
+    storage.event(run.runId, 'canary.stage_degraded', 'Advisory stage degraded.', detail)
+    storage.flushNow()
+    const report = buildCoverageGapReport(storage, run.runId)
+    const byKind = (kind: string) =>
+      report.gaps.filter(g => g.kind === kind).map(g => [g.origin, g.count, g.eventIds.length])
+    assert.deepEqual(byKind('auth_failed'), [[ORIGIN, 1, 1]])
+    assert.deepEqual(byKind('waf_blocked'), [[ORIGIN, 1, 1]])
+    assert.deepEqual(
+      byKind('prod_readonly_skipped'),
+      [[ORIGIN, 2, 2]],
+      'reasonCode-keyed broker.denied + v9 denial; the unemitted scope.denied code shape never counts',
+    )
+    assert.deepEqual(byKind('oob_unreachable'), [[ORIGIN, 1, 1]])
+  })
 })

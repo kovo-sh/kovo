@@ -10,7 +10,6 @@ import {
   discoverSubdomainsForOrigins,
   extractDiscoverableApex,
   isMultiTenantSaasOrigin,
-  isSharedPaasOrigin,
 } from '../../discovery/surface/subdomain-discovery.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import type { Active, CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner-state.ts'
@@ -108,7 +107,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
       ) {
         try {
           const discoverableOrigins = [...approvedOrigins].filter(origin => {
-            if (isSharedPaasOrigin(origin) || isMultiTenantSaasOrigin(origin)) return false
+            if (isMultiTenantSaasOrigin(origin)) return false
             if (extractDiscoverableApex(origin) === null) return false
             const asset = approvedAssets.find(a => a.origin === origin)
             if (asset && (asset.thirdParty || (asset.dnsSource?.externalAliases?.length ?? 0) > 0))
@@ -128,8 +127,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
               )
               if (applied.admitted.length > 0) {
                 for (const cand of applied.admitted) {
-                  if (isSharedPaasOrigin(cand.origin) || isMultiTenantSaasOrigin(cand.origin))
-                    continue
+                  if (isMultiTenantSaasOrigin(cand.origin)) continue
                   job.origins.add(cand.origin)
                   if (!approvedAssets.some(a => a.origin === cand.origin)) {
                     approvedAssets.push(cand)

@@ -45,6 +45,9 @@ const TRANSPORT_HDR_KEYS: ReadonlySet<string> = new Set(
     ' ',
   ),
 )
+/** Transport-plane header keys (lower-case) that never carry caller identity or request semantics. */
+export const isTransportHeaderKey = (key: string): boolean =>
+  TRANSPORT_HDR_KEYS.has(key.trim().toLowerCase())
 const SHARE_PATH_SEGS: ReadonlySet<string> = new Set(
   (
     'share shares grant grants invite invites invitation invitations collaborator collaborators ' +
@@ -215,6 +218,14 @@ export function hasReflectionInRequest(exchange: FactExchange, needle: string): 
     rawConcat = parts.join(''),
     b64Cores = threeAlignmentBase64Cores(trimmed)
   if (b64Cores.some(c => rawJoined.includes(c) || rawConcat.includes(c))) return true
+  // Untruncated raw match: canonicalization scans only the first 64 KiB of each part, so a plain needle placed past that
+  // offset in a large body must still count as reflected (fail closed), never bypass the decoded comparison below.
+  const needleRawLow = trimmed.toLowerCase()
+  if (
+    rawJoined.toLowerCase().includes(needleRawLow) ||
+    rawConcat.toLowerCase().includes(needleRawLow)
+  )
+    return true
   const decodedParts: string[] = []
   for (const part of parts) {
     const canon = canonicalizeReflectionText(part)
@@ -365,19 +376,23 @@ export function connModeStripped({
         ),
       )
 }
+/** Share/grant/membership/role/privacy path segment (query/fragment stripped, case-insensitive). */
+const hasSharePathSegment = (pathAndQuery: string): boolean =>
+  (pathAndQuery.split(/[?#]/, 1)[0] ?? '')
+    .toLowerCase()
+    .split('/')
+    .some(s => SHARE_PATH_SEGS.has(s))
+/** Non-REST operation id carrying share/grant/member/role/privacy intent (e.g. `addXMember`). */
+const isShareOrGrantOpId = (op: { transport: string; opId: string }): boolean =>
+  op.transport !== 'rest' && SHARE_OP_RE.test(op.opId)
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(
   exchange: FactExchange,
   includeResponse = false,
 ): string[] {
   const signals = new Set<string>()
-  const pathSegs = (exchange.pathAndQuery.split(/[?#]/, 1)[0] ?? '')
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean)
-  if (pathSegs.some(s => SHARE_PATH_SEGS.has(s))) signals.add('path_share_grant')
-  if (exchange.transport !== 'rest' && SHARE_OP_RE.test(exchange.opId))
-    signals.add('op_share_grant')
+  if (hasSharePathSegment(exchange.pathAndQuery)) signals.add('path_share_grant')
+  if (isShareOrGrantOpId(exchange)) signals.add('op_share_grant')
   scanShareOrGrantPayload({
     pathAndQuery: exchange.pathAndQuery,
     requestJson: exchange.requestJson,

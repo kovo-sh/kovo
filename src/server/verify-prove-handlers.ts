@@ -15,6 +15,7 @@ import {
   defaultHostMintedOracle,
   verifyHostExpressionProbe,
   type ExpressionConstructFamily,
+  type HostMintedBooleanPairChallenge,
   type HostMintedExpressionChallenge,
 } from './proof-receipt.ts'
 import {
@@ -25,6 +26,7 @@ import {
 } from './verify-claims.ts'
 import {
   type ProveHttpExchangeResult,
+  type ProveHttpExchangeStamps,
   type ProveHandlerHost,
   bindDifferentialExchangeStamp,
   proveMintBinding,
@@ -55,6 +57,7 @@ import {
   withDifferentialDiagnostics,
   type DifferentialArms,
 } from './verify/inline/verify-prove-handlers-differential.ts'
+import type { PreparedDifferentialPlan } from './verify/inline/boolean-diff-style-ladder.ts'
 import {
   computeExprCustodyRequest,
   computeExprVulnClassOf,
@@ -63,14 +66,12 @@ import {
   renderedExpressionCarrier,
 } from './verify/inline/non-authz-dispatch.ts'
 import {
-  armPersonaOf,
   computeExprRejectionReason,
   injectionExpressionIntent,
   isNonAuthzDifferentialClass,
-  shapeDifferentialArgs,
-  shapeInjectionArgs,
   type DifferentialRoundStop,
 } from './verify/inline/differential-arg-shaping.ts'
+import { differentialIntake, injectionIntake } from './verify/inline/prove-arg-intake.ts'
 
 export type {
   ProveHandlerHost,
@@ -84,6 +85,38 @@ export {
 export { handleProveOob, handleProveRace } from './verify/inline/verify-prove-handlers-oob-race.ts'
 export { handleProveSignedUrlMint } from './verify/inline/verify-prove-handlers-signed-url.ts'
 
+/** Pre-send arm stamps for ONE round, bound to that round's freshly minted pair (never reused across rounds). */
+function differentialRoundStamps(
+  p: PreparedDifferentialPlan,
+  pair: HostMintedBooleanPairChallenge | null,
+): Record<'baseline' | 'control' | 'variant', ProveHttpExchangeStamps> {
+  const oracle = defaultHostMintedOracle
+  const timing = (arm: 'control' | 'probe') =>
+    p.timingChallenge
+      ? { timingChallenge: oracle.stampTimingChallengeArm(p.timingChallenge, arm, p.targetBind) }
+      : {}
+  return {
+    baseline: hostAssignedStamp(
+      'setup',
+      pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, 'baseline', p.targetBind) }
+        : undefined,
+    ),
+    control: hostAssignedStamp('control', {
+      ...(pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, p.controlBoolArm, p.targetBind) }
+        : {}),
+      ...timing('control'),
+    }),
+    variant: hostAssignedStamp('probe', {
+      ...(pair
+        ? { hostBooleanPair: oracle.stampBooleanPairArm(pair, p.variantBoolArm, p.targetBind) }
+        : {}),
+      ...timing('probe'),
+    }),
+  }
+}
+
 export async function handleProveDifferential(
   host: ProveHandlerHost,
   rawArgs: Record<string, unknown>,
@@ -92,9 +125,9 @@ export async function handleProveDifferential(
   const rawMode: 'boolean' | 'timing' = rawArgs.mode === 'timing' ? 'timing' : 'boolean'
   const expanded = expandCapturedDifferential(host, rawArgs, rawMode)
   if (!expanded.ok) return expanded.response
-  const shaped = shapeDifferentialArgs(expanded.args)
-  if (!shaped.ok) throw new Error(shaped.error)
-  const args = shaped.args
+  const intake = differentialIntake(host, expanded, rawMode)
+  if (!intake.ok) return intake.response
+  const args = intake.args
   const mode: 'boolean' | 'timing' = args.mode === 'timing' ? 'timing' : 'boolean'
   const session = typeof args.session === 'string' && args.session ? args.session : `diff-${mode}`
   const message = typeof args.message === 'string' && args.message ? args.message : undefined
@@ -111,67 +144,15 @@ export async function handleProveDifferential(
   if (!prepared.ok) return prepared.response
   const p = prepared.plan
 
-  const baselineStamp = hostAssignedStamp(
-    'setup',
-    p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            'baseline',
-            p.targetBind,
-          ),
-        }
-      : undefined,
-  )
-  const controlStamp = hostAssignedStamp('control', {
-    ...(p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            p.controlBoolArm,
-            p.targetBind,
-          ),
-        }
-      : {}),
-    ...(p.timingChallenge
-      ? {
-          timingChallenge: defaultHostMintedOracle.stampTimingChallengeArm(
-            p.timingChallenge,
-            'control',
-            p.targetBind,
-          ),
-        }
-      : {}),
-  })
-  const variantStamp = hostAssignedStamp('probe', {
-    ...(p.booleanPair
-      ? {
-          hostBooleanPair: defaultHostMintedOracle.stampBooleanPairArm(
-            p.booleanPair,
-            p.variantBoolArm,
-            p.targetBind,
-          ),
-        }
-      : {}),
-    ...(p.timingChallenge
-      ? {
-          timingChallenge: defaultHostMintedOracle.stampTimingChallengeArm(
-            p.timingChallenge,
-            'probe',
-            p.targetBind,
-          ),
-        }
-      : {}),
-  })
-
-  const baselineExchanges: ProveHttpExchangeResult[] = p.seedBaseline ? [p.seedBaseline] : []
-  const controlExchanges: ProveHttpExchangeResult[] = p.seedControl ? [p.seedControl] : []
-  const variantExchanges: ProveHttpExchangeResult[] = p.seedVariant ? [p.seedVariant] : []
+  const baselineExchanges: ProveHttpExchangeResult[] = []
+  const controlExchanges: ProveHttpExchangeResult[] = []
+  const variantExchanges: ProveHttpExchangeResult[] = []
+  const roundPairs: HostMintedBooleanPairChallenge[] = []
   let roundStop: DifferentialRoundStop | null = null
   const issue = async (
     round: number,
     armArgs: Record<string, unknown>,
-    stamp: typeof controlStamp,
+    stamp: ProveHttpExchangeStamps,
   ) => {
     try {
       const ex = await host.runHttpExchange(armArgs, nonce, stamp)
@@ -188,12 +169,18 @@ export async function handleProveDifferential(
       return null
     }
   }
-  for (let index = p.startRound; index < rounds && !roundStop; index += 1) {
-    if (p.baseBaselineArgs) {
-      const baseEx = await issue(index + 1, { ...p.baseBaselineArgs }, baselineStamp)
+  // Every round mints fresh operands + stamps and issues baseline / true / false back to back (consecutive seq).
+  for (let index = 0; index < rounds && !roundStop; index += 1) {
+    const minted = p.mintRound()
+    if (!minted.ok) return minted.response
+    const { booleanPair, baselineArgs, controlArgs, variantArgs } = minted.arms
+    if (booleanPair) roundPairs.push(booleanPair)
+    const stamps = differentialRoundStamps(p, booleanPair)
+    if (baselineArgs) {
+      const baseEx = await issue(index + 1, baselineArgs, stamps.baseline)
       if (!baseEx) break
       bindDifferentialExchangeStamp(host, baseEx.exchangeId, p.targetBind, {
-        booleanPair: p.booleanPair,
+        booleanPair,
         boolArm: 'baseline',
       })
       baselineExchanges.push(baseEx)
@@ -206,20 +193,24 @@ export async function handleProveDifferential(
       index % 2 === 0 ? ['control', 'variant'] : ['variant', 'control']
     for (const which of order) {
       if (roundStop) break
-      const armArgs = which === 'control' ? { ...p.baseControlArgs } : { ...p.baseVariantArgs }
-      const ex = await issue(index + 1, armArgs, which === 'control' ? controlStamp : variantStamp)
+      const isControl = which === 'control'
+      const ex = await issue(
+        index + 1,
+        isControl ? controlArgs : variantArgs,
+        isControl ? stamps.control : stamps.variant,
+      )
       if (!ex) break
       bindDifferentialExchangeStamp(host, ex.exchangeId, p.targetBind, {
-        booleanPair: p.booleanPair,
-        boolArm: which === 'control' ? p.controlBoolArm : p.variantBoolArm,
+        booleanPair,
+        boolArm: isControl ? p.controlBoolArm : p.variantBoolArm,
         timingChallenge: p.timingChallenge,
-        timingArm: which === 'control' ? 'control' : 'probe',
+        timingArm: isControl ? 'control' : 'probe',
       })
-      if (which === 'control') controlExchanges.push(ex)
+      if (isControl) controlExchanges.push(ex)
       else variantExchanges.push(ex)
       if (index === 0 && which === order[0]) {
         const priv = checkTranscriptPrivilegedPersona(host, ex, mode, nonAuthz, [
-          proofEntry(which === 'control' ? 'control' : 'probe', ex),
+          proofEntry(isControl ? 'control' : 'probe', ex),
         ])
         if (priv) return priv
       }
@@ -243,15 +234,9 @@ export async function handleProveDifferential(
   const verdict = (
     mode === 'timing'
       ? finishTimingDifferential(arms, p.timingChallenge)
-      : finishBooleanDifferential(arms, p.boolParity, p.booleanPair)
+      : finishBooleanDifferential(arms, p.boolParity, roundPairs[0] ?? null)
   ) as Record<string, unknown>
-  return withDifferentialDiagnostics(
-    host,
-    verdict,
-    roundStop,
-    rounds,
-    armPersonaOf(p.baseVariantArgs),
-  )
+  return withDifferentialDiagnostics(host, verdict, roundStop, rounds, p.armPersona)
 }
 
 async function runImpactInjectionFallback(
@@ -330,18 +315,23 @@ export async function handleProveInjection(
 ): Promise<unknown> {
   const expanded = expandCapturedInjection(host, rawArgs)
   if (!expanded.ok) return expanded.response
-  const shaped = shapeInjectionArgs(expanded.args) // arm aliases + shared request fields + bare-object arms (one shape table)
-  if (!shaped.ok) throw new Error(shaped.error)
-  const args = shaped.args
+  const intake = injectionIntake(host, expanded) // strict canonical schema (prove-arg-schemas.ts)
+  if (!intake.ok) return intake.response
+  const args = intake.args
   const rawControl = args.control,
     rawProbe = args.probe
   const session = typeof args.session === 'string' && args.session ? args.session : 'injection-diff'
-  const expectedRaw = args.expectedOutput ?? args.expected_output
-  const workerExpected = typeof expectedRaw === 'string' ? expectedRaw.trim() : ''
-  const rawFamily = String(args.expressionFamily ?? args.expression_family ?? '')
+  const expectedRaw = args.expectedOutput
+  // Any worker-chosen marker (string or not) stays fail-closed: it never confirms, only `worker_chosen_marker_rejected`.
+  const workerExpected =
+    expectedRaw === undefined
+      ? ''
+      : (typeof expectedRaw === 'string' ? expectedRaw : JSON.stringify(expectedRaw)).trim() ||
+        'expectedOutput'
+  const rawFamily = String(args.expressionFamily ?? '')
     .trim()
     .toLowerCase()
-  const vulnRaw = args.vulnClass ?? args.vuln_class
+  const vulnRaw = args.vulnClass
   const vulnClass = typeof vulnRaw === 'string' && vulnRaw.trim() ? vulnRaw.trim() : undefined
   const message = typeof args.message === 'string' && args.message ? args.message : undefined
   const intent = injectionExpressionIntent(rawFamily, vulnClass)
@@ -417,8 +407,8 @@ export async function handleProveInjection(
           ? parity2.reason
           : 'arm identity mismatch'
       const reason =
-        `${baseReason}. Keep non-injected params (e.g. dispatch guards) identical on both arms, ` +
-        'put shared params in top-level query: {...}, or omit control to auto-derive it from probe.'
+        `${baseReason}. Keep non-injected params (e.g. dispatch guards) identical on both arms; ` +
+        'only the {{expr}} slot may differ.'
       return host.scrubRecord({
         ok: false,
         confirmed: false,

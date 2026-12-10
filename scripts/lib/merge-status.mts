@@ -13,6 +13,7 @@ export const MERGE_STATUS = Object.freeze({
   KERNEL_REVIEW_FAILED: 'KERNEL_REVIEW_FAILED',
   LOCK_TIMEOUT: 'LOCK_TIMEOUT',
   LOCKED_RED: 'LOCKED_RED',
+  MAIN_RED: 'MAIN_RED',
   MERGED: 'MERGED',
   MISSING: 'MISSING',
   NOOP: 'NOOP',
@@ -43,6 +44,7 @@ export const BATCH_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.FF_FAILED,
   S.GATE_FAILED,
   S.GATE_UNAVAILABLE,
+  S.MAIN_RED,
   S.MERGED,
   S.MISSING,
   S.NOOP,
@@ -63,10 +65,11 @@ export const RETRY_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.GATE_UNAVAILABLE,
   S.UNRESOLVED,
 ])
-/** These outcomes do not spend a queued branch's retry attempt. */
+/** These outcomes do not spend a queued branch's retry attempt (MAIN_RED: the gate's failing tests fail on base too). */
 export const NEUTRAL_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.BLOCKED_RED_MAIN,
   S.LOCKED_RED,
+  S.MAIN_RED,
   S.LOCK_TIMEOUT,
   S.WOULD_MERGE,
   S.PASS_DRY_RUN,

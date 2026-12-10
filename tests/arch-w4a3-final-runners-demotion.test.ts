@@ -14,6 +14,7 @@
  *      W4 move ledger with valid AST fingerprints, and the new kernel modules are pure, small manifest members.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -35,11 +36,12 @@ import {
 import { assessSignedUrlMintDifferential, type SignedUrlMintExchange } from '../src/server/kernel/support/signed-url-mint.ts'
 import { parseSignedCloudUrl } from '../src/server/kernel/support/signed-url-parse.ts'
 import {
+  assessStructuralDifferential,
   computeWorkerVisibleBodyDigest,
   evaluateWorkerStructuralDiff,
-  intersectStructuralDeltas,
   normalizeStructuralTokens,
   structuralDiffNormalized,
+  type StructuralRead,
 } from '../src/server/kernel/support/structural-diff.ts'
 import * as agentScriptProof from '../src/server/verify/script/agent-script-proof.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -183,27 +185,110 @@ test('W4-A3.1: unauth_write_mint rejects a validation-error (non 401/403) negati
   )
 })
 
+const hexSig = (seed: string) => createHash('sha256').update(seed).digest('hex').repeat(2)
+/** Same-persona presign probe whose signed URL lands in `dir` with a distinct server signature. */
+const presignAt = (folder: string, dir: string, seed: string, o: Partial<SignedUrlMintExchange> = {}) =>
+  presignProbe({
+    pathAndQuery: `/api/v1/files/presign?folder=${folder}&name=q3-report.csv`,
+    responseBody: presignControl()
+      .responseBody!.replace('/reports/', `/${dir}/`)
+      .replace(/X-Goog-Signature=[0-9a-f]+/, `X-Goog-Signature=${hexSig(seed)}`),
+    ...o,
+  })
+
+test('BLK-P0 clean twin: a benign in-prefix subfolder (reports -> reports/2024) never confirms key_traversal', () => {
+  for (const folder of ['reports%2F2024', 'reports/2024']) {
+    const res = assessSignedUrlMintDifferential({ control: presignControl(), probe: presignAt(folder, 'reports/2024', folder) })
+    assert.equal(res.confirmed, false, `in-prefix subfolder ${folder} must not confirm`)
+    assert.equal(res.rejectedBy, 'signed_url_no_prefix_escape')
+  }
+  // Vulnerable twin: the server re-signs a path outside the control prefix -> confirms as a parent-prefix escape.
+  const escProbe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const vuln = assessSignedUrlMintDifferential({ control: presignControl(), probe: escProbe })
+  assert.equal(vuln.confirmed, true, vuln.reason)
+  assert.equal(vuln.evidence.escapeKind, 'parent_prefix_escape')
+})
+
+test('BLK-P0: a supplied but unusable in-prefix ablation arm fails closed instead of being skipped', () => {
+  const control = presignControl()
+  const probe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const ok = assessSignedUrlMintDifferential({ control, probe, ablation: presignAt('reports%2F2024', 'reports/2024', 'abl') })
+  assert.equal(ok.confirmed, true, ok.reason)
+  assert.equal(ok.evidence.ablationVerifiedInPrefix, true)
+  for (const ablation of [
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { status: 500 }),
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { responseBody: '{"ok":true}' }),
+  ]) {
+    const res = assessSignedUrlMintDifferential({ control, probe, ablation })
+    assert.equal(res.confirmed, false)
+    assert.equal(res.rejectedBy, 'signed_url_ablation_unusable')
+  }
+})
+
+const SAS_WRITE_URL =
+  'https://kovoparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-11-27T00:00:00Z&sp=cw' +
+  `&sig=${createHash('sha256').update('sas').digest('base64url')}`
+/** GCS v4 read URL (SignedHeaders=host only): carries no write capability of its own. */
+const gcsReadUrl = () => (JSON.parse(presignControl().responseBody!) as { url: string }).url
+const unauthMint = (requestBodies: [string, string], mintedUrl: string) =>
+  assessSignedUrlMintDifferential({
+    control: presignControl({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 401,
+      requestBody: requestBodies[0], responseBody: '{"error":"authentication required"}',
+    }),
+    probe: presignProbe({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 200,
+      requestBody: requestBodies[1], responseBody: JSON.stringify({ url: mintedUrl }),
+    }),
+  })
+
+test('BLK-P0: unauth_write_mint body parity fails closed past the canonicalization depth ceiling (no deep-subtree collapse)', () => {
+  const deep = (leaf: string) => JSON.stringify(Array.from({ length: 10 }).reduce<unknown>(acc => ({ n: acc }), { leaf }))
+  assert.equal(stableCanonicalJson(JSON.parse(deep('a'))), null)
+  const res = unauthMint([deep('a'), deep('b')], SAS_WRITE_URL)
+  assert.equal(res.confirmed, false)
+  assert.equal(res.rejectedBy, 'signed_url_control_body_mismatch')
+  // Identical deep bodies are still un-canonicalizable -> fail closed; a shallow same-body twin confirms.
+  assert.equal(unauthMint([deep('a'), deep('a')], SAS_WRITE_URL).rejectedBy, 'signed_url_control_body_mismatch')
+  const shallow = unauthMint(['{"filename":"report.json"}', '{"filename":"report.json"}'], SAS_WRITE_URL)
+  assert.equal(shallow.confirmed, true, shallow.reason)
+})
+
+test('BLK-P0: a route name is never write-capability evidence for a read-only minted URL', () => {
+  const body: [string, string] = ['{"filename":"report.json"}', '{"filename":"report.json"}']
+  const readOnly = unauthMint(body, gcsReadUrl())
+  assert.equal(readOnly.confirmed, false)
+  assert.equal(readOnly.rejectedBy, 'signed_url_not_write_capable')
+  assert.equal(unauthMint(body, SAS_WRITE_URL).confirmed, true)
+})
+
 // ---------------------------------------------------------------------------
 // 2. structural comparison + worker digests
 // ---------------------------------------------------------------------------
 
+/** Host send-order reads (`seq` = position) for the drift-masked structural differential. */
+const seqReads = (...arms: ReadonlyArray<readonly ['control' | 'variant', string]>): StructuralRead[] =>
+  arms.map(([arm, body], i) => ({ arm, seq: i + 1, body }))
+
 test('W4-A3.2: rotating request ids / timestamps never fake a structural differential', () => {
   const bodies = ['w4a3_sd_ctl_1', 'w4a3_sd_var_1', 'w4a3_sd_ctl_2', 'w4a3_sd_var_2']
     .map(id => corpusCase.exchanges.find(e => e.id === id)!.body)
-  const normalized = bodies.map(normalizeStructuralTokens)
-  for (const n of normalized) assert.equal(structuralDiffNormalized(normalized[0]!, n).normalizedEqual, true)
-  assert.equal(responseSimilarity(normalized[0]!, normalized[1]!), 1)
-  const worker = evaluateWorkerStructuralDiff([bodies[0]!, bodies[2]!], [bodies[1]!, bodies[3]!], { digestKey: 'w4a3-digest-key' })
+  const reads = seqReads(['control', bodies[0]!], ['variant', bodies[1]!], ['variant', bodies[3]!], ['control', bodies[2]!])
+  const assessed = assessStructuralDifferential(reads)
+  assert.equal(assessed.kind, 'compared')
+  assert.equal(assessed.kind === 'compared' && assessed.normalizedEqual, true, 'rotating values sit in drift slots')
+  const worker = evaluateWorkerStructuralDiff(reads, { digestKey: 'w4a3-digest-key' })
   assert.equal(worker.passed, false)
   assert.equal(worker.stableDeltaCount, 0)
-  assert.equal(evaluateWorkerStructuralDiff([], [], { digestKey: 'k' }).passed, false, 'empty arms fail closed')
-  assert.deepEqual(intersectStructuralDeltas([]), [])
+  assert.equal(evaluateWorkerStructuralDiff([], { digestKey: 'k' }).passed, false, 'empty arms fail closed')
 })
 
 test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests', () => {
   const ctl = '{"plan":"basic","owner":"alice"}'
   const vrt = '{"plan":"enterprise","owner":"alice"}'
-  const res = evaluateWorkerStructuralDiff([ctl, ctl], [vrt, vrt], { digestKey: 'w4a3-digest-key' })
+  const res = evaluateWorkerStructuralDiff(seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]), {
+    digestKey: 'w4a3-digest-key',
+  })
   assert.equal(res.passed, true)
   assert.ok(res.stableDeltaDigests.length > 0)
   for (const d of res.stableDeltaDigests) {
@@ -544,11 +629,16 @@ test('W4-A3.6 (R3-05 review): composite script verdict rejects empty nonces, exe
 test('W4-A3.6 (R3-05 review): structural-diff and response-similarity fail closed on NaN/Infinity thresholds, empty digestKey, and prototype keys', () => {
   const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
   const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: '' }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [ctl], { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
+  const reads = seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl])
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k' }).passed, true, 'the twin with sane thresholds confirms')
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: '' }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
+  const same = seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl])
+  assert.equal(evaluateWorkerStructuralDiff(same, { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
+  const single = seqReads(['control', ctl], ['variant', vrt])
+  assert.equal(evaluateWorkerStructuralDiff(single, { digestKey: 'k' }).outcome, 'insufficient_reads')
   assert.equal(structuralDiffNormalized(ctl, vrt, -5).changedTokens.length, 0)
   assert.equal(Number.isFinite(responseSimilarity('__proto__ constructor toString', 'constructor valueOf')), true)
 })

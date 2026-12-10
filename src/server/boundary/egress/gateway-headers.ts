@@ -1,5 +1,5 @@
 /**
- * `EgressGateway` shared wire helpers: default budgets, hop-by-hop / cross-origin header sets,
+ * `EgressGateway` shared wire helpers: default budgets, hop-by-hop header set,
  * null-prototype header parsing, request body normalization, response decompression, and
  * kill-switch signal binding.
  */
@@ -26,12 +26,6 @@ export const HOP_BY_HOP_HEADERS = new Set([
   'trailer',
   'transfer-encoding',
   'upgrade',
-])
-
-export const CROSS_ORIGIN_STRIP_HEADERS = new Set([
-  'authorization',
-  'cookie',
-  'proxy-authorization',
 ])
 
 // ---------------------------------------------------------------------------

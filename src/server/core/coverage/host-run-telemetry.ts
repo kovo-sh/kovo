@@ -6,7 +6,8 @@
  *                         a forwarding decorator on the runtime's kernel port (`observeRuntime`);
  *   - `workersSpawned`  — `lifecycle/spawned` events, and `confirmedCount` — `confirmed` events, both drained from the
  *                         run's append-only board by cursor (`observeBoard`; the board already dedups by kernel receipt);
- *   - `distinct2xxOps`, `stopReason` — handed over by the engine at stop (its own raw ledger values);
+ *   - `distinct2xxOps`, `stopReason`, `terminal` — handed over by the engine at stop (its own raw ledger values:
+ *                         proves by oracle class, open frontier counts, actively degraded persona sessions);
  *   - `spendUsd`, `elapsedMs` — read from the host telemetry port (the host meters, never an engine claim).
  *
  * `emitHostSummary` verifies the summary's internal consistency (finite non-negative counts, a recorded stop reason,
@@ -47,10 +48,28 @@ export interface HostRunFactsSummary {
   readonly violations: readonly string[]
 }
 
+/** Engine-measured terminal facts emitted on EVERY summary (verified or not) as `host_summary.<name>` counters. */
+export interface HostRunTerminalFacts {
+  readonly provesAuthz: number
+  readonly provesNonAuthz: number
+  readonly unprobedSinkLeads: number
+  readonly tier0Open: number
+  readonly personaAuthDegradedActive: number
+}
+
 export interface HostRunStopFacts {
   readonly distinct2xxOps: number
   readonly stopReason: string
+  readonly terminal: HostRunTerminalFacts
 }
+
+const TERMINAL_COUNTERS = [
+  ['provesAuthz', 'proves.authz'],
+  ['provesNonAuthz', 'proves.non_authz'],
+  ['unprobedSinkLeads', 'frontier.unprobed_sink_leads'],
+  ['tier0Open', 'frontier.tier0_open'],
+  ['personaAuthDegradedActive', 'persona_auth.degraded_active'],
+] as const
 
 const FACT_COUNTERS = [
   ['distinct2xxOps', 'distinct_2xx_ops'],
@@ -114,15 +133,33 @@ export class PassiveRunFactsLedger {
       if (typeof value === 'number' && !(Number.isFinite(value) && value >= 0))
         violations.push(`${key}_invalid`)
     }
+    for (const [key] of TERMINAL_COUNTERS) {
+      const value = stop.terminal[key]
+      if (!(Number.isFinite(value) && value >= 0)) violations.push(`${key}_invalid`)
+    }
     if (facts.stopReason.trim() === '') violations.push('stop_reason_missing')
     if (facts.confirmedCount > facts.proveCalls) violations.push('confirmed_without_kernel_call')
     if (facts.workersStopped > facts.workersSpawned) violations.push('worker_stopped_without_spawn')
     return { ...facts, verified: violations.length === 0, violations }
   }
 
-  /** Summarize and emit: verified => `telemetry.host_summary_emitted` + raw fact counters; else the violations. */
+  /**
+   * Summarize and emit. ALWAYS (verified or not): `host_summary.stop_reason.<r>` (`missing` when blank),
+   * `spend_micro_usd`, `workers_stopped` and the engine's terminal facts (an invalid value counts as 0 next to its
+   * `violation.*`). Verified => `telemetry.host_summary_emitted` + the raw fact counters; else the violations.
+   */
   emitHostSummary(telemetry: RunTelemetry, stop: HostRunStopFacts): HostRunFactsSummary {
     const summary = this.summarize(telemetry, stop)
+    const count = (v: number): number => (Number.isFinite(v) && v >= 0 ? v : 0)
+    const reason = summary.stopReason.trim() === '' ? 'missing' : summary.stopReason
+    telemetry.recordCounter(`host_summary.stop_reason.${reason}`)
+    telemetry.recordCounter(
+      'host_summary.spend_micro_usd',
+      Math.round(count(summary.spendUsd) * 1e6),
+    )
+    telemetry.recordCounter('host_summary.workers_stopped', count(summary.workersStopped))
+    for (const [key, name] of TERMINAL_COUNTERS)
+      telemetry.recordCounter(`host_summary.${name}`, count(stop.terminal[key]))
     if (!summary.verified) {
       telemetry.recordCounter(HOST_SUMMARY_INVALID_COUNTER)
       for (const v of summary.violations) telemetry.recordCounter(`host_summary.violation.${v}`)
@@ -130,7 +167,6 @@ export class PassiveRunFactsLedger {
     }
     for (const [key, name] of FACT_COUNTERS)
       telemetry.recordCounter(`host_summary.${name}`, summary[key])
-    telemetry.recordCounter(`host_summary.stop_reason.${summary.stopReason}`)
     telemetry.recordCounter(HOST_SUMMARY_EMITTED_COUNTER)
     return summary
   }

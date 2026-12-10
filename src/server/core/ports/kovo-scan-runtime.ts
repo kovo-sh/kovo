@@ -161,6 +161,8 @@ export interface ProofScriptOutcome {
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
   readonly hint?: string
+  /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
+  readonly preflightRefused?: true
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Host-minted id of the confirmed 2-round receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
@@ -219,6 +221,8 @@ export interface ExploreScriptInput {
     readonly scratchDir: string
     readonly containerDir?: string
     readonly shared: RuntimeSharedPlaneBinding
+    /** The worker's explore script id (`r<N>`): exchanges are archived as `exchanges/<runTag>-e<M>.body`. */
+    readonly runTag: string
   }
 }
 
@@ -259,8 +263,6 @@ export interface ExploreScriptOutcome {
   readonly browserExchanges: number
   readonly error?: ExploreScriptErrorInfo
 }
-
-export type ProofScriptVerdict = ProofScriptOutcome
 
 export interface RuntimeSandboxExecRequest {
   readonly command: string
@@ -526,11 +528,11 @@ export interface RuntimeRepoSearchResult {
 }
 
 export interface KovoScanRuntime {
-  /** Host-owned earned-completion ledger (C39); absent on hosts that do not track coverage obligations. */
-  readonly coverage?: RuntimeCoveragePort
-  getCoverageSummary?(): RuntimeCoverageSummary
-  /** Approved in-scope origins (defaults to `[new URL(target).origin]`). */
-  readonly allowedOrigins?: readonly string[]
+  /** Host-owned earned-completion ledger (C39); every host tracks coverage obligations. */
+  readonly coverage: RuntimeCoveragePort
+  getCoverageSummary(): RuntimeCoverageSummary
+  /** Approved in-scope origins (the host resolves the `[new URL(target).origin]` default). */
+  readonly allowedOrigins: readonly string[]
   readonly broker: {
     send(persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse>
     factLogCount(): number
@@ -574,8 +576,7 @@ export interface KovoScanRuntime {
     search?(pattern: string, opts?: RuntimeRepoSearchOptions): Promise<RuntimeRepoSearchResult>
   } | null
   readonly sandbox?: RuntimeSandboxPort
-  readonly surfaceDir?: string | null
-  readonly transcript?: RuntimeTranscriptPort
+  readonly transcript: RuntimeTranscriptPort
   readonly telemetry: {
     recordCounter(name: string, delta?: number): void
     spendUsd(): number
@@ -641,17 +642,6 @@ export interface ExperimentManifest {
 }
 
 export { LlmBudgetExceededError } from './llm-errors.ts'
-
-/** HTTP status (or `0` for a transport failure) surfaced by the runtime LLM client (host-owned:
- * the priority pool fails over on it and engines classify a worker's upstream outage from it, never from messages). */
-export class LlmUpstreamHttpError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'LlmUpstreamHttpError'
-    this.status = status
-  }
-}
 
 /**
  * Provider-level failures where the next profile in the pool may still serve the same request: transport (`0`),
