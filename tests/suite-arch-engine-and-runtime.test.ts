@@ -688,9 +688,11 @@ describe('W2-A transport and broker pipeline', () => {
       ctx.hop.wire = {
         ...base,
         protocol: 'ws',
-        session: null,
         graphqlWs: null,
-        options: { headers: {}, sendMessages: [], maxFrames: 1, maxBytes: 1024, timeoutMs: 500, rejectUnauthorized: true },
+        options: {
+          headers: {}, sendMessages: [], maxFrames: 1, maxBytes: 1024, timeoutMs: 500, rejectUnauthorized: true,
+          egress: { proxy: null, mtls: null },
+        },
       }
     } else if (ctx.protocol === 'h2') {
       ctx.hop.wire = {

@@ -1852,7 +1852,12 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     const session = await WebSocketSession.connect(
       new URL(`ws://127.0.0.1:${port}/socket`),
       localAddr,
-      { cookie: 'sid=v6-session', headers: { Origin: `http://127.0.0.1:${port}` }, timeoutMs: 5_000 },
+      {
+        egress: { proxy: null, mtls: null },
+        cookie: 'sid=v6-session',
+        headers: { Origin: `http://127.0.0.1:${port}` },
+        timeoutMs: 5_000,
+      },
     )
     t.after(() => session.close())
     assert.equal(session.handshake.accepted, true)
@@ -1869,31 +1874,18 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.deepEqual(json, { next: true })
 
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      // Opt-in broker wiring: turns are ignored unless wsSessionEnabled is set.
-      const brokerDefault = new RequestBroker({ resolve: async () => [localAddr], transportConfig: { http2: false } })
-      const brokerOptIn = new RequestBroker({
-        resolve: async () => [localAddr],
-        transportConfig: { http2: false },
-        wsSessionEnabled: true,
-      })
-      t.after(() => { brokerDefault.closeTransport(); brokerOptIn.closeTransport() })
-      const grant = labGrant(`http://127.0.0.1:${port}`)
-      // Without opt-in the legacy probe path runs (and simply sees the handshake + no turns).
-      const legacy = await brokerDefault.probeWebsocket(
-        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket', turns: [{ send: 'hi', awaitMessages: 1 }] },
-        grant,
+      // The broker's one-shot probe rides the same session: continuations reassemble across the interleaved ping.
+      const broker = new RequestBroker({ resolve: async () => [localAddr], transportConfig: { http2: false } })
+      t.after(() => broker.closeTransport())
+      const probe = await broker.probeWebsocket(
+        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket' },
+        labGrant(`http://127.0.0.1:${port}`),
         AbortSignal.timeout(10_000),
       )
-      assert.equal(legacy.connected, true)
-      // With opt-in the turn-aware session path runs.
-      const optIn = await brokerOptIn.probeWebsocket(
-        { origin: `ws://127.0.0.1:${port}`, pathAndQuery: '/socket', turns: [{ awaitMessages: 1 }] },
-        grant,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(optIn.connected, true)
-      assert.ok(optIn.receivedFrames >= 1)
-      assert.match(optIn.frames.find(frame => frame.direction === 'received')?.data ?? '', /hello world/)
+      assert.equal(probe.connected, true)
+      assert.equal(probe.error, null)
+      const received = probe.frames.filter(frame => frame.direction === 'received').map(frame => frame.data)
+      assert.deepEqual(received, ['hello world', '{"next":true}'])
     })
   })
 })

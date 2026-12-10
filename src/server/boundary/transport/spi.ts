@@ -34,7 +34,6 @@ import type {
   BrokerRaceBurstResult,
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
-  BrokerWebsocketTurn,
   DnsInspectionResult,
   Grant,
   PublicAddress,
@@ -96,8 +95,6 @@ export type WireRequest = WireRequestBase & (
   | {
     readonly protocol: 'ws'
     readonly options: WebsocketWireOptions
-    /** Multi-turn session plan (`wsSessionEnabled` + `turns`); `null` for the one-shot probe. */
-    readonly session: { readonly turns: readonly BrokerWebsocketTurn[] } | null
     /** GraphQL-over-WS subscription conversation (`ws-broker.ts`); `null` for raw frame probes. */
     readonly graphqlWs: GraphqlWsSubscriptionPlan | null
   }

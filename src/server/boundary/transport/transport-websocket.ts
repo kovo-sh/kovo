@@ -1,12 +1,25 @@
-/** Turn-aware WebSocket session helper for the RequestBroker (split from `transport.ts`). */
+/**
+ * The one RFC 6455 client for the RequestBroker (split from `transport.ts`): `WebSocketSession` dials through
+ * the configured egress (proxy tunnel + mTLS client certificate) and `FrameLog` bounds the recorded frames.
+ */
 import { createHash, randomBytes } from 'node:crypto'
-import { isIP, connect as netConnect } from 'node:net'
+import { isIP } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
-import { connect as tlsConnect, TLSSocket } from 'node:tls'
+import { connect as tlsConnect, type TLSSocket } from 'node:tls'
 import type { PublicAddress } from './broker.ts'
+import type { BrokerWebsocketFrame } from './broker-ws.ts'
 import { isValidWebsocketSubprotocol } from './request-admission.ts'
 import { canonicalizeUniqueHeaders, crlf, TransportConfigError } from './transport-config.ts'
-import { SocketReader } from './transport-socket.ts'
+import type { EgressProxy, MtlsMaterial } from './transport-config.ts'
+import {
+  connectTcp,
+  destroyOnHandshakeFailure,
+  httpProxyTunnel,
+  SocketReader,
+  socks5Tunnel,
+  tlsOptions,
+  waitForTls,
+} from './transport-socket.ts'
 
 // ---------------------------------------------------------------------------
 // WebSocket turn-aware session
@@ -14,7 +27,17 @@ import { SocketReader } from './transport-socket.ts'
 
 const wsGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
+/**
+ * Layer-1 egress of a WebSocket dial (the broker's `TransportConfig.proxy` / `.mtls`). Required, never
+ * defaulted: a dial that forgot it would silently bypass `KOVO_EGRESS_PROXY` and drop the client certificate.
+ */
+export type WsEgress = {
+  readonly proxy: EgressProxy | null
+  readonly mtls: MtlsMaterial | null
+}
+
 export type WsSessionOptions = {
+  readonly egress: WsEgress
   headers?: Record<string, string>
   /** Convenience cookie attachment: appended as a `Cookie` header when no Cookie header is set. */
   cookie?: string
@@ -64,28 +87,58 @@ function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer 
   return Buffer.concat([header, mask, masked])
 }
 
-/** Await `connect`/`secureConnect`, rejecting on socket error or `deadline` abort; listeners always removed. */
-function awaitSocketConnected(
-  socket: NetSocket | TLSSocket,
-  event: 'connect' | 'secureConnect',
-  deadline: AbortSignal,
+/** Node refuses IP-literal SNI (RFC 6066 §3): drop `servername` for IP hosts, keep it for DNS names. */
+function wsTlsOptions(
+  host: URL,
+  rejectUnauthorized: boolean,
+  mtls: MtlsMaterial | null,
+  socket: NetSocket,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    const settle = (err?: unknown) => {
-      socket.off(event, onConnect)
-      socket.off('error', onError)
-      deadline.removeEventListener('abort', onAbort)
-      if (err === undefined) resolve()
-      else reject(err)
-    }
-    const onConnect = () => settle()
-    const onError = (err: Error) => settle(err)
-    const onAbort = () => settle(deadline.reason ?? new Error('WebSocket connect aborted.'))
-    socket.once(event, onConnect)
-    socket.once('error', onError)
-    if (deadline.aborted) onAbort()
-    else deadline.addEventListener('abort', onAbort, { once: true })
+  const options = tlsOptions(host, rejectUnauthorized, mtls ?? undefined, socket)
+  if (isIP(host.hostname.replace(/^\[|\]$/g, ''))) delete options.servername
+  return options
+}
+
+/** CONNECT (HTTP/HTTPS proxy) or SOCKS5 tunnel to the PINNED IP: the proxy never re-resolves the target name. */
+async function openProxyTunnel(
+  proxy: EgressProxy,
+  target: { address: string; port: number },
+  rejectUnauthorized: boolean,
+  deadline: AbortSignal,
+): Promise<NetSocket> {
+  const raw = await connectTcp(proxy.host, proxy.port, deadline)
+  if (proxy.protocol === 'socks5:') return socks5Tunnel(raw, target, proxy, deadline)
+  if (proxy.protocol === 'http:') return httpProxyTunnel(raw, target, proxy, deadline)
+  const proxyUrl = new URL(`https://${proxy.host}`)
+  const proxyTls = tlsConnect(wsTlsOptions(proxyUrl, rejectUnauthorized, null, raw))
+  return destroyOnHandshakeFailure(raw, async () => {
+    await waitForTls(proxyTls, deadline)
+    return httpProxyTunnel(proxyTls, target, proxy, deadline)
   })
+}
+
+/**
+ * Dial a pinned stream: through `egress.proxy` when one is configured (any scheme: the bytes ride an opaque
+ * tunnel), else straight to the pinned IP; an `https:` URL wraps TLS presenting the `egress.mtls` certificate.
+ * Shared by the WebSocket upgrade and the direct-mTLS HTTP/1.1 route (`transport.ts`).
+ */
+export async function dialPinnedStream(
+  url: URL,
+  address: PublicAddress,
+  egress: WsEgress,
+  rejectUnauthorized: boolean,
+  deadline: AbortSignal,
+): Promise<NetSocket | TLSSocket> {
+  const isSecure = url.protocol === 'https:'
+  const port = url.port ? Number(url.port) : isSecure ? 443 : 80
+  const target = { address: address.address, port }
+  const base = egress.proxy
+    ? await openProxyTunnel(egress.proxy, target, rejectUnauthorized, deadline)
+    : await connectTcp(target.address, port, deadline)
+  if (!isSecure) return base
+  const tlsSocket = tlsConnect(wsTlsOptions(url, rejectUnauthorized, egress.mtls, base))
+  await destroyOnHandshakeFailure(base, () => waitForTls(tlsSocket, deadline))
+  return tlsSocket
 }
 
 export class WebSocketSession {
@@ -96,6 +149,8 @@ export class WebSocketSession {
   private closed = false
   /** Set once a frame-parse/protocol error fails the session; receivers reject with it. */
   private failure: Error | undefined
+  /** First transport-level socket error (e.g. a mid-exchange reset); the session closes on it. */
+  private socketFailure: Error | undefined
   private readonly fragments: Buffer[] = []
   private fragmentsOpcode: number | undefined
   /** Server close frame (`0x8`) status code / UTF-8 reason; `null` until the server sends one. */
@@ -122,7 +177,8 @@ export class WebSocketSession {
       this.wake()
     })
     // `on`, not `once`: a second socket error must never escape as an uncaught 'error' event.
-    socket.on('error', () => {
+    socket.on('error', (err: Error) => {
+      this.socketFailure ??= err
       this.closed = true
       this.wake()
     })
@@ -131,7 +187,7 @@ export class WebSocketSession {
   static async connect(
     url: URL,
     address: PublicAddress,
-    options: WsSessionOptions = {},
+    options: WsSessionOptions,
   ): Promise<WebSocketSession> {
     const subprotocols = options.subprotocols ?? []
     if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol))) {
@@ -139,8 +195,6 @@ export class WebSocketSession {
         'WebSocket subprotocols must be non-empty RFC token values without control characters',
       )
     }
-    const isSecure = url.protocol === 'https:'
-    const port = url.port ? Number(url.port) : isSecure ? 443 : 80
     const key = randomBytes(16).toString('base64')
     const expectedAccept = createHash('sha1')
       .update(key + wsGuid)
@@ -178,21 +232,13 @@ export class WebSocketSession {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000)
     const deadline = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
     if (deadline.aborted) throw deadline.reason ?? new Error('WebSocket connect aborted.')
-    const socket: NetSocket | TLSSocket = isSecure
-      ? tlsConnect({
-          host: address.address,
-          port,
-          // SNI must be a DNS name: Node throws on IP-literal servernames (RFC 6066 §3).
-          ...(isIP(url.hostname.replace(/^\[|\]$/g, '')) ? {} : { servername: url.hostname }),
-          rejectUnauthorized: options.rejectUnauthorized ?? true,
-        })
-      : netConnect({ host: address.address, port })
-    try {
-      await awaitSocketConnected(socket, isSecure ? 'secureConnect' : 'connect', deadline)
-    } catch (err) {
-      socket.destroy()
-      throw err
-    }
+    const socket = await dialPinnedStream(
+      url,
+      address,
+      options.egress,
+      options.rejectUnauthorized ?? true,
+      deadline,
+    )
 
     const requestLines = [
       `GET ${url.pathname}${url.search} HTTP/1.1`,
@@ -217,7 +263,9 @@ export class WebSocketSession {
     for (const line of lines.slice(1)) {
       const idx = line.indexOf(':')
       if (idx <= 0) continue
-      responseHeaders[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim()
+      const name = line.slice(0, idx).trim().toLowerCase()
+      const value = line.slice(idx + 1).trim()
+      responseHeaders[name] = responseHeaders[name] ? `${responseHeaders[name]}, ${value}` : value
     }
     const accepted = status === 101 && responseHeaders['sec-websocket-accept'] === expectedAccept
     const leftover = reader.takeBuffered()
@@ -238,6 +286,11 @@ export class WebSocketSession {
   /** Status code / reason of the server's close frame; both `null` when the server never sent one. */
   get closeInfo(): { readonly code: number | null; readonly reason: string | null } {
     return this.serverClose ?? { code: null, reason: null }
+  }
+
+  /** Socket error that closed the session, so a one-shot reader can report it instead of a clean close. */
+  get socketError(): Error | undefined {
+    return this.socketFailure
   }
 
   get isOpen(): boolean {
@@ -390,8 +443,13 @@ export class WebSocketSession {
     for (;;) {
       const frame = await this.nextFrame(Math.max(1, deadline - Date.now()))
       if (!frame) return null
+      if (frame.opcode !== 0x0 && frame.opcode !== 0x1 && frame.opcode !== 0x2) continue
+      // RFC 6455 §5.4: a continuation needs an open message and a new message needs none; else fail the session.
+      if ((frame.opcode === 0x0) === (this.fragmentsOpcode === undefined)) {
+        this.fail(new WebSocketFrameError('WebSocket continuation frame out of sequence.'))
+        throw this.failure
+      }
       if (frame.opcode === 0x0) {
-        if (this.fragmentsOpcode === undefined) continue
         this.fragments.push(frame.payload)
         if (!frame.fin) continue
         const data = Buffer.concat(this.fragments)
@@ -400,7 +458,6 @@ export class WebSocketSession {
         this.fragmentsOpcode = undefined
         return { opcode, data, text: data.toString('utf8'), frames: 0, timestamp: Date.now() }
       }
-      if (frame.opcode !== 0x1 && frame.opcode !== 0x2) continue
       if (frame.fin) {
         const opcode = frame.opcode === 0x2 ? 'binary' : 'text'
         return {
@@ -412,7 +469,6 @@ export class WebSocketSession {
         }
       }
       this.fragmentsOpcode = frame.opcode
-      this.fragments.length = 0
       this.fragments.push(frame.payload)
     }
   }
@@ -440,5 +496,51 @@ export class WebSocketSession {
     }
     this.closed = true
     this.socket.destroy()
+  }
+}
+
+type FrameBudgetExhausted = 'frame_budget_exhausted' | 'byte_budget_exhausted'
+
+/**
+ * Bounded raw frame log shared by every broker WebSocket exchange (pre-redaction; the broker
+ * `redaction-projection` stage scrubs it). Over budget it fails closed: the frame is NOT recorded, the
+ * exhausted budget is returned, and the dropped frame/bytes are counted instead of silently truncated.
+ */
+export class FrameLog {
+  readonly frames: BrokerWebsocketFrame[] = []
+  private bytes = 0
+  truncatedFrames = 0
+  truncatedBytes = 0
+
+  private readonly maxFrames: number
+  private readonly maxBytes: number
+
+  constructor(maxFrames: number, maxBytes: number) {
+    this.maxFrames = maxFrames
+    this.maxBytes = maxBytes
+  }
+
+  /** Binary payloads are recorded base64-encoded; `bytes` is always the raw payload length. */
+  record(
+    direction: 'sent' | 'received',
+    message: { readonly opcode: 'text' | 'binary'; readonly data: Buffer },
+    timestamp: number,
+  ): FrameBudgetExhausted | null {
+    const bytes = message.data.length
+    const exhausted: FrameBudgetExhausted | null =
+      this.frames.length >= this.maxFrames
+        ? 'frame_budget_exhausted'
+        : this.bytes + bytes > this.maxBytes
+          ? 'byte_budget_exhausted'
+          : null
+    if (exhausted) {
+      this.truncatedFrames += 1
+      this.truncatedBytes += bytes
+      return exhausted
+    }
+    this.bytes += bytes
+    const data = message.data.toString(message.opcode === 'binary' ? 'base64' : 'utf8')
+    this.frames.push({ direction, opcode: message.opcode, data, bytes, timestamp })
+    return null
   }
 }
