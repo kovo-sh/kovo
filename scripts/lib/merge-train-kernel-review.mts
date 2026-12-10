@@ -27,6 +27,8 @@ const SELF = fileURLToPath(import.meta.url)
 type ReviewJson = {
   readonly ok: boolean
   readonly kernelFilesTouched: readonly string[]
+  /** Kernel paths the checker's fail-closed oxfmt-equivalence predicate adjudicated (review skipped). */
+  readonly formatEquivalentFiles: readonly string[]
   readonly violations: readonly string[]
 }
 export type TrainKernelReview = { readonly ok: boolean; readonly note: string }
@@ -42,6 +44,7 @@ function parseReview(stdout: string): ReviewJson | null {
     return {
       ok: v.ok,
       kernelFilesTouched: list(v.kernelFilesTouched),
+      formatEquivalentFiles: list(v.formatEquivalentFiles),
       violations: list(v.violations),
     }
   } catch {
@@ -74,7 +77,12 @@ export function trainKernelReview(opts: {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   const label = 'check-kernel-review'
   let res = runChild([script, '--root', opts.worktree, '--base', opts.baseRef, '--json'], label)
-  const uncovered = (r: ReviewJson) => opts.special.filter(p => !r.kernelFilesTouched.includes(p))
+  // Covered = reviewed by R3-05 or adjudicated format-equivalent by the checker's fail-closed predicate;
+  // the train must agree with check-kernel-review.ts, never be stricter or more permissive than it.
+  const uncovered = (r: ReviewJson) => {
+    const covered = new Set([...r.kernelFilesTouched, ...r.formatEquivalentFiles])
+    return opts.special.filter(p => !covered.has(p))
+  }
   if (res.kind === 'review' && res.review.ok && uncovered(res.review).length) {
     const widen = [
       '--root',
