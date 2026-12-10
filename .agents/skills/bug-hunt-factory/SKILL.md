@@ -73,10 +73,10 @@ read-only Gemini seats (`gemini-4-carbon-high` + `gemini-4-neon-xhigh`) + 100-se
    ([`reference.md` §4](reference.md#4-ledger-recording--closing-commands)).
 2. **Disjoint auto-fix (re-check `activeLeaseFiles` first):** only indisputable P0/P1 bugs not intersecting
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
-   - **Non-kernel / non-harness / non-agent-doc:**
+   - **Non-kernel / non-agent-doc (including Law-preserving harness bug fixes):**
      `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --auto-repair 2` (auto-merges by default; pass `--hold` for staged or held branches).
    - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Pass `--hold --allow-kernel` (or route strictly through R3-05 `--allow-kernel --kernel-review`) and follow [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) (`Reviewed-by: claude-opus-5-5 <bypass-case-id>`, rejecting FP bypass pin, `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`).
-   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch changes to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option.
+   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch edits to the Harness Design Laws themselves, changes that introduce/expand/weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option. Bug fixes, governor/parser fixes, and deleting dead KV middleware/cages that keep all six Laws intact may auto-dispatch normally.
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --advance-rotation 2 --summary …` using Step 1's `headSha`
