@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from '../../domain.ts'
+import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
 import {
   copyTreeCow,
@@ -178,11 +179,7 @@ export async function runGate6LabTrial(
   } catch (err) {
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
-    recordGate6(
-      st,
-      false,
-      `Dynamic fix retest failed: ${err instanceof Error ? err.message : String(err)}`,
-    )
+    recordGate6(st, false, `Dynamic fix retest failed: ${errorText(err)}`)
   } finally {
     await rollbackGate6Trial(trial)
   }
@@ -248,7 +245,7 @@ async function probeBaseline(
       probeError: null,
     }
   } catch (err) {
-    const probeError = err instanceof Error ? err.message : String(err)
+    const probeError = errorText(err)
     trial.lr.storage?.event(
       lr.runId,
       'lab.patch_baseline_probe_failed',
@@ -626,59 +623,16 @@ function applyGate6Decision(
 }
 
 /**
- * Revert the lab container (inverse diff, then snapshot restore + identity rebuild on drift) or the host
- * workspace, withhold on any rollback desync, and always remove the scratch / backup copies.
+ * Revert the lab container (inverse diff, then snapshot restore + identity rebuild on drift) or the host workspace;
+ * on a rollback desync withhold and stop (quarantine) the lab target, then always remove the scratch / backup copies.
  */
 async function rollbackGate6Trial(trial: Gate6Trial): Promise<void> {
-  const { lr, authorOutput, st, ws } = trial
-  const { sanitizedRepoDir, backupDir, scratchDir, touchedPaths } = ws
-  let rollbackError: string | null = null
-  if (ws.rebuildSucceeded) {
-    let reverseOk = false,
-      lastErr: unknown = null
-    try {
-      await lr.labRunner.rebuildWithPatch(
-        lr.runId,
-        invertUnifiedDiff(authorOutput.diff),
-        AbortSignal.timeout(30_000),
-      )
-      reverseOk = true
-    } catch (err) {
-      lastErr = err
-    }
-
-    const diskClean =
-      !sanitizedRepoDir ||
-      !backupDir ||
-      workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths)
-    if ((!reverseOk || !diskClean) && sanitizedRepoDir && backupDir) {
-      try {
-        restoreWorkspaceSnapshot(sanitizedRepoDir, backupDir)
-        const idDiff = buildIdentityDiffForDir(sanitizedRepoDir, touchedPaths)
-        if (!idDiff)
-          throw new Error(
-            'Could not construct identity diff to rebuild clean container after snapshot restore.',
-          )
-        await lr.labRunner.rebuildWithPatch(lr.runId, idDiff, AbortSignal.timeout(30_000))
-        reverseOk = true
-        lastErr = null
-      } catch (recoveryErr) {
-        reverseOk = false
-        lastErr = recoveryErr
-      }
-    }
-    if (!reverseOk) {
-      rollbackError = `Gate-6 rollback desync: failed to revert live container to pre-trial state (${lastErr instanceof Error ? lastErr.message : String(lastErr)})`
-    }
-  } else if (sanitizedRepoDir && backupDir) {
-    try {
-      restoreWorkspaceSnapshot(sanitizedRepoDir, backupDir)
-    } catch (err) {
-      rollbackError = `Gate-6 workspace snapshot restore failed (${err instanceof Error ? err.message : String(err)})`
-    }
-  }
-
+  const { lr, st, ws } = trial
+  let rollbackError = ws.rebuildSucceeded
+    ? await revertLabContainer(trial)
+    : restoreHostWorkspace(ws)
   if (rollbackError) {
+    if (ws.rebuildSucceeded) rollbackError += await quarantineDesyncedLab(lr, rollbackError)
     st.dynamicRetestVerdict = 'skipped'
     st.finalStatus = 'withheld'
     st.reasonCode = 'rollback_desync'
@@ -688,18 +642,75 @@ async function rollbackGate6Trial(trial: Gate6Trial): Promise<void> {
       st.dynamicRetestSummary ? `${st.dynamicRetestSummary}; ${rollbackError}` : rollbackError,
     )
   }
-  if (scratchDir) {
+  for (const dir of [ws.scratchDir, ws.backupDir]) {
+    if (!dir) continue
     try {
-      rmSync(scratchDir, { recursive: true, force: true })
-    } catch {
-      /* ignore */
-    }
-  }
-  if (backupDir) {
-    try {
-      rmSync(backupDir, { recursive: true, force: true })
-    } catch {
-      /* ignore */
+      rmSync(dir, { recursive: true, force: true })
+    } catch (err) {
+      lr.storage?.event(lr.runId, 'lab.patch_trial_scratch_cleanup_failed', errorText(err), { dir })
     }
   }
 }
+
+/**
+ * Rebuild the patched lab back to its pre-trial state under one registered rollback ceiling (never the trial's own,
+ * possibly-aborted signal). Returns the desync reason, or `null` once the container and workspace are restored.
+ */
+async function revertLabContainer(trial: Gate6Trial): Promise<string | null> {
+  const { lr, authorOutput, ws } = trial
+  const { sanitizedRepoDir, backupDir, touchedPaths } = ws
+  const signal = AbortSignal.timeout(PATCH_AUTHOR_BUDGETS.gate6RollbackWallClockMs)
+  let lastErr: unknown = null
+  try {
+    await lr.labRunner.rebuildWithPatch(lr.runId, invertUnifiedDiff(authorOutput.diff), signal)
+    if (
+      !sanitizedRepoDir ||
+      !backupDir ||
+      workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths)
+    )
+      return null
+  } catch (err) {
+    lastErr = err
+  }
+  if (sanitizedRepoDir && backupDir) {
+    try {
+      restoreWorkspaceSnapshot(sanitizedRepoDir, backupDir)
+      const idDiff = buildIdentityDiffForDir(sanitizedRepoDir, touchedPaths)
+      if (!idDiff)
+        throw new Error(
+          'Could not construct identity diff to rebuild clean container after snapshot restore.',
+        )
+      await lr.labRunner.rebuildWithPatch(lr.runId, idDiff, signal)
+      return null
+    } catch (err) {
+      lastErr = err
+    }
+  }
+  return `Gate-6 rollback desync: failed to revert live container to pre-trial state (${errorText(lastErr)})`
+}
+
+/** Host-workspace-only rollback (the lab was never rebuilt): restore the snapshot, or return the failure reason. */
+function restoreHostWorkspace(ws: Gate6Workspace): string | null {
+  if (!ws.sanitizedRepoDir || !ws.backupDir) return null
+  try {
+    restoreWorkspaceSnapshot(ws.sanitizedRepoDir, ws.backupDir)
+    return null
+  } catch (err) {
+    return `Gate-6 workspace snapshot restore failed (${errorText(err)})`
+  }
+}
+
+/** A desynced lab may still serve the patched build: stop the run's lab target so no later retest replays on it. */
+async function quarantineDesyncedLab(lr: PatchLabRetestContext, reason: string): Promise<string> {
+  try {
+    await lr.labRunner.stopLabTarget(lr.runId)
+  } catch (err) {
+    return `; quarantine failed: lab target stop errored (${errorText(err)})`
+  }
+  lr.storage?.event(lr.runId, 'lab.patch_rollback_quarantined', 'Gate-6 lab target stopped', {
+    reason,
+  })
+  return '; lab target stopped (quarantined)'
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

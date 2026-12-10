@@ -29,6 +29,11 @@ import {
   type PatchStatus,
 } from './patch-workflow-types.ts'
 
+/**
+ * The finding's persisted composite proof for Gate 6, or `null` when none was ever persisted (single-spec findings).
+ * Fails closed: a composite receipt that is present but does not parse, or a replay-spec read that throws, propagates
+ * as an error (the Gate-6 trial withholds) instead of silently downgrading a composite finding to single-spec replay.
+ */
 export function resolvePersistedCompositeProofForGate6(
   lr: PatchLabRetestContext,
   finding: Pick<Finding, 'id' | 'replaySpecId'>,
@@ -37,59 +42,50 @@ export function resolvePersistedCompositeProofForGate6(
   replaySpecId?: string
   hopActors?: Record<string, string | null>
 } | null {
+  const claimedSpecId = lr.replaySpecId ?? finding.replaySpecId ?? undefined
   if (lr.compositeReceipt) {
-    const parsed = compositeProofReceiptSchema.safeParse(lr.compositeReceipt)
-    if (parsed.success) {
-      return {
-        receipt: parsed.data,
-        replaySpecId: lr.replaySpecId ?? finding.replaySpecId ?? undefined,
-        ...(lr.hopActors ? { hopActors: { ...lr.hopActors } } : {}),
-      }
+    return {
+      receipt: parseGate6CompositeReceipt(lr.compositeReceipt, 'Gate-6 context'),
+      replaySpecId: claimedSpecId,
+      ...(lr.hopActors ? { hopActors: { ...lr.hopActors } } : {}),
     }
   }
   if (!lr.storage) return null
-  const tryRow = (specRow: { id: string; proofReceipt: unknown } | null | undefined) => {
-    const rawProof = specRow?.proofReceipt
+  const fromRow = (specRow: { id: string; proofReceipt: unknown }) => {
+    const rawProof = specRow.proofReceipt
     if (!rawProof || typeof rawProof !== 'object') return null
     const obj = rawProof as Record<string, unknown>
     const candidate =
       obj.compositeReceipt ??
       (Array.isArray(obj.hops) && typeof obj.chainId === 'string' ? obj : undefined)
     if (!candidate) return null
-    const parsed = compositeProofReceiptSchema.safeParse(candidate)
-    if (!parsed.success) return null
     const storedHopActors =
       obj.hopActors && typeof obj.hopActors === 'object'
         ? (obj.hopActors as Record<string, string | null>)
         : undefined
+    const hopActors = lr.hopActors ? { ...lr.hopActors } : storedHopActors
     return {
-      receipt: parsed.data,
+      receipt: parseGate6CompositeReceipt(candidate, `replay spec ${specRow.id}`),
       replaySpecId: specRow.id,
-      ...(lr.hopActors
-        ? { hopActors: { ...lr.hopActors } }
-        : storedHopActors
-          ? { hopActors: storedHopActors }
-          : {}),
+      ...(hopActors ? { hopActors } : {}),
     }
   }
-  const claimedSpecId = lr.replaySpecId ?? finding.replaySpecId ?? undefined
-  if (claimedSpecId) {
-    try {
-      const hit = tryRow(lr.storage.getReplaySpec(lr.runId, claimedSpecId))
-      if (hit) return hit
-    } catch {
-      /* fall through to finding lookup */
-    }
-  }
-  try {
-    for (const row of lr.storage.listReplaySpecsForFinding(lr.runId, finding.id)) {
-      const hit = tryRow(row)
-      if (hit) return hit
-    }
-  } catch {
-    /* no persisted composite proof */
+  const claimed = claimedSpecId ? fromRow(lr.storage.getReplaySpec(lr.runId, claimedSpecId)) : null
+  if (claimed) return claimed
+  for (const row of lr.storage.listReplaySpecsForFinding(lr.runId, finding.id)) {
+    const hit = fromRow(row)
+    if (hit) return hit
   }
   return null
+}
+
+function parseGate6CompositeReceipt(candidate: unknown, source: string): CompositeProofReceipt {
+  const parsed = compositeProofReceiptSchema.safeParse(candidate)
+  if (parsed.success) return parsed.data
+  throw new Error(
+    `Gate-6 composite proof from ${source} is malformed (${parsed.error.issues[0]?.message ?? 'schema mismatch'}); ` +
+      'refusing to downgrade a composite finding to single-spec replay',
+  )
 }
 
 export function remapOracleInputIds(
