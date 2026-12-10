@@ -130,6 +130,32 @@ test('W4-C1: NonceLedger default clock is deterministic and independent ledgers 
   assert.equal(a.verifyStamp(stampA, probeExpected), null, 'disposed run keys/stamps no longer verify')
 })
 
+test('W4-C1: NonceLedger in-memory ceiling evicts only uncited stamps; cited stamps stay verifiable', () => {
+  const CEILING = 4096 // MAX_IN_MEMORY_STAMPS_PER_RUN (module-private kernel ceiling)
+  const ledger = new NonceLedger()
+  const cited = ledger.mintStamp(probeBinding, { challengeId: 'cited' }, { stampId: 'cited' })
+  const child = ledger.bindStampToExchange(cited, 'ex-cited')
+  assert.ok(child)
+  assert.equal(ledger.citeStamp(cited), true)
+  assert.equal(ledger.citeStamp(child), true)
+  // Identical re-mint of the cited deterministic child must not downgrade it to evictable.
+  assert.equal(ledger.bindStampToExchange(cited, 'ex-cited')?.mac, child.mac)
+  const firstUncited = ledger.mintStamp(probeBinding, { challengeId: 'u-0' }, { stampId: 'u-0' })
+  for (let i = 1; i <= CEILING; i += 1) {
+    ledger.mintStamp(probeBinding, { challengeId: `u-${i}` }, { stampId: `u-${i}` })
+  }
+  assert.equal(ledger.inMemoryStampCount('run-pure'), CEILING, 'ceiling still bounds the run map')
+  assert.equal(ledger.verifyStamp(cited, probeExpected)?.stampId, 'cited', 'cited root survives eviction')
+  assert.equal(
+    ledger.verifyStamp(child, { ...probeExpected, exchangeId: 'ex-cited' })?.stampId,
+    'cited@ex-cited',
+    'cited child survives eviction',
+  )
+  assert.equal(ledger.verifyStamp(firstUncited, probeExpected), null, 'oldest uncited stamp is evicted')
+  const newest = ledger.mintStamp(probeBinding, { challengeId: 'newest' }, { stampId: 'newest' })
+  assert.equal(ledger.verifyStamp(newest, probeExpected)?.stampId, 'newest', 'fresh mint is never self-evicted')
+})
+
 /* ───────────────────────── 2. SQLite adapter in storage/repos/nonces.ts ───────────────────────── */
 
 test('W4-C1: SqliteNonceLedgerPersistence keeps cited-only persistence, restart re-verification, deleteRun, and owner-wired disposal', () => {
