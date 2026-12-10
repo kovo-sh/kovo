@@ -7,6 +7,8 @@
  * `classifyGatePhases` decides the bounce reason from those phases only, so a PASSING check that merely
  * prints a tool name (`oxfmt-changed: ...: OK`) never classifies the failure. Phases the gate's fail-fast
  * only ABORTED / KILLED are collateral: they never pick the reason while a real FAIL phase exists.
+ * `kernel-review` is only ever returned for a branch whose own diff touches a kernel-manifest file
+ * (`KernelScope`); a pre-enqueue bounce is classified from its structured reason (`preEnqueueVerdict`).
  */
 
 export type GatePhaseStatus = 'FAIL' | 'ABORTED' | 'KILLED'
@@ -18,6 +20,10 @@ export interface GatePhase {
 export interface GateVerdict {
   repairable: boolean
   reason: string
+}
+/** Whether the bounced branch's own diff touches a kernel-manifest file (unknown => true, fail closed). */
+export interface KernelScope {
+  touchesKernel: boolean
 }
 
 const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/gm
@@ -55,7 +61,7 @@ export function parseFailedPhases(text: unknown): GatePhase[] {
 /** Reason of a formatting-only bounce: the one reason auto-repair fixes deterministically ($0, no LLM). */
 export const FORMAT_REASON = 'oxfmt'
 const STATIC_OTHER = 'static-other'
-const KERNEL_REVIEW = 'kernel-review'
+export const KERNEL_REVIEW = 'kernel-review'
 
 /** worker-gate.sh `phase_record` labels -> reason; any other phase is `static-other`. */
 const PHASE_REASONS: ReadonlyArray<readonly [string, RegExp]> = [
@@ -81,11 +87,15 @@ const REASON_ORDER = [
 const COLLATERAL: ReadonlySet<GatePhaseStatus> = new Set(['ABORTED', 'KILLED'])
 
 /** Root-cause failing phases with their reason (every phase when all of them are collateral). */
-function rootCausePhases(text: unknown): Array<GatePhase & { reason: string }> {
-  const all = parseFailedPhases(text).map(p => ({
-    ...p,
-    reason: PHASE_REASONS.find(([, re]) => re.test(p.label))?.[0] ?? STATIC_OTHER,
-  }))
+function rootCausePhases(text: unknown, scope: KernelScope): Array<GatePhase & { reason: string }> {
+  const all = parseFailedPhases(text).map(p => {
+    const reason = PHASE_REASONS.find(([, re]) => re.test(p.label))?.[0] ?? STATIC_OTHER
+    // A non-kernel branch cannot owe R3-05 review: that phase is a generic static failure for it.
+    return {
+      ...p,
+      reason: reason === KERNEL_REVIEW && !scope.touchesKernel ? STATIC_OTHER : reason,
+    }
+  })
   const root = all.filter(p => !COLLATERAL.has(p.status))
   return root.length ? root : all
 }
@@ -94,15 +104,31 @@ function rootCausePhases(text: unknown): Array<GatePhase & { reason: string }> {
  * `{ repairable, reason }` from the FAILED_PHASES line, or `null` when the log has none (no gate ran).
  * `reason === FORMAT_REASON` iff every root-cause phase is `static: oxfmt` / `static: Markdown formatting`.
  */
-export function classifyGatePhases(text: unknown): GateVerdict | null {
-  const reasons = new Set(rootCausePhases(text).map(p => p.reason))
+export function classifyGatePhases(text: unknown, scope: KernelScope): GateVerdict | null {
+  const reasons = new Set(rootCausePhases(text, scope).map(p => p.reason))
   const reason = REASON_ORDER.find(r => reasons.has(r))
   return reason ? { repairable: reason !== KERNEL_REVIEW, reason } : null
 }
 
 /** Repair-prompt section: each root-cause phase (`<STATUS> <label>`) followed by its captured log tail. */
 export function formatGatePhaseTails(text: unknown): string {
-  return rootCausePhases(text)
+  return rootCausePhases(text, { touchesKernel: true })
     .flatMap(p => [`${p.status} ${p.label}`, ...p.tail.map(l => `  | ${l}`)])
     .join('\n')
+}
+
+/** Structured pre-enqueue reasons (`PreEnqueueResult.reason`) -> their repair reason; each is mechanical. */
+const PRE_ENQUEUE_REASONS: ReadonlyMap<string, string> = new Map([
+  ['tsc', 'tsc'],
+  ['fast-test', 'fast-test'],
+  ['conflict', 'conflict'],
+])
+
+/**
+ * Verdict of a pre-enqueue bounce from its structured `PreEnqueueResult.reason`, never from its text (a
+ * failing test's tail may print any gate-shaped line). An off-contract reason is not repairable.
+ */
+export function preEnqueueVerdict(reason: unknown): GateVerdict {
+  const r = typeof reason === 'string' ? PRE_ENQUEUE_REASONS.get(reason) : undefined
+  return r ? { repairable: true, reason: r } : { repairable: false, reason: 'unknown' }
 }

@@ -34,7 +34,7 @@ import {
   ABORT_EXIT_CODE,
   BLOCKED_RED_MAIN,
   KovoDispatchUsageError,
-  classifyMergeFailure,
+  classifyMergeResult,
   extractMergeErrorSummary,
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
@@ -55,6 +55,7 @@ import {
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
+import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
 import { isCodexModel } from './dispatch-codex.mjs'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
@@ -421,7 +422,7 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, say = () => {} },
+  { attempts, rebase, remerge, redispatch, reformat, kernelScope, say = () => {} },
 ) {
   let current = row
   let repaired = 0
@@ -432,7 +433,7 @@ export async function runAutoRepair(
   let fingerprint = escalate.repairFailureFingerprint(row)
   for (let k = 1; k <= attempts; k++) {
     const text = current.merge?.summary || current.merge?.line || ''
-    const verdict = classifyMergeFailure(text)
+    const verdict = classifyMergeResult(current.merge, kernelScope)
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
     const opus = p0.length > 0 && opusRepairs < Math.min(attempts, MAX_OPUS_REVIEW_REPAIRS)
     if (!verdict.repairable && !opus) {
@@ -624,7 +625,16 @@ export async function repairMergeFailedRow(row, deps) {
     )
   try {
     const start = { ...row, effort: row.effort ?? job?.effort ?? null }
-    return await runAutoRepair(start, { attempts, rebase, remerge, redispatch, reformat, say })
+    const kernelScope = branchKernelScope({ repoRoot, branch: row.branch, baseSha, say })
+    return await runAutoRepair(start, {
+      attempts,
+      rebase,
+      remerge,
+      redispatch,
+      reformat,
+      kernelScope,
+      say,
+    })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

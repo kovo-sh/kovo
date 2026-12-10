@@ -97,6 +97,22 @@ function checkKernelManifestGuard(job, deps) {
   }
 }
 
+/**
+ * Auto-repair classification scope: `{ touchesKernel }` from the branch's own changes ∩ kernel files. An
+ * unreadable manifest or undiffable branch counts as touching the kernel (R3-05 hard stops stay armed).
+ */
+export function branchKernelScope({ repoRoot, branch, baseSha, say }) {
+  try {
+    const changed = branchOwnChanges({ repoRoot, branch, baseSha: baseSha || KERNEL_REVIEW_BASE })
+    return { touchesKernel: kernelGuardHits(changed, loadKernelManifest(repoRoot)).length > 0 }
+  } catch (err) {
+    say(
+      `[kovo-dispatch] KERNEL_SCOPE_UNKNOWN branch=${branch} (${err?.message ?? err}; kernel-review stays armed)`,
+    )
+    return { touchesKernel: true } // fail closed: unknown scope keeps kernel-review a hard stop
+  }
+}
+
 /** The job-done pre-merge seam: the kernel-manifest guard first, then the existing pre-merge chain. */
 export function runKernelGuardedPreMerge(job, deps, chain) {
   const guard = checkKernelManifestGuard(job, deps)

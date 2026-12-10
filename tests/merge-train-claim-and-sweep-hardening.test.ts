@@ -254,6 +254,8 @@ function emptySilent() {
     postMergeReviewGaps: [],
     postMergeLedgerMalformed: 0,
     strayConsumers: [],
+    jobDoneHookFailures: [],
+    jobDoneHookFailuresMalformed: 0,
     silentFailureCount: 0,
   }
 }

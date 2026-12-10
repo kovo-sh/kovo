@@ -104,6 +104,7 @@ import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } fr
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
+import { recordJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -1196,6 +1197,8 @@ async function executePlan(plan, opts, deps) {
         detail = 'job-done-hook-failed'
         const what = p.autoMerge || p.targetMerge ? 'merge' : p.out ? '--out' : 'post-job checks'
         stderr.write(`[kovo-dispatch] JOB_DONE_HOOK_FAILED job=${bj.name} (no result; ${what} did not run)\n`)
+        const failed = { stream: bj.name, branch: p.branch ?? null, node: bj.node ?? null, skipped: what }
+        recordJobDoneHookFailure(failed, { repoRoot: plan.repoRoot, git, env, say }) // `--status` silent failure
       }
       const row = {
         stream: bj.name, mode: p.mode, model: p.model, branch: p.branch,
