@@ -127,7 +127,8 @@ function detectDefaultsObjectEdits(file: string, hunk: ParsedDiffHunk): Contract
 
 function matchTunableExport(line: string): { symbol: string; rhs: string } | null {
   const m1 = SCREAMING_TUNABLE_DECL_RE.exec(line)
-  if (m1 && (m1[1] !== '' || LOCAL_TUNABLE_PREFIX_RE.test(m1[2]!))) return { symbol: m1[2]!, rhs: m1[3]!.trim() }
+  if (m1 && (m1[1] !== '' || LOCAL_TUNABLE_PREFIX_RE.test(m1[2]!)))
+    return { symbol: m1[2]!, rhs: m1[3]!.trim() }
   const m2 = CAMEL_TUNABLE_EXPORT_RE.exec(line)
   if (m2) {
     const rhs = m2[2]!.trim()

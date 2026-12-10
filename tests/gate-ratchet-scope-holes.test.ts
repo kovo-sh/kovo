@@ -40,7 +40,14 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 }
 
 function hunkDiff(file: string, section: string, body: string[]): string {
-  return [`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, `@@ -10,4 +10,4 @@ ${section}`, ...body, ''].join('\n')
+  return [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    `@@ -10,4 +10,4 @@ ${section}`,
+    ...body,
+    '',
+  ].join('\n')
 }
 
 describe('contract-change-diff tunable vocabulary', () => {
@@ -60,17 +67,28 @@ describe('contract-change-diff tunable vocabulary', () => {
 
   test('*_BUDGETS / *_BOUNDS openers inside the hunk scope their properties', () => {
     for (const name of ['export const RUN_BUDGETS', 'const PROBE_BOUNDS']) {
-      const diff = hunkDiff(FILE, '', [` ${name} = {`, '-  maxTurns: 40,', '+  maxTurns: 400,', ' }'])
+      const diff = hunkDiff(FILE, '', [
+        ` ${name} = {`,
+        '-  maxTurns: 40,',
+        '+  maxTurns: 400,',
+        ' }',
+      ])
       assert.equal(detectContractChanges(diff).length, 1, name)
     }
   })
 
   test('module-private top-level DEFAULT_/MAX_ constants count; indented locals and formatting do not', () => {
-    const local = hunkDiff(FILE, '', ['-const DEFAULT_REPO_SYNC_CONCURRENCY = 5', '+const DEFAULT_REPO_SYNC_CONCURRENCY = 50'])
+    const local = hunkDiff(FILE, '', [
+      '-const DEFAULT_REPO_SYNC_CONCURRENCY = 5',
+      '+const DEFAULT_REPO_SYNC_CONCURRENCY = 50',
+    ])
     assert.equal(detectContractChanges(local)[0]?.symbol, 'DEFAULT_REPO_SYNC_CONCURRENCY')
     const indented = hunkDiff(FILE, '', ['-  const MAX_ROWS = 5', '+  const MAX_ROWS = 50'])
     assert.equal(detectContractChanges(indented).length, 0)
-    const reformatted = hunkDiff(FILE, 'export const X_HARD_CEILINGS = {', ['-  a: 6000,', '+  a: 6_000'])
+    const reformatted = hunkDiff(FILE, 'export const X_HARD_CEILINGS = {', [
+      '-  a: 6000,',
+      '+  a: 6_000',
+    ])
     assert.equal(detectContractChanges(reformatted).length, 0)
     const privateNoPrefix = hunkDiff(FILE, '', ['-const POLL_MS = 5', '+const POLL_MS = 50'])
     assert.equal(detectContractChanges(privateNoPrefix).length, 0)
@@ -80,7 +98,8 @@ describe('contract-change-diff tunable vocabulary', () => {
 describe('check-verdict-flip per-key polarity', () => {
   const FILE = 'tests/kernel-cases.test.ts'
   const tagged = new Set([FILE])
-  const flips = (body: string[]) => detectVerdictFlips(hunkDiff(FILE, '', body), { taggedKernelFiles: tagged })
+  const flips = (body: string[]) =>
+    detectVerdictFlips(hunkDiff(FILE, '', body), { taggedKernelFiles: tagged })
 
   test('a flip masked by an opposite-polarity add in the same hunk is a hit', () => {
     const hits = flips([
@@ -103,7 +122,15 @@ describe('check-verdict-flip per-key polarity', () => {
       ]).length,
       1,
     )
-    assert.equal(flips(['-    confirmed: true,', '-    confirmed: false,', '+    confirmed: false,', '+    confirmed: true,']).length, 1)
+    assert.equal(
+      flips([
+        '-    confirmed: true,',
+        '-    confirmed: false,',
+        '+    confirmed: false,',
+        '+    confirmed: true,',
+      ]).length,
+      1,
+    )
   })
 
   test('inserting a new case or reformatting an unchanged one is not a hit', () => {
@@ -115,7 +142,11 @@ describe('check-verdict-flip per-key polarity', () => {
       ]).length,
       0,
     )
-    assert.equal(flips(['-    assert.equal(res.confirmed, true)', '+    assert.equal(result.confirmed, true)']).length, 0)
+    assert.equal(
+      flips(['-    assert.equal(res.confirmed, true)', '+    assert.equal(result.confirmed, true)'])
+        .length,
+      0,
+    )
   })
 })
 
@@ -137,7 +168,8 @@ describe('check-function-growth path-scoped Split-ticket', () => {
   test('a ticket waives only the paths it names; a bare ticket waives nothing', () => {
     const root = grownFixture()
     try {
-      const run = (msg: string) => runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true, commitMessages: [msg] })
+      const run = (msg: string) =>
+        runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true, commitMessages: [msg] })
       const other = run('x\n\nSplit-ticket: T-1 src/server/a.ts')
       assert.equal(other.ok, false)
       assert.equal(other.baselineEval?.unticketedGrowthCount, 2)
@@ -145,7 +177,10 @@ describe('check-function-growth path-scoped Split-ticket', () => {
       const named = run('x\n\nSplit-ticket: T-2 src/server/b.ts split follows')
       assert.equal(named.ok, true)
       assert.deepEqual(named.baselineEval?.splitTickets, ['T-2'])
-      assert.deepEqual(named.baselineEval?.ticketedGrowthKeys.sort(), ['src/server/b.ts', 'src/server/b.ts::beta'])
+      assert.deepEqual(named.baselineEval?.ticketedGrowthKeys.sort(), [
+        'src/server/b.ts',
+        'src/server/b.ts::beta',
+      ])
       assert.equal(run('x\n\nSplit-ticket: T-3 src/server/').ok, true)
       assert.equal(run('x\n\nSplit-ticket: T-4 src/server').ok, false)
     } finally {
@@ -154,17 +189,22 @@ describe('check-function-growth path-scoped Split-ticket', () => {
   })
 
   test('trailer grammar: only slash-bearing tokens are scope paths', () => {
-    assert.deepEqual(extractSplitTicketScopes(['m\n\nSplit-ticket: R-1 `src/x.ts`, docs/ reason words']), [
-      { id: 'R-1', paths: ['src/x.ts', 'docs/'] },
+    assert.deepEqual(
+      extractSplitTicketScopes(['m\n\nSplit-ticket: R-1 `src/x.ts`, docs/ reason words']),
+      [{ id: 'R-1', paths: ['src/x.ts', 'docs/'] }],
+    )
+    assert.deepEqual(extractSplitTicketScopes(['m\n\nSplit-ticket: R-2 ../etc/passwd /abs/x.ts']), [
+      { id: 'R-2', paths: [] },
     ])
-    assert.deepEqual(extractSplitTicketScopes(['m\n\nSplit-ticket: R-2 ../etc/passwd /abs/x.ts']), [{ id: 'R-2', paths: [] }])
   })
 
   test('CLI: --base / KOVO_GATE_BASE_REF read the whole branch range; an unresolvable base fails closed', () => {
     const root = grownFixture()
     try {
       const git = (...args: string[]) =>
-        execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
+        execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+          encoding: 'utf8',
+        }).trim()
       git('init', '-q', '-b', 'main')
       put(root, 'src/server/b.ts', fnSource('beta', 14))
       git('add', '-A')
@@ -174,8 +214,23 @@ describe('check-function-growth path-scoped Split-ticket', () => {
       git('commit', '-qam', 'grow\n\nSplit-ticket: T-9 src/server/b.ts')
       git('commit', '-q', '--allow-empty', '-m', 'tip without trailer')
       const cli = (args: string[], env = childEnv()) =>
-        spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-function-growth.ts'), '--root', root, '--dir', 'src/server',
-          '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', ...args], { encoding: 'utf8', env })
+        spawnSync(
+          process.execPath,
+          [
+            join(REPO_ROOT, 'scripts/check-function-growth.ts'),
+            '--root',
+            root,
+            '--dir',
+            'src/server',
+            '--max-file-lines',
+            '15',
+            '--max-fn-lines',
+            '10',
+            '--baseline',
+            ...args,
+          ],
+          { encoding: 'utf8', env },
+        )
       const tipOnly = cli([])
       assert.equal(tipOnly.status, 1, tipOnly.stdout + tipOnly.stderr)
       assert.match(tipOnly.stdout, /FAIL-GROWTH {2}src\/server\/b\.ts/)
@@ -198,15 +253,31 @@ describe('check-empty-catch recursive lifecycle watch', () => {
   test('a nested exec-*.ts empty catch fails in-process and via the CLI', () => {
     const root = tempRoot('empty-catch-nested')
     try {
-      put(root, 'src/server/a/b/exec-x.ts', 'export function f() {\n  try { return 1 } catch {}\n  return 0\n}\n')
-      put(root, 'src/server/a/b/helper.ts', 'export function g() {\n  try { return 1 } catch {}\n  return 0\n}\n')
-      const res = runEmptyCatchCheck({ rootDir: root, baselineByFile: {}, requireBaselinedFiles: false })
+      put(
+        root,
+        'src/server/a/b/exec-x.ts',
+        'export function f() {\n  try { return 1 } catch {}\n  return 0\n}\n',
+      )
+      put(
+        root,
+        'src/server/a/b/helper.ts',
+        'export function g() {\n  try { return 1 } catch {}\n  return 0\n}\n',
+      )
+      const res = runEmptyCatchCheck({
+        rootDir: root,
+        baselineByFile: {},
+        requireBaselinedFiles: false,
+      })
       assert.equal(res.ok, false)
       assert.deepEqual(Object.keys(res.countsByFile), ['src/server/a/b/exec-x.ts'])
-      const cli = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-empty-catch.ts'), '--root', root], {
-        encoding: 'utf8',
-        env: childEnv(),
-      })
+      const cli = spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/check-empty-catch.ts'), '--root', root],
+        {
+          encoding: 'utf8',
+          env: childEnv(),
+        },
+      )
       assert.equal(cli.status, 1, cli.stdout + cli.stderr)
       assert.match(cli.stderr, /src\/server\/a\/b\/exec-x\.ts: 1 empty catch/)
     } finally {
@@ -226,12 +297,19 @@ describe('gate-strict-scope.sh fail-closed inputs', () => {
         env: childEnv({ ROOT: root }),
       })
       assert.equal(res.status, 1, res.stdout + res.stderr)
-      assert.match(res.stderr, /strict-scope: FAIL required input\(s\) missing .*scripts\/strict-scope-baseline\.json/)
-      const repo = spawnSync('bash', ['-c', 'source "$1" && strict_scope_missing_inputs', 'gate', lib], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        env: childEnv({ ROOT: REPO_ROOT }),
-      })
+      assert.match(
+        res.stderr,
+        /strict-scope: FAIL required input\(s\) missing .*scripts\/strict-scope-baseline\.json/,
+      )
+      const repo = spawnSync(
+        'bash',
+        ['-c', 'source "$1" && strict_scope_missing_inputs', 'gate', lib],
+        {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          env: childEnv({ ROOT: REPO_ROOT }),
+        },
+      )
       assert.equal(repo.status, 0)
       assert.equal(repo.stdout, '')
     } finally {

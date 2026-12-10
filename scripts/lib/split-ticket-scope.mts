@@ -11,7 +11,8 @@
  */
 import { gateGitProbe, gateGitRead } from './gate-git.mts'
 
-export const SPLIT_TICKET_TRAILER_RE = /^\s*Split-ticket:\s*([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})(?:[ \t]+(.*))?$/gim
+const SPLIT_TICKET_TRAILER_RE =
+  /^\s*Split-ticket:\s*([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})(?:[ \t]+(.*))?$/gim
 
 export interface SplitTicketScope {
   id: string
@@ -20,7 +21,10 @@ export interface SplitTicketScope {
 }
 
 function normalizeScopePath(token: string): string | null {
-  const t = token.replace(/^[`'"(<[]+|[`'"),;>\]]+$/g, '').replace(/\\/g, '/').replace(/^\.\//, '')
+  const t = token
+    .replace(/^[`'"(<[]+|[`'"),;>\]]+$/g, '')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
   if (!t.includes('/') || t.startsWith('/') || t.split('/').includes('..')) return null
   return /^[A-Za-z0-9_.@-][A-Za-z0-9_.@/-]*$/.test(t) ? t : null
 }
@@ -34,7 +38,10 @@ export function extractSplitTicketScopes(commitMessages: readonly string[]): Spl
     for (const match of msg.matchAll(SPLIT_TICKET_TRAILER_RE)) {
       const id = match[1]?.trim()
       if (!id) continue
-      const paths = (match[2] ?? '').split(/\s+/).map(normalizeScopePath).filter((p): p is string => p !== null)
+      const paths = (match[2] ?? '')
+        .split(/\s+/)
+        .map(normalizeScopePath)
+        .filter((p): p is string => p !== null)
       const dedupKey = `${id}\0${paths.join('\0')}`
       if (seen.has(dedupKey)) continue
       seen.add(dedupKey)
@@ -44,13 +51,11 @@ export function extractSplitTicketScopes(commitMessages: readonly string[]): Spl
   return out
 }
 
-/** Distinct ticket ids across all `Split-ticket:` trailers (scoped or not), in first-seen order. */
-export function extractSplitTickets(commitMessages: readonly string[]): string[] {
-  return [...new Set(extractSplitTicketScopes(commitMessages).map(s => s.id))]
-}
-
 /** Ticket ids whose scope covers `file` (exact path or `dir/` prefix); empty = growth stays unwaived. */
-export function splitTicketsCoveringFile(scopes: readonly SplitTicketScope[], file: string): string[] {
+export function splitTicketsCoveringFile(
+  scopes: readonly SplitTicketScope[],
+  file: string,
+): string[] {
   return scopes
     .filter(s => s.paths.some(p => (p.endsWith('/') ? file.startsWith(p) : file === p)))
     .map(s => s.id)
