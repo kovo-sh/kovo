@@ -64,7 +64,32 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
    non-kernel; Opus for kernel / repeats).
 3. Same failure class twice in a day → stop patching branches, fix the class at the source (systemic-fixes rule 6).
 
-## 3. Improve loop (continuous)
+## 3. Train stall runbook (act first)
+
+- **Trigger:** a `TRAIN_STALL` alert, an SLO breach, or `merge-queue-daemon.mjs --status` reporting `stall.stalled` —
+  reasons:
+  1. no landing for `10 min` with tickets ready;
+  2. merge lock (`merge-queue.lock`) held `> 8 min` by a batch `> 16`;
+  3. a critical ticket waiting `> 5 min`; or
+  4. claims held by an exited consumer.
+- **Act-first rule:** Merge Ops executes existing in-lease levers in the **same turn** and reports afterwards; only open
+  a `<pino-action>` card for new code or governance decisions.
+- **Lever order:**
+  1. **Red `main`:** one fix-forward via `merge-batch --clear-red-lock`.
+  2. **Critical lane & merge-train fixes:** `merge-queue-daemon.mjs --fast-lane <branches>` — holds the shared consumer
+     flock `merge-queue.lock` (so other consumers return `LOCK_BUSY`), lands each branch solo, then releases. (Note:
+     `merge-train-stall-fast-lane` adds `--fast-lane` and `stall`; until it lands, the scratch equivalent is a held
+     `merge-queue.lock` flock plus solo `merge-batch`.)
+  3. **Oversized consumer batch:** stop by `pid`, killing only its own process session and sparing the detached
+     post-merge review child.
+- **Diagnosis rule:** confirm the lock holder's process tree and gate stage before naming a cause — the post-merge
+  review runs detached and is **not** a lock holder.
+- **Merge-train fixes land first:** always route merge-train / daemon fixes through the fast lane ahead of the backlog
+  they fix.
+- **Code refs:** `scripts/merge-queue-daemon.mjs` (`acquireQueueLock`, `--status`, `--fast-lane`) and
+  `scripts/lib/merge-train-queue.mjs`.
+
+## 4. Improve loop (continuous)
 
 1. Find the current bottleneck from data (queue wait, gate time, repair rounds, conflicts, flakes, red minutes).
 2. Propose the top 3–5 levers as one card; ship each as its own stream with a `<5 s` worker-gate guard test.
@@ -73,14 +98,14 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
    historical timings, remote gate caching, conflict precheck at enqueue, deleted-export radar, repair-model
    escalation, orphan sweeper, flake quarantine automation.
 
-## 4. Ownership & leases
+## 5. Ownership & leases
 
 Merge Ops owns (standing lease, single writer at a time via its own streams): `scripts/merge-batch.mjs`,
 `scripts/lib/merge-train-*`, `scripts/worker-gate.sh`, `scripts/lib/post-merge-review*`, the repair section of
 `scripts/kovo-dispatch*.mjs`, merge-train tests. Everything else → `@coordinator`. `~/foundry` →
 `@foundry-warm-farm-ops`; hygiene/reaping → `@qa-bug-hunt-hygiene-ops`.
 
-## 5. Escalate to `@coordinator`
+## 6. Escalate to `@coordinator`
 
 `main-red.lock` that Merge Ops cannot fix in one fix-forward; a branch failing repair twice on a design issue; any R3-05
 rejection of a semantic diff; any lever that would touch Harness Design Laws, concurrency architecture, non-budget caps
