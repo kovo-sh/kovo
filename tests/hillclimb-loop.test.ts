@@ -1,7 +1,7 @@
 /**
  * scripts/hillclimb-loop.sh, real process against PATH shims (`node`, `npm`, `docker`): the deterministic
- * leg drives `benchmark-agentic-matrix.ts --no-llm` (the collapsed realistic matrix) and the agentic leg can
- * never be skipped silently — an unreachable Docker socket fails the loop.
+ * leg drives `benchmark-agentic-matrix.ts --no-llm` (the collapsed realistic matrix). The docker-unreachable
+ * failure leg is pinned in tests/suite-r2-policy-parity-and-config.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -18,7 +18,7 @@ after(() => {
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
 
-function shimmed(dockerExit: number) {
+function shimmed() {
   const root = mkdtempSync(join(tmpdir(), 'kovo-hillclimb-'))
   roots.push(root)
   const bin = join(root, 'bin')
@@ -30,7 +30,7 @@ function shimmed(dockerExit: number) {
   }
   shim('node', `echo "node $*" >> "${calls}"; echo "TOTAL status=VALID confirmed=1/2"`)
   shim('npm', `echo "npm $*" >> "${calls}"; echo "typecheck ok"`)
-  shim('docker', `exit ${dockerExit}`)
+  shim('docker', 'exit 0')
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -43,7 +43,7 @@ function shimmed(dockerExit: number) {
 
 describe('hillclimb-loop.sh (real process, PATH shims)', () => {
   test('the deterministic leg runs benchmark-agentic-matrix.ts --no-llm; a reachable Docker runs the agentic leg', () => {
-    const s = shimmed(0)
+    const s = shimmed()
     const r = s.run('--smoke')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     const nodeCalls = s.calls().filter(c => c.startsWith('node '))
@@ -58,11 +58,4 @@ describe('hillclimb-loop.sh (real process, PATH shims)', () => {
     assert.match(r.stdout, /== realistic Execution --no-llm \(--smoke\) ==\nTOTAL status=VALID/)
   })
 
-  test('an unreachable Docker socket fails the loop instead of skipping the agentic leg', () => {
-    const s = shimmed(1)
-    const r = s.run('--smoke')
-    assert.equal(r.status, 1, r.stdout + r.stderr)
-    assert.match(r.stdout, /== agentic \(--smoke\) ==\nagentic: FAILED \(docker socket unavailable/)
-    assert.equal(s.calls().filter(c => c.includes('--verifier docker')).length, 0)
-  })
 })
