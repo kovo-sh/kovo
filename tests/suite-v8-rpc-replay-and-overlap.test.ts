@@ -1067,10 +1067,11 @@ describe('v8-m2-sdk-rpc', async () => {
 
 describe('no-llm-sole-matrix-sweep-path', async () => {
   /**
-   * Tier-B PR-N3: the legacy deterministic floor lane (`ExecFloorLane`, `runThreatModel`) is retired, so the
-   * Recall v10 matrix sweep is the sole `--no-llm` path. Proves (zero Docker, real SQLite `Store`, real `Execution`
-   * scheduler tick): a `deterministicOnly` run in `investigation` is routed to the v10 matrix sweep even when
-   * `KOVO_V10_MATRIX_SWEEP=0`, runs to `complete`, and never emits legacy `deterministic_engine.*` lane events.
+   * DEL-LEGACY-VERIFY-52K W0B: `--no-llm` drives the SAME coding-swarm verifier as agentic runs, bound
+   * `disabled_no_llm` (the deterministic `coding-prove` floor). Proves (zero Docker, real SQLite `Store`, real
+   * `Execution` scheduler tick): a `deterministicOnly` run in `investigation` is routed to that floor regardless of
+   * the retired `KOVO_V10_MATRIX_SWEEP` flag, runs to `complete`, and never emits legacy `deterministic_engine.*`
+   * lane events or the retired `v10.matrix_sweep.*` stage.
    */
 
   const ORIGIN_API = 'http://api.nollm-route.test:8081'
@@ -1093,7 +1094,7 @@ describe('no-llm-sole-matrix-sweep-path', async () => {
     }
   }
 
-  test('--no-llm investigation runs the v10 matrix sweep even with KOVO_V10_MATRIX_SWEEP=0 (no legacy floor fallback)', async (t) => {
+  test('--no-llm investigation runs the unified coding-prove floor even with KOVO_V10_MATRIX_SWEEP=0 (no legacy sweep)', async (t) => {
     await withEnv({ KOVO_V10_MATRIX_SWEEP: '0' }, async () => {
       const { storage } = makeStore(t)
       const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN_API], tier: 2 })
@@ -1116,12 +1117,14 @@ describe('no-llm-sole-matrix-sweep-path', async () => {
         await delay(20)
       }
 
-      assert.equal(storage.run(runId).status, 'complete', '--no-llm must complete through the v10 matrix sweep')
+      assert.equal(storage.run(runId).status, 'complete', '--no-llm must complete through the coding-prove floor')
       assert.ok(
-        storage.workerList(runId).some(w => w.title === 'V10 Matrix Sweep (--no-llm)' && w.status === 'complete'),
-        '--no-llm must claim the v10 matrix-sweep worker even when KOVO_V10_MATRIX_SWEEP=0',
+        storage.workerList(runId).some(w => w.title === 'Kovo Swarm deterministic floor (--no-llm)' && w.status === 'complete'),
+        '--no-llm must claim the coding-prove floor worker even when KOVO_V10_MATRIX_SWEEP=0',
       )
       const kinds = storage.eventsAfter(runId, 0).map(e => e.kind)
+      assert.equal(kinds.filter(k => k === 'v9.option7.llm_unbound').length, 1, '--no-llm binds no seam LLM port')
+      assert.equal(kinds.filter(k => k.startsWith('v10.matrix_sweep.')).length, 0, 'the retired $0 sweep never runs')
       assert.equal(kinds.filter(k => k.startsWith('deterministic_engine.')).length, 0, 'legacy floor-lane events must never fire')
       assert.equal(kinds.filter(k => k === 'threat_model.failed').length, 0)
     })

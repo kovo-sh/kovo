@@ -18,7 +18,7 @@
  * The relay container only ever dials its fixed `/run/oob/canary.sock`, so one farm state dir has exactly ONE usable
  * socket path: cases sharing it (built-in cases of one app, the target_case/clean variants of one external case)
  * serialize on an in-process per-path lease, a live bridge owned by another process is never stolen (fail closed),
- * and a bridge only unlinks the socket inode it bound itself.
+ * and a bridge only unlinks the socket it bound itself (inode + ctime identity, and never while something accepts on it).
  */
 import { chmodSync, lstatSync, statSync, unlinkSync } from 'node:fs'
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
@@ -144,10 +144,14 @@ async function freeLoopbackPort(): Promise<number> {
   return port
 }
 
-/** Socket inode at `p` (`null` when absent); never follows a symlink. */
-const socketInode = (p: string): number | null => {
+/**
+ * Identity of the socket at `p` (`null` when absent); never follows a symlink. Inode numbers alone are reused right
+ * after an unlink (ext4/tmpfs hand the freed inode to the next bind), so the nanosecond ctime tells them apart.
+ */
+const socketIdentity = (p: string): string | null => {
   try {
-    return lstatSync(p).ino
+    const st = lstatSync(p, { bigint: true })
+    return `${st.dev}:${st.ino}:${st.ctimeNs}`
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
@@ -167,9 +171,12 @@ function socketIsLive(p: string): Promise<boolean> {
   })
 }
 
-/** Unlink `p` only while it is still the socket inode this bridge bound (a later owner's socket is never removed). */
-function unlinkOwnedSocket(p: string, ino: number): void {
-  if (socketInode(p) === ino) unlinkSync(p)
+/**
+ * Unlink `p` only while it is still the socket this (already closed) bridge bound: a later owner's socket is never
+ * removed, even when it re-received the same inode — anything still accepting on `p` is not ours.
+ */
+async function unlinkOwnedSocket(p: string, id: string): Promise<void> {
+  if (socketIdentity(p) === id && !(await socketIsLive(p))) unlinkSync(p)
 }
 
 /**
@@ -180,7 +187,7 @@ function unlinkOwnedSocket(p: string, ino: number): void {
 export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelayBridge> {
   if (await socketIsLive(relay.socketPath))
     throw new Error(`oob relay socket ${relay.socketPath} is held by another live bridge`)
-  if (socketInode(relay.socketPath) !== null) unlinkSync(relay.socketPath)
+  if (socketIdentity(relay.socketPath) !== null) unlinkSync(relay.socketPath)
   // The upstream port is freed again before the case's canary broker binds it (the broker owns that listener); a
   // foreign bind in that window can only lose callbacks (a false negative), never forge a confirmation.
   const port = await freeLoopbackPort()
@@ -207,10 +214,13 @@ export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelay
     for (const s of clients) s.destroy()
     await new Promise<void>(res => server.close(() => res()))
   }
-  let ino: number
+  let id: string
   try {
-    ino = statSync(relay.socketPath).ino
     chmodSync(relay.socketPath, 0o666)
+    // Captured after the chmod (which bumps ctime) so the identity matches the socket as this bridge leaves it.
+    const bound = socketIdentity(relay.socketPath)
+    if (bound === null) throw new Error(`oob relay socket ${relay.socketPath} vanished after bind`)
+    id = bound
   } catch (err) {
     await close()
     throw err
@@ -220,7 +230,7 @@ export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelay
     stop: async () => {
       await close()
       try {
-        unlinkOwnedSocket(relay.socketPath, ino)
+        await unlinkOwnedSocket(relay.socketPath, id)
       } catch (err) {
         // The socket lives in farm state the next scan re-creates; report, never fail the scorecard on cleanup.
         process.stderr.write(

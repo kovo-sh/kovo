@@ -700,8 +700,9 @@ process.stdin.on('end', () => {
     const { root, repo, brief } = makeRepo({ linkScripts: true })
     const calls = join(root, 'calls.log')
     const env = fakeEnv(root, { FAKE_MODE: 'safety-stop', FAKE_CALLS: calls })
+    // --no-auto-escalate: pins the surfaced 42 (the default 5-tier walk would spawn the host's codex next).
     const r = await dispatch(
-      ['--stream', 'stop-a', '--prompt-file', brief, '--pool', 'local'],
+      ['--stream', 'stop-a', '--prompt-file', brief, '--pool', 'local', '--no-auto-escalate'],
       env,
       repo,
     )

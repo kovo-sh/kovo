@@ -923,6 +923,8 @@
     "r4-c5-signed-link-fp"
   ],
   "terminal_impact/v8_oracle_dual_tenant_abac": [
+    "c53-k3-r305-anon-write-publicness-fp",
+    "c53-k3-v8-publicness-fp",
     "mk-c5m-batch-camel-denial-envelope-fp",
     "r3-c5-batch-cache-bleed-fp",
     "v8-m2-claude-bypass-review-fp"

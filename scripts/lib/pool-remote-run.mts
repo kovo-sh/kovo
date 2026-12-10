@@ -184,9 +184,10 @@ export function remoteProcessGroupRunLines(cmd: string, cmdPidLine: string): str
     '  sig_rc=$1',
     '  trap - INT TERM HUP',
     '  if [ -n "$CMD_PID" ]; then',
-    '    kill -TERM -- "-$CMD_PID" 2>/dev/null || kill -TERM "$CMD_PID" 2>/dev/null || true',
-    '    i=0; while [ "$i" -lt 30 ] && kill -0 -- "-$CMD_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done',
-    '    kill -KILL -- "-$CMD_PID" 2>/dev/null || true',
+    // POSIX `kill -s SIG --`: dash (Debian/Ubuntu /bin/sh) rejects `--` after a `-SIG` operand (Illegal number).
+    '    kill -s TERM -- "-$CMD_PID" 2>/dev/null || kill -s TERM -- "$CMD_PID" 2>/dev/null || true',
+    '    i=0; while [ "$i" -lt 30 ] && kill -s 0 -- "-$CMD_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done',
+    '    kill -s KILL -- "-$CMD_PID" 2>/dev/null || true',
     '  fi',
     '  exit "$sig_rc"',
     '}',

@@ -1,7 +1,6 @@
 /**
  * Runtime lifecycle / resource-cleanup guards (the aborted-Phase-0 completion guard lives in
- * `phase0-root-probe-loopback.test.ts`): the verify semaphore permit survives a repo-staging throw, a crashed
- * `--no-llm` sweep closes failed, a stale request can never release or escalate another request's half-open probe,
+ * `phase0-root-probe-loopback.test.ts`): the verify semaphore permit survives a repo-staging throw, a stale request can never release or escalate another request's half-open probe,
  * and a session-op timeout drops its abort listener.
  */
 import assert from 'node:assert/strict'
@@ -15,8 +14,6 @@ import {
   sendThroughHostBreaker,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
-import type { RunSession } from '../src/server/orchestration/run-session.ts'
-import { createNullTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import {
   LinuxWorkerBackend,
   type DockerRunner,
@@ -80,32 +77,6 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
       )
       assert.equal(backend.verifySemaphoreStats.activeCount, 0, 'permit released after throw')
     }
-  })
-
-  test('a crashed --no-llm sweep closes the session failed (never complete) and rethrows', async () => {
-    const closes: LiveRunSessionClose[] = []
-    const session = {
-      graph: { storage: { event: () => undefined }, signal: new AbortController().signal },
-      run: { id: 'run-no-llm' },
-      assignment: { id: 'asgn-no-llm' },
-      secrets: [],
-      findingSink: { confirmedPersisted: 0 },
-      metrics: { probesSent: 0, startedAt: Date.now() },
-      deadlineMs: Date.now() + 60_000,
-      approvedOrigins: ['https://app.example'],
-      get routes(): never {
-        throw new Error('route catalog exploded')
-      },
-      close: (input: LiveRunSessionClose) => closes.push(input),
-    }
-    await assert.rejects(
-      createNullTurnSource().drive(session as unknown as RunSession),
-      /route catalog exploded/,
-    )
-    assert.equal(closes.length, 1)
-    assert.equal(closes[0]!.workerStatus, 'failed')
-    assert.equal(closes[0]!.runStatus, 'failed')
-    assert.match(closes[0]!.workerOutcome, /failed: route catalog exploded/)
   })
 
   test('a stale pre-quarantine failure cannot release or escalate the active half-open probe', async () => {

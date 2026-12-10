@@ -53,9 +53,10 @@ function resolveExpiryMs(link: PairingLinkResponse): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-/** Pairing-link lifetime copy from the server's `pairingTtlSeconds` ("5-minute", "90-second"). */
+/** Pairing-link lifetime copy from the server's `pairingTtlSeconds` ("5 minutes", "90 seconds"). */
 function formatPairingLifetime(ttlSeconds: number): string {
-  return ttlSeconds > 0 && ttlSeconds % 60 === 0 ? `${ttlSeconds / 60}-minute` : `${ttlSeconds}-second`
+  const [n, unit] = ttlSeconds > 0 && ttlSeconds % 60 === 0 ? [ttlSeconds / 60, 'minute'] : [ttlSeconds, 'second']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
 export function DevicesIcon({ className }: { className?: string }) {
@@ -346,8 +347,8 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
                   Pair another device
                 </h3>
                 <p className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
-                  Create a single-use{authStatus ? ` ${formatPairingLifetime(authStatus.pairingTtlSeconds)}` : ''} link to open
-                  Kovo on another browser or phone.
+                  {/* Static copy: status-dependent words here re-wrap the paragraph and shift the centered dialog. */}
+                  Create a single-use link to open Kovo on another browser or phone.
                 </p>
               </div>
             </div>
@@ -369,6 +370,12 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
                 >
                   {pairingPending ? 'Generating link…' : 'Generate pairing link'}
                 </Button>
+                {/* Single-line hint inside the fixed-height button row: the loaded lifetime never changes the height. */}
+                {authStatus ? (
+                  <span className="min-w-0 truncate text-[12px] leading-[18px] text-fg-subtle">
+                    Expires after {formatPairingLifetime(authStatus.pairingTtlSeconds)}
+                  </span>
+                ) : null}
               </div>
             ) : (
               <div className="flex flex-col gap-[9px] rounded-[9px] border border-line-2 bg-sunk p-3">
