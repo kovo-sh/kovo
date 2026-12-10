@@ -15,6 +15,12 @@ import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { TriagedFinding } from '../core/dedup/finding-codec.ts'
 import { isGate6AdvisoryEligible } from '../core/dedup/gate6-advisory-band.ts'
 import type { LabRunner } from '../lab-runner.ts'
+import {
+  failGate6Setup,
+  gate6SetupFailedStatus,
+  resolvePatchWorkflowRepo,
+  runPatchWorkflowSingleFlight,
+} from './execution-patch-workflow-guards.ts'
 import { findFindingRow, findPatchableFindingRow, type ExecActiveJob } from './exec-exchange.ts'
 import { generateAndReviewPatch } from '../remediation/patch-workflow.ts'
 import type { LabTargetHandle } from '../lab-runner.ts'
@@ -81,12 +87,25 @@ export interface Gate6AutoCertifyHost {
 
 // --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---
 
-export async function runExecutionPatchWorkflow(
+/** Duplicate requests for the same `runId`/`findingId` share the in-flight workflow (single-flight). */
+export function runExecutionPatchWorkflow(
   host: PatchWorkflowHost,
   runId: string,
   findingId: string,
   repoOverride?: string,
   signal?: AbortSignal,
+): Promise<PatchProposal> {
+  return runPatchWorkflowSingleFlight(runId, findingId, () =>
+    runPatchWorkflowOnce(host, runId, findingId, repoOverride, signal),
+  )
+}
+
+async function runPatchWorkflowOnce(
+  host: PatchWorkflowHost,
+  runId: string,
+  findingId: string,
+  repoOverride: string | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<PatchProposal> {
   const run = host.storage.run(runId)
   const findingRow = findPatchableFindingRow(host.storage, run.id, findingId)
@@ -106,7 +125,11 @@ export async function runExecutionPatchWorkflow(
       'No mounted source repository found for this project. Sync a GitHub repo first.',
     )
   }
-  const repo = repoOverride?.trim() || hydratedFinding.codeLocations?.[0]?.repo || mountedRepos[0]
+  const repo = resolvePatchWorkflowRepo(
+    repoOverride,
+    hydratedFinding.codeLocations?.[0]?.repo,
+    mountedRepos,
+  )
   const profiles = privateModelProfiles(host.storage)
   const personas = resolveRunPersonas(host.storage, run.projectId, run.approvedPersonaIds)
   const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: host.storage.directory })
@@ -118,6 +141,8 @@ export async function runExecutionPatchWorkflow(
   let labRetest: Parameters<typeof generateAndReviewPatch>[0]['labRetest'] | undefined
   let retestClaim: ClaimHandle | null = null
   let retestAssignmentId: string | null = null
+  let queuedRetestId: string | null = null
+  let gate6SetupError: string | null = null
   const labHandle = host.getLabTargetHandle(run.id)
   const findingSpecId = findingRow.replaySpecId ?? hydratedFinding.replaySpecId ?? null
   if (labHandle && findingSpecId) {
@@ -134,6 +159,7 @@ export async function runExecutionPatchWorkflow(
           `Deterministic post-patch retest of replay spec ${specRow.id}.`,
           { stepId: findingRow.id, sourceOrigins: specRow.sourceOrigins },
         )
+        queuedRetestId = retestWorker.id
         retestClaim = claimAssignment(host.storage, {
           runId: run.id,
           assignmentId: retestWorker.id,
@@ -141,7 +167,8 @@ export async function runExecutionPatchWorkflow(
           registry: host.claimRegistry,
           reportError: (id, k, m, d) => host.safeEvent(id, k, m, d),
         })
-        const claimedRetest = retestClaim?.assignment ?? retestWorker
+        if (!retestClaim) throw new Error(`could not claim retest assignment ${retestWorker.id}`)
+        const claimedRetest = retestClaim.assignment
         const retestJob: Active = {
           assignment: claimedRetest,
           origins: new Set(specRow.sourceOrigins),
@@ -182,12 +209,27 @@ export async function runExecutionPatchWorkflow(
           sanitizedRepoDir: labHandle.sanitizedRepoDir,
         }
       }
-    } catch {
-      // Gate 6 stays unverified when the spec/lab context cannot be resolved.
+    } catch (err) {
+      // Fail closed: surface the setup error, release the retest assignment, and withhold the proposal below.
+      gate6SetupError = failGate6Setup(host, {
+        runId: run.id,
+        findingId: hydratedFinding.id,
+        error: err,
+        claim: retestClaim,
+        queuedAssignmentId: queuedRetestId,
+      })
+      if (retestAssignmentId) host.disposeWorkerSessionClones(retestAssignmentId)
+      labRetest = undefined
+      retestClaim = null
+      retestAssignmentId = null
     }
   }
 
   let result: Awaited<ReturnType<typeof generateAndReviewPatch>>
+  let retestOutcome: { status: 'complete' | 'failed'; outcome: string } = {
+    status: 'failed',
+    outcome: 'Patch Gate 6 retest failed: patch generation threw.',
+  }
   try {
     result = await generateAndReviewPatch({
       runId: run.id,
@@ -214,8 +256,9 @@ export async function runExecutionPatchWorkflow(
           counter,
         }),
     })
+    retestOutcome = { status: 'complete', outcome: 'Patch Gate 6 retest finished.' }
   } finally {
-    retestClaim?.settle({ status: 'complete', outcome: 'Patch Gate 6 retest finished.' })
+    retestClaim?.settle(retestOutcome)
     if (retestAssignmentId) host.disposeWorkerSessionClones(retestAssignmentId)
   }
 
@@ -224,11 +267,14 @@ export async function runExecutionPatchWorkflow(
     runId: run.id,
     findingId: hydratedFinding.id,
     repo: result.repo,
-    status: result.status,
+    status: gate6SetupError === null ? result.status : gate6SetupFailedStatus(result.status),
     callerCompatibility: result.callerCompatibility,
     diff: result.diff,
     codeLocations: result.codeLocations,
-    reviewNotes: result.reviewNotes,
+    reviewNotes:
+      gate6SetupError === null
+        ? result.reviewNotes
+        : `Gate 6 setup failed (withheld): ${gate6SetupError}\n${result.reviewNotes}`,
     dynamicRetestVerdict: result.dynamicRetestVerdict,
     secrets,
   })

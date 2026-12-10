@@ -278,7 +278,8 @@ function scriptBackend(origin: string, results: RpcResult[]): WorkerBackend {
             await rpcOnSocket(join(dir, VERIFY_RPC_SOCKET_NAME), token, nonce, 'prove.injection', {
               vulnClass: 'ssti',
               method: 'GET',
-              path: `${origin}${RENDER}`,
+              origin,
+              path: RENDER,
               persona: PERSONA,
               control: { query: { text: 'kovo' } },
               probe: { query: { text: '[[{{expr}}]]' } },

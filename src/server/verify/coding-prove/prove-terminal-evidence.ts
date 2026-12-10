@@ -308,7 +308,9 @@ function settled(
   const hint =
     failedKernelStage === 'control_legitimacy'
       ? controlLegitimacyHint(res.reason, exchanges, ev)
-      : res.reason
+      : res.reason ||
+        `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +
+          'contract in the diagnostic below.'
   return { confirmed: false, pathTemplate, failedStage, reasonCode, hint }
 }
 
@@ -347,7 +349,9 @@ export function settleTerminalOracle(
       pathTemplate,
       failedStage: 'evidence_not_in_fact_log',
       reasonCode: 'evidence_not_in_fact_log',
-      hint: `Oracle "${input.oracle}" requires recorded fact-log evidence.`,
+      hint:
+        `Oracle "${input.oracle}" requires recorded fact-log evidence: send the round's evidence steps with ` +
+        "kovo.http / kovo.get in this round (tag the attack request role:'probe'), then re-run.",
     }
   }
   const ev = collectTerminalEvidence(
@@ -362,6 +366,10 @@ export function settleTerminalOracle(
       pathTemplate,
       failedStage: 'evidence_not_in_fact_log',
       reasonCode: 'evidence_not_in_fact_log',
+      hint:
+        `Oracle "${input.oracle}": none of the round's ${exchanges.length} exchange(s) resolved to a host-recorded ` +
+        'fact-log exchange; send every evidence step through kovo.http / kovo.get in THIS round (no explore-round or ' +
+        'copied exchange ids), then re-run.',
     }
   }
   const claimedDelta = input.hypothesis ?? `Verified ${input.oracle}`

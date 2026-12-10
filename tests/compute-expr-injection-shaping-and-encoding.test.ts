@@ -1,7 +1,7 @@
 /**
- * Host-side `ctx.prove.injection` ergonomic shaping, placeholder canonicalization, query-`#` encoding,
- * key-replacing `withQueryObject`, and fail-closed dispatch-guard alignment (unit + hermetic vulnerable vs.
- * 0-FP clean-twin loopback over the real verify RPC seam and untouched confirmation kernel).
+ * Host-side `ctx.prove.injection` strict canonical intake, query-`#` encoding, key-replacing `withQueryObject`, and
+ * fail-closed arm identity rejection (unit + hermetic vulnerable vs. 0-FP clean-twin loopback over the real verify
+ * RPC seam and untouched confirmation kernel).
  *
  * Strictly generic synthetic fixtures only (R2/R4 clean).
  */
@@ -21,16 +21,8 @@ import type {
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import { shapeInjectionArgs } from '../src/server/verify/inline/differential-arg-shaping.ts'
-import {
-  canonicalizeExpressionPlaceholders,
-  encodeQueryHashInPath,
-} from '../src/server/verify/inline/injection-arg-shaping.ts'
-import {
-  checkArmIdentityParity,
-  normalizeArmTarget,
-  paramMapFromArmArgs,
-} from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
+import { encodeQueryHashInPath } from '../src/server/verify/inline/prove-arg-schemas.ts'
+import { normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_CONTEXT_NAME,
@@ -303,42 +295,8 @@ function injectionOf(results: readonly RpcResult[]): Record<string, unknown> {
   return found.result!
 }
 
-function shapeAndNormalize(args: Record<string, unknown>) {
-  const shaped = shapeInjectionArgs(args)
-  if (!shaped.ok) assert.fail(shaped.error)
-  return {
-    shaped: shaped.args,
-    control: normalizeArmTarget(STATIC_ORIGIN, shaped.args.control),
-    probe: normalizeArmTarget(STATIC_ORIGIN, shaped.args.probe),
-  }
-}
-
-describe('injection arg shaping & URL encoding units', () => {
-  test('canonicalizeExpressionPlaceholders normalizes raw + percent-encoded variants and preserves literal math', () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ['%23calc(%7B%7Bexpr%7D%7D)', '%23calc({{expr}})'],
-      ['%23calc(%7b%7bexpr%7d%7d)', '%23calc({{expr}})'],
-      ['%7B%7B%20expr%20%7D%7D', '{{expr}}'],
-      ['%7B%7B+expression+%7D%7D', '{{expr}}'],
-      ['[[{{ expr }}]]', '[[{{expr}}]]'],
-      ['[[{{EXPR}}]]', '[[{{expr}}]]'],
-      ['[[{{expression}}]]', '[[{{expr}}]]'],
-      ['[[{{expr_syntax}}]]', '[[{{expr}}]]'],
-      ['%7B%7BoperandA%7D%7D*%7B%7Boperand_b%7D%7D', '{{operandA}}*{{operandB}}'],
-      ['{{ operand_a }} * {{ OPERAND-B }}', '{{operandA}} * {{operandB}}'],
-      ['[[7*7]]', '[[7*7]]'],
-      ['#calc(7*7)', '#calc(7*7)'],
-    ]
-    for (const [input, expected] of cases) {
-      assert.equal(canonicalizeExpressionPlaceholders(input), expected, input)
-    }
-    const cyclic: Record<string, unknown> = { q: '%7B%7Bexpr%7D%7D' }
-    cyclic.self = cyclic
-    const out = canonicalizeExpressionPlaceholders(cyclic) as Record<string, unknown>
-    assert.equal(out.q, '{{expr}}')
-  })
-
-  test('encodeQueryHashInPath encodes # after ? only and keeps hash-less or fragment-first paths intact', () => {
+describe('injection URL encoding units', () => {
+  test('encodeQueryHashInPath encodes # after ? only and keeps hash-less paths intact', () => {
     assert.equal(
       encodeQueryHashInPath(`${ROUTE}?fmt=feed&q=#calc({{expr}})#end`),
       `${ROUTE}?fmt=feed&q=%23calc({{expr}})%23end`,
@@ -348,16 +306,10 @@ describe('injection arg shaping & URL encoding units', () => {
       `http://127.0.0.1:8080${ROUTE}?fmt=feed&q=%23calc({{expr}})`,
     )
     assert.equal(encodeQueryHashInPath(`${ROUTE}#section`), `${ROUTE}#section`)
-    assert.equal(encodeQueryHashInPath(`${ROUTE}#frag?a=1#b`), `${ROUTE}#frag?a=1#b`)
     assert.equal(
       encodeQueryHashInPath(`${ROUTE}?fmt=feed&q=%23already`),
       `${ROUTE}?fmt=feed&q=%23already`,
     )
-    const obj = encodeQueryHashInPath({
-      path: `${ROUTE}?fmt=feed&q=#calc({{expr}})`,
-      method: 'GET',
-    }) as Record<string, unknown>
-    assert.equal(obj.path, `${ROUTE}?fmt=feed&q=%23calc({{expr}})`)
   })
 
   test('withQueryObject replaces colliding query keys, keeps non-colliding keys, and JSON-encodes documents', () => {
@@ -384,246 +336,31 @@ describe('injection arg shaping & URL encoding units', () => {
       /query\.q/,
     )
   })
-
-  test('shapeInjectionArgs merges shared top-level query/params and promotes arm params to GET query', () => {
-    for (const sharedKey of ['query', 'params'] as const) {
-      const { control, probe } = shapeAndNormalize({
-        method: 'GET',
-        path: ROUTE,
-        persona: PERSONA,
-        [sharedKey]: { fmt: 'feed', lang: 'en' },
-        control: { query: { q: 'kovo' } },
-        probe: { query: { q: '#calc({{expr}})' } },
-      })
-      assert.deepEqual(paramMapFromArmArgs(control), { fmt: 'feed', lang: 'en', q: 'kovo' })
-      assert.deepEqual(paramMapFromArmArgs(probe), {
-        fmt: 'feed',
-        lang: 'en',
-        q: '#calc({{expr}})',
-      })
-      assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, control, probe), {
-        ok: true,
-        differingParam: 'q',
-      })
-    }
-
-    const armParams = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      persona: PERSONA,
-      control: { params: { fmt: 'feed', q: 'kovo' } },
-      probe: { params: { fmt: 'feed', q: '#calc({{expr}})' } },
-    })
-    assert.equal(armParams.control.body, undefined)
-    assert.equal(armParams.probe.body, undefined)
-    assert.deepEqual(paramMapFromArmArgs(armParams.control), { fmt: 'feed', q: 'kovo' })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, armParams.control, armParams.probe), {
-      ok: true,
-      differingParam: 'q',
-    })
-
-    // Arm query overrides top-level shared query on collision.
-    const override = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      query: { fmt: 'html', lang: 'en' },
-      control: { query: { fmt: 'feed', q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '#calc({{expr}})' } },
-    })
-    assert.equal(paramMapFromArmArgs(override.control).fmt, 'feed')
-    assert.equal(paramMapFromArmArgs(override.probe).fmt, 'feed')
-  })
-
-  test('single-template auto-control handles Forms 1, 2, 3 and fails closed on multi-slot or empty literal', () => {
-    // Form 1: omitted control (default 'kovo' and explicit controlLiteral).
-    const form1 = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      persona: PERSONA,
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.deepEqual(paramMapFromArmArgs(form1.control), { fmt: 'feed', q: 'kovo' })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, form1.control, form1.probe), {
-      ok: true,
-      differingParam: 'q',
-    })
-
-    const form1Custom = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      controlLiteral: 'benign_probe',
-      probe: { query: { fmt: 'feed', q: '[[{{operandA}}*{{operandB}}]]' } },
-    })
-    assert.deepEqual(paramMapFromArmArgs(form1Custom.control), { fmt: 'feed', q: 'benign_probe' })
-
-    // Form 2: top-level request carrying {{expr}} with neither control nor probe.
-    const form2 = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      query: { fmt: 'feed', q: '[[{{expr}}]]' },
-    })
-    assert.deepEqual(paramMapFromArmArgs(form2.control), { fmt: 'feed', q: 'kovo' })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, form2.control, form2.probe), {
-      ok: true,
-      differingParam: 'q',
-    })
-
-    // Form 2 JSON body.
-    const form2Json = shapeAndNormalize({
-      method: 'POST',
-      path: ROUTE,
-      json: { fmt: 'feed', q: '[[{{expr}}]]' },
-    })
-    assert.deepEqual(paramMapFromArmArgs(form2Json.control), {
-      'body:fmt': 'feed',
-      'body:q': 'kovo',
-    })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, form2Json.control, form2Json.probe), {
-      ok: true,
-      differingParam: 'body:q',
-    })
-
-    // Form 3: bare scalar control literal.
-    const form3 = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      control: 'kovo',
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.deepEqual(paramMapFromArmArgs(form3.control), { fmt: 'feed', q: 'kovo' })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, form3.control, form3.probe), {
-      ok: true,
-      differingParam: 'q',
-    })
-
-    // Multi-placeholder probe fails closed.
-    const multiOmitted = shapeInjectionArgs({
-      method: 'GET',
-      path: ROUTE,
-      probe: { query: { a: '[[{{expr}}]]', b: '[[{{expr}}]]' } },
-    })
-    assert.equal(multiOmitted.ok, false)
-
-    // Empty / placeholder controlLiteral fails closed.
-    const badLiteral = shapeInjectionArgs({
-      method: 'GET',
-      path: ROUTE,
-      controlLiteral: '{{expr}}',
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.equal(badLiteral.ok, false)
-  })
-
-  test('alignAbsentControlQueryParams aligns missing dispatch guards and fails closed on conflicts/extras/splits', () => {
-    const aligned = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      control: { query: { q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.deepEqual(paramMapFromArmArgs(aligned.control), { fmt: 'feed', q: 'kovo' })
-    assert.deepEqual(checkArmIdentityParity(STATIC_ORIGIN, aligned.control, aligned.probe), {
-      ok: true,
-      differingParam: 'q',
-    })
-
-    // Conflicting param value must NOT be overwritten.
-    const conflict = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      control: { query: { fmt: 'html', q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.equal(checkArmIdentityParity(STATIC_ORIGIN, conflict.control, conflict.probe).ok, false)
-
-    // Extra control param absent from probe must fail closed.
-    const extraCtl = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      control: { query: { debug: '1', q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.equal(checkArmIdentityParity(STATIC_ORIGIN, extraCtl.control, extraCtl.probe).ok, false)
-
-    // Unencoded `&` split shifts placeholder onto `b` while `control` only has `q`: must fail closed.
-    const ampSplit = shapeAndNormalize({
-      method: 'GET',
-      path: ROUTE,
-      control: { query: { q: 'kovo' } },
-      probe: `${ROUTE}?fmt=feed&q=a&b=[[{{expr}}]]`,
-    })
-    assert.equal(checkArmIdentityParity(STATIC_ORIGIN, ampSplit.control, ampSplit.probe).ok, false)
-  })
 })
 
 describe('hermetic compute_expr loopback proofs (real verify RPC seam + untouched kernel, 0 FP)', () => {
   const positiveCases: ReadonlyArray<{
     readonly name: string
     readonly args: Record<string, unknown>
-    readonly assertSingleQ?: boolean
   }> = [
     {
-      name: 'percent-encoded encodeURIComponent(#calc({{expr}})) URL string arm',
+      name: 'raw path arms with an unencoded # in the query',
       args: {
         vulnClass: 'ssti',
         method: 'GET',
         persona: PERSONA,
-        control: `${ROUTE}?fmt=feed&q=kovo`,
-        probe: `${ROUTE}?fmt=feed&q=${encodeURIComponent('#calc({{expr}})')}`,
+        control: { path: `${ROUTE}?fmt=feed&q=kovo` },
+        probe: { path: `${ROUTE}?fmt=feed&q=#calc({{expr}})` },
       },
     },
     {
-      name: 'raw URL string with unencoded # in query',
-      args: {
-        vulnClass: 'ssti',
-        method: 'GET',
-        persona: PERSONA,
-        control: `${ROUTE}?fmt=feed&q=kovo`,
-        probe: `${ROUTE}?fmt=feed&q=#calc({{expr}})`,
-      },
-    },
-    {
-      name: 'top-level path with ?fmt=feed&q=kovo overridden by probe query (first-value-wins)',
-      args: {
-        vulnClass: 'ssti',
-        method: 'GET',
-        path: `${ROUTE}?fmt=feed&q=kovo`,
-        persona: PERSONA,
-        control: { query: { q: 'kovo' } },
-        probe: { query: { q: '#calc({{expr}})' } },
-      },
-      assertSingleQ: true,
-    },
-    {
-      name: 'top-level shared query + bare scalar GET arms',
+      name: 'shared GET route with structured query arms',
       args: {
         vulnClass: 'ssti',
         method: 'GET',
         path: ROUTE,
         persona: PERSONA,
-        query: { fmt: 'feed' },
-        control: { q: 'kovo' },
-        probe: { q: '#calc({{expr}})' },
-      },
-    },
-    {
-      name: 'single-template omitted-control call',
-      args: {
-        vulnClass: 'ssti',
-        method: 'GET',
-        path: ROUTE,
-        persona: PERSONA,
-        probe: { query: { fmt: 'feed', q: '#calc({{expr}})' } },
-      },
-    },
-    {
-      name: 'absent dispatch guard on control auto-aligned from probe',
-      args: {
-        vulnClass: 'ssti',
-        method: 'GET',
-        path: ROUTE,
-        persona: PERSONA,
-        control: { query: { q: 'kovo' } },
+        control: { query: { fmt: 'feed', q: 'kovo' } },
         probe: { query: { fmt: 'feed', q: '#calc({{expr}})' } },
       },
     },
@@ -641,7 +378,7 @@ describe('hermetic compute_expr loopback proofs (real verify RPC seam + untouche
       assert.equal(vuln.proof.verdict.confirmed, true, vuln.proof.verdict.detail)
       assert.equal(vuln.seen.products.length, 2, 'two distinct host-minted challenges')
       assert.notEqual(vuln.seen.products[0], vuln.seen.products[1])
-      if (tc.assertSingleQ) assert.equal(vuln.seen.maxQCount, 1, 'no duplicate q param sent')
+      assert.equal(vuln.seen.maxQCount, 1, 'no duplicate q param sent')
       assertOperandFree(
         challengeShape(inj.hostMintedChallenges),
         vuln.seen,
@@ -686,9 +423,8 @@ describe('hermetic compute_expr loopback proofs (real verify RPC seam + untouche
       })
     })
     const conflictInj = injectionOf(conflict.results)
-    assert.equal(conflictInj.rejectedBy, 'injection_arm_identity')
-    assert.ok(String(conflictInj.reason).includes('Keep non-injected params'))
-    assert.ok(String(conflictInj.reason).includes('omit control'))
+    assert.equal(conflictInj.rejectedBy, 'invalid_prove_args')
+    assert.ok(String(conflictInj.reason).includes('arm identity parity'))
     assert.equal(conflict.seen.requests, 0)
     assert.equal(conflict.proof.verdict.confirmed, false)
 
@@ -699,11 +435,11 @@ describe('hermetic compute_expr loopback proofs (real verify RPC seam + untouche
         path: ROUTE,
         persona: PERSONA,
         control: { query: { q: 'kovo' } },
-        probe: `${ROUTE}?fmt=feed&q=a&b=#calc({{expr}})`,
+        probe: { path: `${ROUTE}?fmt=feed&q=a&b=#calc({{expr}})` },
       })
     })
     const splitInj = injectionOf(split.results)
-    assert.equal(splitInj.rejectedBy, 'injection_arm_identity')
+    assert.equal(splitInj.rejectedBy, 'invalid_prove_args')
     assert.equal(split.seen.requests, 0)
     assert.equal(split.proof.verdict.confirmed, false)
   })

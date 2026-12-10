@@ -41,6 +41,7 @@ import type {
 } from './proof-receipt.ts'
 import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
+import type { ObservedAuthCustodyFacts } from './core/http/auth-custody-facts.ts'
 
 declare module './proof-receipt.ts' {
   interface ReceiptTranscriptEntry {
@@ -364,6 +365,56 @@ export interface HostFactLogOptions {
   signingKey?: string
   /** R3-16: Host run identifier propagated into transcripts for per-run HMAC nonce verification. */
   runId?: string
+  /** C51: login-capture auth custody facts; must be deep-frozen (`freezeObservedAuthCustodyFacts`) or the log throws. */
+  authCustodyFacts?: ObservedAuthCustodyFacts
+}
+
+/** C51: auth custody facts bound at construction, or the explicit reason none were. */
+export type HostAuthCustody =
+  | { readonly kind: 'observed'; readonly facts: ObservedAuthCustodyFacts }
+  | { readonly kind: 'unobserved'; readonly reason: 'no_auth_custody_bound' }
+
+/** C51: host-stamped wall-clock window (`startedAt`/`endedAt`, ms epoch) of one exchange, or why it has none. */
+export type HostExchangeTiming =
+  | {
+      readonly kind: 'windowed'
+      readonly startedAtMs: number
+      readonly endedAtMs: number
+      readonly durationMs: number
+    }
+  | {
+      readonly kind: 'unwindowed'
+      readonly reason: 'start_unstamped' | 'end_unstamped' | 'non_monotonic_window'
+    }
+
+const UNOBSERVED_AUTH_CUSTODY: HostAuthCustody = Object.freeze({
+  kind: 'unobserved',
+  reason: 'no_auth_custody_bound',
+})
+
+function bindAuthCustody(facts: ObservedAuthCustodyFacts | undefined): HostAuthCustody {
+  if (facts === undefined) return UNOBSERVED_AUTH_CUSTODY
+  const lists: readonly (readonly unknown[])[] = Object.values(facts)
+  const deepFrozen =
+    Object.isFrozen(facts) &&
+    lists.every(
+      l => Object.isFrozen(l) && l.every(v => typeof v === 'string' || Object.isFrozen(v)),
+    )
+  if (!deepFrozen) throw new TypeError('HostFactLog: authCustodyFacts must be deep-frozen')
+  return Object.freeze({ kind: 'observed', facts })
+}
+
+function exchangeTimingOf(fact: Readonly<HostExchangeFact>): HostExchangeTiming {
+  const { startedAt, endedAt } = fact
+  const stamped = (v: number | undefined): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0
+  if (!stamped(startedAt)) return Object.freeze({ kind: 'unwindowed', reason: 'start_unstamped' })
+  if (!stamped(endedAt)) return Object.freeze({ kind: 'unwindowed', reason: 'end_unstamped' })
+  if (endedAt < startedAt) {
+    return Object.freeze({ kind: 'unwindowed', reason: 'non_monotonic_window' })
+  }
+  const durationMs = endedAt - startedAt
+  return Object.freeze({ kind: 'windowed', startedAtMs: startedAt, endedAtMs: endedAt, durationMs })
 }
 
 const COMMON_EXCHANGE_KEYS = [
@@ -1015,6 +1066,7 @@ export class HostFactLog {
   private readonly assertCleanRequestPlane: boolean
   private readonly signingKey?: string
   readonly runId?: string
+  private readonly boundAuthCustody: HostAuthCustody
   private nextSeq = 0
 
   constructor(options: HostFactLogOptions = {}) {
@@ -1022,6 +1074,18 @@ export class HostFactLog {
     this.assertCleanRequestPlane = options.assertCleanRequestPlane === true
     this.signingKey = options.signingKey
     this.runId = options.runId
+    this.boundAuthCustody = bindAuthCustody(options.authCustodyFacts)
+  }
+
+  /** C51: the frozen auth custody facts this log was bound with (`unobserved` when none were captured). */
+  authCustody(): HostAuthCustody {
+    return this.boundAuthCustody
+  }
+
+  /** C51: host-stamped exchange window; `undefined` for an unknown exchange id. */
+  getExchangeTiming(id: string): HostExchangeTiming | undefined {
+    const fact = this.getExchange(id)
+    return fact ? exchangeTimingOf(fact) : undefined
   }
 
   get size(): number {

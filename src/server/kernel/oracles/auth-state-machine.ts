@@ -2,8 +2,8 @@
  * C27-W1-K3 Auth State-Machine Custody oracle (`auth_state_machine` / `denied_transition_readback`). Pure, sync, fail-closed.
  * Confirms a multi-step auth / invite / reset / 2-hop privilege transition only with strict chronological custody, all under
  * the attacker on one origin: baseline B (denied) -> transition T (2xx/3xx, carries the flawed parameter) -> readback R
- * (same shape as B, now a clean 2xx). A paired negative control N (same operation as T without the flawed parameter, before
- * R) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
+ * (same shape as B, now a clean 2xx). A paired negative control N (same operation as T without the flawed parameter, strictly
+ * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-attacker exchange inside the B..R window and no victim / third-party
  * consent anywhere targeting the attacker or T's operation.
  */
@@ -212,11 +212,14 @@ export function evaluateAuthStateMachineOracle(
   if ([t, n, r].some(x => x.origin !== b.origin))
     return reject('origin_mismatch', 'origins differ', ctx)
 
-  // Chronology: B -> T -> R, control N before R.
+  // Chronology (DA2 L06 P0-3): strict B -> N -> T -> R. N must precede T so a single-use transition's own post-transition
+  // denial (B -> T -> N -> R) can never serve as its negative control.
   if (!(b.seq < t.seq && t.seq < r.seq))
     return reject('custody_out_of_order', 'need baseline < transition < readback', ctx)
   if (n.seq >= r.seq)
     return reject('control_after_readback', 'negative control not before readback', ctx)
+  if (!(b.seq < n.seq && n.seq < t.seq))
+    return reject('control_not_before_transition', 'need baseline < control < transition', ctx)
 
   // Baseline denied; readback the same shape and clean.
   if (!sameShape(b, r) || requestSig(b, '\u0000', CRED_SET) !== requestSig(r, '\u0000', CRED_SET)) {
@@ -296,6 +299,14 @@ export function evaluateAuthStateMachineOracle(
       ctx,
     )
   }
+  // Zero intervening non-denied exchange (recon reads included) between N and T: T's success is causally
+  // adjacent to N's denial.
+  if (graph.exchanges.some(x => x.seq > n.seq && x.seq < t.seq && !isDenied(x)))
+    return reject(
+      'control_transition_gap',
+      'non-denied exchange between negative control and transition',
+      ctx,
+    )
   const onFlow = bindingTargets(graph, attacker, t, null, attacker)
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker || ex.seq >= r.seq || !consentOrElevation(ex)) continue

@@ -11,7 +11,7 @@
  *   - `disclosure-target.json` — `autoSubmitted: false`, `reviewStatus: 'PENDING_HUMAN_SIGNOFF'`, Gate-6 + dedupe status
  *
  * There is no submission path: this module performs zero network I/O. Every file passes the run's exact persona
- * secret needles plus value-shape credential redaction (`redactForExport`, incl. encoded variants) before it is
+ * secret needles plus value-shape credential redaction (`redactDeep` / `redactExportText`, structured, pre-serialization) before it is
  * written (owner-only modes). The optional OSV/GHSA duplicate check is offline: it compares against records the
  * operator supplies (`loadKnownAdvisoriesFile`). Each export emits `advisory.bundle.exported`, which
  * `listExportedAdvisoryBundles` (`kovo advisory list`) projects back.
@@ -23,15 +23,16 @@ import type { DynamicRetestVerdict, Finding, PatchProposalStatus } from '../../.
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import { cvssV31Severity } from '../../../shared/cvss-v31.ts'
-import { personaSecrets, resolveRunPersonas } from '../../boundary/custody/vault.ts'
 import type { TriagedFinding } from '../../core/dedup/finding-codec.ts'
 import {
   gate6AdvisoryBand,
   isGate6CertifiedPatch,
   type Gate6AdvisoryExportResult,
 } from '../../execution.ts'
-import { redactForExport, type NamedSecret } from '../../redact.ts'
+import { redactExportText } from '../../redact.ts'
 import { exportablePatchDiff } from '../../remediation/patch-code-redaction.ts'
+import { loadExportRedactionPolicy } from './export-redaction-policy.ts'
+import { redactDeep } from './sarif-export-redact.ts'
 import type { PatchProposal, Store } from '../../store.ts'
 
 export const ADVISORY_BUNDLE_EXPORTED_EVENT = 'advisory.bundle.exported'
@@ -338,9 +339,12 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
   // An operator override that re-bands the finding wins over the raw vector so GHSA never contradicts SARIF.
   const vectorMatchesBand = cvssV31Severity(score) === band
   const run = storage.run(runId)
-  const secrets: NamedSecret[] = personaSecrets(
-    resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds),
-  )
+  const policy = loadExportRedactionPolicy(storage, run, {
+    zdr: undefined,
+    extraSecrets: [],
+    context: 'advisory bundle export',
+  })
+  const { secrets, zdr } = policy
   const repo = patch?.repo || finding.codeLocations?.[0]?.repo || 'unknown'
   const cweIds = uniq([normalizeCwe(finding.cwe)])
   const dedupeMatches = input.knownAdvisories
@@ -398,22 +402,23 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
     files: [...ADVISORY_BUNDLE_FILES],
     generatedAt: new Date((input.now ?? Date.now)()).toISOString(),
   }
+  // Structured leaves are redacted BEFORE serialization (never a text pass over JSON / generated code), so every
+  // JSON file re-parses and the reproducer stays valid JavaScript.
+  const redactedGhsa = redactDeep(ghsa, secrets, zdr)
   const contents: Record<(typeof ADVISORY_BUNDLE_FILES)[number], string> = {
-    'ghsa-advisory.json': JSON.stringify(ghsa, null, 2) + '\n',
-    'advisory.md': ghsa.description,
+    'ghsa-advisory.json': JSON.stringify(redactedGhsa, null, 2) + '\n',
+    'advisory.md': redactExportText(ghsa.description, policy),
     // Code is never prose-redacted; an export-blocked diff ships as an empty patch (same as no proposal).
     'remediation.patch': (patch && exportablePatchDiff(patch, secrets)) ?? '',
     'reproducer.mjs': buildReproducerScript(
       bundleId,
-      reproducerPlan(storage, runId, finding.replaySpecId),
+      redactDeep(reproducerPlan(storage, runId, finding.replaySpecId), secrets, zdr),
     ),
-    'disclosure-target.json': JSON.stringify(disclosure, null, 2) + '\n',
+    'disclosure-target.json': JSON.stringify(redactDeep(disclosure, secrets, zdr), null, 2) + '\n',
   }
   mkdirSync(bundleDir, { recursive: true, mode: 0o700 })
   for (const name of ADVISORY_BUNDLE_FILES) {
-    const body =
-      name === 'remediation.patch' ? contents[name] : redactForExport(contents[name], secrets)
-    writeFileSync(join(bundleDir, name), body, {
+    writeFileSync(join(bundleDir, name), contents[name], {
       mode: name === 'reproducer.mjs' ? 0o700 : 0o600,
     })
   }

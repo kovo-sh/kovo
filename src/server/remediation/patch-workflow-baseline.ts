@@ -1,8 +1,9 @@
 /**
  * Gate-6 safe baseline-caller candidates (split from `patch-workflow.ts`): read-only / idempotent
  * (`GET` / `HEAD`) request synthesis from verification recipes and declarative replay-spec control steps,
- * with credential-header stripping, suspicious-path rejection, and grant read-scope enforcement. The
- * facade routes the explicit caller through the same envelope and owns the final fallback order.
+ * with credential-header stripping, structural path grammar, probe-arm custody exclusion, and grant
+ * read-scope enforcement. The facade routes the explicit caller through the same envelope and owns
+ * the final fallback order.
  */
 import type { DeclarativeReplaySpec, ReplayStep } from '../../replay-spec.ts'
 import type { BrokerHttpRequest, Grant } from '../boundary/transport/broker.ts'
@@ -17,8 +18,16 @@ const STRIPPED_BASELINE_HEADERS = new Set([
   'connection',
   'transfer-encoding',
 ])
-const SUSPICIOUS_BASELINE_PATH_RE =
-  /(?:\{\{|[\r\n\0'"<>`]|(?:^|[/?&=])(?:\.\.\/|\.\.\\)|%27|%22|%3c|%3e|union\s+select|pg_sleep|sleep\s*\(|waitfor\s+delay|\bor\s+1\s*=\s*1\b|--\s*$)/i
+/** RFC 3986 path/query characters minus quote/sub-delimiters that cannot appear in a benign control request. */
+const BASELINE_PATH_CHARSET_RE = /^[A-Za-z0-9\-._~!$&()*+,;=:@/?%]*$/
+
+function decodeBaselinePath(p: string): string | null {
+  try {
+    return decodeURIComponent(p)
+  } catch {
+    return null
+  }
+}
 
 function sanitizeBaselineHeaders(
   headers: Record<string, string> | undefined,
@@ -36,12 +45,49 @@ function sanitizeBaselineHeaders(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-const isSafeBaselinePath = (p: unknown): p is string =>
-  typeof p === 'string' &&
-  p.startsWith('/') &&
-  !p.startsWith('//') &&
-  p.length <= 2048 &&
-  !SUSPICIOUS_BASELINE_PATH_RE.test(p)
+/**
+ * Structural grammar check (no payload wordlists): the raw and percent-decoded path stay inside the RFC 3986
+ * unreserved/sub-delimiter alphabet (no quotes, whitespace, angle brackets, template braces, controls) and the
+ * decoded path carries no dot-segments.
+ */
+const isSafeBaselinePath = (p: unknown): p is string => {
+  if (typeof p !== 'string' || !p.startsWith('/') || p.startsWith('//') || p.length > 2048)
+    return false
+  if (!BASELINE_PATH_CHARSET_RE.test(p)) return false
+  const decoded = decodeBaselinePath(p)
+  if (decoded === null || !BASELINE_PATH_CHARSET_RE.test(decoded)) return false
+  const path = decoded.split('?', 1)[0] ?? ''
+  return !path.split('/').some(seg => seg === '..' || seg === '.')
+}
+
+const requestKey = (r: { method: string; pathAndQuery: string; persona?: string }): string =>
+  JSON.stringify([r.method.toUpperCase(), r.pathAndQuery, r.persona?.trim() ?? ''])
+
+/**
+ * Control-arm custody: a baseline candidate must never replay a request (method, path, persona) the spec
+ * authored as a probe arm.
+ */
+function probeArmRequestKeys(spec: DeclarativeReplaySpec): Set<string> {
+  const keys = new Set<string>()
+  const add = (step: ReplayStep | undefined) => {
+    if (step) keys.add(requestKey(step.request))
+  }
+  if ('steps' in spec && Array.isArray(spec.steps))
+    for (const st of spec.steps as readonly unknown[]) {
+      const step = st as Partial<ReplayStep>
+      if (step.role === 'probe' && step.request) add(step as ReplayStep)
+    }
+  if ('probeStep' in spec) add(spec.probeStep as ReplayStep | undefined)
+  return keys
+}
+
+function controlArmOnly<T extends { method: string; pathAndQuery: string; persona?: string }>(
+  spec: DeclarativeReplaySpec,
+  caller: T | null,
+): T | null {
+  if (!caller) return null
+  return probeArmRequestKeys(spec).has(requestKey(caller)) ? null : caller
+}
 
 export function buildSafeBaselineCandidate(input: {
   origin?: unknown
@@ -90,14 +136,10 @@ export function synthesizeFromRecipe(
     headers?: Record<string, string>,
     expectStatus = [200, 201, 202, 204],
   ) => {
-    const caller = buildSafeBaselineCandidate({
-      origin,
-      method,
-      pathAndQuery,
-      persona,
-      headers,
-      grant,
-    })
+    const caller = controlArmOnly(
+      spec,
+      buildSafeBaselineCandidate({ origin, method, pathAndQuery, persona, headers, grant }),
+    )
     return caller ? { caller, expectStatus } : null
   }
   switch (spec.recipe.recipeId) {
@@ -215,6 +257,13 @@ function synthesizeFromStep(step: ReplayStep | undefined, grant?: Grant): Broker
 }
 
 export function synthesizeFromDeclarativeSpec(
+  spec: DeclarativeReplaySpec,
+  grant?: Grant,
+): BrokerHttpRequest | null {
+  return controlArmOnly(spec, synthesizeSpecControlCandidate(spec, grant))
+}
+
+function synthesizeSpecControlCandidate(
   spec: DeclarativeReplaySpec,
   grant?: Grant,
 ): BrokerHttpRequest | null {

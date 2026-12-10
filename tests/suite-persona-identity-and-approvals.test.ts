@@ -1073,6 +1073,8 @@ describe('v5.1 verifier Tier-3 approval consumption', () => {
       hasMultipart: false,
       isRaceBurst: false,
       isRceProof: false,
+      headersDigest: null,
+      assignmentId: 'asg-legacy-spec',
     }, { expiresAt: Date.now() + 60_000 })
 
     const approvedBroker = fakeTimingBroker()

@@ -16,7 +16,7 @@ import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
-import { renderKovoRunProveArgs } from './kovo-run-render.ts'
+import { renderKovoRunProveArgs } from '../../verify/coding-prove/kovo-run-grammar.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 

@@ -336,8 +336,8 @@ export function clusterRows(rows) {
 // SQLite reading (read-only, events table only, never `message`)
 // ---------------------------------------------------------------------------------------------
 
-const EVENTS_SQL = `SELECT id, run_id, kind, detail FROM events
-  WHERE kind IN (?, ?, ?) OR kind LIKE ?
+const eventsSql = runId => `SELECT id, run_id, kind, detail FROM events
+  WHERE ${runId === undefined ? '' : 'run_id = ? AND '}(kind IN (?, ?, ?) OR kind LIKE ?)
   ORDER BY id LIMIT ?`
 
 async function openReadOnly(path) {
@@ -346,13 +346,16 @@ async function openReadOnly(path) {
 }
 
 /** Read the relevant events of one DB as row objects (1-based `db` index). */
-export async function readEventRows(path, dbIndex, maxEvents = MAX_EVENTS_PER_DB) {
+export async function readEventRows(path, dbIndex, maxEvents = MAX_EVENTS_PER_DB, runId) {
   if (!existsSync(path)) throw new Error(`sqlite_not_found: db#${dbIndex}`)
   const db = await openReadOnly(path)
   try {
     const hasEvents = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'events'`).get()
     if (!hasEvents) throw new Error(`events_table_missing: db#${dbIndex}`)
-    const rows = db.prepare(EVENTS_SQL).all(VERIFY_RESULT_KIND, SUBMIT_VERIFY_SCRIPT_KIND, WORLD_BUILDER_KIND, `%.${WORLD_BUILDER_KIND}`, maxEvents + 1)
+    const scope = runId === undefined ? [] : [runId]
+    const rows = db.prepare(eventsSql(runId)).all(
+      ...scope, VERIFY_RESULT_KIND, SUBMIT_VERIFY_SCRIPT_KIND, WORLD_BUILDER_KIND, `%.${WORLD_BUILDER_KIND}`, maxEvents + 1,
+    )
     const truncated = rows.length > maxEvents
     const kept = truncated ? rows.slice(0, maxEvents) : rows
     return {

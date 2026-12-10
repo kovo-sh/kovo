@@ -47,6 +47,28 @@ const CAPTURED_SLOT_SEED_OPS: ReadonlySet<string> = new Set([
   'prove.injection',
 ])
 
+/**
+ * Where a forked arm carries its URL query: `path` (one `pathAndQuery` string) or `query_object` (pathname in `path`,
+ * decoded entries in a structured `query` object) for ops whose arms pass the strict `prove-arg-schemas.ts` intake,
+ * so a host placeholder patched into the query reaches that schema verbatim instead of percent-encoded.
+ */
+export type ForkedQueryCarrier = 'path' | 'query_object'
+
+export const forkedQueryCarrierOf = (op: string): ForkedQueryCarrier =>
+  CAPTURED_SLOT_SEED_OPS.has(op) ? 'query_object' : 'path'
+
+function splitQueryCarrier(wire: Record<string, unknown>): Record<string, unknown> {
+  const path = typeof wire.path === 'string' ? wire.path : ''
+  const q = path.indexOf('?')
+  if (q < 0) return wire
+  const query: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(path.slice(q + 1))) {
+    const cur = query[k]
+    query[k] = cur === undefined ? v : [...(Array.isArray(cur) ? cur : [cur]), v]
+  }
+  return { ...wire, path: path.slice(0, q), query }
+}
+
 /** True when `op` owns its top-level `{ captureId, slot | param }` seed (root spec must reach the executor intact). */
 export function ownsCapturedSlotSeed(op: string, args: Record<string, unknown>): boolean {
   return (
@@ -66,6 +88,7 @@ export function ownsCapturedSlotSeed(op: string, args: Record<string, unknown>):
 export function resolveProveArmRequest(
   spec: Record<string, unknown>,
   lookup: (captureId: string) => ProveCaptureTemplate | undefined,
+  queryCarrier: ForkedQueryCarrier = 'path',
 ): Record<string, unknown> {
   const id = captureIdOf(spec)
   if (!id) return spec
@@ -101,7 +124,8 @@ export function resolveProveArmRequest(
   const { persona: _persona, ...wire } = request
   const kept = Object.entries(spec).filter(([k]) => !CAPTURE_FORK_KEYS.has(k))
   const origin = text(spec.origin) || text(target?.origin) || tpl.origin
-  return { ...Object.fromEntries(kept), ...wire, origin }
+  const carried = queryCarrier === 'query_object' ? splitQueryCarrier(wire) : wire
+  return { ...Object.fromEntries(kept), ...carried, origin }
 }
 
 /**
@@ -116,10 +140,11 @@ export function resolveProveCaptures(
   lookup: (captureId: string) => ProveCaptureTemplate | undefined,
   onResolved: () => void = () => {},
   keepRootSeed = false,
+  queryCarrier: ForkedQueryCarrier = 'path',
 ): Record<string, unknown> {
   const fork = (spec: Record<string, unknown>) => {
     onResolved()
-    return resolveProveArmRequest(spec, lookup)
+    return resolveProveArmRequest(spec, lookup, queryCarrier)
   }
   const visit = (node: unknown, depth: number): unknown => {
     if (depth > VERIFY_PAYLOAD_MAX_LEAF_DEPTH || !node || typeof node !== 'object') return node

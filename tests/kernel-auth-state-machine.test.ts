@@ -321,7 +321,8 @@ type CorpusCase = {
 }
 const corpusDir = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
 const OPUS_PIN = 'r3-05-auth-state-machine-opus-echoed-session-fp'
-for (const pin of ['r3-05-auth-state-machine-fp', OPUS_PIN])
+const DA2_K1_PIN = 'r3-05-da2-k1-auth-control-post-transition-fp'
+for (const pin of ['r3-05-auth-state-machine-fp', OPUS_PIN, DA2_K1_PIN])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {
       id: string

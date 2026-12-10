@@ -14,7 +14,9 @@ import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { InvariantError, type Run } from '../store-session.ts'
+import { isRetryableStepStatus, isTerminalStepStatus } from '../../../step-status.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
+import { NON_TERMINAL_ASSIGNMENT_STATUSES } from './runs-lifecycle.ts'
 
 type CommandOf<A extends RunCommand['action']> = Extract<RunCommand, { action: A }>
 
@@ -157,7 +159,7 @@ export function injectHintCommand(
   })
 }
 
-/** `cancel_step`: Cancel a chain step and its assigned worker. */
+/** `cancel_step`: Cancel a chain step and its assigned worker (no-op when the step is already terminal). */
 export function cancelStepCommand(
   host: RunsFacadeHost,
   run: Run,
@@ -169,9 +171,20 @@ export function cancelStepCommand(
     .where(and(eq(tables.chainSteps.runId, run.id), eq(tables.chainSteps.id, input.stepId)))
     .get()
   if (!step) throw new Error('Chain step not found.')
+  // Idempotent no-op on a settled step (complete/canceled/failed-class, not retry-eligible): never
+  // rewrite a terminal outcome or emit a spurious event. Retryable terminals can still be canceled.
+  if (isTerminalStepStatus(step.status) && !isRetryableStepStatus(step.status)) return
   host.updateChainStep(step.id, { status: 'canceled', assignedWorkerId: null })
-  if (step.assignedWorkerId) {
-    host.updateWorker(step.assignedWorkerId, {
+  const worker = step.assignedWorkerId
+    ? host.session.db
+        .select({ id: tables.assignments.id, status: tables.assignments.status })
+        .from(tables.assignments)
+        .where(eq(tables.assignments.id, step.assignedWorkerId))
+        .get()
+    : undefined
+  // Refuse to overwrite a worker that already reached a terminal status (complete/failed/canceled).
+  if (worker && (NON_TERMINAL_ASSIGNMENT_STATUSES as readonly string[]).includes(worker.status)) {
+    host.updateWorker(worker.id, {
       status: 'canceled',
       outcome: 'Canceled by operator.',
       lease: null,

@@ -40,6 +40,7 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
+    "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
     "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
     "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
@@ -49,6 +50,8 @@
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
     "src/server/compose-parse.ts::parseCompose",
+    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
+    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopActors",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingHopPrincipals",
@@ -157,10 +160,6 @@
     "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::mintBrowserExecNonce",
     "src/server/verify/coding-prove/prove-browser-exec-settlement.ts::recordBrowserAttestation",
     "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
-    "src/server/verify/inline/prove-arg-schemas.ts::canonicalArmRequest",
-    "src/server/verify/inline/prove-arg-schemas.ts::encodeQueryHashInPath",
-    "src/server/verify/inline/prove-arg-schemas.ts::validateBooleanDiffArgs",
-    "src/server/verify/inline/prove-arg-schemas.ts::validateInjectionArgs",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",
     "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",
     "src/server/verify/script/plain-reproducer-shim.ts::NON_AUTHZ_PROVE_SDK_METHODS",
@@ -170,6 +169,12 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
     {
       "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
       "owner": "p2-external-http",
@@ -205,6 +210,18 @@
       "owner": "purge-3-v8-orchestration",
       "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
       "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
     },
     {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
@@ -613,30 +630,6 @@
       "owner": "c48-w0-browser-exec",
       "ticket": "C48-W0-BROWSER-EXEC-WIRING",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::canonicalArmRequest",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::encodeQueryHashInPath",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::validateBooleanDiffArgs",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/verify/inline/prove-arg-schemas.ts::validateInjectionArgs",
-      "owner": "c50-w0-prove-arg-schemas",
-      "ticket": "C50-W1-prove-arg-schema-wiring",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/verify/script/agent-script-proof.ts::retestPersistedAgentScript",

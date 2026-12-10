@@ -22,6 +22,12 @@ import {
   terminalAssignmentOutcome,
 } from './runs-lifecycle.ts'
 
+/** In-transaction delete precondition: throws to abort (roll back) the delete. */
+export type RunDeletePrecondition = (live: {
+  readonly status: Run['status']
+  readonly runningAssignments: number
+}) => void
+
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
     const approved = new Set(run.approved)
@@ -164,12 +170,19 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
    * Delete a single run and all of its child rows atomically in one SQLite transaction,
    * then remove on-disk run artifacts and worker session files.
    */
-  deleteRun(runId: string): { deleted: boolean; projectId: string; runId: string } {
+  deleteRun(
+    runId: string,
+    inTxPrecondition: RunDeletePrecondition | null = null,
+  ): { deleted: boolean; projectId: string; runId: string } {
     this.session.flushNow()
     const committed = this.session.transaction(
       () => {
         const existing = this.session.db
-          .select({ id: tables.runs.id, projectId: tables.runs.projectId })
+          .select({
+            id: tables.runs.id,
+            projectId: tables.runs.projectId,
+            status: tables.runs.status,
+          })
           .from(tables.runs)
           .where(
             and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)),
@@ -181,6 +194,16 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
           if (owner !== this.session.tenantId) {
             throw new TenantIsolationError(this.session.tenantId, owner, runId)
           }
+        }
+        if (inTxPrecondition) {
+          // Re-read live state under the IMMEDIATE write lock so a concurrent resume/claim that
+          // reactivated the run during the caller's dispose wait aborts the delete (rollback).
+          const live = this.session.client
+            .prepare(
+              `SELECT count(*) AS n FROM assignments WHERE run_id = ? AND status = 'running'`,
+            )
+            .get(runId) as { n?: number } | undefined
+          inTxPrecondition({ status: existing.status, runningAssignments: Number(live?.n ?? 0) })
         }
         const files = this.session.deleteRunRowsInTx(runId)
         this.session.event(null, 'run.deleted', `Deleted run ${runId}.`, {

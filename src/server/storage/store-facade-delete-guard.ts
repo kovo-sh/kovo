@@ -6,6 +6,7 @@ import {
 } from '../core/ports/oob-drain.ts'
 import {
   deriveRunActivity,
+  isActivelyExecutingRunStatus,
   isRunDeleteBlocked,
   isTerminalRunStatus,
   type RunActivity,
@@ -155,9 +156,25 @@ export async function deleteRunWithActiveGuard(
     if (report && (report.tasksTimedOut ?? 0) > 0) throw new RunDeleteBusyError([input.runId])
     await labRunner.stopLabTarget(input.runId).catch(() => undefined)
   }
-  const result = db.deleteRun(input.runId)
+  const result = db.deleteRun(input.runId, live => assertRunStillQuiescent(input.runId, live))
   if (result.deleted) exec.wake()
   return result
+}
+
+/**
+ * In-tx re-check for `deleteRun`: a concurrent `resume` during the dispose wait may have
+ * reactivated the run or claimed a worker; abort the delete instead of wiping live rows.
+ */
+function assertRunStillQuiescent(
+  runId: string,
+  live: { status: string; runningAssignments: number },
+): void {
+  if (isActivelyExecutingRunStatus(live.status) || live.runningAssignments > 0) {
+    throw new RunDeleteBusyError(
+      [runId],
+      `Cannot delete: run was reactivated (status ${live.status}, ${live.runningAssignments} running workers) while stopping. Retry after it settles.`,
+    )
+  }
 }
 
 export async function deleteProjectWithActiveGuard(

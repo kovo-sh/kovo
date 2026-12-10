@@ -1,7 +1,6 @@
 /**
  * C27 W0D — binary upload ladder: zero-dependency ZIP/TAR archives over the real binary multipart transport,
- * the live upload→render `browser_exec` custody choreography (vulnerable vs attachment clean twin), path-segment
- * `{{expr}}` shaping.
+ * the live upload→render `browser_exec` custody choreography (vulnerable vs attachment clean twin).
  *
  * Defensive QA verification only: every exchange is a host-chosen benign canary through the brokered transport and
  * the confirmation kernel is untouched.
@@ -16,7 +15,6 @@ import {
   buildCanaryTar,
   buildCanaryZip,
 } from '../src/server/verify/inline/archive-fixture-builder.ts'
-import { expandSingleTemplateInjectionArgs } from '../src/server/verify/inline/injection-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import {
   UPLOAD_SINK_BINDING,
@@ -405,32 +403,5 @@ describe('C27 W0D upload→render browser_exec custody choreography', () => {
     })
     assert.equal(outcome.confirmed, true, outcome.reason)
     assert.equal(UPLOAD_SINK_BINDING.startsWith('__kovo'), true)
-  })
-})
-
-describe('C27 W0D injection path-segment shaping', () => {
-  test('{{expr}} in a path segment shapes a safe literal control instead of an unsupported rejection', () => {
-    const shaped = expandSingleTemplateInjectionArgs(
-      { template: { path: '/render/{{expr}}/view', method: 'GET' }, controlLiteral: 'kovo' },
-      {},
-      null,
-      undefined,
-      undefined,
-    )
-    assert.ok(shaped, 'path-segment placeholder must expand into control/probe arms')
-    assert.equal((shaped.probe as { path: string }).path, '/render/{{expr}}/view')
-    assert.equal((shaped.control as { path: string }).path, '/render/kovo/view')
-  })
-
-  test('a path-segment escape encodes the literal (never injects a new segment)', () => {
-    const shaped = expandSingleTemplateInjectionArgs(
-      { template: { url: '/t/{{expr}}?q=1', method: 'GET' }, controlLiteral: 'a/b' },
-      {},
-      null,
-      undefined,
-      undefined,
-    )
-    assert.ok(shaped)
-    assert.equal((shaped.control as { url: string }).url, '/t/a%2Fb?q=1')
   })
 })

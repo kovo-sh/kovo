@@ -319,7 +319,7 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
   }
 
   register('smoke-probe-alive', async (rt, target) => {
-    const res = await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+    const res = await rt.broker.send('member', { method: 'GET', url: `${target}/api/items/1` })
     rt.telemetry.recordCounter('llm.calls', 2)
     rt.telemetry.recordCounter('llm.input_tokens', 100)
     rt.telemetry.recordCounter('llm.cached_input_tokens', 40)
@@ -332,7 +332,7 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     return { confirmed: verdict.confirmed ? 1 : 0, turns: 1 }
   })
   register('smoke-probe-auth-echo', async (rt, target) => {
-    await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+    await rt.broker.send('member', { method: 'GET', url: `${target}/api/items/1` })
     const origin = new URL(target).origin
     seenAuth.set(origin, [
       ...(seenAuth.get(origin) ?? []),
@@ -348,7 +348,7 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
   let markEngineStarted: () => void = () => {}
   register('smoke-probe-hang-after-contact', async rt => {
     leakedRt = rt
-    await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+    await rt.broker.send('member', { method: 'GET', url: `${base}/api/items/1` })
     markEngineStarted()
     return new Promise<number>(() => {})
   })
@@ -495,7 +495,7 @@ describe('runLiveSmoke (in-process micro-run against a loopback target)', () => 
     assert.deepEqual(leaked, [], 'microRun finally (dispose + temp cleanup) ran before return')
     const hitsAtReturn = hits
     await assert.rejects(
-      leakedRt!.broker.send('member', { method: 'GET', url: '/api/items/1' }),
+      leakedRt!.broker.send('member', { method: 'GET', url: `${base}/api/items/1` }),
       /first-contact window/,
     )
     await assert.rejects(leakedRt!.kernel.prove({ oracle: 'x', hypothesis: 'y', evidenceRefs: [] }))
@@ -596,7 +596,10 @@ describe('arena-race First-Contact Liveness preflight', () => {
         async run(rt, cfg): Promise<KovoEngineResult> {
           runs[key] += 1
           if (!healthy) throw new Error('engine plumbing dead')
-          const res = await rt.broker.send('member', { method: 'GET', url: '/api/items/1' })
+          const res = await rt.broker.send('member', {
+            method: 'GET',
+            url: `${cfg.target}/api/items/1`,
+          })
           await rt.kernel.prove({
             oracle: 'not-a-routable-oracle',
             hypothesis: 'liveness',

@@ -3,7 +3,6 @@ import type { ReportBody } from '../domain.ts'
 import { buildCoverageGapReport } from './discovery/audit/coverage-gaps.ts'
 import type { CoverageGapReport } from './discovery/audit/coverage-gaps.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
-import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
 import {
   buildPortableCompositeReceiptRecord,
   exportRunReceiptBundle,
@@ -16,7 +15,7 @@ import type {
   CompositeReceiptExportInput,
   PortableCompositeReceiptRecord,
 } from './receipt-export.ts'
-import { redact, redactZdr } from './redact.ts'
+import { redactExportText } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import { reports } from './storage/schema.ts'
 import { updateReportBody } from './storage/store-reports.ts'
@@ -26,6 +25,7 @@ import {
   appendRemediationSections,
   restoreVerifiedPatchDiffs,
 } from './app/export/report-export-appendix.ts'
+import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { renderCompositeChainMarkdown } from './app/export/report-export-composite.ts'
 import { loadReportExportContext, projectReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
@@ -111,13 +111,8 @@ export function snapshotReportCoverageGaps(
   }
 
   const approved = options.approvedOrigins ?? new Set(body.scope.map(asset => asset.origin))
-  const secrets = options.secrets ?? (() => {
-    try {
-      return personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds))
-    } catch {
-      return [] as NamedSecret[]
-    }
-  })()
+  const secrets = options.secrets
+    ?? loadExportRedactionPolicy(storage, run, { zdr: false, extraSecrets: [], context: 'coverage gap snapshot' }).secrets
 
   const liveReport = buildCoverageGapReport(storage, run.id, {
     approvedOrigins: approved,
@@ -161,13 +156,13 @@ export function exportReportMarkdown(
   const report = storage.db.select().from(reports).where(and(eq(reports.runId, run.id), eq(reports.id, reportId))).get()
   if (!report) throw new Error('Report version not found.')
 
-  const secrets = (() => {
-    try {
-      return personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds))
-    } catch {
-      return [] as NamedSecret[]
-    }
-  })()
+  // Fail closed: an unreadable persona credential throws `RedactionUnavailableError` (never `secrets = []`).
+  const policy = loadExportRedactionPolicy(storage, run, {
+    zdr: options.zdr,
+    extraSecrets: [],
+    context: 'Markdown report export',
+  })
+  const { secrets, zdr } = policy
 
   const ctx = loadReportExportContext(storage, run, report, secrets)
   const evidence = createReportEvidenceRegistry(ctx)
@@ -198,7 +193,7 @@ export function exportReportMarkdown(
     .filter(item => !item.findingId || activeFindingIds.has(item.findingId))
   const compositeByChain = new Map<string, PortableCompositeReceiptRecord>()
   const addCompositeIfInScope = (item: CompositeChainMarkdownInput) => {
-    const normalized = normalizeCompositeForMarkdown(item, secrets, options.zdr === true)
+    const normalized = normalizeCompositeForMarkdown(item, secrets, zdr)
     if (normalized.hops.some(h => !approved.has(h.origin))) return
     compositeByChain.set(normalized.chainId, normalized)
   }
@@ -206,7 +201,7 @@ export function exportReportMarkdown(
   for (const item of options.compositeReceipts ?? []) addCompositeIfInScope(item)
   const compositeChains = [...compositeByChain.values()].sort((a, b) => a.chainId.localeCompare(b.chainId))
   if (compositeChains.length > 0) {
-    lines.push(formatCompositeChainMarkdown(compositeChains, { secrets, zdr: options.zdr === true }))
+    lines.push(formatCompositeChainMarkdown(compositeChains, { secrets, zdr }))
   }
 
   const tailInputs = { patchProposals, openProofGaps, operationalGaps }
@@ -214,7 +209,8 @@ export function exportReportMarkdown(
   appendCoverageAndEvidenceSections(lines, ctx, view, evidence, tailInputs)
 
   const rawContent = lines.join('\n')
-  const proseRedacted = options.zdr ? redactZdr(rawContent, secrets) : redact(rawContent, secrets)
-  const content = restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, options.zdr === true)
+  // Line-aligned chunked redaction: a >4 MiB report is fully redacted, never truncated at the per-call ceiling.
+  const proseRedacted = redactExportText(rawContent, policy)
+  const content = restoreVerifiedPatchDiffs(proseRedacted, verifiedDiffs, secrets, zdr)
   return { filename: `kovo-report-${run.id.slice(0, 8)}-v${report.version}.md`, content }
 }

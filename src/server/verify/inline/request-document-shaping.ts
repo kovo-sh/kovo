@@ -1,6 +1,6 @@
 /**
- * Request-shape primitives shared by the differential arm shapers (`differential-arg-shaping.ts`,
- * `boolean-diff-placeholder-shaping.ts`):
+ * Request-shape primitives shared by the differential arm shapers (`differential-arg-shaping.ts` and the
+ * host-side request builders):
  *   - an object-valued `query` / `params` on a GET / HEAD arm is that request's URL query, never a JSON body;
  *   - a GraphQL document arm `{ query: string, variables?, operationName? }` is a JSON body on POST and the URL
  *     query object on an explicit GET / HEAD (`variables` JSON-encoded by the shared encoder), never dropped.
@@ -26,10 +26,6 @@ export function isGetLikeMethod(method: unknown): boolean {
   const m = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET'
   return m === 'GET' || m === 'HEAD'
 }
-
-/** Object-valued `query` (or its `params` alias): the arm names URL query params rather than a body. */
-export const hasQueryObject = (rec: Record<string, unknown>): boolean =>
-  asRecord(rec.query) !== null || (rec.query === undefined && asRecord(rec.params) !== null)
 
 /**
  * Body-less request arm carrying a GraphQL document string -> `{ ...rest, json: { query, variables?, ... } }`.
