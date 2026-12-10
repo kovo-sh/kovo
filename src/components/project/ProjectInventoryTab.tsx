@@ -8,6 +8,7 @@ import {
   updateProjectAssetScope,
 } from '../../actions.ts'
 import { cn } from '../../lib/cn.ts'
+import { safeHostname } from '../../shared/origin-host.ts'
 import { AccessPolicyImport } from '../access-policy-import.tsx'
 import { formatHumanTime, FormError, useAction } from '../common.tsx'
 import { DnsInventoryImport } from '../dns-inventory-import.tsx'
@@ -39,15 +40,6 @@ import { safeHost } from './types.ts'
 interface Props {
   data: ProjectLoaderData
   onDeleteAsset: (assetId: string) => Promise<unknown>
-}
-
-function safeHostname(raw: string | undefined): string {
-  if (!raw) return ''
-  try {
-    return new URL(raw).hostname
-  } catch {
-    return raw.replace(/^https?:\/\//i, '').split(/[/:?#]/)[0] ?? ''
-  }
 }
 
 type InventoryFilter = 'all' | 'needs_approval' | 'approved' | 'first_party' | 'third_party'
