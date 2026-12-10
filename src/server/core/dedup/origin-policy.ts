@@ -202,10 +202,10 @@ function exchangePath(pathAndQuery: string): string {
 }
 
 /**
- * The transparent-proxy alias utility-route predicate: root, health/status/metrics, shared login/session/token
- * /oauth/auth routes, and well-known/static trees. Such a route never witnesses a transparent-proxy alias. Root /
- * chain dedup uses the narrower exact `isGenericSharedAuthOrUtilityEndpoint` (data trees stay distinct there).
- * Scheme/host, query, fragment, and duplicate slashes are ignored.
+ * The single shared auth/utility route predicate: root, health/status/metrics, shared login/session/token
+ * /oauth/auth routes, and well-known/static trees. Such a route never witnesses a transparent-proxy alias, and root /
+ * chain dedup (`isGenericSharedAuthOrUtilityEndpoint`) reads this same vocabulary, excluding only resource-instance
+ * templates. Scheme/host, query, fragment, and duplicate slashes are ignored.
  */
 export function isSharedUtilityRoute(pathAndQuery: string): boolean {
   const path = exchangePath(pathAndQuery).split('?', 1)[0]!.replace(/\/{2,}/g, '/')

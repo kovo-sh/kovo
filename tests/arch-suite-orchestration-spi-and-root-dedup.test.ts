@@ -1020,11 +1020,10 @@ describe('BL-R2-C3: shared credential-header + utility-route vocabulary in core/
     }
   })
 
-  test('utility routes never witness aliases; only exact shared auth routes are generic root endpoints', () => {
+  test('utility routes never witness aliases and are generic root endpoints (one shared vocabulary)', () => {
     for (const path of ['/', '/api/status', '/healthz', '/auth/callback', '/oauth/token', '/.well-known/openid-configuration']) {
       assert.equal(isSharedUtilityRoute(path), true, path)
-      const exactAuth = ['/healthz', '/auth/callback', '/oauth/token'].includes(path)
-      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), exactAuth, path)
+      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), true, path)
       const utility = originPolicyFromBrokerExchanges([row(PROXY, {}, path), row(UPSTREAM, {}, path)])
       assert.equal(utility.equivalent(PROXY, UPSTREAM), false, path)
     }
