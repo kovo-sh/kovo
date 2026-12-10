@@ -1,8 +1,8 @@
 /**
  * Adaptive normal-lane batch size + bounded reclaim (scripts/lib/merge-train-batch-size.mts, wired into
  * merge-train-queue.mjs `dequeueReadyBatch` / `applyBatchResults`). A consumer restart over a deep backlog
- * must claim N (8 with no recorded size) oldest tickets, never the whole queue; N doubles (<= 32) after a
- * first-try combined pass and halves (>= 1) after solo fan-out / bisect. Hermetic temp queue files + clock.
+ * must claim N (8 with no recorded size) oldest tickets, never the whole queue; N doubles after a first-try
+ * combined pass and halves (>= 1) after solo fan-out / bisect, clamped to SOLO_ROUNDS_BUDGET x solo slots. Hermetic temp queue files + clock.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  ADAPTIVE_MAX,
   ADAPTIVE_START,
+  adaptiveCeiling,
   batchOutcome,
   nextAdaptiveSize,
   queueAdaptiveSize,
@@ -69,8 +69,9 @@ function captured<T>(fn: () => T): { value: T; stderr: string } {
   }
 }
 
-const claim = (file: string) =>
-  captured(() => q.dequeueReadyBatch({ file, now: () => NOW }) as Claim[])
+/** Claim with an injected solo-slot probe result (16 slots = ceiling 32 unless a test says otherwise). */
+const claim = (file: string, soloSlots: number | null = 16) =>
+  captured(() => q.dequeueReadyBatch({ file, now: () => NOW, soloSlots }) as Claim[])
 
 /** Settle `claims` as one combined first-try pass (every row MERGED on one tip). */
 const settlePass = (file: string, claims: Claim[]) =>
@@ -104,7 +105,10 @@ describe('adaptive normal-lane merge-train batch size', () => {
       value.map(c => c.branch),
       backlog(8).map(e => e.branch),
     )
-    assert.match(stderr, /^merge-train-queue: BATCH_SIZE n=8 adaptive=8 passRate=none queued=72$/m)
+    assert.match(
+      stderr,
+      /^merge-train-queue: BATCH_SIZE n=8 adaptive=8 passRate=none queued=72 ceiling=32 slots=16$/m,
+    )
   })
 
   test('a first-try combined pass doubles N (next claim 16); a split halves it (next claim 4)', t => {
@@ -124,14 +128,16 @@ describe('adaptive normal-lane merge-train batch size', () => {
     assert.equal(claim(failFile).value.length, 4)
   })
 
-  test('N is clamped to [1, 32] and only gate verdicts move it', t => {
-    assert.equal(nextAdaptiveSize(ADAPTIVE_MAX, 'passed_first_try'), 32)
-    assert.equal(nextAdaptiveSize(20, 'passed_first_try'), 32)
-    assert.equal(nextAdaptiveSize(1, 'split'), 1)
-    assert.equal(nextAdaptiveSize(5, 'split'), 2)
-    assert.equal(nextAdaptiveSize(8, 'none'), 8)
-    assert.equal(queueAdaptiveSize({}), ADAPTIVE_START)
-    assert.throws(() => queueAdaptiveSize({ batchSize: 72 }), /illegal batchSize/)
+  test('N is clamped to [1, ceiling] and only gate verdicts move it', t => {
+    assert.equal(nextAdaptiveSize(32, 'passed_first_try', 32), 32)
+    assert.equal(nextAdaptiveSize(20, 'passed_first_try', 32), 32)
+    assert.equal(nextAdaptiveSize(1, 'split', 8), 1)
+    assert.equal(nextAdaptiveSize(5, 'split', 8), 2)
+    assert.equal(nextAdaptiveSize(8, 'none', 8), 8)
+    assert.equal(queueAdaptiveSize({}, 32), ADAPTIVE_START)
+    assert.equal(queueAdaptiveSize({}, 4), 4)
+    assert.throws(() => queueAdaptiveSize({ batchSize: 0 }, 8), /illegal batchSize/)
+    assert.throws(() => adaptiveCeiling(0), /illegal soloSlots/)
     assert.equal(batchOutcome([{ status: 'CONFLICT_DEFERRED', sha: hex(1) }]), 'none')
     assert.equal(batchOutcome([{ status: 'MAIN_RED', sha: hex(1) }]), 'none')
     // Landings spread over several tips = rolling solo fan-out groups, not one combined gate.
@@ -154,6 +160,44 @@ describe('adaptive normal-lane merge-train batch size', () => {
     assert.equal(one.length, 1)
     settleSplit(floor, one)
     assert.equal(recorded(floor), 1, 'floor 1')
+  })
+
+  test('the ceiling tracks solo fan-out capacity: 2 rounds x eligible solo slots', t => {
+    assert.deepEqual(adaptiveCeiling(4), { slots: 4, ceiling: 8 })
+    assert.deepEqual(adaptiveCeiling(6), { slots: 6, ceiling: 12 })
+    assert.deepEqual(
+      adaptiveCeiling(null),
+      { slots: 2, ceiling: 4 },
+      'probe unavailable: default 2 slots',
+    )
+
+    // 4 slots: 8 -> pass -> stays 8 (doubling stops at the ceiling).
+    const four = queueFile(t, backlog(72))
+    const a = claim(four, 4)
+    assert.equal(a.value.length, 8)
+    assert.match(a.stderr, /BATCH_SIZE n=8 adaptive=8 passRate=none queued=72 ceiling=8 slots=4$/m)
+    assert.match(settlePass(four, a.value).stderr, /adaptive=8->8/)
+    assert.equal(recorded(four), 8)
+
+    // 6 slots: 8 -> 12 (ceiling), then stays 12.
+    const six = queueFile(t, backlog(72))
+    settlePass(six, claim(six, 6).value)
+    assert.equal(recorded(six), 12)
+    assert.equal(claim(six, 6).value.length, 12)
+
+    // Probe unavailable: ceiling 4.
+    const none = queueFile(t, backlog(72))
+    const n = claim(none, null)
+    assert.equal(n.value.length, 4)
+    assert.match(n.stderr, /adaptive=4 passRate=none queued=72 ceiling=4 slots=2$/m)
+
+    // A recorded 32 with 4 slots claims 8; halving from the clamped size is unchanged (8 -> 4).
+    const big = queueFile(t, backlog(72), { batchSize: 32 })
+    const b = claim(big, 4)
+    assert.equal(b.value.length, 8)
+    assert.match(b.stderr, /BATCH_SIZE n=8 adaptive=8 .* ceiling=8 slots=4$/m)
+    assert.match(settleSplit(big, b.value).stderr, /outcome=split adaptive=8->4/)
+    assert.equal(recorded(big), 4)
   })
 
   test('72 in-flight tickets of a dead claimant are reclaimed, then only the 8 oldest are claimed', t => {
@@ -202,7 +246,7 @@ describe('adaptive normal-lane merge-train batch size', () => {
     const file = queueFile(t, [...history, ...backlog(40)], { batchSize: 16 })
     const { value, stderr } = claim(file)
     assert.equal(value.length, 6, 'p = 0.9 -> 6 < 16')
-    assert.match(stderr, /BATCH_SIZE n=6 adaptive=16 passRate=6 queued=40$/m)
+    assert.match(stderr, /BATCH_SIZE n=6 adaptive=16 passRate=6 queued=40 ceiling=32 slots=16$/m)
   })
 
   test('a critical ticket is still claimed alone and never resizes the normal lane', t => {

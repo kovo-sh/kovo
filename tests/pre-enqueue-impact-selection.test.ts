@@ -51,7 +51,8 @@ function enqueue(name: string, ...extra: string[]) {
     {
       cwd: REPO_ROOT,
       encoding: 'utf8',
-      env: { ...process.env, KOVO_STATE_DIR: stateDir },
+      // KOVO_POOL_OFF pins the pre-enqueue check local: a loaded host would place it on a real pool node.
+      env: { ...process.env, KOVO_POOL_OFF: '1', KOVO_STATE_DIR: stateDir },
       timeout: 20_000,
     },
   )
