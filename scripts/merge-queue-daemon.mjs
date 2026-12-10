@@ -61,11 +61,13 @@ import { fileURLToPath } from 'node:url'
 import { MERGE_STATUS } from './lib/merge-status.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
+import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const BRIEF_SCHEMA = 'kovo.merge-queue.rework-brief/v1'
 const STATE_SCHEMA = 'kovo.merge-queue.state/v1'
+const STATUS_SCHEMA = 'kovo.merge-queue.status/v2' // v2: silent-failure categories + silentFailureCount
 const MAX_ERROR_LINES = 40
 const MAX_LINE_CHARS = 300
 const MAX_TRAIN_LOGS = 30
@@ -859,8 +861,13 @@ export function collectStatus(opts) {
   const probe = acquireQueueLock(p.queueLock, 0)
   if (probe) probe.release()
   else lockHolder = existsSync(`${p.queueLock}.owner`) ? readFileSync(`${p.queueLock}.owner`, 'utf8').trim() : 'unknown'
+  const ownerPid = Number(/^pid=(\d+)$/m.exec(lockHolder ?? '')?.[1]) || null
+  const queueLock = { held: lockHolder !== null, ownerPid }
+  const silent = collectSilentFailures(defaultSilentFailureDeps({
+    stateDir: p.dir, repo: opts.repo, base: opts.base, entries: readQueue().entries, queueLock, acquireLock: acquireQueueLock,
+  }))
   return {
-    schema: STATE_SCHEMA,
+    schema: STATUS_SCHEMA,
     base: opts.base,
     redLock: existsSync(p.redLock),
     queueLockHeld: lockHolder !== null,
@@ -873,6 +880,7 @@ export function collectStatus(opts) {
     failed_rework: listBriefs(opts.repo),
     last_train: state.last_train ?? null,
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt } : null,
+    ...silent,
   }
 }
 
@@ -890,6 +898,7 @@ function printStatus(s) {
   lines.push(t
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
+  lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
