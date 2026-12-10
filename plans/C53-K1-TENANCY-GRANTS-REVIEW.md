@@ -1,0 +1,59 @@
+# C53 K1 tenancy grants: R3-05 independent review (audit ID ledger)
+
+- Date: 2026-12-10
+- Branch: `agents/c53-w0-k1-tenancy-grants` (author commit `c538c6ac`, independent R3-05 review commit on top)
+- Scope: confirmation-kernel `victimIssuedHandle` and the formatted `victim_seed` admission in
+  `src/server/kernel/oracles/tenancy-canary.ts`, plus the `factLogSeq` / `sessionId` host stamps on `TenancyCanaryExchange`.
+- Framing: defensive verification-kernel QA. A probe that carries a handle the victim tenant issued must reject with
+  `intervening_share_or_grant` (`0` FP on clean twins).
+
+## Audit IDs
+
+| ID                        | Kernel surface                             | Defect (false positive)                                                                                                                                                                                                                                                  | Guard                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C53-K1-REDEEMER-KEYS      | `victimIssuedHandle` redeemer plane        | Value-only request extraction dropped JSON keys, query / form keys, header names and cookie names. A victim-issued invite code carried as a request map key in an opaque 2xx hop (route without share vocabulary), or as a cookie / header name on the probe, confirmed. | Redeemer side reads the whole raw request again. Issuer side stays value-only. Pin: `c53-k1-tenancy-grant-map-key-fp` (corpus) and `tests/kernel-tenancy-issued-handle.test.ts`. |
+| C53-K1-OWN-FIRST-SIGHTING | `victimIssuedHandle` baseline subtraction  | A principal_a-own / anon response that carried a token earlier in the host fact log erased it from later victim issuers. principal_a's own inbox can list an invite the victim granted it, so the later redemption confirmed.                                            | Exemption deleted, the same class as the anon-visible exemption FP-08 removed. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                                                |
+| C53-K1-JAR-SCOPE          | `victimIssuedHandle` Set-Cookie redemption | Jar scoping dropped a 2xx redemption in another cookie jar that echoed the code and set a cookie. Server-side grants are not jar-bound.                                                                                                                                  | Only a denied hop's Set-Cookie is jar-scoped. A non-denied 2xx / 3xx hop's Set-Cookie counts in any jar. Pin: `tests/kernel-tenancy-issued-handle.test.ts`.                      |
+
+## Review
+
+Kept after review: issuer-side value-only response extraction (Set-Cookie names / flags), `factLogSeq` ordering of hop
+vs issuer (extends the accepted same-timeline rule to host-attested cross-timeline order), and the host-attested
+formatted `victim_seed` admission (strict shape, non-degenerate hex, owner-persona mutating mint exchange that carried it).
+
+Residuals:
+
+- No producer sets `factLogSeq` / `sessionId` yet, so ordering and jar scoping are inert until the host stamps them.
+- Handles that the victim issued before the window and that a victim read lists only after the redeeming hop are not
+  vetoed by ordering. This matches the existing same-timeline rule.
+
+## Seam audit: `factLogSeq` / `sessionId` (AGENTS.md #8, R3-05 coverage)
+
+- The author commit put both stamps on the cross-oracle `OracleExchangeLike` (`tenancy-visibility.ts`). That edit is
+  type-only (emitted JS token-identical), so `check-kernel-review.ts` lists it under `typeOnlyEquivalentFiles` and it
+  can never be in `kernelFilesTouched`. `scripts/lib/merge-train-kernel-review.mts` counts only `kernelFilesTouched` +
+  `formatEquivalentFiles` as covered, so the train stopped the branch (`BLOCKED_KERNEL_REVIEW`).
+- Resolution: the stamps moved to `TenancyCanaryExchange` in `tenancy-canary.ts`, which is their only reader.
+  `tenancy-visibility.ts` is no longer in the diff.
+- They stay optional because non-host fixtures and other oracles omit them. Absence is fail-closed: without
+  `factLogSeq` on both sides, ordering uses the legacy timeline rule (cross-timeline pairs always count). Without
+  `sessionId` on the hop or probe, a hop's `Set-Cookie` counts in any jar. Both fallbacks only add vetoes. Pin:
+  `clean_twin_negative_control` in `tests/kernel-tenancy-issued-handle.test.ts`. The stamped twin is admitted and
+  the unstamped twin rejects. Each permissive fallback mutant makes it fail.
+- Follow-up (outside this lease): the train should also count `typeOnlyEquivalentFiles` as covered, matching
+  the checker, and a host wiring stream must stamp `factLogSeq` / `sessionId` in `toTenancyExchange` (R1).
+
+## Independent R3-05 review (claude-opus-5-5, 2026-12-10)
+
+- C53-K1-PROBE-FACTLOG-ORDER (fixed): `mayFollow` also ordered the probe itself by `factLogSeq`. Legacy gave the probe
+  `seq: Infinity`, so it always counted. The host passes the whole run log (`prove-prior-run-grants.ts`) because a
+  sibling grant recorded after the probe may have raced ahead of it on the target. Once a producer stamps `factLogSeq`,
+  a victim-issued handle recorded after the probe would have stopped vetoing, and the clean twin would confirm. Fix: the
+  probe carries no `fl`, so it always counts. Fact-log order only exempts earlier hops. Pin (corpus, real
+  `factLogSeq` stamps through the parity harness): `c53-k1-review-probe-factlog-order-fp`.
+- Residual (not fixed, inert until `sessionId` is stamped): a denied hop in another jar no longer counts its
+  `Set-Cookie` as a redemption. If the agent copies that cookie into the probe by hand and the app grants on a
+  denied-status response, the probe's cookie token is not a victim-issued token, so nothing vetoes it. The host
+  stamping stream should pin this before it sets `sessionId`.
+- Residual: hop-vs-sibling-issuer `factLogSeq` ordering shares the same recording-order-is-not-causal-order race that
+  prior-vs-prior raw-seq ordering already accepted. Stamp `factLogSeq` at request dispatch, not at record time.
