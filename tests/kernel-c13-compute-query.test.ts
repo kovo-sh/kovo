@@ -19,6 +19,7 @@ import {
   type QueryDiffExchange,
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -282,6 +283,7 @@ const qx = (
   status = 200,
 ): QueryDiffExchange => ({
   exchangeId,
+  seq: nestedArmSeq(exchangeId),
   method: 'GET',
   pathAndQuery: `${QR}?id=7&kovo_arm=${arm}`,
   status,
@@ -391,7 +393,7 @@ describe('query_differential oracle guards (@kernel)', () => {
 })
 
 describe('c13 oracle purity (@kernel)', () => {
-  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder) and never reads clocks, randomness, or I/O', () => {
+  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
     const allowed: Record<string, string[]> = {
       [COVER.compute_expr]: ['../support/typed-outcome.ts'],
       [COVER.query_differential]: [
@@ -399,6 +401,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../support/boolean-pair.ts',
         '../../protocol/operation-ir.ts',
         '../wire-leaves.ts',
+        '../../core/text/unicode-tokens.ts',
       ],
     }
     for (const f of Object.values(COVER)) {

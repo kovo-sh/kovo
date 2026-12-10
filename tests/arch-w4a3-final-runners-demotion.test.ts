@@ -35,11 +35,12 @@ import {
 import { assessSignedUrlMintDifferential, type SignedUrlMintExchange } from '../src/server/kernel/support/signed-url-mint.ts'
 import { parseSignedCloudUrl } from '../src/server/kernel/support/signed-url-parse.ts'
 import {
+  assessStructuralDifferential,
   computeWorkerVisibleBodyDigest,
   evaluateWorkerStructuralDiff,
-  intersectStructuralDeltas,
   normalizeStructuralTokens,
   structuralDiffNormalized,
+  type StructuralRead,
 } from '../src/server/kernel/support/structural-diff.ts'
 import * as agentScriptProof from '../src/server/verify/script/agent-script-proof.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -187,23 +188,29 @@ test('W4-A3.1: unauth_write_mint rejects a validation-error (non 401/403) negati
 // 2. structural comparison + worker digests
 // ---------------------------------------------------------------------------
 
+/** Host send-order reads (`seq` = position) for the drift-masked structural differential. */
+const seqReads = (...arms: ReadonlyArray<readonly ['control' | 'variant', string]>): StructuralRead[] =>
+  arms.map(([arm, body], i) => ({ arm, seq: i + 1, body }))
+
 test('W4-A3.2: rotating request ids / timestamps never fake a structural differential', () => {
   const bodies = ['w4a3_sd_ctl_1', 'w4a3_sd_var_1', 'w4a3_sd_ctl_2', 'w4a3_sd_var_2']
     .map(id => corpusCase.exchanges.find(e => e.id === id)!.body)
-  const normalized = bodies.map(normalizeStructuralTokens)
-  for (const n of normalized) assert.equal(structuralDiffNormalized(normalized[0]!, n).normalizedEqual, true)
-  assert.equal(responseSimilarity(normalized[0]!, normalized[1]!), 1)
-  const worker = evaluateWorkerStructuralDiff([bodies[0]!, bodies[2]!], [bodies[1]!, bodies[3]!], { digestKey: 'w4a3-digest-key' })
+  const reads = seqReads(['control', bodies[0]!], ['variant', bodies[1]!], ['variant', bodies[3]!], ['control', bodies[2]!])
+  const assessed = assessStructuralDifferential(reads)
+  assert.equal(assessed.kind, 'compared')
+  assert.equal(assessed.kind === 'compared' && assessed.normalizedEqual, true, 'rotating values sit in drift slots')
+  const worker = evaluateWorkerStructuralDiff(reads, { digestKey: 'w4a3-digest-key' })
   assert.equal(worker.passed, false)
   assert.equal(worker.stableDeltaCount, 0)
-  assert.equal(evaluateWorkerStructuralDiff([], [], { digestKey: 'k' }).passed, false, 'empty arms fail closed')
-  assert.deepEqual(intersectStructuralDeltas([]), [])
+  assert.equal(evaluateWorkerStructuralDiff([], { digestKey: 'k' }).passed, false, 'empty arms fail closed')
 })
 
 test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests', () => {
   const ctl = '{"plan":"basic","owner":"alice"}'
   const vrt = '{"plan":"enterprise","owner":"alice"}'
-  const res = evaluateWorkerStructuralDiff([ctl, ctl], [vrt, vrt], { digestKey: 'w4a3-digest-key' })
+  const res = evaluateWorkerStructuralDiff(seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]), {
+    digestKey: 'w4a3-digest-key',
+  })
   assert.equal(res.passed, true)
   assert.ok(res.stableDeltaDigests.length > 0)
   for (const d of res.stableDeltaDigests) {
@@ -544,11 +551,16 @@ test('W4-A3.6 (R3-05 review): composite script verdict rejects empty nonces, exe
 test('W4-A3.6 (R3-05 review): structural-diff and response-similarity fail closed on NaN/Infinity thresholds, empty digestKey, and prototype keys', () => {
   const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
   const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: '' }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [vrt], { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff([ctl], [ctl], { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
+  const reads = seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl])
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k' }).passed, true, 'the twin with sane thresholds confirms')
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: '' }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
+  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
+  const same = seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl])
+  assert.equal(evaluateWorkerStructuralDiff(same, { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
+  const single = seqReads(['control', ctl], ['variant', vrt])
+  assert.equal(evaluateWorkerStructuralDiff(single, { digestKey: 'k' }).outcome, 'insufficient_reads')
   assert.equal(structuralDiffNormalized(ctl, vrt, -5).changedTokens.length, 0)
   assert.equal(Number.isFinite(responseSimilarity('__proto__ constructor toString', 'constructor valueOf')), true)
 })

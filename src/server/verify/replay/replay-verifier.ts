@@ -34,7 +34,6 @@ export type { AgentScriptProofParams, AgentScriptProofResult } from '../script/a
 export {
   awaitReplayCanary,
   defaultReplayCanaryImmediateMs,
-  intersectStructuralDeltas,
   normalizeStructuralTokens,
   structuralDiff,
   structuralSimilarity,

@@ -28,6 +28,7 @@ import {
   renderedExpressionCarrier,
   type CustodyExchange,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 // ===== compute-expr (BH6-02) =====
 
@@ -229,7 +230,8 @@ function qx(
   traceSeq += 1
   return {
     exchangeId: id,
-    seq: traceSeq,
+    // Nested (ABBA) host send order by arm id; the trace-id header still rotates per request.
+    seq: nestedArmSeq(id),
     origin: 'http://127.0.0.1:1',
     method: 'GET',
     pathAndQuery,
@@ -263,6 +265,39 @@ function headerCarriedInput(
   }
 }
 
+/**
+ * Freshly minted operands per round (as the host now sends them): the query-carried predicate differs on every arm,
+ * the per-request trace-id nonce header still rides along. `falseBody` / `falseStatus` shape the false arm.
+ */
+function freshOperandArms(falseBody: unknown = EMPTY, falseStatus = 200) {
+  const q = (v: string) => `/api/items?filter=${encodeURIComponent(v)}`
+  return {
+    baseline: qx('b', {}, ROWS, 200, q('alpha')),
+    trueArms: [
+      qx('t1', {}, ROWS, 200, q('alpha pred-t-1')),
+      qx('t2', {}, ROWS, 200, q('alpha pred-t-2')),
+    ],
+    falseArms: [
+      qx('f1', {}, falseBody, falseStatus, q('alpha pred-f-1')),
+      qx('f2', {}, falseBody, falseStatus, q('alpha pred-f-2')),
+    ],
+  }
+}
+
+function freshOperandInput(
+  vulnClass: QueryDiffInput['vulnClass'],
+  falseBody: unknown = EMPTY,
+  falseStatus = 200,
+): QueryDiffInput {
+  const { baseline, trueArms, falseArms } = freshOperandArms(falseBody, falseStatus)
+  return {
+    vulnClass,
+    baseline,
+    pair1: { trueStep: trueArms[0]!, falseStep: falseArms[0]! },
+    pair2: { trueStep: trueArms[1]!, falseStep: falseArms[1]! },
+  }
+}
+
 describe('BH6-04 query-differential header-carried arms and sqli_error routing', () => {
   it('keeps sqli_error as error-class (never mapped to sqli_boolean)', () => {
     assert.equal(queryDiffVulnClassOf('sqli_error'), 'sqli_error')
@@ -271,28 +306,29 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
     assert.equal(queryDiffVulnClassOf(undefined), 'sqli_boolean')
   })
 
-  it('confirms a header-carried boolean SQLi / NoSQLi differential', () => {
+  it('confirms a fresh-operand boolean SQLi / NoSQLi differential beside a per-request nonce header', () => {
     for (const vc of ['sqli_boolean', 'nosqli'] as const) {
-      const v = evaluateQueryDifferentialOracle(headerCarriedInput(vc))
+      const v = evaluateQueryDifferentialOracle(freshOperandInput(vc))
       assert.equal(v.reasonCode, 'confirmed', vc)
       assert.equal(v.confirmed, true)
     }
   })
 
+  it('rejects a header-carried predicate that repeats one value per polarity (same_request_repeats)', () => {
+    // Carrier headers are one value per polarity by definition, so the repeat reads are identical requests: a
+    // response frozen per distinct request would replay bytes and fake a stable delta (C51 R3-05 review round 2).
+    for (const vc of ['sqli_boolean', 'nosqli'] as const) {
+      const v = evaluateQueryDifferentialOracle(headerCarriedInput(vc))
+      assert.equal(v.confirmed, false, vc)
+      assert.equal(v.reasonCode, 'same_request_repeats', vc)
+    }
+  })
+
   it('routes sqli_error through the dispatcher and confirms an error-surfacing false arm', () => {
-    const base = qx('b', { 'X-Filter': 'alpha' }, ROWS)
     const err = { error: 'query failed' }
     const req = queryDiffCustodyRequest({
       vulnClass: queryDiffVulnClassOf('sqli_error'),
-      baseline: base,
-      trueArms: [
-        qx('t1', { 'X-Filter': 'alpha pred-ok' }, ROWS),
-        qx('t2', { 'X-Filter': 'alpha pred-ok' }, ROWS),
-      ],
-      falseArms: [
-        qx('f1', { 'X-Filter': 'alpha pred-bad' }, err, 500),
-        qx('f2', { 'X-Filter': 'alpha pred-bad' }, err, 500),
-      ],
+      ...freshOperandArms(err, 500),
     })
     assert.ok(req)
     const out = dispatchNonAuthzCustody(req)
@@ -363,19 +399,9 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
 
   it('rejects sqli_error clean twins whose false arm is a generic 400 / 422 validation refusal', () => {
     for (const status of [400, 422]) {
-      const bad = { error: 'invalid filter' }
-      const v = evaluateQueryDifferentialOracle({
-        vulnClass: 'sqli_error',
-        baseline: qx('b', { 'X-Filter': 'alpha' }, ROWS),
-        pair1: {
-          trueStep: qx('t1', { 'X-Filter': 'alpha pred-ok' }, ROWS),
-          falseStep: qx('f1', { 'X-Filter': 'alpha pred-bad' }, bad, status),
-        },
-        pair2: {
-          trueStep: qx('t2', { 'X-Filter': 'alpha pred-ok' }, ROWS),
-          falseStep: qx('f2', { 'X-Filter': 'alpha pred-bad' }, bad, status),
-        },
-      })
+      const v = evaluateQueryDifferentialOracle(
+        freshOperandInput('sqli_error', { error: 'invalid filter' }, status),
+      )
       assert.equal(v.reasonCode, 'false_arm_not_error', String(status))
     }
   })

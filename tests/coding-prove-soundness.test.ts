@@ -777,6 +777,9 @@ describe('CodingProveHost boolean differential soundness', () => {
     assert.equal(ok.round, 2)
     assert.equal(ok.pathTemplate, '/rows')
     assert.ok(seenParams.length >= 10)
+    // Host-replayed pair 2 carries a freshly minted pair: no arm operand recurs (kernel `same_request_repeats`).
+    const armParams = seenParams.filter(p => p !== '1')
+    assert.equal(new Set(armParams).size, armParams.length, 'every boolean arm operand is fresh')
 
     // Negative: benign search filter ?q=alpha vs ?q=beta without host-minted booleanPair -> 0 FP
     const benign = await rt.kernel.runProofScript({

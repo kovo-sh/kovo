@@ -34,7 +34,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'isForbiddenProtoSegment',
   'maxParamCandidates',
   'maxWorkerPaths',
-  'normalizeEphemeralNoise',
   'probeSurface',
   'responseSimilarity',
   'runSafeTemplates',
