@@ -76,14 +76,20 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
   return { board, root, launched, counters, clock }
 }
 
-const text = (o: { kind: string; text?: string }): string => (o.kind === 'output' ? (o.text ?? '') : '')
+const text = (o: { kind: string; text?: string }): string =>
+  o.kind === 'output' ? (o.text ?? '') : ''
 
 describe('spawn_worker defaults to verify', () => {
   it('omitted mode launches a verify worker; explicit audit stays supported', async () => {
     assert.deepEqual(SPAWN_WORKER_PI_TOOL.parameters.required, ['area', 'brief'])
     const { root, launched } = harness(6, 1200)
-    assert.match(text(await root.dispatch(call('spawn_worker', { area: 'src/a', brief: 'b' }))), /mode=verify/)
-    const audit = await root.dispatch(call('spawn_worker', { mode: 'audit', area: 'src/b', brief: 'b' }))
+    assert.match(
+      text(await root.dispatch(call('spawn_worker', { area: 'src/a', brief: 'b' }))),
+      /mode=verify/,
+    )
+    const audit = await root.dispatch(
+      call('spawn_worker', { mode: 'audit', area: 'src/b', brief: 'b' }),
+    )
     assert.match(text(audit), /mode=audit/)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.mode]),
@@ -92,7 +98,9 @@ describe('spawn_worker defaults to verify', () => {
         ['w2', 'audit'],
       ],
     )
-    const bad = await root.dispatch(call('spawn_worker', { mode: 'other', area: 'src/c', brief: 'b' }))
+    const bad = await root.dispatch(
+      call('spawn_worker', { mode: 'other', area: 'src/c', brief: 'b' }),
+    )
     assert.match(text(bad), /mode \(audit \| verify\) is optional \(default verify\)/)
   })
 })
@@ -104,16 +112,23 @@ describe('reflection surfaces unclaimed board leads', () => {
     board.postLead('w9', 'src/claimed', 'already picked up')
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items')
-    const out = text(await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })))
+    const out = text(
+      await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })),
+    )
     const lines = out.split('\n')
-    assert.equal(lines[1], '[host facts] board_leads_unclaimed=1: #3 (w9) -> src/open: unprobed write path on items')
+    assert.equal(
+      lines[1],
+      '[host facts] board_leads_unclaimed=1: #3 (w9) -> src/open: unprobed write path on items',
+    )
     assert.match(lines[2] ?? '', /^\[host facts\] tier0_open: GET \/x oracle=idor$/)
   })
 
   it('omits the line when every lead was claimed', async () => {
     const { root, clock } = harness(6, 1200)
     clock.spend = 1
-    const out = text(await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })))
+    const out = text(
+      await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })),
+    )
     assert.ok(!out.includes('board_leads_unclaimed'), out)
   })
 })
@@ -124,7 +139,11 @@ describe('burn-rate lane sizing (no model names)', () => {
 
   it('keeps the full topology fan-out for a cheap realized burn', () => {
     assert.equal(topology.maxChildren, 15)
-    const cheap = resolveBurnBoundMaxSubWorkers(topology, { kind: 'measured', usdPerAgentSec: CHEAP_RATE }, runway)
+    const cheap = resolveBurnBoundMaxSubWorkers(
+      topology,
+      { kind: 'measured', usdPerAgentSec: CHEAP_RATE },
+      runway,
+    )
     assert.deepEqual(cheap, { maxChildren: 15, bound: 'topology' })
     assert.deepEqual(resolveBurnBoundMaxSubWorkers(topology, { kind: 'unmeasured' }, runway), cheap)
   })
@@ -157,7 +176,10 @@ describe('burn-rate lane sizing (no model names)', () => {
       outs.push(text(await root.dispatch(call('spawn_worker', { area, brief: 'x' }))))
     const spawned = outs.filter(o => o.startsWith('spawned'))
     assert.ok(spawned.length >= 1 && spawned.length <= 4, outs.join('\n'))
-    assert.match(outs.at(-1) ?? '', /spawn_worker refused: .*burn-rate sized: usd_per_agent_sec=0\.00150 /)
+    assert.match(
+      outs.at(-1) ?? '',
+      /spawn_worker refused: .*burn-rate sized: usd_per_agent_sec=0\.00150 /,
+    )
     assert.ok(counters.includes('root.spawn.refused_burn_rate'))
     assert.match(root.hostFacts(), new RegExp(`max_children=${spawned.length} `))
   })

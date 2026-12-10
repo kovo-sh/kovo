@@ -159,7 +159,8 @@ const ROOT_REFLECTION_BOARD_LEADS = 10
 /** A `kovo-board lead` note (the board's explicit `lead` audience). */
 type BoardLead = Extract<SwarmBoardEvent, { readonly kind: 'note'; readonly audience: 'lead' }>
 
-const renderBoardLead = (l: BoardLead): string => `#${l.seq} (${l.workerId}) -> ${l.targetArea}: ${l.text}`
+const renderBoardLead = (l: BoardLead): string =>
+  `#${l.seq} (${l.workerId}) -> ${l.targetArea}: ${l.text}`
 
 /**
  * Lead hand-offs no worker has been spawned on since they were posted (no later `spawned` lifecycle event on an
