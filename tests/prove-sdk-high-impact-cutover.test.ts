@@ -18,7 +18,7 @@ import {
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
-import { after, before, test } from 'node:test'
+import { after, before, test, type TestContext } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -124,7 +124,14 @@ function route(req: IncomingMessage, res: ServerResponse, raw: string): void {
 const server = createServer((req, res) => {
   let raw = ''
   req.on('data', c => (raw += c))
-  req.on('end', () => route(req, res, raw))
+  req.on('end', () => {
+    try {
+      route(req, res, raw)
+    } catch (err) {
+      if (!res.headersSent) res.statusCode = 500
+      res.end(String(err))
+    }
+  })
 })
 let origin = ''
 const sinkCalls: ConfirmedOutcome[] = []
@@ -195,7 +202,6 @@ async function withRpc<T>(
     findingSink: sink,
     ...extra,
   })
-  await s.start()
   const call = (op: string, args: Record<string, unknown>): Promise<RpcReply> =>
     new Promise((resolve, reject) => {
       const body = JSON.stringify({ op, args })
@@ -221,6 +227,7 @@ async function withRpc<T>(
       req.end(body)
     })
   try {
+    await s.start()
     return await fn(call)
   } finally {
     await s.close()
@@ -238,6 +245,7 @@ before(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 after(async () => {
+  server.closeAllConnections()
   await new Promise<void>(r => server.close(() => r()))
   rmSync(hostRoot, { recursive: true, force: true })
 })
@@ -341,33 +349,45 @@ test('prove.authTakeover: flawed transition elevates on the vulnerable twin; cle
 })
 
 /** Loopback URL fetcher: `/oob/echo` reflects fetched bodies (full-read SSRF), `/oob/blind` hides them (webhook shape). */
-async function startFetcher(): Promise<{ origin: string; close: () => Promise<void> }> {
+async function startFetcher(t: TestContext): Promise<{ origin: string; close: () => Promise<void> }> {
   const s = createServer((req, res) => {
     let raw = ''
     req.on('data', c => (raw += c))
-    req.on('end', async () => {
-      const parsed = JSON.parse(raw || '{}') as { urls?: unknown }
-      const urls = Array.isArray(parsed.urls)
-        ? parsed.urls.filter((u): u is string => /^https?:\/\//.test(String(u)))
-        : []
-      const bodies = await Promise.all(urls.map(async u => (await fetch(u)).text()))
-      res
-        .writeHead(200, { 'content-type': 'text/plain' })
-        .end(req.url === '/oob/echo' ? bodies.join('\n') : '{"queued":true}')
+    req.on('end', () => {
+      void (async () => {
+        const parsed = JSON.parse(raw || '{}') as { urls?: unknown }
+        const urls = Array.isArray(parsed.urls)
+          ? parsed.urls.filter((u): u is string => /^https?:\/\//.test(String(u)))
+          : []
+        const bodies = await Promise.all(urls.map(async u => (await fetch(u)).text()))
+        res
+          .writeHead(200, { 'content-type': 'text/plain' })
+          .end(req.url === '/oob/echo' ? bodies.join('\n') : '{"queued":true}')
+      })().catch(err => {
+        if (!res.headersSent) res.statusCode = 500
+        res.end(String(err))
+      })
     })
   })
+  const close = () =>
+    new Promise<void>(r => {
+      s.closeAllConnections()
+      s.close(() => r())
+    })
   s.listen(0, '127.0.0.1')
+  t.after(close)
   await once(s, 'listening')
-  return {
-    origin: `http://127.0.0.1:${(s.address() as AddressInfo).port}`,
-    close: () => new Promise<void>(r => s.close(() => r())),
-  }
+  return { origin: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, close }
 }
 
-test('prove.oob: readback tier confirms through evaluateOobCustody; blind webhook callback is vetoed (0 FP)', async () => {
+test('prove.oob: readback tier confirms through evaluateOobCustody; blind webhook callback is vetoed (0 FP)', async t => {
   const canary = new CanaryBroker()
+  t.after(async () => {
+    await Promise.allSettled([canary.stop()])
+    canary.closeOob()
+  })
   await canary.startLocalListener()
-  const fetcher = await startFetcher()
+  const fetcher = await startFetcher(t)
   const s = new VerifyRpcServer({
     broker: new RequestBroker({ transportConfig: { http2: false } }),
     grant: {
@@ -382,6 +402,7 @@ test('prove.oob: readback tier confirms through evaluateOobCustody; blind webhoo
     targetOrigins: [fetcher.origin],
     canary,
   })
+  t.after(() => s.close())
   await s.start()
   const call = (args: Record<string, unknown>): Promise<RpcReply> =>
     new Promise((resolve, reject) => {
