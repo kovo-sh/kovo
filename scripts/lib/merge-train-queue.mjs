@@ -51,6 +51,7 @@ import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
+import { formatBatchSizeLine, sizeReadyBatch } from './merge-train-batch-size.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -237,14 +238,15 @@ export function enqueueBranch(
 }
 
 /**
- * Atomically claim up to `max` queued tickets (oldest first) for ONE rolling cycle. In-flight claims held
- * by a dead consumer are reclaimed first. A ready critical ticket is claimed ALONE (merge-train-priority.mts
- * lane rules). Returns the claimed tickets (copies).
+ * Atomically claim up to min(`max`, pass-rate batch size) queued tickets (oldest first) for ONE rolling cycle
+ * (merge-train-batch-size.mts; logs BATCH_SIZE). In-flight claims held by a dead consumer are reclaimed first.
+ * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
  */
 export function dequeueReadyBatch({
   file = queuePath(),
   max = Infinity,
   claimant = process.pid,
+  now = Date.now,
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
@@ -255,10 +257,12 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
+    const size = sizeReadyBatch(q.entries, queued.length, now())
+    if (queued.length) log(formatBatchSizeLine(size))
     const { lane: picked, picked: ready } = lane.selectPriorityBatch(
       queued,
       lane.queueLastLane(q),
-      max,
+      Math.min(max, size.n),
     )
     if (ready.length) {
       q.lastLane = picked

@@ -63,7 +63,7 @@ function fixture(t: TestContext) {
   return { root, repo, scratch, env, git, write, base, branch, run }
 }
 
-test('merge-batch fans a red batch out solo, lands the passers once, then reviews the landed range (detached)', async t => {
+test('merge-batch fans a red batch out solo, lands the passers on a rolling basis, then reviews the landed range (detached)', async t => {
   const fx = fixture(t)
   const lanes = ['01', '02', '03']
   for (const id of lanes) fx.branch('lane-' + id, 'src/lane-' + id + '.ts', 'export {}\n')
@@ -99,27 +99,20 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
     batch.merged,
     lanes.slice(1).map(id => 'lane-' + id),
   )
-  assert.equal(batch.gateCalls, 5)
+  // batch + 3 solos; lane-03 is re-gated once more only when lane-02 landed while lane-03's solo was in flight.
+  assert.ok([4, 5].includes(batch.gateCalls), String(batch.gateCalls))
 
   const events = readFileSync(trace, 'utf8')
     .trim()
     .split('\n')
     .map(line => JSON.parse(line))
+  // Lanes are diffed against each gate's own base: rolling landings move it, so passers gate as their own lane.
   const groups = events.filter(event => event.stage === 'gate').map(event => event.lanes)
-  assert.deepEqual(
-    groups.sort(),
-    [
-      [0, 3],
-      [0, 1],
-      [1, 2],
-      [2, 3],
-      [1, 3],
-    ]
-      .map(([start, end]) => lanes.slice(start, end).join(','))
-      .sort(),
-  )
+  assert.equal(groups[0], lanes.join(','), 'the red batch gate')
+  assert.deepEqual([...new Set(groups.slice(1))].sort(), lanes)
   const passed = events.filter(event => event.stage === 'gate' && event.pass)
-  assert.equal(passed.length, 3)
+  assert.equal(passed.length, batch.gateCalls - 2, 'only the batch gate and lane-01 solo are red')
+  assert.match(run.stderr, /^ROLLING_LAND group=\d+ passers=1 wait_ms=\d+$/m)
   assert.match(run.stderr, /^SOLO_FANOUT batch=3 nodes=2 passed=2 failed=1 wall_ms=\d+$/m)
   assert.equal(
     events.filter(event => event.stage === 'review').length,

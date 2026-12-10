@@ -1,8 +1,10 @@
 /**
- * Solo fan-out for scripts/merge-batch.mjs: when a batch gate FAILS (not MAIN_RED), every member is gated solo on
- * the same base in parallel, one in-flight gate per eligible pool node, the remainder queued as nodes free up.
- * Parallelism comes only from the placement slots (no numeric cap). This replaces the O(log N) binary bisect as the
- * first response to a red batch; the bisect remains the fallback when the solo passers fail as a combination.
+ * Solo fan-out for scripts/merge-batch.mjs: when a batch gate FAILS (not MAIN_RED), every member is gated solo in
+ * parallel, one in-flight gate per eligible pool node, the remainder queued as nodes free up. Solo passers land on
+ * a rolling basis while the remaining solos still run (`runRollingFanout`): a freed slot gates (current base +
+ * waiting passers) and lands it, so a passer waits about one more gate instead of the slowest solo gate.
+ * Parallelism comes only from the placement slots (no numeric cap). The O(log N) binary bisect remains the
+ * fallback, scoped to one rolling group, when its passers fail as a combination.
  *
  * Pure orchestration: no pool / git / gate imports (merge-batch.mjs injects them), so `.mts` stays free of the
  * untyped legacy `.mjs` modules.
@@ -34,27 +36,96 @@ export function soloFanoutSlots(hosts: readonly string[] | null): FanoutSlot[] {
   return hosts.map(host => ({ hint: host === 'local' ? 'local' : 'remote', host }))
 }
 
+/** A solo passer awaiting its rolling landing: the solo gate result and when that gate passed. */
+export interface RollingPasser<R> {
+  readonly result: R
+  readonly passedAt: number
+}
+
+export interface RollingFanoutIo<M, R> {
+  /** Gate one member solo on the given slot. */
+  readonly gateOne: (member: M, slot: FanoutSlot) => Promise<R>
+  /** Did this solo result pass (and is it a gated member, not a conflict/NOOP drop)? */
+  readonly isPass: (result: R) => boolean
+  /** Gate (current base + these passers) on `slot` and land on PASS; a red group bisects itself. */
+  readonly roll: (passers: readonly R[], slot: FanoutSlot) => Promise<void>
+  /** After `roll`: did this passer land (MERGED / WOULD_MERGE)? */
+  readonly isLanded: (result: R) => boolean
+  readonly now: () => number
+  /** ROLLING_LAND telemetry sink. */
+  readonly say: (line: string) => void
+}
+
 /**
- * Gate every member solo with at most `slots.length` gates in flight: each slot pulls the next queued member as
- * soon as its previous gate settles. Results are returned in member order. A gate rejection propagates (fail
- * closed: the caller never mistakes a crashed gate for a verdict).
+ * Rolling solo fan-out: gate every member solo with at most `slots.length` gates in flight, and whenever a slot
+ * frees up while solo passers are waiting, spend that slot on ONE rolling group (current base + every waiting
+ * passer) BEFORE pulling the next solo member. At most one rolling group is in flight: groups land by CAS on the
+ * base, so a second concurrent group built on the same base could only lose the race and re-gate. Passers that
+ * pass while a group is in flight form the next group. Solo results are returned in member order. A gate
+ * rejection propagates only after every in-flight gate/roll settles (fail closed: the caller never mistakes a crashed
+ * gate for a verdict, and no sibling roll lands after the rejection is observed).
  */
-export async function runSoloFanout<M, R>(
+export async function runRollingFanout<M, R>(
   members: readonly M[],
   slots: readonly FanoutSlot[],
-  gateOne: (member: M, slot: FanoutSlot) => Promise<R>,
+  io: RollingFanoutIo<M, R>,
 ): Promise<R[]> {
-  if (!slots.length) throw new Error('runSoloFanout: no placement slots')
+  if (!slots.length) throw new Error('runRollingFanout: no placement slots')
   const out: R[] = new Array(members.length)
+  const waiting: RollingPasser<R>[] = []
   let next = 0
+  let rolling = false
+  let groups = 0
+  const rollGroup = async (slot: FanoutSlot) => {
+    const group = waiting.splice(0)
+    const k = ++groups
+    await io.roll(
+      group.map(p => p.result),
+      slot,
+    )
+    const landed = group.filter(p => io.isLanded(p.result))
+    if (!landed.length) return
+    const waitMs = io.now() - Math.min(...landed.map(p => p.passedAt))
+    io.say(formatRollingLandLine({ group: k, passers: landed.length, waitMs }))
+  }
+  // First gate/roll rejection: siblings stop pulling new work, but in-flight gates/rolls are awaited (no orphaned
+  // landing keeps mutating the base after the caller has seen the rejection); then the first error is rethrown.
+  let failure: { readonly error: unknown } | null = null
+  // Exit only when no solo work remains and the waiting passers belong to the in-flight roller (it re-checks
+  // `waiting` after its group settles, so nothing is stranded).
   const worker = async (slot: FanoutSlot) => {
-    while (next < members.length) {
-      const i = next++
-      out[i] = await gateOne(members[i], slot)
+    try {
+      for (;;) {
+        if (failure) return
+        if (!rolling && waiting.length) {
+          rolling = true
+          try {
+            await rollGroup(slot)
+          } finally {
+            rolling = false
+          }
+        } else if (next < members.length) {
+          const i = next++
+          out[i] = await io.gateOne(members[i], slot)
+          if (io.isPass(out[i])) waiting.push({ result: out[i], passedAt: io.now() })
+        } else return
+      }
+    } catch (error) {
+      failure ??= { error }
     }
   }
   await Promise.all(slots.map(worker))
+  if (failure) throw (failure as { readonly error: unknown }).error
   return out
+}
+
+/** The structured ROLLING_LAND telemetry line (one per rolling group that landed >= 1 passer). */
+export function formatRollingLandLine(s: {
+  group: number
+  passers: number
+  waitMs: number
+}): string {
+  return `ROLLING_LAND group=${s.group} passers=${s.passers} wait_ms=${s.waitMs}`
 }
 
 /** Split solo results into gated passers / gated failures (conflict- or NOOP-dropped members have an empty group). */
