@@ -574,7 +574,12 @@ export function renderKovoRunHelp(): string {
  * The `kovo-run` exit-code taxonomy every mode returns: `0` confirmed / ready dry-run / help; `1` a settled rejection
  * (or a failed explore round); `2` usage or preflight refusal (zero requests sent); `3` a retryable host / infra error.
  */
-export const KOVO_RUN_EXIT = Object.freeze({ ok: 0, rejected: 1, refused: 2, hostError: 3 } as const)
+export const KOVO_RUN_EXIT = Object.freeze({
+  ok: 0,
+  rejected: 1,
+  refused: 2,
+  hostError: 3,
+} as const)
 
 /** The ONE generated `bash` schema line pointing at the zero-round discovery surface + the exit-code taxonomy. */
 export function renderKovoRunDiscoveryLine(): string {

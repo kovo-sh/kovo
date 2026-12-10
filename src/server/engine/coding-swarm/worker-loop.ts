@@ -610,7 +610,10 @@ class MinimalCodingWorker {
       })
     } catch (err) {
       this.counter('kovo_run.error')
-      return { exitCode: KOVO_RUN_EXIT.hostError, text: `kovo-run: host error: ${errorSummary(err)}` }
+      return {
+        exitCode: KOVO_RUN_EXIT.hostError,
+        text: `kovo-run: host error: ${errorSummary(err)}`,
+      }
     }
     const coverage = this.recordRunExchanges(out.exchanges)
     const diff = renderExploreDifferentialFacts(out.exchanges, rt.personas?.length ?? 0)
@@ -620,7 +623,10 @@ class MinimalCodingWorker {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
       this.counter('kovo_run.archive_share_error')
-      return { exitCode: KOVO_RUN_EXIT.hostError, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+      return {
+        exitCode: KOVO_RUN_EXIT.hostError,
+        text: `${text}\nkovo-run: host error: ${errorSummary(err)}`,
+      }
     }
     try {
       const { appended, dropped } = appendProbeCoverage(this.scratch.shared, coverage)
@@ -629,7 +635,10 @@ class MinimalCodingWorker {
         rt.telemetry.recordCounter('coding_swarm.probe_coverage.dropped_at_ceiling', dropped)
     } catch (err) {
       this.counter('kovo_run.probe_coverage_error')
-      return { exitCode: KOVO_RUN_EXIT.hostError, text: `${text}\nkovo-run: host error: ${errorSummary(err)}` }
+      return {
+        exitCode: KOVO_RUN_EXIT.hostError,
+        text: `${text}\nkovo-run: host error: ${errorSummary(err)}`,
+      }
     }
     return { exitCode: out.exitCode, text }
   }

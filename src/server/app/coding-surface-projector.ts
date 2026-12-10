@@ -50,7 +50,11 @@ import {
 } from '../discovery/repo-topology.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
-import { mkdirShared, SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
+import {
+  mkdirShared,
+  SHARED_FILE_MODE,
+  writeFileAtomic,
+} from '../core/scratch/shared-plane-files.ts'
 import { SHARED_SURFACE_SUBDIR } from '../engine/coding-swarm/shared-plane-readme.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 

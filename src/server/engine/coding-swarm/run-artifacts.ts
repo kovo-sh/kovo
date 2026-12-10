@@ -179,14 +179,19 @@ export class WorkerScratch {
 
   /** Paths only the host can serve (the read-only fallback): unmounted scratch, `/kovo-sdk` and `/kovo-shared`. */
   servesHostSide(p: string): boolean {
-    return this.isHostPath(p) || this.isUnmountedSdkPath(p) || this.unmountedSharedHostPath(p) !== null
+    return (
+      this.isHostPath(p) || this.isUnmountedSdkPath(p) || this.unmountedSharedHostPath(p) !== null
+    )
   }
 
   private async readLines(p: string, start: number, end: number, repo: ReadOnlyRepo | null) {
     const sharedPath = this.unmountedSharedHostPath(p)
     if (sharedPath !== null) {
       const text = await readSharedPlaneFile(this.shared.hostDir, sharedPath)
-      return text.split('\n').slice(start - 1, end).join('\n')
+      return text
+        .split('\n')
+        .slice(start - 1, end)
+        .join('\n')
     }
     if (this.isUnmountedSdkPath(p)) {
       const name = relative(KOVO_SDK_DIR, resolve(p))

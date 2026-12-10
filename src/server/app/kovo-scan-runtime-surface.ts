@@ -63,7 +63,10 @@ export function createRuntimeSurfaceBinding(deps: RuntimeSurfaceDeps): RuntimeSu
     if (projected === null || sharedDir === null) return
     for (const { file, layer, records } of staticLeadJsonl(projected))
       deps.bump(`surface.shared_plane.${layer}`, publishPlaneJsonl(sharedDir, file, records))
-    deps.bump('surface.shared_plane.surface_docs', publishSurfaceToSharedPlane(projected, sharedDir))
+    deps.bump(
+      'surface.shared_plane.surface_docs',
+      publishSurfaceToSharedPlane(projected, sharedDir),
+    )
   }
   return {
     async project(spec) {

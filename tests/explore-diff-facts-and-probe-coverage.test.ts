@@ -219,7 +219,10 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
     const [exploreOut, proveOut] = seen[1]!
       .slice(-2)
       .map(m => (JSON.parse(m) as { content: string }).content)
-    assert.ok(exploreOut!.includes('\n[diff] GET /api/items/:id: 200(20B) vs 500(9B)\nartifacts: '), exploreOut)
+    assert.ok(
+      exploreOut!.includes('\n[diff] GET /api/items/:id: 200(20B) vs 500(9B)\nartifacts: '),
+      exploreOut,
+    )
     assert.ok(!proveOut!.startsWith('exit=2'), proveOut)
     // The proof reads the host's frozen explore-state snapshot, so a kovo.state script replays verbatim.
     assert.equal(proofs.length, 1, 'the --from replay reached the proof round')

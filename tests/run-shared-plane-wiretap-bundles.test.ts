@@ -191,12 +191,16 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       const v = await kovo.browser.visit('alice', '/dash')
       return { files: b.bundleFiles, wireIndex: v.har.wireIndex, teamId: v.exchanges[0].requestHeaders['x-team-id'] }`
     const started = Date.now()
-    const out = await runExploreRound({ script, archive: { scratchDir, shared, runTag: 'r1' } }, open, {
-      timeoutMs: 2_000,
-      onCounter,
-      reasonCodeOf: () => undefined,
-      errorClassOf: () => 'script_error',
-    })
+    const out = await runExploreRound(
+      { script, archive: { scratchDir, shared, runTag: 'r1' } },
+      open,
+      {
+        timeoutMs: 2_000,
+        onCounter,
+        reasonCodeOf: () => undefined,
+        errorClassOf: () => 'script_error',
+      },
+    )
     assert.equal(out.error, undefined, JSON.stringify(out.error))
     assert.ok(Date.now() - started < 5_000)
 
