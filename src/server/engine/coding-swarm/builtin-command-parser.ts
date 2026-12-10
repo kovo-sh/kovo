@@ -10,6 +10,11 @@
  *     line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert forms
  *     a host builtin never needs a shell for: a `2>&1` word, leading `cd <dir> &&` segments, and markdown backticks
  *     inside double-quoted `kovo-board` text (literal: no shell ever expands them).
+ *   - A sequential `&&` list whose every command is a host builtin (`kovo-board note "..." && kovo-run --prove ...`)
+ *     is a `builtin_chain`: the host runs its steps in order and stops at the first non-zero exit. No shell is
+ *     involved, so one non-builtin command anywhere in the list refuses the whole call.
+ *   - Quoted text is literal: prose parentheses and `->` inside a quoted `kovo-board note|fact|lead` argument are
+ *     words, never subshells or redirections.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
@@ -28,6 +33,15 @@ type BuiltinPipe =
   | { readonly pipeTail?: undefined }
   | { readonly pipeTail: string; readonly pipeArgv: readonly [string, ...string[]] }
 
+/** One host builtin invocation of a `builtin_chain`. */
+export interface BuiltinChainStep {
+  readonly builtin: string
+  /** Arguments after the builtin name (quote-removed). */
+  readonly argv: readonly string[]
+  /** This step's own heredoc body; a chain never takes the `stdin` argument. */
+  readonly stdin: string | undefined
+}
+
 export type ParsedCodingSwarmCommand =
   | ({
       readonly kind: 'builtin'
@@ -37,6 +51,11 @@ export type ParsedCodingSwarmCommand =
       /** Heredoc body when present, otherwise the `stdin` argument. */
       readonly stdin: string | undefined
     } & BuiltinPipe)
+  | {
+      readonly kind: 'builtin_chain'
+      /** `&&`-joined host builtins in execution order: step N+1 runs only when step N exited 0. */
+      readonly steps: readonly [BuiltinChainStep, BuiltinChainStep, ...BuiltinChainStep[]]
+    }
   | { readonly kind: 'shell'; readonly command: string }
   | { readonly kind: 'error'; readonly exit: 2; readonly message: string }
 
@@ -64,7 +83,8 @@ const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
     `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, head, tail or ` +
       "sed -n '<N>,<M>p' filter. " +
-      'Chaining, redirection and shell substitution are unsupported. Emit each command as a separate bash call.',
+      'Only `&&` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
+      'redirection and shell substitution are unsupported. Emit each other command as a separate bash call.',
   )
 
 const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';' || ch === '\n'
@@ -494,6 +514,8 @@ export function parseCodingSwarmCommand(
   const builtin = builtinHeads(lexed.segments)
   if (builtin === undefined) return { kind: 'shell', command }
   const { segments, operators } = peelLeadingCd(lexed.segments, lexed.operators)
+  if (operators.length > 0 && operators.every(op => op === '&&'))
+    return builtinChain(segments, builtins, stdin) ?? chainRefusal(builtin)
   const only = segments[0]!
   const onlyWords = unwrapCommandPrefix(only.words)
   const tail = segments[1]
@@ -530,4 +552,33 @@ export function parseCodingSwarmCommand(
     stdin: heredoc ?? stdinArg,
     ...pipe,
   }
+}
+
+/**
+ * A sequential `&&` list of host builtins only, or `undefined` when any step is not a plain host builtin invocation
+ * (non-builtin head, substitution / redirection, a backtick outside `kovo-board` text, or a second heredoc).
+ * The `stdin` argument is ambiguous across steps (which one reads it?), so a chain refuses it.
+ */
+function builtinChain(
+  segments: readonly Segment[],
+  builtins: ReadonlySet<string>,
+  stdin: string | undefined,
+): ParsedCodingSwarmCommand | undefined {
+  const steps: BuiltinChainStep[] = []
+  for (const s of segments) {
+    const [head, ...argv] = unwrapCommandPrefix(s.words)
+    if (head === undefined || !builtins.has(head) || s.unsafeSyntax) return undefined
+    if (s.quotedBacktick && head !== 'kovo-board') return undefined
+    if (s.heredocs.length > 1) return usage(`bash: ${head} accepts at most one heredoc`)
+    steps.push({ builtin: head, argv, stdin: s.heredocs[0] })
+  }
+  const [first, second, ...rest] = steps
+  if (first === undefined || second === undefined) return undefined
+  if (stdin !== undefined && stdin !== '') {
+    return usage(
+      'bash: a chain of host builtins cannot take the "stdin" argument (which step reads it is ambiguous); ' +
+        "give the step that needs a script its own <<'EOF' heredoc",
+    )
+  }
+  return { kind: 'builtin_chain', steps: [first, second, ...rest] }
 }
