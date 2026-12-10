@@ -19,8 +19,14 @@
  *
  * Active-CPU weights (phantom 0% lockout fix: a flat 2 cores per group made 5 idle `claude` rooms + 1 chromium read
  * as a saturated desktop at load1 < 3): every group reserves HEAVY_KIND_CORES[kind].fresh at launch, fading
- * linearly over HEAVY_RAMP_MS (180s, ~3 load1 time constants, by which load1 reflects the group) to its `settled`
- * residual burst reserve. `kindCores` carries the per-kind sum; pool-headroom.mjs folds it into headroom.
+ * linearly over HEAVY_RAMP_MS to its `settled` residual burst reserve. `kindCores` carries the per-kind sum;
+ * pool-headroom.mjs folds it into headroom as max(load1, reserve).
+ *
+ * Pool-headroom pessimism fix (4 I/O-waiting Playwright `node --test` groups + 10 idle `claude` rooms once charged
+ * 18 phantom cores at load1 2.3 on 32 cores): the synthetic reserve only bridges the load1 lag window, so
+ * HEAVY_RAMP_MS equals the lease launch decay (pool-headroom LAUNCH_CPU_DECAY_MS, 45s). After it load1 + CPU PSI
+ * govern steady state; `settled` keeps a full floor only for kinds whose bursts are genuinely CPU-bound and phasic
+ * (tsc, gates, docker builds), while I/O-bound kinds (`claude` API waits, `node --test` suites) settle near zero.
  */
 
 /** `ps -eo` column list both probes use. */
@@ -65,14 +71,15 @@ const MAX_LAUNCHER_HOPS = 4
 /** Per-kind active-CPU reserve (cores) of one untracked group: `fresh` at launch, `settled` after the ramp. */
 export const HEAVY_KIND_CORES = Object.freeze({
   tsc: Object.freeze({ settled: 2, fresh: 4 }),
-  nodeTest: Object.freeze({ settled: 2, fresh: 4 }),
+  nodeTest: Object.freeze({ settled: 0.5, fresh: 4 }),
   docker: Object.freeze({ settled: 1, fresh: 2 }),
   chromium: Object.freeze({ settled: 1, fresh: 2 }),
-  claude: Object.freeze({ settled: 0.5, fresh: 2 }),
+  claude: Object.freeze({ settled: 0.1, fresh: 2 }),
   tooling: Object.freeze({ settled: 1, fresh: 2 }),
   gate: Object.freeze({ settled: 2, fresh: 8 }),
 })
-export const HEAVY_RAMP_MS = 180_000
+/** Launch-burst window: the load1 lag bridge (pool-headroom re-exports it as LAUNCH_CPU_DECAY_MS). */
+export const HEAVY_RAMP_MS = 45_000
 const round2 = v => Math.round(v * 100) / 100
 
 /** Reserve (cores) of one group of `kind` aged `ageSec` (unknown / negative age -> settled). */
@@ -80,8 +87,8 @@ export function heavyGroupCores(kind, ageSec) {
   const w = HEAVY_KIND_CORES[kind]
   if (!w) return 0
   if (!(Number.isFinite(ageSec) && ageSec >= 0)) return w.settled
-  const t = Math.min(1, (ageSec * 1000) / HEAVY_RAMP_MS)
-  return w.fresh - (w.fresh - w.settled) * t
+  const t = (ageSec * 1000) / HEAVY_RAMP_MS
+  return t >= 1 ? w.settled : w.fresh - (w.fresh - w.settled) * t
 }
 
 const programName = tok =>

@@ -128,6 +128,63 @@ describe('(a) I/O-bound claude billing keeps the desktop placeable', () => {
   })
 })
 
+/**
+ * POOL-HEADROOM-PESSIMISM: `audit-s10-foundry-bench-arena` waited >10m in POOL_WAIT (`best=local:7%`) on an idle
+ * 32-core desktop: 4 I/O-waiting Playwright `node --test` groups + 10 idle `claude` rooms read as 18.3 phantom cores.
+ */
+const IDLE_DESKTOP_PS = [
+  ...[201, 202, 203, 204].map(g => `${g} Sl 600 node --test tests/e2e-${g}.test.ts`),
+  ...Array.from({ length: 10 }, (_, i) => `${301 + i} Sl 3600 /home/u/.local/bin/claude --resume`),
+  '400 Ssl 9000 /usr/bin/dockerd -H fd://',
+].join('\n')
+
+describe('POOL-HEADROOM-PESSIMISM: settled I/O-bound groups leave steady state to load1 + PSI', () => {
+  const idle = (o: AnyNode = {}) =>
+    node('local', {
+      load1: 2.28,
+      psiCpuSome60: 0.2,
+      memAvailKb: 29 * GB,
+      heavyProcs: pool.countHeavyProcesses(IDLE_DESKTOP_PS),
+      ...o,
+    })
+
+  it('4 settled node --test + 10 settled claude at load1 2.3 / PSI 0.2% no longer read as CPU-saturated', () => {
+    const census = pool.countHeavyProcesses(IDLE_DESKTOP_PS)
+    assert.deepEqual([census.nodeTest, census.claude, census.total], [4, 10, 14])
+    const h = pool.computeHeadroom(idle())
+    assert.ok(h.heavyBurstCores <= 4, `phantom reserve ${h.heavyBurstCores}c`)
+    assert.ok(h.freeCpuRatio > 0.75, `cpu headroom ${h.freeCpuRatio} (was ~0.047)`)
+    // At the observed 29 GiB MemAvailable the 16 GiB desktop reserve leaves 13/76 GiB: RAM (not CPU) now binds the
+    // standard admission tier, and that memory ceiling is deliberately unchanged here.
+    assert.equal(h.effectiveFreeRatio, h.freeRamRatio)
+    const ramBound = pool.selectNode([idle()], 'code-audit')
+    assert.equal(ramBound.bestHeadroom, h.freeRamRatio, JSON.stringify(ramBound))
+    for (const kind of ['code-audit', 'coding-worker']) {
+      const d = pool.selectNode([idle({ memAvailKb: 40 * GB })], kind)
+      assert.equal(d.node, 'local', `${kind}: ${JSON.stringify(d)}`)
+    }
+  })
+
+  it('real saturation still blocks: fresh tsc/gate bursts, settled tsc floor, high load1, CPU PSI', () => {
+    const base = pool.computeHeadroom(idle()).freeCores
+    const burst = [
+      '500 R 2 tsc --noEmit',
+      '501 S 2 bash scripts/worker-gate.sh',
+      '502 Sl 2 /usr/bin/docker build .',
+    ]
+    const fresh = pool.computeHeadroom(
+      idle({ heavyProcs: pool.countHeavyProcesses([IDLE_DESKTOP_PS, ...burst].join('\n')) }),
+    )
+    assert.ok(base - fresh.freeCores > 12, `fresh burst reserved ${base - fresh.freeCores}c`)
+    assert.equal(pool.heavyGroupCores('tsc', 3600), 2)
+    assert.equal(pool.heavyGroupCores('gate', 3600), 2)
+    assert.equal(pool.heavyGroupCores('docker', 3600), 1)
+    assert.ok(pool.computeHeadroom(idle({ load1: 19 })).freeCpuRatio < pool.MIN_HEADROOM)
+    assert.ok(pool.computeHeadroom(idle({ psiCpuSome60: 90 })).freeCpuRatio <= 0.1)
+    assert.notEqual(pool.selectNode([idle({ load1: 19 })], 'code-audit').node, 'local')
+  })
+})
+
 describe('(b) 45s decay-only launch reservation', () => {
   it('CPU weight decays linearly from 100% at t=0 to 0% at 45s; RAM keeps its ramp residual', () => {
     assert.equal(pool.LAUNCH_CPU_DECAY_MS, 45_000)
