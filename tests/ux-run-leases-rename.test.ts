@@ -294,10 +294,11 @@ test('rename_run adds label column if absent and renames display label non-destr
 
 test('UI components wire Leases popover, inline RunHeader rename, ProjectOverviewTab label + Re-run, and Board retire_member', () => {
   const headerSrc = readFileSync(join(REPO_ROOT, 'src/components/run/header.tsx'), 'utf8')
-  assert.match(headerSrc, /function LeasesPopover\(/, 'RunHeader must define LeasesPopover')
-  assert.match(headerSrc, /function LeasesList\(/, 'RunHeader must define LeasesList')
-  assert.match(headerSrc, /revoke_approval_lease/, 'Leases UI must invoke revoke_approval_lease')
-  assert.match(headerSrc, /extend_approval_lease/, 'Leases UI must invoke extend_approval_lease')
+  const popoversSrc = readFileSync(join(REPO_ROOT, 'src/components/run/header-popovers.tsx'), 'utf8')
+  assert.match(popoversSrc, /function LeasesPopover\(/, 'header-popovers must define LeasesPopover')
+  assert.match(popoversSrc, /function LeasesList\(/, 'header-popovers must define LeasesList')
+  assert.match(popoversSrc, /revoke_approval_lease/, 'Leases UI must invoke revoke_approval_lease')
+  assert.match(popoversSrc, /extend_approval_lease/, 'Leases UI must invoke extend_approval_lease')
   assert.match(headerSrc, /rename_run/, 'RunHeader must invoke rename_run for inline run renaming')
   assert.match(headerSrc, /aria-label="Run label"/, 'RunHeader inline rename input must have accessible label')
   // Title formatting itself is covered behaviorally by the runLabel tests below.

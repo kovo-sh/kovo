@@ -1,10 +1,10 @@
 /**
- * recall-ladder: `$0` 5-stage recall ladder projection + CLI + shadow-sentinel `ladderSummary`.
+ * recall-ladder: `$0` 5-stage recall ladder projection + shadow-sentinel `ladderSummary`.
  * Hermetic (no farm, no git, no LLM, no sqlite):
  *  1. Stage classification across real failure tuples (fixture mint, role premise, empty probe data,
  *     confirmed vuln, clean-twin FP fail-closed).
  *  2. S4=PASS && S5=FAIL Flash conversion gap detection from a death-map report.
- *  3. `milestoneLiftDelta >= 3` raises `triggerLiveWave`; s4Ceiling drop / clean FP exit 1.
+ *  3. `milestoneLiftDelta >= 3` raises `triggerLiveWave`.
  *  4. Sentinel scorecard carries `ladderSummary` and the lift baseline carries forward across commits.
  */
 import assert from 'node:assert/strict'
@@ -15,8 +15,6 @@ import { after, describe, it } from 'node:test'
 
 // @ts-expect-error -- untyped ESM script
 import * as ladder from '../scripts/lib/recall-ladder-helpers.mjs'
-// @ts-expect-error -- untyped ESM script
-import * as cli from '../scripts/recall-ladder.mjs'
 // @ts-expect-error -- untyped ESM script
 import * as sentinel from '../scripts/shadow-warm-farm-sentinel.mjs'
 
@@ -138,13 +136,12 @@ describe('recall-ladder 5-stage classification', () => {
     assert.equal(l.aggregate.s4Ceiling, 1)
     assert.equal(l.aggregate.cleanTwinFp, 1)
     assert.deepEqual(l.aggregate.stageBottlenecks, { S1: 1, S2: 1, S3: 1, S4: 0 })
-    assert.equal(ladder.ladderRegression(l.aggregate).regression, true)
   })
 
   it('keeps every emitted string a sanitized code (no secrets, paths or free text)', () => {
     const leaky = vuln('leak', 'app-a', [SECRET_CANARY, '/api/v1/users?id=1'])
     const l = ladder.buildLadder(ub([leaky]))
-    const out = JSON.stringify(l) + ladder.renderLadderMarkdown(l)
+    const out = JSON.stringify(l)
     assert.equal(out.includes('sk-live'), false)
     assert.equal(out.includes('/api/'), false)
     assert.equal(l.cases[0].topBlocker, 'redacted:redacted')
@@ -174,8 +171,6 @@ describe('recall-ladder S5 gaps + live-wave signal', () => {
       'zero harvested 2xx ops = S1 never discovered',
     )
     assert.deepEqual(l.aggregate.s4ToS5Gaps, ['app-d'])
-    assert.match(ladder.renderLadderMarkdown(l), /GAP/)
-    assert.ok(ladder.renderLadderMarkdown(l).split('\n').length <= 45)
   })
 
   it('raises triggerLiveWave only when milestoneLiftDelta >= 3', () => {
@@ -192,63 +187,8 @@ describe('recall-ladder S5 gaps + live-wave signal', () => {
     assert.equal(none.milestoneLiftDelta, null)
     assert.equal(none.triggerLiveWave, false)
     const drop = ladder.buildLadder(four, { baseline: { s4Ceiling: 5 } }).aggregate
-    assert.deepEqual(ladder.ladderRegression(drop).regressionReasons, ['s4_ceiling_drop=5->4'])
-  })
-})
-
-describe('recall-ladder CLI', () => {
-  const file = (name: string, doc: unknown) => {
-    const p = join(ROOT, name)
-    writeFileSync(p, JSON.stringify(doc))
-    return p
-  }
-
-  it('exits 2 on usage errors, 0 when clean, 1 on clean FP or ceiling drop', async () => {
-    assert.equal(await cli.main([], { write: () => {} }), cli.EXIT.USAGE)
-    assert.equal(
-      await cli.main(['--ub-json', 'x', '--json', '--markdown'], { write: () => {} }),
-      cli.EXIT.USAGE,
-    )
-    const green = file('green.json', ub([CONFIRMED, FIXTURE_MINT, clean('t', 'app-d', false)]))
-    const outPath = join(ROOT, 'ladder.json')
-    let printed = ''
-    const code = await cli.main(['--ub-json', green, '--json', '--out', outPath], {
-      write: (s: string) => (printed += s),
-    })
-    assert.equal(code, cli.EXIT.OK)
-    assert.equal(JSON.parse(printed).aggregate.s4Ceiling, 1)
-    assert.equal(JSON.parse(readFileSync(outPath, 'utf8')).schema, ladder.LADDER_SCHEMA)
-    const fp = file('fp.json', ub([CONFIRMED, clean('t', 'app-d', true)]))
-    assert.equal(await cli.main(['--ub-json', fp], { write: () => {} }), cli.EXIT.REGRESSION)
-    const base = file('base.json', { s4Ceiling: 3 })
-    assert.equal(
-      await cli.main(['--ub-json', green, '--baseline-json', base], { write: () => {} }),
-      cli.EXIT.REGRESSION,
-    )
-  })
-
-  it('--farm-dir runs the upper-bound stub verifier through the shared sentinel plan', async () => {
-    const farmDir = join(ROOT, 'farm')
-    const tmpRoot = join(ROOT, 'tmp')
-    mkdirSync(farmDir, { recursive: true })
-    mkdirSync(tmpRoot, { recursive: true })
-    const calls: string[][] = []
-    const code = await cli.main(['--farm-dir', farmDir, '--repo', ROOT, '--json'], {
-      tmpRoot,
-      write: () => {},
-      exec: async (_cmd: string, args: string[]) => {
-        calls.push(args)
-        writeFileSync(args[args.indexOf('--out') + 1], JSON.stringify(ub([CONFIRMED])))
-        return { code: 0, timedOut: false, stdout: '' }
-      },
-    })
-    assert.equal(code, cli.EXIT.OK)
-    assert.equal(calls.length, 1)
-    assert.ok(calls[0].includes('scripts/oracle-upper-bound.ts'))
-    assert.deepEqual(
-      calls[0].slice(calls[0].indexOf('--verifier'), calls[0].indexOf('--verifier') + 2),
-      ['--verifier', 'stub'],
-    )
+    assert.equal(drop.milestoneLiftDelta, -1)
+    assert.equal(drop.triggerLiveWave, false)
   })
 })
 

@@ -56,7 +56,6 @@ import { checkSynthRunInvariants } from './lib/synth-llm/invariants.ts'
 import { createSynthLlmServer } from './lib/synth-llm/server.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import type { SynthPolicyId } from './lib/synth-llm/types.ts'
-import { resolveOobCallbackPorts, defaultWorkerConcurrency, resolveWorkerConcurrency, MAX_RUN_WORKER_CONCURRENCY } from './benchmark-env.ts'
 import {
   DEFAULT_AGENT_REQUEST_BUDGET,
   DEFAULT_FLOOR_REQUEST_BUDGET,
@@ -105,6 +104,57 @@ import {
 import { buildLedgerRow } from './score-primitives.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+
+// In-run worker concurrency + OOB callback port wiring (formerly scripts/benchmark-env.ts).
+/**
+ * In-run worker concurrency (how many investigation assignments `Execution` may run at once) is
+ * independent of benchmark *cell* concurrency (how many app/seed cells run in parallel). A cell
+ * with one worker slot cannot use the steps the planner authored, so the agentic default is 6;
+ * the deterministic (`--no-llm`) lane is sequential and stays at 1.
+ */
+export const DEFAULT_AGENTIC_WORKER_CONCURRENCY = 6
+export const DEFAULT_NO_LLM_WORKER_CONCURRENCY = 1
+/** Engine-side ceiling (`maxWorkerConcurrency` in src/domain.ts). */
+export const MAX_RUN_WORKER_CONCURRENCY = 16
+
+export function defaultWorkerConcurrency(noLlm: boolean): number {
+  return noLlm ? DEFAULT_NO_LLM_WORKER_CONCURRENCY : DEFAULT_AGENTIC_WORKER_CONCURRENCY
+}
+
+/** Clamp a requested in-run worker concurrency to the engine ceiling; never returns < 1. */
+export function resolveWorkerConcurrency(
+  requested: number | null | undefined,
+  opts: { noLlm?: boolean } = {},
+): number {
+  const fallback = defaultWorkerConcurrency(Boolean(opts.noLlm))
+  if (typeof requested !== 'number' || !Number.isFinite(requested)) return fallback
+  return Math.max(1, Math.min(MAX_RUN_WORKER_CONCURRENCY, Math.trunc(requested)))
+}
+
+/**
+ * Validate the OOB port wiring shared by the graded harness and the app:
+ * a running listener must expose exactly a port the app's egress allowlist was given.
+ */
+export function resolveOobCallbackPorts(
+  canaryBroker: CanaryBroker,
+  oobCallbackPorts: number[] | undefined,
+): number[] {
+  const listener = canaryBroker.listenerInfo()
+  const listenerPort = listener.running ? listener.port : null
+  const allowed = [...new Set(oobCallbackPorts ?? (listenerPort != null ? [listenerPort] : []))]
+  for (const port of allowed) {
+    if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+      throw new Error(`oobCallbackPorts must be exact loopback ports (got ${port})`)
+    }
+  }
+  if (listenerPort != null && !allowed.includes(listenerPort)) {
+    throw new Error(
+      `canary listener port ${listenerPort} is not in oobCallbackPorts [${allowed.join(', ')}]; `
+      + 'the target app would block the callback',
+    )
+  }
+  return allowed
+}
 
 // ---------------------------------------------------------------------------------------------
 // CLI
@@ -205,7 +255,7 @@ export interface RealisticArgs {
   snapshotRefresh: boolean
   /** Explicitly allow reusing a salted held-out checkpoint (refused by default). */
   allowHeldoutSnapshot: boolean
-  /** Optional target ledger path to promote validated per-run rows into (`--ledger [path]` / `--promote-ledger [path]`). */
+  /** Optional target ledger path to promote validated per-run rows into (`--ledger [path]`). */
   ledgerPath?: string
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
   noLedger?: boolean
@@ -233,7 +283,7 @@ Flags:
                           $10 at 45 min; linear between)
   --max-duration-ms <n>   wall-clock cap per cell (default: ${DEFAULT_MAX_DURATION_MS})
   --budget-requests <n>   hard run-total request cap written to runs.budget_requests
-                          (default: floor + agent; --total-request-budget is an alias)
+                          (default: floor + agent)
   --floor-request-budget <n>
                           Phase-A deterministic-floor request allowance (default scales
                           with --max-duration-ms: 6,000 at 600 s, 12,000 at 45 min).
@@ -262,9 +312,6 @@ Flags:
                           opt-in local-lab convenience: enable the conventional noun/action
                           route wordlist (default OFF). Stamps scorecard wordlistOn=true
                           and reportable=false.
-  --no-conventional-wordlist
-                          explicitly keep the conventional noun/action route wordlist OFF
-                          (the default). Only target-discovered/declared surface is probed.
   --isolate-data-dir      per-cell data dir initialized from --data-dir: copies only
                           enabled model_profiles rows and reads host credentials via
                           KOVO_CREDENTIALS_DIR (read-only, no symlink, key not copied)
@@ -303,7 +350,6 @@ Flags:
                           (refused by default)
   --ledger [path]         promote validated per-run ledger rows into committed ledger
                           (default: ${DEFAULT_LEDGER_PATH}; per-run rows are emitted by default)
-  --promote-ledger [path] alias for --ledger [path]
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
   --opaque-labels         use opaque UI-style role labels ('Account 1', 'Account 2', ...) with
                           typed tenantRef & privilege (R3-19 realism ablation cell)
@@ -440,23 +486,20 @@ export function parseRealisticArgs(argv: string[], env: NodeJS.ProcessEnv = proc
 
   const known = new Set([
     'app', 'seed', 'seeds', 'held-out', 'mode', 'budget-usd', 'max-duration-ms',
-    'budget-requests', 'floor-request-budget', 'agent-request-budget', 'total-request-budget',
+    'budget-requests', 'floor-request-budget', 'agent-request-budget',
     'max-rps',
     'out-dir', 'concurrency', 'worker-concurrency', 'data-dir', 'no-llm',
-    'conventional-wordlist', 'no-conventional-wordlist', 'isolate-data-dir', 'keep-data-dirs',
+    'conventional-wordlist', 'isolate-data-dir', 'keep-data-dirs',
     'allow-inert-workers', 'verifier', 'reuse-recon', 'refresh-recon', 'help',
     'snapshot-after-floor', 'resume-snapshot', 'snapshot-max-age-ms', 'snapshot-refresh',
-    'allow-heldout-snapshot', 'ledger', 'promote-ledger', 'no-ledger', 'opaque-labels',
+    'allow-heldout-snapshot', 'ledger', 'no-ledger', 'opaque-labels',
     'synth', 'synth-seed',
   ])
   for (const key of Object.keys(a)) {
     if (!known.has(key)) fail(`unknown flag --${key}`)
   }
-  if (a['conventional-wordlist'] === true && a['no-conventional-wordlist'] === true) {
-    fail('use either --conventional-wordlist or --no-conventional-wordlist, not both')
-  }
-  if (a['no-ledger'] === true && (a.ledger !== undefined || a['promote-ledger'] !== undefined)) {
-    fail('--no-ledger cannot be combined with --ledger or --promote-ledger')
+  if (a['no-ledger'] === true && a.ledger !== undefined) {
+    fail('--no-ledger cannot be combined with --ledger')
   }
 
   if (a.help === true) {
@@ -546,11 +589,8 @@ export function parseRealisticArgs(argv: string[], env: NodeJS.ProcessEnv = proc
     stringFlag(a, 'agent-request-budget'), env.KOVO_AGENT_REQUEST_BUDGET,
     scaledBudgets.agent, '--agent-request-budget',
   )
-  if (stringFlag(a, 'budget-requests') !== undefined && stringFlag(a, 'total-request-budget') !== undefined) {
-    fail('use either --budget-requests or --total-request-budget, not both')
-  }
   const totalRequestBudget = requestBudgetValue(
-    stringFlag(a, 'budget-requests') ?? stringFlag(a, 'total-request-budget'),
+    stringFlag(a, 'budget-requests'),
     env.KOVO_TOTAL_REQUEST_BUDGET,
     floorRequestBudget + agentRequestBudget,
     '--budget-requests',
@@ -621,13 +661,11 @@ export function parseRealisticArgs(argv: string[], env: NodeJS.ProcessEnv = proc
     snapshotMaxAgeMs,
     snapshotRefresh,
     allowHeldoutSnapshot: a['allow-heldout-snapshot'] === true,
-    ...(a.ledger === true || a['promote-ledger'] === true
+    ...(a.ledger === true
       ? { ledgerPath: DEFAULT_LEDGER_PATH }
-      : typeof a['promote-ledger'] === 'string'
-        ? { ledgerPath: a['promote-ledger'] }
-        : typeof a.ledger === 'string'
-          ? { ledgerPath: a.ledger }
-          : {}),
+      : typeof a.ledger === 'string'
+        ? { ledgerPath: a.ledger }
+        : {}),
     ...(a['no-ledger'] === true ? { noLedger: true } : {}),
     opaqueLabels: a['opaque-labels'] === true,
     ...(synthRaw ? { synth: synthRaw as SynthPolicyId } : {}),

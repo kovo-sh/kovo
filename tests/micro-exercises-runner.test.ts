@@ -571,7 +571,7 @@ interface DryPlan {
 describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency: true }, () => {
   it('distributes exercises across the headless shard nodes and never places on local', async () => {
     const nodes = ['kovo-worker-1', 'kovo-worker-2', 'kovo-worker-3']
-    const r = await runScript(['--shard-nodes', nodes.join(','), '--dry-run'])
+    const r = await runScript(['--remote', nodes.join(','), '--dry-run'])
     assert.equal(r.code, 0, r.err)
     const plan = JSON.parse(r.out) as DryPlan
     assert.equal(plan.placement, 'remote')
@@ -608,9 +608,9 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
 
   it('forwards --capability-tier (default 3) and --profile-filter into every shard command', async () => {
     const [byDefault, pinned] = await Promise.all([
-      runScript(['--shard-nodes', 'kovo-worker-1,kovo-worker-2', '--only', 'ex3,ex5', '--dry-run']),
+      runScript(['--remote', 'kovo-worker-1,kovo-worker-2', '--only', 'ex3,ex5', '--dry-run']),
       runScript([
-        ...['--shard-nodes', 'kovo-worker-1', '--only', 'ex3', '--dry-run'],
+        ...['--remote', 'kovo-worker-1', '--only', 'ex3', '--dry-run'],
         ...['--capability-tier', '2', '--profile-filter', 'openrouter deepseek'],
       ]),
     ])
@@ -629,7 +629,7 @@ describe('remote shard plan (real process, --dry-run, zero SSH)', { concurrency:
 
   it('rejects local as a shard node and --local mixed with remote placement (exit 2)', async () => {
     const [asShard, mixed] = await Promise.all([
-      runScript(['--shard-nodes', 'local,kovo-worker-1', '--dry-run']),
+      runScript(['--remote', 'local,kovo-worker-1', '--dry-run']),
       runScript(['--local', '--remote', 'kovo-worker-1', '--dry-run']),
     ])
     assert.equal(asShard.code, 2)
@@ -761,7 +761,7 @@ describe('scripts/run-micro-exercises.ts (real process)', { concurrency: true },
     const ssh = join(shim, 'ssh')
     writeFileSync(ssh, '#!/bin/sh\necho "ssh: connect to host refused" >&2\nexit 255\n')
     chmodSync(ssh, 0o755)
-    const r = await runScript(['--shard-nodes', 'kovo-worker-1', '--only', 'ex5', '--no-llm'], {
+    const r = await runScript(['--remote', 'kovo-worker-1', '--only', 'ex5', '--no-llm'], {
       KOVO_SSH_BIN: ssh,
       KOVO_SCP_BIN: ssh,
       KOVO_COMPUTE_POOL: 'local,kovo-worker-1',
@@ -952,7 +952,7 @@ describe(
         'now',
       )
       const r = await runScript(
-        ['--shard-nodes', 'kovo-worker-1', '--only', 'ex1,ex2,ex7', '--frontier-only', '--dry-run'],
+        ['--remote', 'kovo-worker-1', '--only', 'ex1,ex2,ex7', '--frontier-only', '--dry-run'],
         { KOVO_STATE_DIR: state },
       )
       assert.equal(r.code, 0, r.err)

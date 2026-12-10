@@ -29,7 +29,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { rehomeLeaseToLocal } from '../scripts/lib/pool-lease-rehome.mts'
 import {
   CONFIRM_COUNT_MISMATCH,
@@ -48,6 +48,9 @@ import type { ExerciseMode } from './fixtures/micro-exercises/types.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (rel: string): string => join(REPO_ROOT, 'scripts', rel)
+const { runCodexWorker } = (await import(pathToFileURL(script('lib/dispatch-codex.mjs')).href)) as {
+  runCodexWorker: (o: Record<string, unknown>) => Promise<{ exitCode: number; reason: string }>
+}
 
 const roots: string[] = []
 after(async () => {
@@ -212,7 +215,7 @@ describe('1. remote -> local lease re-home', () => {
 })
 
 describe('2. codex stdin EPIPE fails closed', () => {
-  it('a codex binary that exits 0 without reading a truncated prompt is an error, never host-committed', () => {
+  it('a codex binary that exits 0 without reading a truncated prompt is an error, never host-committed', async () => {
     const root = tmp()
     const repo = join(root, 'repo')
     const head = initRepo(repo)
@@ -229,24 +232,14 @@ for (const e of [{ type: 'thread.started', thread_id: 't' },
     )
     const brief = join(root, 'brief.md')
     writeFileSync(brief, `Refactor the pool table.\n${'x'.repeat(4 * 1024 * 1024)}\n`)
-    const args = [
-      '--model',
-      'sol',
-      '--mode',
-      'implement',
-      '--worktree',
-      repo,
-      '--prompt-file',
-      brief,
-    ]
-    const r = spawnSync(process.execPath, [script('dispatch-worker.mjs'), ...args], {
-      cwd: repo,
-      encoding: 'utf8',
-      timeout: 20_000,
+    const res = await runCodexWorker({
+      mode: 'implement',
+      model: 'sol',
+      worktree: repo,
+      prompt: readFileSync(brief, 'utf8'),
       env: cleanEnv({ KOVO_DISPATCH_CODEX_BIN: bin, KOVO_DISPATCH_LOG_DIR: join(root, 'logs') }),
     })
-    assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
-    assert.match(r.stdout, /DONE status=error exit=1 .*reason=codex-stdin:EPIPE/)
+    assert.deepEqual([res.exitCode, res.reason], [1, 'codex-stdin:EPIPE'])
     assert.equal(
       git(repo, 'rev-parse', 'HEAD'),
       head,

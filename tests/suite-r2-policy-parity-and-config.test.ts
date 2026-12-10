@@ -785,7 +785,7 @@ describe('effective_config emission, wordlist default, and Store write guard', (
       assert.match(dockerfile, /kovo\.worker\.sdk_version=/)
     })
 
-    test('7. hillclimb-loop.sh exits non-zero when agentic leg is skipped (docker unreachable)', t => {
+    test('7. hillclimb-loop.sh fails (never skips) the agentic leg when docker is unreachable', t => {
       const tmp = mkdtempSync(join(tmpdir(), 'r2-06-hillclimb-'))
       t.after(() => rmSync(tmp, { recursive: true, force: true }))
       const fakeBin = join(tmp, 'bin')
@@ -810,10 +810,10 @@ describe('effective_config emission, wordlist default, and Store write guard', (
         },
         encoding: 'utf8',
       })
-      assert.notEqual(res.status, 0, `expected non-zero exit when agentic leg is skipped; stdout=${res.stdout}`)
+      assert.notEqual(res.status, 0, `expected non-zero exit when the agentic leg cannot run; stdout=${res.stdout}`)
       const agenticRc = readFileSync(join(outDir, 'agentic.rc'), 'utf8').trim()
       assert.notEqual(agenticRc, '0')
-      assert.match(readFileSync(join(outDir, 'agentic.log'), 'utf8'), /skipped/i)
+      assert.match(readFileSync(join(outDir, 'agentic.log'), 'utf8'), /FAILED \(docker socket unavailable/)
     })
 
     test('8. LinuxWorkerBackend & Execution emit immutable workerImageId/workerSourceHash without mutable-tag fallback and expose isStopped', async t => {

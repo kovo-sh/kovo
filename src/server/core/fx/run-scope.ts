@@ -11,12 +11,15 @@ import { boundaryError, type KovoBoundaryError } from './result.ts'
 
 type Cleanup = () => void | Promise<void>
 
+/** Minimal teardown registry (satisfied by `RunScope`, or a test context via `t.after`). */
+export type TeardownHost = { defer(fn: Cleanup): void }
+
 function scopeDisposedError(action: string): Error & KovoBoundaryError {
   const message = `RunScope: cannot ${action} after the scope was disposed`
   return Object.assign(new Error(message), boundaryError('scope_disposed', message))
 }
 
-export class RunScope implements AsyncDisposable {
+export class RunScope implements AsyncDisposable, TeardownHost {
   readonly #stack = new AsyncDisposableStack()
   readonly #controller = new AbortController()
   #disposal: Promise<void> | null = null
@@ -46,6 +49,24 @@ export class RunScope implements AsyncDisposable {
   defer(fn: Cleanup): void {
     if (this.disposed) throw scopeDisposedError('defer cleanup')
     this.#stack.defer(fn)
+  }
+
+  /** Repeating timer cleared at disposal; unref'd so it never holds the process open on its own. */
+  interval(fn: () => void, ms: number): ReturnType<typeof setInterval> {
+    if (this.disposed) throw scopeDisposedError('start an interval')
+    const id = setInterval(fn, ms)
+    id.unref?.()
+    this.defer(() => { clearInterval(id) })
+    return id
+  }
+
+  /** One-shot timer cleared at disposal (if still pending); unref'd like `interval`. */
+  timeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+    if (this.disposed) throw scopeDisposedError('start a timeout')
+    const id = setTimeout(fn, ms)
+    id.unref?.()
+    this.defer(() => { clearTimeout(id) })
+    return id
   }
 
   /** Adopt a native (async) disposable into this scope's LIFO teardown. */

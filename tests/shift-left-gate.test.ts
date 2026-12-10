@@ -187,10 +187,10 @@ describe('shift-left diff gate (real process)', { concurrency: true }, () => {
     assert.equal(low.action, 'YIELD')
     assert.equal(low.reason, 'low_cluster_headroom')
     assert.equal(low.poolHeadroomPct, 20)
-    // weeklyPct is the REMAINING share: 35% left = 65% consumed.
-    const quota = s.gate('--pool-json', s.poolJson(35, [[false, 0.9]]))
+    // weeklyPct is the REMAINING share: 5% left = 95% consumed.
+    const quota = s.gate('--pool-json', s.poolJson(5, [[false, 0.9]]))
     assert.equal(quota.reason, 'claude_quota_guard')
-    assert.equal(quota.weeklyConsumedPct, 65)
+    assert.equal(quota.weeklyConsumedPct, 95)
     const ok = s.gate('--pool-json', s.poolJson(50, [[false, 0.3]]))
     assert.equal(ok.action, 'RUN_SWEEP')
     assert.equal(ok.poolHeadroomPct, 30)
@@ -269,6 +269,15 @@ describe('shift-left diff gate (real process)', { concurrency: true }, () => {
     const badStatus = s.run('--record-finding', JSON.stringify({ ...base, status: 'done' }))
     assert.equal(badStatus.status, 1)
     assert.equal(s.run('--record-finding', '{"file":"x"}').status, 1)
+  })
+
+  it('rejects the retired --red-lock / --min-commits flags (exit 1)', () => {
+    const s = sandbox()
+    for (const retired of ['--red-lock', '--min-commits']) {
+      const r = s.run(retired, '5')
+      assert.equal(r.status, 1, retired)
+      assert.match(r.stderr, /Unknown option/)
+    }
   })
 
   it('exits 2 on a corrupt ledger and never overwrites it', () => {

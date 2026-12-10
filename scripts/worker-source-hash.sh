@@ -4,8 +4,8 @@
 #
 # Usage:
 #   bash scripts/worker-source-hash.sh --print-hash
-#   bash scripts/worker-source-hash.sh [--tag kovo-worker:v4 --tag kovo-worker:local]
-#                                      [--sdk-version kovo_verify/v8] [-- <extra docker args>]
+#   bash scripts/worker-source-hash.sh [--tag kovo-worker:v4 --tag kovo-worker:local] [-- <extra docker args>]
+#   (SDK version build arg: $KOVO_WORKER_SDK_VERSION, default kovo_verify/v8)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,11 +19,10 @@ EXTRA_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --print-hash) PRINT_HASH=1; shift ;;
-    --sdk-version) SDK_VERSION="${2:?--sdk-version requires a value}"; shift 2 ;;
-    -t|--tag) TAGS+=("${2:?--tag requires a value}"); shift 2 ;;
+    --tag) TAGS+=("${2:?--tag requires a value}"); shift 2 ;;
     --) shift; EXTRA_ARGS+=("$@"); break ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
-    *) EXTRA_ARGS+=("$1"); shift ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "worker-source-hash: unknown argument: $1 (pass docker args after --)" >&2; exit 2 ;;
   esac
 done
 

@@ -86,7 +86,7 @@ export function jsonObjectsIn(text: unknown): JsonObject[] {
 }
 
 /**
- * Serialize a preflight canary result. `record` is `{ pass, reason, failing, rows, requireAll }` (the canary's
+ * Serialize a preflight canary result. `record` is `{ pass, reason, failing, rows }` (the canary's
  * verdict + rows); every input field is preserved and the typed envelope adds `schema`, `verdict`, `ok`, and
  * `providers` (the rows). Throws on a malformed record — the producer fails closed instead of emitting a bad report.
  */

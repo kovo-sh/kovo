@@ -16,10 +16,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import {
-  basicAuthorizationValue,
-  type InProcessPersonaConfig,
-} from '../../src/server/app/in-process-execution-seam.ts'
+import { basicAuthorizationValue } from '../../src/server/app/in-process-execution-seam.ts'
 import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import type {
@@ -232,81 +229,6 @@ export function loadArenaPersonas(
 ): Record<string, RuntimePersonaWire> {
   const resolved = resolveArenaPersonaEntries(target, src)
   return resolved ? parsePersonaMap(resolved.entries) : {}
-}
-
-const IN_PROCESS_AUTH_KINDS = ['bearer', 'cookie', 'header', 'basic'] as const
-const IN_PROCESS_PRIVILEGE_TIERS = ['low', 'mid', 'high', 'service'] as const
-
-function declaredOneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
-  const hit = allowed.find(a => a === value)
-  if (hit === undefined)
-    throw new ArenaUsageError(
-      `${what} must be one of ${allowed.join('|')} (declared, never inferred)`,
-    )
-  return hit
-}
-
-/** One warm-farm `authKind` entry as a declared `runCell` persona; every principal field must be declared. */
-function inProcessPersona(
-  id: string,
-  rec: Record<string, unknown>,
-  label: string,
-): InProcessPersonaConfig {
-  const where = `${label}: persona '${id}'`
-  const authKind = declaredOneOf(rec.authKind, IN_PROCESS_AUTH_KINDS, `${where} authKind`)
-  const secret = optString(rec.secret)
-  if (!secret) throw new ArenaUsageError(`${where} (authKind=${authKind}) has no secret`)
-  const tenantId = optString(rec.tenantRef) ?? optString(rec.tenant)
-  const role = optString(rec.roleLabel) ?? optString(rec.role)
-  if (!tenantId || !role)
-    throw new ArenaUsageError(`${where} must declare tenantRef (or tenant) and roleLabel (or role)`)
-  const privilegeTier = declaredOneOf(
-    rec.privilegeTier,
-    IN_PROCESS_PRIVILEGE_TIERS,
-    `${where} privilegeTier`,
-  )
-  if (rec.multiTenant !== undefined && typeof rec.multiTenant !== 'boolean')
-    throw new ArenaUsageError(`${where} multiTenant must be a boolean`)
-  if (rec.headers !== undefined && !isRecord(rec.headers))
-    throw new ArenaUsageError(`${where} headers must be an object of header name -> string`)
-  const extraHeaders = toStringRecord(rec.headers)
-  if (
-    rec.headers !== undefined &&
-    Object.keys(extraHeaders ?? {}).length !== Object.keys(rec.headers).length
-  )
-    throw new ArenaUsageError(`${where} headers must map every header name to a string value`)
-  const headerName = optString(rec.headerName)
-  return {
-    id,
-    tenantId,
-    role,
-    privilegeTier,
-    ...(typeof rec.multiTenant === 'boolean' ? { multiTenant: rec.multiTenant } : {}),
-    authKind,
-    ...(headerName ? { headerName } : {}),
-    secret,
-    ...(extraHeaders ? { extraHeaders } : {}),
-  }
-}
-
-/**
- * The declared `runCell` personas for one arena target, resolved through the SAME document precedence, twin isolation
- * and origin check as `loadArenaPersonas`. Only warm-farm `authKind` entries are accepted: a legacy wire entry carries
- * no declared principal metadata and fails closed.
- */
-export function loadArenaInProcessPersonas(
-  target: string,
-  src: ArenaPersonaSources,
-): InProcessPersonaConfig[] {
-  const resolved = resolveArenaPersonaEntries(target, src)
-  if (!resolved) return []
-  return Object.entries(resolved.entries).map(([id, entry]) => {
-    if (!isRecord(entry) || typeof entry.authKind !== 'string')
-      throw new ArenaUsageError(
-        `${resolved.label}: persona '${id}' is not a warm-farm authKind entry`,
-      )
-    return inProcessPersona(id, entry, resolved.label)
-  })
 }
 
 /** Named secrets (every persona header / cookie value) scrubbed from durable transcripts. */

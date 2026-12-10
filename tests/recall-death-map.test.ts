@@ -246,6 +246,10 @@ describe('recall-death-map CLI contract', () => {
   it('fails fast with exit 2 on missing input', () => {
     assert.equal(run([]).code, 2)
     assert.equal(run(['--runs-dir', join(ROOT, 'nope')]).code, 2)
-    assert.equal(run(['--json', '--markdown', '--runs-dir', ROOT]).code, 2)
+    assert.equal(
+      run(['--markdown', '--runs-dir', ROOT]).code,
+      2,
+      'retired --markdown is an unknown option',
+    )
   })
 })

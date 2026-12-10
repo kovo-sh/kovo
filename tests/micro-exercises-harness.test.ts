@@ -217,7 +217,7 @@ describe('scripts/run-micro-exercises.ts (real process)', () => {
   it('runs a paired vuln + clean cell end to end over the --no-llm floor and writes the scorecard', async () => {
     const dataDir = await inertDataDir()
     const out = join(dataDir, 'scorecard.json')
-    const args = ['--exercises', 'ex5', '--no-llm', '--timeout-sec', '2', '--out', out]
+    const args = ['--only', 'ex5', '--no-llm', '--timeout-sec', '2', '--out', out]
     const r = await runScript([...args, '--data-dir', dataDir], dataDir)
     assert.equal(r.code, 0, r.err)
     const card = JSON.parse(readFileSync(out, 'utf8')) as {
@@ -247,7 +247,7 @@ describe('scripts/run-micro-exercises.ts (real process)', () => {
   it('exits 2 on an unknown exercise selector before launching anything', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'micro-exercises-data-'))
     dirs.push(dataDir)
-    const r = await runScript(['--exercises', 'ex99', '--no-llm'], dataDir)
+    const r = await runScript(['--only', 'ex99', '--no-llm'], dataDir)
     assert.equal(r.code, 2)
     assert.match(r.err, /unknown exercise 'ex99'/)
   })

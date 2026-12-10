@@ -123,20 +123,19 @@ export function systemdSliceArgs(kind, role) {
 
 /**
  * Resolve the cap config (pure). Precedence for the per-worker cap:
- * `--mem-max` > `--mem-tier heavy` (32G) > `KOVO_WORKER_MEM_MAX` > 12G.
+ * `--mem-tier heavy` (32G) > `KOVO_WORKER_MEM_MAX` > 12G.
  * Slice total: `KOVO_WORKERS_MEM_MAX` > SLICE_CAPS[nodeRole].workers (48G local / 56G headless);
  * the slice CPUQuota always comes from the role. `KOVO_WORKER_MEM_CAP=0` disables everything.
  * Under `node --test` capping is off unless `KOVO_WORKER_MEM_CAP=1` (tests never create real scopes).
  * Throws `Error` with a usage message on an invalid size (callers wrap it as a usage error).
  */
-export function resolveMemCapConfig({ memMax, memTier } = {}, env = process.env, { registry } = {}) {
+export function resolveMemCapConfig({ memTier } = {}, env = process.env, { registry } = {}) {
   if (memTier !== undefined && !MEM_TIERS.includes(memTier)) {
     throw new Error(`invalid --mem-tier "${memTier}" (expected one of: ${MEM_TIERS.join(', ')})`)
   }
   let size
   let source
-  if (memMax !== undefined) [size, source] = [memMax, '--mem-max']
-  else if (memTier === 'heavy') [size, source] = [HEAVY_WORKER_MEM_MAX, '--mem-tier heavy']
+  if (memTier === 'heavy') [size, source] = [HEAVY_WORKER_MEM_MAX, '--mem-tier heavy']
   else if (env?.KOVO_WORKER_MEM_MAX?.trim()) [size, source] = [env.KOVO_WORKER_MEM_MAX.trim(), 'KOVO_WORKER_MEM_MAX']
   else [size, source] = [DEFAULT_WORKER_MEM_MAX, 'default']
   const memMaxBytes = parseMemSize(size)

@@ -5,6 +5,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -80,7 +81,6 @@ describe('preflight-provider-canary', () => {
     )
     assert.equal(f.maxInFlight(), 3, 'all profiles in flight at once')
     assert.equal(canary.canaryVerdict(rows).pass, true)
-    assert.equal(canary.canaryVerdict(rows, { requireAll: true }).pass, true)
     assert.match(
       canary.formatCanaryTable(rows),
       /^PROFILE\s+PRIO\s+STATUS\s+LATENCY_MS\s+MULTI_TOOL_OK\s+ERROR_CODE/,
@@ -190,13 +190,12 @@ describe('preflight-provider-canary', () => {
       assert.deepEqual(canary.formatFailures(top.failing), [
         `FAIL alpha provider=alpha.example.test status=${status} error.code=${code}`,
       ])
-      // A failing lower-priority profile passes by default but fails `--require-all`.
+      // A failing lower-priority profile never fails the canary (only the top-priority profile gates).
       const swapped = await canary.runProviderCanary({
         profiles: [profile('beta', 'chat-completions'), profile('alpha', 'responses')],
         invoke: invokeVia(f.fetchImpl),
       })
       assert.equal(canary.canaryVerdict(swapped).pass, true)
-      assert.equal(canary.canaryVerdict(swapped, { requireAll: true }).pass, false)
       const printed =
         JSON.stringify(rows) + canary.formatCanaryTable(rows) + canary.formatFailures(top.failing)
       assert.ok(!printed.includes(SECRET) && !printed.includes('canarySECRET'), 'key never printed')
@@ -257,6 +256,7 @@ describe('preflight-provider-canary', () => {
         1,
       )
       assert.equal(await canary.main(['--bogus'], deps), 2)
+      assert.equal(await canary.main(['--require-all'], deps), 2)
       logs.length = 0
       const okDeps = { ...deps, resolveProfiles: () => [profile('beta', 'chat-completions')] }
       assert.equal(await canary.main(['--data-dir', '/nonexistent'], okDeps), 0)
@@ -266,5 +266,17 @@ describe('preflight-provider-canary', () => {
       console.log = origLog
       console.error = origErr
     }
+  })
+})
+
+describe('preflight-provider-canary CLI (real process)', () => {
+  it('rejects the retired --require-all flag with usage exit 2 before any provider call', () => {
+    const r = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/preflight-provider-canary.mjs'), '--require-all'],
+      { encoding: 'utf8', timeout: 15_000, env: { ...process.env, KOVO_DATA_DIR: '/nonexistent' } },
+    )
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /unknown argument: --require-all/)
   })
 })

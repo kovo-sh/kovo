@@ -272,12 +272,11 @@ describe('recall-feeder queue store + CLI', () => {
     assert.ok(!dec.includes('--auto-merge') && !dec.includes('--auto-repair'))
   })
 
-  test('tick flags: --max-concurrent aliases --hard-cap (<= 32); merge modes are exclusive', () => {
+  test('tick flags: --hard-cap (<= 32), --decoupled-merge; retired --max-concurrent / --auto-merge are unknown', () => {
     assert.deepEqual(rf.resolveTickFlags(rf.parseArgs(['tick'])), {
       hardCap: 32,
       decoupledMerge: false,
     })
-    assert.equal(rf.resolveTickFlags(rf.parseArgs(['tick', '--max-concurrent', '8'])).hardCap, 8)
     assert.equal(rf.resolveTickFlags(rf.parseArgs(['tick', '--hard-cap', '12'])).hardCap, 12)
     assert.throws(
       () => rf.parseArgs(['tick', '--hard-cap', '33']),
@@ -287,18 +286,14 @@ describe('recall-feeder queue store + CLI', () => {
       () => rf.parseArgs(['tick', '--min-headroom', '25']),
       (e: Mod) => e.exitCode === 1,
     )
-    const both = rf.parseArgs(['tick', '--hard-cap', '4', '--max-concurrent', '5'])
-    assert.throws(
-      () => rf.resolveTickFlags(both),
-      (e: Mod) => e.exitCode === 1,
-    )
+    for (const retired of [['--max-concurrent', '8'], ['--auto-merge']]) {
+      assert.throws(
+        () => rf.parseArgs(['tick', ...retired]),
+        (e: Mod) => e.exitCode === 1,
+      )
+    }
     const dec = rf.parseArgs(['run', '--decoupled-merge'])
     assert.equal(rf.resolveTickFlags(dec).decoupledMerge, true)
-    const clash = rf.parseArgs(['run', '--decoupled-merge', '--auto-merge'])
-    assert.throws(
-      () => rf.resolveTickFlags(clash),
-      (e: Mod) => e.exitCode === 1,
-    )
   })
 
   test('v1 queue without aimdState defaults to cwnd=32 and persists aimdState after a tick', t => {
@@ -323,6 +318,8 @@ describe('recall-feeder queue store + CLI', () => {
     writeFileSync(prompt, 'x')
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, [FEEDER, ...args, '--queue', q], { encoding: 'utf8' })
+    assert.equal(cli('tick', '--auto-merge').status, 1, 'retired --auto-merge is an unknown option')
+    assert.equal(cli('tick', '--max-concurrent', '8').status, 1, 'retired --max-concurrent alias')
     assert.equal(
       cli('add', '--stream', 's1', '--prompt-file', prompt, '--files', './src/a.ts,src/b/').status,
       0,

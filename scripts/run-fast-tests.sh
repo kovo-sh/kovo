@@ -42,6 +42,7 @@
 #   bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json
 #   bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --shard 1/6
 #   bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --file tests/foo.test.ts
+#   bash scripts/run-fast-tests.sh --files tests/a.test.ts,tests/b.test.ts [--file tests/c.test.ts] [--file-timeout-sec 60]
 #   bash scripts/run-fast-tests.sh --check-only --quarantine tests/QUARANTINE.json [--now YYYY-MM-DD]
 #   bash scripts/run-fast-tests.sh --suites-only --ui-only --quarantine tests/QUARANTINE.json   # tests/ui only
 #   bash scripts/run-fast-tests.sh --suites-only --include-ui --quarantine tests/QUARANTINE.json
@@ -80,6 +81,8 @@ FILES_FROM=""
 UI_MODE="exclude"
 POOL_MODE=0
 PRINT_TIMEOUTS=0
+SCOPED_MODE=0
+SCOPED_ARGS=()
 if [[ "${KOVO_FAST_TESTS_POOL:-0}" == "1" || "${KOVO_FAST_TESTS_POOL:-}" == "true" ]]; then
   POOL_MODE=1
 fi
@@ -99,6 +102,9 @@ while [[ $# -gt 0 ]]; do
     --shard=*) SHARD_SPEC="${1#--shard=}"; shift;;
     --file) ONLY_FILES+=("${2:?--file requires a test file path}"); shift 2;;
     --file=*) ONLY_FILES+=("${1#--file=}"); shift;;
+    --files) SCOPED_MODE=1; IFS=',' read -r -a _kovo_sf <<< "${2:?--files requires f1,f2,...}"; ONLY_FILES+=("${_kovo_sf[@]}"); shift 2;;
+    --file-timeout-sec) SCOPED_ARGS+=(--file-timeout-sec "${2:?--file-timeout-sec requires seconds}"); shift 2;;
+    --concurrency) SCOPED_ARGS+=(--concurrency "${2:?--concurrency requires an integer}"); shift 2;;
     --files-from) FILES_FROM="${2:?--files-from requires a file path}"; shift 2;;
     --files-from=*) FILES_FROM="${1#--files-from=}"; shift;;
     --pool) POOL_MODE=1; shift;;
@@ -125,6 +131,13 @@ if [[ -n "$FILES_FROM" ]]; then
     [[ -n "$_kovo_ff_line" ]] && ONLY_FILES+=("$_kovo_ff_line")
   done < "$FILES_FROM"
   unset _kovo_ff_line
+fi
+
+# Scoped worker mode (--files): only the named files, 2 GB heap, --test-force-exit, <=4 jobs, per-file
+# wall cap (--file-timeout-sec, default 60) and PASS/TEST_FAIL/TEST_TIMEOUT/OPEN_HANDLE_HANG classes.
+if (( SCOPED_MODE == 1 )); then
+  [[ -n "$JOBS_OVERRIDE" ]] && SCOPED_ARGS+=(--concurrency "$JOBS_OVERRIDE")
+  exec node scripts/lib/fast-test-hang-classifier.mts "${SCOPED_ARGS[@]}" "${ONLY_FILES[@]}"
 fi
 
 SHARD_INDEX=""
@@ -786,7 +799,7 @@ if (quarantinePath) {
                 }
                 if (backlogCheckActive && !triageClass) {
                   errors.push(
-                    `${quarantinePath}: kernel/critical suite ${file}${testName ? ` :: ${testName}` : ''} missing required 'triageClass' (run scripts/triage-quarantine.ts)`,
+                    `${quarantinePath}: kernel/critical suite ${file}${testName ? ` :: ${testName}` : ''} missing required 'triageClass'`,
                   )
                 }
                 if (isKernelVerdictTriageClass(triageClass)) {

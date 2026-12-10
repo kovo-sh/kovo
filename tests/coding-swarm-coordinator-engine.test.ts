@@ -580,7 +580,7 @@ describe('coding-swarm-coordinator registration', () => {
   it('the real recall-canary process resolves `coordinator` through the shared alias table', async () => {
     const canary = await spawnNode([
       'scripts/recall-canary.mjs',
-      '--engine',
+      '--engines',
       'coordinator',
       '--host',
       'local',

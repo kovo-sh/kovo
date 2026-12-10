@@ -1,13 +1,9 @@
 /**
  * Quirk-kit Rung-1 pins (zero-LLM matrix v2, Wave 0): covering-array certificate, open-FN ratchet, signature-locked
- * shrinker, non-vacuous clean gate, and the replay CLI spawned as a real process against a temp cell registry.
+ * shrinker, and non-vacuous clean gate.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import {
   NOT_APPLICABLE,
   generateCoveringArray,
@@ -322,74 +318,5 @@ describe('non-vacuous clean verdict', () => {
       () => assertNonVacuousCleanVerdict({ ...clean, polarity: 'vuln' }, truth),
       /VACUOUS-CLEAN/,
     )
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Replay CLI (real process)
-// ---------------------------------------------------------------------------------------------------------------------
-
-const SCRIPT = resolve('scripts/replay-quirk-cell.mts')
-const REGISTRY_SRC = `
-const MASKED = ${JSON.stringify(MASKED)}
-const plantedRun = ${plantedRun.toString()}
-const wrap = (cellId, polarity) => input => {
-  input.trace('seed=' + input.seed.toString(16) + ' quirks=' + input.quirks.join(','))
-  const s = plantedRun(input)
-  return { ...s, cellId, polarity, round1Confirmed: s.confirmed, adjudicator: 'kernel' }
-}
-export const quirkCells = {
-  'planted:vuln': { polarity: 'vuln', quirks: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'], knobs: { depth: 9 }, knobFloors: { depth: 0 }, run: wrap('planted:vuln', 'vuln') },
-  'planted:crash': { polarity: 'vuln', quirks: ['q3'], knobs: {}, knobFloors: {}, run: wrap('planted:crash', 'vuln') },
-  'planted:clean': { polarity: 'clean', quirks: ['q1'], knobs: {}, knobFloors: {}, run: input => ({ ...wrap('planted:clean', 'clean')(input), confirmed: false, round1Confirmed: false, reasonCode: 'denied' }) },
-}
-`
-
-describe('replay-quirk-cell CLI', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'quirk-replay-'))
-  after(() => rmSync(dir, { recursive: true, force: true }))
-  const registry = join(dir, 'cells.mts')
-  writeFileSync(registry, REGISTRY_SRC.replace('function plantedRun(cx)', 'function (cx)'))
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [SCRIPT, '--registry', registry, ...args], {
-      encoding: 'utf8',
-      timeout: 10_000,
-    })
-
-  it('reproduces, shrinks, traces, and emits a corpus entry for a vulnerable cell', () => {
-    const corpus = join(dir, 'corpus.json')
-    const r = run(
-      '--cell',
-      'planted:vuln',
-      '--seed',
-      '0x2A',
-      '--shrink',
-      '--trace',
-      '--json',
-      '--emit-corpus',
-      corpus,
-    )
-    assert.equal(r.status, 1, r.stderr)
-    assert.ok(r.stdout.length > 0, r.stderr)
-    const report = JSON.parse(r.stdout)
-    assert.equal(report.seedHex, '0x2a')
-    assert.equal(report.reproduced, true)
-    assert.deepEqual(report.shrink.minimal, { quirks: ['q2', 'q4', 'q5'], knobs: { depth: 3 } })
-    assert.match(r.stderr, /\[trace\] seed=2a quirks=q1,q2,q3,q4,q5,q6/)
-    const entry = JSON.parse(readFileSync(corpus, 'utf8'))
-    assert.deepEqual(entry.signature, MASKED)
-    assert.deepEqual(entry.minimal.quirks, ['q2', 'q4', 'q5'])
-  })
-
-  it('exits 0 with human output when a clean cell is rejected, 2 on usage errors, and 3 when the cell crashes', () => {
-    const ok = run('--cell', 'planted:clean', '--seed', 'ff')
-    assert.equal(ok.status, 0, ok.stderr)
-    assert.match(ok.stdout, /outcome matches polarity/)
-    assert.equal(run('--cell', 'nope', '--seed', '1').status, 2)
-    assert.equal(run('--cell', 'planted:clean', '--seed', 'zz').status, 2)
-    assert.equal(run('--cell', 'planted:clean', '--seed', '1', '--bogus').status, 2)
-    const crash = run('--cell', 'planted:crash', '--seed', '1')
-    assert.equal(crash.status, 3)
-    assert.match(crash.stderr, /cell crashed: Error: synthetic stage timeout/)
   })
 })

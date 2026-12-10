@@ -228,7 +228,7 @@ const intOrNull = v => (Number.isInteger(v) ? v : null)
 /**
  * Structured provider preflight summary from `preflight-provider-canary.mjs --json` stdout (pretty-printed, maybe
  * surrounded by log lines), parsed ONLY through the typed `parsePreflightResult` (`kovo.preflight-canary/v1`):
- * `{ code, verdict: 'PASS'|'FAIL'|null, parseError, reason, requireAll, error, providers[] }`. `verdict` is null
+ * `{ code, verdict: 'PASS'|'FAIL'|null, parseError, reason, error, providers[] }`. `verdict` is null
  * exactly when the typed parser rejected the output, and then `parseError` carries its stable code — the caller
  * fails closed on any non-PASS verdict. Per-provider rows keep code-shaped fields and numbers only.
  */
@@ -240,7 +240,6 @@ export function parsePreflightReport({ code, stdout, error } = {}) {
     verdict: report?.verdict ?? null,
     parseError: parsed.ok ? null : parsed.error,
     reason: codeOrNull(report?.reason),
-    requireAll: typeof report?.requireAll === 'boolean' ? report.requireAll : null,
     error: codeOrNull(error),
     providers: (report?.providers ?? []).map(r => ({
       provider: codeOrNull(r.provider),

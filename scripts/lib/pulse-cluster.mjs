@@ -40,7 +40,7 @@ import * as warmFarmTopology from './warm-farm-topology.mjs'
 export const LIVENESS_PROC_RE = new RegExp(
   [
     'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|recall-feeder|remote-exec',
-    'kovo-redblue|kernel-redblue-loop|kovo-bench|benchmark-(realistic|recall|reason)|floor-repeat|oss-dogfood-vm',
+    'kernel-redblue-loop|kovo-bench|benchmark-realistic|oss-dogfood-vm',
   ].join('|'),
 )
 

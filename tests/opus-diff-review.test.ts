@@ -15,7 +15,6 @@ import { withEnv } from './helpers/with-env.ts'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'opus-diff-review.mjs')
 const MERGE_SCRIPT = join(REPO_ROOT, 'scripts', 'merge-batch.mjs')
-const WAVE_SCRIPT = join(REPO_ROOT, 'scripts', 'wave-post-review.mjs')
 const R7_RUNTIME_FILE = 'src/server/runtime/sandbox/worker-backend-mounts.ts'
 const R7_DISCOVERY_FILE = 'src/server/discovery/providers/phase0/foo.ts'
 const odr = await import(pathToFileURL(SCRIPT).href)
@@ -194,7 +193,7 @@ describe('opus-diff-review CLI', () => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
     const reviewer = installReviewerShims(env)
-    const r = env.run('crash', ['--model', 'opus'], reviewer.env)
+    const r = env.run('crash', [], reviewer.env)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
     assert.equal(r.out.reason, 'reviewer exit 3')
@@ -203,12 +202,8 @@ describe('opus-diff-review CLI', () => {
     assert.equal(reviewer.usedCodex(), false)
   })
 
-  test('--model accepts only opus', () => {
-    assert.equal(odr.parseArgs(['--base', 'sha', '--model=opus']).model, 'opus')
-    assert.equal(odr.parseArgs(['--base', 'sha']).model, 'opus')
-    for (const model of ['sol-fast', 'sol', 'codex']) {
-      assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', model]), /--model must be opus/)
-    }
+  test('--model is not a flag: the reviewer model is pinned', () => {
+    assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', 'opus']), /unknown argument: --model/)
   })
   test('pure test/docs diff fast-skips without invoking the reviewer', (t) => {
     const env = setup(t)
@@ -493,30 +488,6 @@ describe('opus-diff-review shared review queue', () => {
     }
   })
 
-  test('wave-post-review -> opus-diff-review -> wave-post-review share one --queue-file and keep both histories', (t) => {
-    const env = setup(t)
-    env.commit({ 'scripts/kernel-manifest.json': '{"version":1,"files":[]}\n', 'src/feature.ts': 'export const f = 1\n' }, 'feature')
-    const wave = () => {
-      const r = spawnSync(process.execPath, [WAVE_SCRIPT, '--base', env.base, '--root', env.repo, '--queue-file', env.queueFile, '--json'], {
-        encoding: 'utf8', env: { ...GIT_ENV, KOVO_WAVE_REVIEW_DISPATCH_CMD: 'true', KOVO_WAVE_REVIEW_WORK_DIR: env.aux },
-      })
-      assert.equal(r.status, 0, r.stderr)
-      return JSON.parse(r.stdout.trim())
-    }
-    assert.equal(wave().status, 'INCOMPLETE')
-    const r = env.run('p1')
-    assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.out.verdict, 'PASS')
-    assert.doesNotMatch(r.stderr, /refusing/)
-    let q = readJson(env.queueFile)
-    assert.equal(q.version, 1)
-    assert.equal(q.waves.length, 1, 'opus-diff-review preserved the wave written first')
-    assert.deepEqual(q.entries.map((e: { type: string }) => e.type), ['P1_FINDING', 'P1_FINDING'])
-    wave()
-    q = readJson(env.queueFile)
-    assert.equal(q.waves.length, 2)
-    assert.equal(q.entries.length, 2, 'wave-post-review preserved the gate entries')
-  })
 })
 
 describe('opus-diff-review prompt budget', () => {

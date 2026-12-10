@@ -123,11 +123,11 @@ Worker IPC (`/kovo-ipc`), staged repositories (`/repos`), and verification RPC s
 
 ## End-to-end Compose smoke test
 
-Verify a local build against `docker-proxy` and `kovo-worker:v4` on an isolated Compose project:
+Verify a local build in the exact `docker-compose.yml` topology (`docker-proxy` sidecar, `kovo-worker:v4` sibling workers, scratch volume subpaths):
 
 ```sh
 docker build -t kovo:local --build-arg KOVO_WORKER_IMAGE=kovo-worker:v4 .
-newgrp docker -c 'bash scripts/docker-compose-smoke.sh'
+newgrp docker -c 'bash scripts/docker-prod-smoke.sh --kovo-image kovo:local --worker-image kovo-worker:v4'
 ```
 
 ## Releasing a versioned tag (human-approved)

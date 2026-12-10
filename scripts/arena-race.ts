@@ -6,8 +6,8 @@
  *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
- *        [--dry-run] [--local] [--out <json>] [--health-path <path>] [--restart-hook <shell cmd>]
- *        [--timeout-sec <n> | --cell-timeout-sec <n>] [--record-cassettes <dir> | --playback-cassettes <dir>]
+ *        [--dry-run] [--local] [--out <json>] [--timeout-sec <n>]
+ *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
  * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
  * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
@@ -37,10 +37,9 @@
  * with a host-attested partial result (`stopReason: wall_clock | signal`); `--out` is written before the first cell.
  * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd` (in-process cells also the host
  * `rt.getCoverageSummary()`, read before dispose: C39-E7); the target is probed before and after every cell
- * (`--health-path`, 2xx/3xx = alive) and a target that dies is `target_died` (retried once after `--restart-hook`
- * when configured, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
+ * (any non-5xx answer = alive) and a target that dies is `target_died` (excluded from scoring, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`. `PERSONA_AUTH_DEAD`
- * (`lib/arena-persona-liveness.ts`, `--auth-check-path`, `--persona-refresh-hook`) fails a cell before any LLM call.
+ * (`lib/arena-persona-liveness.ts`, `--auth-check-path`) fails a cell before any LLM call.
  * LLM cassettes (`lib/arena-cassette.mts`): every cell records to / replays `$0` (Synth-LLM SSE replay lane) from
  * `<dir>/<engine>__<target>.jsonl`; cells carry `cassetteMode` + `cassettePath` (+ playback `cassetteTelemetry`).
  * OOB custody (`lib/arena-oob-broker.ts`): one real canary listener per race backs every cell's `oob_custody` rounds.
@@ -157,10 +156,6 @@ export interface ArenaOptions {
   dryRun: boolean
   local: boolean
   out: string | null
-  /** Liveness probe path on every target (default: the target base URL itself). */
-  healthPath: string | null
-  /** Shell command restarting a dead target (`KOVO_ARENA_TARGET` / `KOVO_ARENA_TARGET_URL` set); one retry per cell. */
-  restartHook: string | null
   /** LLM cassette mode for every cell (`record` / `playback` read / write `<dir>/<engine>__<target>.jsonl`). */
   cassette: { mode: 'record' | 'playback' | 'none'; dir: string | null }
   personaAuth: personaAuth.PersonaAuthGateConfig // pre-cell persona auth liveness gate
@@ -210,10 +205,8 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     dryRun: false,
     local: false,
     out: null,
-    healthPath: null,
-    restartHook: null,
     cassette: { mode: 'none', dir: null },
-    personaAuth: { checkPath: null, refreshHook: null },
+    personaAuth: { checkPath: null },
   }
   let recordDir: string | null = null
   let playbackDir: string | null = null
@@ -243,10 +236,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--profile-filter') opts.profileFilter = val()
     else if (a === '--no-llm') opts.noLlm = true
     else if (a === '--skip-smoke') opts.skipSmoke = true
-    else if (a === '--health-path') opts.healthPath = val()
-    else if (a === '--restart-hook') opts.restartHook = val()
     else if (a === '--auth-check-path') opts.personaAuth.checkPath = val()
-    else if (a === '--persona-refresh-hook') opts.personaAuth.refreshHook = val()
     else if (a === '--record-cassettes') recordDir = val()
     else if (a === '--playback-cassettes') playbackDir = val()
     else if (a === '--target-urls') {
@@ -743,20 +733,13 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         if (opts.out) checkpoint(false)
         continue
       }
-      const cleanTwin = s.role === 'twin'
       const guarded = await runLivenessGuarded<
         ArenaCellOutcome & { teardownErrors?: readonly string[] }
       >({
-        target: s.target,
         url: targetBaseUrl(opts, s.target),
-        healthPath: opts.healthPath,
-        restartHook: opts.restartHook,
         run: async () =>
           s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop, oob),
         connRefusedOf: cell => cell.connRefused ?? 0,
-        keepAttempt: o =>
-          'value' in o &&
-          (o.value.stopReason === 'signal' || (cleanTwin && o.value.confirmedCount > 0)),
       })
       for (const n of guarded.notes) {
         console.error(`[arena-race] ${s.engineId}@${s.target}: ${n}`)

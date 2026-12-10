@@ -18,20 +18,18 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import {
-  DEFAULT_AGENTIC_WORKER_CONCURRENCY,
-  DEFAULT_NO_LLM_WORKER_CONCURRENCY,
-  defaultWorkerConcurrency,
-  MAX_RUN_WORKER_CONCURRENCY,
-  resolveWorkerConcurrency,
-} from '../scripts/benchmark-env.ts'
-import {
   cellKeys,
   concurrencyMeta,
   DEFAULT_AGENT_REQUEST_BUDGET,
+  DEFAULT_AGENTIC_WORKER_CONCURRENCY,
   DEFAULT_FLOOR_REQUEST_BUDGET,
   DEFAULT_MAX_RPS,
+  DEFAULT_NO_LLM_WORKER_CONCURRENCY,
   defaultRequestBudgets,
+  defaultWorkerConcurrency,
+  MAX_RUN_WORKER_CONCURRENCY,
   parseRealisticArgs,
+  resolveWorkerConcurrency,
   runWorkerConcurrency,
   shouldIsolateDataDir,
   summarizeLeadFunnel,
@@ -443,16 +441,11 @@ describe('Phase-A / Phase-B request budget split', () => {
     assert.equal(flags.agentRequestBudget, 2_400)
     assert.equal(flags.totalRequestBudget, 3_300)
 
-    const alias = parseRealisticArgs([
-      '--floor-request-budget', '900',
-      '--agent-request-budget', '2400',
-      '--total-request-budget', '5000',
-    ], {})
-    assert.equal(alias.totalRequestBudget, 5_000, '--total-request-budget stays as an alias')
-
-    assert.throws(() => parseRealisticArgs([
-      '--budget-requests', '5000', '--total-request-budget', '4000',
-    ], {}), /either --budget-requests or --total-request-budget/)
+    assert.throws(
+      () => parseRealisticArgs(['--total-request-budget', '5000'], {}),
+      /unknown flag --total-request-budget/,
+      'the --total-request-budget alias is retired: --budget-requests is the one flag',
+    )
 
     const env = parseRealisticArgs([], {
       KOVO_FLOOR_REQUEST_BUDGET: '700',

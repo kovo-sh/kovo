@@ -15,12 +15,13 @@
  * P0-free shard verdicts are cached content-addressed (unchanged subsystems skip review next round), and a round
  * that follows a BLOCK re-reviews only the delta diff plus the prior P0 list (stateful delta re-review).
  *
- * Review queue (shared with scripts/wave-post-review.mjs): `{ version: 1, entries: [...], waves: [...] }`. Both
- * tools read, normalize, and preserve BOTH arrays through updateReviewQueue (lock + atomic rename + bounded
- * history); legacy bare arrays and partial objects are normalized, corrupt files are never overwritten.
+ * Review queue: `{ version: 1, entries: [...], waves: [...] }` (`waves` is the legacy history written by the
+ * retired wave-post-review tool). This gate reads, normalizes, and preserves BOTH arrays through
+ * updateReviewQueue (lock + atomic rename + bounded history); legacy bare arrays and partial objects are
+ * normalized, corrupt files are never overwritten.
  *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
- *          [--model opus] [--stall-sec 300] [--queue-file <path>] [--json]
+ *          [--stall-sec 300] [--queue-file <path>] [--json]
  * Env:   KOVO_OPUS_REVIEW_CMD     hermetic stub run via `bash -c` instead of `claude` (gets
  *                                KOVO_REVIEW_PROMPT_FILE / KOVO_REVIEW_BASE / KOVO_REVIEW_HEAD /
  *                                KOVO_REVIEW_SHARD=<i>/<n>), once per shard
@@ -98,7 +99,7 @@ const VERDICT_SHAPE =
   '{"verdict":"PASS"|"BLOCK","findings":[{"severity":"P0"|"P1",' +
   `"ruleId":"${SEAM_RULE_IDS[0]}".."${SEAM_RULE_IDS.at(-1)}","file":"repo/relative/path","line":123,` +
   '"edge":"optional caller->callee edge","proof":"concise proof"}]}'
-/** Bounded audit history kept in the queue file (`entries` from this gate, `waves` from wave-post-review). */
+/** Bounded audit history kept in the queue file (`entries` from this gate, legacy `waves` history). */
 export const QUEUE_MAX_ENTRIES = 500
 export const QUEUE_MAX_WAVES = 200
 export const QUEUE_VERSION = 1
@@ -118,7 +119,7 @@ const QUEUE_LOCK_WAIT_MS = 2_000
 const QUEUE_LOCK_STALE_MS = 30_000
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
-         [--model opus] [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
+         [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
 
 8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}).
 Exit 0 PASS / DEGRADED_ASYNC,
@@ -380,7 +381,7 @@ export class ReviewQueueFormatError extends Error {}
 
 /**
  * Normalize any on-disk review-queue value to the canonical `{ version: 1, entries, waves }` shape shared by
- * opus-diff-review (`entries`) and wave-post-review (`waves`). Legacy bare arrays are `entries`; a partial
+ * opus-diff-review (`entries`) and the legacy `waves` history. Legacy bare arrays are `entries`; a partial
  * `{ entries }` / `{ waves }` gains the missing array. Throws ReviewQueueFormatError for non-object values or
  * non-array `entries` / `waves` (never guessed into an empty history).
  */
@@ -679,7 +680,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', model: 'opus', json: false, help: false,
+    queueFile: '', json: false, help: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -690,10 +691,6 @@ export function parseArgs(argv) {
     else if (flag === '--head') o.head = val()
     else if (flag === '--cwd') o.cwd = resolve(val())
     else if (flag === '--queue-file') o.queueFile = resolve(val())
-    else if (flag === '--model') {
-      o.model = val()
-      if (o.model !== 'opus') throw new Error('--model must be opus')
-    }
     else if (flag === '--timeout-sec') {
       o.timeoutSec = Number(val())
       if (!Number.isFinite(o.timeoutSec) || o.timeoutSec <= 0) throw new Error('--timeout-sec must be a positive number')
@@ -724,7 +721,7 @@ async function main(argv) {
   let r
   const { base, head, cwd, timeoutSec, stallSec } = o
   try {
-    r = await runReview({ base, head, cwd, timeoutSec, stallSec, model: o.model, queueFile: o.queueFile || defaultQueueFile() })
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile() })
   } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2

@@ -5,8 +5,7 @@
  *   node scripts/recall-canary.mjs [flags]   (see USAGE; `--no-repo` = black-box race, no /repos mount)
  *   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>   (worker side)
  *
- * Engines: `--engines <csv>` (default `coordinator`) or the fast single-engine preset `--engine <coordinator>`
- * (1 engine x vuln + twin = 2 cells, `--timeout-sec` defaults to 120). Short aliases resolve to
+ * Engines: `--engines <csv>` (default `coordinator`; one engine = vuln + twin = 2 cells). Short aliases resolve to
  * `coding-swarm-<alias>`; only the selected engines are raced, collected, scored and gated.
  * Target header: `loadTargetManifest` (lib) reads the air-gapped foundry manifest
  * `<foundry>/scripts/oss-dogfood/targets/<target>.manifest.json`, overridden by `kovo.target.*` labels from
@@ -82,16 +81,13 @@ export const CANARY_DEFAULTS = Object.freeze({
   remoteFoundry: '~/guardian-lab/foundry',
 })
 export const TWIN_SUFFIX = '-clean'
-/** `--engine <alias>` fast single-engine canary: default per-cell timeout (vuln + twin = 2 cells). */
-export const FAST_CANARY_TIMEOUT_SEC = 120
 /** Short engine alias (`coordinator`) -> arena engine id (shared with arena-race). */
 export { ENGINE_ALIASES, resolveEngineAlias }
 /** Rejection tuples rendered per engine in the TOP_3_REJECTS column (the JSON keeps every tuple). */
 export const TABLE_REJECT_COLUMNS = 3
 export const USAGE_EXIT_CODE = 2
 export const USAGE = `Usage: node scripts/recall-canary.mjs [--target <app>] [--host <ssh-host|local>]
-    [--engine <coordinator> | --engines <csv>]
-    [--timeout-sec <s>] [--budget-usd <usd>] [--include-clean-twin|--no-clean-twin] [--no-repo]
+    [--engines <csv>] [--timeout-sec <s>] [--budget-usd <usd>] [--no-clean-twin] [--no-repo]
     [--record-cassettes [<dir>]|--no-record-cassettes|--playback-cassettes <dir>] [--foundry-dir <dir>]
     [--target-labels <labels.json>] [--remote-repo <dir>] [--remote-foundry-dir <dir>] [--out <canary.json>] [--dry-run] [--no-sync-remote]
   node scripts/recall-canary.mjs collect --transcripts <dir> --engines <csv> --targets <csv>`
@@ -175,7 +171,6 @@ export function parseCanaryArgs(argv) {
         '--target': 'target',
         '--host': 'host',
         '--engines': 'engines',
-        '--engine': 'engine',
         '--timeout-sec': 'timeoutSec',
         '--budget-usd': 'budgetUsd',
         '--foundry-dir': 'foundryDir',
@@ -187,7 +182,6 @@ export function parseCanaryArgs(argv) {
         '--run-id': 'runId',
       },
       bools: {
-        '--include-clean-twin': ['includeCleanTwin', true],
         '--no-clean-twin': ['includeCleanTwin', false],
         '--no-record-cassettes': ['recordCassettes', false],
         '--dry-run': ['dryRun', true],
@@ -199,7 +193,6 @@ export function parseCanaryArgs(argv) {
     {
       ...CANARY_DEFAULTS,
       engines: null,
-      engine: null,
       timeoutSec: null,
       includeCleanTwin: true,
       recordCassettes: true,
@@ -215,15 +208,8 @@ export function parseCanaryArgs(argv) {
   if (opts.help) return opts
   if (opts.runId !== null && !NAME_RE.test(opts.runId))
     throw new CanaryUsageError('invalid --run-id')
-  if (opts.engine !== null && opts.engines !== null)
-    throw new CanaryUsageError('--engine and --engines are mutually exclusive')
-  const engines =
-    opts.engine !== null
-      ? [opts.engine]
-      : opts.engines === null
-        ? [...CANARY_DEFAULTS.engines]
-        : csv(opts.engines)
-  opts.timeoutSec ??= opts.engine !== null ? FAST_CANARY_TIMEOUT_SEC : CANARY_DEFAULTS.timeoutSec
+  const engines = opts.engines === null ? [...CANARY_DEFAULTS.engines] : csv(opts.engines)
+  opts.timeoutSec ??= CANARY_DEFAULTS.timeoutSec
   if (opts.playbackCassettesDir !== null) {
     opts.playbackCassettesDir = resolve(opts.playbackCassettesDir)
     opts.recordCassettes = false

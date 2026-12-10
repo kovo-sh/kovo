@@ -1,8 +1,8 @@
 /**
- * Tenant custody & scheduling-lattice contract (C20 W0): per-tenant custody lease (FIFO, deadlock-free multi-key,
- * abort/throw release; legacy until C47-MWPI W2-S2 deletes it), attested persona multi-membership attribution in the `flow_canary` adjudicator (same-tenant
- * clean twins reject, true cross-tenant header swaps confirm), and scheduling-artifact reject codes moved out of `refuted` (never poison the escrow, never
- * admitted as leads).
+ * Tenancy membership & scheduling-lattice contract (C20 W0): attested persona multi-membership attribution in the
+ * `flow_canary` adjudicator (same-tenant clean twins reject, true cross-tenant header swaps confirm), and
+ * scheduling-artifact reject codes moved out of `refuted` (never poison the escrow, never admitted as leads). The
+ * per-tenant custody lease is deleted (C47-MWPI W2-S2): verify windows hold the run's `OriginQuiesceBarrier`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -18,11 +18,6 @@ import {
   type V11FlowCanaryClaim,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
-  canonicalTenantCustodyKeys,
-  createTenantCustodyLease,
-  type TenantCustodyLease,
-} from '../src/server/verify/inline/tenant-custody-lease.ts'
-import {
   evaluateLeadAdmission,
   type LeadCandidate,
 } from '../src/server/verify/leads/lead-admission.ts'
@@ -36,154 +31,6 @@ import {
   isClassifiedRejectCode,
   isHardDropRejectClass,
 } from '../src/server/verify/leads/reject-lattice.ts'
-
-const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
-
-/** Hold `keys` for `fn` (released on success, throw, or abort). */
-async function withTenantCustodyLease<T>(
-  lease: TenantCustodyLease,
-  keys: readonly string[],
-  fn: () => Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  const release = await lease.acquire(keys, signal)
-  try {
-    return await fn()
-  } finally {
-    release()
-  }
-}
-
-/** Behavioral free-check: true iff every key is grantable right now (the probe releases what it took). */
-async function grantsNow(lease: TenantCustodyLease, keys: readonly string[]): Promise<boolean> {
-  const ac = new AbortController()
-  const probe = lease.acquire(keys, ac.signal).then(
-    release => {
-      release()
-      return true
-    },
-    () => false,
-  )
-  await tick()
-  await tick()
-  ac.abort()
-  return probe
-}
-
-// ------------------------------------------------------------------------------------------------
-// Per-tenant custody lease
-// ------------------------------------------------------------------------------------------------
-
-test('custody lease serializes overlapping victim-tenant windows in FIFO order', async () => {
-  const lease = createTenantCustodyLease()
-  const log: string[] = []
-  const window = (name: string, keys: readonly string[]) =>
-    withTenantCustodyLease(lease, keys, async () => {
-      log.push(`${name}:seed`)
-      await tick()
-      log.push(`${name}:probe`)
-      await tick()
-      log.push(`${name}:anon`)
-    })
-  await Promise.all([
-    window('w1', ['tenant-a']),
-    window('w2', ['tenant-a']),
-    window('w3', ['tenant-a']),
-  ])
-  assert.deepEqual(log, [
-    'w1:seed',
-    'w1:probe',
-    'w1:anon',
-    'w2:seed',
-    'w2:probe',
-    'w2:anon',
-    'w3:seed',
-    'w3:probe',
-    'w3:anon',
-  ])
-  assert.equal(await grantsNow(lease, ['tenant-a']), true, 'the last window released tenant-a')
-})
-
-test('custody lease: disjoint tenants run concurrently; key order never deadlocks (["a","b"] vs ["b","a"])', async () => {
-  assert.deepEqual(canonicalTenantCustodyKeys(['b', ' a ', 'b', '', 'a']), ['a', 'b'])
-  const lease = createTenantCustodyLease()
-  const relA = await lease.acquire(['tenant-a'])
-  const relB = await lease.acquire(['tenant-b'])
-  assert.equal(await grantsNow(lease, ['tenant-a']), false, 'tenant-a is held exclusively')
-  assert.equal(await grantsNow(lease, ['tenant-b']), false, 'tenant-b is held exclusively')
-  assert.equal(await grantsNow(lease, ['tenant-c']), true, 'an unrelated tenant is never blocked')
-  // FIFO hand-off: queued waiters on tenant-a are granted strictly in arrival order.
-  const granted: string[] = []
-  const queued = ['q1', 'q2', 'q3'].map(name =>
-    lease.acquire(['tenant-a']).then(release => {
-      granted.push(name)
-      release()
-    }),
-  )
-  await tick()
-  assert.deepEqual(granted, [], 'no waiter is granted while tenant-a is held')
-  relA()
-  relA() // idempotent: a second release never hands tenant-a to a second holder
-  await Promise.all(queued)
-  assert.deepEqual(granted, ['q1', 'q2', 'q3'])
-  relB()
-  assert.equal(await grantsNow(lease, ['tenant-a', 'tenant-b']), true)
-
-  const order: string[] = []
-  const runs: Promise<void>[] = []
-  for (let i = 0; i < 20; i++) {
-    const keys = i % 2 === 0 ? ['a', 'b'] : ['b', 'a']
-    runs.push(
-      withTenantCustodyLease(lease, keys, async () => {
-        order.push(`in${i}`)
-        await tick()
-        order.push(`out${i}`)
-      }),
-    )
-  }
-  await Promise.race([
-    Promise.all(runs),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('deadlock')), 1000)),
-  ])
-  for (let i = 0; i < 20; i++) {
-    assert.equal(order[2 * i], `in${i}`, 'FIFO and mutually exclusive')
-    assert.equal(order[2 * i + 1], `out${i}`)
-  }
-  assert.equal(await grantsNow(lease, ['a', 'b']), true)
-})
-
-test('custody lease releases on throw and on abort (aborted waiter leaves the queue, held keys are freed)', async () => {
-  const lease = createTenantCustodyLease()
-  await assert.rejects(
-    withTenantCustodyLease(lease, ['a'], async () => {
-      throw new Error('boom')
-    }),
-    /boom/,
-  )
-  assert.equal(await grantsNow(lease, ['a']), true, 'a throwing window releases its keys')
-
-  // Waiter holding `a` and queued on `b` aborts: it releases `a` and never takes `b`.
-  const holdB = await lease.acquire(['b'])
-  const ac = new AbortController()
-  const waiting = lease.acquire(['a', 'b'], ac.signal)
-  await tick()
-  const third: string[] = []
-  const thirdRun = withTenantCustodyLease(lease, ['a'], async () => {
-    third.push('ran')
-  })
-  ac.abort()
-  await assert.rejects(waiting, (err: unknown) => (err as { name?: string }).name === 'AbortError')
-  await thirdRun
-  assert.deepEqual(third, ['ran'])
-  assert.equal(await grantsNow(lease, ['b']), false, 'the aborted waiter never took b')
-  holdB()
-  assert.equal(await grantsNow(lease, ['a', 'b']), true)
-
-  const pre = new AbortController()
-  pre.abort()
-  await assert.rejects(lease.acquire(['a'], pre.signal))
-  assert.equal(await grantsNow(lease, ['a']), true)
-})
 
 // ------------------------------------------------------------------------------------------------
 // Attested persona multi-membership (flow_canary)

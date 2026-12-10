@@ -36,7 +36,7 @@ interface MemCapModule {
   WORKERS_SLICE: string
   OOM_EXIT_CODE: number
   parseMemSize(v: unknown): number | null
-  resolveMemCapConfig(flags: { memMax?: string; memTier?: string }, env: Record<string, string | undefined>): MemCapConfig
+  resolveMemCapConfig(flags: { memTier?: string }, env: Record<string, string | undefined>): MemCapConfig
   probeSystemdScope(a: { config: MemCapConfig; run: Run; platform?: string; apply?: boolean }): Record<string, unknown>
   buildUnitName(a: { branch?: string | null; worktree?: string; now?: number; pid?: number; role?: string }): string
   buildScopeArgs(a: { unit: string; config: MemCapConfig; command: string; args: string[] }): string[]
@@ -69,7 +69,7 @@ function tmp(prefix: string): string {
   return d
 }
 
-const cfg = (flags: { memMax?: string; memTier?: string } = {}, env: Record<string, string> = {}) =>
+const cfg = (flags: { memTier?: string } = {}, env: Record<string, string> = {}) =>
   mc.resolveMemCapConfig(flags, { KOVO_WORKER_MEM_CAP: '1', NODE_TEST_CONTEXT: 'x', ...env })
 
 describe('worker-memcap: sizes and flag/env precedence', () => {
@@ -92,14 +92,13 @@ describe('worker-memcap: sizes and flag/env precedence', () => {
     assert.equal(cfg({}, { KOVO_POOL_NODE: 'kovo-worker-1' }).sliceMaxBytes, 56 * G)
   })
 
-  it('--mem-max > --mem-tier heavy > KOVO_WORKER_MEM_MAX > default; KOVO_WORKERS_MEM_MAX sets the slice', () => {
+  it('--mem-tier heavy > KOVO_WORKER_MEM_MAX > default; KOVO_WORKERS_MEM_MAX sets the slice', () => {
     const env = { KOVO_WORKER_MEM_MAX: '16G', KOVO_WORKERS_MEM_MAX: '48G' }
     assert.equal(cfg({}, env).memMaxBytes, 16 * G)
     assert.equal(cfg({}, env).source, 'KOVO_WORKER_MEM_MAX')
     assert.equal(cfg({ memTier: 'heavy' }, env).memMaxBytes, 32 * G)
     assert.equal(cfg({ memTier: 'standard' }, env).memMaxBytes, 16 * G)
-    assert.equal(cfg({ memMax: '4G', memTier: 'heavy' }, env).memMaxBytes, 4 * G)
-    assert.equal(cfg({ memMax: '4G', memTier: 'heavy' }, env).source, '--mem-max')
+    assert.equal(cfg({ memTier: 'heavy' }, env).source, '--mem-tier heavy')
     assert.equal(cfg({}, env).sliceMaxBytes, 48 * G)
     assert.equal(cfg({}, env).sliceMaxExplicit, true)
   })
@@ -115,14 +114,12 @@ describe('worker-memcap: sizes and flag/env precedence', () => {
   })
 
   it('invalid sizes / tiers throw; the CLI parser maps them to usage errors', () => {
-    assert.throws(() => cfg({ memMax: 'lots' }), /invalid --mem-max "lots"/)
     assert.throws(() => cfg({}, { KOVO_WORKER_MEM_MAX: '12X' }), /invalid KOVO_WORKER_MEM_MAX/)
     assert.throws(() => cfg({}, { KOVO_WORKERS_MEM_MAX: 'nope' }), /invalid KOVO_WORKERS_MEM_MAX/)
     assert.throws(() => cfg({ memTier: 'huge' }), /invalid --mem-tier/)
-    const ok = dw.parseArgs(['--prompt', 'x', '--mem-max', '8G', '--mem-tier=heavy'])
-    assert.equal(ok.memMax, '8G')
+    const ok = dw.parseArgs(['--prompt', 'x', '--mem-tier=heavy'])
     assert.equal(ok.memTier, 'heavy')
-    assert.throws(() => dw.parseArgs(['--prompt', 'x', '--mem-max', '0']), (e: Error) => e instanceof dw.DispatchUsageError)
+    assert.throws(() => dw.parseArgs(['--prompt', 'x', '--mem-max', '8G']), (e: Error) => e instanceof dw.DispatchUsageError)
     assert.throws(() => dw.parseArgs(['--prompt', 'x', '--mem-tier', 'xl']), (e: Error) => e instanceof dw.DispatchUsageError && /--mem-tier/.test(e.message))
   })
 })
@@ -432,15 +429,15 @@ describe('worker-memcap: dispatch-worker CLI with fake systemd', { skip: process
 
   it('--dry-run prints the exact systemd-run wrapper and never mutates the slice or spawns', () => {
     const f = makeFakes()
-    const r = runCli(f, ['--dry-run', '--worktree', worktree(), '--prompt', 'x', '--mem-tier', 'heavy', '--mem-max', '20G'], { KOVO_WORKER_MEM_MAX: '8G' })
+    const r = runCli(f, ['--dry-run', '--worktree', worktree(), '--prompt', 'x', '--mem-tier', 'heavy'], { KOVO_WORKER_MEM_MAX: '8G' })
     assert.equal(r.status, 0, r.stderr)
     const plan = JSON.parse(r.stdout) as { memCap: { enabled: boolean; command: string; args: string[]; memMax: string; source: string; sliceNeedsSet: boolean }; command: string }
     assert.equal(plan.memCap.enabled, true)
-    assert.equal(plan.memCap.memMax, '20G')
-    assert.equal(plan.memCap.source, '--mem-max')
+    assert.equal(plan.memCap.memMax, '32G')
+    assert.equal(plan.memCap.source, '--mem-tier heavy')
     assert.equal(plan.memCap.sliceNeedsSet, true)
     assert.equal(plan.memCap.command, 'systemd-run')
-    assert.ok(plan.memCap.args.includes(`MemoryMax=${20 * G}`))
+    assert.ok(plan.memCap.args.includes(`MemoryMax=${32 * G}`))
     assert.equal(plan.memCap.args[plan.memCap.args.indexOf('--') + 1], plan.command)
     const c = calls(f)
     assert.ok(!c.some((x) => x.argv[1] === 'set-property'))

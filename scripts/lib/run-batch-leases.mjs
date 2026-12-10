@@ -11,7 +11,7 @@
  * transaction, so N concurrent batches on an idle-but-saturated pool start exactly one job between them.
  *
  * Leases: owner = this process (`pid`), bound after spawn to the job's detached process group (`pgid`)
- * so a `--keep-running` job outliving run-batch keeps its reservation; renewed every ttl/3 while the
+ * so a job outliving run-batch keeps its reservation; renewed every ttl/3 while the
  * job runs (`renewPlacementLease`), released the moment it ends. A handle shares in-process release
  * wake-ups between the batches that use it (other processes re-probe on their poll interval). With the
  * file ledger disabled (KOVO_POOL_LEASES_OFF / node --test) a handle uses a pool-leases memory store.
@@ -174,16 +174,6 @@ export function createInflightLedger(deps = {}) {
       clearInterval(entry.timer)
       releasePlacementLease(entry.leaseId, { ...ledger, now: now() })
       for (const w of [...waiters]) w()
-    },
-    /**
-     * Stop heartbeating a job left running past the batch (`--keep-running`) WITHOUT releasing: its lease
-     * stays bound to the job's process group and is pruned once that group exits or the TTL lapses.
-     */
-    detach(job) {
-      const entry = held.get(job)
-      if (!entry) return
-      held.delete(job)
-      clearInterval(entry.timer)
     },
     entries() {
       return [...held.keys()]

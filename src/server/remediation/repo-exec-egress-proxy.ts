@@ -12,6 +12,8 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { defaultResolveHost, isPublicIpAddress } from '../boundary/egress/gateway-address.ts'
+import { RunScope } from '../core/fx/run-scope.ts'
+import { listenDisposable } from '../runtime/disposable-handles.ts'
 
 export interface RegistryEgressProxy {
   /** Denied CONNECT/HTTP attempts so far (`host:port` + reason), surfaced in Tier-3 results. */
@@ -96,10 +98,6 @@ export async function startRegistryEgressProxy(
     denials.push(`${req.method ?? '?'} ${req.url ?? ''}: plain-HTTP proxying refused`)
     res.writeHead(403, { Connection: 'close' }).end()
   })
-  server.on('connection', (socket: Socket) => {
-    sockets.add(socket)
-    socket.once('close', () => sockets.delete(socket))
-  })
   server.on('connect', (req: IncomingMessage, client: Duplex, head: Buffer) => {
     onConnect(req, client, head).catch((err: unknown) => {
       deny(
@@ -111,21 +109,16 @@ export async function startRegistryEgressProxy(
     })
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(options.socketPath, () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
+  // The proxy owns its listener scope: raw/CONNECT sockets are tracked there and close() is deadline-bounded.
+  const scope = new RunScope()
+  await listenDisposable(scope, server, { socketPath: options.socketPath })
   chmodSync(options.socketPath, 0o666)
   return {
     denials,
     close: async () => {
       closed = true
       for (const socket of sockets) socket.destroy()
-      server.closeAllConnections()
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await scope.dispose()
     },
   }
 }

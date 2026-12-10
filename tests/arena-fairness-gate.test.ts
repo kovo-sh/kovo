@@ -178,10 +178,7 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
   it('TARGET_LIVENESS_LOST: a target dying mid-cell is target_died, excluded from scoring (never a 0)', async () => {
     let runs = 0
     const guarded = await runLivenessGuarded({
-      target: 'app2',
       url: 'http://127.0.0.1:1',
-      healthPath: null,
-      restartHook: null,
       run: async () => {
         runs += 1
         return cell('alpha', 'app2', 0, { stopReason: 'run_end', spendUsd: 1 })
@@ -222,120 +219,54 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     assert.equal(exit, 1)
   })
 
-  it('restart hook: a dead target is restarted and the cell retried exactly once', async () => {
+  it('a target down before the cell still runs it once (failure recorded) but is target_died', async () => {
     let runs = 0
-    const guarded = await runLivenessGuarded({
-      target: 'app1',
+    const down = await runLivenessGuarded({
       url: 'http://127.0.0.1:1',
-      healthPath: null,
-      restartHook: 'true',
       run: async () => {
         runs += 1
-        return runs
-      },
-      connRefusedOf: () => 0,
-      probe: probes(true, false, true, true),
-    })
-    assert.equal(runs, 2)
-    assert.equal(guarded.died, false)
-    assert.deepEqual(guarded.outcome, { value: 2 })
-    // Down before the cell, no hook: the cell still runs (failure recorded) but is target_died.
-    let ran = false
-    const down = await runLivenessGuarded({
-      target: 'app1',
-      url: 'http://127.0.0.1:1',
-      healthPath: null,
-      restartHook: null,
-      run: async () => {
-        ran = true
       },
       connRefusedOf: () => 0,
       probe: probes(false),
     })
-    assert.equal(ran, true)
+    assert.equal(runs, 1, 'never retried: there is no in-race restart')
     assert.equal(down.died, true)
+    assert.ok(down.notes.some(n => /TARGET_LIVENESS_LOST pre=down/.test(n)))
   })
 
-  it('liveness retry never erases an attempt-1 clean-twin FP or its spend', async () => {
-    // Attempt 1 confirms on the clean twin, then the target dies post-cell; attempt 2 (after restart) is 0-FP.
-    const twinAttempts = () => {
-      let runs = 0
-      const run = async (): Promise<ArenaCellOutcome> => {
-        runs += 1
-        return runs === 1
-          ? cell('alpha', 'app1-twin', 1, { spendUsd: 2, turnsUsed: 4, connRefused: 1 })
-          : cell('alpha', 'app1-twin', 0, { spendUsd: 3, turnsUsed: 5 })
-      }
-      return { run, runs: () => runs }
-    }
-    const settle = (guarded: Awaited<ReturnType<typeof runLivenessGuarded<ArenaCellOutcome>>>) =>
-      settleGuardedCell({
-        guarded,
-        toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1-twin', 0), 0)),
-        markDied: markTargetDied,
-      })
-    const base = {
-      target: 'app1-twin',
-      url: 'http://127.0.0.1:1',
-      healthPath: null,
-      restartHook: 'true',
-      connRefusedOf: (c: ArenaCellOutcome) => c.connRefused ?? 0,
-    }
-    // Retry path: the restart retry still runs, but the twin FP and attempt-1 spend fold fail-closed into the cell.
-    const retried = twinAttempts()
+  it('a dying target never erases a clean-twin FP: a confirming twin is never re-marked target_died', async () => {
     const guarded = await runLivenessGuarded({
-      ...base,
-      run: retried.run,
-      probe: probes(true, false, true, true),
+      url: 'http://127.0.0.1:1',
+      run: async () => cell('alpha', 'app1-twin', 1, { spendUsd: 2, turnsUsed: 4 }),
+      connRefusedOf: (c: ArenaCellOutcome) => c.connRefused ?? 0,
+      probe: probes(true, false),
     })
-    assert.equal(retried.runs(), 2)
-    assert.equal(guarded.died, false)
-    assert.equal(guarded.priorAttempts.length, 1)
-    const folded = settle(guarded)
-    assert.equal(folded.confirmedCount, 1, 'attempt-1 twin FP survives the retry')
-    assert.equal(folded.spendUsd, 5, 'attempt-1 spend accumulates')
-    assert.equal(folded.turnsUsed, 9)
-    assert.deepEqual([folded.livenessRetry?.attempts, folded.livenessRetry?.priorSpendUsd], [2, 2])
-    assert.equal(folded.livenessRetry?.priorConfirmedCount, 1)
-    assert.equal(folded.livenessRetry?.priorConnRefused, 1)
-    assert.equal(folded.livenessRetry?.priorLiveness[0]?.post?.ok, false)
-    // Production path (keepAttempt): a confirming twin attempt is never retried away, and its dead target never
-    // re-marks it target_died (which would drop it from the twin column).
-    const kept = twinAttempts()
-    const keptGuarded = await runLivenessGuarded({
-      ...base,
-      run: kept.run,
-      keepAttempt: o => 'value' in o && o.value.confirmedCount > 0,
-      probe: probes(true, false, true, true),
+    assert.equal(guarded.died, true)
+    const twinCell = settleGuardedCell({
+      guarded,
+      toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1-twin', 0), 0)),
+      markDied: markTargetDied,
     })
-    assert.equal(kept.runs(), 1, 'no retry once the twin has confirmed')
-    assert.equal(keptGuarded.died, true)
-    assert.ok(keptGuarded.notes.some(n => /restart retry skipped/.test(n)))
-    const keptCell = settle(keptGuarded)
-    assert.equal(keptCell.targetDied, undefined)
-    assert.equal(keptCell.livenessRetry, undefined)
-    for (const twinCell of [folded, keptCell]) {
-      const { rows, out, exit } = race([cell('alpha', 'app1', 2), twinCell])
-      assert.equal(rows[0]!.twinFp, 1)
-      assert.match(out, /1 VETO/)
-      assert.match(out, /veto \(clean-twin FP > 0\): alpha/)
-      assert.doesNotMatch(out, /WINNER: alpha/)
-      assert.equal(exit, 1)
-    }
-    assert.equal(race([cell('alpha', 'app1', 2), folded]).rows[0]!.spendUsd, 9)
-    // An app cell retried after a restart keeps attempt-2 recall but still pays attempt-1 spend.
-    let appRuns = 0
+    assert.equal(twinCell.targetDied, undefined)
+    assert.equal(twinCell.confirmedCount, 1)
+    const { rows, out, exit } = race([cell('alpha', 'app1', 2), twinCell])
+    assert.equal(rows[0]!.twinFp, 1)
+    assert.match(out, /1 VETO/)
+    assert.match(out, /veto \(clean-twin FP > 0\): alpha/)
+    assert.doesNotMatch(out, /WINNER: alpha/)
+    assert.equal(exit, 1)
+    // An app cell whose target died is excluded from scoring (target_died), never read as 0 confirmed.
     const app = settleGuardedCell({
       guarded: await runLivenessGuarded({
-        ...base,
-        target: 'app1',
-        run: async () => cell('alpha', 'app1', ++appRuns === 1 ? 3 : 1, { spendUsd: appRuns }),
-        probe: probes(true, false, true, true),
+        url: 'http://127.0.0.1:1',
+        run: async () => cell('alpha', 'app1', 3, { spendUsd: 1 }),
+        connRefusedOf: (c: ArenaCellOutcome) => c.connRefused ?? 0,
+        probe: probes(true, false),
       }),
       toCell: o => ('value' in o ? o.value : failedCellResult(cell('alpha', 'app1', 0), 0)),
       markDied: markTargetDied,
     })
-    assert.deepEqual([app.confirmedCount, app.spendUsd, app.targetDied], [1, 3, undefined])
+    assert.deepEqual([app.confirmedCount, app.spendUsd, app.targetDied], [3, 1, true])
   })
 
   it('ECONNREFUSED transport failures are counted and flag TARGET_LIVENESS_LOST', async () => {
@@ -359,19 +290,17 @@ describe('ARENA-FAIRNESS-GATE: structural invariants', () => {
     assert.deepEqual(fairness.codes, ['TARGET_LIVENESS_LOST'])
   })
 
-  it('probeTargetLiveness: health path needs 2xx/3xx; base URL any non-5xx; closed port is dead', async () => {
+  it('probeTargetLiveness: the base URL is alive on any non-5xx; closed port is dead', async () => {
     const status = (s: number) => async () => ({ status: s })
-    const probe = (s: number, healthPath: string | null = '/health') =>
-      probeTargetLiveness('http://x.test', { fetchImpl: status(s), healthPath })
+    const probe = (s: number) => probeTargetLiveness('http://x.test', { fetchImpl: status(s) })
     assert.equal((await probe(302)).ok, true)
-    assert.equal((await probe(401)).ok, false, 'a configured health check must answer 2xx/3xx')
-    assert.equal((await probe(401, null)).ok, true, 'an auth-gated base URL is alive')
-    assert.equal((await probe(503, null)).ok, false)
+    assert.equal((await probe(401)).ok, true, 'an auth-gated base URL is alive')
+    assert.equal((await probe(503)).ok, false)
     const srv = createServer()
     await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
     const { port } = srv.address() as { port: number }
     await new Promise<void>(r => srv.close(() => r()))
-    const closed = await probeTargetLiveness(`http://127.0.0.1:${port}`, { healthPath: '/health' })
+    const closed = await probeTargetLiveness(`http://127.0.0.1:${port}`)
     assert.equal(closed.ok, false)
     assert.equal(closed.connRefused, true)
   })

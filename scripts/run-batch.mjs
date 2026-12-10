@@ -18,7 +18,7 @@
  *    `[run-batch] HANDOFF_IMMEDIATE job=<name> exit=42 dur=<dur> log=<log>` to stderr.
  *  - `--job-timeout-sec <n>` kills a wedged job's process group (SIGTERM, then SIGKILL) -> exit 124.
  *
- * Load-aware pacing (`--pool auto|local|remote`, default `auto` unless `--max-parallel`, CI, or KOVO_POOL_OFF=1):
+ * Load-aware pacing (`--pool auto|local|remote`, default `auto` unless CI or KOVO_POOL_OFF=1):
  * instead of a blind static cap, each launch is one `pool-leases.json` v2 transaction
  * (scripts/lib/run-batch-leases.mjs): `selectNode` over live + predicted headroom with every process's
  * live leases folded in, recording the job's lease atomically (renewed while it runs, released on exit).
@@ -29,7 +29,7 @@
  * KOVO_POOL_REMOTE / KOVO_POOL_JOB_KIND in their env. Remote placement uses either a job's explicit
  * `remoteCmd`, or secret-free git-bundle SSH dispatch via `scripts/pool-scheduler.mjs remote-exec`
  * (pulling back resulting branch commits via git bundle on exit 0) when a remote bundle target is
- * configured (`--remote-bundle`, `--remote-repo-dir`, or per-job `remoteBundle`/`remoteBranch`/`remoteRepoDir`).
+ * configured (`--remote-repo-dir`, or per-job `remoteBundle`/`remoteBranch`/`remoteRepoDir`).
  * Jobs without `remoteCmd` or a remote bundle target cleanly stay local.
  *
  * Zero dependencies. Exit code: 0 when every job exited 0; otherwise the first failing job's exit
@@ -90,13 +90,12 @@ Options:
                          remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
                          otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
                          resulting branch commits via git bundle on exit 0.
-  --remote-bundle        Enable git-bundle SSH dispatch for jobs without remoteCmd (remote dir: the node's
-                         compute-pool repoDir, else KOVO_REMOTE_REPO_DIR, else ${DEFAULT_REMOTE_REPO_DIR}).
-  --remote-repo-dir <d>  Remote repo dir for git-bundle SSH dispatch (implies --remote-bundle).
-  --max-parallel <n>     Hard cap on concurrently running jobs. Passing it alone keeps the legacy
-                         static mode (--pool off); combine with --pool auto to keep it as a ceiling.
-  --pool <mode>          auto | local | remote | off. Default: auto when --max-parallel is omitted,
-                         off under CI (CI=true|1) or KOVO_POOL_OFF=1 (an explicit --pool always wins).
+  --remote-repo-dir <d>  Enable git-bundle SSH dispatch for jobs without remoteCmd into this remote repo dir
+                         (per-job remoteBundle uses the node's compute-pool repoDir, else KOVO_REMOTE_REPO_DIR,
+                         else ${DEFAULT_REMOTE_REPO_DIR}).
+  --max-parallel <n>     Hard cap on concurrently running jobs, in every --pool mode (never selects a mode).
+  --pool <mode>          auto | local | remote | off. Default: auto, or off under CI (CI=true|1) or
+                         KOVO_POOL_OFF=1 (an explicit --pool always wins).
                          Launch pacing follows live + predicted headroom from scripts/pool-scheduler.mjs:
                          a job starts on the node with the highest headroom, and the batch waits while
                          every eligible node is saturated (<15%). A batch with nothing running always
@@ -105,13 +104,10 @@ Options:
   --job-kind <kind>      Predicted cost profile for jobs without their own "kind" (default: ${DEFAULT_JOB_KIND}):
                          ${Object.keys(JOB_PROFILES).join(' | ')}.
   --pool-poll-sec <n>    Re-probe interval while the pool is saturated (default: ${DEFAULT_POOL_POLL_SEC}).
-  --fail-fast            On the first failing job (exit != 0 and != ${HANDOFF_EXIT_CODE}), print the table now,
-                         kill the other running jobs (process groups), skip pending ones, exit non-zero.
-  --keep-running         With --fail-fast: leave the other running jobs running (detached) instead.
   --on-job-done <cmd>    Run \`sh -c <cmd>\` as soon as EACH job finishes (non-blocking; env JOB_NAME,
                          JOB_EXIT, JOB_LOG, JOB_DUR_SEC). Hook output goes to stderr; hook failures never
                          change the batch exit code. The batch waits <= ${HOOK_DRAIN_MS / 1000}s for hooks at the end.
-                         Jobs killed by --fail-fast or a signal get no hook (they appear in the table).
+                         Jobs killed by a signal get no hook (they appear in the table).
   --job-timeout-sec <n>  Kill a job still running after n seconds (process group SIGTERM, then SIGKILL
                          after ${KILL_GRACE_MS / 1000}s+, longer to rescue/checkpoint workers); exits ${TIMEOUT_EXIT_CODE}. Default: none.
   --log-dir <dir>        Per-job log dir (default: $KOVO_DISPATCH_LOG_DIR or
@@ -186,7 +182,7 @@ function addJob(jobs, job) {
 export function resolveRemoteBundleConfig(job, opts = {}) {
   if (job.remoteCmd) return null
   if (job.remoteBundle === false) return null
-  const configured = Boolean(job.remoteBundle || job.remoteBranch || job.remoteRepoDir || opts.remoteBundle || opts.remoteRepoDir)
+  const configured = Boolean(job.remoteBundle || job.remoteBranch || job.remoteRepoDir || opts.remoteRepoDir)
   if (!configured) return null
   return {
     // Explicit dir only: otherwise remote-exec resolves node repoDir > KOVO_REMOTE_REPO_DIR > default.
@@ -227,8 +223,7 @@ export function poolOffByEnv(env) {
  * parsing stays pure (main() passes process.env).
  */
 export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env = {} } = {}) {
-  const opts = { jobs: [], maxParallel: Infinity, failFast: false, keepRunning: false, logDir: undefined, onJobDone: undefined, jobTimeoutSec: undefined, help: false }
-  let maxParallelGiven = false
+  const opts = { jobs: [], maxParallel: Infinity, logDir: undefined, onJobDone: undefined, jobTimeoutSec: undefined, help: false }
   const value = (i, flag) => {
     if (i + 1 >= argv.length) throw new BatchUsageError(`${flag} requires a value`)
     return argv[i + 1]
@@ -249,17 +244,10 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
       case '--help':
         opts.help = true
         break
-      case '--fail-fast':
-        opts.failFast = true
-        break
-      case '--keep-running':
-        opts.keepRunning = true
-        break
       case '--max-parallel': {
         const v = take()
         if (!/^[1-9]\d{0,3}$/.test(v)) throw new BatchUsageError(`--max-parallel must be a positive integer (got "${v}")`)
         opts.maxParallel = Number(v)
-        maxParallelGiven = true
         break
       }
       case '--pool': {
@@ -280,9 +268,6 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
         opts.poolPollSec = Number(v)
         break
       }
-      case '--remote-bundle':
-        opts.remoteBundle = true
-        break
       case '--remote-repo-dir': {
         const v = take()
         try {
@@ -334,13 +319,12 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
     }
   }
   if (!opts.help && opts.jobs.length === 0) throw new BatchUsageError('at least one --job or --jobs-file entry is required')
-  if (opts.keepRunning && !opts.failFast) throw new BatchUsageError('--keep-running only applies with --fail-fast')
-  opts.pool ??= maxParallelGiven || poolOffByEnv(env) ? 'off' : 'auto'
+  opts.pool ??= poolOffByEnv(env) ? 'off' : 'auto'
   if (opts.pool === 'remote') {
     const local = opts.jobs.filter((j) => !j.remoteCmd && !resolveRemoteBundleConfig(j, opts)).map((j) => j.name)
     if (local.length) {
       throw new BatchUsageError(
-        `--pool remote needs a remoteCmd or remote bundle target (--remote-bundle / --remote-repo-dir / remoteBranch) for every job; missing: ${local.join(', ')}`,
+        `--pool remote needs a remoteCmd or remote bundle target (--remote-repo-dir / remoteBundle / remoteBranch) for every job; missing: ${local.join(', ')}`,
       )
     }
   }
@@ -535,7 +519,7 @@ export function runBatch(opts, deps = {}) {
 
   return new Promise((resolveBatch) => {
     let finished = false
-    const finish = async (reason, { killOthers = true } = {}) => {
+    const finish = async (reason) => {
       if (finished) return
       finished = true
       signalTarget.off?.('SIGTERM', onSigterm)
@@ -544,7 +528,7 @@ export function runBatch(opts, deps = {}) {
       for (const j of jobs) clearJobTimers(j)
       if (waitTimer) clearTimeout(waitTimer)
       const running = jobs.filter((j) => j.state === 'running')
-      if (killOthers && running.length > 0) {
+      if (running.length > 0) {
         for (const j of running) {
           j.killing = true
           killGroup(j, 'SIGTERM')
@@ -560,11 +544,6 @@ export function runBatch(opts, deps = {}) {
           j.endedAt ??= Date.now()
           j.last = statusLine(readTail(j.logPath)) || j.last
         }
-      } else {
-        for (const j of running) {
-          ledger?.detach(j) // the detached job keeps its pgid-bound lease until it exits
-          j.child?.unref?.()
-        }
       }
       if (hooks.size > 0) {
         // Signals only get a short grace for in-flight hooks; a normal end waits up to HOOK_DRAIN_MS.
@@ -575,7 +554,7 @@ export function runBatch(opts, deps = {}) {
       if (reason === 'POOL-ERROR' && exitCode === 0) exitCode = 1
       if (reason === 'SIGTERM') exitCode = 143
       else if (reason === 'SIGINT') exitCode = 130
-      const table = formatTable(jobs, { exitCode, startedAt, logDir, pool: poolMode, reason: reason === 'all' ? '' : reason === 'fail-fast' ? 'FAIL-FAST' : reason })
+      const table = formatTable(jobs, { exitCode, startedAt, logDir, pool: poolMode, reason: reason === 'all' ? '' : reason })
       stdout.write(table)
       resolveBatch({ exitCode, jobs, table, logDir })
     }
@@ -818,10 +797,6 @@ export function runBatch(opts, deps = {}) {
       ledger?.remove(job)
       if (job.exit === HANDOFF_EXIT_CODE) stderr.write(handoffLine(job))
       if (opts.onJobDone) runHook(job)
-      if (opts.failFast && job.exit !== 0 && job.exit !== HANDOFF_EXIT_CODE) {
-        finish('fail-fast', { killOthers: !opts.keepRunning })
-        return
-      }
       startNext()
     }
 
@@ -857,8 +832,6 @@ async function main() {
   }
   const { exitCode } = await runBatch(opts)
   process.exitCode = exitCode
-  // --keep-running leaves detached jobs; do not wait on their handles.
-  if (opts.keepRunning) setImmediate(() => process.exit(exitCode))
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

@@ -79,7 +79,7 @@ export function resolveExercises(
   return picked
 }
 
-/** `--only` / `--exercises` selection (default: the whole registry) narrowed by the `--filter` id substring. */
+/** `--only` selection (default: the whole registry) narrowed by the `--filter` id substring. */
 export function selectExercises(
   registry: readonly MicroExercise[],
   only: string | undefined,
