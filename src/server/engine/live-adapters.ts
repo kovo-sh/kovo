@@ -8,7 +8,7 @@ import { runtimeConfigEnv } from '../core/config/index.ts'
 import { countSeamCounter, isSeamCounter } from '../core/ports/run-graph.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
-import { SWARM_SURFACE_SCALED_CONCURRENCY } from '../core/budgets/run-safety-budgets-swarm.ts'
+import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import {
@@ -20,7 +20,6 @@ import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
 import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { isNonAuthzOracle, NON_AUTHZ_ORACLE_FAMILY } from '../verify/compiler/non-authz-trace-verify.ts'
-import type { HostExchangeFact } from '../host-fact-log.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { hostOobCollectorFromBroker } from '../verify/compiler/oob-custody-trace-assembly.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
@@ -102,10 +101,9 @@ import type { CapturedWireVaultPort } from '../core/ports/run-graph.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { createSessionLeadTap, factLogExchangeResolver, settleVerifyFindingRejection } from './verify-reject-leads.ts'
 import {
-  resolveVerifyCustodyLeaseKeys, tenantCustodyKeysForActors, verifyCustodyTerminalOf, withTenantCustodyLease,
-  type TenantCustodyActor, type TenantCustodyLease, type VerifyCustodyLeasePlan, type VerifyCustodyOracleClass,
-  type VerifyCustodyTerminal,
-} from '../verify/inline/tenant-custody-lease.ts'
+  brokerVerifyQuiesceCustody, verifyWindowTelemetry, withVerifyQuiesceCustody, type HeldVerifyWindow,
+  type VerifyQuiesceCustody,
+} from '../verify/adjudicator/verify-quiesce-custody.ts'
 import type { PolicyOperationIndex } from '../verify/inline/role-premise-coverage.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
@@ -184,19 +182,12 @@ type LiveSeamSession = LiveRunSession & {
 interface LiveSeamHandoff {
   readonly preSwarm?: Option7PreSwarmHandoff
   readonly executed?: readonly RecordedRequestExchange[]
-  /** Asset pool width the caller resolved (`resolveV9AssetConcurrency`); absent -> the run's worker concurrency. */
-  readonly assetConcurrency?: number
 }
 
 /** Live Server Action id -> export name over the runtime actions and the static surface's live pairings. */
 function liveSeamActionExports(session: LiveSeamSession): Map<string, string> {
   const paired = (session.staticSurface?.serverActions.live ?? []).map(l => l.action)
   return liveActionExportNames([...session.runtimeServerActions, ...paired])
-}
-
-/** REPL pool width of a live seam: the ONE asset pool width the session resolved (never re-derived here). */
-function liveSeamReplCapacity(session: LiveSeamSession, assetConcurrency: number | undefined): number {
-  return resolveLiveSandboxReplCapacity(session.run.workerConcurrency, assetConcurrency ?? session.run.workerConcurrency)
 }
 
 /**
@@ -291,41 +282,39 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
         assignmentId: assignment.id,
         runId: run.id,
         reposDir: v9RepoDir ?? null,
-        // One warm slot per concurrent hunter (slots open lazily): sized to the surface-scaled swarm width, so a 16-32
-        // hunter swarm is never serialized behind the run's base worker count (operator env override still wins).
-        capacity: liveSeamReplCapacity(session, handoff.assetConcurrency),
+        // One lazily-opened warm slot per agent the Root topology can run (operator env override still wins).
+        capacity: resolveLiveSandboxReplCapacity(),
         onCloseFailed: err => onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
           error: err instanceof Error ? err.message : String(err),
         }),
       })
     : null
 
-  // C20 + C25: sorted (origin, tenant) custody over EVERY tenant the witness replay may act as — the cited actors plus
-  // the back-resolved / factory-minted victim tenants admitted on the cited origins (Mode D: every approved origin).
-  // C26 W0: 3-tier custody (none / entity_op / origin_tenant_global) replaces the all-persona origin-wide serializer.
-  const custodyGate = createVerifyCustodyGate(host.tenantCustodyLease, host.signal, onEvent, (args, cited) =>
-    resolveVerifyCustodyLeaseKeys({
-      oracleClass: verifyCustodyOracleClass(args.oracle),
-      terminal: verifyFindingCustodyTerminal(args, cited, id => factLog.getExchange(id)),
-      tenantKeys: participatingTenantCustodyKeys(
-        factLog.orderedExchanges(cited).map(ex => ({ origin: ex.origin, principalId: ex.actor })),
-        grant.personas ?? new Map()),
-    }))
+  // C47-MWPI W2-S1: a stateful verify holds its cited origins EXCLUSIVE_PROVE on the run quiesce barrier (its witness
+  // hops re-enter the hold as the assignment worker); stateless oracles (host-minted per-call canaries) hold nothing.
+  const quiesceGate = createVerifyQuiesceGate(
+    brokerVerifyQuiesceCustody(host.broker, run.id, assignment.id), host.signal, onEvent)
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
-  const verifyFindingTransport = createVerifyFindingTransport(v9Transport)
+  const verifyTransportFor = (window: HeldVerifyWindow | null) => window === null
+    ? createVerifyFindingTransport(v9Transport)
+    : createVerifyFindingTransport(req => {
+        const leaseToken = window.leaseTokenFor(req.origin)
+        return v9Transport(leaseToken === null ? req : { ...req, quiesce: { workerId: assignment.id, leaseToken } })
+      })
   const lookupFactExchange = factLogExchangeResolver(factLog) // REPL-cited ids live only in the fact log
   // C32-E5: the session route-guard IR (the CAM guard contracts' source) as host-verifiable guard anchors, projected once.
   const camGuardAnchors = projectCamGuardAnchors(session.staticSurface?.routeIr ?? [])
   const verifyFinding = async (args: VerifyFindingArgs): Promise<VerifyFindingOutcome> => {
     const citedIds = args.exchangeIds ?? []
-    const out = await custodyGate(args, citedIds, () => executeVerifyFinding(args, {
+    const origins = factLog.orderedExchanges(citedIds).map(ex => ex.origin)
+    const out = await quiesceGate(args, origins, window => executeVerifyFinding(args, {
       factLog, personas: grant.personas ?? new Map(), runId: run.id, repoRoot: v9RepoDir,
       entityFactory: entityFactory.port, personaLedger, observedTenantHeaders: observedTenantHeaders(),
       // Plane-1 Phase-0 / pre-swarm working reads: witness readback templates when the session log offers none.
       // Next-Action frames stay in: the witness admits read-shaped Flight actions (codec marks every action a mutation).
       capturedReadTemplates: () => host.capturedWireVault.listReplayable()
         .filter(f => (!f.isMutation || f.transport === 'next-action') && f.status >= 200 && f.status < 300),
-      transport: verifyFindingTransport, // never follows redirects: a 307 -> login IS the anon control's denial
+      transport: verifyTransportFor(window), // never follows redirects: a 307 -> login IS the anon control's denial
       sink: findingSink, secrets, hostRolePremises: [...hostRolePremises],
       restrictedFieldPremises: session.staticSurface?.restrictedFieldPremises ?? [], // mass_assignment premise gate
       ...(runtimeServerActions.length > 0 ? { runtimeServerActions } : {}),
@@ -425,58 +414,31 @@ export function buildV9LiveSeam(session: LiveSeamSession, handoff: LiveSeamHando
 }
 
 /**
- * Sorted, de-duplicated `(origin, tenant)` custody keys for one witness verdict: the cited actors plus every other
- * approved persona admitted on a participating origin (a back-resolved or factory-minted victim may act as any of them).
+ * C47-MWPI W2-S1: run one `verify_finding` in its origin quiesce window, emitting the window telemetry. A `stateless`
+ * oracle holds nothing (`window = null`); every other verify holds its cited origins exclusively until it settles.
  */
-export function participatingTenantCustodyKeys(
-  actors: readonly TenantCustodyActor[],
-  personas: ReadonlyMap<
-    string,
-    {
-      readonly handle?: string
-      readonly tenantRef?: string | null
-      readonly originAllowlist?: readonly string[]
-    }
-  >,
-): string[] {
-  const lower = (o: string): string => o.trim().toLowerCase()
-  const origins = new Set(
-    actors.map(a => lower(a.origin)).filter(Boolean),
-  )
-  const victims = [...personas.entries()].flatMap(([handle, p]) => {
-    const allow = (p.originAllowlist ?? []).map(lower)
-    return [...origins]
-      .filter(o => allow.length === 0 || allow.includes(o))
-      .map(origin => ({ origin, principalId: handle }))
-  })
-  return tenantCustodyKeysForActors(
-    [...actors, ...victims],
-    personas as Parameters<typeof tenantCustodyKeysForActors>[1],
-  )
-}
-
-/** C26 W0: run one `verify_finding` under its tiered custody plan (Tier 0 lock-free), emitting the grant telemetry. */
-function createVerifyCustodyGate(
-  lease: TenantCustodyLease,
+function createVerifyQuiesceGate(
+  custody: VerifyQuiesceCustody,
   signal: AbortSignal,
   onEvent: (kind: string, message: string, detail: Record<string, unknown>) => void,
-  plan: (args: VerifyFindingArgs, cited: readonly string[]) => VerifyCustodyLeasePlan,
-): <T>(args: VerifyFindingArgs, cited: readonly string[], fn: () => Promise<T>) => Promise<T> {
-  const grants = { none: 0, entity_op: 0, origin_tenant_global: 0 }
+): <T>(args: VerifyFindingArgs, origins: readonly string[], fn: (window: HeldVerifyWindow | null) => Promise<T>) => Promise<T> {
+  const grants = { none: 0, origin_exclusive: 0 }
   let inFlight = 0
-  return async (args, cited, fn) => {
-    const custody = plan(args, cited)
-    const body = async () => {
-      grants[custody.tier]++
-      inFlight++
-      onEvent('custody.entity_scoped_parallel_grants', `verify_finding custody ${custody.tier}`, {
-        tier: custody.tier, exclusiveKeys: custody.exclusiveKeys.length, sharedKeys: custody.sharedKeys.length,
-        concurrentVerifies: inFlight, grants: { ...grants }, oracleId: args.oracle ?? null,
+  return async (args, origins, fn) => {
+    const tier = verifyCustodyOracleClass(args.oracle) === 'stateless' ? 'none' : 'origin_exclusive'
+    grants[tier]++
+    inFlight++
+    try {
+      if (tier === 'none') return await fn(null)
+      const held = await withVerifyQuiesceCustody(custody, origins, window => fn(window), signal)
+      onEvent('custody.verify_quiesce_window', `verify_finding quiesce window ${tier}`, {
+        tier, concurrentVerifies: inFlight, grants: { ...grants }, oracleId: args.oracle ?? null,
+        ...verifyWindowTelemetry(held.windows),
       })
-      try { return await fn() } finally { inFlight-- }
+      return held.value
+    } finally {
+      inFlight--
     }
-    return custody.tier === 'none' ? body()
-      : withTenantCustodyLease(lease, custody.exclusiveKeys, body, signal, { shared: custody.sharedKeys })
   }
 }
 
@@ -497,49 +459,31 @@ function createLlmGovernorRunReporter(
   }
 }
 
+/** Quiesce custody class of a `verify_finding` oracle (`stateless` = no origin hold). */
+export type VerifyCustodyOracleClass = 'stateless' | 'origin_window'
+
 /**
- * C26 W0 structural custody class of a `verify_finding` oracle: non-AuthZ differential / sink families and the
- * isolated-session `step_up_bypass` claim are `stateless` (host-minted per-call canaries); `flow_canary` judges a
- * tenant-wide anon window (any victim write taints it) so it stays global; protocol-state, AuthZ (incl. auto-selected)
- * and the remaining host-claim oracles are scoped to one operation on one entity.
+ * Structural quiesce custody class of a `verify_finding` oracle: non-AuthZ differential / sink families and the
+ * isolated-session `step_up_bypass` claim are `stateless` (host-minted per-call canaries, nothing to quiesce);
+ * protocol-state, AuthZ (incl. auto-selected), `flow_canary` and the remaining host-claim oracles judge a
+ * seed -> probe -> control window a foreign mutation would taint, so they hold their cited origins.
  */
 export function verifyCustodyOracleClass(oracle: string | undefined): VerifyCustodyOracleClass {
   const id = oracle?.trim() ?? ''
   const family = isNonAuthzOracle(id) ? NON_AUTHZ_ORACLE_FAMILY[id] : undefined
-  if (family) return family === 'protocol_state' ? 'entity_scoped' : 'stateless'
-  if (id === 'step_up_bypass') return 'stateless'
-  return id === 'flow_canary' ? 'tenant_window' : 'entity_scoped'
-}
-
-/** The verify's terminal attacker request: `attackerSteps` tail > `terminalExchangeId` > last cited fact. */
-export function verifyFindingCustodyTerminal(
-  args: Pick<VerifyFindingArgs, 'attackerSteps' | 'terminalExchangeId'>,
-  cited: readonly string[],
-  getExchange: (id: string) => Readonly<HostExchangeFact> | undefined,
-): VerifyCustodyTerminal | null {
-  if (cited.length === 0) return null
-  const pick = (args.attackerSteps?.at(-1) ?? args.terminalExchangeId)?.trim()
-  const fact = (pick && cited.includes(pick) ? getExchange(pick) : undefined) ?? getExchange(cited.at(-1)!)
-  if (!fact) return null
-  return verifyCustodyTerminalOf({
-    origin: fact.origin, method: fact.method, path: fact.pathAndQuery, headers: fact.requestHeaders,
-    ...(fact.rawRequestBody !== null ? { body: fact.rawRequestBody } : {}),
-  })
+  if (family) return family === 'protocol_state' ? 'origin_window' : 'stateless'
+  return id === 'step_up_bypass' ? 'stateless' : 'origin_window'
 }
 
 /**
- * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one warm slot per
- * concurrent hunter of the wider of the run's worker count and the resolved asset pool, capped at the single-origin
- * surface-scaled swarm ceiling (`SWARM_SURFACE_SCALED_CONCURRENCY.singleOriginMax`) and the REPL hard max.
+ * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one lazily-opened warm
+ * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
+ * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
  */
-export function resolveLiveSandboxReplCapacity(
-  workerConcurrency: number, assetConcurrency: number, env?: Readonly<Record<string, string | undefined>>,
-): number {
-  const base = resolveSandboxReplPoolSize(workerConcurrency, env)
-  if (parseBoundedBudgetEnv(SANDBOX_REPL_POOL_BOUNDS.envKey, env) !== undefined) return base
-  const asset = Number.isFinite(assetConcurrency) ? Math.floor(assetConcurrency) : 0
-  const ceiling = Math.min(SWARM_SURFACE_SCALED_CONCURRENCY.singleOriginMax, SANDBOX_REPL_POOL_BOUNDS.hardMax)
-  return Math.max(base, Math.min(ceiling, Math.max(workerConcurrency, asset)))
+export function resolveLiveSandboxReplCapacity(env?: Readonly<Record<string, string | undefined>>): number {
+  const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
+  if (parseBoundedBudgetEnv(envKey, env) !== undefined) return resolveSandboxReplPoolSize(hardMax, env)
+  return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
 }
 
 /** Lower-case Server Action id -> export name over live actions (first export wins), for the factory's action kinds. */

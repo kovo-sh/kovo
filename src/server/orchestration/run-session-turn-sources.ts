@@ -158,17 +158,21 @@ export function sessionSeamRunFields(
 }
 
 /**
- * The pre-swarm stage's session view: every broker hop it sends enters the run's `OriginQuiesceBarrier` as worker
- * `pre_swarm` (the broker's barrier identity is the request assignment), so a seam prove round's exclusive hold
- * quiesces the concurrent stage's mutations as a foreign worker. Prototype delegation keeps the live session bound.
+ * The pre-swarm stage's session view: every broker hop it sends AND every verify-window lease it holds enters the run's
+ * `OriginQuiesceBarrier` as worker `pre_swarm` (the broker's barrier identity is the request assignment), so a seam
+ * prove round's exclusive hold quiesces the concurrent stage's mutations as a foreign worker, and a Plane-1 verify
+ * window's held token matches its own hops. Prototype delegation keeps the live session bound.
  */
 export function preSwarmQuiesceSession(session: RunSession): RunSession {
   const broker = session.graph.broker
   const executeHttp: typeof broker.executeHttp = (req, grant, signal) =>
     broker.executeHttp({ ...req, assignmentId: PRE_SWARM_QUIESCE_WORKER }, grant, signal)
+  const acquireQuiesceLease: typeof broker.acquireQuiesceLease = (scope, signal) =>
+    broker.acquireQuiesceLease({ ...scope, assignmentId: PRE_SWARM_QUIESCE_WORKER }, signal)
+  const overrides: Readonly<Record<PropertyKey, unknown>> = { executeHttp, acquireQuiesceLease }
   const view = new Proxy(broker, {
     get: (target, key, receiver) =>
-      key === 'executeHttp' ? executeHttp : Reflect.get(target, key, receiver),
+      Object.hasOwn(overrides, key) ? overrides[key] : Reflect.get(target, key, receiver),
   })
   const graph = Object.create(session.graph, { broker: { value: view } }) as RunSession['graph']
   return Object.create(session, { graph: { value: graph } }) as RunSession
@@ -231,10 +235,7 @@ async function driveLiveEngine(
       clampedBy: asset.surface.clampedBy,
     },
   )
-  const seam = buildV9LiveSeam(codeAuditorSeamSession(session), {
-    executed,
-    assetConcurrency: asset.concurrency,
-  })
+  const seam = buildV9LiveSeam(codeAuditorSeamSession(session), { executed })
   const withFloor = armedRunSeedSurface(session.run.id)?.only !== true
   const preSwarm = withFloor
     ? startAsyncPreSwarmStream(preSwarmQuiesceSession(session), executed)
@@ -245,7 +246,6 @@ async function driveLiveEngine(
     {
       ...seam,
       ...sessionSeamRunFields(session, concurrency),
-      assetConcurrency: asset.concurrency,
       ...(preSwarm ? { preSwarm } : {}),
     },
     session.run,

@@ -84,6 +84,7 @@ export function autorizeSessionTransport(
               ...(req.body !== undefined ? { body: req.body } : {}),
               ...(req.persona ? { persona: req.persona } : {}),
               ...(req.csrfBind ? { csrfBind: true } : {}),
+              ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
               assignmentId: assignment.id,
               timeoutMs: breaker.requestTimeoutMs,
               secrets,

@@ -43,6 +43,7 @@ import {
   evaluateLiveTenancyOrRbac,
 } from '../../src/server/verify/inline/live-tenancy-verifier.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
+import { brokerQuiesceLeaseMethods } from '../helpers/verify-quiesce-custody.ts'
 
 const OWNER_TOKEN = `tok_c32_owner_${randomUUID().replace(/-/g, '')}`
 const MEMBER_TOKEN = `tok_c32_member_${randomUUID().replace(/-/g, '')}`
@@ -75,6 +76,7 @@ async function startLoopbackApp(
 /** Real loopback HTTP broker forwarding persona bearer tokens without mocking wire I/O. */
 function loopbackBroker(tokens: Readonly<Record<string, string>>) {
   return {
+    ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
     executeHttp: async (req: BrokerHttpRequest) => {
       const headers: Record<string, string> = { ...(req.headers ?? {}) }
       if (req.persona && tokens[req.persona]) {

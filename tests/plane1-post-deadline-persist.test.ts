@@ -14,6 +14,7 @@ import {
   type VerifyPlane1AnomaliesDeps,
 } from '../src/server/orchestration/run-session-plane1-verify.ts'
 import type { TranscriptAdjudicationOutcome } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { testVerifyQuiesceCustody } from './helpers/verify-quiesce-custody.ts'
 
 const ORIGIN = 'https://plane1-persist-fence.example.test'
 
@@ -87,6 +88,7 @@ function deps(
     capture: arms.capture,
     transport: arms.transport,
     personas: new Map(),
+    quiesce: testVerifyQuiesceCustody().custody,
     signal,
     shouldStop: () => null,
     adjudicate,

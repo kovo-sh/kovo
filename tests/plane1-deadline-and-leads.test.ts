@@ -45,6 +45,7 @@ import {
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 
 const ORIGIN = 'https://plane1-deadline.example.test'
 
@@ -111,6 +112,7 @@ function composeDeps(storage: Store, respond: Responder, maxDurationMs: number):
         durationMs: 1,
       }
     },
+    ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold their origin on the run quiesce seam
   }
   return {
     storage,
