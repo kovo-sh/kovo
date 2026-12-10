@@ -23,6 +23,9 @@ import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-clas
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
+import { KOVO_SDK_DIR, KOVO_SDK_DTS_FILE, KOVO_SDK_RECIPES_FILE } from './kovo-run-render.ts'
+import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
+import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import {
   describeOracles,
   type ProveOracleDescriptor,
@@ -319,9 +322,6 @@ export function renderNewestWithinBytes(
 // Proof-script API contract (shared by every coding-swarm challenger)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Run-shared path of the generated proof-script SDK declarations (`renderKovoSdkDts`, written by the workspace). */
-const KOVO_SDK_DTS_PATH = '/kovo-shared/kovo-sdk/kovo.d.ts'
-
 /**
  * One menu line per canonical host route, rendered from the ONE oracle manifest (`describeOracles()`):
  * `name (aliases): modes`, where aliases are the other accepted `--prove` names (sub-oracles for `protocol_state`;
@@ -336,7 +336,10 @@ function scriptOracleLine(r: ProveOracleDescriptor): string {
   return `  ${r.canonical}${aka.length > 0 ? ` (${aka.join(' ')})` : ''}${rest.length > 0 ? `: ${rest.join(' ')}` : ''}`
 }
 
-const SCRIPT_ORACLE_LINES = describeOracles().map(scriptOracleLine).join('\n')
+const SCRIPT_ORACLE_LINES = [
+  ...describeOracles().map(scriptOracleLine),
+  ...ORACLE_SPEC_REGISTRY.flatMap(s => (s.kind === 'v8_family' ? [`  ${s.canonicalName}`] : [])),
+].join('\n')
 /** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
 const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`
 
@@ -344,7 +347,7 @@ const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.member
  * `SCRIPT_API_CORE`: the engine-neutral, run-constant proof-script API contract (byte-identical across runs, sessions
  * and engines: KV-cache prefix stable), kept under ~500 tokens: only the rules the generated SDK cannot express plus
  * the manifest-rendered member list and oracle menu; signatures, mint options, roles and per-oracle choreography are
- * read on demand from {@link KOVO_SDK_DTS_PATH}. It never names a verdict tool or shell command; each engine appends
+ * read on demand from the generated SDK docs. Each engine appends
  * the verdict-channel section matching the tools it offers (`codingSwarmProofApiPreamble`). Defensive QA framing:
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
@@ -352,10 +355,9 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
   Every live HTTP request goes through kovo.http / kovo.get.
 - ${SCRIPT_MEMBERS_LINE}
-- ${KOVO_SDK_DTS_PATH} (rg it) types every member, mint and role tag and each oracle's modes and
-  choreography: read the oracle's entry before proving.
+- Read types with \`cat ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}\` and recipes with \`cat ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}\`.
 - Tag exchanges with { role } or kovo.bind. Send kovo.mint values verbatim in the target slot (never wrap or invent
-  them); keep other bytes identical across arms. Unauthenticated persona: 'anonymous'.
+  them); keep other bytes identical across arms. Unauthenticated persona: '${ANONYMOUS_PERSONA}'.
 Source-to-live discovery: resolve real ids and wire ids the advisory surface index lacks in an explore round
 (credentialed collection reads; the page and its <script src> bundles).
 Oracles, name (aliases; * = also a mode): modes:
@@ -371,11 +373,9 @@ export type ProofVerdictChannel = 'bash'
 
 const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = {
   bash: `Verdict channel (the kovo-run host builtin of the bash tool):
-- kovo-run <<'EOF' ... EOF explores (and makes every live read): ONE round (kovo.round 0) that never settles; prints
-  [r<N>], a table of every exchange (persona, method, path, status, length, preview), console.* lines and the
-  script's return value. Resolve missing live ids with kovo.get reads in an explore script BEFORE proving.
-- kovo-run --prove <oracle> --mode <mode> [--from r<N>] proves: the script (heredoc, or explore script r<N>) runs in
-  two fresh isolated rounds settled ONLY by the host kernel; its return value is ignored.`,
+Read the command grammar in the bash tool description and its zero-request discovery line (each oracle's
+contract and recipe) before proving.
+Explore prints [r<N>], the exchange table, console output and the script's return value.`,
 }
 
 /** Engine system-prompt preamble: the engine-neutral Script API core plus the engine's own verdict-channel section. */

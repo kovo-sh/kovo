@@ -14,7 +14,6 @@
 
 import { BLOCK_CLOSE, BLOCK_OPEN, maskDeadCode, matchBrace, skipString, statementEnd } from './dead-code-mask.ts'
 
-export { maskDeadCode } from './dead-code-mask.ts'
 
 // ----------------------------------------------------------------------------------------------------------------
 // Guard body verdicts (tri-state, C6-P1 "defang before delete")

@@ -2,6 +2,8 @@
 
 Ask the user with **one cohesive `<pino-action>` XML card** per independent decision. Pino parses it natively; keep illustrative examples fenced and emit real cards unfenced.
 
+> For general Pino message formatting, see [**Write for Pino**](../SKILL.md#write-for-pino) in [`SKILL.md`](../SKILL.md).
+
 - **Options:** self-contained, mutually exclusive, natural alphabetical keys (`a`, `b`, `c`…). Never reorder options to put `recommended` first. Never split coupled knobs across two cards; emit a second `<pino-action>` only for a genuinely independent decision.
 - **`recommended` & Autonomous Mode:** in an autonomous room, Pino auto-picks a new card after a short countdown when every question has exactly one `recommended` option, sending `[auto-picked] TAG: key`. Mark `recommended` ONLY when you would stand behind the choice unattended — and NEVER on decisions listed in [`human-only-decisions.md`](human-only-decisions.md). On multi-part non-human-only cards, Option `a` (`recommended`) is execute all aggressively now / "Do all of the above" when disjoint and within headroom.
 - **Wall-Time-First `recommended` rule:**

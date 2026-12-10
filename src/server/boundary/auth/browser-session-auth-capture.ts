@@ -33,7 +33,10 @@ import {
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
-import { assertAllowedBrowserHost } from './browser-session-auth-origins.ts'
+import {
+  assertAllowedBrowserHost,
+  withInteractiveOperatorGrant,
+} from './browser-session-auth-origins.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
@@ -205,7 +208,7 @@ function admitInteractiveNavigationUrl(
   }
   assertAllowedBrowserHost(parsed.hostname, allowLocalLab, 'Navigation URL')
   const verdict = host.evaluateInteractiveCaptureOrigin(
-    interactivePolicy,
+    withInteractiveOperatorGrant(interactivePolicy, parsed.origin),
     parsed.origin,
     'GET',
     parsed,
@@ -364,9 +367,11 @@ export async function runInteractiveLoginCapture(
   const expiresAt = createdAt + ttlMs
 
   const initialAllowedOrigins = [targetUrl.origin, ...(options.allowedOrigins ?? [])]
+  // Live grant list shared with the proxy + context guards; operator address-bar navigations append to it.
+  const grantedOrigins = [...initialAllowedOrigins, ...(options.idpOrigins ?? [])]
   const interactivePolicy: InteractiveCapturePolicy = {
     allowLocalLab,
-    targetOrigins: [...initialAllowedOrigins, ...(options.idpOrigins ?? [])],
+    targetOrigins: grantedOrigins,
     scopePolicy: options.scopePolicy,
   }
   const visitedDocOrigins = new Set<string>()
@@ -589,6 +594,7 @@ export async function runInteractiveLoginCapture(
     async navigate(rawUrl: string): Promise<{ url: string }> {
       assertActive()
       const parsed = admitInteractiveNavigationUrl(host, interactivePolicy, rawUrl)
+      if (!grantedOrigins.includes(parsed.origin)) grantedOrigins.push(parsed.origin)
       try {
         const navRes = await page.goto(parsed.toString(), CAPTURE_NAVIGATION_OPTIONS)
         const proxyErr = await detectInteractiveProxyResponseError(navRes, parsed.toString())

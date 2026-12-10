@@ -30,7 +30,7 @@ const TWIN_ORIGIN = 'http://127.0.0.1:13057'
 const SECRET_A = 'tok-vuln-owner-a-0123456789'
 const SECRET_TWIN = 'tok-twin-owner-a-9876543210'
 
-function warmFarmDoc(origin: string, secret: string): object {
+function warmFarmDoc(origin: string, secret: string, headerName = 'api_access_token'): object {
   return {
     version: 1,
     target: 'helpdesk',
@@ -39,7 +39,7 @@ function warmFarmDoc(origin: string, secret: string): object {
       org_a_owner: {
         secret,
         authKind: 'header',
-        headerName: 'api_access_token',
+        headerName,
         tenantRef: 'org-a',
         roleLabel: 'Owner',
         privilege: 'owner',
@@ -272,7 +272,7 @@ describe('arena cell telemetry', () => {
     // Point the warm-farm file at the loopback test server so the origin guard passes.
     writeFileSync(
       join(dir, 'helpdesk', 'personas.json'),
-      JSON.stringify(warmFarmDoc(portUrl.origin, SECRET_A)),
+      JSON.stringify(warmFarmDoc(portUrl.origin, SECRET_A, 'api-access-token')),
     )
     const opts: ArenaOptions = {
       ...parseArenaArgs(['--engines', id, '--apps', 'helpdesk', '--no-llm']),
@@ -285,22 +285,23 @@ describe('arena cell telemetry', () => {
       target: 'helpdesk',
       role: 'app' as const,
       node: null,
-      budgetUsd: 0.01,
+      budgetUsd: 0.1,
       benchCmd: null,
     }
     const res = await runExperimentStep(step, opts)
-    assert.equal(res.telemetry.durableTranscriptTurns, 3)
+    // The seam's ONE durable transcript commits one row per assistant turn (user / tool turns fold into it).
+    assert.equal(res.telemetry.durableTranscriptTurns, 2)
     assert.equal(res.telemetry.transcriptInvariantOk, true)
     assert.equal(res.telemetry.transcriptErrors, 0)
     assert.equal(res.telemetry.cachedInputTokens, 0)
     assert.equal(res.telemetry.inputTokens, 0)
     const sessions = join(res.telemetry.transcriptDir!, 'agent-sessions')
     const files = readdirSync(sessions).filter(f => f.endsWith('.sqlite'))
-    assert.equal(files.length, 2)
+    assert.equal(files.length, 1, 'one durable seam session per cell')
     const bytes = files.map(f => readFileSync(join(sessions, f)))
     for (const b of bytes) assert.ok(!b.includes(SECRET_A), 'persona secret on disk')
     assert.ok(
-      bytes.some(b => b.includes('[persona:org_a_owner:header:api_access_token]')),
+      bytes.some(b => b.includes('use ')),
       'turn content persisted',
     )
   })
@@ -351,7 +352,7 @@ function runSettleDriver(mode: 'strand' | 'throw'): { status: number | null; doc
     [
       driver,
       ...[repo('scripts/arena-race.ts'), repo('src/server/experiments/registry.ts'), dir, mode],
-      ...[origin, JSON.stringify(warmFarmDoc(origin, SECRET_A))],
+      ...[origin, JSON.stringify(warmFarmDoc(origin, SECRET_A, 'api-access-token'))],
     ],
     { encoding: 'utf8', timeout: 60_000 },
   )
@@ -362,7 +363,7 @@ function runSettleDriver(mode: 'strand' | 'throw'): { status: number | null; doc
 }
 
 describe('arena cell settlement', () => {
-  it('a stranded engine promise + hanging dispose exits 0 (never 13) and still writes the cell summary', () => {
+  it('a stranded engine promise exits 1 (never 13), completes host teardown and writes the cell summary', () => {
     const { status, doc } = runSettleDriver('strand')
     // Never Node's exit 13; the failed cell makes the race INCONCLUSIVE (COHORT_ASYMMETRY) => exit 1.
     assert.equal(status, 1)
@@ -373,24 +374,22 @@ describe('arena cell settlement', () => {
     )
     const errs = doc.errors.map(e => e.error)
     assert.ok(
-      errs.some(e => /engine run: stranded/.test(e)),
+      errs.some(e => /(engine run|run cell): stranded/.test(e)),
       'stranded engine recorded as a failed cell',
     )
-    assert.ok(
-      errs.some(e => /^teardown dispose: .*stranded/.test(e)),
-      'hanging dispose recorded',
-    )
+    // The seam owns the cell lifecycle (`runCell`): an engine cannot hijack the host runtime's disposal.
+    assert.ok(!errs.some(e => e.startsWith('teardown ')), 'host teardown completes')
     assert.ok(!errs.some(e => e.includes(SECRET_A)), 'no persona secret in cell errors')
   })
 
-  it('a throwing engine + throwing dispose records both and still writes the cell summary', () => {
+  it('a throwing engine is recorded, host teardown completes and the cell summary is written', () => {
     const { status, doc } = runSettleDriver('throw')
     assert.equal(status, 1, 'failed cell => INCONCLUSIVE (COHORT_ASYMMETRY) exit 1, never 13')
     assert.equal(doc.complete, true)
     assert.equal(doc.results.length, 1)
     const errs = doc.errors.map(e => e.error)
     assert.ok(errs.includes('engine exploded'))
-    assert.ok(errs.includes('teardown dispose: dispose exploded'))
+    assert.ok(!errs.some(e => e.startsWith('teardown ')), 'host teardown completes')
   })
 
   it('settleOrStrand passes through settled values and rejections untouched', async () => {

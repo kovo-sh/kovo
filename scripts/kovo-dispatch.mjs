@@ -62,6 +62,7 @@ import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalize
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
+import { claimResumeJobs, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -1143,7 +1144,7 @@ async function executePlan(plan, opts, deps) {
       for (const j of plan.jobs) if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })
     }
     let registry
-    const rows = await Promise.all(jobs.map(async (bj) => {
+    const settle = async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
@@ -1173,7 +1174,7 @@ async function executePlan(plan, opts, deps) {
       const merge = await deps.mergeTrain.enqueue(row.branch, { stream: row.stream, preflightVerified: job.preflightReview })
       if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
       return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
-    }))
+    }
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
       plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
@@ -1183,8 +1184,9 @@ async function executePlan(plan, opts, deps) {
         return executePlan(buildDispatchPlan({ ...o, dag: opts.dag }, ctx), o, deps)
       },
     }
-    const repairs = rows.filter((r) => r.detail === 'merge-failed' && r.mode === 'implement' && attempts > 0)
-    await Promise.all(repairs.map(async (r) => Object.assign(r, await repairMergeFailedRow(r, repair))))
+    // Per-row pipelining: a row's repair starts when ITS merge bounces, under the stream's single repair claim.
+    const repairRow = (r) => repairMergeFailedRow(r, repair)
+    const rows = await settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say })
     const order = [...rows].sort((a, b) => (jobs.find((j) => j.name === a.stream)?.endedAt ?? 0) - (jobs.find((j) => j.name === b.stream)?.endedAt ?? 0))
     return { exitCode: finalExitCode(order.map((r) => r.exit)), rows }
   } finally {
@@ -1324,12 +1326,20 @@ async function executeDispatch(plan, opts, deps, planFor) {
   const stderr = deps.stderr ?? process.stderr
   const say = (l) => stderr.write(`${l}\n`)
   const startedAt = Date.now()
-  const gate = applyQuotaGate(plan, opts, { env, say, planFor, readQuota: deps.readUsageQuota })
-  let res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
-  res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
-  res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
-  const rows = [...res.rows, ...gate.rows]
-  return gate.rows.length ? { exitCode: finalExitCode(rows.map((r) => r.exit)), rows } : res
+  const quota = applyQuotaGate(plan, opts, { env, say, planFor, readQuota: deps.readUsageQuota })
+  // Single repair owner: a resume of an existing agents/<stream> runs only under that stream's repair claim.
+  const existingTip = (branch) => branchStartTip(quota.plan.repoRoot, branch, deps.git ?? defaultGit)
+  const gate = quota.plan ? claimResumeJobs(quota.plan, quota.opts, { planFor, existingTip, env, say }) : { ...quota, rows: [] }
+  let res
+  try {
+    res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
+    res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
+    res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
+  } finally {
+    gate.release?.()
+  }
+  const rows = [...res.rows, ...gate.rows, ...quota.rows]
+  return rows.length > res.rows.length ? { exitCode: finalExitCode(rows.map((r) => r.exit)), rows } : res
 }
 
 /** --promote-main: ONE authoritative merge-stream.sh of the fully wired integration branch, only when all jobs are green. */

@@ -1,6 +1,6 @@
 /**
- * scripts/merge-batch.mjs exact Opus-finding attribution (git blame + hunk overlap) and the tree-SHA
- * refs/notes/gate-cache. Hermetic: real temp git repos, injected gate / opus review, no network.
+ * Exact post-merge Opus-finding attribution (git blame + hunk overlap) over a landed merge-batch range, and the
+ * tree-SHA refs/notes/gate-cache. Hermetic: real temp git repos, injected gate / post-merge review, no network.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as blameLib from '../scripts/lib/merge-batch-blame.mts'
+import * as pmr from '../scripts/lib/post-merge-review.mts'
+import * as pmrLedger from '../scripts/lib/post-merge-review-ledger.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href)
@@ -84,6 +86,39 @@ const run = (env: Env, branches: string[], deps: Record<string, unknown>) =>
   )
 const status = (s: { results: Array<{ branch: string; status: string }> }, name: string) =>
   s.results.find(r => r.branch === name)?.status
+const gitRunner = (cwd: string, args: string[]) => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV, maxBuffer: 64 << 20 })
+  return { ok: r.status === 0, out: (r.stdout || '').trim() }
+}
+const blameBranches = (
+  repo: string,
+  baseSha: string,
+  tipSha: string,
+  group: Array<{ name: string; sha: string }>,
+  findings: Array<Record<string, unknown>>,
+) => blameLib.attributeFindings(gitRunner, repo, { baseSha, tipSha, group, findings })
+type Review = pmr.ReviewFn
+/** Run the batch with a synchronous post-merge review (the real runner, fake reviewer) and return its ledger. */
+async function runWithPostMerge(
+  env: Env,
+  branches: string[],
+  review: Review,
+  gate = async () => ({ ok: true }),
+) {
+  let pending: Promise<unknown> = Promise.resolve()
+  const s = await run(env, branches, {
+    gate,
+    postMergeReview: (range: pmr.ReviewRange) => {
+      pending = pmr.runPostMergeReview(range, { review, say: () => {} })
+      return { started: true }
+    },
+  })
+  await pending
+  const ledger = pmrLedger.foldLedger(
+    pmrLedger.readLedger(pmrLedger.ledgerPath(env.stateDir)).records,
+  )
+  return { s, ledger }
+}
 
 describe('merge-batch exact git-blame attribution', () => {
   test('disjoint hunk edits to the same file blame ONLY the offending branch', async t => {
@@ -95,11 +130,8 @@ describe('merge-batch exact git-blame attribution', () => {
         bad: { 'src/seam.ts': text(edit(lines(30), 25, 'bad edit')) },
       },
     )
-    let reviews = 0
-    const opusReview = async ({ tipSha }: { tipSha: string }) => {
-      reviews += 1
-      const line = env.lineOf(tipSha, 'src/seam.ts', 'bad edit')
-      if (!line) return { verdict: 'PASS', findings: [] }
+    const review: Review = async ({ headSha }) => {
+      const line = env.lineOf(headSha, 'src/seam.ts', 'bad edit')
       return {
         verdict: 'BLOCK',
         findings: [
@@ -107,21 +139,19 @@ describe('merge-batch exact git-blame attribution', () => {
         ],
       }
     }
-    const s = await run(env, ['clean', 'bad'], { gate: async () => ({ ok: true }), opusReview })
+    const { s, ledger } = await runWithPostMerge(env, ['clean', 'bad'], review)
+    assert.equal(status(s, 'clean'), 'MERGED')
+    assert.equal(status(s, 'bad'), 'MERGED', 'a post-merge P0 never blocks the landing')
+    assert.deepEqual(s.opusFindings, [])
+    assert.equal(ledger.findings.length, 1)
     assert.equal(
-      status(s, 'clean'),
-      'MERGED',
-      'the same-file branch with a disjoint hunk is NOT ejected',
+      ledger.findings[0].branch,
+      'bad',
+      'the same-file branch with a disjoint hunk is NOT blamed',
     )
-    assert.equal(status(s, 'bad'), 'BLOCKED_OPUS_REVIEW')
-    assert.deepEqual(
-      s.opusFindings.map((f: { branch: string }) => f.branch),
-      ['bad'],
-    )
-    assert.equal(s.opusFindings[0].findings[0].blame, 'blame')
-    assert.equal(reviews, 2, 'combined review + one re-review of the clean rest')
-    assert.match(env.show('main', 'src/seam.ts'), /clean edit/)
-    assert.doesNotMatch(env.show('main', 'src/seam.ts'), /bad edit/)
+    assert.equal(ledger.findings[0].blame, 'blame')
+    assert.equal(ledger.findings[0].status, 'open')
+    assert.match(env.show('main', 'src/seam.ts'), /bad edit/)
   })
 
   test('a deletion next to an unchanged line is attributed by hunk overlap through shifted line numbers', t => {
@@ -153,23 +183,23 @@ describe('merge-batch exact git-blame attribution', () => {
       line,
       proof: 'removed guard',
     }
-    const blame = mb.blameBranches(env.repo, baseSha, built.tip, group, [finding])
+    const blame = blameBranches(env.repo, baseSha, built.tip, group, [finding])
     assert.deepEqual([...blame.byBranch.keys()], ['deleter'])
-    assert.equal(blame.byBranch.get('deleter')[0].blame, 'hunk')
+    assert.equal(blame.byBranch.get('deleter')?.[0]?.blame, 'hunk')
     assert.deepEqual(blame.unattributed, [])
     // An untouched line far away is owned by nobody (no file-level over-attribution).
-    const far = mb.blameBranches(env.repo, baseSha, built.tip, group, [
+    const far = blameBranches(env.repo, baseSha, built.tip, group, [
       { ...finding, line: env.lineOf(built.tip, 'src/seam.ts', 'base line 10') },
     ])
     assert.equal(far.byBranch.size, 0)
     assert.equal(far.unattributed.length, 1)
     // The top inserts are blamed exactly to `shifter`.
-    const top = mb.blameBranches(env.repo, baseSha, built.tip, group, [{ ...finding, line: 2 }])
+    const top = blameBranches(env.repo, baseSha, built.tip, group, [{ ...finding, line: 2 }])
     assert.deepEqual([...top.byBranch.keys()], ['shifter'])
     // A line blame cannot resolve at all (past EOF) is invalid line evidence: file-level touch decides.
-    const eof = mb.blameBranches(env.repo, baseSha, built.tip, group, [{ ...finding, line: 999 }])
+    const eof = blameBranches(env.repo, baseSha, built.tip, group, [{ ...finding, line: 999 }])
     assert.deepEqual([...eof.byBranch.keys()].sort(), ['deleter', 'shifter'])
-    assert.equal(eof.byBranch.get('deleter')[0].blame, 'file')
+    assert.equal(eof.byBranch.get('deleter')?.[0]?.blame, 'file')
   })
 
   test('hunk mapping primitives: new->old line mapping and deletion adjacency', () => {
@@ -186,7 +216,7 @@ describe('merge-batch exact git-blame attribution', () => {
     assert.ok(!blameLib.lineInHunks([{ oldStart: 20, oldLen: 2, newStart: 19, newLen: 0 }], 21))
   })
 
-  test('unattributable (null blame) external-seam finding isolates per-branch re-tests, not a mass ejection', async t => {
+  test('unattributable (null blame) external-seam finding is ledgered unattributed; every branch lands', async t => {
     const env = setup(
       t,
       { 'src/caller.ts': text(lines(10)) },
@@ -196,10 +226,9 @@ describe('merge-batch exact git-blame attribution', () => {
         b3: { 'b3.txt': '3\n' },
       },
     )
-    const reviewed: string[][] = []
-    const opusReview = async ({ branches }: { branches: string[] }) => {
-      reviewed.push([...branches].sort())
-      if (!branches.includes('culprit')) return { verdict: 'PASS', findings: [] }
+    const reviewed: Array<[string, string]> = []
+    const review: Review = async ({ baseSha, headSha }) => {
+      reviewed.push([baseSha, headSha])
       // External seam: flags an unchanged caller line in a file no batch branch touched.
       return {
         verdict: 'BLOCK',
@@ -214,27 +243,17 @@ describe('merge-batch exact git-blame attribution', () => {
         ],
       }
     }
-    const gates: string[][] = []
-    const s = await run(env, ['b1', 'culprit', 'b3'], {
-      gate: async ({ branches }: { branches: string[] }) => {
-        gates.push(branches)
-        return { ok: true }
-      },
-      opusReview,
-    })
-    assert.equal(status(s, 'b1'), 'MERGED')
-    assert.equal(status(s, 'b3'), 'MERGED')
-    assert.equal(status(s, 'culprit'), 'BLOCKED_OPUS_REVIEW')
+    const before = env.git('rev-parse', 'main')
+    const { s, ledger } = await runWithPostMerge(env, ['b1', 'culprit', 'b3'], review)
+    for (const b of ['b1', 'culprit', 'b3']) assert.equal(status(s, b), 'MERGED')
     assert.deepEqual(
-      s.opusFindings.map((f: { branch: string }) => f.branch),
-      ['culprit'],
+      reviewed,
+      [[before, env.git('rev-parse', 'main')]],
+      'one review of the landed range',
     )
-    assert.ok(
-      reviewed.some(g => g.length === 1 && g[0] === 'culprit'),
-      'the culprit is re-checked in isolation',
-    )
-    for (const f of ['b1.txt', 'b3.txt']) assert.ok(env.show('main', f), `${f} landed`)
-    assert.equal(env.show('main', 'culprit.txt'), '')
+    assert.equal(ledger.findings.length, 1)
+    assert.equal(ledger.findings[0].branch, null)
+    assert.deepEqual(ledger.findings[0].landed, ['b1', 'culprit', 'b3'])
   })
 
   test('planOpusEjection: single-branch groups are their own culprit; fully attributed groups re-run combined', () => {

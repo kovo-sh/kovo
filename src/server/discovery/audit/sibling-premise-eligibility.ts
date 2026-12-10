@@ -9,7 +9,7 @@
  *    `:id`) onto the ONE most specific extracted route template whose `:param` / `{param}` / `<param>` / `[param]`
  *    slots fill those segments. An exact (shape-equal) route always wins; ties at the best specificity fail closed.
  */
-import { ROLE_RANK } from './policy-model-extractor.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 
 /** Read operations (REST read verbs, GraphQL queries): never bind a sibling inference. */
 export const READ_OPERATION_KEY_RE = /^(?:GET|HEAD|OPTIONS)\s|#gql:query:/i
@@ -35,10 +35,8 @@ const shapeOf = (route: string): string =>
     .split('/')
     .map(s => (PARAM_SEG_RE.test(s) ? ':' : s))
     .join('/')
-const atLeastAdmin = (role: string): boolean => {
-  const r = ROLE_RANK.indexOf(norm(role))
-  return r >= 0 && r <= ROLE_RANK.indexOf('admin')
-}
+/** Declared admin-or-higher role (canonical `persona-rank` ladder: `admin` / `owner` / `superadmin`). */
+const atLeastAdmin = (role: string): boolean => rankRole(role) >= rankRole('admin')
 /** The kernel's non-self lattice subject entropy floor (a 1–2 char or low-entropy id never binds). */
 const subjectHasEntropy = (subject: string, actor: string): boolean =>
   subject.length >= MIN_SUBJECT_CHARS &&

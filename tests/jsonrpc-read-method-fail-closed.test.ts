@@ -1,9 +1,10 @@
 /**
  * JSON-RPC read-method classification fails closed (R3-05 codec hardening, RJ-16).
  *
- * Defensive QA framing: a snake_case `verb_noun` mutator (`delete_list`, `mark_read`) must never decode as a read
- * operation, otherwise the fact graph drops it from `interveningMutations` and a clean-twin differential can credit a
- * state change as a cross-tenant read. Namespaced camelCase accessors (`eth_getBalance`) stay reads. Pure, in-process.
+ * Defensive QA framing: a JSON-RPC call must never decode as a read operation from its method NAME (`delete_list`,
+ * `mark_read`, `getUser`), otherwise the fact graph drops a state change from `interveningMutations` and a clean-twin
+ * differential can credit it as a cross-tenant read. Read-ness is the HTTP method's alone (RFC 9110 replay-safe
+ * `GET` / `HEAD` / `OPTIONS`, DA2 L04 P0-1): a `POST` call is never a readback, whatever it is named. Pure, in-process.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -25,20 +26,28 @@ const SNAKE_MUTATORS = [
 ] as const
 const READS = ['eth_getBalance', 'users.list', 'getUser', 'get_user', 'list_users'] as const
 
-const rpcIsRead = (method: string): boolean =>
-  decodeProtocolRequest({ method: 'POST', path: '/rpc', body: { jsonrpc: '2.0', id: 1, method } })
-    .isReadOperation
+const rpcIsRead = (method: string, httpMethod = 'POST'): boolean =>
+  decodeProtocolRequest({
+    method: httpMethod,
+    path: '/rpc',
+    body: { jsonrpc: '2.0', id: 1, method },
+  }).isReadOperation
 
-describe('JSON-RPC isReadMethod fails closed on snake_case verb_noun mutators', () => {
+describe('JSON-RPC calls are never reads: neither the method-name verb nor a GET carrier', () => {
   for (const m of SNAKE_MUTATORS) {
-    test(`${m} (and namespaced svc.${m}) is non-read`, () => {
+    test(`${m} (and namespaced svc.${m}) is non-read, also on a GET carrier`, () => {
       assert.equal(rpcIsRead(m), false)
       assert.equal(rpcIsRead(`svc.${m}`), false)
+      assert.equal(rpcIsRead(m, 'GET'), false)
     })
   }
 
   for (const m of READS) {
-    test(`${m} stays a read`, () => assert.equal(rpcIsRead(m), true))
+    test(`${m} is non-read on every HTTP method (body-carried procedure is opaque)`, () => {
+      assert.equal(rpcIsRead(m), false)
+      assert.equal(rpcIsRead(m, 'GET'), false)
+      assert.equal(rpcIsRead(m, 'PUT'), false)
+    })
   }
 
   test('a batch mixing a read with a snake mutator is non-read', () => {
@@ -60,12 +69,17 @@ describe('JSON-RPC isReadMethod fails closed on snake_case verb_noun mutators', 
   })
 })
 
-describe('clean-twin FP pin: snake mutators are never omitted from interveningMutations', () => {
-  const ex = (exchangeId: string, seq: number, method: string): RawFactExchangeInput => ({
+describe('clean-twin FP pin: JSON-RPC calls are never omitted from interveningMutations', () => {
+  const ex = (
+    exchangeId: string,
+    seq: number,
+    method: string,
+    httpMethod = 'POST',
+  ): RawFactExchangeInput => ({
     exchangeId,
     seq,
     origin: 'https://app.example.test',
-    method: 'POST',
+    method: httpMethod,
     pathAndQuery: '/rpc',
     actorPersona: 'tenant-a:member',
     tenant: 'tenant-a',
@@ -86,12 +100,21 @@ describe('clean-twin FP pin: snake mutators are never omitted from interveningMu
     }
   })
 
-  test('namespaced accessor stays a readback, not a mutation', () => {
+  test('a POST accessor-named call is an intervening mutation, never a readback', () => {
     const graph = buildEvidenceFactGraph({ exchanges: [ex('read-1', 1, 'eth_getBalance')] })
-    assert.equal(graph.interveningMutations.length, 0)
     assert.deepEqual(
-      graph.readbacks.map(r => r.exchangeId),
+      graph.interveningMutations.map(m => m.exchangeId),
       ['read-1'],
     )
+    assert.equal(graph.readbacks.length, 0)
+  })
+
+  test('a GET-carried grant_read share is an intervening mutation, never a readback (R3-05 DA2 K2)', () => {
+    const graph = buildEvidenceFactGraph({ exchanges: [ex('share-1', 1, 'grant_read', 'GET')] })
+    assert.deepEqual(
+      graph.interveningMutations.map(m => m.exchangeId),
+      ['share-1'],
+    )
+    assert.equal(graph.readbacks.length, 0)
   })
 })

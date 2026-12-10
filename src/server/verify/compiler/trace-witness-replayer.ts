@@ -6,7 +6,7 @@
 import {
   detectCrossTenantSelfGrant,
   selfGrantGuardIndexFor,
-} from '../../boundary/cross-tenant-self-grant-guard.ts'
+} from '../cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'

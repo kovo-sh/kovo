@@ -263,9 +263,9 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
         {
           gate: async () => ({ ok: true }),
           kernelReview: okKernel,
-          opusReview: async () => {
+          postMergeReview: () => {
             reviews++
-            return { verdict: 'PASS' }
+            return { started: true }
           },
           skipSync: true,
         },
@@ -357,7 +357,7 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
   })
 })
 
-describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
+describe('merge-batch: tree-SHA-bound premerge Opus review note skips the post-merge review', () => {
   async function reviewCalls(
     t: TestContext,
     stamp: (env: ReturnType<typeof setupRepo>) => void,
@@ -365,7 +365,7 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
   ) {
     const env = setupRepo(t, ['agents/r'])
     const prevKill = process.env.KOVO_NO_OPUS_REVIEW
-    delete process.env.KOVO_NO_OPUS_REVIEW // these cases assert whether the seam review runs at all
+    delete process.env.KOVO_NO_OPUS_REVIEW // these cases assert whether the post-merge review starts at all
     t.after(() => {
       if (prevKill !== undefined) process.env.KOVO_NO_OPUS_REVIEW = prevKill
     })
@@ -388,9 +388,9 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
           gates += 1
           return { ok: true }
         },
-        opusReview: async () => {
+        postMergeReview: () => {
           reviews += 1
-          return { verdict: 'PASS' }
+          return { started: true }
         },
       },
     )
@@ -401,7 +401,7 @@ describe('merge-batch: tree-SHA-bound premerge Opus review note', () => {
   const tree = (env: ReturnType<typeof setupRepo>, ref: string) =>
     env.git('rev-parse', `${ref}^{tree}`)
 
-  test('fresh note bound to exact tree + base skips only the per-branch seam review', async t => {
+  test('fresh note bound to exact tree + base skips only the post-merge seam review', async t => {
     const n = await reviewCalls(t, env =>
       env.note(env.head('agents/r'), {
         tree: tree(env, 'agents/r'),

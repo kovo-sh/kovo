@@ -45,6 +45,9 @@ const TRANSPORT_HDR_KEYS: ReadonlySet<string> = new Set(
     ' ',
   ),
 )
+/** Transport-plane header keys (lower-case) that never carry caller identity or request semantics. */
+export const isTransportHeaderKey = (key: string): boolean =>
+  TRANSPORT_HDR_KEYS.has(key.trim().toLowerCase())
 const SHARE_PATH_SEGS: ReadonlySet<string> = new Set(
   (
     'share shares grant grants invite invites invitation invitations collaborator collaborators ' +
@@ -215,6 +218,14 @@ export function hasReflectionInRequest(exchange: FactExchange, needle: string): 
     rawConcat = parts.join(''),
     b64Cores = threeAlignmentBase64Cores(trimmed)
   if (b64Cores.some(c => rawJoined.includes(c) || rawConcat.includes(c))) return true
+  // Untruncated raw match: canonicalization scans only the first 64 KiB of each part, so a plain needle placed past that
+  // offset in a large body must still count as reflected (fail closed), never bypass the decoded comparison below.
+  const needleRawLow = trimmed.toLowerCase()
+  if (
+    rawJoined.toLowerCase().includes(needleRawLow) ||
+    rawConcat.toLowerCase().includes(needleRawLow)
+  )
+    return true
   const decodedParts: string[] = []
   for (const part of parts) {
     const canon = canonicalizeReflectionText(part)

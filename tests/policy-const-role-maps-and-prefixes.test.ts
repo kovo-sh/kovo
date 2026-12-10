@@ -23,10 +23,6 @@ import {
 import type { RoleSetTools } from '../src/server/discovery/audit/policy-role-sets.ts'
 import { collectTrpcRouterKeys } from '../src/server/discovery/audit/trpc-router-keys.ts'
 import {
-  attachSessionPolicySurface,
-  autoResolvedRolePremises,
-} from '../src/server/engine/tools/verify-finding-premises.ts'
-import {
   bindsThroughCandidate,
   premiseKeyCandidates,
 } from '../src/server/verify/inline/role-premise-projection.ts'
@@ -523,42 +519,4 @@ test('premise key candidates: tRPC method twin and known mount prefixes only; re
   assert.equal(bindsThroughCandidate('sibling_handler_premise', true), false)
   assert.equal(bindsThroughCandidate('whitebox_guard_premise', true), true)
   assert.equal(bindsThroughCandidate('sibling_handler_premise', false), true)
-})
-
-test('verify_finding reuses the attached session policy model (duplicate_walk == 0) and binds the mounted wire key', () => {
-  // The repo root does not exist on disk: any second (fallback) walk would find nothing, so a premise proves reuse.
-  const repoRoot = '/nonexistent/kovo-session-policy-root'
-  const nestFiles = nestApp(
-    'SettingsPermissionGuard(PermissionFlagType.WORKSPACE)',
-    `const app = await NestFactory.create(AppModule)`,
-  )
-  const policyModel = modelOf(nestFiles) // unmounted: the extractor keys `PATCH /metadata/views/:id`
-  assert.equal(
-    autoResolvedRolePremises(repoRoot, 'PATCH /rest/metadata/views/:id').premises.length,
-    0,
-    'no session: fallback walk',
-  )
-  const detach = attachSessionPolicySurface(repoRoot, { policyModel, mountPrefixes: ['rest'] })
-  try {
-    const exact = autoResolvedRolePremises(repoRoot, 'PATCH /metadata/views/:id')
-    assert.ok(exact.premises.length > 0, 'exact key resolves from the attached model (no re-walk)')
-    const mounted = autoResolvedRolePremises(repoRoot, 'PATCH /rest/metadata/views/:id')
-    assert.ok(mounted.premises.length > 0, 'mounted probe key binds the controller premise')
-    assert.ok(
-      mounted.premises.every(p => p.operationKey === 'PATCH /rest/metadata/views/:id'),
-      're-keyed to the probe',
-    )
-    assert.equal(
-      autoResolvedRolePremises(repoRoot, 'PATCH /other/metadata/views/:id').premises.length,
-      0,
-      'unknown mount',
-    )
-  } finally {
-    detach()
-  }
-  assert.equal(
-    autoResolvedRolePremises(repoRoot, 'PATCH /metadata/views/:id').premises.length,
-    0,
-    'detached on release',
-  )
 })

@@ -296,6 +296,20 @@ export interface InteractiveCaptureOriginPolicy {
 }
 
 /**
+ * An operator-typed address-bar navigation is itself an operator grant (only the authenticated operator drives
+ * `capture.navigate`; page scripts never reach it): the policy with `origin` added to `targetOrigins`, so a
+ * distinct-origin local-lab IdP hop the operator opens is admitted while unrequested local origins stay refused.
+ */
+export function withInteractiveOperatorGrant(
+  policy: InteractiveCaptureOriginPolicy,
+  origin: string,
+): InteractiveCaptureOriginPolicy {
+  return policy.targetOrigins.includes(origin)
+    ? policy
+    : { ...policy, targetOrigins: [...policy.targetOrigins, origin] }
+}
+
+/**
  * Exact operator-granted origin: an initial/allowlisted target or approved IdP origin, its apex <-> `www.` sibling,
  * or a `target`/`auth`-role origin declared by the ScopePolicy.
  */

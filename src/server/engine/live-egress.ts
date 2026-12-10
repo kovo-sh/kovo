@@ -8,7 +8,7 @@ import {
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
   CrossTenantSelfGrantBlocked,
   selfGrantGuardIndexFor,
-} from '../boundary/cross-tenant-self-grant-guard.ts'
+} from '../verify/cross-tenant-self-grant-guard.ts'
 import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
