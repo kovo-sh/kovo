@@ -16,6 +16,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const pr = await load('scripts/lib/kovo-dispatch-preflight-review.mjs')
 const q = await load('scripts/lib/merge-train-queue.mjs')
+const sf = await load('scripts/lib/merge-queue-silent-failures.mts')
+const DAEMON = join(REPO_ROOT, 'scripts', 'merge-queue-daemon.mjs')
 const kd = await load('scripts/kovo-dispatch.mjs')
 
 const GIT_ENV = {
@@ -76,7 +78,9 @@ function setup(t: TestContext, stream = 'feat') {
   commit(wt, 'scripts/feature.mjs', 'export const x = 1\n')
   const job = { stream, mode: 'implement', branch, baseSha: base, localWorktree: wt }
   const lines: string[] = []
-  const deps = { repoRoot: repo, env: GIT_ENV, say: (l: string) => lines.push(l) }
+  // Fail paths append to <KOVO_GATE_STATE_DIR>/dispatch-rejections.jsonl: keep it in the temp state dir.
+  const env = { ...GIT_ENV, KOVO_GATE_STATE_DIR: state }
+  const deps = { repoRoot: repo, env, say: (l: string) => lines.push(l) }
   const head = () => git(repo, 'rev-parse', branch)
   const verify = (sha = head(), opusReviewSha: string | null = sha) =>
     q.verifyPremergeReview({ repo, branchSha: sha, baseSha: base, opusReviewSha })
@@ -148,6 +152,58 @@ describe('preflight review chain', () => {
     assert.equal(r.calls.review, pr.MAX_SELF_REPAIR + 1)
     assert.equal(s.verify().ok, false)
     assert.ok(s.lines.some(l => l.includes('PREFLIGHT_REVIEW_FAILED')))
+  })
+
+  test('dirty after max self-repairs: one PREFLIGHT_FINDING line per finding + a ledger record --status reports', t => {
+    const s = setup(t)
+    const multiline = { ...finding('R3', 'P0'), proof: `unregistered cap\n  in walk ${'x'.repeat(400)}` }
+    const r = runners(s, [{ verdict: 'BLOCK', findings: [finding('R1', 'P1'), multiline] }])
+    const out = pr.runPreflightReviewChain(s.job, { ...s.deps, ...r })
+    assert.equal(out.detail, pr.PREFLIGHT_REVIEW_FAILED)
+    const found = s.lines.filter(l => l.includes('PREFLIGHT_FINDING'))
+    assert.equal(found.length, 2 * (pr.MAX_SELF_REPAIR + 1), s.lines.join('\n'))
+    const lastRound = pr.MAX_SELF_REPAIR + 1
+    assert.ok(
+      found.includes(
+        `[kovo-dispatch] PREFLIGHT_FINDING job=feat round=${lastRound} sev=P1 rule=R1 file=scripts/feature.mjs:3 R1 seam defect`,
+      ),
+      found.join('\n'),
+    )
+    const r3 = found.find(l => l.includes(`round=${lastRound} sev=P0 rule=R3`)) ?? ''
+    assert.match(r3, / file=scripts\/feature\.mjs:3 unregistered cap in walk x+$/)
+    assert.ok(r3.length < 400 && !r3.includes('\n'))
+    const ledger = readFileSync(join(s.state, sf.DISPATCH_REJECTIONS_FILE), 'utf8').trim().split('\n')
+    assert.equal(ledger.length, 1)
+    const rec = JSON.parse(ledger[0])
+    assert.equal(rec.stream, 'feat')
+    assert.equal(rec.reason, pr.PREFLIGHT_REVIEW_FAILED)
+    assert.equal(rec.branch, s.branch)
+    assert.equal(rec.head, s.head())
+    assert.equal(rec.verdict, 'BLOCK')
+    assert.deepEqual(
+      rec.findings.map((f: { severity: string; ruleId: string; file: string; line: number }) =>
+        [f.severity, f.ruleId, `${f.file}:${f.line}`].join(' '),
+      ),
+      ['P1 R1 scripts/feature.mjs:3', 'P0 R3 scripts/feature.mjs:3'],
+    )
+    assert.equal(rec.findings[1].summary, multiline.proof)
+    assert.ok(!Number.isNaN(Date.parse(rec.ts)))
+    // The real `merge-queue-daemon --status` process surfaces the record from the same state dir.
+    const st = spawnSync(process.execPath, [DAEMON, '--status', '--repo', s.repo, '--json'], {
+      encoding: 'utf8',
+      env: { ...GIT_ENV, KOVO_GATE_STATE_DIR: s.state, KOVO_STATE_DIR: s.state },
+      timeout: 20_000,
+    })
+    assert.equal(st.status, 0, st.stderr)
+    const status = JSON.parse(st.stdout.trim().split('\n').at(-1) ?? '{}')
+    assert.deepEqual(
+      status.dispatchRejections.map((x: { record: { stream: string; reason: string } }) =>
+        `${x.record.stream}:${x.record.reason}:${x.record.findings.length}`,
+      ),
+      [`feat:${pr.PREFLIGHT_REVIEW_FAILED}:2`],
+    )
+    const text = sf.silentFailureLines(status)
+    assert.match(text.join('\n'), /SILENT dispatch_rejections\(24h\): 1 — feat:preflight-review-failed@\S+ findings=2/)
   })
 
   test('a failing static preflight repairs with the gate tail; advisory R8 P1 never triggers repair', t => {

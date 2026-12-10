@@ -15,8 +15,9 @@
  * Every probe is injectable (`SilentFailureDeps`) so the guard test runs against fixtures in well under 5s.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
 import {
   liveDispatchStreams,
@@ -108,6 +109,24 @@ export interface SilentFailures {
   postMergeLedgerMalformed: number
   strayConsumers: StrayConsumer[]
   silentFailureCount: number
+}
+
+/** `<state>/dispatch-rejections.jsonl` for `env` (state = KOVO_GATE_STATE_DIR, default ~/.config/kovo, as `--status`). */
+export function dispatchRejectionsPath(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
+  return join(dir, DISPATCH_REJECTIONS_FILE)
+}
+
+/** Append one dated rejection record (mode 600) so `merge-queue-daemon --status` surfaces it; returns the path. */
+export function appendDispatchRejection(
+  record: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const file = dispatchRejectionsPath(env)
+  mkdirSync(dirname(file), { recursive: true })
+  const ts = typeof record.ts === 'string' ? record.ts : new Date().toISOString()
+  appendFileSync(file, `${JSON.stringify({ ...record, ts })}\n`, { mode: 0o600 })
+  return file
 }
 
 function recordTs(r: Record<string, unknown>): string | null {
@@ -248,7 +267,8 @@ export function silentFailureLines(s: SilentFailures): string[] {
     const what = s.dispatchRejections.map(r => {
       const rec = r.record
       const tag = [rec.stream, rec.reason ?? rec.code].filter(x => typeof x === 'string').join(':')
-      return `${tag || 'record'}@${r.ts ?? 'undated'}`
+      const n = Array.isArray(rec.findings) ? ` findings=${rec.findings.length}` : ''
+      return `${tag || 'record'}@${r.ts ?? 'undated'}${n}`
     })
     lines.push(
       `  SILENT dispatch_rejections(24h): ${s.dispatchRejections.length} — ${what.join(', ')}`,
