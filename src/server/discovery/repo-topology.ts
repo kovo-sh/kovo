@@ -223,13 +223,6 @@ export function writeRepoTopologyDocs(digest: RepoTopologyDigest, outDir: string
   writeFileAtomic(join(outDir, REPO_TREE_DOC), digest.repoTree, SHARED_FILE_MODE)
 }
 
-/** Build the digest and write its docs into `outDir`; returns the digest telemetry. */
-export function writeRepoTopologyDigest(repoRoot: string, outDir: string): RepoTopologyTelemetry {
-  const digest = buildRepoTopologyDigest(repoRoot)
-  writeRepoTopologyDocs(digest, outDir)
-  return digest.telemetry
-}
-
 /** Secret-free digest telemetry, identical for the app projector and the live execution seam's surface binding. */
 export function bumpRepoTopology(
   bump: (name: string, delta?: number) => void,

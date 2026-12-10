@@ -158,6 +158,7 @@ describe('projectCodingSurface base documents', () => {
     assert.equal(res.mode, 'minimal')
     assert.equal(res.blackbox, false)
     assert.deepEqual(res.filesWritten.sort(), [
+      'openapi-routes.jsonl',
       'personas.json',
       'repo-files.txt',
       'repo-tree.md',

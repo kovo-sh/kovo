@@ -25,7 +25,7 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 const ORACLES = ['cross_tenant_read', 'browser_exec', 'tenancy_canary']
 const stubOracles = {
   routesOracle: (o: string) => ORACLES.includes(o),
-  listOracles: () => ORACLES,
+  oracleCapabilityStatus: () => ({ available: true as const }),
   tenantCount: 2,
 }
 const lint = (script: string, extra: Partial<ProofScriptInput> = {}) =>

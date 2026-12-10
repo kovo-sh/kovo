@@ -101,7 +101,13 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         .map(rel)
         .filter(f => !f.startsWith('bundles/'))
         .sort(),
-      ['nested/plane/wire-index.jsonl', 'observed-surface.jsonl', 'repo-files.txt', 'repo-tree.md'],
+      [
+        'nested/plane/wire-index.jsonl',
+        'observed-surface.jsonl',
+        'openapi-routes.jsonl',
+        'repo-files.txt',
+        'repo-tree.md',
+      ],
     )
     // Two content-addressed bodies + the append-only `bundles/index.jsonl`, all world-readable.
     assert.equal(files.filter(f => rel(f).startsWith('bundles/')).length, 3)

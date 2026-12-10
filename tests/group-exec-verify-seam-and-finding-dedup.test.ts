@@ -704,7 +704,7 @@ describe('finding dedup pure helpers (formerly v8-m2-dedup-chain / v8-q35-dedupe
     assert.equal(originsEquivalent('http://127.0.0.1:4715', 'http://localhost:4715'), true, 'same-port loopback alias allowed')
     assert.equal(originsEquivalent('http://127.0.0.1:4715', 'http://127.0.0.1:4716'), false, 'R3-05 #5: distinct loopback ports must NOT match')
     assert.equal(originsEquivalent('http://127.0.0.1:4715', 'https://127.0.0.1:4715'), false, 'distinct schemes must NOT match')
-    assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/callback'), true, 'standard /auth/callback remains generic')
+    assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/token'), true, 'exact /auth/token endpoint remains generic')
     assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/invites/redeem'), false, 'R3-05 #7: business route under /auth/* must NOT be generic')
     assert.equal(isGenericSharedAuthOrUtilityEndpoint('/auth/scim/tokens'), false, 'R3-05 #7: /auth/scim/tokens must NOT be generic')
     assert.equal(

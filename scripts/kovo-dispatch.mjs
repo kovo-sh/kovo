@@ -1423,7 +1423,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   const rejected = (reason, { jobs = opts?.jobs ?? [], ruleIds = [], message = null } = {}) => {
     if (opts?.dryRun || argv.includes('--dry-run')) return USAGE_EXIT_CODE
     const streams = jobs.length ? jobs.map((j) => j.stream) : streamsFromArgv(argv)
-    const input = { reason, streams, promptFiles: jobs.map((j) => j.promptFile), ruleIds, message, argv }
+    const promptFiles = jobs.map((j) => j.promptFile)
+    const input = { reason, streams, promptFiles, ruleIds, message, argv, preflight: null }
     deps.recordRejection?.(input, { env, cwd, stderr, now: () => new Date() })
     return USAGE_EXIT_CODE
   }

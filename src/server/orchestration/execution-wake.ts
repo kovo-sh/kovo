@@ -96,11 +96,7 @@ export abstract class ExecutionWake extends ExecutionScheduling {
     }
 
     // Tear down LabRunner containers and dispose RunActors/RunContexts for runs no longer active
-    const trackedRunIds = new Set<string>([
-      ...this.actors.keys(),
-      ...this.startedLabRuns,
-      ...this.capabilityVaults.keys(),
-    ])
+    const trackedRunIds = new Set<string>([...this.actors.keys(), ...this.capabilityVaults.keys()])
     for (const runId of trackedRunIds) {
       let current: Run
       try {

@@ -248,7 +248,8 @@
   "edge_binding/-": [
     "mk-c5l-composite-dup-header-digest-binding-fp",
     "r305-bh31-ws-decoy-frame-type-opkey-alias-fp",
-    "r305-bh31-ws-graphql-distinct-subscription-fp"
+    "r305-bh31-ws-graphql-distinct-subscription-fp",
+    "r305-c51-ws-compound-frame-type-dead-session-control-fp"
   ],
   "field_scope_rls/anon_public_veto": [
     "k2a-field-scope-rls-anon-veto-fp"
@@ -568,7 +569,10 @@
     "c23-fp-cors-bearer-only-no-ambient-credential",
     "c23-fp-cors-non-canary-origin-reflection",
     "c23-fp-cors-public-endpoint-anon-identical",
+    "c23-fp-cors-sniffed-xml-anon-control-r305-bypass",
     "c23-fp-cors-sniffed-xml-anon-control-entity-refused",
+    "c23-fp-cors-sniffed-xml-anon-control-quoted-doctype-id",
+    "c23-fp-cors-sniffed-xml-anon-control-strictness-refused",
     "c23-fp-cors-samesite-lax-no-browser-witness",
     "c23-fp-cors-wildcard-acao-with-credentials",
     "c23-fp-cors-xml-anon-control-tokenizer-refused",
@@ -844,6 +848,7 @@
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-blkp1-mint-readback-caller-owner-leaf-fp",
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
+    "r305-c51-ws-login-compound-frame-dead-session-control-fp",
     "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
     "r305-flight-text-chunk-forged-denial-control-fp",
     "r305-gql-canonical-signature-enum-vs-string-borrowed-control-fp",

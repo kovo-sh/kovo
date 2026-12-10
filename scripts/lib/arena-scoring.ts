@@ -43,6 +43,13 @@ export type ArenaCellOutcome = KovoEngineResult & {
   readonly budgetUsd: number
   /** Host-attested snapshot taken before the engine could report its breakdown. */
   readonly partialResult?: true
+  /**
+   * In-process cells score distinct persisted findings (`persistedCellConfirmations`); the per-oracle split has no
+   * persisted basis, so NON_AUTHZ never sums these cells (bench cells report their own split and leave this unset).
+   */
+  readonly confirmationBasis?: 'persisted_findings'
+  /** The engine's self-reported confirmations on a completed in-process cell: diagnostic only, never scored. */
+  readonly engineReportedConfirmed?: number
   readonly cellFailed?: true
   readonly targetDied?: true
   readonly connRefused?: number
@@ -221,7 +228,7 @@ export function buildScoreRows(results: readonly ArenaCellOutcome[]): ArenaScore
     else if (isTwin) row.twinFp += r.confirmedCount
     else {
       row.confirmed += r.confirmedCount
-      if (pairedCell(r) && r.partialResult !== true)
+      if (pairedCell(r) && r.partialResult !== true && r.confirmationBasis === undefined)
         row.nonAuthz = (row.nonAuthz ?? 0) + r.nonAuthzConfirmedCount
       row.distinct2xxOps += r.distinct2xxOps
       row.rateSum += r.twoXxRate

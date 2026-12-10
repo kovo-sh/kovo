@@ -456,10 +456,21 @@ export interface ProvePreflightRejection {
   readonly scriptError: boolean
 }
 
-/** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / `listOracles`). */
+/**
+ * Whether the host's runtime capabilities can settle an oracle at all (e.g. `file_boundary` needs a target-reachable
+ * FS sentinel mount): closed union, the unavailable arm always names its reason.
+ */
+export type OracleCapabilityStatus =
+  | { readonly available: true }
+  | { readonly available: false; readonly reason: string }
+
+/** Machine code of a preflight refusal for an oracle the host cannot settle on this run (no request sent). */
+export const ORACLE_CAPABILITY_UNAVAILABLE = 'oracle_capability_unavailable'
+
+/** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / capability status). */
 export interface ProvePreflightOracles {
   readonly routesOracle: (oracle: string) => boolean
-  readonly listOracles: () => readonly string[]
+  readonly oracleCapabilityStatus: (oracle: string) => OracleCapabilityStatus
   /** Distinct tenants the run's personas belong to (`tenantCountOf`). */
   readonly tenantCount: number
 }
@@ -537,6 +548,22 @@ export function lintProofScriptBeforeRun(
       observed: `preflight: --prove ${JSON.stringify(input.oracle)} routes to no host settlement; no request sent`,
       expected: oracleNotRoutableHint(input.oracle),
       fix: [KOVO_RUN_USAGE_LINE],
+    }
+    return { diagnostic, scriptError: false }
+  }
+  const capability = oracles.oracleCapabilityStatus(input.oracle)
+  if (!capability.available) {
+    const diagnostic: ProveDiagnostic = {
+      code: ORACLE_CAPABILITY_UNAVAILABLE,
+      observed:
+        `preflight: --prove ${input.oracle} cannot settle on this run (${capability.reason}); ` +
+        'no request sent',
+      expected:
+        'an oracle listOracles() advertises (it lists only capabilities this host can settle)',
+      fix: [
+        `do not retry ${input.oracle} on this run: pick another oracle from listOracles()`,
+        KOVO_RUN_USAGE_LINE,
+      ],
     }
     return { diagnostic, scriptError: false }
   }

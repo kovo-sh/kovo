@@ -15,7 +15,6 @@
  * Every collection is bounded; drops are counted in `snapshot().truncated` and announced once per kind
  * through a `truncated` event (never silent). Listener failures are isolated and reported once.
  */
-import { MAX_SINK_CALL_DEPTH } from '../run-safety-budgets.ts'
 import type { SwarmModuleSignal, SwarmUnitTier, SwarmUnitTrack } from './swarm-unit-planning.ts'
 
 /** Confirmation is decided by the kernel; the board only records and fans out kernel verdicts. */
@@ -67,35 +66,4 @@ export interface SwarmWorkUnit {
   readonly coalescedClaimKeys?: readonly string[]
   /** Scheduling pass: `2` = a Pass-2 retry (`mintPass2FrontierUnits`); omitted = Pass 1 (runs first on every lane). */
   readonly pass?: 1 | 2
-}
-
-/** Structural view of a compiled sink hypothesis (`CompiledSinkHypothesis`; kernel lead, never a finding). */
-export interface SwarmSinkHypothesisRef {
-  readonly id: string
-  readonly family: string
-  readonly kind: string
-  readonly operationKey: string
-  readonly entrypointKind: string
-  readonly hops: number
-  readonly unboundParams: readonly string[]
-  readonly requestShapeHint?: string
-}
-
-/** A concrete `k=v` dispatch guard (a literal value, never a `<expr>` placeholder) inside a request-shape hint. */
-const DISPATCH_GUARD_RE = /[A-Za-z_]\w*=[^<\s,;]+/
-
-/** Request-shape hint strength: 2 = concrete dispatch guard, 1 = free hint only, 0 = no hint. */
-const requestShapeHintRank = (hint: string | undefined): 0 | 1 | 2 =>
-  !hint ? 0 : DISPATCH_GUARD_RE.test(hint) ? 2 : 1
-
-/**
- * Structural risk score of a sink hypothesis (higher first): the request-shape hint strength
- * (concrete `k=v` dispatch guard > free hint > none), then the base score (unchecked caller-controlled names weigh double, fewer call hops rank higher) squashed into `[0, 1)`
- * so no unbound count can cross a band. No vocabulary.
- */
-export function sinkHypothesisRisk(
-  h: Pick<SwarmSinkHypothesisRef, 'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint'>,
-): number {
-  const base = h.unboundParams.length * 2 + Math.max(0, MAX_SINK_CALL_DEPTH - h.hops)
-  return requestShapeHintRank(h.requestShapeHint) + Math.floor((base / (base + 1)) * 1000) / 1000
 }

@@ -17,6 +17,7 @@ process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
 const FACADE_VALUE_EXPORTS = [
   'BudgetExceededError',
+  'GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER',
   'ProviderFailureError',
   'QuotaExhaustedError',
   'SseToolCallArgTracker',

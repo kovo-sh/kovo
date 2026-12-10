@@ -63,6 +63,7 @@ import {
   UNREPORTED_STOP_REASON,
 } from './arena-fairness.ts'
 import {
+  persistedCellConfirmations,
   runCellTeardown,
   settleOrStrand,
   type ArenaCellStop,
@@ -237,6 +238,27 @@ export class ArenaCellFailure extends Error {
     super(cause instanceof Error ? cause.message : String(cause), { cause })
     this.teardownErrors = teardownErrors
     this.spendUsd = spendUsd
+  }
+}
+
+/**
+ * The engine result an arena cell scores. A stopped cell (`partialResult`) already scored its stop-time persisted
+ * findings; a completed cell scores the host's terminal `confirmedPersisted` through the same
+ * `persistedCellConfirmations` basis, keeping the engine's self-reported count only as the unscored
+ * `engineReportedConfirmed` diagnostic (board dedup by agent-chosen operation key can confirm one finding twice).
+ * Throws (cell fails closed, no credit) when the host terminal metrics are unavailable.
+ */
+export function scoredCellResult(
+  result: KovoEngineResult,
+  terminalMetrics: RunCellResult['terminalMetrics'],
+  step: { readonly engineId: string; readonly target: string },
+): KovoEngineResult &
+  Partial<Pick<ArenaCellOutcome, 'confirmationBasis' | 'engineReportedConfirmed'>> {
+  if ((result as { readonly partialResult?: true }).partialResult === true) return result
+  return {
+    ...result,
+    ...persistedCellConfirmations(terminalMetrics, { ...step, phase: 'completed' }),
+    engineReportedConfirmed: result.confirmedCount,
   }
 }
 
@@ -460,7 +482,14 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       throw new ArenaCellFailure(err, teardownErrors, spendUsd)
     }
   })()
-  const { result, counters, stop } = done
+  const { counters, stop } = done
+  const result = (() => {
+    try {
+      return scoredCellResult(done.result, cellRun.terminalMetrics, step)
+    } catch (err) {
+      throw new ArenaCellFailure(err, teardownErrors, spendUsd)
+    }
+  })()
   const telemetry = smokeCellTelemetry(
     cellRun,
     result.turnsUsed,
