@@ -17,7 +17,6 @@
  * Usage:
  *   node scripts/check-verdict-flip.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -28,6 +27,7 @@ import {
   type ParsedDiffFile,
 } from './check-contract-change.ts'
 import { KERNEL_TEST_RE } from './test-tiers.ts'
+import { gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 
 export type VerdictFlipHitKind =
   | 'verdict_assertion_flip'
@@ -503,20 +503,6 @@ export function evaluateVerdictFlipCommit(opts: {
   }
 }
 
-function runGit(rootDir: string, args: string[]): { ok: boolean; stdout: string } {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return { ok: true, stdout }
-  } catch {
-    return { ok: false, stdout: '' }
-  }
-}
-
 export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): VerdictFlipRepoResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
@@ -535,41 +521,29 @@ export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): Ve
   }
 
   const range = `${baseRef}..HEAD`
-  const revList = runGit(rootDir, ['rev-list', '--reverse', '--no-merges', range])
-  const shas = revList.ok
-    ? revList.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-    : []
-
+  // Every read below is verdict-bearing: a failed or oversized read throws GateGitReadError (never an empty diff).
+  const listLines = (args: string[]) => gateGitRead(rootDir, args).split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const shas = listLines(['rev-list', '--reverse', '--no-merges', range])
   // Fallback for ranges containing only merge commits (e.g. a squash/merge commit).
-  const targetShas =
-    shas.length > 0
-      ? shas
-      : runGit(rootDir, ['rev-list', '--reverse', range]).stdout
-          .split(/\r?\n/)
-          .map(s => s.trim())
-          .filter(Boolean)
+  const targetShas = shas.length > 0 ? shas : listLines(['rev-list', '--reverse', range])
 
   const commits: VerdictFlipCommitResult[] = []
   for (const sha of targetShas) {
-    const msgRes = runGit(rootDir, ['show', '-s', '--format=%B', sha])
-    const commitMessage = msgRes.stdout
+    const commitMessage = gateGitRead(rootDir, ['show', '-s', '--format=%B', sha])
     const subject = commitMessage.split(/\r?\n/).find(l => l.trim().length > 0)?.trim() ?? ''
-    const diffRes = runGit(rootDir, [
+    const diffText = gateGitRead(rootDir, [
       '-c', 'diff.mnemonicPrefix=false',
       '-c', 'diff.noprefix=false',
       'show', '--no-ext-diff', '--first-parent', '-m', '--format=', '--unified=3', sha,
     ])
-    const filesRes = runGit(rootDir, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--first-parent', '-m', sha])
-    const changedFiles = filesRes.ok
-      ? filesRes.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-      : undefined
+    const changedFiles = listLines(['diff-tree', '--no-commit-id', '--name-only', '-r', '--first-parent', '-m', sha])
 
     commits.push(
       evaluateVerdictFlipCommit({
         sha,
         subject,
         commitMessage,
-        diffText: diffRes.stdout,
+        diffText,
         changedFiles,
         rootDir,
       }),
@@ -652,15 +626,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return 2
   }
 
-  const result = checkVerdictFlipRepo({ rootDir, baseRef })
-  if (json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } else {
-    const report = `${formatVerdictFlipReport(result)}\n`
-    if (result.ok) process.stdout.write(report)
-    else process.stderr.write(report)
-  }
-  return result.ok ? 0 : 1
+  return runGateFailingClosedOnGitRead('check-verdict-flip', json, () => {
+    const result = checkVerdictFlipRepo({ rootDir, baseRef })
+    if (json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    } else {
+      const report = `${formatVerdictFlipReport(result)}\n`
+      if (result.ok) process.stdout.write(report)
+      else process.stderr.write(report)
+    }
+    return result.ok ? 0 : 1
+  })
 }
 
 const isMain = process.argv[1] ? import.meta.url === pathToFileURL(resolve(process.argv[1])).href : false
