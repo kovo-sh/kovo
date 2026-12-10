@@ -433,30 +433,45 @@ function isImmutableCacheControl(value: string | undefined): boolean {
   return directives.has('public') && Number(maxAge?.[1] ?? 0) > 0
 }
 
-/** Cache key for a same-origin, credential-free script GET (null when the request is not cache-eligible). */
-function staticChunkKey(site: WireTapSite, req: TappedRequest, assetHydration: boolean): { runId: string; url: string } | null {
-  const runId = site.brokerScope.runId
-  if (!runId || assetHydration || req.method !== 'GET' || req.resourceType !== 'script') return null
-  return req.url.origin === site.pageOrigin ? { runId, url: req.url.href } : null
+/** `Vary` names a credential header (or `*`): the representation is per-principal and never replayable. */
+function variesOnCredentials(value: string | undefined): boolean {
+  if (!value) return false
+  return value.toLowerCase().split(',').some(v => ['*', 'cookie', 'authorization'].includes(v.trim()))
 }
 
-function rememberStaticChunk(grant: Grant, key: { runId: string; url: string }, exchange: BrokerExchangeResult): void {
+/** Persona-partitioned cache key: `(personaId, origin, url)`; one persona's chunk never serves another's page. */
+interface StaticChunkKey {
+  readonly runId: string
+  readonly entry: string
+}
+
+/** Cache key for a same-origin script GET (null when the request is not cache-eligible). */
+function staticChunkKey(
+  site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined,
+): StaticChunkKey | null {
+  const runId = site.brokerScope.runId
+  if (!runId || assetHydration || req.method !== 'GET' || req.resourceType !== 'script') return null
+  if (req.url.origin !== site.pageOrigin) return null
+  return { runId, entry: JSON.stringify([persona ?? null, req.url.origin, req.url.href]) }
+}
+
+function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: BrokerExchangeResult): void {
   if (exchange.status < 200 || exchange.status >= 300 || !exchange.body || rotatesJar(exchange)) return
   if (!isImmutableCacheControl(headerValue(exchange.respHeaders, 'cache-control'))) return
+  if (variesOnCredentials(headerValue(exchange.respHeaders, 'vary'))) return
   const cache = staticChunkCacheFor(grant, key.runId, true)!
-  if (cache.entries.has(key.url) || cache.entries.size >= STATIC_CHUNK_CACHE_ENTRIES) return
+  if (cache.entries.has(key.entry) || cache.entries.size >= STATIC_CHUNK_CACHE_ENTRIES) return
   if (cache.chars + exchange.body.length > STATIC_CHUNK_CACHE_CHARS) return
   cache.chars += exchange.body.length
   const headers = safeFulfillHeaders(exchange.respHeaders)
-  cache.entries.set(key.url, { status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body })
+  cache.entries.set(key.entry, { status: exchange.status, mediaType: exchange.mediaType, headers, body: exchange.body })
 }
 
 /** Serve a cached immutable chunk locally (chunk sink still sees it, stamped with this visit's page URL). */
 async function serveCachedStaticChunk(
-  route: WireTapRoute, site: WireTapSite, req: TappedRequest, assetHydration: boolean,
+  route: WireTapRoute, site: WireTapSite, req: TappedRequest, key: StaticChunkKey | null,
 ): Promise<boolean> {
-  const key = staticChunkKey(site, req, assetHydration)
-  const hit = key ? staticChunkCacheFor(site.grant, key.runId, false)?.entries.get(key.url) : undefined
+  const hit = key ? staticChunkCacheFor(site.grant, key.runId, false)?.entries.get(key.entry) : undefined
   if (!hit) return false
   emitJsChunk(site, req, hit)
   await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.mediaType, body: hit.body }).catch(() => undefined)
@@ -538,7 +553,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   }
   const scope = Object.fromEntries(Object.entries(site.brokerScope).filter(([, v]) => v !== undefined)) as DefinedBrokerScope
   const base = { method, url: '', origin: url.origin, resourceType }
-  if (await serveCachedStaticChunk(route, site, req, assetHydration)) return
+  const cacheKey = staticChunkKey(site, req, assetHydration, persona)
+  if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   try {
     const exchange = await site.broker.executeHttp({
       origin: url.origin,
@@ -556,7 +572,6 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
     if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
     tap?.('sent', persona)
-    const cacheKey = staticChunkKey(site, req, assetHydration)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange)
     const redirectTarget = documentRedirectTarget(site, req, exchange)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))

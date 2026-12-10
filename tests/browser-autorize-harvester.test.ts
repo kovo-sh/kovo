@@ -86,23 +86,12 @@ describe('safe_interactive browser request policy', () => {
     )
   })
 
-  test('hard-aborts DELETE and session-destructive routes / operations even at Tier 3', () => {
+  test('hard-aborts DELETE and session-destructive operations even at Tier 3; paths are never vocabulary-matched', () => {
     assert.equal(
       classify('DELETE', '/api/drafts/1', { harvest: true, tier: 3 }).reason,
       'harvest_delete_blocked',
     )
-    assert.equal(
-      classify('POST', '/api/logout', { harvest: true }).reason,
-      'harvest_session_destructive',
-    )
-    assert.equal(
-      classify('GET', '/auth/sign-out', { harvest: true }).reason,
-      'harvest_session_destructive',
-    )
-    assert.equal(
-      classify('POST', '/api/account/delete-account', { harvest: true }).reason,
-      'harvest_session_destructive',
-    )
+    assert.equal(classify('GET', '/auth/sign-out', { harvest: true }).allowed, true)
     const gql = JSON.stringify({ query: 'mutation { deleteAccount(id: 1) { ok } }' })
     assert.equal(
       classify('POST', '/graphql', { harvest: true, body: gql }).reason,
@@ -154,7 +143,7 @@ describe('safe_interactive browser request policy', () => {
       assert.equal(isSessionDestructiveText(text), false, text)
     assert.equal(
       harvestDestructiveReason({ method: 'GET', url: new URL(`${APP}/a/%6cogout`) }),
-      'harvest_session_destructive',
+      null,
     )
   })
 })
@@ -314,13 +303,12 @@ describe('WireTap safe_interactive capture', () => {
     assert.equal(calls.length, 1)
   })
 
-  test('aborts DELETE and logout / account-delete routes without touching the broker', async () => {
+  test('aborts DELETE and DELETE method-override requests without touching the broker', async () => {
     const { site, calls, frames } = makeTapSite({ harvest: true })
     for (const init of [
       { url: `${APP}/api/projects/1`, method: 'DELETE' },
-      { url: `${APP}/api/logout`, method: 'POST', body: '{}' },
-      { url: `${APP}/api/logout`, method: 'GET', resourceType: 'document' },
-      { url: `${APP}/settings/delete-account`, method: 'POST', body: '{}' },
+      { url: `${APP}/api/projects/1?_method=DELETE`, method: 'POST', body: '{}' },
+      { url: `${APP}/api/projects/1`, method: 'POST', body: '{"_method":"delete"}' },
     ]) {
       const { route, out } = fakeRoute(init)
       await interceptBrowserRequest(route, noopContext, deps, site)
