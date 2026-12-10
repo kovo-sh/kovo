@@ -524,22 +524,27 @@ describe('mutated-input dedupe keys', () => {
 
     test('distinct mutated inputs, endpoints, input kinds and operations fingerprint apart', () => {
       const ep = { endpoint: '/api/invoices/1', method: 'GET' }
-      assert.notEqual(hash({ ...ep, mutated: mutation('param', 'ownerId') }), hash({ ...ep, mutated: mutation('param', 'id') }))
-      assert.notEqual(hash({ ...ep, endpoint: '/api/orders/1', mutated: mutation('param', 'id') }), hash({ ...ep, mutated: mutation('param', 'id') }))
+      const byId = hash({ ...ep, mutated: mutation('param', 'id') })
+      assert.notEqual(hash({ ...ep, mutated: mutation('param', 'ownerId') }), byId)
+      assert.notEqual(hash({ ...ep, endpoint: '/api/orders/1', mutated: mutation('param', 'id') }), byId)
       const me = { endpoint: '/api/me', method: 'GET' }
-      assert.notEqual(hash({ ...me, mutated: mutation('header', 'x-tenant-id') }), hash({ ...me, mutated: mutation('param', 'x-tenant-id', 'json') }))
+      const headerHash = hash({ ...me, mutated: mutation('header', 'x-tenant-id') })
+      assert.notEqual(headerHash, hash({ ...me, mutated: mutation('param', 'x-tenant-id', 'json') }))
       const gql = { endpoint: '/graphql', method: 'POST' }
-      assert.notEqual(hash({ ...gql, mutated: mutation('graphql', 'updateOrder') }), hash({ ...gql, mutated: mutation('graphql', 'invoice') }))
+      const gqlInvoice = hash({ ...gql, mutated: mutation('graphql', 'invoice') })
+      assert.notEqual(hash({ ...gql, mutated: mutation('graphql', 'updateOrder') }), gqlInvoice)
       const rpc = { endpoint: '/rpc', method: 'POST' }
-      assert.notEqual(hash({ ...rpc, mutated: mutation('rpc', 'admin.deleteUser') }), hash({ ...rpc, mutated: mutation('rpc', 'user.get') }))
-      assert.equal(hash({ ...rpc, mutated: mutation('rpc', 'user.get') }), hash({ ...rpc, mutated: mutation('rpc', 'user.get') }))
+      const rpcGet = hash({ ...rpc, mutated: mutation('rpc', 'user.get') })
+      assert.notEqual(hash({ ...rpc, mutated: mutation('rpc', 'admin.deleteUser') }), rpcGet)
+      assert.equal(hash({ ...rpc, mutated: mutation('rpc', 'user.get') }), rpcGet)
     })
   })
 
   describe('verified handler identity (reverse proxy)', () => {
     test('different handlers behind one public path stay distinct; the same handler collapses', () => {
       const ep = { method: 'GET', mutated: mutation('param', 'id') }
-      const front = computeFindingFingerprint({ origin, cwe: 'CWE-639', ...ep, endpoint: '/api/orders/1', handler: '/svc-orders/orders/:id' })
+      const svc = { endpoint: '/api/orders/1', handler: '/svc-orders/orders/:id' }
+      const front = computeFindingFingerprint({ origin, cwe: 'CWE-639', ...ep, ...svc })
       assert.equal(front.handler, '/svc-orders/orders/:id')
       assert.notEqual(front.hash, hash({ ...ep, endpoint: '/api/orders/1', handler: '/svc-billing/orders/:id' }))
       assert.notEqual(

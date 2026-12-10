@@ -863,7 +863,8 @@ describe('structural dedupe key', () => {
       assert.notEqual(hash({ endpoint: '/api/orders/1', method: 'GET' }), invoices)
       assert.notEqual(hash({ endpoint: '/api/invoices/1', method: 'DELETE' }), invoices)
       assert.equal(hash({ endpoint: '/api/invoices/2', method: 'GET' }), invoices)
-      assert.notEqual(hash({ endpoint: '/api/invoices', method: 'GET', param: 'id' }), hash({ endpoint: '/api/invoices', method: 'GET', param: 'ownerId' }))
+      const list = { endpoint: '/api/invoices', method: 'GET' }
+      assert.notEqual(hash({ ...list, param: 'id' }), hash({ ...list, param: 'ownerId' }))
       const gql = { endpoint: '/graphql', method: 'POST' }
       assert.notEqual(hash({ ...gql, graphqlField: 'invoice' }), hash({ ...gql, graphqlField: 'order' }))
     })
