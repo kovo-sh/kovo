@@ -2,7 +2,7 @@
  * Prove-host round sandbox (`layer: verify`): one round's fresh state, frozen `kovo.*` API, buffered
  * `console`, `node:vm` realm, rejection scope and call gate.
  */
-import { type Context, createContext } from 'node:vm'
+import type { Context } from 'node:vm'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { HostMintedOracle } from '../../proof-receipt.ts'
 import {
@@ -24,7 +24,6 @@ import {
 import { openVmRejectionScope, type VmRejectionScope } from './vm-rejection-scope.ts'
 import {
   buildProveSandboxGlobals,
-  frameProveHttpResponse,
   KOVO_DEFER_USAGE,
   normalizeProveByteHttpCall,
   normalizeProveHttpCall,
@@ -32,7 +31,7 @@ import {
   recordProveNote,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
-import { buildProveResponseHelpers } from './prove-response-helpers.ts'
+import { frameProveHttpResponse } from './prove-response-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   closeRoundSockets,
@@ -104,9 +103,7 @@ export function openRoundSandbox(
       )
       // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
       const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
-      return buildProveResponseHelpers(
-        frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub),
-      )
+      return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
     })
   const kovoApi = Object.freeze({
     round,
@@ -148,11 +145,8 @@ export function openRoundSandbox(
     }),
   })
 
-  const sandbox = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
-
-  const vmContext = createContext(sandbox, {
-    codeGeneration: { strings: false, wasm: false },
-  })
+  // Already contextified under the strict realm options (no string / wasm code generation).
+  const vmContext = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
   // Floating script rejections stay attributable to this round's realm and never crash the host.
   const scope = openVmRejectionScope(vmContext)
   // Every async kovo.* call: halted callers park (no wire, no microtask spin); settlements yield a macrotask.
