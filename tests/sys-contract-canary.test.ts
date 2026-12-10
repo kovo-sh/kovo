@@ -1938,3 +1938,25 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
   assert.equal(badFrame.reasonCode, 'script_error')
   assert.ok(badFrame.hint?.includes('mintBooleanPair requires valid SQL breakout framing'), String(badFrame.hint))
 })
+
+test('Check 19: nested JSON carriers keep minted handles in value leaves', () => {
+  const handle = '__KOVO_MINT_0123456789abcdef__'
+  const inspect = (value: unknown) => {
+    const filter = JSON.stringify({ nested: JSON.stringify(value) })
+    return booleanPairCarrierRejection(
+      {
+        method: 'GET',
+        rawRequestUrl: `/?filter=${encodeURIComponent(filter)}`,
+        rawRequestHeaders: {},
+        rawRequestBody: undefined,
+      },
+      handle,
+      '1',
+      'numeric',
+    )
+  }
+
+  assert.equal(inspect({ values: [handle, '17'] }), null)
+  assert.equal(inspect({ [handle]: '17' }), 'intentional_query_dsl_slot')
+  assert.equal(inspect({ [handle]: null, value: handle }), 'intentional_query_dsl_slot')
+})
