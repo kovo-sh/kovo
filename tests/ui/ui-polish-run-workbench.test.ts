@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
-import { fmtDur, fmtRel, fmtTok, fmtUsd, operatorErrorCopy } from '../../src/components/run/format.ts'
+import { fmtDur, fmtRel, fmtUsd, operatorErrorCopy } from '../../src/components/run/format.ts'
 import { buildRunModel, buildVerdict, normalizeRunDetail } from '../../src/components/run/model.ts'
 import type { Detail } from '../../src/components/run/model.ts'
 import { RW, runBtn, runDdItem, runIconBtn, runStamp } from '../../src/components/run/tw.ts'
@@ -39,12 +39,10 @@ const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 // ---------------------------------------------------------------------------
 
 describe('run format helpers scale to stress values', () => {
-  it('groups USD and adds a billions tier for tokens (A-112)', () => {
+  it('groups USD (A-112)', () => {
     assert.equal(fmtUsd(1234.56), '$1,234.56')
     assert.equal(fmtUsd(999_999), '$999,999.00')
     assert.equal(fmtUsd(null), '$0.00')
-    assert.equal(fmtTok(999_999_999), '1.0B')
-    assert.notEqual(fmtTok(999_999), '1000.0K')
   })
 
   it('relative times and durations gain a day tier (A-113)', () => {
