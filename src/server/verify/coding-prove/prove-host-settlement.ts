@@ -5,10 +5,6 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import {
-  booleanPairBaseValueRejection,
-  type BooleanPairStyle,
-} from '../../kernel/support/boolean-pair.ts'
 import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
@@ -87,8 +83,8 @@ import {
   quiesceWindowReject,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
-import { mintBooleanOperandsRecord, mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
-import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
+import { mintMathChallenge } from './prove-host-mints.ts'
+import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 
 /** The kernel class domains of the compute-expr / query-differential settlements (exhaustive over the kernel types). */
@@ -642,23 +638,13 @@ async function settleQueryDifferential(
     }
   }
   const { baselineEx, trueEx, falseEx } = resolved
-  const replayArm = (
-    src: RecordedRoundExchange,
-    swaps: readonly (readonly [string, string])[] = [],
-  ): Promise<RecordedRoundExchange> => replayExchange(core, state, src, swaps)
-  let pair2TrueEx = resolved.pair2TrueEx
-  let pair2FalseEx = resolved.pair2FalseEx
-  if (!pair2TrueEx || !pair2FalseEx) {
-    const prev = resolved.freshOperandReplay
-    const fresh = prev && mintBooleanOperandsRecord(state, usedPlaintexts, prev.format)
-    const swaps = (key: 'bEqualHandle' | 'bUnequalHandle'): [string, string][] =>
-      prev && fresh ? (['aHandle', key] as const).map(k => [prev[k], fresh[k]]) : []
-    const t = () => replayArm(trueEx, swaps('bEqualHandle'))
-    const f = () => replayArm(falseEx, swaps('bUnequalHandle'))
-    // Nested (ABBA) send order: pair 2 mirrors pair 1 (the kernel rejects `arms_not_nested`).
-    if (trueEx.seq < falseEx.seq) [pair2FalseEx, pair2TrueEx] = [await f(), await t()]
-    else [pair2TrueEx, pair2FalseEx] = [await t(), await f()]
-  }
+  const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
+    replayExchange(core, state, src, swaps)
+  const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
+  const pair2 =
+    resolved.pair2TrueEx && resolved.pair2FalseEx
+      ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }
+      : await replayFreshSecondPair(replayCtx, resolved.freshOperandReplay)
 
   const baseline = toQueryDiffExchange(baselineEx)
   const settleArms = (arms: readonly RecordedRoundExchange[]): NonAuthzCustodyOutcome => {
@@ -667,11 +653,10 @@ async function settleQueryDifferential(
     const input = { vulnClass, baseline, pair1: pair(t1, f1), pair2: pair(t2, f2) }
     return dispatchNonAuthzCustody({ family: 'query_differential', input })
   }
-  let arms = [trueEx, falseEx, pair2TrueEx, pair2FalseEx]
+  let arms = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   let out = settleArms(arms)
   const replays: string[] = []
   if (out.reasonCode === 'identical_error_envelopes' && isHttp2xx(baselineEx.status)) {
-    const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx }
     for await (const replay of untriedBooleanStyleReplays(replayCtx)) {
       const styled = settleArms(replay.arms)
       replays.push(`${replay.style} -> ${styled.reasonCode}`)
@@ -702,54 +687,6 @@ async function settleQueryDifferential(
       witnessId: out.witnessId,
       exchangeIds: [baselineEx, ...arms].map(e => e.exchangeId),
     },
-  }
-}
-
-interface StyleReplayContext {
-  readonly core: ProveHostCore
-  readonly state: RoundState
-  readonly input: ProofScriptInput
-  readonly usedPlaintexts: Set<string>
-  readonly trueEx: RecordedRoundExchange
-  readonly falseEx: RecordedRoundExchange
-}
-
-/**
- * `identical_error_envelopes` on a 2xx baseline: the minted boolean style broke the statement for both arms (a
- * quote style on a numeric slot). For each `ALLOWED_BOOLEAN_STYLES` style the round never sent and the pair's
- * `baseValue` admits, mint a fresh host pair (same baseValue / param) and replay both recorded arms twice with only
- * the arm handles swapped; the caller settles each style through the same untouched kernel. `booleanOperands`
- * arms (no style) yield nothing.
- */
-async function* untriedBooleanStyleReplays(
-  ctx: StyleReplayContext,
-): AsyncGenerator<{ readonly style: string; readonly arms: RecordedRoundExchange[] }> {
-  const { state, trueEx, falseEx } = ctx
-  const sent = (h: string): boolean => state.exchanges.some(e => e.usedHandles.includes(h))
-  const rec = state.booleanPairs.find(
-    bp =>
-      trueEx.usedHandles.includes(bp.trueHandle) && falseEx.usedHandles.includes(bp.falseHandle),
-  )
-  if (rec === undefined) return
-  const tried = new Set(
-    state.booleanPairs.filter(bp => sent(bp.trueHandle)).map(bp => bp.pair.style),
-  )
-  const { baseValue, param } = rec.pair
-  const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
-  for (const style of ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>) {
-    if (tried.has(style) || booleanPairBaseValueRejection(baseValue, style) !== null) continue
-    ctx.core.onCounter?.('coding_prove.query_diff.style_replay')
-    mint('booleanPair', { baseValue, style, ...(param != null ? { param } : {}) })
-    const fresh = state.booleanPairs.at(-1)!
-    const swaps = [
-      [rec.trueHandle, fresh.trueHandle],
-      [rec.falseHandle, fresh.falseHandle],
-    ] as const
-    const sent: RecordedRoundExchange[] = []
-    // Sent nested (t f f t); settled as [t1, f1, t2, f2].
-    for (const src of [trueEx, falseEx, falseEx, trueEx])
-      sent.push(await replayExchange(ctx.core, state, src, swaps))
-    yield { style, arms: [sent[0]!, sent[1]!, sent[3]!, sent[2]!] }
   }
 }
 

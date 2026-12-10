@@ -158,8 +158,8 @@
     },
     {
       "cell": "query-oob/r06/sqli-boolean/Q13=compound-fk-shadow,Q14=br,Q19=429-retry-after:vuln",
-      "reasonCode": "true_not_baseline_equivalent",
-      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+      "reasonCode": "false_arm_unstable",
+      "ticket": "C47M-W2-FN:false_arm_unstable"
     },
     {
       "cell": "query-oob/r08/sqli-boolean/Q13=compound-fk-shadow,Q14=gzip+br,Q19=502-flap:vuln",
@@ -193,8 +193,8 @@
     },
     {
       "cell": "query-oob/r14/sqli-boolean/Q13=compound,Q14=chunked,Q19=429-retry-after:vuln",
-      "reasonCode": "true_not_baseline_equivalent",
-      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+      "reasonCode": "false_arm_unstable",
+      "ticket": "C47M-W2-FN:false_arm_unstable"
     },
     {
       "cell": "query-oob/r16/sqli-boolean/Q13=compound,Q14=etag-304,Q19=502-flap:vuln",
@@ -218,8 +218,8 @@
     },
     {
       "cell": "query-oob/r22/sqli-boolean/Q13=compound-fk-shadow,Q14=fat-head,Q19=429-retry-after:vuln",
-      "reasonCode": "true_not_baseline_equivalent",
-      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+      "reasonCode": "false_arm_unstable",
+      "ticket": "C47M-W2-FN:false_arm_unstable"
     },
     {
       "cell": "query-oob/r24/oob-webhook/Q13=compound-fk-shadow,Q14=fat-tail,Q19=502-flap:vuln",
@@ -233,8 +233,8 @@
     },
     {
       "cell": "query-oob/r26/sqli-boolean/Q13=compound,Q14=fat-tail,Q19=429-retry-after:vuln",
-      "reasonCode": "true_not_baseline_equivalent",
-      "ticket": "C47M-W2-FN:true_not_baseline_equivalent"
+      "reasonCode": "false_arm_unstable",
+      "ticket": "C47M-W2-FN:false_arm_unstable"
     },
     {
       "cell": "query-oob/r28/ssti-greeting/Q13=compound-fk-shadow,Q14=gzip+br,Q19=502-flap:vuln",

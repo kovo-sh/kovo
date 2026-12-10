@@ -158,6 +158,7 @@ describe('(b) query_differential untried boolean style auto-replay', () => {
 
   const prove = (kind: 'vulnerable' | 'clean') => {
     const counters: string[] = []
+    const urls: string[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: `test-style-replay-${kind}`,
@@ -165,6 +166,7 @@ describe('(b) query_differential untried boolean style auto-replay', () => {
       personas: [],
       onCounter: name => void counters.push(name),
       send: async (_persona, r, signal) => {
+        urls.push(r.url)
         const res = await fetch(r.url, {
           method: r.method,
           headers: r.headers,
@@ -180,13 +182,17 @@ describe('(b) query_differential untried boolean style auto-replay', () => {
     })
     return host
       .runProofScript({ oracle: 'query_differential', mode: 'sqli_boolean', script: QUOTE_SCRIPT })
-      .then(out => ({ out, counters }))
+      .then(out => ({ out, counters, urls }))
   }
 
   test('a numeric slot confirms through the numeric replay after identical quote-style errors', async () => {
-    const { out, counters } = await prove('vulnerable')
+    const { out, counters, urls } = await prove('vulnerable')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.ok(counters.includes('coding_prove.query_diff.style_replay'))
+    // Pair-2 and style replays mint a fresh pair per replayed pair: no arm request recurs (`same_request_repeats`).
+    const arms = urls.filter(u => new URL(u).searchParams.get('id') !== '42')
+    assert.ok(arms.length >= 8)
+    assert.equal(new Set(arms).size, arms.length, 'every boolean arm operand is fresh')
   })
 
   test('clean twin: every replayed style still rejects (0 FP) and the hint names them', async () => {
