@@ -279,6 +279,8 @@ export interface ArenaRunCellInput {
   readonly secrets: readonly NamedSecret[]
   readonly seedTemplates: readonly RuntimeWireTemplate[]
   readonly repoDir: string | null
+  /** The cell's `ghsa-variant-leads.json` (`--variant-leads`); null = unassisted (any ambient path is cleared). */
+  readonly variantLeadsPath: string | null
   /** The cell's Store data dir (holds `agent-sessions/`); removed after the cell unless persisted. */
   readonly cellDir: { readonly dir: string; readonly persisted: boolean }
   /** Live / record cells copy this data dir's enabled model profiles; `null` binds no live LLM. */
@@ -294,10 +296,12 @@ export interface ArenaRunCellInput {
   readonly oob: Pick<ArenaOobBroker, 'canaryBroker'> | null
 }
 
-/** Scope `vars` on `process.env` for the cell; the returned step restores the operator's prior values. */
-function scopedEnv(vars: Readonly<Record<string, string>>): () => void {
+/** Scope `vars` on `process.env` for the cell (`undefined` clears a key); the returned step restores prior values. */
+function scopedEnv(vars: Readonly<Record<string, string | undefined>>): () => void {
   const prev = Object.keys(vars).map(k => [k, process.env[k]] as const)
-  Object.assign(process.env, vars)
+  for (const [k, v] of Object.entries(vars))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   return () => {
     for (const [k, v] of prev)
       if (v === undefined) delete process.env[k]
@@ -385,8 +389,15 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
       const iso = prepareIsolatedDataDir({ sourceDataDir: llmSource, targetDir: input.cellDir.dir })
       teardown.unshift(['credentials env', acquireCredentialsDirEnv(iso.credentialsDir)])
     }
-    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`.
-    teardown.unshift(['local-lab env', scopedEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })])
+    // Arena targets are warm-farm labs (`--target-urls`): the cell's broker admits them as `local-lab`. The cell's
+    // `/surface/` projection reads its own leads file; an unassisted cell clears any ambient leads path.
+    teardown.unshift([
+      'cell env',
+      scopedEnv({
+        KOVO_ALLOW_LOCAL_LAB: '1',
+        KOVO_VARIANT_LEADS_PATH: input.variantLeadsPath ?? undefined,
+      }),
+    ])
     const storage = new Store(input.cellDir.dir)
     teardown.unshift(['store close', () => storage.close()])
     if (llmSource === null)
@@ -485,6 +496,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
         ? {
             templates: runResult.surface.projection.templatesProjected,
             roleDenialPairs: runResult.surface.projection.roleDenialPairs,
+            variantLeads: runResult.surface.projection.variantLeads, // null = unassisted cell
           }
         : null
     const head = `${cellId}: llm=${llmModel} personas=${input.personas.length}`
