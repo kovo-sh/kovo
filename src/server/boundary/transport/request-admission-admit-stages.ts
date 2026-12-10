@@ -10,14 +10,14 @@ import { computeApprovalHeadersDigest } from '../../approval-pattern.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { evaluateScopeRequest } from '../../core/scope/policy.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
+import type { ScopeDecisionCode, ScopePolicy } from '../../core/scope/policy.ts'
 import { computeStateChangeBodyHash } from './approval-judge.ts'
 import type {
   computeHostApprovalRiskFloor,
   detectMultipartRequest,
   StateChangeApprovalContext,
 } from './approval-judge.ts'
-import type { AdmissionGrant, classifyRequestMutation } from './request-admission.ts'
+import type { AdmissionGrant } from './request-admission.ts'
 import {
   isSyntheticAuthMutation,
   resolveSyntheticApiKeyHeaderName,
@@ -38,9 +38,25 @@ import type {
 export interface RequestAdmitHost {
   /** Clone-baselined destructive payload screen (decoded + `+`-decoded variants). */
   readonly hasDestructiveContent: (text: string) => boolean
-  /** Mutation classifier bound to the facade's strict JSON validator. */
-  readonly classifyRequestMutation: typeof classifyRequestMutation
   readonly MAX_ADMISSION_PATH_LENGTH: number
+}
+
+/** The one ScopePolicy denial -> admission reason-code mapping (scope hops and the request contract share it). */
+export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonCode {
+  switch (code) {
+    case 'auth_origin_active_probe':
+    case 'asset_origin_active_probe':
+    case 'readonly_environment':
+    case 'staging_denylist':
+    case 'staging_untagged_mutation':
+      return code
+    case 'invalid_path':
+      return 'malformed_path'
+    case 'allowed':
+    case 'out_of_scope':
+    case 'invalid_scope_manifest':
+      return 'out_of_scope'
+  }
 }
 
 /** Internal `admit` options (batch pre-flight runs static checks without consuming hooks). */
@@ -461,25 +477,9 @@ export function admitScopeContract(
         // doesn't reject a route that an active durable lease authorizes.
         contractApproved = false
       } else {
-        const mappedCode: AdmissionReasonCode =
-          scopeDecision.code === 'out_of_scope'
-            ? 'out_of_scope'
-            : scopeDecision.code === 'auth_origin_active_probe'
-              ? 'auth_origin_active_probe'
-              : scopeDecision.code === 'asset_origin_active_probe'
-                ? 'asset_origin_active_probe'
-                : scopeDecision.code === 'readonly_environment'
-                  ? 'readonly_environment'
-                  : scopeDecision.code === 'staging_denylist'
-                    ? 'staging_denylist'
-                    : scopeDecision.code === 'staging_untagged_mutation'
-                      ? 'staging_untagged_mutation'
-                      : scopeDecision.code === 'invalid_path'
-                        ? 'malformed_path'
-                        : 'out_of_scope'
         return build(
           'deny',
-          mappedCode,
+          scopeDenialReasonCode(scopeDecision.code),
           `scope_policy:${scopeDecision.code}`,
           scopeDecision.reason,
           {

@@ -1,8 +1,8 @@
 /**
  * `request-admission.ts` is a backward-compatible facade over cohesive sub-modules (types, headers, scope,
- * mutation, engine base). These checks pin the facade's public value surface, prove the re-exports are the
+ * mutation, engine stages). These checks pin the facade's public value surface, prove the re-exports are the
  * very same bindings the sub-modules own, and exercise the two facade-pinned seams (strict JSON validation
- * injected into the mutation classifier; destructive-content screening injected into the engine base).
+ * injected into the mutation classifier; destructive-content screening injected through the engine core host).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -31,7 +31,8 @@ import type {
   SyntheticAuthMutation,
   ValidateCallerHeadersOptions,
 } from '../src/server/boundary/transport/request-admission.ts'
-import { RequestAdmissionEngineBase } from '../src/server/boundary/transport/request-admission-engine-base.ts'
+import * as stages from '../src/server/boundary/transport/request-admission-admit-stages.ts'
+import * as engineBase from '../src/server/boundary/transport/request-admission-engine-base.ts'
 import * as headers from '../src/server/boundary/transport/request-admission-headers.ts'
 import * as mutation from '../src/server/boundary/transport/request-admission-mutation.ts'
 import * as scope from '../src/server/boundary/transport/request-admission-scope.ts'
@@ -152,21 +153,61 @@ describe('request-admission facade split', () => {
     }
   })
 
-  test('engine keeps one prototype chain: admit on the facade class, everything else inherited', () => {
+  test('engine is one concrete class: no inheritance chain, options + host are its only state', () => {
     const engine = new facade.RequestAdmissionEngine({ env: {} })
-    assert.ok(engine instanceof RequestAdmissionEngineBase)
+    assert.equal(Object.getPrototypeOf(facade.RequestAdmissionEngine.prototype), Object.prototype)
     assert.ok(facade.defaultRequestAdmissionEngine instanceof facade.RequestAdmissionEngine)
-    assert.ok(Object.hasOwn(facade.RequestAdmissionEngine.prototype, 'admit'))
-    for (const method of ['admitOrigin', 'admitScopeHop', 'admitBatch']) {
-      assert.ok(Object.hasOwn(RequestAdmissionEngineBase.prototype, method), method)
-      assert.equal(
-        typeof (engine as unknown as Record<string, unknown>)[method],
-        'function',
-        method,
-      )
+    for (const method of ['admit', 'admitOrigin', 'admitScopeHop', 'admitBatch']) {
+      assert.ok(Object.hasOwn(facade.RequestAdmissionEngine.prototype, method), method)
     }
-    // Instances carry only the pre-split own state (no host fields bolted onto the engine).
-    assert.deepEqual(Object.keys(engine), ['options'])
+    assert.deepEqual(Object.keys(engine), ['core'])
+  })
+
+  test('effective scope policy applies the live environment mode in one place', () => {
+    const scopePolicy = { mode: 'staging_isolated' as const, targetOrigins: [APP_ORIGIN] }
+    const meta = facade.resolveGrantApprovalContext(grant({ scopePolicy }))
+    assert.equal(engineBase.effectiveScopePolicyFor(grant(), meta), undefined)
+    assert.equal(engineBase.effectiveScopePolicyFor(grant({ scopePolicy }), meta), scopePolicy)
+    const live = engineBase.effectiveScopePolicyFor(grant({ scopePolicy }), {
+      ...meta,
+      liveEnvironmentMode: 'ephemeral_lab',
+    })
+    assert.deepEqual(live, { ...scopePolicy, mode: 'ephemeral_lab' })
+    assert.equal(scopePolicy.mode, 'staging_isolated', 'grant policy is never mutated')
+  })
+
+  test('scope hops and the request contract share one exhaustive scope denial code mapping', () => {
+    const map = stages.scopeDenialReasonCode
+    assert.equal(map('invalid_path'), 'malformed_path')
+    assert.equal(map('out_of_scope'), 'out_of_scope')
+    assert.equal(map('invalid_scope_manifest'), 'out_of_scope')
+    for (const code of ['auth_origin_active_probe', 'asset_origin_active_probe', 'staging_denylist'] as const) {
+      assert.equal(map(code), code)
+    }
+    assert.equal(map('readonly_environment'), 'readonly_environment')
+    assert.equal(map('staging_untagged_mutation'), 'staging_untagged_mutation')
+    const policy = { mode: 'staging_isolated' as const, targetOrigins: [APP_ORIGIN] }
+    const hop = new facade.RequestAdmissionEngine({ env: {} }).admitScopeHop(
+      new URL('https://elsewhere.example.com/app.js'),
+      grant({ scopePolicy: policy, canRead: () => true }),
+      { redirectHop: true },
+    )
+    assert.equal(hop.allowed, false)
+    assert.equal(hop.matchedRule, 'scope_policy:out_of_scope')
+    assert.equal(hop.reasonCode, 'out_of_scope')
+  })
+
+  test('batch admission carries no unread targets digest', () => {
+    const batch = new facade.RequestAdmissionEngine({ env: {} }).admitBatch(
+      [
+        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a' },
+        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b' },
+      ],
+      grant(),
+    )
+    assert.equal(batch.allowed, true, batch.reason)
+    assert.equal(batch.decisions.length, 2)
+    assert.equal(Object.hasOwn(batch, 'targetsHash'), false)
   })
 
   test('mutation classifier stays bound to the facade strict JSON validator (fails closed)', () => {
@@ -214,7 +255,7 @@ describe('request-admission facade split', () => {
     assert.equal(rejecting.hasMutationMethod, true)
   })
 
-  test('engine base screens redirect hops through the facade destructive-content seam', () => {
+  test('scope-hop admission screens redirect hops through the core host destructive-content primitive', () => {
     const url = new URL(`${APP_ORIGIN}/account/settings`)
     const stock = new facade.RequestAdmissionEngine({ env: {} }).admitScopeHop(url, grant(), {
       redirectHop: true,
@@ -222,15 +263,17 @@ describe('request-admission facade split', () => {
     assert.equal(stock.allowed, true, stock.reason)
 
     const screened: string[] = []
-    class ScreenAllEngine extends facade.RequestAdmissionEngine {
-      protected override hasDestructiveContent(text: string): boolean {
-        screened.push(text)
-        return true
-      }
+    const core = {
+      options: { env: {} },
+      host: {
+        hasDestructiveContent: (text: string) => {
+          screened.push(text)
+          return true
+        },
+        MAX_ADMISSION_PATH_LENGTH: facade.MAX_ADMISSION_PATH_LENGTH,
+      },
     }
-    const denied = new ScreenAllEngine({ env: {} }).admitScopeHop(url, grant(), {
-      redirectHop: true,
-    })
+    const denied = engineBase.admitScopeHop(core, url, grant(), { redirectHop: true })
     assert.equal(denied.allowed, false)
     assert.equal(denied.reasonCode, 'destructive_payload')
     assert.deepEqual(screened, ['/account/settings'])
