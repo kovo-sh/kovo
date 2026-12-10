@@ -13,6 +13,7 @@ import {
   classifyTargetClass,
   classifyTargetLoadStatus,
   resolveThrottleScope,
+  stepThrottlePacing,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
   type ThrottleScope,
@@ -123,27 +124,39 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     state.errors5xx = state.errors5xx.filter(ts => now - ts < windowMs)
     state.errors429 = state.errors429.filter(ts => now - ts < windowMs)
     state.probeInduced5xx = state.probeInduced5xx.filter(ts => now - ts < windowMs)
+    const echoCredit = this.liveThrottleEchoCredit(state, now, windowMs)
 
     if (statusClass === 'throttled') {
       const retryAfter = parseRetryAfterSeconds(meta?.headers, now)
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta?.routeTemplate
       const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
+      // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
+      const step =
+        scope === 'self_induced'
+          ? { pacing: 'echo' as const, echoCredit: Math.max(0, echoCredit - 1) }
+          : stepThrottlePacing({ echoCredit, othersInFlight: state.inFlight })
+      state.throttleEchoCredit = step.echoCredit
+      const paced = scope !== 'self_induced' && step.pacing === 'pace'
+      if (paced) state.throttlePacedAt = now
       if (scope === 'origin') {
         if (retryAfter !== undefined && retryAfter > 0)
           state.retryAfterUntil = now + retryAfter * 1000
-        state.adaptiveRps = Math.max(1, Math.floor((state.adaptiveRps ?? configured) / 2))
+        // AIMD: one multiplicative decrease per pace step; in-flight echoes of that burst never re-halve.
+        if (paced)
+          state.adaptiveRps = Math.max(1, Math.floor((state.adaptiveRps ?? configured) / 2))
       }
-      // Self-induced (exclusive burst holder) 429s never feed the shared origin 429 window.
-      if (scope !== 'self_induced') state.errors429.push(now)
+      // Only pace steps feed the shared origin 429 window (echoes were dispatched before pacing took effect).
+      if (paced) state.errors429.push(now)
       const where =
         scope === 'origin' || routeTemplate === undefined
           ? `Target ${origin}`
           : `Route ${routeScopeLabel(routeTemplate)} on ${origin}${scope === 'self_induced' ? ' (exclusive burst holder)' : ''}`
-      const rpsNote =
+      const rpsNote = `${
         scope === 'origin'
           ? `adaptiveRps=${state.adaptiveRps}/${configured}`
           : `${scope}-scoped; origin adaptiveRps untouched`
+      }${step.pacing === 'echo' && scope !== 'self_induced' ? '; in-flight echo of the last pace step' : ''}`
       this.emitLoadEvent(
         {
           kind: 'broker.target_throttled',
@@ -165,7 +178,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         },
         meta?.storage,
       )
-      if (scope === 'origin' && state.errors429.length >= threshold429) {
+      if (paced && scope === 'origin' && state.errors429.length >= threshold429) {
         this.openOriginCircuit(
           origin,
           state,
@@ -182,6 +195,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       }
       return
     }
+    // Every other response also answers one in-flight slot of the last pace step's burst.
+    if (echoCredit > 0) state.throttleEchoCredit = echoCredit - 1
 
     // Global gateway/availability/edge origin-down failures (502–504 and Cloudflare 520–526)
     // ALWAYS keep origin-wide protection regardless of worker-declared `probeClass` so dead or
@@ -303,6 +318,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     })
   }
 
+  /** Echo credits of the last 429 pace step; they expire with the circuit window, so origin state stays bounded. */
+  private liveThrottleEchoCredit(state: OriginHealth, now: number, windowMs: number): number {
+    if (state.throttlePacedAt !== undefined && now - state.throttlePacedAt < windowMs)
+      return state.throttleEchoCredit ?? 0
+    state.throttlePacedAt = undefined
+    state.throttleEchoCredit = undefined
+    return 0
+  }
+
   /** Drop route throttles whose cooldown elapsed and whose last ambient 429 left the window (bounds the map). */
   private pruneRouteThrottles(now: number, windowMs: number): void {
     for (const [key, t] of this.routeThrottles) {
@@ -331,6 +355,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       this.routeThrottles.clear()
       return
     }
+    const h = this.origins.get(origin)
+    if (h) h.throttlePacedAt = h.throttleEchoCredit = undefined
     for (const [key, t] of this.routeThrottles)
       if (t.origin === origin) this.routeThrottles.delete(key)
   }

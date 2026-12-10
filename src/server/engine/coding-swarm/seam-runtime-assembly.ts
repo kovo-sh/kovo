@@ -11,7 +11,11 @@
  *
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
-import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import {
+  BrokerCircuitOpen,
+  BrokerDenied,
+  BrokerThrottled,
+} from '../../boundary/transport/broker-types.ts'
 import type {
   KovoScanRuntime,
   RuntimeHttpRequest,
@@ -125,6 +129,9 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
 }
 
 function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null {
+  // A rate-limit deferral is admission pacing (zero wire bytes), never a hard circuit: it propagates as the typed
+  // `BrokerThrottled` fact (`code: 'BROKER_THROTTLED'`, `retryAfterMs`) so callers wait out the cooldown.
+  if (err instanceof BrokerThrottled) return null
   if (err instanceof BrokerCircuitOpen)
     return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
   if (err instanceof HostQuarantinedError)
@@ -244,6 +251,7 @@ export function createSeamSend(
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) refuse(refusal)
+      if (err instanceof BrokerThrottled) st.bump('broker.throttled')
       throw err
     }
     st.visited.add(url.origin.toLowerCase())
