@@ -62,119 +62,153 @@ import {
   type RetestCompositeChainParams,
 } from './patch-workflow-types.ts'
 
+type TerminalReadbackResult = Awaited<
+  ReturnType<NonNullable<CompositePatchReplayRunner['readbackTerminalState']>>
+>
+
+/**
+ * Fresh broker replay of ONE cited terminal-state read in an isolated clean session: a post-chain readback (clean
+ * `control` arm) or a text-export owner corroboration read (clean non-control read, as the kernel's dedicated
+ * corroboration channel requires). `null` when the original is unknown to the host (the citation is dropped and the
+ * kernel fails closed); `fail` ends the retest stage.
+ */
+async function replayTerminalRead(
+  s: BrokerReplayRunnerState,
+  rbId: string,
+  kind: 'readback' | 'corroboration',
+  signal: AbortSignal | undefined,
+): Promise<
+  { fail: TerminalReadbackResult } | { newId: string; entry: HostTranscriptEntry } | null
+> {
+  const { ctx, defaultAttackerPersona, lookupOriginalExchange, lookupFact } = s
+  const label = kind === 'readback' ? 'Terminal readback' : 'Text-export corroboration read'
+  const rbFact = lookupFact(rbId)
+  const orig = lookupOriginalExchange(rbId)
+  if (!rbFact && !orig) return null
+  const persona = rbFact?.actor ?? orig?.personaHandle ?? defaultAttackerPersona
+  const rbMethod = normalizeReplayHttpMethod(rbFact?.method ?? orig!.method)
+  const rbPath = rbFact?.pathAndQuery ?? orig!.pathAndQuery
+  const { headers: rbHeaders, redactedHeaders } = rebuildStoredReplayHeaders({
+    rawHeaders: rbFact?.requestHeaders ?? orig?.reqHeaders,
+    personaHandle: persona,
+    grant: ctx.grant,
+  })
+  if (redactedHeaders.length > 0 || hasVaultScrubbedToken(rbPath)) {
+    return {
+      fail: {
+        status: 'inconclusive',
+        errorCode: 'REDACTED_READBACK_UNAVAILABLE',
+        reason: `${label} exchange "${rbId}" contains redacted request material unavailable in host factLog.`,
+      },
+    }
+  }
+  const rbBody = rbFact?.rawRequestBody ?? findReplaySpecStepBody(ctx.replaySpec, rbMethod, rbPath)
+  let res: BrokerExchangeResult
+  try {
+    res = await ctx.broker.executeHttp(
+      {
+        origin: rbFact?.origin ?? orig!.origin,
+        method: rbMethod,
+        pathAndQuery: rbPath,
+        ...(persona ? { persona } : {}),
+        ...(rbHeaders ? { headers: rbHeaders } : {}),
+        ...(rbBody !== undefined && rbBody !== null ? { body: rbBody } : {}),
+        followRedirects: false,
+        sessionGroupRole: 'control',
+        ...(ctx.runId ? { runId: ctx.runId } : {}),
+        ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),
+      },
+      ctx.grant,
+      signal ?? AbortSignal.timeout(30_000),
+    )
+  } catch (err) {
+    return {
+      fail: {
+        status: 'transport_error',
+        errorCode: errCodeOf(err) ?? 'TRANSPORT_ERROR',
+        reason: `${label} failed: ${err instanceof Error ? err.message : String(err)}`,
+      },
+    }
+  }
+  if (isTransportOr5xx(res.status)) {
+    return {
+      fail: {
+        status: 'transport_error',
+        httpStatus: res.status,
+        errorCode: `HTTP_${res.status}`,
+        reason: `${label} returned HTTP ${res.status}`,
+      },
+    }
+  }
+  if (res.status === 401 && persona) {
+    return {
+      fail: {
+        status: 'inconclusive',
+        httpStatus: res.status,
+        errorCode: 'SESSION_DRIFTED',
+        reason: `Authenticated ${label.toLowerCase()} returned HTTP 401 (session drifted).`,
+      },
+    }
+  }
+  const origStatus = rbFact?.status ?? orig?.status ?? null
+  if (is2xx(origStatus)) {
+    const drift = detectHttpPreconditionDrift({
+      status: res.status,
+      body: res.body,
+      isTerminalHop: false,
+      hopIndex: 0,
+      originalStatus: origStatus,
+    })
+    if (drift)
+      return {
+        fail: {
+          status: 'precondition_changed',
+          httpStatus: res.status,
+          errorCode: 'PRECONDITION_CHANGED',
+          reason: `${label}: ${drift}`,
+        },
+      }
+  }
+  const newId = s.recordReplayedExchange(res, kind)
+  const entry = s.buildSignedEntry({
+    exchangeId: newId,
+    res,
+    arm: kind === 'readback' ? 'control' : 'setup',
+    ...(kind === 'readback' ? { evidenceRole: 'post_chain_readback' as const } : {}),
+    personaHandle: persona,
+    ...(rbBody ? { requestBody: rbBody } : {}),
+  })
+  return { newId, entry }
+}
+
 async function readbackBrokerCompositeTerminalState(
   s: BrokerReplayRunnerState,
   {
     receipt,
     signal,
   }: Parameters<NonNullable<CompositePatchReplayRunner['readbackTerminalState']>>[0],
-): Promise<Awaited<ReturnType<NonNullable<CompositePatchReplayRunner['readbackTerminalState']>>>> {
-  const {
-    ctx,
-    defaultAttackerPersona,
-    lookupOriginalExchange,
-    lookupFact,
-    recordReplayedExchange,
-    buildSignedEntry,
-  } = s
+): Promise<TerminalReadbackResult> {
   const entries: HostTranscriptEntry[] = []
-  const postRbIds: string[] = []
-  for (const rbId of receipt.terminalImpact.postChainReadbackExchangeIds) {
-    const rbFact = lookupFact(rbId)
-    const orig = lookupOriginalExchange(rbId)
-    if (!rbFact && !orig) continue
-    const persona = rbFact?.actor ?? orig?.personaHandle ?? defaultAttackerPersona
-    const rbMethod = normalizeReplayHttpMethod(rbFact?.method ?? orig!.method)
-    const rbPath = rbFact?.pathAndQuery ?? orig!.pathAndQuery
-    const { headers: rbHeaders, redactedHeaders } = rebuildStoredReplayHeaders({
-      rawHeaders: rbFact?.requestHeaders ?? orig?.reqHeaders,
-      personaHandle: persona,
-      grant: ctx.grant,
-    })
-    if (redactedHeaders.length > 0 || hasVaultScrubbedToken(rbPath)) {
-      return {
-        status: 'inconclusive',
-        errorCode: 'REDACTED_READBACK_UNAVAILABLE',
-        reason: `Terminal readback exchange "${rbId}" contains redacted request material unavailable in host factLog.`,
-      }
-    }
-    const rbBody =
-      rbFact?.rawRequestBody ?? findReplaySpecStepBody(ctx.replaySpec, rbMethod, rbPath)
-    let res: BrokerExchangeResult
-    try {
-      res = await ctx.broker.executeHttp(
-        {
-          origin: rbFact?.origin ?? orig!.origin,
-          method: rbMethod,
-          pathAndQuery: rbPath,
-          ...(persona ? { persona } : {}),
-          ...(rbHeaders ? { headers: rbHeaders } : {}),
-          ...(rbBody !== undefined && rbBody !== null ? { body: rbBody } : {}),
-          followRedirects: false,
-          sessionGroupRole: 'control',
-          ...(ctx.runId ? { runId: ctx.runId } : {}),
-          ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),
-        },
-        ctx.grant,
-        signal ?? AbortSignal.timeout(30_000),
-      )
-    } catch (err) {
-      return {
-        status: 'transport_error',
-        errorCode: errCodeOf(err) ?? 'TRANSPORT_ERROR',
-        reason: `Terminal readback failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
-    }
-    if (isTransportOr5xx(res.status)) {
-      return {
-        status: 'transport_error',
-        httpStatus: res.status,
-        errorCode: `HTTP_${res.status}`,
-        reason: `Terminal readback returned HTTP ${res.status}`,
-      }
-    }
-    if (res.status === 401 && persona) {
-      return {
-        status: 'inconclusive',
-        httpStatus: res.status,
-        errorCode: 'SESSION_DRIFTED',
-        reason: `Authenticated terminal readback returned HTTP 401 (session drifted).`,
-      }
-    }
-    const origStatus = rbFact?.status ?? orig?.status ?? null
-    if (is2xx(origStatus)) {
-      const drift = detectHttpPreconditionDrift({
-        status: res.status,
-        body: res.body,
-        isTerminalHop: false,
-        hopIndex: 0,
-        originalStatus: origStatus,
-      })
-      if (drift)
-        return {
-          status: 'precondition_changed',
-          httpStatus: res.status,
-          errorCode: 'PRECONDITION_CHANGED',
-          reason: `Terminal readback: ${drift}`,
-        }
-    }
-    const newId = recordReplayedExchange(res, 'readback')
-    postRbIds.push(newId)
-    entries.push(
-      buildSignedEntry({
-        exchangeId: newId,
-        res,
-        arm: 'control',
-        evidenceRole: 'post_chain_readback',
-        personaHandle: persona,
-        ...(rbBody ? { requestBody: rbBody } : {}),
-      }),
-    )
+  const replayed = { readback: [] as string[], corroboration: [] as string[] }
+  const ti = receipt.terminalImpact
+  const reads = [
+    ...ti.postChainReadbackExchangeIds.map(id => [id, 'readback'] as const),
+    ...(ti.textExportCorroborationExchangeIds ?? []).map(id => [id, 'corroboration'] as const),
+  ]
+  for (const [rbId, kind] of reads) {
+    const out = await replayTerminalRead(s, rbId, kind, signal)
+    if (out === null) continue
+    if ('fail' in out) return out.fail
+    replayed[kind].push(out.newId)
+    entries.push(out.entry)
   }
   return {
     status: 'ok',
     ...(entries.length ? { entries } : {}),
-    ...(postRbIds.length ? { postChainReadbackExchangeIds: postRbIds } : {}),
+    ...(replayed.readback.length ? { postChainReadbackExchangeIds: replayed.readback } : {}),
+    ...(replayed.corroboration.length
+      ? { textExportCorroborationExchangeIds: replayed.corroboration }
+      : {}),
   }
 }
 
@@ -417,6 +451,8 @@ async function runRetestReadbackStage(
     })
     if (rb.entries) st.allEntries.push(...rb.entries)
     if (rb.postChainReadbackExchangeIds) st.extraPostRb.push(...rb.postChainReadbackExchangeIds)
+    if (rb.textExportCorroborationExchangeIds)
+      st.extraCorrob.push(...rb.textExportCorroborationExchangeIds)
     const rbErr = inspectRecordsForError({ entries: rb.entries }, signingKey)
     if (
       rb.status === 'transport_error' ||
