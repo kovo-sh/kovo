@@ -22,6 +22,12 @@ fallback on `101`); after the fix it is `denied`. The review raised one P2 that 
 like `{ textFrames }` aliased a multi-frame recording, so `encodeWsFramesJson` now encodes such a frame as
 `{ textFrames: [rawText] }` (the encoding is injective).
 
+A second independent R3-05 review (`claude-opus-5-5`, fresh session) also returned APPROVE with no P0 or P1 findings. Its
+rejecting pin is `r305-bh33-socketio-ws-unsolicited-event-no-ack-fp`: the requested ACK never arrives and the server
+pushes an unsolicited same-namespace EVENT that echoes the requested ids. With per-frame decoding the codec reads this as
+`ok` with substantive data (on main it read as a lone open packet), and the claims gate still rejects it. It raised two
+P2s (below).
+
 ## Residuals
 
 - The broker recorder (`websocketResultToExchange`) has no JSON channel, so its record carries only the joined body. A
@@ -38,6 +44,12 @@ like `{ textFrames }` aliased a multi-frame recording, so `encodeWsFramesJson` n
 - Review P2: the broker body cap (`wire-helpers.ts`, 64 KiB) can cut exactly on a frame boundary and drop a trailing
   denial frame. The broker record has no `bodyTruncated` channel to the codec. The kernel-feeding `kovo.ws` recorder keeps
   every frame.
+- Review 2 P2: the `kovo.ws` path is injective, but the broker path and the parity harness both carry only body text. The
+  codec parses `{ textFrames }` back out of that text, so a lone raw frame whose text is a `{ textFrames }` document
+  decodes as the conversation it names. A clean target never emits such a frame. Next fix: give broker WS records the
+  structured channel, and honor `{ textFrames }` only when `bodyText` equals its joined frames.
+- Review 2 P2: in a `101` reply, any server-pushed EVENT counts as `ok` data for the conversation, including one with no
+  ACK for an asked id. Like `isSubstantive`, this stays latent only while no gate credits a `101` conversation.
 - Neither parity pin flips at verdict level, because the claims impact gate never credits a `101` WS conversation (same
   `claims/boundary+impact` signature on main). The codec and fact-graph regression is pinned in
   `tests/socketio-ws-frame-decode.test.ts`.
