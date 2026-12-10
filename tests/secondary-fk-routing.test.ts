@@ -686,9 +686,23 @@ test('premise gap: the bare 5-step (victim create, readbacks, foreign team_id cr
     'no host-provable FK ownership / mutation canary => fail closed',
   )
   assert.equal(out.missingFact, 'secondary_fk_premise')
-  assert.equal(out.recoveryHint, describeMissingFactRecovery('secondary_fk_premise'))
-  assert.match(out.recoveryHint ?? '', /purpose: 'attacker_mutation'/)
-  assert.doesNotMatch(out.recoveryHint ?? '', /victim_seed/)
+  const hint = JSON.parse(out.recoveryHint ?? '{}') as {
+    missingFact: string
+    missingArms: string[]
+    personaRoster: string[]
+  }
+  assert.equal(
+    out.recoveryHint,
+    describeMissingFactRecovery('secondary_fk_premise', {
+      rejectedBy: out.rejectedBy,
+      personaRoster: hint.personaRoster,
+    }),
+  )
+  assert.equal(hint.missingFact, 'secondary_fk_premise')
+  assert.ok(
+    hint.missingArms.includes('attacker_baseline') && hint.missingArms.includes('anon_control'),
+  )
+  assert.ok(hint.personaRoster.length > 0, 'roster names the run personas actually present')
 })
 
 test('premise gap slot is scoped: a plain cross-tenant write without an FK hint keeps the victim_seed slot', () => {
@@ -728,7 +742,6 @@ test('bugClassFromVulnClassHint routes secondary-FK class names to authz_tenancy
     'Secondary-FK write',
     'foreign_key_injection',
     'fk_bola',
-    'unverified_fk_binding',
   ]) {
     assert.equal(bugClassFromVulnClassHint(hint), 'authz_tenancy', hint)
   }

@@ -10,28 +10,59 @@
  * exploration record never collide, and later hops that reuse the same literal (login after
  * register, lookup by email) reuse the same fresh variable.
  */
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import { hasVaultScrubbedToken } from '../../host-fact-log.ts'
+import { NonAuthzLeafDepthExceededError, scalarLeaves, tryParseJson } from '../coding-prove/support/json-leaves.ts'
 
-/** Last path segments that name a creation collection or a self-service signup/invite action. */
-const CREATE_ROUTE_SEG_RE = /^(?:register|registration|signup|sign-up|sign_up|join|enroll|invite|invites|invitations?|users?|accounts?|members?|memberships?|customers?|orgs?|organi[sz]ations?|tenants?|workspaces?|teams?|projects?|groups?)$/i
 /** Credential exchange / recovery steps: their identifiers must stay the existing account's. */
 const AUTH_ROUTE_SEG_RE = /^(?:login|log-in|log_in|signin|sign-in|sign_in|session|sessions|token|tokens|oauth|callback|authorize|verify|verification|confirm|reset|forgot|password|passwords|otp|mfa|2fa|magic|magic-link|logout)$/i
 
 /** The emitted per-attempt nonce slice variable (hex, lowercase) — safe in emails, usernames, and slugs. */
 export const UNIQUE_FRESH_NONCE_VAR = '_kovoUniq'
 
+/** Recorded-exchange view the create-shape check reads (request literals + response echo). */
+export type CreateShapeExchangeView = Pick<
+  RecordedRequestExchange,
+  'method' | 'status' | 'requestBody' | 'requestJson' | 'responseBody' | 'responseJson'
+>
+
+/** String leaves of a JSON value (bounded by the registered leaf-depth ceiling; throws past it). */
+const stringLeaves = (v: unknown): string[] =>
+  scalarLeaves(v).flatMap(([, leaf]) => (typeof leaf === 'string' && leaf.trim() ? [leaf.trim()] : []))
+
+/** Client-chosen string literals of a request body (JSON string leaves, else form values); vault-owned values excluded. */
+function requestLiterals(ex: CreateShapeExchangeView): Set<string> {
+  const json = ex.requestJson !== undefined ? ex.requestJson : tryParseJson(ex.requestBody)
+  const raw =
+    json !== undefined
+      ? stringLeaves(json)
+      : typeof ex.requestBody === 'string' && ex.requestBody.includes('=')
+        ? [...new URLSearchParams(ex.requestBody).values()].map(v => v.trim()).filter(Boolean)
+        : []
+  return new Set(raw.filter(v => !hasVaultScrubbedToken(v)))
+}
+
 /**
- * True when a recorded exchange is a SUCCESSFUL record creation whose client-chosen unique
- * identifiers would collide on replay: `POST` with `201`, or a 2xx `POST` whose last
- * non-empty path segment names a creation collection / signup / invite action.
+ * True when a recorded exchange is a SUCCESSFUL record creation whose client-chosen identifiers would collide on
+ * replay: `POST` with `201`, or a 2xx `POST` whose JSON response echoes (as an exact string leaf) a client-chosen
+ * request literal — the server persisted what the client chose. Structural: no route-noun vocabulary.
  */
-export function isCreateShapedExchange(method: string, pathAndQuery: string, status: number): boolean {
-  if ((method || '').trim().toUpperCase() !== 'POST' || !(status >= 200 && status < 300)) return false
+export function isCreateShapedExchange(ex: CreateShapeExchangeView, pathAndQuery: string): boolean {
+  const status = ex.status
+  if ((ex.method || '').trim().toUpperCase() !== 'POST' || !(status >= 200 && status < 300)) return false
   const path = (pathAndQuery || '/').split('?', 1)[0] ?? '/'
-  const segs = path.split('/').filter(Boolean)
-  if (segs.some(seg => AUTH_ROUTE_SEG_RE.test(seg))) return false
+  if (path.split('/').some(seg => seg && AUTH_ROUTE_SEG_RE.test(seg))) return false
   if (status === 201) return true
-  const last = segs[segs.length - 1]
-  return last !== undefined && CREATE_ROUTE_SEG_RE.test(last)
+  try {
+    const literals = requestLiterals(ex)
+    if (literals.size === 0) return false
+    const response = ex.responseJson !== undefined ? ex.responseJson : tryParseJson(ex.responseBody)
+    return response !== undefined && stringLeaves(response).some(v => literals.has(v))
+  } catch (error) {
+    // Past the registered leaf-depth ceiling no echo is provable: fail closed (not create-shaped); rethrow anything else.
+    if (error instanceof NonAuthzLeafDepthExceededError) return false
+    throw error
+  }
 }
 
 export interface UniqueFreshVar { value: string; varName: string; ctrlVarName: string }

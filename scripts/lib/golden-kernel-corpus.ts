@@ -427,10 +427,12 @@ export function adjudicateFixture(f: GoldenFixture, kernel: BoundKernel = create
     origin: term.origin, method: term.method, path: term.pathAndQuery, headers: term.requestHeaders,
     ...(term.rawRequestBody !== null ? { body: term.rawRequestBody } : {}),
   }) : null
-  const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.oracleId, v.rejectedBy, v.reason)
+  const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.rejectedBy, v.reason)
+  const personaRoster = [...inp.personas.keys()]
   return {
     ...v, transport: v.transport ?? decoded?.transport ?? 'unknown', operationKey: v.operationKey ?? decoded?.operationKey ?? null,
-    missingFact, ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact) } : {}),
+    missingFact,
+    ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact, { rejectedBy: v.rejectedBy, personaRoster }) } : {}),
   }
 }
 

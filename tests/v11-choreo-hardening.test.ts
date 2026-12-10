@@ -386,11 +386,11 @@ test('4: cross-persona replays strip CSRF headers, anti-forgery body fields, and
 
 test('5: victim_seed slot confirms write & delete E2E (0 FP on clean twins) and hasBoundVictimSeedInFactLog ignores login emails & unbound grants', async t => {
   // 5a) Slot routing for write/delete vs read
-  assert.equal(classifyMissingFactSlot('tenancy_canary', 'missing_victim_seed_canary', undefined, { mode: 'write' }), 'victim_seed')
-  assert.equal(classifyMissingFactSlot('tenancy_canary', 'missing_victim_seed_canary', undefined, { mode: 'delete' }), 'victim_seed')
-  assert.equal(classifyMissingFactSlot('tenancy_canary', 'victim_mint_unbound', undefined, { isWriteOrDelete: true }), 'victim_seed')
-  assert.equal(classifyMissingFactSlot('tenancy_canary', 'missing_victim_seed_canary', undefined, { mode: 'read' }), 'attacker_baseline')
-  assert.equal(classifyMissingFactSlot('tenancy_canary', 'victim_mint_unbound'), 'victim_anchor')
+  assert.equal(classifyMissingFactSlot('missing_victim_seed_canary', undefined, { mode: 'write' }), 'victim_seed')
+  assert.equal(classifyMissingFactSlot('missing_victim_seed_canary', undefined, { mode: 'delete' }), 'victim_seed')
+  assert.equal(classifyMissingFactSlot('victim_mint_unbound', undefined, { isWriteOrDelete: true }), 'victim_seed')
+  assert.equal(classifyMissingFactSlot('missing_victim_seed_canary', undefined, { mode: 'read' }), 'attacker_baseline')
+  assert.equal(classifyMissingFactSlot('victim_mint_unbound'), 'victim_anchor')
 
   // 5b) hasBoundVictimSeedInFactLog rejects login emails & pre-seeded unbound grants; accepts ONLY bound TENANCY_CANARY_RE!
   {

@@ -560,7 +560,7 @@ function bindFormBody(
 ): string {
   const ex = plan.exchange
   const fp: TemplatePart[] = [],
-    createShaped = isCreateShapedExchange(ex.method, rawPq, ex.status)
+    createShaped = isCreateShapedExchange(ex, rawPq)
   const pairs = [...new URLSearchParams(ex.requestBody).entries()].map(([k, v]) => {
     const fresh = lk.lookupFresh(v)
     const collFresh = fresh ? undefined : lk.lookupCollFresh(v)
@@ -693,7 +693,7 @@ export function bindStepPlan(
           : tryParseJson(ex.requestBody),
     boundBody = new Set<string>()
   if (bodyJson !== undefined) {
-    const createShaped = isCreateShapedExchange(ex.method, rawPq, ex.status)
+    const createShaped = isCreateShapedExchange(ex, rawPq)
     const gqlInline = bindGraphqlInlineQuery(st, plan, lk, toStepIdx, rawPq, bodyJson)
     plan.bodyExpr = renderJsonBindings(bodyJson, '', (leaf, fp, isString) => {
       const fresh = lookupFresh(leaf)

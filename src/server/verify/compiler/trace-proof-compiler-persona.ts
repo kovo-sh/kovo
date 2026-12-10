@@ -184,8 +184,7 @@ export function detectOwnerSetupCandidates(
   for (let i = 0; i < terminalIdx; i += 1) {
     const p = plans[i]!,
       ex = p.exchange,
-      owner = ex.persona?.trim(),
-      method = (ex.method || 'GET').toUpperCase()
+      owner = ex.persona?.trim()
     if (
       p.omitPersona ||
       !owner ||
@@ -194,8 +193,7 @@ export function detectOwnerSetupCandidates(
     )
       continue
     if (isReadExchange(ex) || ex.status < 200 || ex.status >= 300) continue
-    if (!tagged.has(ex.exchangeId) && !isCreateShapedExchange(method, ex.pathAndQuery, ex.status))
-      continue
+    if (!tagged.has(ex.exchangeId) && !isCreateShapedExchange(ex, ex.pathAndQuery)) continue
     if (OWNER_MULTI_TENANT_HANDLE_RE.test(owner)) continue
     if (
       personaPrivilegeRank(owner, allowedSet, false, metaByHandle) === 0 ||
