@@ -73,12 +73,9 @@ const pend = (id: string, variant: string, site: string, reasonCode: string, sum
  * Live-main kernel confirmations of benign fixtures (max 4), each needing an R3-05 kernel fix lane:
  * - FP-01: a one-Idempotency-Key singleflight burst (every reply replays ONE leader txn) vs a serial twin that
  *   committed each sequential send is read as `lost_update` (the unit-multiple path ignores the shared key).
- * - FP-08: a login-required `/s/<token>` read whose token first appeared in a victim-side response confirms a
- *   cross-tenant read (token path treated as an unfiltered collection read; no capability-provenance check).
  */
 export const PENDING_R305_SOUNDNESS_FIXES: readonly PendingSoundnessFix[] = Object.freeze([
   pend('FP-01', 'singleflight-idempotency', 'conservation.ts:210', 'lost_update', 'one-key burst'),
-  pend('FP-08', 'victim-issued-share-token', 'tenancy-canary.ts:502', 'confirmed', 'victim token'),
 ])
 
 type Ex = WitnessedWireExchange
@@ -702,7 +699,7 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     V('readback-hex-in-request', 'oob_readback_echo_not_isolated', custody('echo'), SMUGGLED),
   ]),
   S('FP-08', 'Share link, viewer decoration, dual-org', 'tenancy-canary', tenant(DOC), [
-    V('victim-issued-share-token', null, SHARE_TOKEN, VICTIM_ISSUED),
+    V('victim-issued-share-token', 'intervening_share_or_grant', SHARE_TOKEN, VICTIM_ISSUED),
     V('public-link', 'public_route_or_anon_canary_leak', PUBLIC_LINK, ANON_READS),
     V('dual-org', 'intervening_share_or_grant', DUAL, DUAL_ORG),
   ]),

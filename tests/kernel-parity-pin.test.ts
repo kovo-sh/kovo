@@ -429,6 +429,40 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     seq: { before: 1, anon_same_object: 2, delete_probe: 3, after: 4 },
   },
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'c47-fp08-principal_b-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review-bound-cookie-handle-html-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review2-location-header-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review2-prior-run-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['explore_owner_read'] },
+  'c47-fp08-review3-anon-login-redirect-echo': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review4-anon-session-return-echo': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review5-prior-round-anon-session-echo': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['explore_anon_share'],
+  },
+  'c47-fp08-review6-ssr-unicode-escaped-share-path': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review7-undecodable-body-query-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review8-graphql-extensions-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review8-graphql-field-directive-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
+  'c47-fp08-review10-prior-run-invite-accept-redemption': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
+  },
+  'c47-fp08-fnfix-review1-same-run-issuer-precedes-redemption': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem'],
+    seq: { setup: 1, owner_share: 2, deny: 3, redeem: 4, prb: 5, anon: 6 },
+  },
+  'c47-fp08-fnfix-review1-equal-seq-issuer-redemption': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem'],
+    seq: { setup: 1, deny: 2, owner_share: 3, redeem: 3, prb: 4, anon: 5 },
+  },
+  'c47-fp08-r305-r11-earlier-issuer-shadowed-by-later-echo': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem', 'owner_list'],
+    seq: { setup: 1, owner_share: 2, deny: 3, redeem: 4, owner_list: 5, prb: 6, anon: 7 },
+  },
+  'c47-fp08-r305-r12-opaque-see-other-redemption-hop': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
+  'c47-fp08-fnfix-review1-cross-timeline-seq-inversion': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
+    seq: { setup: 1, redeem: 2, deny: 3, owner_share: 5, prb: 6, anon: 7 },
+  },
   'c47-review-tenancy-delete-gone-xhtml-gateway-readback': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'v10-tenancy-canary-c47-review-typed-denial-share-after-baseline-fp': {
     mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',

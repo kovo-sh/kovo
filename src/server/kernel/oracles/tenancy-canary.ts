@@ -15,7 +15,7 @@ import {
 } from './tenancy-secondary-fk.ts'
 import {
   PUBLIC_TENANTS, ambiguousTarget, boundedContains, buildOracleFactGraph, isAnonExchange, isDeniedOrNotFoundFact,
-  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral, sameConcreteTarget,
+  isEffectiveGrant, isNamedTenant, isShareOrGrantFact, normStr, oracleFactId, requestContainsLiteral, safeSerialize, sameConcreteTarget,
   serverDefaultedEnums, stableJson,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
@@ -23,6 +23,7 @@ import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
 import { createdObjectIdForProbe, createdParentSubresourceId } from './tenancy-created-id.ts'
 import { assessPeerIsolation, assessPeerTier, assessUnauthClaim, assessUnauthPrivateWitness } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect, type TypedOutcome } from '../support/typed-outcome.ts'
 import {
   canaryOwnershipVeto, deleteParentFk, hasQueryConflict, innermostCanaryObjectId, objectBoundCanary, responseLeaf, subtreeContainsCanary,
   tenantContextSwap, victimCanaryDeleted,
@@ -232,6 +233,67 @@ function verifyBaselineAttribution(
   return okT || okP ? null : 'baseline_victim_marker_absent'
 }
 
+/** FP-08: case-folded tokens of raw + percent-decoded text (whole + `.`/`+`/`-` pieces); probe handles need >= 6 chars and a digit
+ * or an internal capital (camel / random case, not a Capitalized word). */
+const toks = (s: string, floor = false): string[] => `${s} ${s.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))}`
+  .split(/[^\w~.+-]+/).flatMap(c => [c, ...c.split(/[.+-]/)])
+  .filter(t => floor ? t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)) : t.length > 0).map(t => t.toLowerCase())
+const argText = (f: FactExchange): readonly string[] => selectorValues(f) ?? [f.requestBody ?? '']
+const reqText = (f: FactExchange): string[] => [f.pathAndQuery.split(/[?#]/, 1)[0]!, ...argText(f), ...Object.values(f.requestHeaders)]
+const wholeArgs = (f: FactExchange): string[] => (selectorValues(f) ?? []).map(t => t.trim().toLowerCase())
+/** Issuer side only: JS / JSON escapes (`\\u002F`, `\\x2F`, `\\n`) glued to a handle become separators or their characters. */
+const unesc = (s: string): string => `${s} ${s.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\[nrtbfv]/gi,
+  (_, u?: string, x?: string) => (u ?? x) === undefined ? ' ' : String.fromCharCode(parseInt((u ?? x)!, 16)))}`
+function valToks(n: unknown, out: Set<string>, d = 0): boolean {
+  if (typeof n === 'string' || typeof n === 'number') { for (const t of toks(unesc(String(n)))) out.add(t); return true }
+  if (!n || typeof n !== 'object') return true
+  return d < 8 && Object.values(n as Record<string, unknown>).every(v => valToks(v, out, d + 1))
+}
+/** Response value + header tokens (JSON keys skipped; overflowing bodies count whole). */
+function respToks(f: FactExchange, out: Set<string>): Set<string> {
+  const body = f.responseJson !== undefined ? f.responseJson : (f.responseBody ?? '')
+  if (!valToks(body, out)) for (const t of toks(unesc(safeSerialize(body)))) out.add(t)
+  for (const v of Object.values(f.responseHeaders)) for (const t of toks(v)) out.add(t)
+  return out
+}
+/** A probe-request handle carried by a victim-tenant (non-attacker persona) response (value / header) or request arg free text, in the
+ * round before the probe or run-wide (`priorRunGrants`), is a share / invite / capability handoff unless the anchor request or a victim
+ * write addressed it (path / whole arg value). No anon-visible exemption: anon responses can re-render handles (redirect echoes). */
+function victimIssuedHandle(
+  graph: EvidenceFactGraph, pending: readonly TenancyCanaryExchange[], prior: readonly TenancyCanaryExchange[], probe: TenancyCanaryExchange,
+  pf: FactExchange, anchorF: FactExchange, victimT: string, attackerP: string, bound: readonly string[],
+): string | null {
+  const side = (ex: TenancyCanaryExchange) => !isAnonExchange(ex) && normStr(ex.actorTenant) === victimT && normStr(ex.actorPersona) !== attackerP
+  const priorG = buildOracleFactGraph(prior).exchangesById, fact = (g: typeof priorG) => (ex: TenancyCanaryExchange) => g.get(oracleFactId(ex))
+  const vs = [...pending.filter(ex => ex.seq! < probe.seq! && side(ex)).map(fact(graph.exchangesById)),
+    ...prior.filter(side).map(fact(priorG))].filter(f => f !== undefined)
+  const tl = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => [fact(g)(ex), { run, seq: ex.seq }] as const
+  const at = new Map([...pending.map(tl(graph.exchangesById, false)), ...prior.map(tl(priorG, true))])
+  const skip = new Set([...reqText(anchorF).flatMap(s => toks(s)), ...bound.flatMap(s => toks(s)), ...vs.filter(f => f.isReadOperation === false)
+    .flatMap(f => [...toks(f.pathAndQuery.split(/[?#]/, 1)[0]!), ...wholeArgs(f)])])
+  const issued = vs.map(f => { const whole = new Set(wholeArgs(f)); return { f, at: at.get(f)!, got: respToks(f, new Set(argText(f)
+    .flatMap(s => toks(s)).filter(t => !whole.has(t)))) } }), isIssued = (t: string) => issued.some(i => i.got.has(t))
+  // redeemer side: the WHOLE raw request (path + query, raw / parsed body incl. keys, header names + values) of the probe AND of every
+  // non-victim-side hop (round + run-wide) that may have redeemed a handle: its response points at the victim object or sets a cookie,
+  // or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an exploratory leak). Tightening-only.
+  const raw = (ex: TenancyCanaryExchange, f: FactExchange | undefined): string[] => !f ? [] : [...reqText(f), f.pathAndQuery, ex.path,
+    f.requestBody ?? '', safeSerialize(f.requestJson), safeSerialize(ex.requestBody), ...Object.keys(f.requestHeaders)]
+  const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
+  const vid = toks(bound[0]!)[0] ?? '', ok = (f: FactExchange) => f.method.toUpperCase() !== 'DELETE'
+    && (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) && !f.hasTypedDenialError && !isDeniedOrNotFoundFact(f)
+  const redeems = (f: FactExchange): boolean => respToks(f, new Set()).has(vid) || Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
+    || (ok(f) && ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)].flatMap(s => toks(s, true)).some(isIssued))
+  // A hop redeems only handles issued before it: an issuer later in the SAME timeline (round / run log, raw seq) echoed the hop's own
+  // value (a write canary read back by the victim). Cross-timeline or unordered (missing / equal seq) pairs still count.
+  const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => { const f = fact(g)(ex)
+    return f && redeems(f) ? [{ run, seq: ex.seq, t: raw(ex, f) }] : [] }
+  const hops = [...pending.filter(ex => ex.seq! < probe.seq! && !side(ex)).flatMap(hop(graph.exchangesById, false)),
+    ...prior.filter(ex => !side(ex)).flatMap(hop(priorG, true))]
+  const want = [{ run: false, seq: Infinity, t: raw(probe, pf) }, ...hops]
+    .map(c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }))
+  const hit = issued.find(i => want.some(c => (c.run !== i.at.run || !(c.seq! < i.at.seq!)) && c.t.some(t => i.got.has(t))))
+  return hit ? hit.f.exchangeId : null
+}
 /** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
 function isSeedCollectionProbe(
   probe: TenancyCanaryExchange, pf: FactExchange, victimId: string, canary: string, gqlPartial: unknown,
@@ -416,6 +478,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (!seedCollection && !targetsExactObject(probe, victimId, probeFact, true) && !deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)) {
     return fail(swap && swap !== 'ok' ? swap : 'probe_target_object_mismatch', 'probe target mismatch', evRefl)
   }
+  const handle = victimIssuedHandle(graph, pending, input.priorRunGrants ?? [], probe, probeFact, anchorFact, victimTenant, attackerPersona,
+    [victimId, input.victimCanary, probeFact.origin])
+  if (handle) return fail('intervening_share_or_grant', `probe carries a victim-issued handle from ${handle}`, { ...evRefl, interveningShareFree: false })
   if ((seedCollection || unauth) && isShareOrGrantFact(probeFact, false, true, victimId, team)) {
     return fail('victim_anchor_public_or_shared', 'listed object is public/shared', ev)
   }
