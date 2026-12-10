@@ -32,7 +32,10 @@ import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
-import { UNKNOWN_BRANCH_FILES, unrelatedGateFlakeVerdict } from './kovo-dispatch-unrelated-flake.mts'
+import {
+  UNKNOWN_BRANCH_FILES,
+  unrelatedGateFlakeVerdict,
+} from './kovo-dispatch-unrelated-flake.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130

@@ -56,7 +56,11 @@ import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
-import { UNRELATED_GATE_FLAKE, branchFilesFrom, remergeUnrelatedFlake } from './kovo-dispatch-unrelated-flake.mts'
+import {
+  UNRELATED_GATE_FLAKE,
+  branchFilesFrom,
+  remergeUnrelatedFlake,
+} from './kovo-dispatch-unrelated-flake.mts'
 import { isCodexModel } from './dispatch-codex.mjs'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
