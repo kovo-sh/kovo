@@ -268,14 +268,14 @@ describe('merge-batch rolling landing', () => {
     // a lands directly, b re-gates on main+a; c and f pass while b's rolling gate runs -> ONE group (c, f) -> red.
     const solo: Record<string, number> = { a: 10, b: 20, c: 25, d: 400, e: 15, f: 20 }
     const red = (m: string[]) => m.includes('e') || (m.includes('c') && m.includes('f'))
-    const gates: { branches: string[]; start: number; end: number }[] = []
+    const gates: { branches: string[]; host?: string; start: number; end: number }[] = []
     const soloed = new Set<string>()
-    const gate = async ({ tipSha, branches }: GateReq) => {
+    const gate = async ({ tipSha, branches, host }: GateReq) => {
       const start = clock.now()
       const first = branches.length === 1 && !soloed.has(branches[0]) // a later one-branch gate is a re-gate
       if (first) soloed.add(branches[0])
       await clock.sleep(first ? solo[branches[0]] * SEC : 100 * SEC)
-      gates.push({ branches, start, end: clock.now() })
+      gates.push({ branches, host, start, end: clock.now() })
       return red(env.members(tipSha))
         ? { ok: false, logPath: env.log(`g${gates.length}`) }
         : { ok: true }
@@ -285,6 +285,10 @@ describe('merge-batch rolling landing', () => {
     assert.deepEqual(s.failed, ['e', 'f'])
     const group = gates.findIndex(g => g.branches.join() === 'c,f')
     assert.ok(group > 0, `rolling group (c, f) gated together: ${JSON.stringify(gates)}`)
+    // The red group bisects its own passers, halves pinned to the top-2 bisect hosts.
+    const after = gates.slice(group + 1)
+    assert.equal(after.find(g => g.branches.join() === 'c')?.host, 'w1')
+    assert.equal(after.find(g => g.branches.join() === 'f')?.host, 'w2')
     // The bisect after the red group gates only c / f; d's solo gate (started earlier) is the only other gate.
     for (const g of gates.slice(group + 1))
       assert.ok(

@@ -604,23 +604,19 @@ async function runBatch(rawOpts, deps, buildCache) {
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) {
     const t = now()
-    const batchBase = state.base
     const slots = soloFanoutSlots(await soloHosts())
     const solos = await runRollingFanout(group, slots, { now, say, gateOne: (b, slot) => test([b], slot.hint, slot.host),
       isPass: (res) => res.group.length > 0 && res.pass,
-      roll: (passers, slot) => rollPassers(passers, slot, { batchSize: group.length, batchBase, retries }),
+      roll: (passers, slot) => rollPassers(passers, slot, retries),
       isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
     const { passed, failed } = partitionSolo(solos)
     say(formatSoloFanoutLine({ batch: group.length, nodes: slots.length, passed: passed.length, failed: failed.length, wallMs: now() - t }))
     for (const res of failed) await settleFail(res, retries) // exact solo log (or MAIN_RED) per failure
   }
   /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
-  async function rollPassers(passers, slot, { batchSize, batchBase, retries }) {
+  async function rollPassers(passers, slot, retries) {
     if (passers.length === 1 && passers[0].baseSha === state.base) return land(passers[0], retries)
-    const members = passers.flatMap((res) => res.group)
-    // Every member passed solo on the unmoved batch base: the combination IS the batch that just failed -> bisect.
-    if (members.length === batchSize && state.base === batchBase) return bisect(members, retries)
-    const combined = await test(members, slot.hint, slot.host)
+    const combined = await test(passers.flatMap((res) => res.group), slot.hint, slot.host)
     // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
     if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
