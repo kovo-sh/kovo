@@ -19,6 +19,7 @@ import { VerifyRpcBrowserOobBase } from '../src/server/verify/rpc/verify-rpc-bro
 import { VerifyRpcCryptoBase } from '../src/server/verify/rpc/verify-rpc-crypto.ts'
 import { VerifyRpcTranscriptBase } from '../src/server/verify/rpc/verify-rpc-transcript.ts'
 import { VerifyRpcCapabilityBase } from '../src/server/verify/rpc/verify-rpc-capability.ts'
+import { VerifyRpcRequestBase } from '../src/server/verify/rpc/verify-rpc-request.ts'
 import { VerifyRpcAsyncPollBase } from '../src/server/verify/rpc/verify-rpc-async-poll.ts'
 
 const PRE_SPLIT_RUNTIME_EXPORTS = [
@@ -54,6 +55,7 @@ const PRE_SPLIT_RUNTIME_EXPORTS = [
 
 const CHAIN = [
   VerifyRpcServer,
+  VerifyRpcRequestBase,
   VerifyRpcCapabilityBase,
   VerifyRpcAsyncPollBase,
   VerifyRpcTranscriptBase,
