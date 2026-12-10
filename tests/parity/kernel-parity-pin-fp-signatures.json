@@ -4,6 +4,8 @@
     "account-alias-sibling-session-admin-tenant-terminal-fp",
     "account-alias-sibling-session-second-account-fp",
     "account-alias-two-nonadmin-sessions-fp",
+    "blk-p1-cred-prov-sentinel-envelope-status-fp",
+    "blk-p1-cred-prov-sentinel-same-schema-denial-fp",
     "c8-fp-graphql-unauthenticated-envelope-probe-id-echo",
     "dual-pivot-admin-session-bac-terminal-fp",
     "dual-pivot-own-slug-reflected-terminal-fp",
