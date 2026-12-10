@@ -25,12 +25,14 @@ test('Mode-A recipe SDK surface matches live kovo_verify.ts, verify-rpc.ts, and 
   const moveLedger = loadRepoMoveLedger(REPO_ROOT)
   const verifyRpc = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/verify-rpc.ts', moveLedger)), 'utf8')
   const verifySupport = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/verify-support.ts', moveLedger)), 'utf8')
+  // Request parsing + capability injection live in the verify-rpc request layer (VerifyRpcRequestBase).
+  const verifyRpcRequest = readFileSync(resolve(REPO_ROOT, 'src/server/verify/rpc/verify-rpc-request.ts'), 'utf8')
   assert.match(
-    verifyRpc,
+    verifyRpcRequest,
     /import\s*\{[\s\S]*?\bparseCapabilityArg\b[\s\S]*?\}\s*from\s*['"](?:\.\/|\.\.\/script\/)verify-support\.ts['"]/,
-    'verify-rpc.ts must import parseCapabilityArg from verify-support.ts',
+    'verify-rpc-request.ts must import parseCapabilityArg from verify-support.ts',
   )
-  const verifyRpcSurface = `${verifyRpc}\n${verifySupport}`
+  const verifyRpcSurface = `${verifyRpc}\n${verifyRpcRequest}\n${verifySupport}`
   const compositeSrc = readFileSync(resolve(REPO_ROOT, 'src/server/composite-receipt.ts'), 'utf8')
 
   // Every Mode-A TS SDK method must exist verbatim in kovo_verify.ts.
