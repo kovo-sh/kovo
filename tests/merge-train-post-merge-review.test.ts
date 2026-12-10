@@ -18,6 +18,8 @@ import * as pmr from '../scripts/lib/post-merge-review.mts'
 import { collectSilentFailures } from '../scripts/lib/merge-queue-silent-failures.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// P0 fix-forward dispatch has its own suite (merge-train-post-merge-review-p0-dispatch.test.ts).
+process.env.KOVO_POST_MERGE_P0_AUTODISPATCH = '0'
 const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
 const MERGE_BATCH = join(ROOT, 'scripts', 'merge-batch.mjs')
 const mb = await import(pathToFileURL(MERGE_BATCH).href)
@@ -260,6 +262,7 @@ describe('post-merge review: failures are review_error records', () => {
       'no_prod_files',
       ['agents/x'],
     ])
+    assert.deepEqual(readFolded(docs.stateDir).reviews, [])
   })
 })
 

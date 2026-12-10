@@ -1,5 +1,5 @@
 /** Compose service normalization (structural only; security decisions stay in `lab-runner.ts`). */
-import { isPlainMapping } from './compose-parse-lines.ts'
+import { isPlainMapping } from './compose-parse-yaml.ts'
 import { validateOciImageReference } from './compose-parse-oci.ts'
 import { ComposeParseError } from './compose-parse-types.ts'
 import type {
@@ -15,7 +15,6 @@ import type {
 // ---------------------------------------------------------------------------
 
 export const TOP_LEVEL_KEYS = new Set(['version', 'name', 'services', 'networks', 'volumes'])
-export const REJECTED_TOP_LEVEL_KEYS = new Set(['secrets', 'configs', 'include'])
 
 const SERVICE_KEYS = new Set([
   'image',
@@ -23,12 +22,10 @@ const SERVICE_KEYS = new Set([
   'command',
   'entrypoint',
   'environment',
-  'env_file',
   'expose',
   'ports',
   'depends_on',
   'volumes',
-  'volumes_from',
   'healthcheck',
   'networks',
   'network_mode',
@@ -43,7 +40,6 @@ const SERVICE_KEYS = new Set([
   'devices',
   'privileged',
   'read_only',
-  'tmpfs',
   'pid',
   'ipc',
   'uts',
@@ -61,12 +57,6 @@ const SERVICE_KEYS = new Set([
   'stdin_open',
   'init',
   'logging',
-  'deploy',
-  'profiles',
-  'secrets',
-  'configs',
-  'extends',
-  'links',
   'ulimits',
   'oom_score_adj',
   'memswap_limit',
@@ -74,17 +64,6 @@ const SERVICE_KEYS = new Set([
   'dns_search',
   'domainname',
   'mac_address',
-])
-const REJECTED_SERVICE_KEYS = new Set([
-  'env_file',
-  'volumes_from',
-  'extends',
-  'links',
-  'tmpfs',
-  'deploy',
-  'profiles',
-  'secrets',
-  'configs',
 ])
 
 export function ensureStringScalar(value: unknown, label: string): string {
@@ -372,9 +351,6 @@ export function normalizeService(name: string, config: unknown): ComposeServiceS
   }
   for (const key of Object.keys(config)) {
     if (key.startsWith('x-')) continue
-    if (REJECTED_SERVICE_KEYS.has(key)) {
-      throw new ComposeParseError(`unsupported compose service key "${key}" on service "${name}"`)
-    }
     if (!SERVICE_KEYS.has(key)) {
       throw new ComposeParseError(`unsupported compose service key "${key}" on service "${name}"`)
     }

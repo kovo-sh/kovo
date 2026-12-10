@@ -100,9 +100,7 @@ const lower = (v: string | null | undefined): string => (v ?? '').trim().toLower
  * one canonical key, `canonicalLeadOperationKey`): concrete ids and `{x}` / `:x` route params fold into `:id`, and a
  * multiplexed protocol opId (explicit, or a `#<opId>` path suffix) stays part of the identity.
  */
-export function leadOperationKey(method: string, rawPath: string, opId?: string | null): string {
-  return canonicalLeadOperationKey(method, rawPath, opId)
-}
+export const leadOperationKey = canonicalLeadOperationKey
 const pathOf = (pathAndQuery: string): string => pathAndQuery.split(/[?#]/, 1)[0] || '/'
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -211,14 +209,6 @@ const hintOpKey = (hint: string | undefined): string | null => {
   return m ? leadOperationKey(m[1]!, m[2]!) : null
 }
 
-/**
- * A static template operation (`POST /orgs/:id/keys`) covers a host-recorded concrete operation
- * (`POST /orgs/org-a/keys`): same method, same segment count, every non-`:id` segment equal.
- */
-export function leadOperationCovers(templateOp: string | null, concreteOp: string): boolean {
-  return leadOperationKeyCovers(templateOp, concreteOp)
-}
-
 /** Run-scoped tap; `escrow: null` yields an inert tap (no work at all). */
 export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectionTap {
   const escrow = deps.escrow
@@ -254,7 +244,7 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
 
   const staticGuardsFor = (op: string): LeadStaticGuardAsymmetry[] =>
     (deps.policyLeads ?? []).flatMap(l =>
-      leadOperationCovers(hintOpKey(l.routeHint ?? l.operationHint), op) &&
+      leadOperationKeyCovers(hintOpKey(l.routeHint ?? l.operationHint), op) &&
       l.requiredRoles.length > 0
         ? [
             {
@@ -268,7 +258,7 @@ export function createLeadRejectionTap(deps: LeadRejectionTapDeps): LeadRejectio
   const hostEffectFor = (op: string): LeadCandidate['hostEffect'] => {
     for (const p of deps.hostRolePremises ?? []) {
       if (p.kind !== 'role_defining_mutation') continue
-      if (leadOperationCovers(hintOpKey(p.operationKey), op))
+      if (leadOperationKeyCovers(hintOpKey(p.operationKey), op))
         return { effectKind: p.effectKind, changedField: p.changedField }
     }
     return undefined

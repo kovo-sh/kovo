@@ -14,6 +14,9 @@
  * Every new open P0 prints `POST_MERGE_P0 id=<id> branch=<b> file=<f>:<line>` to the review log and appends the
  * same line to `<state>/merge-logs/post-merge-p0.log` for the merge-ops monitor. P1 findings keep flowing to
  * review-queue.json through opus-diff-review.mjs `--queue-file`.
+ *
+ * P0-AUTO-OWN (scripts/lib/post-merge-p0-dispatch.mts): each new open P0 gets one claimed fix-forward worker
+ * (`fix-p0-<id>`, kovo-dispatch); every landing first closes findings named by `Fixes-post-merge: <id>` trailers.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,6 +33,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
+import {
+  type P0DispatchDeps,
+  closeLandedFixes,
+  dispatchOpenP0s,
+} from './post-merge-p0-dispatch.mts'
 import {
   type FindingRecord,
   type LedgerRecord,
@@ -164,7 +172,7 @@ function attribute(range: ReviewRange, findings: readonly Finding[]) {
  */
 export async function runPostMergeReview(
   range: ReviewRange,
-  deps: { review?: ReviewFn; say?: (m: string) => void } = {},
+  deps: { review?: ReviewFn; say?: (m: string) => void; dispatch?: P0DispatchDeps } = {},
 ): Promise<{ reviewId: string; records: LedgerRecord[] }> {
   const say = deps.say ?? ((m: string) => process.stdout.write(`${m}\n`))
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
@@ -234,6 +242,10 @@ export async function runPostMergeReview(
   if (lines.length) {
     mkdirSync(dirname(p0LogPath(range.stateDir)), { recursive: true })
     appendFileSync(p0LogPath(range.stateDir), lines.map(l => `${done.ts} ${l}\n`).join(''))
+    await dispatchOpenP0s(
+      { repo: range.repo, stateDir: range.stateDir, findings: p0 },
+      { say, ...deps.dispatch },
+    )
   }
   return { reviewId, records: [...findings, done] }
 }
@@ -243,7 +255,7 @@ export function recordReviewSkipped(
   stateDir: string,
   range: { base: string; head: string; landed: string[] },
   reason: ReviewSkipReason,
-): ReviewSkippedRecord {
+): void {
   const rec: ReviewSkippedRecord = {
     kind: 'review_skipped',
     reviewId: reviewIdFor(range.base, range.head),
@@ -254,7 +266,6 @@ export function recordReviewSkipped(
     ts: nowIso(),
   }
   appendLedger(ledgerPath(stateDir), [rec])
-  return rec
 }
 
 export interface StartResult {
@@ -267,6 +278,9 @@ export interface StartResult {
   pid?: number
   skipped?: string
   error?: string
+  /** Findings closed by `Fixes-post-merge:` trailers in the landed range (`closeError` when that scan failed). */
+  closed: Array<{ id: string; by: string }>
+  closeError?: string
 }
 
 /**
@@ -279,12 +293,22 @@ export function startPostMergeReview(
 ): StartResult {
   const reviewId = reviewIdFor(range.baseSha, range.headSha)
   const landed = range.branches.map(b => b.name)
+  const say = (m: string) => process.stderr.write(`${m}\n`)
+  let closeError: string | undefined
+  let closed: Array<{ id: string; by: string }> = []
+  try {
+    closed = closeLandedFixes(range, say)
+  } catch (err) {
+    closeError = message(err)
+    say(`POST_MERGE_P0_CLOSE_ERROR range=${range.baseSha}..${range.headSha} reason=${closeError}`)
+  }
   const ctx = { reviewId, base: range.baseSha, head: range.headSha, landed }
-  const ledger = ledgerPath(range.stateDir)
+  const out = { ...ctx, closed, ...(closeError ? { closeError } : {}) }
   if (!opus.changedProdFiles(range.repo, range.baseSha, range.headSha).length) {
     recordReviewSkipped(range.stateDir, ctx, 'no_prod_files')
-    return { started: false, ...ctx, skipped: 'no_prod_files' }
+    return { started: false, ...out, skipped: 'no_prod_files' }
   }
+  const ledger = ledgerPath(range.stateDir)
   const logPath = join(range.stateDir, 'merge-logs', `post-merge-review-${reviewId}.log`)
   appendLedger(ledger, [{ kind: 'review_started', ...ctx, ts: nowIso() }])
   const recordError = (reason: string) =>
@@ -308,10 +332,10 @@ export function startPostMergeReview(
     closeSync(fd)
     child.on('error', err => recordError(`spawn-error: ${message(err)}`))
     child.unref()
-    return { started: true, ...ctx, logPath, ...(child.pid ? { pid: child.pid } : {}) }
+    return { started: true, ...out, logPath, ...(child.pid ? { pid: child.pid } : {}) }
   } catch (err) {
     recordError(`spawn-error: ${message(err)}`)
-    return { started: false, ...ctx, error: message(err) }
+    return { started: false, ...out, error: message(err) }
   }
 }
 

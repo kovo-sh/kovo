@@ -75,7 +75,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
       this.auditDenied(
         grant,
         s.url.origin,
-        { reason, method: auditContext.method, path: auditContext.path },
+        { reasonCode: 'host_denied', reason, method: auditContext.method, path: auditContext.path },
         auditContext.secrets,
       )
       throw new BrokerDenied(reason)

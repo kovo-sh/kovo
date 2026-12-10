@@ -36,7 +36,11 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
-import { buildWorkerSystemPrompt } from './swarm-prompt-doctrine.ts'
+import {
+  buildWorkerSystemPrompt,
+  SESSION_OPENING_TAIL,
+  sessionKindOf,
+} from './swarm-prompt-doctrine.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
@@ -227,7 +231,7 @@ class MinimalCodingWorker {
     this.o = o
     this.outputsDir = join(o.scratchDir, 'outputs')
     this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
-    this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, o.role.kind)
+    this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.nowMs ?? Date.now
     this.activity = o.activity ?? new WorkerActivity()
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
@@ -402,7 +406,7 @@ class MinimalCodingWorker {
       snapshot.events.filter(e => (e.workerId === workerId) === own).map(renderSwarmBoardEvent)
     const plane = this.scratch.shared
     const observed = observedSurfaceLines(rt)
-    let surface = 'Observed surface: none recorded yet (resolve the live surface with kovo-run).'
+    let surface = 'Observed surface: none recorded yet.'
     if (observed.length > 0) {
       const at = publishObservedSurface(plane, observed)
       this.counter('surface.observed_lines_published', observed.length)
@@ -415,10 +419,7 @@ class MinimalCodingWorker {
       renderSharedPlaneFacts(plane),
       surface,
     ]
-    const tail =
-      'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
-      'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
-      'are exhausted.'
+    const tail = SESSION_OPENING_TAIL[sessionKindOf(this.o.role)]
     const fixed = Buffer.byteLength([...head, tail].filter(Boolean).join('\n\n'), 'utf8') + 3 * 2
     const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
     const parts: string[] = []

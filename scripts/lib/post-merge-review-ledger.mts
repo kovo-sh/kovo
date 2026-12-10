@@ -11,6 +11,9 @@
  *   review_done    { reviewId, verdict, findings, openP0 }
  *   review_error   { reviewId, reason }               (crash, timeout, unparsable/degraded review, spawn failure)
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
+ *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
+ *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
+ *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -70,7 +73,19 @@ export interface ReviewSkippedRecord {
   reason: ReviewSkipReason
   ts: string
 }
-export type LedgerRecord = FindingRecord | CloseRecord | ReviewEventRecord | ReviewSkippedRecord
+
+/** Fix-forward ownership of one open P0 (scripts/lib/post-merge-p0-dispatch.mts). */
+export type P0OwnerRecord =
+  | { kind: 'p0_claimed'; id: string; stream: string; pid: number; reclaim: boolean; ts: string }
+  | { kind: 'p0_dispatched'; id: string; stream: string; pid: number; log: string; ts: string }
+  | { kind: 'p0_dispatch_error'; id: string; stream: string; reason: string; ts: string }
+export type LedgerRecord =
+  | FindingRecord
+  | CloseRecord
+  | ReviewEventRecord
+  | ReviewSkippedRecord
+  | P0OwnerRecord
+const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord => r.kind.startsWith('p0_')
 
 export const resolveStateDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
@@ -120,16 +135,61 @@ export interface FoldedReview {
   reason?: string
   verdict?: string
 }
+/** Latest fix-forward owner state of one P0: `pid` is the dispatcher once dispatched, else the claimant. */
+export interface FoldedOwner {
+  id: string
+  stream: string
+  state: 'claimed' | 'dispatched' | 'error'
+  pid: number | null
+  claimedAt: string
+  reclaims: number
+  log: string | null
+  lastError: { reason: string; ts: string } | null
+}
 
-/** Fold the event log into the current state of every finding and review. */
+function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
+  const prev = owners.get(r.id)
+  if (r.kind === 'p0_claimed') {
+    owners.set(r.id, {
+      id: r.id,
+      stream: r.stream,
+      state: 'claimed',
+      pid: r.pid,
+      claimedAt: r.ts,
+      reclaims: (prev?.reclaims ?? 0) + (r.reclaim ? 1 : 0),
+      log: null,
+      lastError: prev?.lastError ?? null,
+    })
+    return
+  }
+  const cur: FoldedOwner = prev ?? {
+    id: r.id,
+    stream: r.stream,
+    state: 'error',
+    pid: null,
+    claimedAt: r.ts,
+    reclaims: 0,
+    log: null,
+    lastError: null,
+  }
+  if (r.kind === 'p0_dispatched')
+    Object.assign(cur, { state: 'dispatched', pid: r.pid, log: r.log })
+  else Object.assign(cur, { state: 'error', pid: null, lastError: { reason: r.reason, ts: r.ts } })
+  owners.set(r.id, cur)
+}
+
+/** Fold the event log into the current state of every finding, review and P0 owner. */
 export function foldLedger(records: readonly LedgerRecord[]): {
   findings: FoldedFinding[]
   reviews: FoldedReview[]
+  owners: Map<string, FoldedOwner>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
+  const owners = new Map<string, FoldedOwner>()
   for (const r of records) {
-    if (r.kind === 'finding') {
+    if (isOwnerRecord(r)) foldOwner(owners, r)
+    else if (r.kind === 'finding') {
       const prev = findings.get(r.id)
       if (!prev || prev.status !== 'closed') findings.set(r.id, { ...r })
     } else if (r.kind === 'close') {
@@ -152,7 +212,7 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       reviews.set(r.reviewId, cur)
     }
   }
-  return { findings: [...findings.values()], reviews: [...reviews.values()] }
+  return { findings: [...findings.values()], reviews: [...reviews.values()], owners }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'

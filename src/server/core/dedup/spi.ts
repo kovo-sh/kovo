@@ -16,7 +16,7 @@ import type { OriginPolicy } from './origin-policy.ts'
 import { compareImpactDepth, extractRootViolationEdge, rootViolationEdgesEquivalent, rootViolationQuotientMatches, toBlastRadiusImpact } from './root-violation-edge.ts'
 import type { BlastRadiusImpact, RootViolationEdge } from './root-violation-edge.ts'
 
-export { createOriginPolicy, DEFAULT_ORIGIN_POLICY, defaultOriginPolicy, originsEquivalent } from './origin-policy.ts'
+export { createOriginPolicy, DEFAULT_ORIGIN_POLICY, originsEquivalent } from './origin-policy.ts'
 export type { OriginAliasDeclarations, OriginAliasRule, OriginEquivalence, OriginEquivalenceReason, OriginPolicy } from './origin-policy.ts'
 
 export interface DedupSubject {
@@ -34,7 +34,6 @@ export interface DedupSubject {
   readonly vulnClass?: string | null
   readonly terminalOracleFamily?: string | null
   readonly severity?: 'informational' | 'low' | 'medium' | 'high' | 'critical' | null
-  readonly impactTier?: 'exec_or_mutation' | 'secret_read' | 'data_read' | 'metadata_read' | null
   /** Raw composite proof receipt (hops + causal edges + terminal impact). */
   readonly compositeReceipt?: unknown
   /** Host-resolved persona per composite hop id (`evidence.hopActors`); the root hop's entry anchors `sourcePrincipal`. */

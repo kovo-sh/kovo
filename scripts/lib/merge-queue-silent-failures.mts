@@ -23,14 +23,7 @@ import {
   readProcessTable,
   type ProcessRow,
 } from './merge-train-orphan-sweep.mts'
-import { type LedgerRecord, ledgerPath, readLedger } from './post-merge-review-ledger.mts'
-
-const COVERING_KINDS: ReadonlySet<LedgerRecord['kind']> = new Set([
-  'review_started',
-  'review_done',
-  'review_error',
-  'review_skipped',
-])
+import { ledgerPath, readLedger } from './post-merge-review-ledger.mts'
 
 export const DISPATCH_REJECTIONS_FILE = 'dispatch-rejections.jsonl'
 export const SILENT_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -201,7 +194,13 @@ export function findReviewGaps(deps: SilentFailureDeps) {
   // `review_skipped`); any other kind covers nothing. A review record without a `landed` array is malformed.
   let torn = 0
   for (const r of records) {
-    if (r.kind === 'finding' || r.kind === 'close' || !COVERING_KINDS.has(r.kind)) continue
+    if (
+      r.kind !== 'review_started' &&
+      r.kind !== 'review_done' &&
+      r.kind !== 'review_error' &&
+      r.kind !== 'review_skipped'
+    )
+      continue
     if (Array.isArray(r.landed)) for (const b of r.landed) covered.add(b)
     else torn += 1
   }

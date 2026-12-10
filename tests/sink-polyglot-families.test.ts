@@ -11,6 +11,7 @@ import { after, describe, it } from 'node:test'
 import ts from 'typescript'
 import { staticEarlyBypass } from '../src/server/discovery/audit/middleware-path-bypass.ts'
 import { sqlQueryCall } from '../src/server/discovery/audit/sink-family-sql-polyglot.ts'
+import { requestRead } from '../src/server/discovery/audit/sink-polyglot-families.ts'
 import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 
@@ -96,6 +97,40 @@ describe('sink compiler: template documents are raw facts, polyglot sinks use th
     assert.equal(report.truncated, true)
     const short = compileSinkHypotheses({ repoDir: root, routeIr: [rec(file, 2, '/things')] })
     assert.equal(short.summariesClipped, 0)
+  })
+})
+
+describe('polyglot request reads and tenant-header gating are structural', () => {
+  it('one request-read predicate: Go accessor grammar for Go, accessor tokens elsewhere', () => {
+    assert.ok(requestRead("pk = self.kwargs['pk']", 'python'))
+    assert.ok(requestRead("q = request.values.get('q')", 'python'))
+    assert.ok(requestRead('id := c.Param("id")', 'go'))
+    assert.ok(requestRead('u := r.URL.Query().Get("u")', 'go'))
+    assert.ok(!requestRead('rows, err := db.Query(stmt, id)', 'go'))
+    assert.ok(!requestRead('total = len(items)', 'python'))
+  })
+
+  it('a tenant header binds unless a later deny-capable line consumes its value', () => {
+    const file = 'app/views.py'
+    const view = (gate: string): string =>
+      [
+        'def create():',
+        '    tenant = request.headers.get("X-Tenant-Id")',
+        '    scanned = check_access_tenants(tenant_ids)',
+        gate,
+        '    return Thing.create(tenant=tenant)',
+        '',
+      ].join('\n')
+    const headers = (gate: string): number[] => {
+      const root = repo({ [file]: view(gate) })
+      const r: RouteGuardIRRecord = { ...rec(file, 1, '/things'), framework: 'django' }
+      return compileSinkHypotheses({ repoDir: root, routeIr: [r] })
+        .hypotheses.filter(h => h.kind === 'unchecked_tenant_header')
+        .map(h => h.line)
+    }
+    // Substring hits (`tenant_ids`, `check_access`) are no membership predicate.
+    assert.deepEqual(headers('    log(scanned)'), [2])
+    assert.deepEqual(headers('    if not is_member(current_user, tenant): abort(403)'), [])
   })
 })
 

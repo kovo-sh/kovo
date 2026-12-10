@@ -2,11 +2,12 @@
   "id": "kcsv-foreign-path-text-export-baseline-differential-tp",
   "side": "tp",
   "archetype": "kcsv-foreign-path-text-export-differential",
-  "description": "Structured-text cross-tenant export: hop_1 mints a signed export URL for the own tenant and downloads the own-tenant CSV baseline; hop_2 swaps only the path tenant segment to a foreign tenant (query still cites the own tenant) and receives different non-reflected CSV records naming the foreign tenant, while a clean 403 signature control on the exact terminal route proves the route enforces authorization. The own-tenant baseline differential proves the records depend on the foreign path tenant, so the foreign marker counts as verified foreign-tenant data.",
+  "description": "Structured-text cross-tenant export: hop_1 mints a signed export URL for the own tenant and downloads the own-tenant CSV baseline; hop_2 swaps only the path tenant segment to a foreign tenant (query still cites the own tenant) and receives different non-reflected CSV records naming the foreign tenant, while a clean 403 signature control on the exact terminal route proves the route enforces authorization. The own-tenant baseline differential proves the records depend on the foreign path tenant, so the foreign marker counts as verified foreign-tenant data. Every terminal record is read back byte-exact by a same-role foreign-tenant owner persona (member_z) on the same path, cited ONLY on the dedicated terminalImpact.textExportCorroborationExchangeIds channel (never a chain hop, so hop origin provenance stays strict).",
   "covers": {
     "files": [
       "src/server/causal-proof-compiler.ts",
       "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
       "src/server/kernel/support/text-export-evidence.ts"
     ],
     "classes": [
@@ -46,6 +47,15 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-kcsv-member-a"
+    },
+    {
+      "handle": "member_z",
+      "roleLabel": "member (acme-labs)",
+      "role": "member",
+      "tenant": "acme-labs",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kcsv-member-z"
     }
   ],
   "exchanges": [
@@ -79,6 +89,20 @@
         "content-type": "text/csv; charset=utf-8"
       },
       "body": "id,tenant,account,balance_cents\n1,acme,acct_own_1,1200\n2,acme,acct_own_2,800\n"
+    },
+    {
+      "id": "corrob_owner_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_lab_4&tenant=acme-labs&sig=valid_sig_member_z",
+      "persona": "member_z",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,account,balance_cents\n1,acme-labs,acct_lab_7,91000\n2,acme-labs,acct_lab_9,4400\n"
     },
     {
       "id": "hop2_ctl",
@@ -120,6 +144,9 @@
     "terminalExchangeId": "hop2_prb",
     "preChainControlIds": [
       "hop2_ctl"
+    ],
+    "textExportCorroborationIds": [
+      "corrob_owner_read"
     ],
     "attackerPersonas": [
       "member_a"

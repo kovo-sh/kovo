@@ -183,6 +183,7 @@ describe('merge-queue --status silent failures', () => {
         reason: 'premerge_notes',
         ts: iso(0),
       },
+      { kind: 'p0_claimed', id: 'p0-1', stream: 'fix-p0-1', pid: 123, reclaim: false, ts: iso(0) },
       // The speculative `skipped` alias is not a coverage record: agents/gap stays a gap.
       { kind: 'skipped', landed: ['agents/gap'], ts: iso(0) },
     ]

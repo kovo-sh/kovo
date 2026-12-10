@@ -34,7 +34,7 @@ import {
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
 import {
-  assertAllowedBrowserHost,
+  admitBrowserHttpUrl,
   withInteractiveOperatorGrant,
 } from './browser-session-auth-origins.ts'
 import type {
@@ -190,23 +190,7 @@ function admitInteractiveNavigationUrl(
   interactivePolicy: InteractiveCapturePolicy,
   rawUrl: string,
 ): URL {
-  const { allowLocalLab } = interactivePolicy
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl.trim())
-  } catch {
-    throw new Error('Navigation URL must be a valid HTTP(S) URL.')
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Navigation URL must use http:// or https://.')
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error('Navigation URL must not contain embedded credentials.')
-  }
-  if (parsed.protocol === 'http:' && !allowLocalLab) {
-    throw new Error('Plaintext HTTP navigation is blocked outside local-lab mode.')
-  }
-  assertAllowedBrowserHost(parsed.hostname, allowLocalLab, 'Navigation URL')
+  const parsed = admitBrowserHttpUrl(rawUrl, interactivePolicy.allowLocalLab, 'Navigation URL')
   const verdict = host.evaluateInteractiveCaptureOrigin(
     withInteractiveOperatorGrant(interactivePolicy, parsed.origin),
     parsed.origin,

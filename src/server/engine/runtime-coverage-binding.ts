@@ -2,8 +2,8 @@
  * C39-W1-A — run-scoped earned-completion coverage binding of the production `Execution` seam bridge
  * (`coding-swarm/seam-runtime-bridge.ts`): ONE wiring of ledger + gate + estimator.
  *
- * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and its
- * `HostCompletionGate`, and feeds them passively from the host ports — no engine ceremony:
+ * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and feeds it
+ * passively from the host ports — no engine ceremony:
  *   - seeds   projected `route-ir.json` / `sink-hypotheses.json` / `source-modules.json` (white-box) and every
  *             multiplexed (`#<protocol>:<opId>`) projected wire template after every `projectSurface`, or a prior
  *             `exportSnapshot()` for `--resume-run`;
@@ -20,19 +20,13 @@ import { join, posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
 import { impactTier, type CoverageSurface } from '../core/coverage/coverage-summary.ts'
 import {
-  HostCompletionGate,
   HostCoverageLedger,
   paramShapeHash,
-  type CompletionDirective,
-  type CoverageWorkItem,
   type HostCoverageLedgerPorts,
   type RouteSurfaceSeed,
   type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
-import {
-  operationProtocolOpId,
-  type FamilyPriorityRanks,
-} from '../core/coverage/obligation-priority.ts'
+import { operationProtocolOpId } from '../core/coverage/obligation-priority.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
@@ -59,20 +53,8 @@ import {
 import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
 
-/** A coverage port that accepts a model route-family ranking (claim order; the hosted completion gate). */
-export interface FamilyRankSink {
-  setFamilyPriorityRanks(ranks: FamilyPriorityRanks): void
-}
-
-/**
- * `rt.coverage`: the ledger port plus the completion barrier, summary, resumable snapshot, and the family-rank sink
- * (`setFamilyPriorityRanks`) that orders claims.
- */
-export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort, FamilyRankSink {
-  /** Two-phase quiescence barrier: `continue` with work, `park_quiescent` (await `wake`), or a terminal decision. */
-  requestYieldOrComplete(workerId: string): CompletionDirective
-  /** Non-parking claim of the best claimable work item; `null` (worker stays active) when nothing is claimable. */
-  claimNextObligation(workerId: string): CoverageWorkItem | null
+/** `rt.coverage`: the ledger port plus the run summary and resumable snapshot. */
+export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
   getSummary(): CoverageSummary
   /** Versioned ledger snapshot; pass back as `coverageResume` to resume the open frontier. */
   exportSnapshot(): CoverageLedgerSnapshot
@@ -343,7 +325,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
         })
       : HostCoverageLedger.hydrateFromSnapshot(deps.resume, ports)
   if (deps.resume !== undefined) bump('coverage.resumed')
-  const gate = new HostCompletionGate(ledger)
 
   const settle = (fact: HostExchangeFact | undefined, family: string, ev: ProveOutcomeEvidence) => {
     const sig = fact === undefined ? null : attemptSignature(fact, family, bump)
@@ -410,13 +391,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       ledger.settle(key, outcome, reasonCode, receiptId),
     frontier: () => ledger.frontier(),
     yieldDecision: () => ledger.yieldDecision(),
-    requestYieldOrComplete: workerId => gate.requestYieldOrComplete(workerId),
-    claimNextObligation: workerId => gate.claim(workerId),
-    setFamilyPriorityRanks: ranks => gate.setFamilyPriorityRanks(ranks),
-    getSummary: () =>
-      gate.decision === 'coverage_converged' || gate.decision === 'blocked_fixed_point'
-        ? ledger.exportSummary(gate.decision)
-        : ledger.exportSummary(),
+    getSummary: () => ledger.exportSummary(),
     exportSnapshot: () => ledger.exportSnapshot(),
   }
 
@@ -482,7 +457,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
       }
     },
     dispose() {
-      gate.dispose()
       ledger.dispose()
     },
   }

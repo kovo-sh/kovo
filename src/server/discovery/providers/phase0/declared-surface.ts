@@ -6,11 +6,8 @@
  */
 import type { ParamLocation } from '../../../../domain.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
-import {
-  graphqlOperationSuffixOf,
-  graphqlTransportPathOf,
-} from '../../../core/url/operation-suffix.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
+import { splitOperationSuffix } from '../../../protocol/operation-key.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import {
@@ -111,11 +108,11 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
       riskScore: route.riskScore,
       codeLocation: route.codeLocation,
     }
-    const operation = graphqlOperationSuffixOf(route.pathTemplate)
+    const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)
     // per-operation guards never relabel the shared transport row (black-box probes target the transport)
     storage.upsertEndpoint({
       ...base,
-      pathTemplate: graphqlTransportPathOf(route.pathTemplate),
+      pathTemplate: operation ? transportPath : route.pathTemplate,
       authRequirement: operation ? null : route.authRequirement,
       ownershipGuard: operation ? null : route.ownershipGuard,
     })

@@ -224,7 +224,10 @@ function dynPersonas(): ReadonlyMap<string, ResolvedPersona> {
 }
 
 function dynLedger(): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger()
+  // C50: the member's vault login identifier is its custody anchor for the `/api/me` alive read.
+  const ledger = new LiveRoleDenialLedger({
+    custodyOf: k => (k === 'org_a_member' ? ['member@org-a.test'] : []),
+  })
   const rec = (id: string, path: string, status: number, credKey: string, body: unknown): void =>
     ledger.recordExchange({
       exchangeId: id,

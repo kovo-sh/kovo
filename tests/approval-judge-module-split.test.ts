@@ -47,7 +47,6 @@ describe('approval-judge facade surface', () => {
       'createSafetyJudgeLlmCall',
       'detectMultipartRequest',
       'evaluateTier3Approval',
-      'hasDeclaredMultipartContentType',
       'isLocalLabAutoApprovalOrigin',
       'matchesApprovedEndpointPattern',
       'normalizeApprovalPathPattern',
@@ -57,10 +56,6 @@ describe('approval-judge facade surface', () => {
   test('re-exported bindings are the sub-module originals', () => {
     assert.strictEqual(facade.MAX_KEYWORD_SCAN_CHARS, requestShape.MAX_KEYWORD_SCAN_CHARS)
     assert.strictEqual(facade.detectMultipartRequest, requestShape.detectMultipartRequest)
-    assert.strictEqual(
-      facade.hasDeclaredMultipartContentType,
-      requestShape.hasDeclaredMultipartContentType,
-    )
     assert.strictEqual(
       facade.STATE_CHANGE_APPROVAL_TTL_MS,
       stateChange.STATE_CHANGE_APPROVAL_TTL_MS,
@@ -169,7 +164,7 @@ describe('evaluateTier3Approval stage wiring through the facade', () => {
       }),
     )
     assert.equal(billing.decision, 'escalate_human')
-    assert.equal(billing.riskLevel, 'high')
+    assert.equal(billing.hostFloor, 'low')
 
     const invalid = await facade.evaluateTier3Approval(base({ llmCall: async () => 'not json' }))
     assert.equal(invalid.failSafeReason, 'judge_invalid_response')

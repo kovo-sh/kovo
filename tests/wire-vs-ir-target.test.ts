@@ -82,17 +82,34 @@ describe('translateSyntheticWireTarget (pure)', () => {
     assert.deepEqual(explicit.headers, { 'next-action': 'f'.repeat(40) })
   })
 
-  test('#trpc: / #ws: / #socketio: are stripped; a trailing query folds back onto the path', () => {
+  test('every canonical opId family is stripped; a trailing query folds back onto the path', () => {
     const t = translateSyntheticWireTarget({
       method: 'GET',
       path: '/api/trpc/user.byId#trpc:user.byId?input=%7B%7D',
     })
     assert.ok(t.ok)
     assert.equal(t.path, '/api/trpc/user.byId?input=%7B%7D')
-    for (const p of ['/ws#ws:subscribe', '/socket.io/?EIO=4#socketio:join']) {
+    const canonical: ReadonlyArray<readonly [string, string, string]> = [
+      ['/rpc#jsonrpc:user.get', 'jsonrpc', 'user.get'],
+      ['/ws#msg:subscribe', 'msg', 'subscribe'],
+      ['/socket.io/?EIO=4#ns:/admin|event:join', 'ns', '/admin|event:join'],
+      ['/socket.io/?EIO=4#engineio:ping', 'engineio', 'ping'],
+      ['/upload#oversized_body', 'oversized_body', ''],
+    ]
+    for (const [p, protocol, opId] of canonical) {
       const out = translateSyntheticWireTarget({ method: 'GET', path: p })
       assert.ok(out.ok)
       assert.equal(out.path, p.slice(0, p.indexOf('#')))
+      assert.deepEqual(out.translated, { protocol, opId })
+    }
+  })
+
+  test('non-canonical families, a later opId behind an unknown fragment, and trailing fragments stay untouched', () => {
+    for (const p of ['/ws#ws:subscribe', '/x#foo#gql:query:a', '/graphql#gql:query:a?x=1#y']) {
+      const out = translateSyntheticWireTarget({ method: 'GET', path: p })
+      assert.ok(out.ok)
+      assert.equal(out.path, p)
+      assert.equal(out.translated, null)
     }
   })
 

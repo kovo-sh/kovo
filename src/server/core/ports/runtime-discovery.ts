@@ -15,6 +15,7 @@
  * silently drop the isolation guarantee, so an unregistered port fails fast.
  */
 import { isMainThread, parentPort } from 'node:worker_threads'
+import { defineLatePort } from './late-port.ts'
 
 export interface UntrustedTaskOptions {
   timeoutMs?: number
@@ -54,33 +55,27 @@ export interface ComputePoolPort {
   ): Promise<TResult>
 }
 
-let registeredPool: ComputePoolPort | undefined
+const computePool = defineLatePort<ComputePoolPort>(
+  'The untrusted compute pool',
+  'runtime/sandbox/untrusted-compute-pool.ts',
+  message => new UntrustedComputeAbortedError(message),
+)
 
 /** Installed by `runtime/sandbox/untrusted-compute-pool.ts` at load time. */
-export function registerComputePoolPort(port: ComputePoolPort): void {
-  registeredPool = port
-}
+export const registerComputePoolPort = computePool.register
 
 /**
  * Submit a task to the registered sandboxed pool. With no pool registered the task fails closed as
  * an abort, so every caller's abort-propagation path surfaces the misconfiguration instead of
  * degrading it into an empty parse result.
  */
-export function runComputeTask<TResult>(
+export async function runComputeTask<TResult>(
   kind: string,
   payload: unknown,
   opts: UntrustedTaskOptions,
   route: ComputeTaskRoute,
 ): Promise<TResult> {
-  if (!registeredPool) {
-    return Promise.reject(
-      new UntrustedComputeAbortedError(
-        `No untrusted compute pool registered for task "${kind}": load runtime/sandbox/untrusted-compute-pool.ts ` +
-          'in the composition root before running sandboxed discovery tasks.',
-      ),
-    )
-  }
-  return registeredPool.run<TResult>(kind, payload, opts, route)
+  return computePool.get().run<TResult>(kind, payload, opts, route)
 }
 
 export interface ComputeWorkerTaskRequest {
