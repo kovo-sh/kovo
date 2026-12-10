@@ -95,6 +95,8 @@ interface DbSpec {
   confirmed?: number
   completed?: boolean
   rejects?: string[]
+  /** Source-tagged host verdicts (`source` omitted = a pre-tag row). */
+  verdicts?: { source?: string; confirmed: boolean }[]
 }
 
 function writeKovoDb(dataDir: string, spec: DbSpec = {}): string {
@@ -133,6 +135,19 @@ function writeKovoDb(dataDir: string, spec: DbSpec = {}): string {
         reason: `${code}: ${SECRET}`,
       }),
       T0 + 10_000 + i,
+    )
+  for (const [i, v] of (spec.verdicts ?? []).entries())
+    ev.run(
+      RUN_ID,
+      'v9.option7.verify_result',
+      BODY_MARKER,
+      JSON.stringify({
+        verified: v.confirmed,
+        outcome: v.confirmed ? 'confirmed' : 'rejected',
+        ...(v.source === undefined ? {} : { source: v.source }),
+        oracleId: 'bola',
+      }),
+      T0 + 40_000 + i,
     )
   if (spec.completed !== false)
     ev.run(
@@ -301,7 +316,16 @@ describe('bench-trajectory-digest', () => {
     assert.equal(d.durationSec, 90)
     assert.equal(d.confirmedCount, 1)
     assert.equal(d.findingsStatus, 'ok')
-    assert.deepEqual(d.hostSettlements, { total: 3, confirmed: 0, rejected: 3 })
+    assert.deepEqual(d.hostSettlements, {
+      total: 3,
+      confirmed: 0,
+      rejected: 3,
+      bySource: {
+        floor: { total: 0, confirmed: 0, rejected: 0 },
+        agent_prove: { total: 0, confirmed: 0, rejected: 0 },
+        untagged: { total: 3, confirmed: 0, rejected: 3 },
+      },
+    })
     assert.deepEqual(d.topRejectReasons, [
       { reasonCode: 'probe_not_ok_or_empty_data', count: 2 },
       { reasonCode: 'victim_anchor_unverified', count: 1 },
@@ -358,6 +382,55 @@ describe('bench-trajectory-digest', () => {
       ],
     )
     assertSecretFree(JSON.stringify(d))
+  })
+
+  it('splits host settlements by source and reconciles --prove commands against agent_prove settlements', async () => {
+    const floorReject = { source: 'floor', confirmed: false }
+    const taggedDb = makeRun('tagged-runs/tagged', {
+      verdicts: [
+        floorReject,
+        floorReject,
+        floorReject,
+        { source: 'floor', confirmed: true },
+        { source: 'agent_prove', confirmed: false },
+        { source: 'agent_prove', confirmed: true },
+        { source: 'bogus', confirmed: false },
+      ],
+    })
+    const tagged = await extractRunTrajectoryDigest(taggedDb, { runsRoot: runsDir })
+    assert.deepEqual(tagged.hostSettlements, {
+      total: 7,
+      confirmed: 2,
+      rejected: 5,
+      bySource: {
+        floor: { total: 4, confirmed: 1, rejected: 3 },
+        agent_prove: { total: 2, confirmed: 1, rejected: 1 },
+        untagged: { total: 1, confirmed: 0, rejected: 1 },
+      },
+    })
+    const cleanDb = makeRun('tagged-runs/tagged-clean', {
+      verdicts: [floorReject, floorReject, { source: 'agent_prove', confirmed: false }],
+    })
+    const clean = await extractRunTrajectoryDigest(cleanDb, { runsRoot: runsDir })
+    const floorOnlyDb = makeRun('tagged-runs/floor-only', { verdicts: [floorReject] }, [])
+    const floorOnly = await extractRunTrajectoryDigest(floorOnlyDb, { runsRoot: runsDir })
+    const legacy = await extractRunTrajectoryDigest(appDb, { runsRoot: runsDir })
+    const census = buildTrajectoryOverview([tagged, clean, floorOnly, legacy]).settlementCensus
+    // Floor rejections stay on the host side; they never enter the agent's --prove denominator.
+    assert.deepEqual(census.host, {
+      runs: 4,
+      floor: { total: 7, confirmed: 1, rejected: 6 },
+      agent_prove: { total: 3, confirmed: 1, rejected: 2 },
+      untagged: { total: 4, confirmed: 0, rejected: 4 },
+    })
+    // Only `clean` reconciles: `tagged` / `legacy` hold untagged rows, `floorOnly` has no transcript.
+    assert.deepEqual(census.agentProve, {
+      runs: 1,
+      commands: 2,
+      commandsConfirmed: 1,
+      settled: { total: 1, confirmed: 0, rejected: 1 },
+      commandSettlementGap: 1,
+    })
   })
 
   it('missing findings table is unavailable, never a silent 0', async () => {
@@ -458,6 +531,18 @@ describe('bench-trajectory-digest', () => {
     )
     assert.match(timeline, /- 30s w3#1 prove cross_tenant_write -> CONFIRMED/)
     assert.match(timeline, /- 90s host stop finished/)
+    assert.match(
+      timeline,
+      /settlements=3 \(confirmed 0; floor 0\/0c, agent_prove 0\/0c, untagged 3\/0c\)/,
+    )
+    // `acme` holds untagged rows (unreconciled); `acme-clean` + `nofind` reconcile with no host verdict at all.
+    assert.deepEqual(overview.settlementCensus.agentProve, {
+      runs: 2,
+      commands: 4,
+      commandsConfirmed: 2,
+      settled: { total: 0, confirmed: 0, rejected: 0 },
+      commandSettlementGap: 4,
+    })
     assert.ok(existsSync(join(outDir, 'acme-clean-timeline.md')))
     assert.ok(existsSync(join(outDir, 'nofind-timeline.md')))
     for (const text of [res.stdout, timeline, readFileSync(join(outDir, 'overview.json'), 'utf8')])

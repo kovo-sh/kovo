@@ -429,6 +429,7 @@ test('every final seam verdict emits one structured verify_result event (codes +
       verified: true,
       outcome: 'confirmed',
       mode: 'two_round',
+      source: 'agent_prove',
       oracleId: 'file_boundary',
       findingId: 'finding-1',
     },
@@ -438,10 +439,16 @@ test('every final seam verdict emits one structured verify_result event (codes +
   const rejected = await twin.kernel.prove(singleHop)
   const forged = await twin.kernel.prove({ ...singleHop, evidenceRefs: ['forged'] })
   assert.deepEqual(
-    twin.verdicts.map(v => [v['verified'], v['mode'], v['failedStage'], v['rejectedBy']]),
+    twin.verdicts.map(v => [
+      v['verified'],
+      v['mode'],
+      v['source'],
+      v['failedStage'],
+      v['rejectedBy'],
+    ]),
     [
-      [false, 'single_hop', 'kernel_prove', rejected.reasonCode],
-      [false, 'single_hop', 'kernel_prove', forged.reasonCode],
+      [false, 'single_hop', 'floor', 'kernel_prove', rejected.reasonCode],
+      [false, 'single_hop', 'floor', 'kernel_prove', forged.reasonCode],
     ],
   )
   assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')

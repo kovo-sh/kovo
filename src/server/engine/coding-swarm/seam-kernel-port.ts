@@ -87,6 +87,7 @@ import { brokerSessionHandle } from '../live-wire-body.ts'
 import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { VerifySettlementSource } from './swarm-floor.ts'
 
 /**
  * Where the run's `kovo.mint('fsSentinel')` plants: `mounted_lab` hands the containerized target's lab mount port
@@ -291,11 +292,13 @@ function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
  * stream `verifyFinding` feeds), so run forensics / recall / coverage readers see every prove-host and single-hop
- * settlement. Codes and ids only (never request / response material); the event never alters the verdict.
+ * settlement. Codes and ids only (never request / response material); the event never alters the verdict. `source`
+ * tags the caller (`floor` single-hop differential vs. `agent_prove` proof script) so readers never conflate them.
  */
 function reportSeamVerdict(
   st: SeamKernelState,
   mode: HostConfirmedProofReceipt['settlement'],
+  source: VerifySettlementSource,
   v: {
     readonly confirmed: boolean
     readonly oracle: string
@@ -308,11 +311,19 @@ function reportSeamVerdict(
     'v9.option7.verify_result',
     `${v.oracle} ${v.confirmed ? 'confirmed' : 'rejected'}`,
     v.confirmed
-      ? { verified: true, outcome: 'confirmed', mode, oracleId: v.oracle, findingId: v.findingId }
+      ? {
+          verified: true,
+          outcome: 'confirmed',
+          mode,
+          source,
+          oracleId: v.oracle,
+          findingId: v.findingId,
+        }
       : {
           verified: false,
           outcome: 'rejected',
           mode,
+          source,
           oracleId: v.oracle,
           failedStage: v.failedStage,
           rejectedBy: v.reasonCode ?? 'kernel_rejected',
@@ -520,7 +531,8 @@ export function createSeamKernelPort(
       st.bump('kernel.prove_calls')
       const result = settleProve(input)
       st.bump(result.confirmed ? 'kernel.confirmed' : `kernel.rejected.${result.reasonCode}`)
-      reportSeamVerdict(st, 'single_hop', {
+      // Single-hop `kernel.prove` is the deterministic floor's differential channel (`runSwarmDeterministicFloor`).
+      reportSeamVerdict(st, 'single_hop', 'floor', {
         confirmed: result.confirmed,
         oracle: result.oracle,
         reasonCode: result.reasonCode ?? null,
@@ -538,7 +550,7 @@ export function createSeamKernelPort(
         outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? settleUnroutableOracle(input, outcome)
           : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-      reportSeamVerdict(st, 'two_round', {
+      reportSeamVerdict(st, 'two_round', 'agent_prove', {
         confirmed: settled.confirmed,
         oracle: input.oracle,
         reasonCode: settled.reasonCode ?? null,

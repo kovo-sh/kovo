@@ -19,6 +19,11 @@ import {
   type WorkerBackend,
 } from '../../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../../src/server/store.ts'
+import {
+  VERIFY_SETTLEMENT_SOURCES,
+  type VerifySettlementSource,
+  verifySettlementSourceOf,
+} from '../../../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { CanaryListenerOptions } from '../../../src/server/boundary/transport/canary-broker-types.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
@@ -118,6 +123,12 @@ export type SynthCanaryListener = Pick<
   'host' | 'advertiseHost' | 'port' | 'publicBaseUrl'
 >
 
+/** Host verdict counts of one settlement source. */
+export interface VerifyTally {
+  readonly confirmed: number
+  readonly rejected: number
+}
+
 export interface SynthExecutionResult {
   readonly status: string
   readonly phase: string
@@ -131,6 +142,11 @@ export interface SynthExecutionResult {
   readonly eventKinds: Readonly<Record<string, number>>
   /** Secret-free `failedStage|errorCode` tuples of rejected verdicts (structured failure evidence). */
   readonly topRejected: Readonly<Record<string, number>>
+  /**
+   * Verdicts per settlement `source` (`floor` single-hop differential vs `agent_prove` proof script); `untagged` = a
+   * verdict event without the tag, so floor rejections never inflate the agent's rejection denominator.
+   */
+  readonly verifyBySource: Readonly<Record<VerifySettlementSource | 'untagged', VerifyTally>>
   /** Persisted `verification_leads` rows for the run (`0` while the table does not exist yet). */
   readonly unverifiedLeadsCount: number
   readonly leadAdmissionEvaluated: number
@@ -181,7 +197,7 @@ export async function waitSynthRunTerminal(
 
 type EventSnapshot = Pick<
   SynthExecutionResult,
-  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected'
+  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected' | 'verifyBySource'
 > &
   LeadEventCounts
 
@@ -193,15 +209,24 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   let verifyRejections = 0
   let verifyConfirmations = 0
   const topRejected: Record<string, number> = {}
+  const verifyBySource = Object.fromEntries(
+    [...VERIFY_SETTLEMENT_SOURCES, 'untagged' as const].map(s => [
+      s,
+      { confirmed: 0, rejected: 0 },
+    ]),
+  ) as Record<VerifySettlementSource | 'untagged', { confirmed: number; rejected: number }>
   for (const row of rows) {
     eventKinds[row.kind] = (eventKinds[row.kind] ?? 0) + 1
     if (row.kind !== 'v9.option7.verify_result' || !row.detail) continue
     const d = JSON.parse(row.detail) as Record<string, unknown>
+    const bySource = verifyBySource[verifySettlementSourceOf(d)]
     if (d.verified === true) {
       verifyConfirmations += 1
+      bySource.confirmed += 1
       continue
     }
     verifyRejections += 1
+    bySource.rejected += 1
     const key = [d.failedStage ?? d.compositeFailedStage, d.errorCode ?? d.rejectedBy]
       .map(v => String(v ?? '-'))
       .join('|')
@@ -212,6 +237,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
     verifyRejections,
     verifyConfirmations,
     topRejected,
+    verifyBySource,
     ...countLeadEvents(rows),
   }
 }
