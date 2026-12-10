@@ -102,16 +102,20 @@ const QUERY_DIFF_CLASSES = {
   nosqli: true,
 } as const satisfies Record<QueryDiffVulnClass, true>
 
-/** Fail closed when neither the mode, the oracle name nor a registry mode of the route is a kernel class here. */
+/** Fail closed when neither the mode, the oracle name nor a registry mode of the route is a kernel class here; the
+ * hint lists the settlement's kernel classes as the valid `--mode` values. */
 const kernelClassUnresolved = (
   input: ProofScriptInput,
   pathTemplate: string | undefined,
+  classes: Readonly<Record<string, true>>,
 ): RoundExecutionResult => ({
   confirmed: false,
   pathTemplate,
   failedStage: 'kernel_class_unresolved',
   reasonCode: 'kernel_class_unresolved',
-  hint: `oracle ${input.oracle} (mode ${input.mode ?? 'unset'}) names no kernel class this settlement evaluates`,
+  hint:
+    `oracle ${input.oracle} (mode ${input.mode ?? 'unset'}) names no kernel class this settlement evaluates; ` +
+    `re-run with --mode ${Object.keys(classes).join('|')}`,
 })
 
 export async function settleRound(
@@ -366,7 +370,7 @@ async function settleComputeExpr(
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const vulnClass = settledKernelClass(input.oracle, input.mode, COMPUTE_EXPR_CLASSES)
-  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate)
+  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate, COMPUTE_EXPR_CLASSES)
   // `mode: 'stored'` or any `afterRead` readback: 2-step store -> render custody; otherwise same-exchange (default).
   if (input.mode === 'stored' || state.exchanges.some(e => e.roleTag === 'afterRead'))
     return settleStoredComputeExpr(core, state, pathTemplate, vulnClass, usedPlaintexts)
@@ -619,7 +623,7 @@ async function settleQueryDifferential(
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const vulnClass = settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
-  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate)
+  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate, QUERY_DIFF_CLASSES)
 
   const resolved = resolveQueryDifferentialArms(
     state.booleanPairs,
