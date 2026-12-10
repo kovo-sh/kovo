@@ -146,6 +146,27 @@ function buildSignedUrlAblationArgs(
   }
 }
 
+/**
+ * In-prefix ablation arm state. `failed` (a planned auto-ablation whose request threw) is distinct from
+ * `not_planned` so a reset/timeout on the ablation alone can never read as "no ablation was required".
+ */
+type SignedUrlAblationArm =
+  | { readonly kind: 'not_planned' }
+  | { readonly kind: 'ran'; readonly result: ProveHttpExchangeResult }
+  | { readonly kind: 'failed'; readonly errorClass: string; readonly message: string }
+
+function ablationRequestFailure(err: unknown): Extract<SignedUrlAblationArm, { kind: 'failed' }> {
+  if (err instanceof Error) {
+    const code = (err as Error & { code?: unknown }).code
+    return {
+      kind: 'failed',
+      errorClass: typeof code === 'string' && code ? `${err.name}:${code}` : err.name,
+      message: err.message,
+    }
+  }
+  return { kind: 'failed', errorClass: typeof err, message: String(err) }
+}
+
 export async function handleProveSignedUrlMint(
   host: ProveHandlerHost,
   args: Record<string, unknown>,
@@ -182,19 +203,20 @@ export async function handleProveSignedUrlMint(
 
   let control: ProveHttpExchangeResult | null = null
   let probe: ProveHttpExchangeResult | null = null
-  let ablation: ProveHttpExchangeResult | null = null
+  let ablationArm: SignedUrlAblationArm = { kind: 'not_planned' }
 
   if (existingControlId && existingProbeId) {
     control = exchangeSummaryFromTranscript(host, existingControlId)
     probe = exchangeSummaryFromTranscript(host, existingProbeId)
-    if (existingAblationId) {
-      ablation = exchangeSummaryFromTranscript(host, existingAblationId)
-    }
-    if (!control || !probe) {
+    const suppliedAblation = existingAblationId
+      ? exchangeSummaryFromTranscript(host, existingAblationId)
+      : null
+    if (!control || !probe || (existingAblationId && !suppliedAblation)) {
       throw new Error(
-        'prove.signedUrlMint references an unknown controlExchangeId or probeExchangeId.',
+        'prove.signedUrlMint references an unknown controlExchangeId, probeExchangeId, or ablationExchangeId.',
       )
     }
+    if (suppliedAblation) ablationArm = { kind: 'ran', result: suppliedAblation }
   } else {
     const controlBodyArg = args.controlBody ?? args.control_body
     const probeBodyArg = args.probeBody ?? args.probe_body
@@ -255,22 +277,29 @@ export async function handleProveSignedUrlMint(
         sessionGroupRole: 'control',
         session,
       })
-      ablation = await host.runHttpExchange(ablationArgs, nonce, hostAssignedStamp('control'))
+      ablationArm = {
+        kind: 'ran',
+        result: await host.runHttpExchange(ablationArgs, nonce, hostAssignedStamp('control')),
+      }
     } else if (control.status >= 200 && control.status < 300 && variant !== 'unauth_write_mint') {
       const armParity = checkArmIdentityParity(host.defaultOrigin, controlArgs, probeArgs)
       if (armParity.ok) {
         const autoAblArgs = buildSignedUrlAblationArgs(controlArgs, armParity.differingParam, nonce)
         if (autoAblArgs) {
           try {
-            ablation = await host.runHttpExchange(autoAblArgs, nonce, hostAssignedStamp('control'))
-          } catch {
-            ablation = null
+            ablationArm = {
+              kind: 'ran',
+              result: await host.runHttpExchange(autoAblArgs, nonce, hostAssignedStamp('control')),
+            }
+          } catch (err) {
+            ablationArm = ablationRequestFailure(err)
           }
         }
       }
     }
   }
 
+  const ablation = ablationArm.kind === 'ran' ? ablationArm.result : null
   const hostControl = transcriptRecordToSignedUrlExchange(
     host.transcript,
     control.exchangeId,
@@ -288,9 +317,9 @@ export async function handleProveSignedUrlMint(
         host.defaultOrigin ?? '',
       )
     : null
-  if (!hostControl || !hostProbe) {
+  if (!hostControl || !hostProbe || (ablation && !hostAblation)) {
     throw new Error(
-      'prove.signedUrlMint could not read host-signed control/probe records from the transcript.',
+      'prove.signedUrlMint could not read host-signed control/probe/ablation records from the transcript.',
     )
   }
 
@@ -306,29 +335,49 @@ export async function handleProveSignedUrlMint(
     ...(hostAblation ? { ablation: hostAblation } : {}),
     variant,
   })
-  const confirmed = kernelCheck.confirmed && detailed.confirmed
-  const rejectedBy = confirmed
-    ? null
-    : !kernelCheck.confirmed
-      ? (kernelCheck.rejectedBy ?? 'signed_url_mint')
-      : (detailed.rejectedBy ?? 'signed_url_mint')
-  const missingEvidence = confirmed
-    ? []
-    : !kernelCheck.confirmed
-      ? kernelCheck.missingEvidence
-      : detailed.missingEvidence
-  const reason = confirmed
-    ? detailed.reason
-    : !kernelCheck.confirmed
-      ? kernelCheck.reason
-      : detailed.reason
+  // A planned ablation that threw is an unusable ablation arm: reject with the kernel's own reason code
+  // (the kernel input cannot carry "planned but missing", so the host never forwards it as absent).
+  const ablationFailure =
+    ablationArm.kind === 'failed'
+      ? {
+          event: 'signed_url_ablation_request_failed' as const,
+          errorClass: ablationArm.errorClass,
+          message: ablationArm.message,
+        }
+      : null
+  const verdict = !kernelCheck.confirmed
+    ? {
+        rejectedBy: kernelCheck.rejectedBy ?? 'signed_url_mint',
+        missingEvidence: kernelCheck.missingEvidence,
+        reason: kernelCheck.reason,
+        evidence: kernelCheck.evidence,
+      }
+    : ablationFailure
+      ? {
+          rejectedBy: 'signed_url_ablation_unusable',
+          missingEvidence: ['in_prefix_ablation_control'],
+          reason: `Planned in-prefix ablation request failed (${ablationFailure.errorClass}); the prefix change cannot be bound to the traversal construct.`,
+          evidence: detailed.evidence,
+        }
+      : detailed.confirmed
+        ? {
+            rejectedBy: null,
+            missingEvidence: [],
+            reason: detailed.reason,
+            evidence: detailed.evidence,
+          }
+        : {
+            rejectedBy: detailed.rejectedBy ?? 'signed_url_mint',
+            missingEvidence: detailed.missingEvidence,
+            reason: detailed.reason,
+            evidence: detailed.evidence,
+          }
+  const confirmed = verdict.rejectedBy === null
+  const { rejectedBy, missingEvidence, reason } = verdict
   const evidence: Record<string, unknown> = {
-    ...(confirmed
-      ? detailed.evidence
-      : !kernelCheck.confirmed
-        ? kernelCheck.evidence
-        : detailed.evidence),
+    ...verdict.evidence,
     ...(ablation ? { ablationExchangeId: ablation.exchangeId } : {}),
+    ...(ablationFailure ? { ablationFailure } : {}),
   }
 
   const chainId = `signed_url_mint:${detailed.variant ?? (variant === 'auto' ? 'unverified' : variant)}`
@@ -384,6 +433,7 @@ export async function handleProveSignedUrlMint(
     control,
     probe,
     ...(ablation ? { ablation } : {}),
+    ...(ablationFailure ? { ablationFailure } : {}),
     claim,
     claims: [claim],
     evidence,
