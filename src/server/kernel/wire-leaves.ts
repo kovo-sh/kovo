@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
-import { tokenizeXml } from '../core/http/xml-wire-codec.ts'
+import { tokenizeXml, xmlRefusedForEntities } from '../core/http/xml-wire-codec.ts'
 import { isHttp2xx, isHttpAuthDenied } from './fact-graph/predicates.ts'
 import {
   isHostVerifiedExchangeWitness,
@@ -589,8 +589,10 @@ export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
       bodyFormat = fmt
       break
     }
-    // Declared XML the strict tokenizer refuses is unreadable, not leaf-less: absence claims fail closed.
-    if (declared === 'xml' && bodyFormat === 'opaque') sink.truncated = true
+    // XML the strict tokenizer refuses (declared, or sniffed and refused only for entities) is unreadable, not
+    // leaf-less: absence claims fail closed.
+    if (bodyFormat === 'opaque' && (declared === 'xml' || xmlRefusedForEntities(body)))
+      sink.truncated = true
   } else if (input.body !== undefined && input.body !== null && typeof input.body !== 'string') {
     sink.truncated = true
   }

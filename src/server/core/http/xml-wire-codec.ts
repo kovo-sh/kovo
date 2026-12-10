@@ -177,6 +177,11 @@ export function tokenizeXml(body: string, sink: XmlTokenSink): XmlTokenizeResult
   return rootDone && open.length === 0 ? 'ok' : 'malformed'
 }
 
+const XML_STRUCTURE_PROBE: XmlTokenSink = { open: () => true, text: () => {}, close: () => {} }
+/** Well-formed XML that {@link tokenizeXml} refuses only for its entity references (it tokenizes once every `&` is escaped). */
+export const xmlRefusedForEntities = (body: string): boolean =>
+  body.includes('&') && tokenizeXml(body.replaceAll('&', '&amp;'), XML_STRUCTURE_PROBE) === 'ok'
+
 const localName = (qname: string): string => qname.slice(qname.indexOf(':') + 1)
 
 interface Frame {

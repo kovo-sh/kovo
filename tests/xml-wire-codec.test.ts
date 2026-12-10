@@ -6,7 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseXmlDocument, tokenizeXml } from '../src/server/core/http/xml-wire-codec.ts'
+import {
+  parseXmlDocument,
+  tokenizeXml,
+  xmlRefusedForEntities,
+} from '../src/server/core/http/xml-wire-codec.ts'
 import { extractWireLeafSet } from '../src/server/kernel/wire-leaves.ts'
 
 const leafSet = (body: string) => extractWireLeafSet({ body, contentType: 'application/xml' })
@@ -57,6 +61,21 @@ describe('shared XML tokenizer: kernel leaves and record projection agree', () =
     assert.deepEqual(pairs(body), ['xml:/r/@a=x>y', 'xml:/r/@b=1', 'xml:/r=ok & A'])
     assert.deepEqual(parseXmlDocument('<ñ x="1">v</ñ>'), { ñ: { x: '1', '#text': 'v' } })
     assert.deepEqual(pairs('<ñ><!--c-->v<?pi?></ñ>'), ['xml:/ñ=v'])
+  })
+
+  it('sniffed bodies refused only for entities truncate; structurally malformed markup stays leaf-less', () => {
+    for (const body of ['<r>a&nbsp;b</r>', '<r><a href="/l?x=1&y=2">v</a></r>']) {
+      assert.equal(xmlRefusedForEntities(body), true)
+      for (const contentType of [undefined, 'text/html']) {
+        const set = extractWireLeafSet({ body, ...(contentType ? { contentType } : {}) })
+        assert.deepEqual([set.bodyFormat, set.leaves.length, set.truncated], ['opaque', 0, true])
+      }
+    }
+    const html5 =
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>a&nbsp;b</title></head></html>'
+    assert.equal(xmlRefusedForEntities(html5), false)
+    const set = extractWireLeafSet({ body: html5, contentType: 'text/html' })
+    assert.deepEqual([set.bodyFormat, set.truncated], ['opaque', false])
   })
 
   it('caller budgets stop the walk: leaves truncate, the record projection fails closed', () => {

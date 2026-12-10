@@ -21,3 +21,12 @@ value as victim-private (header_contract CORS; same shape in the temporal-revoca
 `extractWireLeafSet`: declared XML that no decoder accepts reports `truncated`. Pinned by
 `tests/parity/corpus/c23-fp-cors-xml-anon-control-tokenizer-refused.json`. Open (pre-existing, not widened here):
 other declared formats (e.g. JSON) that fail their decoder are still non-truncated `opaque`.
+
+Second R3-05 independent review (`claude-opus-5-5`, fresh session): the declared-XML truncation missed sniffed bodies.
+An anonymous control served without an XML content type (absent / `text/html`) that is otherwise well-formed XML
+refused only for its entity references (undeclared named entity, bare `&`) decoded as XML leaves on `main` but became
+non-truncated `opaque` here, re-opening the same header_contract CORS confirmation. Fixed: `extractWireLeafSet` also
+truncates when `xmlRefusedForEntities` (the same `tokenizeXml` accepts the body once every `&` is escaped);
+structurally malformed markup (HTML5 shells) stays leaf-less as on `main`, so no TP flips. Pinned by
+`tests/parity/corpus/c23-fp-cors-sniffed-xml-anon-control-entity-refused.json`. Open: sniffed bodies refused for
+non-entity constructs (DTD internal subset, duplicate / unseparated attributes) are still non-truncated `opaque`.
