@@ -732,7 +732,7 @@ export async function runRollingTrain(opts, deps) {
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
   const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
   const sweepOrphans = async () => {
-    const { sweepOrphanRepairs } = await import('./merge-train-orphan-sweep.mjs') // claim lib imports us
+    const { sweepOrphanRepairs } = await import('./merge-train-orphan-sweep.mts') // claim lib imports us
     try {
       sweepOrphanRepairs({ file, repo: opts.repo, intervalMs: opts.interval * 1000 })
     } catch (err) {

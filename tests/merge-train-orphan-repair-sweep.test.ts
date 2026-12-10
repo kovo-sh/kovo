@@ -1,5 +1,5 @@
 /**
- * scripts/lib/merge-train-orphan-sweep.mjs — a failed (GATE_FAILED / CONFLICT_DEFERRED) merge-train entry with no
+ * scripts/lib/merge-train-orphan-sweep.mts — a failed (GATE_FAILED / CONFLICT_DEFERRED) merge-train entry with no
  * live owner gets exactly one detached repair dispatch per (branch, sha); owned / DROPPED / HELD entries never do.
  * Real-process case: real /proc table, real flock repair claim, real git kernel diff, a PATH-free shim
  * `scripts/kovo-dispatch.mjs` spawned detached end to end.
@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LIB = join(REPO_ROOT, 'scripts', 'lib')
 const q = await import(pathToFileURL(join(LIB, 'merge-train-queue.mjs')).href)
-const sweep = await import(pathToFileURL(join(LIB, 'merge-train-orphan-sweep.mjs')).href)
+const sweep = await import(pathToFileURL(join(LIB, 'merge-train-orphan-sweep.mts')).href)
 const claimLib = join(LIB, 'kovo-dispatch-repair-claim.mts')
 
 const GIT_ENV = {
@@ -190,7 +190,7 @@ describe('merge-train orphan repair sweep', () => {
         ['kern', 'GATE_FAILED'],
         ['nodiff', 'GATE_FAILED'],
       ],
-      kernel: { 'agents/kern': ['src/server/kernel/example.ts'], 'agents/nodiff': null },
+      kernel: { 'agents/kern': ['core/kernel/example.ts'], 'agents/nodiff': null },
     })
     const out = s.run()
     assert.equal(out.length, 2)
@@ -246,7 +246,7 @@ describe('merge-train orphan repair sweep', () => {
       writeFileSync(join(repo, f), body)
     }
     git('init', '-q', '-b', 'main')
-    put('scripts/kernel-manifest.json', '{"files":["src/server/kernel/example.ts"]}\n')
+    put('scripts/kernel-manifest.json', '{"files":["core/kernel/example.ts"]}\n')
     put(
       'scripts/kovo-dispatch.mjs',
       "import { mkdirSync, writeFileSync } from 'node:fs'\n" +
@@ -259,7 +259,7 @@ describe('merge-train orphan repair sweep', () => {
     git('commit', '-q', '-m', 'base')
     const branches: Record<string, string> = {
       plain: 'plain.txt',
-      kern: 'src/server/kernel/example.ts',
+      kern: 'core/kernel/example.ts',
       owned: 'owned.txt',
       dagowned: 'dagowned.txt',
       claimed: 'claimed.txt',
