@@ -615,8 +615,11 @@ test('U4: server computes authoritative PSL scope ranking and consent.tsx no lon
 })
 
 test('U4: ReportView safeReportText and normalizeReportBody prevent React crashes on sparse or object-typed finding fields', () => {
-  const { safeReportText, normalizeReportBody } = loadExportedTsxSymbols<{
-    safeReportText: (value: unknown, fallback?: string) => string
+  const { safeReportText } = loadExportedTsxSymbols<{ safeReportText: (value: unknown, fallback?: string) => string }>(
+    'src/components/run/views/report-text.ts',
+    ['safeReportText'],
+  )
+  const { normalizeReportBody } = loadExportedTsxSymbols<{
     normalizeReportBody: (raw: unknown) => {
       goal: string
       findings: Array<{
@@ -635,7 +638,7 @@ test('U4: ReportView safeReportText and normalizeReportBody prevent React crashe
       coverage: unknown[]
       gaps: string[]
     }
-  }>('src/components/run/views/report.tsx', ['safeReportText', 'normalizeReportBody'])
+  }>('src/components/run/views/report.tsx', ['normalizeReportBody'], { safeReportText })
 
   assert.equal(safeReportText(null, 'Unavailable'), 'Unavailable')
   assert.equal(safeReportText(undefined), '')
