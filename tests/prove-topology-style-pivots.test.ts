@@ -115,7 +115,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
 /** A `GET /items?id=` route over an emulated numeric SQL slot (`vulnerable`) or a typed integer param (clean twin). */
 function itemsServer(vulnerable: boolean): Server {
   const ROWS = '{"items":[{"id":42,"name":"widget"}]}'
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const id = new URL(req.url ?? '/', 'http://x').searchParams.get('id') ?? ''
     const reply = (status: number, body: string) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -128,6 +128,7 @@ function itemsServer(vulnerable: boolean): Server {
     if (!m) return reply(500, '{"error":"query failed"}')
     return reply(200, m[2] === m[3] ? ROWS : '{"items":[]}')
   })
+  return server
 }
 
 const QUOTE_SCRIPT = `
@@ -149,7 +150,10 @@ describe('(b) query_differential untried boolean style auto-replay', () => {
   })
   after(async () => {
     for (const { server } of Object.values(servers))
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await new Promise<void>(resolve => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      })
   })
 
   const prove = (kind: 'vulnerable' | 'clean') => {
