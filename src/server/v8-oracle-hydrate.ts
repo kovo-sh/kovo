@@ -2488,10 +2488,9 @@ export function isControlDeniedAction(
 const CREDIT_KEYS = keyVars(
   'credited deposited deposit_amount deposit credit amount amount_cents delta',
 )
-const creditOf = (s: Set<number>) => (v: unknown) => void s.add(typeof v === 'number' ? v : NaN)
 function requestCredit(req: unknown, seen = new Set<number>()): number | undefined {
   if (req != null && typeof req !== 'object') return NaN
-  findBfsField(req, CREDIT_KEYS, creditOf(seen), true)
+  findBfsField(req, CREDIT_KEYS, v => void seen.add(typeof v === 'number' ? v : NaN), true)
   return seen.size === 1 ? [...seen][0] : seen.size > 0 ? NaN : undefined // BH35: unread / ambiguous: NaN
 }
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
@@ -2568,8 +2567,9 @@ function authorizedCreditTotal(
   for (const e of entries) {
     if (!isOkMutation(e) || isControlDeniedAction(e, preCtrl, all)) continue
     if (isInternalTransferRequest(e.step.requestJson)) continue
-    const echoedAmt = findNumericField(e.step.json, CREDIT_KEYS),
-      amt = echoedAmt ?? requestCredit(reqFields(e.step))
+    const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
+      echoedAmt = findNumericField(e.step.json, CREDIT_KEYS),
+      amt = isInternalTransferRequest(req) ? NaN : (echoedAmt ?? requestCredit(req))
     if (amt === undefined || amt <= 0) continue
     const key = keyOf(e) ?? `ex:${e.exchangeId}`,
       items = buckets.get(key) ?? []
