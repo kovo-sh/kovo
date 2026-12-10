@@ -72,6 +72,7 @@ import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
+import { refuseOutOfLeaseLanding } from './lib/kovo-dispatch-dag-lease.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
 import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
@@ -769,6 +770,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const target = opts.targetBranch ?? null
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
   const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
+  const allowLedgersByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.allowLedgers !== false]))
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -799,7 +801,9 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
     jobOpts.mergePriority = opts.mergePriority
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
-    const jp = wideLease ? { ...built, wideLease } : built
+    const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (refuseOutOfLeaseLanding)
+    const leased = lease ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream) } : built
+    const jp = wideLease ? { ...leased, wideLease } : leased
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
     return { ...jp, injectedRules, targetMerge: { into: target, lock, gate: 'none (promotion gates)' } }
@@ -1175,6 +1179,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         autoMerge: Boolean(j.autoMerge), postJobPool: plan.pool, // post-job review / gate placement (--pool local pins)
+        landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         mergePriority: j.mergePriority ?? null,
@@ -1230,6 +1235,8 @@ async function executePlan(plan, opts, deps) {
         stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
         return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
+      const outOfLease = refuseOutOfLeaseLanding(row, p, plan, { say, touchedFiles: deps.leaseTouchedFiles })
+      if (outOfLease) return outOfLease // S-P1-01: never enqueue out-of-lease commits onto main
       const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined }
       const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
       if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
@@ -1327,6 +1334,13 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
   let changed = false
   for (const row of res.rows) {
     if (row.exit !== 0 || row.mode !== 'implement' || !row.branch || row.detail === 'no-commits') continue
+    const planJob = plan.jobs.find((j) => j.stream === row.stream)
+    const refused = refuseOutOfLeaseLanding(row, planJob, plan, { say, touchedFiles: deps.leaseTouchedFiles })
+    if (refused) {
+      Object.assign(row, refused)
+      changed = true
+      continue
+    }
     const onWait = () => say(`[kovo-dispatch] INT_MERGE_WAIT job=${row.stream} lock=${t.lock}`)
     const merge = await withMergeLock(
       t.lock,
@@ -1486,7 +1500,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
-    for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists']) if (deps[k] !== undefined) host[k] = deps[k]
+    for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists', 'leaseTouchedFiles']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {
       say(`[kovo-dispatch] BRIEF_LINT ${briefLint.jobs.map((j) => `${j.stream}=${j.status}`).join(' ')}`)
       for (const j of lintFailed) stderr.write(formatBriefLintFailure(j))

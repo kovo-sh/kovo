@@ -5,7 +5,7 @@
  * (buildJobPlan gates merge wiring on `implement`); `--dry-run` never spawns.
  *
  * Kernel lane (fail closed, never relying on merge-batch alone): a kernel-touching branch that would land
- * on main needs the R3-05 `--kernel-review` chain; `--allow-kernel` alone yields KERNEL_REVIEW_REQUIRED.
+ * on main or on a `--target-branch` integration branch needs the R3-05 `--kernel-review` chain; `--allow-kernel` alone yields KERNEL_REVIEW_REQUIRED.
  *
  * Merge-train priority lane: `--merge-priority critical|normal` (DAG job field `"mergePriority"`) becomes the
  * enqueued ticket's `priority` (scripts/lib/merge-train-priority.mts). Fix-forwards that repair main (post-merge
@@ -72,13 +72,15 @@ export function planIsHeld(
 }
 
 /**
- * job-done kernel lane: a kernel diff on a job that would enqueue onto main without the R3-05 review chain.
- * Returns the failure detail, or null when the job may proceed (no kernel files, held, or on the R3-05 lane).
+ * job-done kernel lane: a kernel diff on a job that would land (main merge train, or `landsOnTarget`: the
+ * `--target-branch` fast-merge, B-05) without the R3-05 review chain. Returns the failure detail, or null
+ * when the job may proceed (no kernel files, held, or on the R3-05 lane).
  */
 export function kernelReviewRequiredDetail(
-  job: { autoMerge?: boolean; kernelLane?: boolean },
+  job: { autoMerge?: boolean; landsOnTarget?: boolean; kernelLane?: boolean },
   kernelFiles: readonly string[],
 ): string | null {
-  if (kernelFiles.length === 0 || !job.autoMerge || job.kernelLane) return null
+  const lands = Boolean(job.autoMerge || job.landsOnTarget)
+  if (kernelFiles.length === 0 || !lands || job.kernelLane) return null
   return `${KERNEL_REVIEW_REQUIRED} files=${kernelFiles.join(',')}`
 }
