@@ -53,6 +53,7 @@ import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
   createRuntimeCoverageBinding,
+  type CoverageProjectionSeed,
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
 } from '../runtime-coverage-binding.ts'
@@ -104,6 +105,11 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   /** The run's earned-completion ledger + completion barrier (parity with `createKovoScanRuntime`). */
   readonly coverage: HostedRuntimeCoveragePort
   getCoverageSummary(): CoverageSummary
+  /**
+   * Seed the ledger from a host-projected `/surface/` (static layers + this runtime's live wire templates), the seam
+   * counterpart of the hosted adapter's `projectSurface` seeding; returns the projection unchanged.
+   */
+  seedCoverageFromProjection<R extends CoverageProjectionSeed>(projection: R): R
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
@@ -332,6 +338,8 @@ export function buildCodingSwarmRuntimeFromSeam(
     ),
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
+    seedCoverageFromProjection: projection =>
+      coverage.seedFromProjection(projection, surface.port.read()),
     vault,
     browser: createSeamBrowserPort(st, personaIds, contract.browser),
     surface: surface.port,
