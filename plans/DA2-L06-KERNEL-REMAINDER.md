@@ -40,3 +40,12 @@ Open residuals (pre-existing on main, not widened by this diff):
   truncation; only `Link: rel=next` is.
 - Signed-URL `unauth_write_mint` parity is probe-subset-of-control only: a control-only non-transport header (the pinned
   "omission fail-open" TP shape) can also be an optional-auth decoy (an invalid key earning the 401 on a public endpoint).
+
+## Independent R3-05 review (third pass, after R305-3)
+
+Verdict: the R305-3 ceiling walk and every other kernel change stay tightening-only. The one widened predicate,
+`hasReflectionInRequest`'s untruncated raw match, is also a positive requirement in `field-scope-rls` (mint carries the canary)
+and `dual-principal-binding` (callback carries state). That widening is sound: it matches only a needle that is literally in the
+raw request, case-folded like the existing decoded comparison. Pinned by
+`v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp`: a JSON:API `meta.page.total` two levels down, above the root
+`data` rows, with no sibling arrays. It rejects on HEAD and confirmed on main; the total-1 twin confirms.

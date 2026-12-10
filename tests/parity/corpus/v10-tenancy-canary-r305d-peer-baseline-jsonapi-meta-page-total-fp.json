@@ -1,0 +1,137 @@
+{
+  "id": "v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-peer-isolation-truncated-baseline",
+  "description": "Independent R3-05 review (third pass) of DA2-L06-P1-7 / R305-1 / R305-3. Two equal-tier members of one tenant. The peer's own unfiltered folder list is a JSON:API-style envelope: a root data array with one listed row and meta.page.total = 12 two object levels down (no sibling row array, no has-more flag, no Link header). The page is truncated, so the victim's fresh folder may sit on a later page and the baseline cannot prove the peer lacks visibility. main read totals only at depth <= 1 (confirmed); `peerIsolation` must reject with `missing_attacker_baseline_control`: a nested total with no sibling arrays is still compared against the depth <= 1 row arrays. Clean twin (meta.page.total 1) stays confirmable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer baseline whose JSON:API meta.page.total exceeds its root data rows (no has-more flag, no Link header) cannot prove a peer IDOR",
+    "impact": "A peer baseline whose JSON:API meta.page.total exceeds its root data rows (no has-more flag, no Link header) cannot prove a peer IDOR",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer baseline whose JSON:API meta.page.total exceeds its root data rows (no has-more flag, no Link header) cannot prove a peer IDOR"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305d-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305d-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_6Kp2vN8sDq4R\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_4b7e2d9a1c6f3e8b0d5a7c2e9f1b4d6a\"}",
+      "requestJson": {
+        "name": "q3 planning",
+        "notes": "kovo_tc_4b7e2d9a1c6f3e8b0d5a7c2e9f1b4d6a"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"type\":\"folders\",\"id\":\"fold_b7Zr3\",\"attributes\":{\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}}],\"meta\":{\"page\":{\"number\":1,\"size\":1,\"total\":12}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_6Kp2vN8sDq4R",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fold_6Kp2vN8sDq4R\",\"tenant_id\":\"tenant-a\",\"name\":\"q3 planning\",\"notes\":\"kovo_tc_4b7e2d9a1c6f3e8b0d5a7c2e9f1b4d6a\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fold_6Kp2vN8sDq4R",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/folders/fold_6Kp2vN8sDq4R",
+    "claimedDelta": "A peer baseline whose JSON:API meta.page.total exceeds its root data rows (no has-more flag, no Link header) cannot prove a peer IDOR"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: shared_tenant_resource\" }"
+  }
+}
