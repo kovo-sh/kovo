@@ -1,7 +1,7 @@
 /**
  * Boundary handle teardown: every boundary listener / pool must release its OS handles on stop, abort,
  * or close, even when a peer is still connected or a launch lands after the owner was disposed.
- *  - DNS-TCP: `stop()` destroys accepted clients instead of waiting for them to hang up.
+ *  - Canary HTTP listener: `stop()` destroys open client connections instead of waiting for them.
  *  - H2 pool: a connect aborted before SETTINGS forgets the entry and destroys session + socket.
  *  - Loopback proxy: `close()` drops idle keep-alive HTTP connections.
  *  - ScopedBrowser: a pool proxy that finishes binding after `close()` is closed, never published.
@@ -34,14 +34,14 @@ async function portAcceptsConnections(port: number): Promise<boolean> {
 }
 
 test(
-  'DNS-TCP stop() resolves in <1s while a client connection is still open',
+  'canary HTTP listener stop() resolves in <1s while a client connection is still open',
   TEST_OPTS,
   async () => {
     const broker = new CanaryBroker({ dnsDomain: 'sink.canary.test' })
     try {
-      const info = await broker.startDnsTcpListener({ dnsHost: '127.0.0.1', dnsPort: 0 })
-      const port = info.dnsTcpPort
-      assert.ok(port, 'DNS-TCP listener must bind')
+      const info = await broker.startListener({ host: '127.0.0.1', port: 0 })
+      const port = info.port
+      assert.ok(port, 'HTTP listener must bind')
       const client = connect({ host: '127.0.0.1', port })
       client.on('error', () => undefined)
       await once(client, 'connect')

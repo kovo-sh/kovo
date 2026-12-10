@@ -1,16 +1,14 @@
 /**
- * `CanaryBroker` listener layer: bound HTTP/HTTPS/DNS listener state, the shared DNS and HTTP
+ * `CanaryBroker` listener layer: bound HTTP/DNS listener state, the shared DNS and HTTP
  * callback handlers, the internal metadata listener, and listener teardown. Env-driven listener
  * start-up stays in the `canary-broker.ts` facade.
  */
 import type { Socket as DgramSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { Server as HttpsServer } from 'node:https'
-import { isIP, type Server as NetServer, type Socket as NetSocket } from 'node:net'
+import { isIP } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
-import { writeStaticCanaryResponse } from './canary-broker-http-response.ts'
 import { redact } from '../../redact.ts'
 import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-host.ts'
 import {
@@ -34,7 +32,6 @@ import type {
   CanaryImdsTarget,
   CanaryListenerInfo,
   CanaryRelay,
-  CanaryRelayProfile,
   MintedCanary,
 } from './canary-broker-types.ts'
 
@@ -66,9 +63,25 @@ type CallbackListenerRole = 'external' | 'imds'
 
 const IMDS_ROLE_NAME = 'kovo-lab-role'
 const IMDS_CREDENTIALS_PATH = '/latest/meta-data/iam/security-credentials'
-/** DNS-TCP resolvers send one query per connection; an idle peer past this is dropped (RFC 7766 §6.2.3). */
-const DNS_TCP_CLIENT_IDLE_MS = 10_000
 const TEXT = 'text/plain; charset=utf-8'
+
+/** Write a complete static response with explicit HTTP/1.1 framing. */
+function writeStaticCanaryResponse(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  contentType: string,
+  headers: Record<string, string>,
+  head: boolean,
+): void {
+  res.writeHead(status, {
+    ...headers,
+    'Content-Type': contentType,
+    'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+  })
+  if (head) res.end()
+  else res.end(body)
+}
 const JSON_MEDIA_TYPE = 'application/json'
 const JSON_CONTENT_TYPE = `${JSON_MEDIA_TYPE}; charset=utf-8`
 const IMDS_TOKEN_PATH_RE =
@@ -200,19 +213,11 @@ export abstract class CanaryBrokerListenerBase {
   protected abstract readonly now: () => number
   protected abstract readonly oobRelayInstance: CanaryRelay
   protected server: Server | undefined
-  protected httpsServer: HttpsServer | undefined
   protected dnsSocket: DgramSocket | undefined
-  protected dnsTcpServer: NetServer | undefined
-  /** Accepted DNS-TCP clients; destroyed on stop so `server.close()` never waits on an idle peer. */
-  protected readonly dnsTcpClients = new Set<NetSocket>()
-  protected smtpStarted = false
-  protected publicProfileActive = false
   protected boundHost: string | null = null
   protected boundPort: number | null = null
-  protected httpsBoundPort: number | null = null
   protected dnsBoundHost: string | null = null
   protected dnsBoundPort: number | null = null
-  protected dnsTcpBoundPort: number | null = null
   protected localBaseUrl: string | null = null
   protected publicBaseUrl: string | null = null
   /** Separate internal metadata listener; while bound (or a public base exists) the external one 404s `/i/`. */
@@ -231,7 +236,6 @@ export abstract class CanaryBrokerListenerBase {
   /** Persistent post-listen `error` sink: accept/recv faults are counted + logged, never uncaught. */
   protected readonly listenerErrors = new CanaryListenerErrorSink()
 
-  abstract relayProfile(): CanaryRelayProfile
   protected abstract appendHit(hit: CanaryHit, options?: { ipRateLimitChecked?: boolean }): void
   /** Run that minted `token`, or null for unknown tokens. */
   protected abstract mintedRunId(token: string): string | null
@@ -436,12 +440,6 @@ export abstract class CanaryBrokerListenerBase {
       dnsRunning: Boolean(this.dnsSocket),
       dnsHost: this.dnsBoundHost,
       dnsPort: this.dnsBoundPort,
-      publicProfileActive: this.publicProfileActive,
-      httpsRunning: Boolean(this.httpsServer),
-      httpsPort: this.httpsBoundPort,
-      dnsTcpRunning: Boolean(this.dnsTcpServer),
-      dnsTcpPort: this.dnsTcpBoundPort,
-      smtpRunning: this.smtpStarted,
       imdsRunning: Boolean(this.imdsServer),
       imdsPort: this.imdsBoundPort,
       imdsBaseUrl: this.imdsBaseUrl(),
@@ -558,23 +556,6 @@ export abstract class CanaryBrokerListenerBase {
     }
   }
 
-  /** Track an accepted DNS-TCP client: idle peers are destroyed, and stop() destroys the rest. */
-  protected trackDnsTcpClient(socket: NetSocket): void {
-    this.dnsTcpClients.add(socket)
-    socket.once('close', () => this.dnsTcpClients.delete(socket))
-    socket.setTimeout(DNS_TCP_CLIENT_IDLE_MS, () => socket.destroy())
-  }
-
-  async stopDnsTcpListener(): Promise<void> {
-    const server = this.dnsTcpServer
-    this.dnsTcpServer = undefined
-    this.dnsTcpBoundPort = null
-    for (const client of this.dnsTcpClients) client.destroy()
-    this.dnsTcpClients.clear()
-    if (!server) return
-    await new Promise<void>(resolve => server.close(() => resolve()))
-  }
-
   async stopDnsListener(): Promise<void> {
     const sock = this.dnsSocket
     this.dnsSocket = undefined
@@ -591,7 +572,7 @@ export abstract class CanaryBrokerListenerBase {
   }
 
   /**
-   * Shared HTTP/HTTPS callback handler. Bounds and redacts POST/webhook bodies (second-order
+   * Shared HTTP callback handler. Bounds and redacts POST/webhook bodies (second-order
    * and SSRF proofs often carry evidence in the payload) and forwards the hit to the durable
    * OOB relay for two-stage correlation.
    */
@@ -712,7 +693,6 @@ export abstract class CanaryBrokerListenerBase {
 
   async stopListener(): Promise<void> {
     await this.stopImdsListener()
-    await this.stopPublicProfile()
     await this.stopDnsListener()
     const srv = this.server
     this.server = undefined
@@ -722,57 +702,6 @@ export abstract class CanaryBrokerListenerBase {
     if (!srv) return
     srv.closeAllConnections?.()
     await new Promise<void>(resolve => srv.close(() => resolve()))
-  }
-
-  /** HTTP handler used by the public profile: ACME HTTP-01 hook first, then callbacks. */
-  protected publicHttpHandler(
-    profile: CanaryRelayProfile,
-  ): (req: IncomingMessage, res: ServerResponse) => void {
-    const callback = this.callbackHandler(profile.http.host)
-    const acme = profile.https.acme
-    if (!acme?.answerHttpChallenge) return callback
-    const prefix = (acme.httpChallengePath ?? '/.well-known/acme-challenge').replace(/\/+$/, '')
-    return (req: IncomingMessage, res: ServerResponse) => {
-      const path = req.url ?? '/'
-      if (path === prefix || path.startsWith(`${prefix}/`)) {
-        let answer: { status?: number; body: string; contentType?: string } | null = null
-        try {
-          answer = acme.answerHttpChallenge?.(path) ?? null
-        } catch {
-          answer = null
-        }
-        if (answer) {
-          writeStaticCanaryResponse(
-            res,
-            answer.status ?? 200,
-            answer.body,
-            answer.contentType ?? TEXT,
-            { 'cache-control': 'no-store' },
-            req.method === 'HEAD',
-          )
-          return
-        }
-      }
-      callback(req, res)
-    }
-  }
-
-  async stopPublicProfile(): Promise<void> {
-    await this.stopHttpsListener()
-    await this.stopDnsTcpListener()
-    const provider = this.relayProfile().smtp.provider
-    if (this.smtpStarted && provider?.stop) await provider.stop()
-    this.smtpStarted = false
-    this.publicProfileActive = false
-  }
-
-  async stopHttpsListener(): Promise<void> {
-    const server = this.httpsServer
-    this.httpsServer = undefined
-    this.httpsBoundPort = null
-    if (!server) return
-    server.closeAllConnections?.()
-    await new Promise<void>(resolve => server.close(() => resolve()))
   }
 
   /** Backwards-compatible alias for stopListener(). */
