@@ -420,6 +420,54 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
       'probe itself carries it',
     )
   })
+
+  it('clean_twin_negative_control: omitted factLogSeq / sessionId fall back to the stricter legacy rule', () => {
+    // Each pair: the host-stamped shape is admitted (stamps prove order / jar), and the same shape from a non-host
+    // fixture that omits both stamps must reject (absence never weakens clean-twin rejection).
+    const strip = <T extends Over>({ factLogSeq: _f, sessionId: _s, ...rest }: T) => rest
+    const unstamped = (s: Shape): Shape => ({
+      ...s,
+      probe: strip(s.probe ?? {}),
+      transcript: s.transcript?.map(strip),
+      prior: s.prior?.map(strip),
+    })
+    const NOTE = 'note_Qw7Rt3Yp9k'
+    const r1 = ex('r1_write', 1, 'member_a', {
+      method: 'POST',
+      path: '/api/notes',
+      requestBody: { body: NOTE },
+      responseJson: { ok: true },
+      factLogSeq: 1,
+      sessionId: 'jar-1',
+    })
+    const ordered: Shape = {
+      probe: { factLogSeq: 9, sessionId: 'jar-1' },
+      transcript: [ownerRead(2, { mentions: [NOTE] }, { factLogSeq: 5, sessionId: 'jar-2' })],
+      prior: [r1],
+    }
+    const deniedHop = ex('jar_hop', 3, 'member_a', {
+      path: `/s/${INVITE}`,
+      status: 401,
+      responseHeaders: { ...JSON_HDR, 'set-cookie': 'csrf=9f8e7d; Path=/' },
+      responseJson: { error: 'authentication_required' },
+      factLogSeq: 6,
+      sessionId: 'jar-2',
+    })
+    const jarred: Shape = {
+      probe: { factLogSeq: 9, sessionId: 'jar-1' },
+      transcript: [fromCorpus('owner_read', 2, { factLogSeq: 5, sessionId: 'jar-3' }), deniedHop],
+    }
+    for (const [label, s] of [
+      ['fact-log ordered round-1 write', ordered],
+      ['other-jar denied Set-Cookie hop', jarred],
+    ] as const) {
+      assertConfirms(s, `${label} (stamped)`)
+      const legacy = unstamped(s)
+      for (const e of [legacy.probe!, ...(legacy.transcript ?? []), ...(legacy.prior ?? [])])
+        assert.ok(!('factLogSeq' in e) && !('sessionId' in e), `${label}: stamp not stripped`)
+      assertRejects(legacy, `${label} (unstamped)`)
+    }
+  })
 })
 
 describe('tenancy canary C53 K1: host-attested 128-bit formatted victim_seed', () => {

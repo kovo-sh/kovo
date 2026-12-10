@@ -3,7 +3,7 @@
 - Date: 2026-12-10
 - Branch: `agents/c53-w0-k1-tenancy-grants` (author commit `c538c6ac`, independent R3-05 review commit on top)
 - Scope: confirmation-kernel `victimIssuedHandle` and the formatted `victim_seed` admission in
-  `src/server/kernel/oracles/tenancy-canary.ts`, plus the `factLogSeq` / `sessionId` fields on `OracleExchangeLike`.
+  `src/server/kernel/oracles/tenancy-canary.ts`, plus the `factLogSeq` / `sessionId` host stamps on `TenancyCanaryExchange`.
 - Framing: defensive verification-kernel QA. A probe that carries a handle the victim tenant issued must reject with
   `intervening_share_or_grant` (`0` FP on clean twins).
 
@@ -26,3 +26,19 @@ Residuals:
 - No producer sets `factLogSeq` / `sessionId` yet, so ordering and jar scoping are inert until the host stamps them.
 - Handles that the victim issued before the window and that a victim read lists only after the redeeming hop are not
   vetoed by ordering. This matches the existing same-timeline rule.
+
+## Seam audit: `factLogSeq` / `sessionId` (AGENTS.md #8, R3-05 coverage)
+
+- The author commit put both stamps on the cross-oracle `OracleExchangeLike` (`tenancy-visibility.ts`). That edit is
+  type-only (emitted JS token-identical), so `check-kernel-review.ts` lists it under `typeOnlyEquivalentFiles` and it
+  can never be in `kernelFilesTouched`. `scripts/lib/merge-train-kernel-review.mts` counts only `kernelFilesTouched` +
+  `formatEquivalentFiles` as covered, so the train stopped the branch (`BLOCKED_KERNEL_REVIEW`).
+- Resolution: the stamps moved to `TenancyCanaryExchange` in `tenancy-canary.ts`, which is their only reader.
+  `tenancy-visibility.ts` is no longer in the diff.
+- They stay optional because non-host fixtures and other oracles omit them. Absence is fail-closed: without
+  `factLogSeq` on both sides, ordering uses the legacy timeline rule (cross-timeline pairs always count). Without
+  `sessionId` on the hop or probe, a hop's `Set-Cookie` counts in any jar. Both fallbacks only add vetoes. Pin:
+  `clean_twin_negative_control` in `tests/kernel-tenancy-issued-handle.test.ts`. The stamped twin is admitted and
+  the unstamped twin rejects. Each permissive fallback mutant makes it fail.
+- Follow-up (outside this lease): the train should also count `typeOnlyEquivalentFiles` as covered, matching
+  the checker, and a host wiring stream must stamp `factLogSeq` / `sessionId` in `toTenancyExchange` (R1).

@@ -99,7 +99,18 @@ export interface HostCanaryMintRecord {
   /** C53: host-minted 128-bit strict-field shape (no seed prefix); admits a formatted `victim_seed`. */
   readonly format?: 'slug' | 'uuid' | 'email'
 }
-export type TenancyCanaryExchange = WindowEvidenceExchange
+/**
+ * C53 host stamps, read only by `victimIssuedHandle`. Optional because non-host fixtures / oracles omit them; absence
+ * is fail-closed: it falls back to the legacy, stricter rule and never weakens clean-twin rejection.
+ * - `factLogSeq` absent on either side: same-timeline raw-seq order; cross-timeline pairs always count as redeemable.
+ * - `sessionId` absent on hop or probe: the hop's `Set-Cookie` counts as a redemption in any jar.
+ */
+export type TenancyCanaryExchange = WindowEvidenceExchange & {
+  /** Host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs). */
+  readonly factLogSeq?: number
+  /** Host cookie-jar / browser-session id the exchange ran in (scopes a denied hop's `Set-Cookie`). */
+  readonly sessionId?: string
+}
 export interface TenancyCanaryInput {
   readonly mode: TenancyCanaryMode
   readonly victimCanary: string
