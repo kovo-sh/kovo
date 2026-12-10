@@ -10,7 +10,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -162,10 +170,19 @@ describe('merge-stream.sh pending queue-lock holder', () => {
       KOVO_MERGE_LOCK_WAIT_SEC: '60',
       KOVO_TSC_CACHE_FILE: join(state, 'seed.tsbuildinfo'),
     }
-    for (const k of ['KOVO_GATE_FULL', 'KOVO_MERGE_LOCK_HELD', 'KOVO_MAIN_GUARD_OVERRIDE']) delete env[k]
+    for (const k of ['KOVO_GATE_FULL', 'KOVO_MERGE_LOCK_HELD', 'KOVO_MAIN_GUARD_OVERRIDE'])
+      delete env[k]
     const ms = spawn(
       'bash',
-      [MERGE_STREAM_SH, 'feat/x', '--base', 'main', '--skip-ci-check', '--skip-kernel-review', '--json'],
+      [
+        MERGE_STREAM_SH,
+        'feat/x',
+        '--base',
+        'main',
+        '--skip-ci-check',
+        '--skip-kernel-review',
+        '--json',
+      ],
       { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 },
     )
     const run = collect(ms)
@@ -174,18 +191,29 @@ describe('merge-stream.sh pending queue-lock holder', () => {
       for (const pid of pgrep(`merge-queue-lock ${lock}`)) spawnSync('kill', ['-9', pid])
     })
     assert.ok(
-      await waitFor(() => /waiting for merge lock \S+merge-queue\.lock/.test(run.out().stderr), 5_000),
+      await waitFor(
+        () => /waiting for merge lock \S+merge-queue\.lock/.test(run.out().stderr),
+        5_000,
+      ),
       `merge-stream reached the pending queue-lock wait\n${run.out().stderr}`,
     )
     const holders = pgrep(`merge-queue-lock ${lock}`)
     assert.equal(holders.length, 1, 'pending holder is running')
-    const flockWaiters = spawnSync('pgrep', ['-P', holders[0]!], { encoding: 'utf8' }).stdout.split('\n')
+    const flockWaiters = spawnSync('pgrep', ['-P', holders[0]!], { encoding: 'utf8' }).stdout.split(
+      '\n',
+    )
     const pending = [...holders, ...flockWaiters.filter(Boolean)].map(Number)
-    assert.ok(readdirSync(tmp).some(f => f.startsWith('kovo-queue-lock.')), 'handshake file exists')
+    assert.ok(
+      readdirSync(tmp).some(f => f.startsWith('kovo-queue-lock.')),
+      'handshake file exists',
+    )
 
     ms.kill('SIGTERM')
     await run.done
-    assert.ok(await waitFor(() => !pending.some(alive), 1_500), 'pending holder (and its flock) killed')
+    assert.ok(
+      await waitFor(() => !pending.some(alive), 1_500),
+      'pending holder (and its flock) killed',
+    )
     assert.deepEqual(
       readdirSync(tmp).filter(f => f.startsWith('kovo-queue-lock.')),
       [],
@@ -206,7 +234,11 @@ describe('opus review process groups', { concurrency: true }, () => {
     const root = tempRoot(t, 'kovo-opus-sigterm-')
     const repo = join(root, 'repo')
     const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      execFileSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
     execFileSync('git', ['init', '-q', '-b', 'main', repo])
     git('config', 'user.email', 'teardown-test@example.invalid')
     git('config', 'user.name', 'Teardown Tester')
@@ -225,12 +257,21 @@ describe('opus review process groups', { concurrency: true }, () => {
     delete env.KOVO_OPUS_REVIEW_CACHE_DIR
     const queue = join(root, 'queue.json')
     const args = [OPUS_REVIEW, '--base', base, '--cwd', repo, '--queue-file', queue, '--json']
-    const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 })
+    const child = spawn(process.execPath, args, {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 10_000,
+    })
     const run = collect(child)
     t.after(() => {
       if (existsSync(pidFile)) spawnSync('kill', ['-9', readFileSync(pidFile, 'utf8').trim()])
     })
-    assert.ok(await waitFor(() => readFileSync(pidFile, { flag: 'a+', encoding: 'utf8' }).trim() !== '', 5_000))
+    assert.ok(
+      await waitFor(
+        () => readFileSync(pidFile, { flag: 'a+', encoding: 'utf8' }).trim() !== '',
+        5_000,
+      ),
+    )
     const reviewer = Number(readFileSync(pidFile, 'utf8').trim())
     assert.ok(alive(reviewer))
     child.kill('SIGTERM')
@@ -263,6 +304,9 @@ describe('opus review process groups', { concurrency: true }, () => {
     assert.equal(r.reason, 'review process exceeded its timeout grace')
     assert.ok(Date.now() - started >= 500, 'waited the grace before SIGKILL')
     const grandchild = Number(readFileSync(pidFile, 'utf8'))
-    assert.ok(await waitFor(() => !alive(grandchild), 1_000), 'grandchild in the driver group killed')
+    assert.ok(
+      await waitFor(() => !alive(grandchild), 1_000),
+      'grandchild in the driver group killed',
+    )
   })
 })
