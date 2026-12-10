@@ -13,8 +13,7 @@
  */
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
-import { goRequestRead } from './sink-go-request-reads.ts'
-import { handlerBody, has, statementAt } from './sink-polyglot-families.ts'
+import { CHECK_SHAPE, handlerBody, requestRead, statementAt } from './sink-polyglot-families.ts'
 
 export type ScopeEmit = (
   k: 'unscoped_orm_access',
@@ -24,15 +23,6 @@ export type ScopeEmit = (
   why: string,
 ) => void
 
-/** Caller-controlled request accessors (Django / DRF; Go readers are the shared `sink-go-request-reads.ts` grammar). */
-const PY_SOURCES =
-  'request.data request.POST request.GET request.query_params request.FILES request.body'
-    .split(' ')
-    .concat(
-      'request.json request.args request.form request.values self.kwargs kwargs[ kwargs.get('.split(
-        ' ',
-      ),
-    )
 /** Go query / ORM calls whose arguments carry the lookup predicate or key. */
 const GO_LOOKUP =
   '.QueryRow( .QueryRowContext( .Query( .QueryContext( .Exec( .ExecContext( .Get( .Select('
@@ -49,8 +39,6 @@ const PY_PERMISSION_CALL =
 
 /** Python `def` / Go `func` (method) declaration name. */
 const DEF_NAME = /^\s*(?:async\s+)?(?:def|func)\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/
-/** A conditional / assertion line: where a tenant comparison can deny. */
-const CHECK_SHAPE = /^\s*(?:if|elif|assert|unless|raise)\b|[!=]=/
 const lhsNames = (l: string): string[] => {
   const m = /^\s*(?:var\s+)?([A-Za-z_][\w, ]*?)\s*(?::=|=)(?!=)/.exec(l)
   return m
@@ -77,8 +65,7 @@ function callerNames(body: readonly string[], py: boolean): Set<string> {
     if (!names.length) continue
     const rhs = l.slice(l.search(/:?=/))
     const fromCaller =
-      (py ? has(rhs, PY_SOURCES) : goRequestRead(rhs)) ||
-      dao.identifiersIn(rhs).some(id => out.has(id))
+      requestRead(rhs, py ? 'python' : 'go') || dao.identifiersIn(rhs).some(id => out.has(id))
     if (fromCaller) for (const n of names) out.add(n)
   }
   return out
