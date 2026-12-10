@@ -13,7 +13,7 @@
 import { DISPLAY_ACRONYMS, humanizeCategoryLabel, lookupVulnTaxonomy, resolveVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { fmtN, host } from '../format.ts'
 import type { Detail } from '../model.ts'
-import { isSensitiveHttpHeaderName, redactCredentialText, REDACTED } from '../../../secret-redaction.ts'
+import { isRedactionPlaceholder, isSensitiveHttpHeaderName, redactCredentialText, REDACTED } from '../../../secret-redaction.ts'
 
 // ---------------------------------------------------------------- tiny shape guards
 
@@ -133,14 +133,14 @@ export function receiptOracleId(proofReceipt: unknown): string | null {
 }
 
 const UPLOAD_REASON_RE = /\bunbounded\s+\S+\s+upload URL\b/i
-const XFF_REASON_RE = /X-Forwarded-For rate-limit bypass/i
 const COMPOSITE_REASON_RE = /^CompositeProofReceipt confirmed\b/
 
 export function classifyProofFamily(f: FindingLike, proofReceipt: unknown, hasCompositeChain: boolean): ProofFamily {
   const oracle = receiptOracleId(proofReceipt)
   const cat = (f.category ?? '').trim()
   if (oracle === 'signed_url_upload_policy' || cat === 'unrestricted_upload' || UPLOAD_REASON_RE.test(f.reason ?? '')) return 'upload_policy'
-  if (oracle === 'xff_ratelimit_bypass' || cat === 'rate_limit_bypass' || XFF_REASON_RE.test(f.reason ?? '')) return 'xff_ratelimit'
+  // Classified by oracle id or category only: the kernel's prose wording is not a contract.
+  if (oracle === 'xff_ratelimit_bypass' || cat === 'rate_limit_bypass') return 'xff_ratelimit'
   if (hasCompositeChain || COMPOSITE_REASON_RE.test((f.reason ?? '').trim())) return 'access_chain'
   return 'differential'
 }
@@ -448,13 +448,27 @@ function presentUnauthenticated(f: FindingLike, proofReceipt: unknown, steps: nu
 const CONTROL_ROLE_RE = /control|baseline|benign|negative|clean/i
 const VARIANT_ROLE_RE = /variant|attack|trigger|exploit|probe|positive|mutat|test/i
 
-/** True when `lastVerificationDiff.stepStatuses` carries a control-role step and a distinct second step with a status. */
-export function hasStepPair(diff: unknown): boolean {
+/**
+ * The control/variant step pair from `lastVerificationDiff.stepStatuses`: the first control-role step and
+ * the LAST distinct variant-role step (else the last other step), provided at least one carries a status.
+ * One picker for both the inspector's show-cells gate and the rendered Control | Variant cells.
+ */
+export function pickControlVariantSteps(diff: unknown): { control: Rec; variant: Rec } | null {
   const steps = Array.isArray(rec(diff)?.stepStatuses) ? (rec(diff)!.stepStatuses as unknown[]).map(rec).filter((s): s is Rec => Boolean(s)) : []
   const role = (s: Rec) => (typeof s.role === 'string' ? s.role : '')
   const control = steps.find(s => CONTROL_ROLE_RE.test(role(s)))
-  const variant = steps.find(s => s !== control && VARIANT_ROLE_RE.test(role(s))) ?? steps.find(s => s !== control)
-  return Boolean(control && variant && (num(control.status) !== null || num(variant.status) !== null))
+  const rest = steps.filter(s => s !== control).reverse()
+  const variant = rest.find(s => VARIANT_ROLE_RE.test(role(s))) ?? rest[0]
+  return control && variant && (num(control.status) !== null || num(variant.status) !== null) ? { control, variant } : null
+}
+
+/** True when `lastVerificationDiff.stepStatuses` carries a control-role step and a distinct second step with a status. */
+export const hasStepPair = (diff: unknown): boolean => pickControlVariantSteps(diff) !== null
+
+/** Receipt exchange ids from a proof receipt envelope (`{ receipt: { exchangeIds } }`), if any. */
+function receiptExchangeIds(proofReceipt: unknown): string[] {
+  const ids = rec(rec(proofReceipt)?.receipt)?.exchangeIds
+  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 }
 
 /**
@@ -464,9 +478,7 @@ export function hasStepPair(diff: unknown): boolean {
  */
 export function differentialExchangePair(proofReceipt: unknown, exchangeIds: readonly string[]): readonly [string, string] | null {
   if (NON_DIFFERENTIAL_ORACLES.has(receiptOracleId(proofReceipt) ?? '')) return null
-  const fromReceipt = Array.isArray(rec(rec(proofReceipt)?.receipt)?.exchangeIds)
-    ? (rec(rec(proofReceipt)?.receipt)!.exchangeIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0)
-    : []
+  const fromReceipt = receiptExchangeIds(proofReceipt)
   const ids = fromReceipt.length ? fromReceipt : exchangeIds
   return ids.length === 2 && ids[0] !== ids[1] ? [ids[0]!, ids[1]!] : null
 }
@@ -525,17 +537,12 @@ export function hopStatus(exchangeIds: readonly string[], statusOf: (id: string)
 
 export { REDACTED }
 
-/** Headers whose values are credentials, session material or request signatures; redacted unless explicitly revealed. */
-export const SENSITIVE_HEADER_NAMES: ReadonlySet<string> = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
-  'x-access-token', 'x-csrf-token', 'x-xsrf-token', 'x-amz-security-token', 'x-session-token', 'x-session-id', 'x-refresh-token',
-  'x-amz-signature', 'x-amz-credential', 'x-goog-signature', 'x-goog-credential',
-])
+/** Credential-named JSON / header keys beyond the canonical `SENSITIVE_HTTP_HEADER_RE` header table. */
 const SENSITIVE_KEY_RE = /(?:^|[_-])(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|session[_-]?id|credential|private[_-]?key)(?:$|[_-])/i
 
 export function isSensitiveHeader(name: string): boolean {
   const k = name.trim().toLowerCase()
-  return SENSITIVE_HEADER_NAMES.has(k) || SENSITIVE_KEY_RE.test(k) || isSensitiveHttpHeaderName(k)
+  return isSensitiveHttpHeaderName(k) || SENSITIVE_KEY_RE.test(k)
 }
 
 /**
@@ -576,7 +583,6 @@ const SECRET_QUERY_RE = /([?&;](?:x-goog-signature|x-goog-credential|x-amz-signa
 const HEADER_LINE_RE = /(^|['"])([ \t]*)([A-Za-z][A-Za-z0-9_-]{0,63})([ \t]*:[ \t]*)([^'"\n]*)/gm
 /** JSON / form fields named like credentials (`"password": "…"`, `"api_key":"…"`). */
 const SECRET_JSON_FIELD_RE = /("(?:[\w-]*?(?:password|passwd|secret|token|api[_-]?key|session[_-]?id|credential|private[_-]?key|authorization|cookie)[\w-]*)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi
-const PLACEHOLDER_RE = /^\[[^\]\n]{1,80}\]$/
 
 /**
  * Redact credential material from text that will leave Kovo (clipboard, prompts, tickets):
@@ -589,7 +595,7 @@ export function redactPromptText(text: string): string {
     .replace(HEADER_LINE_RE, (m, lead: string, sp: string, name: string, sep: string, value: string) => {
       if (!isSensitiveHeader(name)) return m
       const v = value.trim()
-      return v && !PLACEHOLDER_RE.test(v) ? `${lead}${sp}${name}${sep}${REDACTED}` : m
+      return v && !isRedactionPlaceholder(v) ? `${lead}${sp}${name}${sep}${REDACTED}` : m
     })
     .replace(SECRET_JSON_FIELD_RE, (_m, key: string) => `${key}"${REDACTED}"`)
     .replace(SECRET_QUERY_RE, (m, key: string) => (m.slice(key.length).startsWith('[') ? m : `${key}${REDACTED}`))
