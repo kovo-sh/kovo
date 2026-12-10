@@ -28,6 +28,10 @@
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
  *                         reaches `verifyFinding` / the `FindingSink`.
+ *   - Round custody   -> a proof round's first custody-stamped hop on an origin holds an `EXCLUSIVE_PROVE` quiesce lease
+ *                         (`seam.v9ProveRoundBroker`, C47-MWPI W1-S5); every later hop of that round session on the
+ *                         origin re-enters it (`workerId` + `leaseToken`), and round end releases the lease AND the
+ *                         round's broker session jar (`releaseRoundSessionJar`).
  */
 import type {
   ExploreScriptInput,
@@ -56,23 +60,26 @@ import { settleSingleHopProve } from '../../verify/coding-prove/prove-single-hop
 import {
   bindRecordedEvidence,
   createProveHostKernel,
-  NO_SESSION_JARS,
   type ProveEvidenceBinding,
+  type ProveSessionEnd,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
 import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { V9QuiesceHold } from '../live-egress.ts'
+import { brokerSessionHandle } from '../live-wire-body.ts'
 import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 
-/** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper. */
+/** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper + its held lease. */
 export type SeamProveSend = (
   persona: string,
   req: RuntimeHttpRequest,
   signal: AbortSignal,
   custody?: ProveExchangeStamper,
+  hold?: V9QuiesceHold,
 ) => Promise<RuntimeHttpResponse>
 
 export type SeamKernelPort = KovoScanRuntime['kernel'] & {
@@ -218,6 +225,99 @@ function reportSeamVerdict(
   )
 }
 
+/** One origin's round hold: the pending acquisition, then its settled lease (released synchronously at round end). */
+interface RoundHold {
+  readonly pending: Promise<V9QuiesceHold>
+  settled: V9QuiesceHold | null
+}
+
+/** A proof round's broker custody: the hold-carrying prove send + the round-end disposal the prove host calls. */
+export interface SeamRoundCustody {
+  readonly send: SeamProveSend
+  readonly endSession: ProveSessionEnd
+}
+
+/**
+ * Round custody over the run broker (`seam.v9ProveRoundBroker`). A custody-stamped (proof) hop opens its round
+ * session's `EXCLUSIVE_PROVE` hold on the hop origin; every later hop of that session on the origin (settlement,
+ * `kovo.defer` cleanups) carries the hold, so the round never waits on itself. `endSession` (after the host drained the
+ * round) releases each hold — its window's foreign mutations / uncertain epoch counted — and the round's session jar.
+ * Explore rounds carry no custody and hold nothing. A seam without the port is counted, never a silent hold.
+ */
+export function createSeamRoundCustody(
+  st: SeamKernelState,
+  proveSend: SeamProveSend,
+): SeamRoundCustody {
+  const port = st.seam.v9ProveRoundBroker ?? null
+  if (!port) {
+    st.bump('kernel.round_custody_unbound')
+    return { send: proveSend, endSession: () => st.bump('kernel.round_session_unreleased') }
+  }
+  const held = new Map<string, Map<string, RoundHold>>()
+  const holdFor = (session: string, origin: string, signal: AbortSignal): RoundHold => {
+    let origins = held.get(session)
+    if (!origins) held.set(session, (origins = new Map()))
+    const existing = origins.get(origin)
+    if (existing) return existing
+    st.bump('kernel.round_lease_requested')
+    const scope = { runId: st.runId, assignmentId: port.workerId, origin }
+    const pending = port.broker
+      .acquireQuiesceLease(scope, signal)
+      .then(leaseToken => (hold.settled = { workerId: port.workerId, leaseToken }))
+    const hold: RoundHold = { pending, settled: null }
+    origins.set(origin, hold)
+    return hold
+  }
+  const release = ({ leaseToken }: V9QuiesceHold): void => {
+    try {
+      const window = port.broker.releaseQuiesceLease(st.runId, leaseToken)
+      st.bump('kernel.round_lease_released')
+      if (window.foreignMutationsInWindow > 0)
+        st.bump('kernel.round_lease_foreign_mutations', window.foreignMutationsInWindow)
+      if (window.uncertainEpoch) st.bump('kernel.round_lease_uncertain_epoch')
+    } catch (err) {
+      // A torn-down run disposed its barrier (and the lease with it): counted + reported, never rethrown into the host.
+      st.bump('kernel.round_lease_release_failed')
+      st.seam.storage.event(
+        st.runId,
+        'kernel.round_lease_release_failed',
+        'Round lease not released',
+        {
+          error: err instanceof Error ? err.message : String(err),
+        },
+      )
+    }
+  }
+  const send: SeamProveSend = async (persona, req, signal, custody) => {
+    const session = req.session
+    const origin = URL.canParse(req.url) ? new URL(req.url).origin : null
+    const holding =
+      session !== undefined &&
+      origin !== null &&
+      (custody !== undefined || held.get(session)?.has(origin) === true)
+    if (!holding) return proveSend(persona, req, signal, custody)
+    const hold = await holdFor(session, origin, signal).pending
+    return proveSend(persona, req, signal, custody, hold)
+  }
+  const endSession: ProveSessionEnd = session => {
+    const origins = held.get(session)
+    held.delete(session)
+    for (const hold of origins?.values() ?? []) {
+      if (hold.settled) release(hold.settled)
+      else void hold.pending.then(release, () => st.bump('kernel.round_lease_unacquired'))
+    }
+    const jars = port.broker.releaseRoundSessionJar(st.runId, brokerSessionHandle(session))
+    st.bump('kernel.round_session_jars_released', jars)
+  }
+  return {
+    send: Object.assign(
+      send,
+      (proveSend as { byteBodies?: true }).byteBodies ? { byteBodies: true as const } : {},
+    ),
+    endSession,
+  }
+}
+
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly findingId: string }
@@ -239,10 +339,12 @@ export function createSeamKernelPort(
   const wsTransport = st.seam.v9WebSocketTransport ?? null
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
+  // Proof rounds hold their exclusive quiesce lease on the run broker; round end releases it + the round's jar.
+  const rounds = createSeamRoundCustody(st, proveSend)
   const recording: { send: CodingProveHostOptions['send']; evidence: ProveEvidenceBinding } =
     factLog
-      ? bindRecordedEvidence(factLog, proveSend)
-      : { send: proveSend, evidence: { kind: 'unbound', reason: 'seam_fact_log_absent' } }
+      ? bindRecordedEvidence(factLog, rounds.send)
+      : { send: rounds.send, evidence: { kind: 'unbound', reason: 'seam_fact_log_absent' } }
   // The port's one bound confirmation kernel (prove-host rounds and single-hop `prove` settle on it).
   const kernel = createProveHostKernel()
   const proveHost = createCodingProveHost({
@@ -252,9 +354,8 @@ export function createSeamKernelPort(
     send: recording.send,
     personas,
     evidence: recording.evidence,
-    // Round session jars live in (and are released by) the run broker.
     kernel,
-    endSession: NO_SESSION_JARS,
+    endSession: rounds.endSession,
     getRoleDenialWitnesses: ledger
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },

@@ -217,7 +217,10 @@ export interface ExecutionOptions extends ExecutionWallClockOptions {
    */
   floorRequestBudget?: number
   agentRequestBudget?: number
-  /** Optional explicit Phase-B worker concurrency override (takes precedence over dynamic AIMD). */
+  /**
+   * Optional explicit Phase-B worker concurrency override (takes precedence over dynamic AIMD); it also pins the live
+   * seam's Root Agent topology (`concurrencyTopology.explicitOverride`, `sessionSeamRunFields`).
+   */
   workerConcurrencyOverride?: number
   /**
    * Live v9 per-turn provider timeout overrides threaded to `composeRun`. Production factories (`execution()`, the CLI)
