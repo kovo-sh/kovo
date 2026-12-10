@@ -787,8 +787,10 @@ test('PanelErrorBoundary isolates panel crashes, offers Reload panel recovery, a
   assert.match(crashHtml, /Inspector panel \(finding:f-1\)/)
   assert.match(crashHtml, /Live updates and other panels remain active/)
   // Diagnostics ride StatePanel's collapsed details + shared copy (with visible failure state).
-  assert.match(crashHtml, /<pre data-copy="true">Panel: Inspector panel\nEntity: finding:f-1\nError: Cannot read properties of undefined/)
-  assert.match(crashHtml, /Stack:\nat FindingsInspector\nat PaneContent<\/pre>/)
+  assert.match(
+    crashHtml,
+    /<pre data-copy="true">Panel: Inspector panel\nEntity: finding:f-1\nError: Cannot read properties of undefined[^<]*\nStack:\nat FindingsInspector\nat PaneContent<\/pre>/,
+  )
   assert.match(crashHtml, /data-testid="panel-error-reload"[^>]*>Reload panel<\/button>/)
   assert.match(crashHtml, /data-testid="panel-error-close"[^>]*>Close panel<\/button>/)
 
