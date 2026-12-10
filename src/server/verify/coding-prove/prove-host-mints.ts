@@ -25,6 +25,7 @@ import {
   mintHostBooleanPair,
   type BooleanPairStyle,
   type HostMintedBooleanPair,
+  type SqlBooleanBreakout,
 } from '../../kernel/support/boolean-pair.ts'
 import type {
   ExpressionConstructFamily,
@@ -495,6 +496,27 @@ export function mintMathChallenge(
   return rec
 }
 
+const BOOLEAN_PAIR_MINT_USAGE =
+  'kovo.mint("booleanPair", { baseValue: "42", style?, param?, sqlBreakout?: { closeParens?, castType?, commentTail? } })'
+const SQL_BREAKOUT_KEYS: ReadonlySet<string> = new Set(['closeParens', 'castType', 'commentTail'])
+
+/** Shape-check the script-synthesized SQL breakout frame; the kernel mint is the one grammar authority (fails closed). */
+function booleanPairSqlBreakoutOf(raw: unknown): SqlBooleanBreakout | undefined {
+  if (raw === undefined) return undefined
+  const misuse = (problem: string) =>
+    new ProveSandboxApiMisuseError(
+      `kovo.mint("booleanPair"): sqlBreakout ${problem}`,
+      BOOLEAN_PAIR_MINT_USAGE,
+    )
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+    throw misuse('must be a plain object')
+  const entries = Object.entries(raw).filter(([, v]) => v !== undefined)
+  const unknownKeys = entries.map(([k]) => k).filter(k => !SQL_BREAKOUT_KEYS.has(k))
+  if (unknownKeys.length > 0) throw misuse(`has unknown key(s): ${unknownKeys.join(', ')}`)
+  if (entries.some(([, v]) => typeof v !== 'string')) throw misuse('values must be strings')
+  return Object.freeze(Object.fromEntries(entries)) as SqlBooleanBreakout
+}
+
 function mintBooleanPairRecord(
   core: ProveHostCore,
   state: RoundState,
@@ -503,13 +525,18 @@ function mintBooleanPairRecord(
     baseValue: string
     style?: BooleanPairStyle
     param?: string | null
+    sqlBreakout?: SqlBooleanBreakout
   },
 ): BooleanMintRecord {
   const style: BooleanPairStyle = opts.style ?? 'numeric'
   const boundOracle = {
     mintBooleanPair: (
       baseValue: string,
-      mintOpts?: { style?: BooleanPairStyle; param?: string | null },
+      mintOpts?: {
+        style?: BooleanPairStyle
+        param?: string | null
+        sqlBreakout?: SqlBooleanBreakout
+      },
     ) =>
       (challenge = state.oracle.mintBooleanPair(baseValue, {
         ...mintOpts,
@@ -522,6 +549,7 @@ function mintBooleanPairRecord(
     const candidate = mintHostBooleanPair(opts.baseValue, {
       style,
       ...(opts.param !== undefined ? { param: opts.param } : {}),
+      ...(opts.sqlBreakout !== undefined ? { sqlBreakout: opts.sqlBreakout } : {}),
       oracle: boundOracle,
     })
     if (!usedPlaintexts.has(candidate.trueValue) && !usedPlaintexts.has(candidate.falseValue)) {
@@ -696,10 +724,12 @@ export function roundMintApi(
       )
     }
     const param = typeof mintOpts?.param === 'string' ? mintOpts.param : null
+    const sqlBreakout = booleanPairSqlBreakoutOf(mintOpts?.sqlBreakout)
     const rec = mintBooleanPairRecord(core, state, usedPlaintexts, {
       baseValue,
       style,
       param,
+      ...(sqlBreakout !== undefined ? { sqlBreakout } : {}),
     })
     return structuredMint(
       kind,

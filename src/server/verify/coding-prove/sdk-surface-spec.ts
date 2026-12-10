@@ -83,12 +83,17 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.',
   },
   booleanPair: {
-    opts: `{ baseValue: string; style?: ${unionOf(ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>)}; param?: string }`,
+    opts:
+      `{ baseValue: string; style?: ${unionOf(ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>)}; param?: string; ` +
+      'sqlBreakout?: { closeParens?: string; castType?: string; commentTail?: string } }',
     optsRequired: true,
     returns:
       '{ readonly challengeId: string; readonly base: KovoMintHandle; readonly trueArm: KovoMintHandle; ' +
       'readonly falseArm: KovoMintHandle }',
-    doc: 'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries.',
+    doc:
+      'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries. ' +
+      '`sqlBreakout` host-frames the predicate after the base: `::castType`, then `closeParens` (only `)`), then ' +
+      '`commentTail` (`--`, `-- `, `#`, `/*` or empty); the frame is bound into the stamped challenge.',
   },
   booleanOperands: {
     opts: `{ format?: ${unionOf(Object.keys(BOOLEAN_OPERAND_FORMATS))} }`,
