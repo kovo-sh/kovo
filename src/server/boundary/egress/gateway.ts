@@ -35,6 +35,7 @@ import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import {
   classifyAddress,
@@ -126,6 +127,12 @@ export interface EgressPolicy {
    * RFC1918/ULA, metadata, and Docker control endpoints stay refused.
    */
   allowLoopbackOrigin?: (origin: string) => boolean
+  /**
+   * B5 rebind guard: under `allowLocalLab`, a DNS NAME resolving to loopback/private is admitted only when this returns
+   * `true` for the exact origin (or `allowedOrigins` lists it). Absent = deny: arbitrary third-party hostnames must
+   * resolve to public addresses, so a rebinding name can never reach localhost/LAN ports. IP literals are unaffected.
+   */
+  allowLocalLabOrigin?: (origin: string) => boolean
   /** Explicit denylist of hostnames or wildcard suffixes (`*.internal.example`). */
   deniedHosts?: readonly string[]
   /** Manual redirect following (default `false` — fail closed / return 3xx directly). */
@@ -246,6 +253,17 @@ function collectAllowedPortsFromPolicy(policy: EgressPolicy, scopePolicy?: Scope
   return ports
 }
 
+/** B5: a loopback proxy's local-lab grant = the caller's explicit grant OR a ScopePolicy `target`/`auth` origin. */
+function isLoopbackPolicyLocalLabGrant(
+  explicit: EgressPolicy['allowLocalLabOrigin'],
+  scopePolicy: ScopePolicy | undefined,
+  origin: string,
+): boolean {
+  if (explicit?.(origin) === true) return true
+  const role = scopePolicy ? defaultScopeEvaluator.originRole(scopePolicy, origin) : null
+  return role === 'target' || role === 'auth'
+}
+
 function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
   egress: EgressPolicy
   scopePolicy?: ScopePolicy
@@ -262,6 +280,7 @@ function resolveDynamicLoopbackPolicy(state: LoopbackProxyPolicy): {
       ...(state.allowedPrivateHosts ? { allowedPrivateHosts: state.allowedPrivateHosts } : {}),
       ...(state.allowedLoopbackOnlyHosts ? { allowedLoopbackOnlyHosts: state.allowedLoopbackOnlyHosts } : {}),
       ...(state.allowLoopbackOrigin ? { allowLoopbackOrigin: state.allowLoopbackOrigin } : {}),
+      allowLocalLabOrigin: origin => isLoopbackPolicyLocalLabGrant(state.allowLocalLabOrigin, scopePolicy, origin),
       ...(state.deniedHosts ? { deniedHosts: state.deniedHosts } : {}),
       ...(state.timeoutMs !== undefined ? { timeoutMs: state.timeoutMs } : {}),
       ...(state.maxResponseBytes !== undefined ? { maxResponseBytes: state.maxResponseBytes } : {}),

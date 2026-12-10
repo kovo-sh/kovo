@@ -96,6 +96,10 @@ function registerPooledContextPolicy(
       const grant = runtime.active ? runtime.activeGrant : undefined
       return grant ? isGrantedLoopbackOrigin(origin, o => grant.canRead(o)) : false
     },
+    allowLocalLabOrigin: origin => {
+      const grant = runtime.active ? runtime.activeGrant : undefined
+      return grant ? grant.canRead(origin) : false
+    },
     scopePolicy: () => runtime.activeGrant?.scopePolicy,
     allowConnectPort: (port, hostname) => {
       if (!runtime.active || !runtime.activeGrant) return false
