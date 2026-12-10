@@ -27,7 +27,7 @@ function withRelativeImportClosure(seeds: string[]): string[] {
     const rel = queue.shift() as string
     if (seen.has(rel)) continue
     seen.add(rel)
-    if (!/\.(mjs|js|ts)$/.test(rel)) continue
+    if (!/\.(mjs|mts|js|ts)$/.test(rel)) continue
     const text = readFileSync(join(REPO_ROOT, rel), 'utf8')
     for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
       const dep = join(dirname(rel), m[1])
