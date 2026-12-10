@@ -704,6 +704,7 @@
     "arch-kernel-race-v8-opus-bypass-fp",
     "arch-w4b1-kernel-registry-fp",
     "arch-w4p1-capability-mint-effect-fp",
+    "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "c8-fp-canonical-redirect-control-not-denial",
     "c8-fp-gone-410-control-not-denial",
     "c8-fp-r305-graphql-session-expired-peer-control-not-forbidden",

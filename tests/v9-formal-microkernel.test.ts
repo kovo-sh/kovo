@@ -201,6 +201,18 @@ test('@kernel V9-C1 baseline disclosure FP: foreign tenant markers inside denied
   assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(served)).holds, true)
 })
 
+test('@kernel V9-C1 baseline disclosure FP (R3-05): a denied own-tenant row never lifts the own-tenant-only veto', () => {
+  const rows = (id: string, served: Record<string, unknown>): E =>
+    ex(id, 'probe', 'POST', 200, '/api/v1/invoices/batch', { json: { results: [served, { id: 'inv_2', tenantId: 'org_a', error: 'archived' }] } })
+  const upstream = ex('u-dir', 'probe', 'GET', 200, '/api/v1/orgs/directory', { json: { orgs: [{ id: 'o_7', tenantId: 'org_b' }] } })
+  const own = evaluateBaselineDisclosureInvariant(disclosureInput(rows('t-own', { id: 'inv_1', amountCents: 5000 }), { upstreamEntries: [upstream] }))
+  assert.equal(own.ownTenantOnly, true, 'the denied own-tenant row keeps the terminal scoped to the attacker tenant')
+  assert.equal(own.holds, false, 'an upstream directory marker is not admitted as disclosure past the own-tenant veto')
+  // Clean twin: a served foreign row next to the denied own-tenant row still confirms.
+  const foreign = evaluateBaselineDisclosureInvariant(disclosureInput(rows('t-for', { id: 'inv_9', tenantId: 'org_b', amountCents: 9900 })))
+  assert.equal(foreign.holds, true)
+})
+
 test('@kernel V9-C1 baseline disclosure FP: an echoed role value never exempts an explicit directory write from the read-only veto', () => {
   const path = '/v1/directory/orgs/quanta'
   for (const role of ['owner', 'admin', 'billing_admin', 'editor']) {

@@ -489,12 +489,20 @@ export function analyzeCrossTenantTerminalEvidence(
   const canon = (t: string): string =>
     tenantAliases && Object.hasOwn(tenantAliases, t) ? tenantAliases[t]! : t
   const isStaticAsset = isStaticWebAssetEntry(termEx)
-  const jsonMarkers = extractTenantMarkers(termEx.step.json, termEx.step.body, true)
   const textMarkers =
     termEx.step.json === undefined && !isStaticAsset
       ? extractCsvOrKvTenantMarkers(termEx.step.body)
       : new Set<string>()
-  const allMarkers = new Set<string>([...jsonMarkers, ...textMarkers].map(canon))
+  // Veto scope (own-tenant-only / reflected) keeps denied rows: dropping an own-tenant denied row must never lift the
+  // own-tenant veto. Only served (non-denied) markers count as positive foreign evidence.
+  const markersOf = (skipDenied: boolean): Set<string> =>
+    new Set(
+      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied), ...textMarkers].map(
+        canon,
+      ),
+    )
+  const allMarkers = markersOf(false),
+    servedMarkers = markersOf(true)
   const rawToks = collectRequestTokensBySource(termEx),
     pathTokens = new Set<string>([...rawToks.pathTokens].map(canon)),
     queryAndBodyTokens = new Set<string>([...rawToks.queryAndBodyTokens].map(canon)),
@@ -537,7 +545,7 @@ export function analyzeCrossTenantTerminalEvidence(
     ...queryAndBodyTokens,
     ...headerTokens,
   ])
-  const nonReflected = new Set<string>([...allMarkers].filter(m => !strippedTokens.has(m)))
+  const nonReflected = new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
   const ownTenantOnly =
     allMarkers.size > 0 &&

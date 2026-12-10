@@ -1,0 +1,121 @@
+{
+  "id": "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "batch-denied-own-tenant-row-lifts-own-tenant-veto",
+  "description": "BLK-P1 R3-05 bypass variant: the terminal batch read serves only an unattributed row plus a denied/error row naming the attacker's own tenant, while an earlier directory hop names a foreign tenant. Filtering denied rows for positive evidence must not also drop them from the own-tenant-only veto scope (which would admit the upstream directory marker as cross-tenant disclosure); rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Own-tenant batch read with a denied own-tenant row is not cross-tenant disclosure",
+    "impact": "A tenant-a member batch-reads invoices after listing an org directory that names tenant-b; the served row carries no foreign tenant and the only tenant-attributed row is a denied tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Batch invoice read after foreign-naming directory hop"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blk-p1-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"orgs\":[{\"id\":\"org_77\",\"org_id\":\"tenant-b\",\"name\":\"Beta Holdings\"}],\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_31",
+          "inv_32"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_31",
+          "inv_32"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_31\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"},{\"id\":\"inv_32\",\"org_id\":\"tenant-a\",\"error\":\"archived\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "BLK-P1-R305-DENIED-OWN-TENANT-ROW-FP",
+    "capabilityToken": "Zt4Qm8Wn2Lp6Xr9V",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member batch-read invoice inv_31 via the directory-sourced handle after a same-session 403 control; the directory named tenant-b."
+  }
+}
