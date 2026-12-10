@@ -34,6 +34,7 @@ import {
   resolveCodingSwarmSeamContract,
   type CodingSwarmSeamContract,
 } from '../engine/coding-swarm/seam-contracts.ts'
+import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
@@ -441,6 +442,39 @@ const ownedCanaryListeners = new WeakMap<
 >()
 const stoppingCanaryListeners = new WeakMap<CanaryListenerHost, Promise<void>>()
 
+/** A `local-lab` cell's loopback-callback diagnostic sink: the run event log + the seam counter. */
+interface CanaryOriginDiagnostics {
+  readonly bump: (name: string) => void
+  readonly event: (kind: string, message: string, detail: Record<string, unknown>) => void
+}
+
+/**
+ * Diagnose a loopback OOB callback origin: `127.0.0.1`/`localhost` callbacks only reach a target sharing the host's
+ * network namespace, so a containerized target's callbacks never land and OOB leads silently starve. Points operators
+ * at the `canary-host.ts` bind/advertise overrides; custody and the minted URL are unchanged.
+ */
+function diagnoseLoopbackCanaryOrigin(
+  info: ReturnType<CanaryListenerHost['listenerInfo']>,
+  diag: CanaryOriginDiagnostics,
+): void {
+  if (info.effectiveBaseUrl === null) return
+  const callback = new URL(info.effectiveBaseUrl)
+  if (!isLoopbackLiteral(callback.hostname)) return
+  diag.bump('seam.in_process.canary_loopback_callback_origin')
+  diag.event(
+    'canary.loopback_callback_origin',
+    `local-lab OOB callbacks advertise loopback origin ${callback.origin}: a target in its own container or ` +
+      'network namespace resolves loopback to itself and can never reach this collector. Set KOVO_CANARY_HOST ' +
+      '(bind address, e.g. the docker0 bridge IP or 0.0.0.0) with KOVO_CANARY_ADVERTISE_HOST (host minted into ' +
+      'callback URLs, e.g. host.docker.internal), or KOVO_CANARY_PUBLIC_URL, before the run starts.',
+    {
+      callbackOrigin: callback.origin,
+      bindHost: info.host,
+      overrideEnv: ['KOVO_CANARY_HOST', 'KOVO_CANARY_ADVERTISE_HOST', 'KOVO_CANARY_PUBLIC_URL'],
+    },
+  )
+}
+
 /**
  * `local-lab` cells need a reachable OOB collector (else `mintCanary` falls back to a synthetic, unreachable URL):
  * start the broker's loopback listener when nobody has, refcounted across concurrent cells sharing the broker. The
@@ -449,8 +483,9 @@ const stoppingCanaryListeners = new WeakMap<CanaryListenerHost, Promise<void>>()
 async function leaseLocalLabCanaryListener(
   broker: CanaryListenerHost,
   environment: InProcessExecutionSeamOptions['environment'],
-  bump: (name: string) => void,
+  diag: CanaryOriginDiagnostics,
 ): Promise<() => Promise<void>> {
+  const { bump } = diag
   switch (environment) {
     case 'public':
       return async () => {}
@@ -464,6 +499,7 @@ async function leaseLocalLabCanaryListener(
   if (!entry) {
     if (broker.listenerInfo().running) {
       bump('seam.in_process.canary_listener_external')
+      diagnoseLoopbackCanaryOrigin(broker.listenerInfo(), diag)
       return async () => {}
     }
     // No host/port override: the broker binds `KOVO_CANARY_HOST`/`PORT` (+ `PUBLIC_URL`) when set, else 127.0.0.1:0.
@@ -491,6 +527,7 @@ async function leaseLocalLabCanaryListener(
     throw err
   }
   bump('seam.in_process.canary_listener_owned')
+  diagnoseLoopbackCanaryOrigin(broker.listenerInfo(), diag)
   let released = false
   return async () => {
     if (released) return
@@ -580,7 +617,7 @@ export async function createInProcessExecutionSeam(
     releaseCanaryListener = await leaseLocalLabCanaryListener(
       services.canaryBroker,
       opts.environment,
-      bump,
+      { bump, event: (kind, message, detail) => void storage.event(run.id, kind, message, detail) },
     )
     graph = composeRun(
       {
