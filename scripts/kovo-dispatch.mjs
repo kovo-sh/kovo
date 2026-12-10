@@ -52,6 +52,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { ensureKovoTmpEnv, KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { JOB_WORKTREE_ARG, jobWorktreeShellLine } from './lib/pool-remote-worktree.mts'
+import { ANTHROPIC_ENV_FILE, POST_JOB_KIND } from './lib/post-job-placement.mts'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
@@ -119,13 +120,13 @@ export const DEFAULT_MODE = 'implement'
 export const POOL_CHOICES = Object.freeze(['auto', 'local', 'remote'])
 export const JOB_KIND = 'coding-worker'
 /** Claude-backed pool job kinds a dispatch may declare (`--job-kind`); `--target-mirror` audits default to code-audit. */
-export const DISPATCH_JOB_KINDS = Object.freeze(Object.keys(JOB_PROFILES).filter((k) => JOB_PROFILES[k].requiresClaude))
+const dispatchKind = (k) => JOB_PROFILES[k].requiresClaude && k !== POST_JOB_KIND.session // job-done places post-job sessions
+export const DISPATCH_JOB_KINDS = Object.freeze(Object.keys(JOB_PROFILES).filter(dispatchKind))
 /** worker-exec relays a research handoff record (written outside the repo) through the job log on this line. */
 export const RESEARCH_HANDOFF_MARKER = '[kovo-dispatch] RESEARCH_HANDOFF b64='
 export const BRANCH_PREFIX = 'agents/'
 /** Prompts travel inside the job command (one SSH argv string; Linux MAX_ARG_STRLEN = 128 KiB). */
 export const MAX_PROMPT_BYTES = 48 * 1024
-export const ANTHROPIC_ENV_FILE = '$HOME/.config/kovo/anthropic-env.sh'
 /** run-batch waits this long for job-done hooks (serialized merges) before printing the batch summary. */
 export const HOOK_DRAIN_MS = MERGE_LOCK_TIMEOUT_MS
 export { withMergeLock } from './lib/kovo-dispatch-results.mjs'
@@ -1136,7 +1137,7 @@ async function executePlan(plan, opts, deps) {
     plan.jobs.map((j) => [
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
-        autoMerge: Boolean(j.autoMerge),
+        autoMerge: Boolean(j.autoMerge), postJobPool: plan.pool, // post-job review / gate placement (--pool local pins)
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
