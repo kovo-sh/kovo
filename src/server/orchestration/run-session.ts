@@ -56,7 +56,10 @@ import {
   type PersonaObjectLedger,
 } from '../engine/persona-object-ledger.ts'
 import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
-import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
+import {
+  LiveRoleDenialLedger,
+  personaCustodyIdentifiers,
+} from '../engine/live-role-denial-ledger.ts'
 import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { closeRunSession } from './run-session-close.ts'
@@ -241,7 +244,11 @@ export function openRunSession(
   const emitTenantHeaders = createTenantHeaderEmitter(graph, run.id, assignment.id, personaLedger)
   emitTenantHeaders()
   const autorizeDossiers: AutorizeAnomalyDossier[] = []
-  const liveRoleDenialLedger = new LiveRoleDenialLedger({ count: name => trace.count(name) })
+  const liveRoleDenialLedger = new LiveRoleDenialLedger({
+    count: name => trace.count(name),
+    // C50: the run's vault personas are the one custody source for every ledger recording path.
+    custodyOf: credKey => personaCustodyIdentifiers(personas.get(credKey)),
+  })
   const coverage = createV9CoverageLedger(graph, run, assignment.id)
   const findingSink = graph.findingSink.bind({
     assignment,

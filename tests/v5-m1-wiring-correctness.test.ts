@@ -3,7 +3,7 @@
  *
  * Covers plans/v5.md M1.1–M1.5 as owned by the m1-core stream:
  *   1.1 storage/session/csrfBind/authMutation/traceId/runId/assignmentId wiring in Execution
- *   1.2 second-order canary minting + multi-surface tracking + bounded callback capture
+ *   1.2 bounded, redacted OOB callback capture
  *   1.3 dedupe extractors for all ReplaySpec kinds and `(method, primary param)` fingerprints
  *   1.4 retired: keyword specialist routing deleted (Purge #3 Lens 13); steps carry structured specialistProfile
  *   1.5 enriched InlineVerifyFeedback + bounded Phase-3 refinement eligibility
@@ -22,7 +22,6 @@ import type { Finding } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   CanaryBroker,
-  scanSecondOrderMarkers,
 } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   checkStructuralDuplicate,
@@ -203,111 +202,6 @@ async function seedRunWithWorker(storage: Store) {
   })
   return { runId, run, asset, worker }
 }
-
-function countSecondOrderSurfaceFacts(storage: Store, runId: string, marker: string): number {
-  return storage.listFacts(runId, { includeTainted: true, limit: 500 })
-    .filter(f => (f.kind as string) === 'second_order_surface' && String(f.data?.marker ?? '') === marker).length
-}
-
-test('M1.2: minted second-order canaries survive self-echo and keep tracking later surfaces', async (t) => {
-  const storage = makeStore(t)
-  const { runId, worker } = await seedRunWithWorker(storage)
-  const broker = new CanaryBroker({ storage })
-  const origin = 'http://127.0.0.1:9'
-  const minted = broker.mintSecondOrderCanary({
-    runId,
-    assignmentId: worker.id,
-    injectedOrigin: origin,
-    injectedEndpoint: '/profile',
-    injectedParam: 'bio',
-    injectedPersona: 'user_a',
-    storage,
-  })
-  assert.match(minted.marker, /^gn2o_[a-f0-9]{8}$/)
-  assert.ok(minted.httpUrl.includes(minted.marker))
-  assert.ok(minted.dnsHost.startsWith(`${minted.marker}.`))
-  assert.ok(minted.id)
-
-  // 1) Benign self-echo by the injecting persona on the injecting route: never a surface.
-  const self = scanSecondOrderMarkers({
-    text: `{"bio":"${minted.marker}"}`,
-    runId,
-    assignmentId: worker.id,
-    origin,
-    endpoint: '/profile',
-    persona: 'user_a',
-    mediaType: 'application/json',
-    storage,
-  })
-  assert.deepEqual(self, [])
-  assert.equal(countSecondOrderSurfaceFacts(storage, runId, minted.marker), 0)
-  assert.equal(storage.listSecondOrderCanaries(runId)[0].status, 'planted')
-
-  // 2) Early benign cross-endpoint JSON echo surfaces once.
-  scanSecondOrderMarkers({
-    text: `{"echo":"${minted.marker}"}`,
-    runId,
-    assignmentId: worker.id,
-    origin,
-    endpoint: '/api/echo',
-    persona: 'user_b',
-    mediaType: 'application/json',
-    exchangeId: 'ex-echo',
-    storage,
-  })
-  assert.equal(countSecondOrderSurfaceFacts(storage, runId, minted.marker), 1)
-  assert.equal(storage.listSecondOrderCanaries(runId)[0].status, 'surfaced')
-
-  // 3) The regression: a later admin HTML render MUST still be detected after the row moved to
-  //    `surfaced` (the old implementation only scanned status='planted').
-  const adminHtml = scanSecondOrderMarkers({
-    text: `<table><tr><td>${minted.marker}</td></tr></table>`,
-    runId,
-    assignmentId: worker.id,
-    origin,
-    endpoint: '/admin/users',
-    persona: 'admin',
-    mediaType: 'text/html',
-    exchangeId: 'ex-admin',
-    storage,
-  })
-  assert.equal(adminHtml.length, 1)
-  assert.equal(countSecondOrderSurfaceFacts(storage, runId, minted.marker), 2)
-  const surfaceFacts = storage.listFacts(runId, { includeTainted: true, limit: 500 })
-    .filter(f => (f.kind as string) === 'second_order_surface')
-  const adminFact = surfaceFacts.find(f => f.data?.surfacedEndpoint === '/admin/users')!
-  assert.ok(adminFact)
-  assert.equal(adminFact.data?.crossPersona, true)
-  assert.equal(adminFact.data?.surfacedMediaType, 'text/html')
-  const surfaces = adminFact.data?.surfaces as Array<Record<string, unknown>>
-  assert.ok(Array.isArray(surfaces) && surfaces.length === 2, 'aggregated surfaces array must retain both hits')
-
-  // 4) Re-observing the same surface is idempotent.
-  const repeat = scanSecondOrderMarkers({
-    text: `<p>${minted.marker}</p>`,
-    runId,
-    assignmentId: worker.id,
-    origin,
-    endpoint: '/admin/users',
-    persona: 'admin',
-    mediaType: 'text/html',
-    storage,
-  })
-  assert.deepEqual(repeat, [])
-  assert.equal(countSecondOrderSurfaceFacts(storage, runId, minted.marker), 2)
-
-  // 5) A marker that was never minted for this run is ignored.
-  const unknown = scanSecondOrderMarkers({
-    text: 'gn2o_00000000',
-    runId,
-    assignmentId: worker.id,
-    origin,
-    endpoint: '/admin/users',
-    persona: 'admin',
-    storage,
-  })
-  assert.deepEqual(unknown, [])
-})
 
 test('M1.2: OOB callback bodies are captured bounded and redacted', async (t) => {
   const storage = makeStore(t)

@@ -23,22 +23,29 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 - Non-kernel Opus review is post-merge (`POSTMERGE-REVIEW-*: a`); open P0s get a single-owner fix-forward and block
   releases (`check-post-merge-review --fail-on-open`).
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.
+- No silent failure: every background action (dispatch, consumer, review, heal) must confirm it started; every failure
+  must land in a ledger that `merge-queue-daemon.mjs --status` reports; never pipe a check's exit code through
+  `tail`/`head`; kill processes by `pid`, never `pkill -f`.
 
 ## 1. SLOs (measured, not guessed)
 
 Source of truth: `~/.config/kovo/merge-train-queue.json`, `merge-logs/`, `post-merge-reviews.jsonl`.
 Baseline 2026-12-10 (24h): 336 landed, enqueue→land p50 2.6 min / p90 21.2 min, 324/336 first-try.
 
-| SLO | Target |
-| --- | --- |
-| enqueue→land p50 / p90 | ≤ 2 min / ≤ 5 min |
-| first-try land rate | ≥ 97% |
-| main-red minutes / day | 0 (any red → fix-forward ≤ 15 min) |
-| failed entry with no live owner | 0 for > 3 min (orphan sweeper) |
-| post-merge P0 open age | ≤ 60 min |
-| gate wall time p50 | ≤ 60 s |
+| SLO                             | Target                             |
+| ------------------------------- | ---------------------------------- |
+| enqueue→land p50 / p90          | ≤ 2 min / ≤ 5 min                  |
+| first-try land rate             | ≥ 97%                              |
+| main-red minutes / day          | 0 (any red → fix-forward ≤ 15 min) |
+| failed entry with no live owner | 0 for > 3 min (orphan sweeper)     |
+| post-merge P0 open age          | claim ≤ 3 min, resolve ≤ 60 min    |
+| gate wall time p50              | ≤ 60 s                             |
 
-Publish them on the merge-train dashboard artifact (live, refreshed from the queue); report only on breach.
+Publish them on the merge-train dashboard artifact (live, refreshed from the queue); stay silent when green, report on breach.
+
+- **Breach → card (same turn):** whenever Merge Ops sees an SLO breach — enqueue→land p50 `> 2 min` or p90 `> 5 min`, gate p50 `> 60 s`, any main-red minute, any unowned failure older than `3 min`, or a post-merge P0 open longer than `60 min` — it **must** post a `<pino-action>` proposal card in the same turn (not just log or narrate the breach).
+- **Monitor contract:** the monitor emits `SLO_BREACH <targets> SLO landed=N p50=..m p90=..m gate_p50=..s` on state change and hourly while a breach persists; `SLO_OK` follows recovery, and `STANDING_CONSUMER_DOWN` fires if the systemd consumer `kovo-merge-queue-daemon.service` stops.
+- **Post-merge P0 single-owner claim (`≤ 3 min`):** an open post-merge P0 must be claimed by a single fix-forward owner within `3 min` (not merely surfaced as an alert) and resolved within `≤ 60 min`.
 
 ## 2. Operate loop (every tick)
 

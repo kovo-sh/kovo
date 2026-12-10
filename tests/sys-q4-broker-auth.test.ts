@@ -9,7 +9,7 @@
  *     while untouched Vault cookies stay intact and post-reauth / fresher Vault refreshes
  *     immediately supersede older jar entries.
  *  3. Multi-origin `storageByOrigin` isolation & per-origin attachment resolution across
- *     `importStorageState()`, `importHar()`, `buildImportedBundle()`, `buildSessionFromBrowserBundle()`,
+ *     `buildImportedBundle()` (imported-adapter primitive), `buildSessionFromBrowserBundle()`,
  *     `frameForSessionOrigin()`, `buildPersonaHeader()`, and `buildPersonaBrowserAttachment()`
  *     (zero cross-origin key clobbering, zero `origins[0]` collapse, full secret scrubbing).
  *  4. Provenance-bound ephemeral credential channel: admits signed/opaque Bearer tokens whose
@@ -30,7 +30,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { importHar, importStorageState } from '../src/server/boundary/auth/persona-auth.ts'
+import { buildImportedBundle } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { fingerprintLoginShell } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   buildPersonaBrowserAttachment,
@@ -530,30 +530,20 @@ test('Q4.2b: HTTP/2 first-rotation Set-Cookie wins immediately without clobberin
 // 3. Multi-origin storageByOrigin isolation & per-origin header resolution
 // ============================================================================
 
-test('Q4.3: importStorageState, importHar, and buildSessionFromBrowserBundle isolate storageByOrigin & per-origin headers', async t => {
-  // (a) Multi-origin Playwright storageState with colliding `token` & `access_token` keys
-  const imported = importStorageState({
+test('Q4.3: buildImportedBundle and buildSessionFromBrowserBundle isolate storageByOrigin & per-origin headers', async t => {
+  // (a) Multi-origin imported state with colliding `token` & `access_token` keys
+  const imported = buildImportedBundle({
     cookies: [
       { name: 'app_sid', value: 'app_cookie_secret_111111', domain: 'app.q4test.example', path: '/', httpOnly: true, secure: true },
       { name: 'api_sid', value: 'api_cookie_secret_222222', domain: 'api.q4test.example', path: '/', httpOnly: true, secure: true },
     ],
-    origins: [
-      {
-        origin: APP_ORIGIN,
-        localStorage: [
-          { name: 'token', value: 'app_local_token_secret_aaaa' },
-          { name: 'access_token', value: 'app_access_secret_1111' },
-        ],
-      },
-      {
-        origin: API_ORIGIN,
-        localStorage: [
-          { name: 'token', value: 'api_local_token_secret_bbbb' },
-          { name: 'access_token', value: 'api_access_secret_2222' },
-        ],
-      },
-    ],
-  }, [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN])
+    headersByOrigin: new Map(),
+    storageByOrigin: new Map([
+      [APP_ORIGIN, { localStorage: { token: 'app_local_token_secret_aaaa', access_token: 'app_access_secret_1111' } }],
+      [API_ORIGIN, { localStorage: { token: 'api_local_token_secret_bbbb', access_token: 'api_access_secret_2222' } }],
+    ]),
+    allowlist: [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN],
+  })
 
   const bundle = imported.session.bundle!
   assert.ok(bundle.storageByOrigin, 'bundle must preserve per-origin storageByOrigin')
@@ -583,30 +573,19 @@ test('Q4.3: importStorageState, importHar, and buildSessionFromBrowserBundle iso
   assert.ok(secrets.includes('app_access_secret_1111'))
   assert.ok(secrets.includes('api_access_secret_2222'))
 
-  // (b) Multi-origin HAR where origins[0] has only cookies while origins[1] (api) has Authorization + tenant header
-  const har = importHar({
-    log: {
-      entries: [
-        {
-          request: {
-            url: `${APP_ORIGIN}/dashboard`,
-            headers: [{ name: 'X-Tenant-Id', value: 'tenant-app' }],
-            cookies: [{ name: 'app_sid', value: 'har_app_cookie_111111', domain: 'app.q4test.example', path: '/' }],
-          },
-        },
-        {
-          request: {
-            url: `${API_ORIGIN}/v1/items`,
-            headers: [
-              { name: 'Authorization', value: 'Bearer har_api_bearer_token_999999' },
-              { name: 'X-Tenant-Id', value: 'tenant-api' },
-            ],
-            cookies: [{ name: 'api_sid', value: 'har_api_cookie_222222', domain: 'api.q4test.example', path: '/' }],
-          },
-        },
-      ],
-    },
-  }, [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN])
+  // (b) Multi-origin import where origins[0] has only cookies while origins[1] (api) has Authorization + tenant header
+  const har = buildImportedBundle({
+    cookies: [
+      { name: 'app_sid', value: 'har_app_cookie_111111', domain: 'app.q4test.example', path: '/' },
+      { name: 'api_sid', value: 'har_api_cookie_222222', domain: 'api.q4test.example', path: '/' },
+    ],
+    headersByOrigin: new Map<string, Record<string, string>>([
+      [APP_ORIGIN, { 'X-Tenant-Id': 'tenant-app' }],
+      [API_ORIGIN, { Authorization: 'Bearer har_api_bearer_token_999999', 'X-Tenant-Id': 'tenant-api' }],
+    ]),
+    storageByOrigin: new Map(),
+    allowlist: [APP_ORIGIN, API_ORIGIN, OTHER_ORIGIN],
+  })
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-q4-har-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

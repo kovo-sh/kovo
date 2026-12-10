@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { gatePersonaAuthCell } from '../scripts/lib/arena-persona-liveness.ts'
-import type { RuntimePersonaWire } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { ArenaPersonaWire } from '../scripts/lib/arena-cell-runtime.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ARENA = join(ROOT, 'scripts', 'arena-race.ts')
@@ -68,18 +68,18 @@ async function listenTarget(): Promise<{ url: string; hits: () => number }> {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits: () => hits }
 }
 
-const bearer = (token: string): RuntimePersonaWire => ({
+const bearer = (token: string): ArenaPersonaWire => ({
   headers: { authorization: `Bearer ${token}` },
   tenant: 't1',
   role: 'member',
 })
-const session = (value: string): RuntimePersonaWire => ({ cookies: { session: value } })
+const session = (value: string): ArenaPersonaWire => ({ cookies: { session: value } })
 const STEP = { engineId: 'eng', target: 'app', role: 'app' as const, budgetUsd: 1 }
 
 async function gate(o: {
   readonly baseUrl: string
   readonly checkPath: string | null
-  readonly personas: () => Readonly<Record<string, RuntimePersonaWire>>
+  readonly personas: () => Readonly<Record<string, ArenaPersonaWire>>
 }) {
   const notes: string[] = []
   const cell = await gatePersonaAuthCell({

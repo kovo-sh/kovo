@@ -11,7 +11,6 @@ import type { Http2Server } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import * as gateway from '../src/server/boundary/egress/gateway.ts'
-import * as egressIndex from '../src/server/boundary/egress/index.ts'
 import { killSwitchAwareEgressError } from '../src/server/boundary/egress/gateway-headers.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 
@@ -67,20 +66,13 @@ describe('egress gateway facade surface', () => {
     assert.deepEqual(Object.keys(gateway).sort(), FACADE_RUNTIME_EXPORTS)
   })
 
-  test('EgressGateway namespace and boundary index re-export the facade functions by identity', () => {
+  test('EgressGateway namespace re-exports the facade functions by identity', () => {
     assert.equal(gateway.EgressGateway.egressFetch, gateway.egressFetch)
     assert.equal(gateway.EgressGateway.egressFetchStream, gateway.egressFetchStream)
     assert.equal(gateway.EgressGateway.egressRawHttp1, gateway.egressRawHttp1)
     assert.equal(gateway.EgressGateway.egressHttp2, gateway.egressHttp2)
     assert.equal(gateway.EgressGateway.createLoopbackProxy, gateway.createLoopbackProxy)
     assert.equal(gateway.EgressGateway.resolveAndValidateHost, gateway.resolveAndValidateHost)
-    for (const name of FACADE_RUNTIME_EXPORTS) {
-      assert.equal(
-        (egressIndex as Record<string, unknown>)[name],
-        (gateway as Record<string, unknown>)[name],
-        name,
-      )
-    }
   })
 })
 

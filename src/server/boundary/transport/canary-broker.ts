@@ -8,9 +8,8 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import type { RemoteInfo } from 'node:dgram'
 import { once } from 'node:events'
-import { createServer as createHttpsServer } from 'node:https'
-import { createServer as createTcpServer, isIP } from 'node:net'
-import { canaryOobRelayOptions, loadCanaryTlsMaterial } from './canary-broker-relay.ts'
+import { isIP } from 'node:net'
+import { canaryOobRelayOptions } from './canary-broker-relay.ts'
 import type {
   CanaryRelayOptions,
   OobAwaitOptions,
@@ -20,7 +19,6 @@ import type {
   OobCorrelateOptions,
   OobDnsProvider,
   OobPromotion,
-  OobPublicRelayConfig,
   OobQuotaTelemetry,
   OobRecordResult,
   OobRelay,
@@ -30,7 +28,6 @@ import type {
   OobSubscriptionInput,
   OobUnsubscribeRunResult,
 } from './canary-broker-relay.ts'
-import { createSecondOrderSurfaceIndex } from './canary-broker-surfaces.ts'
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
@@ -42,11 +39,7 @@ import { detailToCanaryHit } from './canary-broker-callback.ts'
 import { CanaryBrokerLedgerBase } from './canary-broker-ledger.ts'
 import {
   CANARY_BUSY_RETRY,
-  canaryDegradation,
-  promoteSecondOrderScan,
   reportCanaryStageFailure,
-  secondOrderOutboxes,
-  secondOrderScanFromPayload,
   toCorruptPayloadError,
 } from './canary-broker-second-order.ts'
 import type {
@@ -55,12 +48,7 @@ import type {
   CanaryHit,
   CanaryListenerInfo,
   CanaryListenerOptions,
-  CanaryOutboxPort,
-  CanaryPublicListenerOptions,
   MintedCanary,
-  OutboxDrainReport,
-  ScanSecondOrderInput,
-  SecondOrderCanaryRecord,
   SecondOrderStore,
 } from './canary-broker-types.ts'
 
@@ -71,23 +59,11 @@ export type {
   CanaryImdsListenerOptions,
   CanaryListenerInfo,
   CanaryListenerOptions,
-  CanaryOutboxEntryLike,
-  CanaryOutboxPort,
-  CanaryPublicListenerOptions,
   MintedCanary,
   MintedSecondOrderCanary,
-  ScanSecondOrderInput,
   SecondOrderCanaryRecord,
   SecondOrderStore,
-  SecondOrderSurface,
 } from './canary-broker-types.ts'
-
-/** Secondary runId -> canaryIds index so `unsubscribeRun(runId)` evicts observed surfaces cleanly. */
-const observedSecondOrderByRun = new Map<string, Set<string>>()
-const observedSurfaceTracker = createSecondOrderSurfaceIndex(observedSecondOrderByRun)
-/** Evict all in-memory second-order surface entries owned by `runId`. */
-export function evictSecondOrderSurfacesForRun(runId: string): number { return observedSurfaceTracker.evictRun(runId) }
-export function scanSecondOrderMarkers(input: ScanSecondOrderInput): SecondOrderCanaryRecord[] { return observedSurfaceTracker.scan(input) }
 
 /** Full storage facade: boundary slice plus the second-order canary ledger (`Store` satisfies both). */
 type Store = BoundaryStore & SecondOrderStore
@@ -128,27 +104,14 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   protected readonly defaultStorage: Store | SecondOrderStore | undefined
   protected readonly now: () => number
   protected readonly oobRelayInstance: OobRelay
-  private readonly publicProfileConfig: OobPublicRelayConfig | undefined
-  private activeRelayProfile?: OobRelayProfile
-  protected readonly outbox: CanaryOutboxPort | null
-  private lastRecovery: StageResult<OutboxDrainReport> | null = null
 
   constructor(options: CanaryRelayOptions & {
     storage?: Store | SecondOrderStore
-    /**
-     * C8-S5 durable canary outbox (e.g. `new SqliteCanaryOutbox(store.client)`). When set, every inbound
-     * OOB callback / second-order sighting is persisted as `observed` before promotion, and observed
-     * entries left by a crash are re-promoted on construction (`recoverOnStart`, default true).
-     */
-    outbox?: CanaryOutboxPort
-    recoverOutboxOnStart?: boolean
     dnsDomain?: string
   } = {}) {
     super()
     this.defaultStorage = options.storage
-    this.outbox = options.outbox ?? null
     this.now = options.now ?? (() => Date.now())
-    this.publicProfileConfig = options.publicProfile
     this.publicBaseUrl = oobRelayModulePort().normalizePublicBaseUrl(
       process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
@@ -160,40 +123,12 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const { OobRelay } = oobRelayModulePort()
       this.oobRelayInstance = new OobRelay(canaryOobRelayOptions(options, directory))
     }
-    if (this.outbox && this.defaultStorage) secondOrderOutboxes.set(this.defaultStorage, this.outbox)
-    if (this.outbox && options.recoverOutboxOnStart !== false) this.recoverOutbox()
   }
 
   /**
-   * Re-promote every `observed` outbox entry (crash/restart recovery, or a manual retry after a
-   * transient fault). Returns a `fault` only when the outbox itself cannot be read.
-   */
-  recoverOutbox(options: { runId?: string; limit?: number } = {}): StageResult<OutboxDrainReport> {
-    if (!this.outbox) return stageOk('canary.outbox_recover', { scanned: 0, promoted: 0, failed: 0, deadLettered: 0 })
-    const storage = this.defaultStorage
-    const result = this.outbox.drain(entry => {
-      if (entry.kind === 'oob_callback') return this.promoteOobPayload(entry.payload, storage)
-      if (!storage) return stageFault('canary.outbox_recover', new Error('no storage bound for second-order replay'))
-      const replay = secondOrderScanFromPayload(entry.payload, storage)
-      if (!replay) return stageFault('canary.outbox_recover', toCorruptPayloadError())
-      return promoteSecondOrderScan(replay.input, replay.markers, null, observedSurfaceTracker).result
-    }, options)
-    if (result.status === 'fault') reportCanaryStageFailure(storage, options.runId ?? null, result)
-    this.lastRecovery = result
-    return result
-  }
-
-  /** Secret-free canary persistence telemetry: outbox recovery + process-wide degradation counters. */
-  canaryPersistenceTelemetry(): { outboxEnabled: boolean; lastRecovery: (OutboxDrainReport & { status: string }) | null; faults: number; outboxUnavailable: number; byCode: Record<string, number> } {
-    const rec = this.lastRecovery
-    const recovery = rec ? { status: rec.status, ...(rec.status === 'fault' ? { scanned: 0, promoted: 0, failed: 0, deadLettered: 0 } : rec.value) } : null
-    return { outboxEnabled: this.outbox !== null, lastRecovery: recovery, faults: canaryDegradation.faults, outboxUnavailable: canaryDegradation.outboxUnavailable, byCode: Object.fromEntries(canaryDegradation.byCode) }
-  }
-
-  /**
-   * Promote one OOB sighting: mark the `canaries` row triggered, scan second-order markers, and ingest
+   * Promote one OOB sighting: mark the `canaries` row triggered and ingest
    * into the durable OOB relay (idempotent on callback id). Any persistence fault is returned, never
-   * swallowed, so the outbox keeps the sighting for retry.
+   * swallowed, and reported as a canary stage degradation by the caller.
    */
   protected promoteOobPayload(
     payload: Record<string, unknown>,
@@ -219,23 +154,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const updated = attempt('canary.promote_oob.canary_row',
         () => storage.boundaryRows.markCanaryTriggered(canaryId, detail, hit.timestamp), CANARY_BUSY_RETRY)
       if (updated.status === 'fault') firstFault ??= updated.failure
-    }
-
-    if (secondOrder?.runId && storage) {
-      const surfacedOrigin = this.effectiveBaseUrl() ?? `https://${this.dnsDomain}`
-      const surfacedEndpoint = hit.protocol === 'dns'
-        ? `canary-dns:${hit.dnsHost ?? hit.path}`
-        : `canary-http:${hit.path}`
-      // Second-order promotion owns its own outbox entry and fault reporting.
-      scanSecondOrderMarkers({
-        text: hit.token,
-        runId: secondOrder.runId,
-        ...(secondOrder.assignmentId ? { assignmentId: secondOrder.assignmentId } : {}),
-        origin: surfacedOrigin,
-        endpoint: surfacedEndpoint,
-        persona: 'oob-callback',
-        storage,
-      })
     }
 
     // Durable async correlation: every delivered callback is persisted idempotently so a
@@ -276,7 +194,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   }
 
   relayProfile(): OobRelayProfile {
-    return this.activeRelayProfile ?? this.oobRelayInstance.relayProfile()
+    return this.oobRelayInstance.relayProfile()
   }
 
   subscribe(input: OobSubscriptionInput): OobSubscription {
@@ -326,15 +244,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   }
 
   /** Compact relay status for the board (public mode, pending/delivered/promoted counts). */
-  relayStatus(): OobRelayStatus & {
-    listener: {
-      http: string | null
-      dns: number | null
-      https: boolean
-      dnsTcp: number | null
-      publicProfileActive: boolean
-    }
-  } {
+  relayStatus(): OobRelayStatus & { listener: { http: string | null; dns: number | null } } {
     const info = this.listenerInfo()
     const status = this.oobRelayInstance.status()
     const profile = this.relayProfile()
@@ -346,52 +256,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       listener: {
         http: info.effectiveBaseUrl,
         dns: info.dnsPort,
-        https: info.httpsRunning,
-        dnsTcp: info.dnsTcpPort,
-        publicProfileActive: info.publicProfileActive,
       },
     }
-  }
-
-  /** Authoritative DNS over TCP (length-prefixed), for a started public profile. */
-  async startDnsTcpListener(options: CanaryDnsListenerOptions = {}): Promise<CanaryListenerInfo> {
-    if (this.dnsTcpServer) return this.listenerInfo()
-    const host = (options.dnsHost ?? process.env.KOVO_CANARY_DNS_HOST ?? '127.0.0.1').trim() || '127.0.0.1'
-    const envTcpPort = Number(process.env.KOVO_OOB_DNS_TCP_PORT ?? '')
-    const port = options.dnsPort
-      ?? (Number.isInteger(envTcpPort) && envTcpPort >= 0 && envTcpPort <= 65_535 ? envTcpPort : 0)
-    if (options.dnsProvider) this.dnsProvider = options.dnsProvider
-    const server = createTcpServer(socket => {
-      this.trackDnsTcpClient(socket)
-      let buffered = Buffer.alloc(0)
-      socket.on('data', (chunk: Buffer) => {
-        buffered = Buffer.concat([buffered, chunk])
-        while (buffered.length >= 2) {
-          const length = buffered.readUInt16BE(0)
-          if (buffered.length < 2 + length) break
-          const query = buffered.subarray(2, 2 + length)
-          buffered = buffered.subarray(2 + length)
-          this.handleDnsMessage(query, socket.remoteAddress ?? '', response => {
-            const prefix = Buffer.alloc(2)
-            prefix.writeUInt16BE(response.length, 0)
-            socket.write(Buffer.concat([prefix, response]))
-          })
-        }
-      })
-      socket.on('error', () => { /* ignore broken DNS TCP clients */ })
-    })
-    server.listen(port, host)
-    await once(server, 'listening')
-    this.listenerErrors.attach(server, 'dns_tcp')
-    server.unref()
-    const addr = server.address()
-    if (!addr || typeof addr === 'string') {
-      server.close()
-      throw new Error('Could not bind authoritative DNS TCP listener.')
-    }
-    this.dnsTcpServer = server
-    this.dnsTcpBoundPort = addr.port
-    return this.listenerInfo()
   }
 
   async startDnsListener(options: CanaryDnsListenerOptions = {}): Promise<CanaryListenerInfo> {
@@ -449,7 +315,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (!this.server) {
       const { host, advertiseHost: advertise } = canaryListenerHosts(options)
       const port = parsePort(options.port, 'KOVO_CANARY_PORT')
-      const handler = options.httpHandler ?? this.callbackHandler(host)
+      const handler = this.callbackHandler(host)
       const bound = await this.bindCanaryHttpServer(handler, host, port, advertise, 'http')
       this.server = bound.server
       this.boundHost = bound.address
@@ -471,90 +337,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (imdsListener && !this.imdsServer) await this.startImdsListener(imdsListener)
 
     return this.listenerInfo()
-  }
-
-  /**
-   * Open the deployable public relay profile (HTTP + ACME HTTPS + authoritative DNS, optional
-   * SMTP). Never implicit: fails closed unless the operator configured every required piece.
-   */
-  async startPublicProfile(
-    options: CanaryPublicListenerOptions = {},
-    config?: OobPublicRelayConfig,
-  ): Promise<CanaryListenerInfo> {
-    const effectiveConfig = config ?? this.publicProfileConfig
-    const { assertPublicProfileStartable, resolveOobRelayProfile } = oobRelayModulePort()
-    const profile = assertPublicProfileStartable(resolveOobRelayProfile(effectiveConfig, process.env))
-    this.activeRelayProfile = profile
-    if (profile.dns.provider) this.dnsProvider = profile.dns.provider
-    if (profile.publicBaseUrl) this.publicBaseUrl = profile.publicBaseUrl
-    this.dnsDomain = inferDnsDomain(profile.dns.domain, this.publicBaseUrl)
-
-    if (!this.server) {
-      await this.startListener({
-        host: profile.http.host,
-        port: profile.http.port,
-        dnsHost: profile.dns.authoritative ? profile.dns.host : '127.0.0.1',
-        dnsPort: profile.dns.authoritative ? profile.dns.udpPort : 0,
-        dnsDomain: profile.dns.domain,
-        ...(profile.dns.provider ? { dnsProvider: profile.dns.provider } : {}),
-        httpHandler: this.publicHttpHandler(profile),
-      })
-    }
-
-    if (options.https !== false) {
-      await this.startHttpsListener(profile)
-    }
-    if (options.dnsTcp !== false && profile.dns.authoritative) {
-      await this.startDnsTcpListener({
-        dnsHost: profile.dns.host,
-        dnsPort: profile.dns.tcpPort,
-        dnsDomain: profile.dns.domain,
-        ...(profile.dns.provider ? { dnsProvider: profile.dns.provider } : {}),
-      })
-    }
-    if (options.smtp && profile.smtp.provider) {
-      await this.startSmtpProvider(profile)
-    }
-    this.publicProfileActive = true
-    return this.listenerInfo()
-  }
-
-  /** HTTPS callback listener backed by operator ACME hooks (no embedded CA). */
-  async startHttpsListener(profile: OobRelayProfile = this.relayProfile()): Promise<CanaryListenerInfo> {
-    if (this.httpsServer) return this.listenerInfo()
-    oobRelayModulePort().assertPublicProfileStartable(profile)
-    const tls = await loadCanaryTlsMaterial(profile)
-    const server = createHttpsServer({ cert: tls.cert, key: tls.key }, this.callbackHandler(profile.https.host))
-    server.listen(profile.https.port, profile.https.host)
-    await once(server, 'listening')
-    this.listenerErrors.attach(server, 'https')
-    server.unref()
-    const addr = server.address()
-    if (!addr || typeof addr === 'string') {
-      server.close()
-      throw new (oobRelayModulePort().OobProfileError)('Could not bind the public HTTPS OOB listener.')
-    }
-    this.httpsServer = server
-    this.httpsBoundPort = addr.port
-    return this.listenerInfo()
-  }
-
-  private async startSmtpProvider(profile: OobRelayProfile): Promise<void> {
-    const provider = profile.smtp.provider
-    if (!provider) throw new (oobRelayModulePort().OobProfileError)('SMTP profile requires an operator-provided provider.')
-    await provider.start({
-      onCallback: input => {
-        this.recordCallback({
-          token: input.token,
-          protocol: 'smtp',
-          ...(input.sourceIp ? { sourceIp: input.sourceIp } : {}),
-          ...(input.artifact ? { artifact: input.artifact } : {}),
-          ...(input.callbackId ? { callbackId: input.callbackId } : {}),
-          ...(input.detail ? { detail: input.detail } : {}),
-        })
-      },
-    })
-    this.smtpStarted = true
   }
 
   /** Backwards-compatible alias returning the effective callback base URL. */
@@ -593,7 +375,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
         evictedCanaries += 1
       }
     }
-    evictSecondOrderSurfacesForRun(validRunId)
     return { ...relayResult, evictedCanaries }
   }
 

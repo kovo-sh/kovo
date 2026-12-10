@@ -15,10 +15,14 @@
  * (`--plateau-councils`, default 2) or complexity rises while recall stays flat -> the coordinator
  * runs `.agents/skills/trajectory-audit/SKILL.md` instead of another incremental seam council.
  * State: atomic JSON ledger `${KOVO_STATE_DIR:-~/.config/kovo}/next-council-ledger.json` (`--ledger`).
+ * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
+ * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
+ * full pipeline with headroom >= 30% routes the top one to its read-only Research room instead of YIELD.
  * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d]
  *   [--pool-json p] [--pulse-json p] [--now iso] [--skip-telemetry-probe] [--plateau-councils n]
  *   [signal overrides...]
  *   | --record-proposal <json> | --snooze <topic> [--hours 24] | --mark-sweep <json>
+ *   | --record-bl-audit <subdir> [--sha <sha>]   ([--bl-audit-ledger p] [--bl-audit-root d])
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / unreadable signal file.
  */
 import { execFileSync } from 'node:child_process'
@@ -28,6 +32,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { computeDelta } from './bug-hunt-gate.mjs'
+import { autoBlAudit, collectBlAuditCandidates, recordBlAudit } from './lib/bl-audit-debt.mts'
 import { fail, isObj } from './lib/fingerprint-ledger.mjs'
 import {
   cmpStr,
@@ -94,6 +99,8 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   maxNetLocDelta: 3000,
   /** Consecutive completed councils with non-increasing recallPct that recommend a trajectory audit. */
   plateauCouncils: 2,
+  /** Headless headroom (%) at which a full council pipeline backfills Research rooms (`AUTO_BL_AUDIT`). */
+  minBlAuditHeadroomPct: 30,
 })
 export const TRAJECTORY_AUDIT_SKILL = '.agents/skills/trajectory-audit/SKILL.md'
 const TOP_N = 3
@@ -356,6 +363,7 @@ export function evaluateNextCouncilGate(signals, thresholds = {}) {
     sweepAgeHours: s.sweepAgeHours ?? null,
     nonTestCommitsSinceSweep: s.nonTestCommitsSinceSweep ?? null,
     netLocDelta: s.netLocDelta ?? null,
+    blAuditCandidates: s.blAuditCandidates ?? [],
   }
   const yieldOn = reason => ({ ...base, action: 'YIELD', reason, signals: summary, candidates: [] })
   if (s.redLock?.present)
@@ -363,6 +371,9 @@ export function evaluateNextCouncilGate(signals, thresholds = {}) {
   const full = split
     ? coding >= t.maxCodingCouncils || deliberating >= t.maxDeliberatingCouncils
     : s.activeCouncils >= t.maxActiveCouncils
+  const blAuto =
+    full && autoBlAudit(summary.blAuditCandidates, s.headroomPct, t.minBlAuditHeadroomPct)
+  if (blAuto) return { ...yieldOn('council_pipeline_full'), action: 'AUTO_BL_AUDIT', ...blAuto }
   if (full) return yieldOn('council_pipeline_full')
   if ((summary.claudeQuotaWeeklyPct ?? -1) >= t.maxClaudeQuotaWeeklyPct)
     return yieldOn('claude_quota_guard')
@@ -617,6 +628,7 @@ export async function collectSignals(o) {
     netLocDelta: netLocAcrossCouncils(ledger),
     councilTrajectory: councilTrajectory(ledger),
     snoozedTopics: pruneSnoozes(ledger.snoozedTopics, nowMs),
+    blAuditCandidates: collectBlAuditCandidates({ ...o.blAudit, probeErrors }),
     homeNodes: Object.fromEntries(CANONICAL_APPS.map(a => [a, homeNodeFor(topology, a)])),
     sources,
     probeErrors,
@@ -633,6 +645,8 @@ export function renderSummary(r) {
     lines.push(`  stale: ${r.staleReasons.join(', ')}`)
     lines.push(`  refresh: ${r.refreshPlan.map(p => `${p.app}@${p.node ?? '?'}`).join(' ')}`)
   }
+  if (r.action === 'AUTO_BL_AUDIT')
+    lines.push(`  bl-audit: src/server/${r.recommendedCluster} -> ${r.researchRoom}`)
   if (r.action === 'RECOMMEND_TRAJECTORY_AUDIT')
     lines.push(`  trajectory-audit: ${r.trajectoryAudit.reasons.join(', ')} -> ${r.instruction}`)
   for (const c of r.candidates ?? []) {
@@ -663,6 +677,7 @@ function numFlag(raw, flag, { min = 0, int = true } = {}) {
   return n
 }
 
+const MUTATION_FLAGS = ['record-proposal', 'snooze', 'mark-sweep', 'record-bl-audit']
 const OPTIONS = {
   json: { type: 'boolean', default: false },
   ledger: { type: 'string', default: join(STATE_DIR, 'next-council-ledger.json') },
@@ -686,6 +701,10 @@ const OPTIONS = {
   snooze: { type: 'string' },
   hours: { type: 'string', default: '24' },
   'mark-sweep': { type: 'string' },
+  'record-bl-audit': { type: 'string' },
+  sha: { type: 'string' },
+  'bl-audit-ledger': { type: 'string', default: join(STATE_DIR, 'bl-audit-ledger.json') },
+  'bl-audit-root': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 }
 
@@ -697,7 +716,8 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
       return 0
     }
     const ledgerPath = resolve(v.ledger)
-    const mutations = ['record-proposal', 'snooze', 'mark-sweep'].filter(k => v[k] !== undefined)
+    const mutations = MUTATION_FLAGS.filter(k => v[k] !== undefined)
+    const blAudit = { repo: process.cwd(), ledgerPath: resolve(v['bl-audit-ledger']) }
     if (mutations.length > 1) throw fail(`--${mutations.join(' / --')} are mutually exclusive`)
     let result
     if (v['record-proposal'] !== undefined) {
@@ -709,6 +729,9 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
     } else if (v['mark-sweep'] !== undefined) {
       const sweep = jsonObject(v['mark-sweep'], '--mark-sweep')
       result = markSweep({ ledgerPath, sweep, now: v.now })
+    } else if (v['record-bl-audit'] !== undefined) {
+      const at = { ...blAudit, now: nowIso(v.now), sha: v.sha }
+      result = recordBlAudit({ ...at, subdir: v['record-bl-audit'] })
     } else {
       const num = (flag, o) => numFlag(v[flag], `--${flag}`, o)
       const overrides = {
@@ -737,6 +760,7 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
         poolJson: opt(v['pool-json']),
         pulseJson: opt(v['pulse-json']),
         skipProbe: v['skip-telemetry-probe'],
+        blAudit: { ...blAudit, root: resolve(v['bl-audit-root'] ?? join('src', 'server')) },
         overrides,
       })
       result = {

@@ -1,7 +1,7 @@
 /**
  * Coding-swarm surface projection + transcript rendering (hermetic, loopback only):
- *   1. `rt.projectSurface` writes the secret-free `/surface/` directory through the runtime broker (role denials from
- *      the host ledger) in minimal and black-box modes; `rt.surface.read` feeds the engine bootstrap;
+ *   1. `projectCodingSurface` (the projector `runCell` drives) writes the secret-free `/surface/` directory in minimal
+ *      and black-box modes;
  *   2. `readWorkerSession` renders `repo_bash` durable transcript rows;
  *   3. `scripts/experiment-smoke.ts` accepts the surface flags in `--dry-run --json`;
  *   4. `projectCodingSurface` copies a validated `ghsa-variant-leads.json` summary (white-box and black-box).
@@ -16,12 +16,7 @@ import { dirname, join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  createKovoScanRuntime,
-  type RuntimePersonaWire,
-} from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import {
   projectCodingSurface,
-  readCodingSurface,
   type ProjectCodingSurfaceInput,
 } from '../src/server/app/coding-surface-projector.ts'
 import type {
@@ -33,6 +28,7 @@ import type {
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
+import type { ArenaPersonaWire } from '../scripts/lib/arena-cell-runtime.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
@@ -113,13 +109,13 @@ before(async () => {
 })
 after(() => new Promise<void>(r => server.close(() => r())))
 
-const WIRES: Record<string, RuntimePersonaWire> = {
+const WIRES: Record<string, ArenaPersonaWire> = {
   alpha: { tenant: 't1', role: 'admin', headers: { authorization: OWNER_TOKEN } },
   beta: { tenant: 't1', role: 'viewer', cookies: { sid: MEMBER_COOKIE } },
   anon: {},
 }
 
-// ---- surface projection through the runtime host -------------------------------------------------------------
+// ---- surface projection (the shared projector runCell drives) ------------------------------------------------
 
 /** Every projected file, recursively. */
 function readSurface(dir: string): { names: string[]; bytes: string } {
@@ -140,111 +136,73 @@ function assertSecretFree(bytes: string): void {
   )
 }
 
-describe('rt.projectSurface -> rt.surface.read', () => {
+/** The arena personas as projector inputs (credential values only redact; they are never written). */
+const SURFACE_PERSONAS = Object.entries(WIRES).map(([name, w]) => ({
+  name,
+  tenant: w.tenant ?? null,
+  role: w.role ?? null,
+  ...(w.headers ? { headers: w.headers } : {}),
+  ...(w.cookies ? { cookies: w.cookies } : {}),
+}))
+
+describe('projectCodingSurface base documents', () => {
   it('minimal mode writes target / personas / captured templates without credentials', async () => {
-    const outDir = join(tmp('kovo-c38-surface-'), 'surface')
-    const rt = createKovoScanRuntime({
-      target: `${base}/app?session=${MEMBER_COOKIE}`,
-      personas: WIRES,
-      repoDir: writeRepo({ 'spec/x_spec.rb': RAILS_SPEC }),
-      seedTemplates: [{ method: 'get', pathTemplate: '/api/accounts' }],
-    })
-    try {
-      assert.equal(rt.surface.read(), null, 'no projection before projectSurface')
-      const res = await rt.projectSurface({ outDir, mode: 'minimal' })
-      assert.equal(res.mode, 'minimal')
-      assert.equal(res.blackbox, false)
-      assert.deepEqual(res.filesWritten.sort(), [
-        'personas.json',
-        'repo-files.txt',
-        'repo-tree.md',
-        'role-denials.json',
-        'target.json',
-        'wire-templates.json',
-      ])
-      const repoTree = readFileSync(join(outDir, 'repo-tree.md'), 'utf8')
-      assert.ok(repoTree.startsWith('# Repository topology'), repoTree.slice(0, 80))
-      assert.deepEqual(rt.surface.read(), {
-        templates: [{ method: 'GET', pathTemplate: '/api/accounts', sources: ['captured'] }],
-        roleDenials: [],
-        priorityHints: { variantLeads: [] },
-        repoTree,
-      })
-      assertSecretFree(readSurface(outDir).bytes)
-      const personas = JSON.parse(readFileSync(join(outDir, 'personas.json'), 'utf8')) as {
-        personas: unknown[]
-      }
-      assert.deepEqual(personas.personas, [
-        { name: 'alpha', tenant: 't1', role: 'admin', authenticated: true },
-        { name: 'beta', tenant: 't1', role: 'viewer', authenticated: true },
-        { name: 'anon', tenant: null, role: null, authenticated: false },
-      ])
-      assert.equal(rt.counters()['surface.projected'], 1)
-    } finally {
-      rt.dispose()
-    }
+    const res = await projectCodingSurface(
+      surfaceInput({
+        targetUrl: `${base}/app?session=${MEMBER_COOKIE}`,
+        personas: SURFACE_PERSONAS,
+        repoDir: writeRepo({ 'spec/x_spec.rb': RAILS_SPEC }),
+        capturedWireTemplates: [{ method: 'get', pathTemplate: '/api/accounts' }],
+      }),
+    )
+    assert.equal(res.mode, 'minimal')
+    assert.equal(res.blackbox, false)
+    assert.deepEqual(res.filesWritten.sort(), [
+      'personas.json',
+      'repo-files.txt',
+      'repo-tree.md',
+      'role-denials.json',
+      'target.json',
+      'wire-templates.json',
+    ])
+    const repoTree = readFileSync(join(res.dir, 'repo-tree.md'), 'utf8')
+    assert.ok(repoTree.startsWith('# Repository topology'), repoTree.slice(0, 80))
+    assert.deepEqual(readJson(res.dir, 'wire-templates.json').templates, [
+      { method: 'GET', pathTemplate: '/api/accounts', sources: ['captured'] },
+    ])
+    assert.deepEqual(readJson(res.dir, 'role-denials.json').pairs, [])
+    assertSecretFree(readSurface(res.dir).bytes)
+    assert.deepEqual(readJson(res.dir, 'personas.json').personas, [
+      { name: 'alpha', tenant: 't1', role: 'admin', authenticated: true },
+      { name: 'beta', tenant: 't1', role: 'viewer', authenticated: true },
+      { name: 'anon', tenant: null, role: null, authenticated: false },
+    ])
   })
 
   it('black-box mode (repoDir: null) projects host-captured templates only', async () => {
-    const outDir = tmp('kovo-c38-surface-bb-')
-    const rt = createKovoScanRuntime({
-      target: base,
-      personas: WIRES,
-      seedTemplates: [{ method: 'GET', pathTemplate: `/api/x?token=${MEMBER_COOKIE}` }],
-    })
-    try {
-      const res = await rt.projectSurface({ outDir, mode: 'accelerated' })
-      assert.equal(res.blackbox, true)
-      assert.deepEqual(rt.surface.read()?.templates, [
-        { method: 'GET', pathTemplate: '/api/x', sources: ['captured'] },
-      ])
-      assert.equal(
-        rt.surface.read()?.repoTree,
-        null,
-        'black-box projections carry no repo topology',
-      )
-      assertSecretFree(readSurface(outDir).bytes)
-    } finally {
-      rt.dispose()
-    }
-  })
-
-  it('fails fast on an unreadable repository root and on a malformed projection', async () => {
-    const rt = createKovoScanRuntime({
-      target: base,
-      personas: WIRES,
-      repoDir: join(tmp('kovo-c38-gone-'), 'missing'),
-    })
-    try {
-      await assert.rejects(
-        rt.projectSurface({
-          outDir: tmp('kovo-c38-surface-x-'),
-          mode: 'accelerated',
-        }),
-        /repository root is not readable/,
-      )
-      assert.equal(rt.surface.read(), null)
-    } finally {
-      rt.dispose()
-    }
-    const dir = tmp('kovo-c38-surface-bad-')
-    writeFileSync(
-      join(dir, 'target.json'),
-      JSON.stringify({ schema: 'kovo-coding-surface/v1', mode: 'minimal' }),
-    )
-    writeFileSync(
-      join(dir, 'wire-templates.json'),
-      JSON.stringify({ schema: 'kovo-coding-surface/v1', templates: [{}] }),
-    )
-    assert.throws(() => readCodingSurface(dir), /'method' must be a string/)
-    writeFileSync(
-      join(dir, 'wire-templates.json'),
-      JSON.stringify({
-        schema: 'kovo-coding-surface/v1',
-        templates: [{ method: 'GET', pathTemplate: '/x', sources: ['guessed'] }],
+    const res = await projectCodingSurface(
+      surfaceInput({
+        targetUrl: base,
+        personas: SURFACE_PERSONAS,
+        mode: 'accelerated',
+        capturedWireTemplates: [{ method: 'GET', pathTemplate: `/api/x?token=${MEMBER_COOKIE}` }],
       }),
     )
-    assert.throws(() => readCodingSurface(dir), /'sources' must list known template sources/)
+    assert.equal(res.blackbox, true)
+    assert.equal(res.repoTopology, null, 'black-box projections carry no repo topology')
+    assert.deepEqual(readJson(res.dir, 'wire-templates.json').templates, [
+      { method: 'GET', pathTemplate: '/api/x', sources: ['captured'] },
+    ])
+    assertSecretFree(readSurface(res.dir).bytes)
+  })
+
+  it('fails fast on an unreadable repository root', async () => {
+    await assert.rejects(
+      projectCodingSurface(
+        surfaceInput({ repoDir: join(tmp('kovo-c38-gone-'), 'missing'), mode: 'accelerated' }),
+      ),
+      /repository root is not readable/,
+    )
   })
 })
 
@@ -579,7 +537,7 @@ const readJson = (dir: string, name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>
 
 describe('projectCodingSurface priority hints', () => {
-  it('projects a validated variant-leads summary and reads it back', async () => {
+  it('projects a validated variant-leads summary', async () => {
     const input = surfaceInput({
       repoDir: writeRepo(LEAD_REPO),
       variantLeadsPath: writeLeads([LEAD_ROW]),
@@ -601,79 +559,13 @@ describe('projectCodingSurface priority hints', () => {
     assert.deepEqual(target.priorityHints, { ghsaVariantLeads: 1 })
     const bytes = readSurface(input.outDir).bytes
     assert.ok(!bytes.includes(MEMBER_COOKIE) && !bytes.includes('free text'))
-    const snapshot = readCodingSurface(input.outDir)
-    assert.deepEqual(snapshot.templates, [])
-    assert.equal(snapshot.repoTree, readFileSync(join(input.outDir, 'repo-tree.md'), 'utf8'))
     assert.ok(
-      snapshot.repoTree?.startsWith('# Repository topology'),
-      'white-box serves the topology digest',
+      readFileSync(join(input.outDir, 'repo-tree.md'), 'utf8').startsWith('# Repository topology'),
+      'white-box projects the topology digest',
     )
-    assert.deepEqual(snapshot.priorityHints, {
-      variantLeads: [
-        {
-          sibling: 'src/filters/conversations-filter.ts',
-          patchedFile: 'src/filters/contacts-filter.ts',
-          status: 'unpatched',
-          score: 7.5,
-        },
-      ],
-    })
-  })
-
-  it('rt.projectSurface carries variantLeadsPath, records telemetry, and reads back through rt.surface', async () => {
-    const outDir = join(tmp('kovo-c38-prio-rt-'), 'surface')
-    const rt = createKovoScanRuntime({
-      target: base,
-      personas: WIRES,
-      repoDir: writeRepo(LEAD_REPO),
-    })
-    try {
-      const res = await rt.projectSurface({
-        outDir,
-        mode: 'minimal',
-        variantLeadsPath: writeLeads([LEAD_ROW]),
-      })
-      assert.deepEqual(res.variantLeads, { leads: 1, unpatchedLeads: 1 })
-      const c = rt.counters()
-      assert.equal(c['surface.variant_leads.projected'], 1)
-      assert.equal(c['surface.variant_leads.leads'], 1)
-      assert.equal(c['surface.variant_leads.unpatched'], 1)
-      assert.deepEqual(rt.surface.read()?.priorityHints.variantLeads, [
-        {
-          sibling: 'src/filters/conversations-filter.ts',
-          patchedFile: 'src/filters/contacts-filter.ts',
-          status: 'unpatched',
-          score: 7.5,
-        },
-      ])
-    } finally {
-      rt.dispose()
-    }
-  })
-
-  it('projects no leads when none are configured and fails closed on a corrupted leads doc', async () => {
-    const outDir = join(tmp('kovo-c38-prio-none-'), 'surface')
-    const rt = createKovoScanRuntime({
-      target: base,
-      personas: WIRES,
-      repoDir: writeRepo({ 'src/a.ts': 'export {}\n' }),
-    })
-    try {
-      await rt.projectSurface({ outDir, mode: 'minimal' })
-      const c = rt.counters()
-      assert.equal(c['surface.variant_leads.projected'], undefined)
-      assert.deepEqual(rt.surface.read()?.priorityHints, { variantLeads: [] })
-    } finally {
-      rt.dispose()
-    }
-
-    const input = surfaceInput({
-      repoDir: writeRepo(LEAD_REPO),
-      variantLeadsPath: writeLeads([LEAD_ROW]),
-    })
-    await projectCodingSurface(input)
-    writeFileSync(join(input.outDir, 'ghsa-variant-leads.json'), JSON.stringify({ schema: 'x' }))
-    assert.throws(() => readCodingSurface(input.outDir), /is not a kovo-ghsa-variant-leads\/v1/)
+    assert.deepEqual(leads.leads[0]?.patchedFile, 'src/filters/contacts-filter.ts')
+    assert.equal(leads.leads[0]?.status, 'unpatched')
+    assert.equal(leads.leads[0]?.score, 7.5)
   })
 
   it('redacts priority docs structurally: escaped quotes and JSON-token persona secrets keep valid JSON', async () => {

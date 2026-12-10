@@ -74,7 +74,6 @@ export type RequestMutationKind =
   | 'read_only_http'
   | 'graphql_readonly_query'
   | 'graphql_mutation_or_unverified'
-  | 'jsonrpc_read_method'
   | 'jsonrpc_mutation'
   | 'jsonrpc_destructive'
   | 'jsonrpc_malformed'

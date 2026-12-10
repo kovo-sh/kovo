@@ -90,7 +90,7 @@ describe('extractDeclaredRouteIR', () => {
       'package.json': '{"name":"app","version":"1.0.0"}',
     })
     const res = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root, allowedRelRoots: null },
+      source: { kind: 'root', root: r.root },
       signal: null,
     })
     assert.deepEqual(
@@ -128,7 +128,7 @@ describe('extractDeclaredRouteIR', () => {
       'broken.json': '{"openapi": "3.1.0", "info": {}}',
     })
     const res = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root, allowedRelRoots: null },
+      source: { kind: 'root', root: r.root },
       signal: null,
     })
     assert.equal(res.records.length, 1)
@@ -143,17 +143,7 @@ describe('extractDeclaredRouteIR', () => {
     assert.equal(res.diagnostics.parseFailures, 1)
   })
 
-  it('honours deployed workspace roots and in-memory sources through the same eligibility filter', () => {
-    using r = repo({
-      'apps/api/openapi.json': OPENAPI_JSON,
-      'apps/admin/swagger.yaml': SWAGGER_YAML,
-    })
-    const scoped = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root, allowedRelRoots: ['apps/api'] },
-      signal: null,
-    })
-    assert.ok(scoped.records.length > 0)
-    assert.ok(scoped.records.every(rec => rec.sourceFile === 'apps/api/openapi.json'))
+  it('in-memory sources go through the same declared-spec eligibility filter', () => {
     const mem = extractDeclaredRouteIR({
       source: {
         kind: 'files',
@@ -177,7 +167,7 @@ describe('extractDeclaredRouteIR', () => {
       'src/server.ts': 'export const handler = () => 1\n',
     })
     const ir = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root, allowedRelRoots: null },
+      source: { kind: 'root', root: r.root },
       signal: null,
     })
     assert.equal(ir.records.length, 3)
@@ -234,7 +224,7 @@ describe('extractDeclaredRouteIR', () => {
     assert.throws(
       () =>
         extractDeclaredRouteIR({
-          source: { kind: 'root', root: r.root, allowedRelRoots: null },
+          source: { kind: 'root', root: r.root },
           signal: ac.signal,
         }),
       /run aborted/,
@@ -284,7 +274,6 @@ describe('static server actions: repo declarations -> live pairing', () => {
     const ac = new AbortController()
     const { declarations, truncated } = extractRepoServerActionDeclarations({
       root: r.root,
-      allowedRelRoots: null,
       signal: ac.signal,
     })
     assert.deepEqual(truncated, [])

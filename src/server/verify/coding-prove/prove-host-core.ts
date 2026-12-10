@@ -14,10 +14,7 @@ import type {
   IntraTenantRbacVerdict,
 } from '../../kernel/index.ts'
 import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
-import type {
-  OriginQuiesceBarrier,
-  OriginQuiesceLeaseSnapshot,
-} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { OriginQuiesceLeaseSnapshot } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -129,21 +126,6 @@ export type ProveOriginQuiescePort =
       readonly release: (leaseToken: string) => OriginQuiesceLeaseSnapshot
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
-
-/** The prove port over an in-process run barrier; `workerId` is the barrier identity the transport enters hops as. */
-export function barrierQuiescePort(
-  barrier: OriginQuiesceBarrier,
-  workerId: string,
-): ProveOriginQuiescePort {
-  return {
-    kind: 'bound',
-    acquire: (origin, signal) => barrier.acquireExclusiveLease({ origin, workerId, signal }),
-    release: leaseToken => {
-      barrier.retireUncertainEpoch(leaseToken)
-      return barrier.releaseLease(leaseToken)
-    },
-  }
-}
 
 export interface CodingProveHostOptions {
   readonly runId: string

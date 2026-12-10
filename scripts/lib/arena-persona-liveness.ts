@@ -19,7 +19,7 @@
  * Any dead persona fails the cell fast (`stopReason: persona_auth_dead`, `cellFailed`) before any engine or LLM
  * call (no in-race refresh: re-seed personas between races). Reports carry persona handles + HTTP status only.
  */
-import type { RuntimePersonaWire } from '../../src/server/app/kovo-scan-runtime-adapter.ts'
+import type { ArenaPersonaWire } from './arena-cell-runtime.ts'
 import {
   formatPersonaAuthDead,
   LIVENESS_PROBE_TIMEOUT_MS,
@@ -75,11 +75,11 @@ type PersonaAuthGateResult =
     }
 
 /** A persona the broker authenticates (any static header or cookie); anonymous personas are never probed. */
-const isCredentialed = (wire: RuntimePersonaWire): boolean =>
+const isCredentialed = (wire: ArenaPersonaWire): boolean =>
   Object.keys(wire.headers ?? {}).length > 0 || Object.keys(wire.cookies ?? {}).length > 0
 
 /** The static credential headers the runtime broker sends on a GET hop for `wire` (broker framing parity). */
-function brokerCredentialHeaders(wire: RuntimePersonaWire): Record<string, string> {
+function brokerCredentialHeaders(wire: ArenaPersonaWire): Record<string, string> {
   const headers: Record<string, string> = { ...wire.headers }
   const cookies = Object.entries(wire.cookies ?? {})
   if (cookies.length > 0 && headers.cookie === undefined)
@@ -138,7 +138,7 @@ function classifyPersonaAuth(
 async function probePersonaAuthLiveness(o: {
   readonly baseUrl: string
   readonly checkPath: string | null
-  readonly personas: Readonly<Record<string, RuntimePersonaWire>>
+  readonly personas: Readonly<Record<string, ArenaPersonaWire>>
 }): Promise<readonly PersonaAuthVerdict[]> {
   const target: ProbeTarget =
     o.checkPath === null
@@ -184,7 +184,7 @@ async function runPersonaAuthGate(o: {
   readonly baseUrl: string | null
   readonly config: PersonaAuthGateConfig
   /** Loads the exact persona map the cell's runtime broker will bind. */
-  readonly loadPersonas: () => Readonly<Record<string, RuntimePersonaWire>>
+  readonly loadPersonas: () => Readonly<Record<string, ArenaPersonaWire>>
 }): Promise<PersonaAuthGateResult> {
   if (o.baseUrl === null) return { kind: 'pass', log: [] }
   const baseUrl = o.baseUrl
@@ -220,7 +220,7 @@ export async function gatePersonaAuthCell(o: {
   readonly step: Parameters<typeof failedCellResult>[0]
   readonly baseUrl: string | null
   readonly config: PersonaAuthGateConfig
-  readonly loadPersonas: () => Readonly<Record<string, RuntimePersonaWire>>
+  readonly loadPersonas: () => Readonly<Record<string, ArenaPersonaWire>>
   readonly startedMs: number
   readonly note: (error: string) => void
 }): Promise<ArenaCellOutcome | null> {

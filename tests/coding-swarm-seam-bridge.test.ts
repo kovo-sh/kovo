@@ -11,7 +11,6 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import type {
   BrokerWebsocketRequest,
@@ -50,6 +49,7 @@ import { paramShapeHash } from '../src/server/core/coverage/host-coverage-ledger
 import { hydrateResumeRunFrontier } from '../src/server/engine/live-bootstrap.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const SECOND_ORIGIN = 'http://api.test:8081'
@@ -1258,7 +1258,8 @@ const RBAC_SCRIPT = `
 describe('coding swarm seam bridge: live role-denial premises and rejection leads', () => {
   it('resolves intra_tenant_rbac premises from the live role-denial ledger (vault count included)', async () => {
     const run = async (enforce: boolean, withLedger: boolean) => {
-      const ledger = new LiveRoleDenialLedger()
+      // C50: vault custody (each principal's login identifier) anchors the member `/api/me` read.
+      const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@a.test`] })
       const leads: LeadRejectionObservation[] = []
       const live = custodyHarness(`rbac-${enforce}-${withLedger}`, false, {
         app: projectApp(enforce),
@@ -1475,7 +1476,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     await bridge.close()
   })
 
-  it('hosted runtime parity: explore at round 0, target tokens readable, persona credential scrubbed', async () => {
+  it('in-process seam runtime: explore at round 0, target tokens readable, persona credential scrubbed', async () => {
     const srv = createServer((req, res) => {
       if (req.url === '/start') {
         res.writeHead(302, { location: '/account' })
@@ -1492,7 +1493,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     const addr = srv.address()
     assert.ok(addr && typeof addr !== 'string')
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: `http://127.0.0.1:${addr.port}`,
       personas: { victim: { headers: { authorization: PERSONA_BEARER }, tenant: 'tenant-a' } },
     })
@@ -1504,14 +1505,9 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
         status: 200,
         csrf: TARGET_CSRF,
         jwt: TARGET_JWT,
-        echoed: '[redacted]',
+        echoed: 'Bearer [persona:victim:secret]',
       })
-      assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
-      assert.equal(
-        rt.counters()['kernel.prove_calls'],
-        undefined,
-        'explore never reaches the kernel',
-      )
+      assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER.slice('Bearer '.length)))
       const follow = await rt.kernel.runExploreScript({
         script: `
           const a = await kovo.http('victim', 'GET /start')
@@ -1521,82 +1517,14 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       })
       assert.deepEqual(follow.returnValue, [302, 200])
     } finally {
-      rt.dispose()
+      await rt.dispose()
       srv.closeAllConnections()
       await new Promise<void>(resolve => srv.close(() => resolve()))
     }
   })
 })
 
-describe('coding swarm seam bridge: hosted prove telemetry and repo shell', () => {
-  it('hosted runtime counts runProofScript in kernel.prove_calls', async () => {
-    const srv = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end('{"ok":true}')
-    })
-    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-    const addr = srv.address()
-    assert.ok(addr && typeof addr !== 'string')
-    const rt = createKovoScanRuntime({
-      target: `http://127.0.0.1:${addr.port}`,
-      personas: { victim: { headers: { authorization: PERSONA_BEARER }, tenant: 'tenant-a' } },
-    })
-    try {
-      await rt.kernel.runProofScript({
-        oracle: 'cross_tenant_read',
-        mode: 'read',
-        targetPath: '/api/records/101',
-        script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
-      })
-      assert.equal(rt.counters()['kernel.prove_calls'], 1)
-    } finally {
-      rt.dispose()
-      srv.closeAllConnections()
-      await new Promise<void>(resolve => srv.close(() => resolve()))
-    }
-  })
-
-  it('repoDir alone never grants a host shell: sandbox.execBash is served only by a worker session', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'kovo-repo-shell-'))
-    const black = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
-    const white = createKovoScanRuntime({ target: 'http://127.0.0.1:9', repoDir: repo })
-    const calls: string[] = []
-    const bound = createKovoScanRuntime({
-      target: 'http://127.0.0.1:9',
-      repoDir: repo,
-      shellSession: {
-        shellExec: async req => {
-          calls.push(req.command)
-          return {
-            exitCode: 0,
-            stdout: 'ok',
-            stderr: '',
-            timedOut: false,
-            durationMs: 1,
-            signal: null,
-            totalBytes: 2,
-            truncated: false,
-          }
-        },
-      },
-    })
-    try {
-      assert.equal(black.sandbox, undefined)
-      assert.equal(white.sandbox, undefined, 'no host-side shell beside the worker shell_exec path')
-      const r = await bound.sandbox!.execBash({ command: 'ls' })
-      assert.equal(r.stdout, 'ok')
-      assert.deepEqual(calls, ['ls'])
-      assert.equal(bound.counters()['sandbox.shell_exec.calls'], 1)
-    } finally {
-      black.dispose()
-      white.dispose()
-      bound.dispose()
-      rmSync(repo, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('coding swarm seam bridge: hosted exact-scrub needles', () => {
+describe('coding swarm seam bridge: in-process exact-scrub needles', () => {
   it('scrubs the bare bearer token and each Cookie pair value, not just the full header value', async () => {
     const bare = PERSONA_BEARER.slice('Bearer '.length)
     const sid = 'persona-sid-4c19e7'
@@ -1612,7 +1540,7 @@ describe('coding swarm seam bridge: hosted exact-scrub needles', () => {
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     const addr = srv.address()
     assert.ok(addr && typeof addr !== 'string')
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: `http://127.0.0.1:${addr.port}`,
       personas: {
         victim: {
@@ -1626,11 +1554,14 @@ describe('coding swarm seam bridge: hosted exact-scrub needles', () => {
         script: `const r = await kovo.http('victim', 'GET /echo'); return r.json()`,
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
-      assert.deepEqual(out.returnValue, { bare: '[redacted]', sid: '[redacted]' })
+      assert.deepEqual(out.returnValue, {
+        bare: '[persona:victim:secret]',
+        sid: '[persona:victim:secret]',
+      })
       const text = JSON.stringify(out)
       assert.ok(!text.includes(bare) && !text.includes(sid), 'no persona credential fragment leaks')
     } finally {
-      rt.dispose()
+      await rt.dispose()
       srv.closeAllConnections()
       await new Promise<void>(resolve => srv.close(() => resolve()))
     }

@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   createSeamKernelPort,
@@ -131,7 +131,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   })
   const legacyId = upsertConfirmedFinding(storage, runId, target.origin, 'Historical finding')
 
-  const rt = createKovoScanRuntime({ target: target.origin })
+  const rt = await createSeamScanRuntime({ target: target.origin })
   t.after(() => rt.dispose())
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1) =>
@@ -398,7 +398,7 @@ const TENANCY_SCRIPT = `
 
 test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {
   const target = await tenantNotesTarget(t)
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: target.origin,
     personas: {
       org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

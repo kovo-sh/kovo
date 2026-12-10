@@ -218,8 +218,6 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
 
   // Tier 0 blocks all live traffic
   await assert.rejects(broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
-  await assert.rejects(broker.inspectDns(northstar, makeGrant({ tier: 0 }), sig), /Tier 0/)
-  await assert.rejects(broker.inspectTls(northstar, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
   // Tier 1 allows GET/HEAD/OPTIONS, blocks POST and executeBatch
   const t1 = await broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/health' }, makeGrant({ tier: 1 }), sig)

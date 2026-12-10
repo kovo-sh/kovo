@@ -1,7 +1,7 @@
 /**
- * Multi-layer `/surface/` projection (C39-W0-C) through the runtime surface binding:
+ * Multi-layer `/surface/` projection (C39-W0-C) through the shared projector `runCell` drives (`projectCodingSurface`):
  *   Layer 1 declared-spec route IR + route-bound sink hypotheses and Layer 2 framework-independent source-module frontier
- *   (white-box, accelerated). Projection is `$0`: the binding owns no transport, so it dials no target exchange.
+ *   (white-box, accelerated). Projection is `$0`: the projector owns no transport, so it dials no target exchange.
  *
  *   1. a repo declaring an OpenAPI document emits route IR (+ the sink-hypotheses document) + source modules;
  *   2. a custom-router repo with no declared spec (zero IR routes) still yields a non-empty source-module frontier;
@@ -14,7 +14,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createRuntimeSurfaceBinding } from '../src/server/app/kovo-scan-runtime-surface.ts'
+import {
+  projectCodingSurface,
+  type ProjectCodingSurfaceResult,
+  type SurfaceMode,
+} from '../src/server/app/coding-surface-projector.ts'
 
 const ORIGIN = 'http://127.0.0.1:7311'
 const PERSONA_COOKIE = 'c39-surface-member-cookie-value'
@@ -40,30 +44,28 @@ function writeRepo(files: Readonly<Record<string, string>>): string {
 
 const TARGET_URL = `${ORIGIN}/app`
 
-function bind(repoDir: string | null) {
-  const counters: Record<string, number> = {}
-  const binding = createRuntimeSurfaceBinding({
-    origin: ORIGIN,
+function project(
+  repoDir: string | null,
+  outDir: string,
+  mode: SurfaceMode,
+): Promise<ProjectCodingSurfaceResult> {
+  return projectCodingSurface({
+    outDir,
     targetUrl: TARGET_URL,
+    allowedOrigins: [ORIGIN],
     repoDir,
     personas: [{ name: 'beta', tenant: 't1', role: 'viewer', cookies: { sid: PERSONA_COOKIE } }],
-    listTemplates: () => [],
-    rolePairs: () => [],
-    bump: (name, delta = 1) => {
-      counters[name] = (counters[name] ?? 0) + delta
-    },
+    mode,
+    capturedWireTemplates: [],
+    readRoleDenials: () => [],
   })
-  return { binding, counters }
 }
 
 const readDoc = (dir: string, name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>
 
 /** Secret-free projection invariants shared by every scan shape. */
-function assertSecretFree(
-  dir: string,
-  res: Awaited<ReturnType<ReturnType<typeof bind>['binding']['project']>>,
-): void {
+function assertSecretFree(dir: string, res: ProjectCodingSurfaceResult): void {
   for (const gone of ['openapi.json', 'js-routes.json', 'graphql-schema.json'])
     assert.ok(!res.filesWritten.includes(gone), gone)
   const bytes = res.filesWritten.map(n => readFileSync(join(dir, n), 'utf8')).join('\n')
@@ -80,7 +82,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
       'broken.yaml': 'openapi: 3.0.0\ninfo:\n  title: no paths here\n',
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
-    await bind(repo).binding.project({ outDir, mode: 'accelerated' })
+    await project(repo, outDir, 'accelerated')
     const ir = readDoc(outDir, 'route-ir.json') as { diagnostics: { parseFailures: number } }
     assert.deepEqual(ir.diagnostics, { parseFailures: 1 })
   })
@@ -106,8 +108,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
       }),
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
-    const { binding, counters } = bind(repo)
-    const res = await binding.project({ outDir, mode: 'accelerated' })
+    const res = await project(repo, outDir, 'accelerated')
 
     assert.ok(res.routeIr, 'accelerated white-box runs Layer 1')
     assert.ok(res.routeIr.records >= 1)
@@ -144,11 +145,6 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
     assert.equal(mods.modules[0]?.rel, 'src/server/files.ts')
     assert.ok(mods.modules[0]!.routeRegistrations >= 1)
 
-    assert.equal(counters['surface.route_ir.records'], res.routeIr.records)
-    assert.equal(counters['surface.route_ir.route_files'], 1)
-    assert.equal(counters['surface.sink_hypotheses'], res.routeIr.sinkHypotheses)
-    assert.equal(counters['surface.source_modules'], res.sourceModules.modules)
-    assert.equal(counters['surface.source_modules.ext.ts'], 1)
     assertSecretFree(outDir, res)
   })
 
@@ -168,8 +164,7 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
       'src/jobs.rs': 'pub fn enqueue() -> u16 { 202 }\n',
     })
     const outDir = join(tmp('kovo-c39-rs-out-'), 'surface')
-    const { binding, counters } = bind(repo)
-    const res = await binding.project({ outDir, mode: 'accelerated' })
+    const res = await project(repo, outDir, 'accelerated')
 
     assert.equal(res.routeIr?.records, 0, 'no declared OpenAPI document => zero route IR records')
     assert.equal(res.routeIr?.sinkHypotheses, 0)
@@ -178,12 +173,10 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
       'white-box denominator is never empty',
     )
     assert.equal(res.sourceModules.languages['.rs'], 2)
-    assert.equal(counters['surface.route_ir.records'] ?? 0, 0)
-    assert.equal(counters['surface.source_modules'], 2)
-    assert.equal(counters['surface.source_modules.ext.rs'], 2)
+    assert.equal(res.sourceModules.modules, 2)
     const mods = readDoc(outDir, 'source-modules.json') as { modules: { rel: string }[] }
     assert.deepEqual(mods.modules.map(m => m.rel).sort(), ['src/jobs.rs', 'src/main.rs'])
-    assert.equal(counters['surface.repo_topology.files'], 3, 'Cargo.toml + both sources')
+    assert.equal(res.repoTopology?.files, 3, 'Cargo.toml + both sources')
     assert.ok(
       res.filesWritten.includes('repo-files.txt') && res.filesWritten.includes('repo-tree.md'),
     )
@@ -192,21 +185,18 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
 
   it('black-box scan (repoDir: null) projects the base documents', async () => {
     const outDir = join(tmp('kovo-c39-bb-out-'), 'surface')
-    const { binding, counters } = bind(null)
-    const res = await binding.project({ outDir, mode: 'minimal' })
+    const res = await project(null, outDir, 'minimal')
 
     assert.equal(res.blackbox, true)
     assert.equal(res.routeIr, null)
     assert.equal(res.sourceModules, null)
-    assert.equal(counters['surface.route_ir.records'], undefined)
-    assert.equal(counters['surface.source_modules'], undefined)
     assert.deepEqual(res.filesWritten.sort(), [
       'personas.json',
       'role-denials.json',
       'target.json',
       'wire-templates.json',
     ])
-    assert.ok(binding.read(), 'read-back parses the projection')
+    assert.equal(res.repoTopology, null, 'black-box runs walk no repository')
     assertSecretFree(outDir, res)
   })
 })

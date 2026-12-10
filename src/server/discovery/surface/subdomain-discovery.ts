@@ -4,7 +4,6 @@ import type { Store } from '../../store.ts'
 import { discoverApexSubdomains, type ApexDiscoveryPass } from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
 import {
-  collectCtHosts,
   extractOriginHostname,
   normalizeCandidateHost,
   rankAndCapCandidates,
@@ -17,9 +16,7 @@ import {
   formatSubdomainOrigin,
   isMultiTenantSaasHost,
   isPublicDiscoverableOrigin,
-  isSharedPaasHost,
   normalizeHostname,
-  VALID_HOSTNAME_RE,
 } from './subdomain-discovery-hosts.ts'
 import type {
   DiscoveredSubdomain,
@@ -43,8 +40,6 @@ export {
   isMultiTenantSaasHost,
   isMultiTenantSaasOrigin,
   isPublicDiscoverableOrigin,
-  isSharedPaasHost,
-  isSharedPaasOrigin,
   matchesAutoAdmitAnchor,
   THIRD_PARTY_SAAS_CNAME_SUFFIXES,
 } from './subdomain-discovery-hosts.ts'
@@ -240,27 +235,6 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
   }))
 }
 
-/** Alias for `rankScopeAssets` for discoverability by UI and planner callers. */
-export const rankDiscoveredAssets = rankScopeAssets
-
-
-export function extractCtCandidates(
-  entries: readonly { name_value?: unknown; common_name?: unknown }[],
-  apex: string,
-  excludedHosts: ReadonlySet<string>,
-  maxCandidates = DEFAULT_MAX_CANDIDATES,
-): string[] {
-  const normalizedApex = normalizeHostname(apex)
-  const found = new Set<string>(collectCtHosts(entries, normalizedApex, excludedHosts))
-
-  const wwwHost = `www.${normalizedApex}`
-  if (!excludedHosts.has(wwwHost) && VALID_HOSTNAME_RE.test(wwwHost)) {
-    found.add(wwwHost)
-  }
-
-  return rankAndCapCandidates(found, normalizedApex, maxCandidates, { collapseSprawl: false })
-}
-
 export function extractCertspotterCandidates(
   entries: readonly { dns_names?: unknown }[],
   apex: string,
@@ -369,6 +343,10 @@ function seedHostsOf(origins: readonly string[]): Set<string> {
   return hosts
 }
 
+function cloneDiscoveredSubdomain(entry: DiscoveredSubdomain): DiscoveredSubdomain {
+  return { ...entry, cnames: [...entry.cnames], addresses: [...entry.addresses], ...(entry.sources ? { sources: [...entry.sources] } : {}) }
+}
+
 function reuseRecentSubdomainDiscovery(
   origins: readonly string[],
   options: SubdomainDiscoveryOptions,
@@ -386,7 +364,7 @@ function reuseRecentSubdomainDiscovery(
   for (const origin of origins) {
     let host: string
     try { host = normalizeHostname(new URL(origin).hostname) } catch { skippedOrigins.push(origin); continue }
-    const apex = isSharedPaasHost(host) || isMultiTenantSaasHost(host) ? null : extractDiscoverableApex(origin, { allowLocal })
+    const apex = isMultiTenantSaasHost(host) ? null : extractDiscoverableApex(origin, { allowLocal })
     if (!apex) { skippedOrigins.push(origin); continue }
     if (!apexToParent.has(apex)) apexToParent.set(apex, origin)
   }
@@ -409,7 +387,7 @@ function reuseRecentSubdomainDiscovery(
       const originKey = canonicalOriginKey(origin)
       if (seenOrigins.has(originKey)) continue
       seenOrigins.add(originKey)
-      discovered.push({ ...entry, origin, parentOrigin, cnames: [...entry.cnames], addresses: [...entry.addresses], ...(entry.sources ? { sources: [...entry.sources] } : {}) })
+      discovered.push({ ...cloneDiscoveredSubdomain(entry), origin, parentOrigin })
     }
   }
   if (discovered.length > 0 && options.onBatch) {
@@ -448,7 +426,7 @@ function rememberSubdomainDiscovery(
       configKey: subdomainReuseConfigKey(options),
       seedHosts: seedHosts.filter(h => isHostUnderApex(h, apex)),
       wildcard: wildcard.has(apex),
-      entries: entries.map(e => ({ ...e, cnames: [...e.cnames], addresses: [...e.addresses], ...(e.sources ? { sources: [...e.sources] } : {}) })),
+      entries: entries.map(cloneDiscoveredSubdomain),
     })
   }
   while (recentApexDiscoveries.size > SUBDOMAIN_REUSE_MAX_APEXES) {
@@ -502,7 +480,7 @@ export async function discoverSubdomainsForOrigins(
       skippedOrigins.push(origin)
       continue
     }
-    if (isSharedPaasHost(seedHost) || isMultiTenantSaasHost(seedHost)) {
+    if (isMultiTenantSaasHost(seedHost)) {
       skippedOrigins.push(origin)
       continue
     }
@@ -599,35 +577,17 @@ export async function runDiscoverySubdomainsForRun(
   const detail = storage.projectDetail(run.projectId)
   const { project } = detail
 
-  const emptyDiscovery: SubdomainDiscoveryResult = {
-    discovered: [],
-    queriedApexes: [],
-    skippedOrigins: [],
-    warnings: [],
-    wildcardApexes: [],
-  }
+  const skippedRun = (reason: string, skippedOrigins: string[] = []): RunDiscoverySubdomainsResult => ({
+    skipped: true,
+    reason,
+    discovery: { discovered: [], queriedApexes: [], skippedOrigins, warnings: [], wildcardApexes: [] },
+    addedOrigins: [],
+    thirdPartyOrigins: [],
+    totalCandidates: run.candidates.length,
+  })
 
-  if (project.environment !== 'public') {
-    return {
-      skipped: true,
-      reason: 'non_public_environment',
-      discovery: emptyDiscovery,
-      addedOrigins: [],
-      thirdPartyOrigins: [],
-      totalCandidates: run.candidates.length,
-    }
-  }
-
-  if (run.sourceMode === 'prepared') {
-    return {
-      skipped: true,
-      reason: 'prepared_source_mode',
-      discovery: emptyDiscovery,
-      addedOrigins: [],
-      thirdPartyOrigins: [],
-      totalCandidates: run.candidates.length,
-    }
-  }
+  if (project.environment !== 'public') return skippedRun('non_public_environment')
+  if (run.sourceMode === 'prepared') return skippedRun('prepared_source_mode')
 
   const seedOrigins = [...new Set([
     ...project.seeds,
@@ -636,19 +596,7 @@ export async function runDiscoverySubdomainsForRun(
       .map(a => a.origin),
   ])]
 
-  if (!seedOrigins.some(isPublicDiscoverableOrigin)) {
-    return {
-      skipped: true,
-      reason: 'no_public_seeds',
-      discovery: {
-        ...emptyDiscovery,
-        skippedOrigins: seedOrigins,
-      },
-      addedOrigins: [],
-      thirdPartyOrigins: [],
-      totalCandidates: run.candidates.length,
-    }
-  }
+  if (!seedOrigins.some(isPublicDiscoverableOrigin)) return skippedRun('no_public_seeds', seedOrigins)
 
   const timeoutMs = Math.max(500, Math.min(options.timeoutMs ?? DEFAULT_RUN_DISCOVERY_TIMEOUT_MS, 60_000))
   const boundedSignal = combineSignals(options.signal, timeoutMs)

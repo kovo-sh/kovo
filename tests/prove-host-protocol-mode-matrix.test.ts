@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, test } from 'node:test'
 
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 interface Item {
   readonly id: string
@@ -227,7 +227,7 @@ before(async () => {
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
   disposers.push(() => new Promise<void>(resolve => server.close(() => resolve())))
-  const runtime = createKovoScanRuntime({
+  const runtime = await createSeamScanRuntime({
     target: `http://127.0.0.1:${address.port}`,
     personas: {
       owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },

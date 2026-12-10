@@ -553,41 +553,8 @@ describe('admission, broker, and transport audit fixes', () => {
   })
 
   // ---------------------------------------------------------------------------
-  // M11: offline DNS, proxy host validation, and SOCKS5 IPv6 serialization
+  // M11: proxy host validation and SOCKS5 IPv6 serialization
   // ---------------------------------------------------------------------------
-
-  test('M11: inspectDns refuses external DNS offline while literal inspection remains available', async () => {
-    await withEnv({ KOVO_OFFLINE: '1' }, async () => {
-      let dnsCalls = 0
-      const broker = new RequestBroker({
-        dnsResolver: async () => {
-          dnsCalls += 1
-          return { a: [], aaaa: [], cname: ['ghost-app.github.io'], txt: [], ns: [], nxdomain: false }
-        },
-      })
-      try {
-        const grant = brokerGrant()
-        await assert.rejects(broker.inspectDns(APP_ORIGIN, grant, AbortSignal.timeout(2_000)), BrokerDenied)
-        assert.equal(dnsCalls, 0)
-        const literal = await broker.inspectDns('https://93.184.216.34', brokerGrant({ canRead: () => true }), AbortSignal.timeout(2_000))
-        assert.equal(literal.hostname, '93.184.216.34')
-        assert.equal(dnsCalls, 1)
-        // Raw DNS records only: no host-side provider/takeover hints, even for a provider-shaped CNAME.
-        const { durationMs, ...raw } = literal
-        assert.equal(typeof durationMs, 'number')
-        assert.deepEqual(raw, {
-          origin: 'https://93.184.216.34', hostname: '93.184.216.34', a: [], aaaa: [], cname: ['ghost-app.github.io'],
-          txt: [], ns: [], nxdomain: false, danglingNoIp: true,
-        })
-        await assert.rejects(broker.inspectDns('http://169.254.169.254', {
-          ...grant, allowLocalLab: true,
-        }, AbortSignal.timeout(2_000)), BrokerDenied)
-        assert.equal(dnsCalls, 1)
-      } finally {
-        broker.closeTransport()
-      }
-    })
-  })
 
   test('M11: egress proxy configuration rejects metadata and malformed hosts and accepts valid IPv6', () => {
     for (const raw of [

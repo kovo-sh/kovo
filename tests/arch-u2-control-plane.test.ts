@@ -181,19 +181,19 @@ test('CaptureEscrowStore enforces single-use redemption, projectId binding, and 
 
   // Cross-project redemption MUST be rejected
   assert.throws(
-    () => escrow.redeem(stored.captureToken, projectB),
+    () => escrow.redeemWithMetadata(stored.captureToken, projectB),
     /does not belong to this project/i,
   )
 
   // Valid project redemption succeeds once and deletes entry immediately
-  const redeemed = escrow.redeem(stored.captureToken, projectA)
+  const redeemed = escrow.redeemWithMetadata(stored.captureToken, projectA).bundle
   assert.equal(redeemed.storageState.cookies[0]?.value, 'super_secret_cookie_value_99887766')
   assert.equal(escrow.size, 0)
   assert.equal(escrow.has(stored.captureToken), false)
 
   // Second redemption MUST fail (strictly single-use)
   assert.throws(
-    () => escrow.redeem(stored.captureToken, projectA),
+    () => escrow.redeemWithMetadata(stored.captureToken, projectA),
     /invalid, already used, or expired/i,
   )
 
@@ -204,9 +204,13 @@ test('CaptureEscrowStore enforces single-use redemption, projectId binding, and 
   assert.equal(escrow.has(expiring.captureToken), false)
   assert.equal(escrow.size, 0)
   assert.throws(
-    () => escrow.redeem(expiring.captureToken, projectA),
+    () => escrow.redeemWithMetadata(expiring.captureToken, projectA),
     /invalid, already used, or expired/i,
   )
+
+  // BL-W1: the raw-bundle bypasses are gone; secrets only leave via completeToEscrow -> redeemWithMetadata.
+  assert.equal('redeem' in escrow, false, 'CaptureEscrowStore.redeem() bypass must not exist')
+  assert.equal('complete' in BrowserCaptureManager.prototype, false, 'BrowserCaptureManager.complete() bypass must not exist')
 
   // Helper summarizeBrowserStorageBundle also never echoes secrets
   const summaryDirect = summarizeBrowserStorageBundle(bundle)

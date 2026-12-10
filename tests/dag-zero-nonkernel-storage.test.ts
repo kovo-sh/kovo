@@ -42,7 +42,6 @@ const GUARDED_FILES = [
   'src/server/boundary/custody/vault.ts',
   'src/server/boundary/transport/canary-broker.ts',
   'src/server/boundary/transport/canary-broker-relay.ts',
-  'src/server/boundary/transport/canary-broker-surfaces.ts',
   'src/server/discovery/audit/coverage-gaps.ts',
   'src/server/runtime/llm/model-settings.ts',
   'src/server/worker-session-reader.ts',
@@ -100,15 +99,6 @@ describe('zero non-kernel storage edges', () => {
     assert.equal(port.OobRelay, OobRelay)
     assert.equal(port.OobProfileError, OobProfileError)
     assert.equal(port.resolveOobRelayProfile(undefined, {}).mode, 'loopback')
-  })
-
-  test('public HTTPS listener start fails closed with the relay profile error', async () => {
-    const broker = new CanaryBroker()
-    try {
-      await assert.rejects(broker.startHttpsListener(), OobProfileError)
-    } finally {
-      broker.closeOob()
-    }
   })
 
   test('canary rows round-trip through store.boundaryRows (mint, callback backfill, run scoping)', t => {

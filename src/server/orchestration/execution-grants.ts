@@ -251,6 +251,7 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
         assignmentId: job.assignment.id,
         origin,
         status,
+        ...(meta !== undefined ? { reasonCode: meta.reasonCode } : {}),
         ...(reason !== undefined ? { reason } : {}),
         ...(method !== undefined ? { method } : {}),
         ...(path !== undefined ? { path } : {}),

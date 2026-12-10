@@ -22,7 +22,6 @@ import type {
   BrowserVisitRequest,
   BrowserSessionBundle,
   BrowserVisitResult,
-  BrowserSessionStep,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
 import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
@@ -31,7 +30,6 @@ import { normalizeSeedBundle, personaSessionBundle } from './scoped-browser-sess
 import { ScopedBrowserPooledVisits } from './scoped-browser-pooled-visits.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost, ScopedBrowserVisitHelpers, VisitLoopbackProxyParams } from './scoped-browser-isolated-visit.ts'
-import { runIsolatedSession } from './scoped-browser-isolated-session.ts'
 
 export type {
   BrowserSameSiteFetchRequest,
@@ -41,7 +39,6 @@ export type {
   BrowserDomSinkTrace,
   BrowserActionOutcome,
   BrowserVisitRequest,
-  BrowserSessionStep,
   BrowserFormSummary,
   BrowserXhrRecord,
   BrowserPostMessageSummary,
@@ -457,14 +454,5 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
   /** One-shot isolated visit: dedicated Chromium + context behind a per-visit loopback proxy, torn down after. */
   async visitPage(req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> {
     return await runIsolatedVisit(this.isolatedHost(), req, grant, signal)
-  }
-
-  /** Multi-step isolated session (fresh context per contiguous step group, fresh C-8 attestor per step). */
-  async runBrowserSession(
-    steps: readonly BrowserSessionStep[],
-    grant: Grant,
-    signal: AbortSignal,
-  ): Promise<BrowserVisitResult[]> {
-    return await runIsolatedSession(this.isolatedHost(), steps, grant, signal)
   }
 }

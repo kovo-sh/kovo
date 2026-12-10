@@ -52,10 +52,7 @@ const BACKEND_PLAYWRIGHT_ALLOWLIST: Readonly<Record<string, string>> = Object.fr
 })
 
 /** UI suites that launch real Chromium indirectly via Kovo's ScopedBrowser host rather than importing Playwright directly. */
-const UI_INDIRECT_CHROMIUM_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({
-  'tests/ui/hosted-runtime-browser-visit.test.ts':
-    'launches real Chromium via createKovoScanRuntime default scoped_browser mode',
-})
+const UI_INDIRECT_CHROMIUM_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({})
 
 function looksLikePlaywrightSuite(src: string): boolean {
   return (

@@ -15,7 +15,6 @@ import type {
   GraphqlSdlOperation,
 } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
-import { normalizeAuthScheme } from '../boundary/transport/route-binding.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
@@ -498,8 +497,8 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         origin,
         method,
         pathTemplate: ep.pathTemplate,
-        // Phase-0 auth requirement -> grid auth schemes (none persisted -> none invented).
-        authSchemes: normalizeAuthScheme(ep.authRequirement)?.split('|') ?? [],
+        // Phase-0 auth requirement projected verbatim (none persisted -> none invented; no host relabeling).
+        authSchemes: ep.authRequirement?.trim() ? [ep.authRequirement.trim()] : [],
         isMutation: MUTATION_METHODS.has(method),
         isAuthInfra: false,
         authoritative: true,

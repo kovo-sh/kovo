@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { collectCappedOutGaps } from '../src/server/discovery/audit/coverage-gaps-capped.ts'
-import { selectRouteIRFiles, walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
+import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import { buildSyntheticEnvArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
@@ -135,41 +135,7 @@ test('capped-out tail facts are counted once per run across multi-origin events'
   assert.equal(byRoute.get('GET /r/t2'), 1, 'unmatched tail fact surfaced once, not once per event')
 })
 
-describe('route-IR walker records unreadable/malformed entries instead of crashing or dropping silently', () => {
-  test('malformed tsconfig is withheld with telemetry; JSONC tsconfig is kept (disk + in-memory parity)', () => {
-    const root = join(scratch, 'repo')
-    mkdirSync(join(root, 'src'), { recursive: true })
-    writeFileSync(
-      join(root, 'tsconfig.json'),
-      '{ "compilerOptions": { "paths": { "@/*": ["src/*"], }, }, }',
-    )
-    writeFileSync(join(root, 'src', 'tsconfig.json'), '{ "compilerOptions": ')
-    writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1\n')
-    for (const walk of [
-      walkRouteIRFiles(root, 'source'),
-      selectRouteIRFiles(
-        [
-          { path: 'tsconfig.json', content: '{ /* ok */ "compilerOptions": {}, }' },
-          { path: 'src/tsconfig.json', content: '{ "compilerOptions": ' },
-          { path: 'src/a.ts', content: 'export const a = 1\n' },
-        ],
-        'source',
-      ),
-    ]) {
-      assert.deepEqual(
-        walk.configs.map(c => c.path),
-        ['tsconfig.json'],
-      )
-      assert.deepEqual(
-        walk.files.map(f => f.path),
-        ['src/a.ts'],
-      )
-      assert.ok(
-        walk.truncated.some(t => t.reason === 'unreadable:malformed_config' && t.dropped === 1),
-      )
-    }
-  })
-
+describe('route-IR walker records unreadable entries instead of crashing or dropping silently', () => {
   test(
     'unreadable directory and file are recorded with their fs error code',
     { skip: process.getuid?.() === 0 },
@@ -178,16 +144,13 @@ describe('route-IR walker records unreadable/malformed entries instead of crashi
       mkdirSync(join(root, 'locked'), { recursive: true })
       writeFileSync(join(root, 'locked', 'b.ts'), 'export const b = 1\n')
       writeFileSync(join(root, 'c.ts'), 'export const c = 1\n')
-      writeFileSync(join(root, 'tsconfig.json'), '{}')
       chmodSync(join(root, 'locked'), 0o000)
       chmodSync(join(root, 'c.ts'), 0o000)
-      chmodSync(join(root, 'tsconfig.json'), 0o000)
       try {
         const walk = walkRouteIRFiles(root, 'source')
         assert.deepEqual(walk.files, [])
-        assert.deepEqual(walk.configs, [])
         assert.ok(
-          walk.truncated.some(t => t.reason === 'unreadable:EACCES' && t.dropped === 3),
+          walk.truncated.some(t => t.reason === 'unreadable:EACCES' && t.dropped === 2),
           JSON.stringify(walk.truncated),
         )
       } finally {
