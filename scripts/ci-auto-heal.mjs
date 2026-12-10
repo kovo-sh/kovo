@@ -30,6 +30,7 @@
  * the green run covers, re-checked byte-identical right before removal; manual `--set-red-lock` and
  * `merge_batch_main_red` locks are never removed here. A failure whose commit a newer cancelled/skipped push
  * descends from is NOOP_SUPERSEDED (no lock, no heal), matching merge-stream's stale-SHA rule.
+ * So is a failure whose head is a strict ancestor of the fetched `origin/<branch>` tip (newer run not yet listed).
  *
  * Exit codes: 0 green / no-op / healed / rerun queued; 1 red (--check) or internal error;
  * 2 COORDINATOR_ESCALATE; 64 usage error.
@@ -553,6 +554,17 @@ export function runCiAutoHeal(opts, deps = {}) {
     const supersededBy = { runId: String(superseding.databaseId), headSha: superseding.headSha }
     return { code: EXIT.OK, result: { status: 'NOOP_SUPERSEDED', ...base, supersededBy } }
   }
+  // origin tip strictly ahead of the failed head (its CI run may not be listed yet): the failure is an ancestor's
+  // stale verdict, so never (re-)write main-red.lock for it; a merged heal for this run awaits CI on that tip.
+  // An unresolvable or diverged tip fails closed and locks below.
+  const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
+  const healMerged = Boolean(state.runs[base.runId]?.attempts?.some((a) => a.outcome === 'merged'))
+  if (healMerged && originHead && originHead !== run.headSha) {
+    return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
+  }
+  if (originHead && originHead !== run.headSha && isAncestor(run.headSha, originHead)) {
+    return { code: EXIT.OK, result: { status: 'NOOP_SUPERSEDED', ...base, supersededBy: { runId: null, headSha: originHead } } }
+  }
 
   // FAILED: structured dossier only.
   const runId = base.runId
@@ -663,12 +675,6 @@ export function runCiAutoHeal(opts, deps = {}) {
       event({ type: 'rerun_transient', ...base, reason: 'pure_timeout_flake', runAttempt })
     }
     return { code: EXIT.OK, result: { status: 'RERUN_TRANSIENT', ...base, reason: 'pure_timeout_flake', dryRun: dry } }
-  }
-
-  // A merged heal for this run is awaiting a fresh CI run on the new HEAD: never re-dispatch.
-  if (rs.attempts.some((a) => a.outcome === 'merged')) {
-    const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
-    if (originHead && originHead !== run.headSha) return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
   }
 
   // (b) bounded Opus heal attempts; (c) escalate.
