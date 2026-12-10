@@ -381,7 +381,10 @@ const controlRendersLiteral = (ctl: ComputeExprControl): boolean =>
  * Per plane and decode depth: the wrapper a challenge adds around its expression inside the control literal's slot
  * (bounded by the chars framing the literal in the control), so unrelated per-request noise never counts.
  */
-function addsCodeSyntax(c: ComputeExprChallenge, ctl: ComputeExprControl): boolean {
+function addsCodeSyntax(
+  c: Pick<ComputeExprChallenge, 'expr' | 'exchange'>,
+  ctl: ComputeExprControl,
+): boolean {
   const ctlPlanes = requestPlanes(ctl.exchange)
   return requestPlanes(c.exchange).some((plane, i) => {
     const ctlViews = echoViews(ctlPlanes[i] ?? '')
@@ -616,5 +619,12 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   if (solved.length === 0) return no('challenge_unsolved', A.evalExchange)
   if (solved.length === 1)
     return no('single_challenge_only', (solved[0] === A ? B : A).evalExchange)
+  // A stored formula/calculator cell evaluates bare arithmetic by design and renders an inert literal verbatim, so
+  // stored mode has no text-slot exemption: each store must wrap its expression in non-calculator syntax.
+  const ctlSlot: ComputeExprControl = { literal: C.literal, exchange: C.storeExchange }
+  const calc = [A, B].find(
+    c => !addsCodeSyntax({ expr: c.expr, exchange: c.storeExchange }, ctlSlot),
+  )
+  if (calc) return no('bare_arithmetic_expression', calc.storeExchange)
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
 }
