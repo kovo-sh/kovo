@@ -69,6 +69,11 @@ export const GATE_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate', 'kvm-c
  * plus a free-RAM minimum (RAM is not elastic: the need is max(profile, floor), so a 16 GiB KVM cert still needs 16).
  */
 export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb: 8 })
+/**
+ * Sharded merge gate (remote-sharded-gate.mts) per-node floor: each shard node keeps >= 20% effective headroom
+ * after the merge-gate profile lands. Stricter than HEADLESS_GATE_FLOOR: one slow shard stalls the whole gate.
+ */
+export const SHARD_GATE_MIN_HEADROOM = 0.2
 /** Transient capacity waits: callers wait / apply their progress floor instead of failing the job. */
 export const CAPACITY_WAIT_REASONS = Object.freeze([
   'pool_saturated',
