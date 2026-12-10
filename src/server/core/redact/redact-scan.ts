@@ -35,25 +35,37 @@ const maxFieldPathLength = 256
 
 const maxHeaderScanLength = 8_192
 
-/** True when the text itself contains a redactable credential shape (used to keep field paths clean). */
-function containsSecretShape(text: string): boolean {
+/**
+ * Visits every credential-descriptor hit in `text` with its extracted raw value. Capability-tag masking only hides
+ * structured tags from the heuristic patterns; hits are always sliced from the original text (identical when unmasked).
+ * Stops early when `visit` returns true.
+ */
+function forEachCredentialHit(
+  text: string,
+  visit: (kind: SecretMatchKind, raw: string) => boolean | void,
+): void {
   const { cloneRegExp, credentialDescriptors, maskStructuredCapabilityTags } = redactHost()
-  if (!text) return false
-  if (findPemPrivateKeySpans(text, 1).length > 0) return true
   let maskedView: string | undefined
   for (const descriptor of credentialDescriptors) {
     const view = descriptor.maskCapabilityTags
       ? (maskedView ??= maskStructuredCapabilityTags(text))
       : text
-    const pattern = cloneRegExp(descriptor.pattern)
-    for (const match of view.matchAll(pattern)) {
-      const origMatch =
-        view === text ? match[0] : text.slice(match.index, match.index + match[0].length)
+    for (const match of view.matchAll(cloneRegExp(descriptor.pattern))) {
+      const origMatch = text.slice(match.index, match.index + match[0].length)
       const raw = descriptor.extract ? descriptor.extract(origMatch) : origMatch
-      if (raw && raw.length >= descriptor.minValueLength) return true
+      if (raw && raw.length >= descriptor.minValueLength && visit(descriptor.kind, raw) === true)
+        return
     }
   }
-  return false
+}
+
+/** True when the text itself contains a redactable credential shape (used to keep field paths clean). */
+function containsSecretShape(text: string): boolean {
+  if (!text) return false
+  if (findPemPrivateKeySpans(text, 1).length > 0) return true
+  let found = false
+  forEachCredentialHit(text, () => (found = true))
+  return found
 }
 
 /** Stable fingerprint used by verifiers to compare against a locally held secret. */
@@ -83,12 +95,20 @@ function buildScanContext(secrets: readonly NamedSecret[]): CompiledScanContext 
   return { matcher, fingerprints, variantsBySecret }
 }
 
+interface BodySecretScanOptions extends SecretScanOptions {
+  /**
+   * Caller-attested secret-bearing JSON keys beyond the host credential-key grammar: string leaves under a matching key
+   * are fingerprinted as `key_value` at their own path (JSON walk only).
+   */
+  secretLeafKey?: (key: string) => boolean
+}
+
 /**
  * Scans a pre-redaction text body for secret-shaped values and registered named secrets,
  * returning redacted structural metadata only. Call this before `redact()`; the original
  * string is never mutated and never returned.
  */
-export function scanSecrets(text: string, options: SecretScanOptions = {}): SecretMatch[] {
+export function scanSecrets(text: string, options: BodySecretScanOptions = {}): SecretMatch[] {
   if (!text) return []
   const boundedText = text.length > MAX_BODY_SCAN_BYTES ? text.slice(0, MAX_BODY_SCAN_BYTES) : text
   const acc = new MatchAccumulator(
@@ -99,7 +119,18 @@ export function scanSecrets(text: string, options: SecretScanOptions = {}): Secr
   const scanCtx = buildScanContext(named)
   const leaves = options.jsonPaths === false ? null : tryJsonStringLeaves(boundedText)
   if (leaves) {
-    for (const leaf of leaves) scanRegion(acc, leaf.text, leaf.path, named, scanCtx)
+    const { sensitiveCredentialKeyPattern } = redactHost()
+    for (const leaf of leaves) {
+      scanRegion(acc, leaf.text, leaf.path, named, scanCtx)
+      // A string leaf under a credential-named key (the key grammar `redactJsonValue` scrubs, plus any caller-attested
+      // secret key) is a `key_value` disclosure at its own path, unless a sharper kind already fingerprinted it.
+      if (!leaf.key || !isSecretLeafValue(leaf.text)) continue
+      if (!sensitiveCredentialKeyPattern.test(leaf.key) && !options.secretLeafKey?.(leaf.key))
+        continue
+      const fingerprint = sha256Prefix(leaf.text)
+      if (!acc.fingerprints().has(fingerprint))
+        acc.add('key_value', fingerprint, safeMetadataPathOrGeneric(leaf.path, named))
+    }
     // Whole-body pass only fills in shapes that JSON leaves could not attribute
     // (e.g. a PEM block spanning string boundaries, or malformed JSON).
     scanRegion(acc, boundedText, 'body', named, scanCtx, acc.fingerprints())
@@ -181,38 +212,18 @@ function scanRegion(
   scanCtx: CompiledScanContext | null,
   skipFingerprints?: ReadonlySet<string>,
 ): void {
-  const { cloneRegExp, credentialDescriptors, maskStructuredCapabilityTags } = redactHost()
   if (!text) return
-  // Field paths derive from attacker-influenceable JSON keys / header names. Never let a secret
-  // value ride along inside structured metadata: drop to a generic path when the path itself looks
-  // like (or contains) a secret.
-  const safeFieldPath = isSafeMetadataPath(fieldPath, namedSecrets)
-    ? fieldPath
-    : fieldPath.startsWith('headers.')
-      ? 'headers'
-      : 'body'
+  const safeFieldPath = safeMetadataPathOrGeneric(fieldPath, namedSecrets)
   for (const span of findPemPrivateKeySpans(text)) {
     const raw = text.slice(span.start, span.end)
     const fingerprint = sha256Prefix(raw)
     if (skipFingerprints?.has(fingerprint)) continue
     acc.add('private_key', fingerprint, safeFieldPath)
   }
-  let maskedView: string | undefined
-  for (const descriptor of credentialDescriptors) {
-    const view = descriptor.maskCapabilityTags
-      ? (maskedView ??= maskStructuredCapabilityTags(text))
-      : text
-    const pattern = cloneRegExp(descriptor.pattern)
-    for (const match of view.matchAll(pattern)) {
-      const origMatch =
-        view === text ? match[0] : text.slice(match.index, match.index + match[0].length)
-      const raw = descriptor.extract ? descriptor.extract(origMatch) : origMatch
-      if (!raw || raw.length < descriptor.minValueLength) continue
-      const fingerprint = sha256Prefix(raw)
-      if (skipFingerprints?.has(fingerprint)) continue
-      acc.add(descriptor.kind, fingerprint, safeFieldPath)
-    }
-  }
+  forEachCredentialHit(text, (kind, raw) => {
+    const fingerprint = sha256Prefix(raw)
+    if (!skipFingerprints?.has(fingerprint)) acc.add(kind, fingerprint, safeFieldPath)
+  })
   if (!scanCtx) return
   const matchedIndices = scanCtx.matcher.findMatchedSecretIndices(text)
   if (matchedIndices.size === 0) return
@@ -227,6 +238,28 @@ function scanRegion(
     if (occurrences === 0) continue
     acc.add('named_secret', fingerprint, safeFieldPath, occurrences)
   }
+}
+
+/** Mirrors `extractKeyValue`'s floor for a decoded JSON leaf: no short values, opaque handles, or redaction literals. */
+function isSecretLeafValue(value: string): boolean {
+  return (
+    value.length >= 6 &&
+    !OPAQUE_V9_CAP_HANDLE_RE.test(value) &&
+    !isSyntheticProbeSentinelValue(value) &&
+    !/^(?:\[redacted\]|undefined)$/i.test(value)
+  )
+}
+
+/**
+ * Field paths derive from attacker-influenceable JSON keys / header names. Never let a secret value ride along inside
+ * structured metadata: drop to a generic path when the path itself looks like (or contains) a secret.
+ */
+function safeMetadataPathOrGeneric(
+  fieldPath: string,
+  namedSecrets: readonly NamedSecret[],
+): string {
+  if (isSafeMetadataPath(fieldPath, namedSecrets)) return fieldPath
+  return fieldPath.startsWith('headers.') ? 'headers' : 'body'
 }
 
 const metadataPathPattern = /^[A-Za-z0-9_.\[\]<> -]{1,256}$/
@@ -297,11 +330,18 @@ export function extractKeyValue(match: string): string | null {
   return value
 }
 
+interface JsonStringLeaf {
+  path: string
+  /** Raw nearest object key (array elements inherit their parent's); `''` for a top-level leaf. Never persisted. */
+  key: string
+  text: string
+}
+
 /**
  * Parses a JSON body and returns its string leaves with bounded key paths. Returns null when the
  * body is not JSON or exceeds the scan budget, in which case callers attribute matches to `body`.
  */
-function tryJsonStringLeaves(text: string): Array<{ path: string; text: string }> | null {
+function tryJsonStringLeaves(text: string): JsonStringLeaf[] | null {
   const trimmed = text.trim()
   if (trimmed.length < 2 || trimmed.length > maxJsonBodyScanBytes) return null
   if (trimmed[0] !== '{' && trimmed[0] !== '[') return null
@@ -311,32 +351,32 @@ function tryJsonStringLeaves(text: string): Array<{ path: string; text: string }
   } catch {
     return null
   }
-  const leaves: Array<{ path: string; text: string }> = []
+  const leaves: JsonStringLeaf[] = []
   let nodes = 0
-  const walk = (value: unknown, path: string, depth: number): void => {
+  const walk = (value: unknown, path: string, key: string, depth: number): void => {
     if (nodes >= maxJsonNodes || depth > maxJsonDepth || path.length > maxFieldPathLength) return
     nodes += 1
     if (typeof value === 'string') {
-      if (value) leaves.push({ path, text: value })
+      if (value) leaves.push({ path, key, text: value })
       return
     }
     if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index += 1) {
-        walk(value[index], `${path}[${index}]`, depth + 1)
+        walk(value[index], `${path}[${index}]`, key, depth + 1)
         if (nodes >= maxJsonNodes) return
       }
       return
     }
     if (value && typeof value === 'object') {
-      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-        const segment = cleanPathSegment(key)
+      for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+        const segment = cleanPathSegment(childKey)
         if (!segment) continue
-        walk(child, path ? `${path}.${segment}` : segment, depth + 1)
+        walk(child, path ? `${path}.${segment}` : segment, childKey, depth + 1)
         if (nodes >= maxJsonNodes) return
       }
     }
   }
-  walk(root, 'body', 0)
+  walk(root, 'body', '', 0)
   return leaves
 }
 

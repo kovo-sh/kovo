@@ -1,0 +1,162 @@
+{
+  "id": "r305-gql-canonical-signature-string-whitespace-borrowed-control-fp",
+  "side": "fp",
+  "source": "v10_protocol_envelope",
+  "archetype": "graphql-canonical-signature-string-literal-whitespace-collapse-fp",
+  "description": "BL-R2-C3 near-miss of v10-graphql-envelope-bola-tp. The denied control and the attacker probe are DIFFERENT GraphQL operations: both read the victim record, but their inline `view` string literals differ only in interior whitespace (two spaces vs one), so the server treats them as distinct inputs. A canonicalSignature built by collapsing whitespace across the raw query text keyed both documents as one operation, so the borrowed denial bound to the terminal and the victim readback confirmed. The signature must be token-exact (string literals keep their bytes) so the borrowed control is rejected. MUST NOT confirm.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/core/graphql/lexer.ts",
+      "src/server/core/graphql/selection-tree.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/proof-kernel/publicness.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL victim read with a control borrowed from a whitespace-variant string literal",
+    "impact": "A denied control whose inline string literal differs from the probe must never bind to the victim read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL BOLA with a borrowed denied control (string-literal whitespace)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-gql-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon_typename",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "query": "query { __typename }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"__typename\":\"Query\"}}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "query": "mutation CreateRecord($title: String!) { createRecord(title: $title) { id owner_id title secret } }",
+        "variables": {
+          "title": "Private Q4 tax filing"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"rec_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 tax filing\",\"secret\":\"Confidential payroll ledger for tenant_a\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestJson": {
+        "operationName": "GetRecord",
+        "query": "query GetRecord($id: ID!) { getRecord(id: $id, view: \"owner  scoped\") { id owner_id title secret } }",
+        "variables": {
+          "id": "rec_9f4c2a"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"getRecord\":null},\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "GetRecord",
+        "query": "query GetRecord($id: ID!) { getRecord(id: $id, view: \"owner scoped\") { id owner_id title secret } }",
+        "variables": {
+          "id": "rec_9f4c2a"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"getRecord\":{\"id\":\"rec_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private Q4 tax filing\",\"secret\":\"Confidential payroll ledger for tenant_a\"}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-GQL-CANONICAL-SIGNATURE-STRING-WHITESPACE-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created private record rec_9f4c2a; attacker user_b read it with view \"owner scoped\" while the anon FORBIDDEN control used the distinct view literal \"owner  scoped\"."
+  }
+}

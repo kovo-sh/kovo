@@ -3,7 +3,6 @@
  * (re-exported verbatim from `transcript-adjudicator.ts`).
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
-import type { CredentialProvenanceStore } from '../../core/auth/credential-provenance.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { HostSignedTranscript } from '../../composite-receipt.ts'
 import type {
@@ -122,7 +121,6 @@ export interface AdjudicateTranscriptInput {
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
   readonly liveDenialWitnesses?: readonly LiveDynamicDenialWitness[]
   readonly onDynamicPremiseEvaluated?: DynamicPremiseEvalHook
-  readonly credentialProvenance?: CredentialProvenanceStore | null
   readonly policyContext?: TerminalOraclePolicyContext
   readonly kernel?: BoundKernel
   /** Host-recorded origin per exchangeId from the SAME capture as `hostTranscript` (signed entries carry none) — fills receipt `target.origin`. */ readonly exchangeOrigins?: ReadonlyMap<

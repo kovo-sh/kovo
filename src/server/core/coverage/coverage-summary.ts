@@ -34,14 +34,13 @@ export type ObligationKind =
   | 'sink_hypothesis'
   | 'blackbox_frontier'
   | 'variant_sweep'
-  | 'impact_escalation'
   | 'attempt'
 
 export interface LedgerObligation extends CoverageObligation {
   readonly kind: ObligationKind
   /** Repo-relative handler / entrypoint file (`null` for black-box surfaces); groups `VARIANT_SWEEP` siblings. */
   readonly handlerRef: string | null
-  /** Confirmed obligation key that spawned this `variant_sweep` / `impact_escalation` obligation. */
+  /** Confirmed obligation key that spawned this `variant_sweep` obligation. */
   readonly parentKey: string | null
 }
 
@@ -90,7 +89,7 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
     /** Uninspected modules block completion (white-box scan whose Route-IR found zero routes). */
     readonly gatesCompletion: boolean
   }
-  readonly expansions: { readonly variantSweep: number; readonly impactEscalation: number }
+  readonly expansions: { readonly variantSweep: number }
   readonly blackBox: BlackBoxSaturationStats | null
   readonly seedsRejected: number
   readonly staticAssetSeedsSkipped: number
@@ -110,7 +109,6 @@ const KINDS: readonly ObligationKind[] = [
   'sink_hypothesis',
   'blackbox_frontier',
   'variant_sweep',
-  'impact_escalation',
   'attempt',
 ]
 
@@ -195,20 +193,18 @@ export const surfaceSignature = (
 /** One obligation a confirmation expands into (minted by the ledger in list order). */
 export interface ConfirmedExpansionSeed {
   readonly signature: CoverageObligationSignature
-  readonly kind: 'variant_sweep' | 'impact_escalation'
+  readonly kind: 'variant_sweep'
   readonly handlerRef: string | null
 }
 
 /**
  * Post-confirm expansion of `parent`: `variant_sweep` over its own surface plus every same-handler sibling (same
- * origin + path when the handler is unknown) for every actor, then `impact_escalation` over its own surface plus every
- * guarded same-origin surface for each host-declared follow-up family (`escalations`). Pure; the ledger mints the rows.
+ * origin + path when the handler is unknown) for every actor. Pure; the ledger mints the rows.
  */
 export function planConfirmedExpansion(
   parent: LedgerObligation,
   surfaces: Iterable<CoverageSurface>,
   actors: readonly CoverageActor[],
-  escalations: readonly string[],
 ): ConfirmedExpansionSeed[] {
   const own: CoverageSurface = {
     origin: parent.origin,
@@ -219,9 +215,8 @@ export function planConfirmedExpansion(
     guarded: false,
     callerControlledInput: false,
   }
-  const all = [...surfaces]
   const siblings = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
-  for (const s of all) {
+  for (const s of surfaces) {
     const sameHandler =
       parent.handlerRef !== null
         ? s.handlerRef === parent.handlerRef
@@ -237,15 +232,6 @@ export function planConfirmedExpansion(
         oracleFamily: parent.oracleFamily,
       }
       out.push({ signature, kind: 'variant_sweep', handlerRef: s.handlerRef })
-    }
-  }
-  if (escalations.length === 0) return out
-  const targets = new Map<string, CoverageSurface>([[surfaceKey(own), own]])
-  for (const s of all) if (s.guarded && s.origin === parent.origin) targets.set(surfaceKey(s), s)
-  for (const oracleFamily of escalations) {
-    for (const s of targets.values()) {
-      const signature = { ...surfaceSignature(s), actorRole: parent.actorRole, oracleFamily }
-      out.push({ signature, kind: 'impact_escalation', handlerRef: s.handlerRef })
     }
   }
   return out
@@ -309,12 +295,10 @@ export function summarizeCoverage(
   const byOutcome = outcomeCounts()
   const byTier = { 0: outcomeCounts(), 1: outcomeCounts(), 2: outcomeCounts() }
   let variantSweep = 0
-  let impactEscalation = 0
   for (const o of snapshot.obligations) {
     byOutcome[o.outcome] += 1
     byTier[o.tier][o.outcome] += 1
     if (o.kind === 'variant_sweep') variantSweep += 1
-    else if (o.kind === 'impact_escalation') impactEscalation += 1
   }
   const uninspected = snapshot.sourceModules
     .filter(m => !m.inspected)
@@ -331,7 +315,7 @@ export function summarizeCoverage(
       uninspected,
       gatesCompletion: sourceModulesGateCompletion(snapshot),
     },
-    expansions: { variantSweep, impactEscalation },
+    expansions: { variantSweep },
     blackBox,
     seedsRejected: snapshot.seedsRejected,
     staticAssetSeedsSkipped: snapshot.staticAssetSeedsSkipped,

@@ -71,7 +71,7 @@ test('an unregistered compute pool fails closed as an abort instead of degrading
     ),
     (err: unknown) =>
       err instanceof UntrustedComputeAbortedError &&
-      /No untrusted compute pool registered/.test(err.message),
+      /untrusted compute pool is not registered/.test(err.message),
   )
 })
 

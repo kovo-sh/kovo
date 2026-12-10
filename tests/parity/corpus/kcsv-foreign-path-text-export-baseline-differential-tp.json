@@ -95,7 +95,7 @@
       "arm": "setup",
       "role": "setup",
       "method": "GET",
-      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_exp_36&tenant=acme-labs&sig=valid_sig_member_z",
+      "pathAndQuery": "/files/export/acme-labs/report-acme.csv?job=job_lab_4&tenant=acme-labs&sig=valid_sig_member_z",
       "persona": "member_z",
       "status": 200,
       "mediaType": "text/csv",

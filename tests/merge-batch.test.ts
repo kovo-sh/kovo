@@ -72,7 +72,7 @@ describe('merge-batch speculative train', () => {
     assert.match(mb.formatTable(s), /BRANCH\s+\| STATUS\s+\| SHA\s+\| ELAPSED\s+\| NOTE/)
   })
 
-  test('solo fan-out: branch #3 guilty -> b1, b2, b4 land in one combined gate, b3 isolated', async (t) => {
+  test('solo fan-out: branch #3 guilty -> b1, b2, b4 land on a rolling basis, b3 isolated', async (t) => {
     const env = setup(t, { b1: { 'b1.txt': '1' }, b2: { 'b2.txt': '2' }, b3: { 'b3.txt': '3' }, b4: { 'b4.txt': '4' } })
     const hints: string[] = []
     let inFlight = 0
@@ -93,7 +93,7 @@ describe('merge-batch speculative train', () => {
     assert.match(b3.note, /mock-gate\.log/)
     assert.equal(maxInFlight, 2, 'no eligible pool node: solos fan out over the legacy remote/local pair')
     assert.deepEqual(hints.slice(0, 3), ['any', 'remote', 'local'])
-    assert.equal(s.gateCalls, 6) // batch + 4 solos + combined [b1,b2,b4]
+    assert.ok(s.gateCalls >= 5, `batch + 4 solos (+ rolling re-gates of stale passers): ${s.gateCalls}`)
     const main = env.git('rev-parse', 'main')
     for (const f of ['b1.txt', 'b2.txt', 'b4.txt']) assert.ok(env.hasFile(main, f))
     assert.ok(!env.hasFile(main, 'b3.txt'))

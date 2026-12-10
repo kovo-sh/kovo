@@ -1,10 +1,11 @@
 /**
  * Synthetic operation-key wire-target translation (non-kernel, pure).
  *
- * Kovo identifies multiplexed operations with a synthetic fragment suffix on the route template
- * (`POST /graphql#gql:query:viewer`, `POST /page#next-action:<hex id>`, `#trpc:`, `#ws:`, `#socketio:`). That suffix is an
- * operation IDENTITY, never part of the wire request-target: a URL fragment is never sent, so a request that keeps it
- * silently drops the operation selector (no `Next-Action` header, no GraphQL document) and probes the bare transport.
+ * Kovo identifies multiplexed operations with a canonical `#<opId>` suffix on the route template
+ * (`POST /graphql#gql:query:viewer`, `POST /page#next-action:<hex id>`, `#trpc:`, `#jsonrpc:`, `#msg:`, `#ns:`, ...; the
+ * ONE grammar is `splitOperationSuffix` in `operation-key.ts`). That suffix is an operation IDENTITY, never part of the
+ * wire request-target: a URL fragment is never sent, so a request that keeps it silently drops the operation selector
+ * (no `Next-Action` header, no GraphQL document) and probes the bare transport.
  *
  * `translateSyntheticWireTarget` is the one shared primitive every wire egress entrypoint runs (option7 `http_send`
  * normalization, the live broker egress, and the verification RPC bridge):
@@ -12,20 +13,31 @@
  *   - `#gql:<kind>:<field>` -> strip the suffix, optionally re-route to the operation's observed transport mount
  *     (`graphqlMountIndex`, keyed by opId), and fail closed with `SYNTHETIC_OPKEY_NEEDS_GQL_BODY` when a POST carries no
  *     GraphQL document (the suffix never stands in for one);
- *   - `#trpc:` / `#ws:` / `#socketio:` -> strip the suffix (the transport path already selects the procedure / socket);
+ *   - every other canonical opId -> strip the suffix (the transport path / body already selects the operation);
  *   - any other `#fragment` is left untouched so `RequestBroker` admission rejects it fail-closed.
  * Every translation is recorded as the `protocol.wire_target.synthetic_op_translated` live-trace counter.
  */
 import { bumpForkCounter } from './fork-captured-request.ts'
+import { splitOperationSuffix } from './operation-key.ts'
 import { isPlainObj, parseJsonSafe } from './slot-codec-framings.ts'
 
 export const WIRE_TARGET_SYNTHETIC_OP_TRANSLATED = 'protocol.wire_target.synthetic_op_translated'
 
-export type SyntheticOpProtocol = 'gql' | 'next-action' | 'trpc' | 'ws' | 'socketio'
+/** Canonical opId family (the `splitOperationSuffix` grammar): the opId text before its first `:`. */
+export type SyntheticOpProtocol =
+  | 'gql'
+  | 'next-action'
+  | 'trpc'
+  | 'jsonrpc'
+  | 'msg'
+  | 'ns'
+  | 'engineio'
+  | 'batch'
+  | 'oversized_body'
 
 export interface SyntheticOpSuffix {
   readonly protocol: SyntheticOpProtocol
-  /** Operation id after `<protocol>:` (`query:viewer`, a lowercase action id, `user.byId`, ...). */
+  /** Operation id after `<protocol>:` (`query:viewer`, a lowercase action id, `user.byId`, ...; `''` when bare). */
   readonly opId: string
 }
 
@@ -63,7 +75,8 @@ export type SyntheticWireTarget =
     }
   | WireTargetError
 
-const SYNTHETIC_FRAGMENT_RE = /^#(gql|next-action|trpc|ws|socketio):([^\s#?]+)(\?[^#]*)?$/
+/** What may follow a recognized opId: nothing, or a non-standard trailing query (no further fragment). */
+const TRAILING_QUERY_RE = /^(?:\?[^#]*)?$/
 /** Next.js Server Action ids: a hex digest (40 chars; newer builds prefix a 2-char hex tag). */
 const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i
 const GQL_OP_ID_RE = /^(?:(?:query|mutation|subscription):)?[_A-Za-z][_0-9A-Za-z]*$/
@@ -76,9 +89,9 @@ const malformed = (message: string, hint: string): WireTargetError => ({
   hint,
 })
 
-function joinQuery(base: string, trailingQuery: string | undefined): string {
+function joinQuery(base: string, trailingQuery: string): string {
   const path = base.length === 0 ? '/' : base
-  if (!trailingQuery || trailingQuery.length <= 1) return path
+  if (trailingQuery.length <= 1) return path
   return path.includes('?') ? `${path}&${trailingQuery.slice(1)}` : `${path}${trailingQuery}`
 }
 
@@ -90,11 +103,16 @@ function joinQuery(base: string, trailingQuery: string | undefined): string {
 export function stripSyntheticOperationFragment(path: string): SyntheticFragmentSplit {
   const hashAt = path.indexOf('#')
   if (hashAt < 0) return { ok: true, path, suffix: null }
-  const m = SYNTHETIC_FRAGMENT_RE.exec(path.slice(hashAt))
-  if (!m) return { ok: true, path, suffix: null }
-  const protocol = m[1] as SyntheticOpProtocol
-  const rawOpId = m[2]!
-  const clean = joinQuery(path.slice(0, hashAt), m[3])
+  const split = splitOperationSuffix(path)
+  const trailing = path.slice(hashAt + 1 + split.opId.length)
+  if (!split.opId || split.path.length !== hashAt || !TRAILING_QUERY_RE.test(trailing)) {
+    return { ok: true, path, suffix: null }
+  }
+  const colon = split.opId.indexOf(':')
+  // `splitOperationSuffix` admits only canonical opId families, so the prefix is a SyntheticOpProtocol.
+  const protocol = (colon < 0 ? split.opId : split.opId.slice(0, colon)) as SyntheticOpProtocol
+  const rawOpId = colon < 0 ? '' : split.opId.slice(colon + 1)
+  const clean = joinQuery(split.path, trailing)
   if (protocol === 'next-action' && !NEXT_ACTION_ID_RE.test(rawOpId)) {
     return malformed(
       'The #next-action: operation key does not carry a hex Server Action id.',

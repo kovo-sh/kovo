@@ -10,6 +10,7 @@
  *     Root `message_worker` note reaches its child through the scoped board view at the next turn boundary — never
  *     prepended or rewritten into the cached prefix.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -90,6 +91,7 @@ function fakeRuntime(llm: SwarmLlmPort) {
   const counters = new Map<string, number>()
   let receipts = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
     personas: [

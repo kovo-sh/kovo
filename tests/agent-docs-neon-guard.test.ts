@@ -251,3 +251,70 @@ test('worker-gate preflight enforces the checker on the docs-only lane', t => {
     statics.stdout.includes(`node\tscripts/check-agent-docs-author.mts\t--base\t${gateBase}`),
   )
 })
+
+function runJobDone(fx: ReturnType<typeof fixture>, baseSha: string) {
+  const resultsDir = join(fx.cwd, '.kovo')
+  const job = {
+    stream: 'feat',
+    branch: 'agents/feat',
+    baseSha,
+    mode: 'implement',
+    kernelReview: true,
+    autoMerge: true,
+    deferMerge: true,
+  }
+  fx.write('.kovo/ctx.json', JSON.stringify({ repoRoot: fx.cwd, resultsDir, jobs: { feat: job } }))
+  const hook = fx.run(dispatcher, ['job-done', '--ctx', '.kovo/ctx.json'], {
+    JOB_EXIT: '0',
+    JOB_NAME: 'feat',
+  })
+  assert.equal(hook.status, 0, hook.stderr)
+  const result = JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8'))
+  return { stderr: hook.stderr, detail: String(result.detail ?? '') }
+}
+
+/** Main gains a Neon agent-doc commit after the dispatch base; the worker then merges main. */
+function mainlineNeonFixture(t: TestContext, mainRef: string) {
+  const fx = fixture(t)
+  const { git, write, snapshot, base } = fx
+  write('src/feat.ts', 'export {}\n')
+  const own = snapshot('Feature work', base)
+  write(skill, '# Neon skill\n')
+  git('rm', '-q', '--cached', 'src/feat.ts')
+  rmSync(join(fx.cwd, 'src/feat.ts'))
+  const neon = snapshot(`Update skill\n\n${trailer}`, base)
+  git('update-ref', mainRef, neon)
+  write('src/feat.ts', 'export {}\n')
+  return { ...fx, own, neon }
+}
+
+for (const mainRef of ['refs/heads/main', 'refs/remotes/origin/main']) {
+  test(`dispatch trusts agent-doc commits already on ${mainRef} after a worker merges it`, t => {
+    const fx = mainlineNeonFixture(t, mainRef)
+    fx.git('update-ref', 'refs/heads/main', fx.base)
+    fx.git('update-ref', mainRef, fx.neon)
+    fx.snapshot('Merge main', fx.own, fx.neon)
+    const { stderr, detail } = runJobDone(fx, fx.base)
+    assert.doesNotMatch(stderr, denied)
+    assert.doesNotMatch(detail, denied)
+  })
+}
+
+test('dispatch still rejects a worker commit editing agent docs after merging main', t => {
+  const fx = mainlineNeonFixture(t, 'refs/heads/main')
+  const merge = fx.snapshot('Merge main', fx.own, fx.neon)
+  fx.write('.agents/skills/bar/SKILL.md', '# Worker skill\n')
+  fx.snapshot('Worker edits agent docs', merge)
+  const { stderr, detail } = runJobDone(fx, fx.base)
+  assert.match(stderr, denied)
+  assert.match(detail, /AGENT_DOCS_NEON_ONLY files="\.agents\/skills\/bar\/SKILL\.md"/)
+})
+
+test('dispatch rejects a merge that resolves a mainline agent doc with new content', t => {
+  const fx = mainlineNeonFixture(t, 'refs/heads/main')
+  fx.write(skill, '# Hand-edited resolution\n')
+  fx.snapshot('Merge main with edited skill', fx.own, fx.neon)
+  const { stderr, detail } = runJobDone(fx, fx.base)
+  assert.match(stderr, denied)
+  assert.ok(detail.includes(`AGENT_DOCS_NEON_ONLY files="${skill}"`), detail)
+})

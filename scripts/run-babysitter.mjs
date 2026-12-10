@@ -42,7 +42,7 @@
  * all count; an unreadable manifest fails closed) dispatches ONE `kovo-dispatch.mjs --stream babysit-fix-<tag>
  * --model opus --pool auto --auto-merge` fix stream (`--fix-cmd` in tests); on exit 0 the command is re-launched
  * once, babysat again, under a fresh `KOVO_RUN_TAG` (a single structured post-fix verification, no retry loop).
- * Kernel leases never auto-merge: `autoFixStatus: "requires_r305_review"` plus the `--kernel-review` command.
+ * Kernel leases never auto-merge: `autoFixStatus: "requires_r305_review"` plus a `--kernel-review --hold` command.
  *
  * Infra error counters (`scripts/lib/infra-error-counters.mts`, always on, $0 LLM): every captured stdout/stderr line,
  * the readable artifact paths it mentions and `--run-dir` are scanned for tool-level infra failures (browser launch
@@ -689,7 +689,7 @@ export async function runAutoFix(ctx, attempt, deps = {}) {
       autoFixStatus: 'requires_r305_review',
       kernelFiles: hits,
       fixBrief,
-      suggestedCommand: [...dispatch, '--kernel-review'],
+      suggestedCommand: [...dispatch, '--kernel-review', '--hold'],
     }
   }
   const argv = ctx.fixCmd ? ['bash', '-c', ctx.fixCmd] : [...dispatch, '--auto-merge']
