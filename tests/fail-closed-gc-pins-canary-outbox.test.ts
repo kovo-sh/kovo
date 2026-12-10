@@ -119,6 +119,11 @@ test('C8-S5 GC: injected SQLITE_BUSY during the liveness snapshot deletes 0 rows
   store.client.exec('PRAGMA busy_timeout = 1')
   locker.exec('PRAGMA busy_timeout = 1')
   locker.exec('BEGIN IMMEDIATE')
+  // Real lock, single BEGIN attempt per snapshot try: the 5s per-call busy deadline would make the
+  // three faulted snapshots below take ~30s while proving nothing extra.
+  const realTransaction = store.transaction.bind(store)
+  store.transaction = ((fn, options) =>
+    store.dbContext.write(() => fn(), { ...options, busyDeadlineMs: 0 })) as Store['transaction']
 
   const report = maint.runMaintenanceCycle({ now })
   assert.equal(report.gcAborted, true, 'liveness fault must abort GC')
@@ -140,6 +145,7 @@ test('C8-S5 GC: injected SQLITE_BUSY during the liveness snapshot deletes 0 rows
 
   // Lock released: the identical cycle now prunes normally (the fault was the only blocker).
   locker.exec('ROLLBACK')
+  store.transaction = realTransaction
   store.client.exec('PRAGMA busy_timeout = 5000')
   const healthy = maint.runMaintenanceCycle({ now })
   assert.equal(healthy.gcAborted, false)
