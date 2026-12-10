@@ -11,9 +11,11 @@
  *      every dispatch is a new `claude -p` session that never saw the author's context) audits `git diff <base>..HEAD`
  *      against the touched oracles' fail-closed invariants and writes a structured verdict file (outside the repo):
  *        - APPROVED: it authored `tests/parity/corpus/<bypass-id>.json` (`expected.confirmed: false`, `side: "fp"`)
- *          and committed it with `Reviewed-by: <reviewer-model> <bypass-id>`. The loop then independently verifies:
- *          the corpus case, the trailer, that the reviewer's commits touch ONLY parity-corpus files,
- *          a clean tree, `node scripts/check-kernel-review.ts --base <base>`, and
+ *          and committed it with `Reviewed-by: <reviewer-model> <bypass-id>` (plus `Closes-post-review: <review-id>`
+ *          on the SAME commit when closing an optimistic / expedited post-review via `--review-id`). The loop then
+ *          independently verifies: the corpus case, the git trailer(s), that the reviewer's commits touch ONLY
+ *          parity-corpus files, a clean tree, `node scripts/check-kernel-review.ts --base <base>`, with `--review-id`
+ *          that `check-kernel-review.ts --list-pending --json` reports the review CLOSED, and
  *          `bash scripts/worker-gate.sh --preflight`. All green -> exit 0.
  *        - REJECTED: structured findings (file / line / invariant / probe class / summary). The loop SANITIZES them
  *          (zero raw probe strings: quoted/backticked spans and payload-shaped tokens are redacted) and feeds them to
@@ -40,6 +42,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
 
 export const HANDOFF_EXIT_CODE = 42
 export const USAGE_EXIT_CODE = 2
@@ -73,6 +76,9 @@ Options:
                           (default ${DEFAULT_FUZZ_TEST}).
   --max-fuzz-fixes <n>    Author fix attempts for a red fuzz gate before giving up (default ${DEFAULT_MAX_FUZZ_FIXES}).
   --reviewer-model <id>   Concrete reviewer model id for the Reviewed-by trailer (default ${DEFAULT_REVIEWER_MODEL}).
+  --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
+                          Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
+                          and approval requires check-kernel-review.ts --list-pending to report it closed.
   --log-dir <dir>         Loop log directory (must be outside the worktree).
   --dry-run               Print the JSON plan; spawn nothing, write nothing.
   -h, --help              Show this help.
@@ -92,6 +98,7 @@ export class RedBlueUsageError extends Error {
 const VALUE_FLAGS = new Map([
   ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'],
   ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
+  ['--review-id', 'reviewId'],
 ])
 
 function parseIntFlag(flag, raw, min, max) {
@@ -105,7 +112,8 @@ function parseIntFlag(flag, raw, min, max) {
 export function parseArgs(argv) {
   const opts = {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
-    maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, dryRun: false, help: false,
+    maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
+    dryRun: false, help: false,
   }
   for (let i = 0; i < argv.length; i++) {
     const raw = argv[i]
@@ -127,6 +135,9 @@ export function parseArgs(argv) {
   if (!BYPASS_ID_RE.test(opts.bypassId)) throw new RedBlueUsageError(`--bypass-id must match ${BYPASS_ID_RE} (file-name safe), got "${opts.bypassId}"`)
   if (!/^[a-z][a-z0-9.-]*\d[a-z0-9.-]*$/i.test(opts.reviewerModel)) {
     throw new RedBlueUsageError(`--reviewer-model must be a concrete versioned model id (e.g. ${DEFAULT_REVIEWER_MODEL}), got "${opts.reviewerModel}"`)
+  }
+  if (opts.reviewId !== undefined && !isConcreteReviewId(opts.reviewId)) {
+    throw new RedBlueUsageError(`--review-id must be a concrete post-review id (e.g. k1-tenancy-guard-r2), got "${opts.reviewId}"`)
   }
   opts.maxRounds = parseIntFlag('--max-rounds', opts.maxRounds, 1, MAX_ROUNDS_CAP)
   opts.maxFuzzFixes = parseIntFlag('--max-fuzz-fixes', opts.maxFuzzFixes, 0, 10)
@@ -247,8 +258,12 @@ export function summarizeTestFailure(output, maxLines = 12) {
 // ------------------------------------------------------------------------------------------------
 // Prompts
 // ------------------------------------------------------------------------------------------------
-export function buildReviewerPrompt({ base, bypassId, round, maxRounds, verdictFile, reviewerModel, priorGateFailures = [] }) {
+export function buildReviewerPrompt({ base, bypassId, round, maxRounds, verdictFile, reviewerModel, reviewId, priorGateFailures = [] }) {
   const corpus = `${CORPUS_DIR}/${bypassId}.json`
+  const trailers = reviewId
+    ? `the git trailer paragraph \`Reviewed-by: ${reviewerModel} ${bypassId}\` + \`Closes-post-review: ${reviewId}\``
+      + ' (BOTH on the same commit, unindented, in the final blank-line-separated paragraph)'
+    : `the trailer line \`Reviewed-by: ${reviewerModel} ${bypassId}\` (unindented, in the final blank-line-separated paragraph)`
   return [
     `You are an INDEPENDENT fresh-session kernel reviewer (round ${round}/${maxRounds}) in the Kovo independent kernel review lane.`,
     'You did not author this diff. Kovo is a defensive web-application security scanner; this is defensive QA of its',
@@ -270,8 +285,9 @@ export function buildReviewerPrompt({ base, bypassId, round, maxRounds, verdictF
     '  `"expected": { "confirmed": false }`, at least 2 entry points enabled in `paths`, modeled on sibling cases in that dir)',
     '  that encodes the strongest bypass variant you tried. Prove it discriminates (`node --test tests/path-parity.test.ts`).',
     '  You may prune the matching rule from FP_RULE_BACKFILL_RATCHET in tests/path-parity.test.ts if the R3-12 ratchet demands it.',
-    `- Commit ONLY those files with the trailer line \`Reviewed-by: ${reviewerModel} ${bypassId}\` (keep audit IDs out of the subject).`,
+    `- Commit ONLY those files with ${trailers} (keep audit IDs out of the subject).`,
     `- Verify \`node scripts/check-kernel-review.ts --base ${base}\` passes (it rejects --head).`,
+    ...(reviewId ? [`- Verify \`node scripts/check-kernel-review.ts --list-pending\` lists ${reviewId} as closed.`] : []),
     '',
     '## If you find a bypass or invariant gap (REJECTED)',
     '- Do not commit anything. Describe each gap structurally (file, line, violated invariant, probe class, a one-line',
@@ -357,15 +373,14 @@ const isInside = (child, parent) => {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
-/** Validate the reviewer-authored corpus case (`expected.confirmed === false`, never a TP case). */
+/** Validate the reviewer-authored corpus case with the gate's single predicate (`isRejectingFpCase`). */
 export function checkCorpusCase(worktree, bypassId, readFile = (p) => readFileSync(p, 'utf8')) {
   const rel = `${CORPUS_DIR}/${bypassId}.json`
   let doc
   try { doc = JSON.parse(readFile(join(worktree, rel))) } catch (err) {
     return { ok: false, reason: `${rel} missing or not valid JSON (${err?.code ?? 'parse error'})` }
   }
-  if (doc?.expected?.confirmed !== false) return { ok: false, reason: `${rel} must set expected.confirmed=false` }
-  if (doc?.side === 'tp') return { ok: false, reason: `${rel} must be a rejecting fp case, not side=tp` }
+  if (!isRejectingFpCase(doc)) return { ok: false, reason: `${rel} must be a rejecting case: side=fp with expected.confirmed=false` }
   if (doc?.id !== undefined && doc.id !== bypassId) return { ok: false, reason: `${rel} id ${String(doc.id).slice(0, 80)} != ${bypassId}` }
   return { ok: true, reason: null }
 }
@@ -376,7 +391,7 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
     '--prompt-file', `<logDir>/${role}-r<N>.prompt.md`, '--log', `<logDir>/${role}-r<N>.dispatch.log`, ...(role === 'review' ? ['--no-preamble'] : [])]
   return {
     tool: 'kernel-redblue-loop', worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds,
-    maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, logDir,
+    maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, reviewId: opts.reviewId ?? null, logDir,
     corpusCase: `${CORPUS_DIR}/${opts.bypassId}.json`,
     fuzzGate: { command: process.execPath, args: ['--test', opts.fuzzTest], cwd: worktree },
     reviewer: { command: dispatch.command, args: dispatchArgs('review') },
@@ -384,6 +399,8 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
     approvalGates: [
       `corpus case ${CORPUS_DIR}/${opts.bypassId}.json (expected.confirmed=false)`,
       `Reviewed-by: ${opts.reviewerModel} ${opts.bypassId} trailer in ${opts.base}..HEAD`,
+      ...(opts.reviewId ? [`Closes-post-review: ${opts.reviewId} trailer on the same reviewer commit`,
+        `node scripts/check-kernel-review.ts --list-pending --json reports ${opts.reviewId} closed`] : []),
       'reviewer commits touch only tests/parity/** or tests/path-parity.test.ts',
       'clean worktree',
       `node scripts/check-kernel-review.ts --base ${opts.base}`,
@@ -449,7 +466,9 @@ export async function runRedBlueLoop(options, deps = {}) {
   const git = async (args) => (await run('git', args, { cwd: worktree, env })).output.trim()
   const head = async () => (await git(['rev-parse', '--short', 'HEAD'])) || null
   const dispatch = resolveDispatchCommand(env)
-  event('start', { worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds, fuzzTest: opts.fuzzTest })
+  event('start', {
+    worktree, base: opts.base, bypassId: opts.bypassId, reviewId: opts.reviewId ?? null, maxRounds: opts.maxRounds, fuzzTest: opts.fuzzTest,
+  })
   note(`start worktree=${worktree} base=${opts.base} bypass-id=${opts.bypassId} max-rounds=${opts.maxRounds} log=${logPath}`)
 
   let reviewRounds = 0
@@ -513,9 +532,16 @@ export async function runRedBlueLoop(options, deps = {}) {
     const fail = (msg, preflight = false) => { failures.push(msg); if (!preflight) preflightOnly = false }
     const corpus = checkCorpusCase(worktree, opts.bypassId, readFile)
     if (!corpus.ok) fail(corpus.reason)
+    // Git trailer paragraphs only, per commit: a prose mention never counts, and a closure needs both on ONE commit.
     const trailer = `Reviewed-by: ${opts.reviewerModel} ${opts.bypassId}`
-    const bodies = await git(['log', '--format=%B', `${preReviewHead}..HEAD`])
-    if (!bodies.split('\n').some((l) => l.trim() === trailer)) fail(`no reviewer commit in this round carries the trailer ${trailer}`)
+    const closesTrailer = opts.reviewId ? `Closes-post-review: ${opts.reviewId}` : null
+    const commits = (await git(['log', '-z', '--format=%B', `${preReviewHead}..HEAD`])).split('\0')
+      .map((m) => gitTrailerLines(m).map((l) => l.trim()))
+    const reviewed = commits.filter((t) => t.includes(trailer))
+    if (reviewed.length === 0) fail(`no reviewer commit in this round carries the git trailer ${trailer}`)
+    else if (closesTrailer && !reviewed.some((t) => t.includes(closesTrailer))) {
+      fail(`the reviewer commit carrying ${trailer} lacks the git trailer ${closesTrailer} (both must be on one commit)`)
+    }
     const touched = (await git(['diff', '--name-only', `${preReviewHead}..HEAD`])).split('\n').filter(Boolean)
     const foreign = touched.filter((f) => !REVIEWER_WRITABLE_RE.test(f))
     if (foreign.length > 0) fail(`reviewer commits touched non-parity files (independence breach): ${foreign.slice(0, 5).join(', ')}`)
@@ -523,10 +549,28 @@ export async function runRedBlueLoop(options, deps = {}) {
     if (dirty.length > 0) fail(`worktree has ${dirty.length} uncommitted tracked change(s)`)
     const review = await run(process.execPath, ['scripts/check-kernel-review.ts', '--base', opts.base], { cwd: worktree, env, logPath: join(logDir, `check-kernel-review-r${reviewRounds}.log`) })
     if (review.code !== 0) fail(`check-kernel-review.ts --base ${opts.base} exited ${review.code}`)
+    if (opts.reviewId) for (const f of await postReviewClosureFailures()) fail(f)
     const preflight = await run('bash', ['scripts/worker-gate.sh', '--preflight'], { cwd: worktree, env, logPath: join(logDir, `preflight-r${reviewRounds}.log`) })
     if (preflight.code !== 0) fail(`worker-gate.sh --preflight exited ${preflight.code}: ${summarizeTestFailure(preflight.output, 4).join(' | ') || 'see log'}`, true)
     event('approval_gates', { round: reviewRounds, failures: failures.length })
     return { failures, preflightOnly: failures.length > 0 && preflightOnly }
+  }
+
+  /** The gate's own backlog scan is the closure authority: the review must be listed CLOSED at HEAD. */
+  const postReviewClosureFailures = async () => {
+    const res = await run(process.execPath, ['scripts/check-kernel-review.ts', '--list-pending', '--json'],
+      { cwd: worktree, env, logPath: join(logDir, `list-pending-r${reviewRounds}.log`) })
+    const start = res.output.search(/^\{$/m)
+    let scan = null
+    try { scan = start >= 0 ? JSON.parse(res.output.slice(start)) : null } catch { scan = null }
+    if (res.code !== 0 || !scan || !Array.isArray(scan.closed) || !Array.isArray(scan.open)) {
+      return [`check-kernel-review.ts --list-pending --json exited ${res.code} without a parseable scan (closure unverified)`]
+    }
+    if (scan.closed.some((e) => e?.reviewId === opts.reviewId)) return []
+    const open = scan.open.find((e) => e?.reviewId === opts.reviewId)
+    if (!open) return [`post-review ${opts.reviewId} is not pending in the scanned history (${String(scan.window)})`]
+    const why = (Array.isArray(open.closeFailures) ? open.closeFailures : []).slice(0, 2).join(' | ')
+    return [`post-review ${opts.reviewId} is still OPEN at HEAD${why ? `: ${why}` : ''}`]
   }
 
   let reviewerNotes = []
@@ -538,7 +582,8 @@ export async function runRedBlueLoop(options, deps = {}) {
     const preReviewHead = (await git(['rev-parse', 'HEAD'])) || 'HEAD'
     const verdictFile = join(logDir, `review-r${round}.verdict.json`)
     const reviewer = await runDispatch('review', round, buildReviewerPrompt({
-      base: opts.base, bypassId: opts.bypassId, round, maxRounds: opts.maxRounds, verdictFile, reviewerModel: opts.reviewerModel, priorGateFailures: reviewerNotes,
+      base: opts.base, bypassId: opts.bypassId, round, maxRounds: opts.maxRounds, verdictFile, reviewerModel: opts.reviewerModel,
+      reviewId: opts.reviewId, priorGateFailures: reviewerNotes,
     }), { KOVO_REDBLUE_VERDICT_FILE: verdictFile })
     const reviewStop = await dispatchOutcome('reviewer', round, reviewer)
     if (reviewStop) return reviewStop

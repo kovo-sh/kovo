@@ -33,14 +33,18 @@ import {
   extractModelFamily,
   formatKernelReviewReport,
   FALLBACK_CONFIRMATION_KERNEL_FILES,
-  gitTrailerLines,
   isConcreteReviewerModelId,
-  isConcreteReviewId,
   loadConfirmationKernelManifest,
-  parseClosesPostReviewTrailers,
-  parsePostReviewPendingTrailers,
   scanPostReviews,
 } from '../scripts/check-kernel-review.ts'
+import {
+  expeditedPostReviewId,
+  gitTrailerLines,
+  isConcreteReviewId,
+  parseClosesPostReviewTrailers,
+  parseExpeditedOverrideTrailer,
+  parsePostReviewPendingTrailers,
+} from '../scripts/lib/kernel-post-review.ts'
 import {
   checkVerdictFlipRepo,
   detectVerdictFlips,
@@ -77,12 +81,12 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
    *     - passes when proper `Verdict-flip:` / `Kernel-change:` + `Reviewed-by:` trailers exist.
    *  2. `scripts/check-kernel-review.ts`:
    *     - passes cleanly on non-kernel diffs;
-   *     - loads `scripts/kernel-manifest.json` when present and falls back to the 18-file kernel set;
+   *     - loads `scripts/kernel-manifest.json` (fail-closed, no hardcoded fallback set);
    *     - rejects kernel diffs missing `Reviewed-by:`, citing a placeholder / non-concrete
    *       reviewer model ID, or citing a missing / non-rejecting (TP) bypass corpus case;
    *     - passes when a concrete `Reviewed-by:` (same-family fresh session allowed, e.g.
    *       `claude-opus-5-5` reviewing `claude-opus-5-5`) + newly added rejecting FP corpus case
-   *       (or `--allow-case-id` / `Expedited-kernel-fix:` override) is present.
+   *       (or a git-trailer `Expedited-kernel-fix:` override, which owes an `expedited-<sha12>` post-review) is present.
    *  3. `scripts/merge-stream.sh` hook & `AGENTS.md` kernel-lane policy.
    */
 
@@ -437,6 +441,37 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     })
     assert.equal(expeditedMalformed.ok, false)
 
+    // 3g'. The override is a git trailer only: an indented / body-prose mention never skips review.
+    for (const prose of [
+      'fix(security): emergency\n\nWhy:\n  Expedited-kernel-fix: only operators may use this\n',
+      'fix(security): emergency\n\nThe Expedited-kernel-fix: trailer\nExpedited-kernel-fix: operator:secops was considered\n',
+    ]) {
+      assert.deepEqual(parseExpeditedOverrideTrailer(prose), { valid: null, malformed: null })
+      const res = evaluateKernelReview({ changedFiles: ['src/server/terminal-oracle-registry.ts'], commitMessages: prose })
+      assert.equal(res.ok, false)
+      assert.equal(res.expeditedOverride, null)
+    }
+    // A prose `Kernel-cosmetic:` mention no longer takes (and fails) the cosmetic path: the review requirement applies.
+    const proseCosmetic = evaluateKernelReview({
+      changedFiles: ['src/server/oracle-invariants.ts', corpusFpPath],
+      addedOrModifiedCorpusFiles: [corpusFpPath],
+      corpusFileContents: corpusFpMap,
+      commitMessages: [
+        'fix(oracle): guard', '', 'This is a behavioral fix, so no trailer like', '  Kernel-cosmetic: comment-only edit', 'applies.', '',
+        'Reviewed-by: claude-opus-5-5 r3-05-bypass-fp',
+      ].join('\n'),
+    })
+    assert.equal(proseCosmetic.ok, true, proseCosmetic.violations.join('; '))
+    // One rejecting predicate: a corpus case without `"side": "fp"` cannot pass at merge time (nor close a post-review).
+    const noSide = evaluateKernelReview({
+      changedFiles: ['src/server/oracle-invariants.ts', corpusFpPath],
+      addedOrModifiedCorpusFiles: [corpusFpPath],
+      corpusFileContents: new Map([[corpusFpPath, JSON.stringify({ id: 'r3-05-bypass-fp', expected: { confirmed: false } })]]),
+      commitMessages: opusMsg('claude-opus-5-5'),
+    })
+    assert.equal(noSide.ok, false)
+    assert.match(noSide.violations.join('\n'), /rejecting case/)
+
     // 3h. Manifest loader reads scripts/kernel-manifest.json when present!
     const manifestDir = makeTempDir(t, 'r305-manifest-')
     mkdirSync(join(manifestDir, 'scripts'), { recursive: true })
@@ -457,40 +492,39 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(manifestProtected.manifestSource, 'scripts/kernel-manifest.json')
   })
 
-  test('R3-05.4: check-kernel-review CLI supports --allow-case-id and git repo checks', (t) => {
+  test('R3-05.4: check-kernel-review CLI reads corpus bytes at HEAD (never the working tree) and rejects --allow-case-id', (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-kr-cli-')
     mkdirSync(join(repo, 'src/server'), { recursive: true })
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
     writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const v = 1\n')
     git('add', '.')
     git('commit', '-m', 'init')
 
+    const casePath = 'tests/parity/corpus/unit-test-bypass-fp.json'
     writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const v = 2\n')
-    git('add', 'src/server/oracle-invariants.ts')
-    git(
-      'commit',
-      '-m',
-      [
-        'fix(oracle): tighten guard',
-        '',
-        'Author-model: gemini-2.5-pro',
-        'Reviewed-by: opencode-glm-5 unit-test-bypass-fp',
-      ].join('\n'),
-    )
+    writeFileSync(join(repo, casePath), makeBypassCorpusJson('unit-test-bypass-fp', true, 'tp'))
+    git('add', '.')
+    git('commit', '-m', 'fix(oracle): tighten guard\n\nAuthor-model: gemini-2.5-pro\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
+    const cli = (base: string, ...args: string[]) =>
+      spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base, ...args], { encoding: 'utf8' })
 
-    // Without --allow-case-id and without corpus file in diff -> FAIL
-    const failRes = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(failRes.ok, false)
+    // Committed TP case + an uncommitted rejecting rewrite in the working tree -> FAIL: HEAD bytes are authoritative.
+    writeFileSync(join(repo, casePath), makeBypassCorpusJson('unit-test-bypass-fp', false, 'fp'))
+    const dirty = cli('HEAD~1', '--json')
+    assert.equal(dirty.status, 1, dirty.stderr)
+    const dirtyJson = JSON.parse(dirty.stdout) as { ok: boolean; bypassCase: { side: string | null; expectedConfirmed: boolean | null } }
+    assert.equal(dirtyJson.ok, false)
+    assert.deepEqual([dirtyJson.bypassCase.side, dirtyJson.bypassCase.expectedConfirmed], ['tp', true])
+    // A caller can no longer assert its own skip case.
+    assert.equal(cli('HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json').status, 2)
 
-    // With --allow-case-id unit-test-bypass-fp -> PASS
-    const passCli = spawnSync(
-      process.execPath,
-      [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', 'HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(passCli.status, 0, `expected --allow-case-id PASS: ${passCli.stderr}`)
-    const parsed = JSON.parse(passCli.stdout) as { ok: boolean; bypassCase: { viaAllowList: boolean } }
-    assert.equal(parsed.ok, true)
-    assert.equal(parsed.bypassCase.viaAllowList, true)
+    // Committing the rejecting FP case -> PASS.
+    git('commit', '-am', 'test(parity): rejecting bypass case\n\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
+    const pass = cli('HEAD~2', '--json')
+    assert.equal(pass.status, 0, pass.stderr)
+    const passJson = JSON.parse(pass.stdout) as { ok: boolean; bypassCase: { corpusFile: string; side: string } }
+    assert.equal(passJson.ok, true)
+    assert.deepEqual([passJson.bypassCase.corpusFile, passJson.bypassCase.side], [casePath, 'fp'])
   })
 
   // ============================================================================
@@ -701,6 +735,46 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(scanPostReviews({ rootDir: repo, since: pendingSha }).ok, true)
     // --since excluding the pending commit sees nothing open; an unresolvable --since fails closed.
     assert.equal(scanPostReviews({ rootDir: repo, since: 'no-such-ref' }).ok, false)
+  })
+
+  test('R3-05.9b: an Expedited-kernel-fix git trailer registers expedited-<sha12> in --fail-on-pending until independently closed', (t) => {
+    const { repo, git } = initTempGitRepo(t, 'r305-expedited-')
+    mkdirSync(join(repo, 'src/server'), { recursive: true })
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 1\n')
+    git('add', '.')
+    git('commit', '-m', 'init')
+    const cli = (...args: string[]) => spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, ...args], { encoding: 'utf8' })
+    type Scan = { ok: boolean; open: Array<{ reviewId: string; commit: string }>; closed: Array<{ reviewId: string; closedBy: string }> }
+
+    // An indented body mention is prose: it neither skips review nor registers an obligation.
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 2\n')
+    git('commit', '-am', 'fix(oracle): guard\n\nNotes:\n  Expedited-kernel-fix: only operators may use this')
+    assert.equal(checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' }).ok, false)
+    assert.equal(cli('--fail-on-pending', '--json').status, 0)
+
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 3\n')
+    git('commit', '-am', 'fix(oracle): hotfix\n\nExpedited-kernel-fix: operator:secops critical production bypass hotfix')
+    const sha = git('rev-parse', 'HEAD')
+    const reviewId = expeditedPostReviewId(sha)
+    assert.equal(reviewId, `expedited-${sha.slice(0, 12)}`)
+    const merge = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
+    assert.equal(merge.ok, true, merge.violations.join('; '))
+    assert.equal(merge.expeditedOverride?.operatorId, 'operator:secops')
+    const open = cli('--fail-on-pending', '--json')
+    assert.equal(open.status, 1, 'the 24h independent-review obligation blocks flips and releases')
+    assert.deepEqual((JSON.parse(open.stdout) as Scan).open.map(e => [e.reviewId, e.commit]), [[reviewId, sha]])
+
+    // Closes through the normal closure path: Closes-post-review + concrete Reviewed-by + rejecting FP case at HEAD.
+    writeFileSync(join(repo, 'tests/parity/corpus/expedited-fp.json'), makeBypassCorpusJson('expedited-fp', false, 'fp'))
+    git('add', '.')
+    git('commit', '-m', `test(parity): close expedited\n\nCloses-post-review: ${reviewId}\nReviewed-by: claude-opus-5-5 expedited-fp`)
+    const closedSha = git('rev-parse', 'HEAD')
+    const closed = cli('--fail-on-pending', '--json')
+    assert.equal(closed.status, 0, closed.stderr)
+    const closedScan = JSON.parse(closed.stdout) as Scan
+    assert.deepEqual(closedScan.closed.map(e => [e.reviewId, e.closedBy]), [[reviewId, closedSha]])
+    assert.equal(closedScan.open.length, 0)
   })
 
   test('R3-05.10: verify-flip-gates.sh fails a default-ON flip verdict closed while a kernel post-review is open', (t) => {
