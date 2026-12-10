@@ -334,8 +334,7 @@ const RESUMABLE_OUTCOMES: ReadonlySet<string> = new Set<ResumedObligationState['
   'transient_error',
   'blocked_missing_prereq',
 ])
-const isResumable = (o: string): o is ResumedObligationState['outcome'] =>
-  RESUMABLE_OUTCOMES.has(o)
+const isResumable = (o: string): o is ResumedObligationState['outcome'] => RESUMABLE_OUTCOMES.has(o)
 
 /** Re-owe a parsed snapshot's non-terminal obligations (prior outcome + attempts) on the bridge ledger. */
 function resumeCellCoverage(
@@ -346,7 +345,14 @@ function resumeCellCoverage(
   for (const o of snapshot.obligations) {
     if (!isResumable(o.outcome)) continue
     const { origin, method, pathTemplate, actorRole, oracleFamily, paramOrBodyShapeHash } = o
-    const signature = { origin, method, pathTemplate, actorRole, oracleFamily, paramOrBodyShapeHash }
+    const signature = {
+      origin,
+      method,
+      pathTemplate,
+      actorRole,
+      oracleFamily,
+      paramOrBodyShapeHash,
+    }
     coverage.register(signature, o.tier, { outcome: o.outcome, attempts: o.attempts })
     resumed += 1
   }

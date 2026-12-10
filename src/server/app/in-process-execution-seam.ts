@@ -383,9 +383,7 @@ function boundBrowserCounter(port: CodingSwarmSeamContract['browser']): string {
 
 /** The cell's declared sentinel binding; omitted => the target shares the host filesystem (in-process fixture). */
 function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBinding {
-  return (
-    opts.fsSentinel ?? { kind: 'host_local_tmp', reason: 'in_process_cell_host_colocated' }
-  )
+  return opts.fsSentinel ?? { kind: 'host_local_tmp', reason: 'in_process_cell_host_colocated' }
 }
 
 const PASSIVE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])

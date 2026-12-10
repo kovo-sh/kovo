@@ -387,7 +387,8 @@ describe('runCell Stage 2a runner hooks', () => {
     const settled = (reader as unknown as () => LiveCellCounters)()
     assert.equal(settled.phase, 'settled', 'post-run reads are the frozen terminal read')
     assert.equal(settled.engine.kind, 'live')
-    if (settled.engine.kind === 'live') assert.equal(settled.engine.counters['stage2a.live_probe'], 2)
+    if (settled.engine.kind === 'live')
+      assert.equal(settled.engine.counters['stage2a.live_probe'], 2)
   })
 
   it('exports the coverage snapshot at settle and resumes its open obligations on the next cell', async () => {
