@@ -1,7 +1,7 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostic classes:
- *   a) write / delete hints never advise a formatted `victimCanary` (the kernel only accepts verbatim `kovo_tc_`
- *      seeds there), while read mode keeps the `{ format }` strict-field advice;
+ *   a) a formatted `victimCanary` is a `victim_seed` in every mode (C53: the kernel's own formatted-seed rule), so
+ *      every mode advises `{ format }` and only the write-mode `mutationCanary` stays a verbatim `kovo_tc_` token;
  *   b) a minted `mutationCanary` sent on a non-probe exchange is named hop-by-hop, the kernel rejection intact (0 FP).
  */
 import assert from 'node:assert/strict'
@@ -103,36 +103,35 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
 })
 
 describe('a) formatted victimCanary hints follow the settlement mode', () => {
-  it('write / delete never advise { format }; read keeps it', () => {
+  it('every mode advises { format }; write keeps the mutationCanary verbatim', () => {
     const formatted: ProveCanaryMint[] = [
       { handle: 'abc-slug', kind: 'victimCanary', plaintext: 'abc-slug', format: 'slug' },
     ]
-    const sent = [ex({ roleTag: 'victimSetup', usedHandles: ['abc-slug'] })]
-    for (const mode of ['write', 'delete'] as const) {
-      const out = missingVictimCanaryDiagnostic(formatted, sent, mode)
-      assert.equal(out.reasonCode, 'formatted_victim_canary_read_only', mode)
-      assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
-      assert.match(out.hint, /#1 \[victimSetup\] HTTP 201/)
-      assert.match(
-        out.hint,
-        /verbatim kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/,
-      )
+    const unsent = [ex({ roleTag: 'victimSetup', status: 422 })]
+    for (const mode of ['read', 'write', 'delete'] as const) {
+      const out = missingVictimCanaryDiagnostic(formatted, unsent, mode)
+      assert.equal(out.reasonCode, 'victim_canary_handle_not_transmitted', mode)
+      assert.match(out.hint, FORMAT_ADVICE, mode)
     }
-    const read = missingVictimCanaryDiagnostic(formatted, sent, 'read')
-    assert.equal(read.reasonCode, 'missing_host_victim_canary')
+    const sent = [ex({ roleTag: 'victimSetup', usedHandles: ['abc-slug'] })]
+    assert.equal(
+      missingVictimCanaryDiagnostic(formatted, sent, 'write').reasonCode,
+      'missing_host_victim_canary',
+    )
 
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
-    const unsent = [ex({ roleTag: 'victimSetup', status: 422 })]
     const rejected = [ex({ roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] })]
-    for (const exchanges of [unsent, rejected]) {
-      const w = missingVictimCanaryDiagnostic(seed, exchanges, 'write')
-      assert.doesNotMatch(w.hint, FORMAT_ADVICE, w.reasonCode)
-      assert.match(w.hint, /formatted \{ format \} mints are read-only/, w.reasonCode)
-      assert.match(missingVictimCanaryDiagnostic(seed, exchanges, 'read').hint, FORMAT_ADVICE)
-    }
+    const w = missingVictimCanaryDiagnostic(seed, rejected, 'write')
+    assert.equal(w.reasonCode, 'setup_rejected_non2xx')
+    assert.match(w.hint, FORMAT_ADVICE)
+    assert.match(w.hint, /mutationCanary"\) stays a verbatim kovo_tc_\* token/)
+    assert.doesNotMatch(
+      missingVictimCanaryDiagnostic(seed, rejected, 'delete').hint,
+      /mutationCanary/,
+    )
   })
 
-  it('loopback: a 2xx write with a formatted mint gets the read-only diagnostic, not a hint loop', async () => {
+  it('loopback: a 2xx write with a formatted mint binds as a victim seed; the kernel judges it', async () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
@@ -141,8 +140,8 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'formatted_victim_canary_read_only', JSON.stringify(out))
-    assert.doesNotMatch(out.hint ?? '', FORMAT_ADVICE)
+    // No host short-circuit: the bound formatted seed reaches the kernel, which rejects the missing mutation canary.
+    assert.match(out.reasonCode ?? '', /mutation_canary_missing_or_weak/, JSON.stringify(out))
   })
 })
 

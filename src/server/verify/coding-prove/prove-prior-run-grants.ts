@@ -8,6 +8,9 @@
  * round 1 only confirmed because its own transcript held no effective owner grant, so it can never veto round 2.
  * Tenancy canary only: an intra-tenant RBAC proof's privileged role-mutation control IS an owner-tenant grant, so wiring
  * this into RBAC settlement would veto every multi-round RBAC proof (needs proof-scoped exclusion first).
+ * C53 SE-53-07: every prior-run candidate and every round exchange carries the host fact log's own `seq` (`factLogSeq`)
+ * and cookie-jar `sessionId`, read only off the host-recorded fact (never a target-supplied value); a round exchange
+ * whose fact disagrees on method / origin / path (an id the target forged) carries neither (the kernel's stricter rule).
  * The same run log also bounds every tenancy / RBAC / secondary-FK proof window's origin quiescence (C47 W1-S3b).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -33,10 +36,47 @@ export interface ProvePriorRunGrantPersonas {
   readonly credentialFingerprintOf: (persona: string) => string | null
 }
 
+/** The kernel's C53 host stamps of one host-recorded fact: fact-log position and (when the transport set one) jar id. */
+export type HostFactStamps = Pick<TenancyCanaryExchange, 'factLogSeq' | 'sessionId'>
+
+const stampsOf = (fact: Readonly<HostExchangeFact> | undefined): HostFactStamps =>
+  fact
+    ? {
+        factLogSeq: fact.seq,
+        ...(typeof fact.sessionId === 'string' && fact.sessionId !== ''
+          ? { sessionId: fact.sessionId }
+          : {}),
+      }
+    : {}
+
+/** The run-log fact of a round exchange, `undefined` when absent or disagreeing on method / origin / path (forged id). */
+function matchedFact(
+  factLog: HostFactLog,
+  ex: Pick<RecordedProveExchange, 'exchangeId' | 'method' | 'origin' | 'path'>,
+): Readonly<HostExchangeFact> | undefined {
+  const fact = factLog.getExchange(ex.exchangeId)
+  if (!fact || fact.method.toUpperCase() !== ex.method.toUpperCase()) return undefined
+  if (fact.origin !== ex.origin || fact.pathAndQuery.split('?', 1)[0] !== ex.path) return undefined
+  return fact
+}
+
+/**
+ * The C53 host stamps of one settling-round exchange off the run fact log (none on an `unbound` evidence binding or a
+ * fact that disagrees with the exchange: absence is the kernel's fail-closed legacy rule).
+ */
+export function roundExchangeStamps(
+  evidence: ProveEvidenceBinding,
+  ex: Pick<RecordedProveExchange, 'exchangeId' | 'method' | 'origin' | 'path'>,
+): HostFactStamps {
+  const factLog = evidenceFactLog(evidence)
+  return factLog ? stampsOf(matchedFact(factLog, ex)) : {}
+}
+
 function toPriorRunGrant(
   ex: RecordedRequestExchange,
   seq: number,
   dir: ProvePriorRunGrantPersonas,
+  fact: Readonly<HostExchangeFact> | undefined,
 ): TenancyCanaryExchange {
   const url = new URL(ex.pathAndQuery, ex.origin)
   const persona = ex.persona ?? null
@@ -59,6 +99,7 @@ function toPriorRunGrant(
     actorTenant: info.tenant,
     actorRole: info.role,
     credentialFingerprint: persona ? dir.credentialFingerprintOf(persona) : null,
+    ...stampsOf(fact),
   }
 }
 
@@ -73,8 +114,9 @@ export function provePriorRunGrants(
 ): { readonly priorRunGrants: readonly TenancyCanaryExchange[] } {
   const factLog = evidenceFactLog(evidence)
   if (!factLog) return { priorRunGrants: [] }
+  // Run-wide (every sibling worker and every earlier round of this proof): only the settling round's own ids drop.
   return priorRunGrantCandidates(buildRecordedExchangesFromFactLog(factLog), round, (ex, seq) =>
-    toPriorRunGrant(ex, seq, dir),
+    toPriorRunGrant(ex, seq, dir, factLog.getExchange(ex.exchangeId)),
   )
 }
 
@@ -103,10 +145,8 @@ function windowFacts(
 ): readonly Readonly<HostExchangeFact>[] | null {
   const facts: Readonly<HostExchangeFact>[] = []
   for (const ex of members) {
-    const fact = factLog.getExchange(ex.exchangeId)
-    const path = fact?.pathAndQuery.split('?', 1)[0]
-    if (!fact || fact.method.toUpperCase() !== ex.method.toUpperCase()) return null
-    if (fact.origin !== ex.origin || path !== ex.path) return null
+    const fact = matchedFact(factLog, ex)
+    if (!fact) return null
     facts.push(fact)
   }
   return facts

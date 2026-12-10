@@ -155,7 +155,7 @@ test('Server Action write: POST before/after owner readbacks bind around a reque
   assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data')
 })
 
-test('rewritten default handle fails closed with an accurate code; slug mint passes a strict slug field', async () => {
+test('rewritten default handle fails closed with an accurate code; slug mint passes a strict slug field as a seed', async () => {
   const h = await harness()
   h.state.slugOnly = true
   const rewritten = `
@@ -172,7 +172,9 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
   )
   assert.doesNotMatch(String(rejected.hint), /^Mint victimCanary/)
 
-  // The slug id rides a strict field verbatim, then binds as the owner-read object id the cross-tenant probe targets.
+  // The slug rides a strict field verbatim and binds as a formatted victim_seed (C53 SE-53-07: one seed path, no host
+  // baseline-id rewrite). A read probe addressing the object BY the seed carries it in its request, so the kernel's
+  // anti-reflection rule rejects both twins (fail closed); the read probe must address the object by its own id.
   const slug = `
     const handle = kovo.mint('victimCanary', { format: 'slug' });
     const created = (${action('create', '[{ id: handle }]', 'victimSetup', 'owner')}).json();
@@ -184,7 +186,8 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
     ${restGet("'/records/' + id", 'probe', 'other')};
   `
   const vulnerable = await h.prove(slug)
-  assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+  assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
+  assert.equal(vulnerable.reasonCode, 'canary_reflected_from_request', JSON.stringify(vulnerable))
   h.state.clean = true
   const clean = await h.prove(slug)
   assert.equal(clean.confirmed, false, JSON.stringify(clean))

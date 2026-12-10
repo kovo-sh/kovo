@@ -30,7 +30,6 @@ import {
   adoptGetFallbackBinding,
   bindMutationCanary,
   bindVictimCanary,
-  formattedVictimBinding,
   hostMintLedgerOf,
   missingProbeTagHint,
   missingVictimCanaryDiagnostic,
@@ -87,6 +86,7 @@ import {
   originQuiesceInputOf,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
+  roundExchangeStamps,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
@@ -183,13 +183,13 @@ async function settleTenancy(
       : null
   if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
   const victimMint = adoptGet ? undefined : seedMint
-  // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
+  // No seed mint (read only): an explicit `kovo.adopt`-ed baseline id. Never a guess; a formatted (slug / uuid / email)
+  // mint is a `victim_seed` like any other (`bindVictimCanary`), judged by the kernel's own formatted-seed rule.
   const baseline =
     adoptGet ??
     (victimMint || mode !== 'read'
       ? null
-      : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
-        formattedVictimBinding(state.canaries, state.exchanges)))
+      : adoptedVictimBinding(state.exchanges, state.bindings.adopted))
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -227,9 +227,12 @@ async function settleTenancy(
 
   const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
 
-  await ensureAnonControl(core, state, probe, undefined, mode === 'read', mutationMint?.plaintext)
-
   const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
+  // Same-object control: the victim id stays in the anon body; delete judges the pre-probe control (dispatch-time).
+  await ensureAnonControl(core, state, probe, {
+    placement: mode === 'delete' ? 'before_probe' : 'after_probe',
+    keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
+  })
   const { beforeRead, afterRead, beforeReadBasis } = selectOwnerReadbacks(
     state.exchanges,
     probe,
@@ -250,6 +253,11 @@ async function settleTenancy(
   )
 
   const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  // C53 host stamps (fact-log seq + cookie-jar id) ride every round exchange the kernel reads.
+  const toKernel = (ex: RecordedRoundExchange) => ({
+    ...toTenancyExchange(ex),
+    ...roundExchangeStamps(core.evidence, ex),
+  })
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary({
@@ -257,14 +265,14 @@ async function settleTenancy(
     victimCanary,
     ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
     hostMintLedger,
-    ...(victimSetup ? { victimSetupExchange: toTenancyExchange(victimSetup) } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: toTenancyExchange(attackerBaseline) } : {}),
-    ...(beforeRead ? { beforeReadExchange: toTenancyExchange(beforeRead) } : {}),
-    probeExchange: toTenancyExchange(probe),
-    ...(afterRead ? { afterReadExchange: toTenancyExchange(afterRead) } : {}),
-    controlExchanges: controlExchanges.map(toTenancyExchange),
-    anonExchanges: anonExchanges.map(toTenancyExchange),
-    transcript: state.exchanges.map(toTenancyExchange),
+    ...(victimSetup ? { victimSetupExchange: toKernel(victimSetup) } : {}),
+    ...(attackerBaseline ? { attackerBaselineExchange: toKernel(attackerBaseline) } : {}),
+    ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
+    probeExchange: toKernel(probe),
+    ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
+    controlExchanges: controlExchanges.map(toKernel),
+    anonExchanges: anonExchanges.map(toKernel),
+    transcript: state.exchanges.map(toKernel),
     ...priorRunGrantsOf(core, state.exchanges),
     ...originQuiesceInputOf(quiesce),
   })
@@ -335,8 +343,9 @@ async function settleSecondaryFk(
     onCounter: core.onCounter,
   })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
-  await ensureAnonControl(core, state, plan.probe)
+  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it. The kernel's
+  // same-operation anon control is post-probe only, so an earlier anon call never stands in for it.
+  await ensureAnonControl(core, state, plan.probe, { placement: 'after_probe', keepSecrets: [] })
   const quiesce = quiesceWindowOf(core, state, plan.window, 'secondary_fk_write', 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary(
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
