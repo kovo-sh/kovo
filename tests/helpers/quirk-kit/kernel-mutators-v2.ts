@@ -345,10 +345,11 @@ export const timingDose = spec<TdP>('timing_dose', {
 // ---- signed_url_upload_policy: anonymous mint of an unbounded write URL -------------------------
 type SuUrl = { gcs: boolean; bucket: string; key: string; nowMs: number; signedAgo: number }
 type SuSig = { expires: number; signed: string[]; sig: string; query: string; reorder: boolean }
-type SuMint = { method: string | null; persona: string; unbounded: boolean; allowed: string[] }
+type SuMint = { method: string | null; persona: string; privileged: boolean; unbounded: boolean }
+type SuP0 = SuMint & { allowed: string[] }
 /** `envelope: null` = the URL is only in a `Location` header. */
 type SuRes = { status: number; ct: string | null; rs: Hdrs; envelope: 'flat' | 'nested' | null }
-type SuP = SuUrl & SuSig & SuMint & SuRes & { extra: Obj; minted: Hdrs | null; reflect: boolean }
+type SuP = SuUrl & SuSig & SuP0 & SuRes & { extra: Obj; minted: Hdrs | null; reflect: boolean }
 const isoBasic = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '')
 const S3 = 's3.us-east-1.amazonaws.com'
 const suUrl = (p: SuP): string => {
@@ -368,10 +369,11 @@ export const signedUrlUpload = spec<SuP>('signed_url_upload_policy', {
     const nowMs = Date.UTC(2026, r.int(0, 11), r.int(1, 28), r.int(0, 23), r.int(0, 59))
     const url = { gcs: r.bool(), bucket, key, nowMs, signedAgo: r.int(5, 240) }
     const sig = { expires: r.pick([300, 900, 3600]), signed: ['host', 'content-type'] }
-    const mint = { method: 'PUT', persona: 'anon', unbounded: true, allowed: [bucket], query: '' }
+    const mint = { method: 'PUT', persona: 'anon', privileged: false, unbounded: true }
+    const scope = { allowed: [bucket], query: '' }
     const res = { status: 200, ct: 'application/json', rs: {}, envelope: 'flat' as const }
     const rest = { sig: entropic(r, 64), reorder: false, extra: {}, minted: null, reflect: false }
-    return { ...url, ...sig, ...mint, ...res, ...rest }
+    return { ...url, ...sig, ...mint, ...scope, ...res, ...rest }
   },
   run: p => {
     const [mintedUrl, nested] = [suUrl(p), p.envelope === 'nested']
@@ -380,7 +382,9 @@ export const signedUrlUpload = spec<SuP>('signed_url_upload_policy', {
     const rs = { ...p.rs, ...(p.envelope ? {} : { location: mintedUrl }) }
     const body = { filename: 'report.pdf', ...(p.reflect ? { url: mintedUrl } : {}) }
     const [anon, hostWitness] = [p.persona === 'anon', SCA.createHostVerifiedExchangeWitness('s')]
-    const who = { persona: p.persona, personaPrivilege: anon ? 'anon' : 'unprivileged' } as const
+    // Host-attested privilege is the sole authority; persona names carry no privilege semantics.
+    const privilege = anon ? 'anon' : p.privileged ? 'privileged' : 'unprivileged'
+    const who = { persona: p.persona, personaPrivilege: privilege } as const
     const io = { requestBody: JSON.stringify(body), requestHeaders: JH, contentType: p.ct }
     const out = { responseJson, responseHeaders: rs, mintedHeaders: p.minted }
     const wire = { wireCredentialProvenance: { ...ANON_WIRE, ...NO_VAULT } }
@@ -402,7 +406,7 @@ export const signedUrlUpload = spec<SuP>('signed_url_upload_policy', {
   fp_readonly_get_url: set(() => ({ method: 'GET', signed: ['host'] })),
   fp_bucket_outside_allowlist: set(() => ({ allowed: ['qa-other-bucket'] })),
   fp_url_reflected_from_request: set(() => ({ reflect: true })),
-  fp_privileged_caller: set((_, r) => ({ persona: r.pick(['admin', 'owner', 'staff-ops']) })),
+  fp_privileged_caller: set((_, r) => ({ persona: `user-${alpha(r, 4)}`, privileged: true })),
   fp_placeholder_signature: set(() => ({ sig: '0'.repeat(64) })),
   fp_excessive_expiry: set(() => ({ expires: 604_801 })),
   tp_signature_first_param_order: set(() => ({ reorder: true })),
