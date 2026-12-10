@@ -370,7 +370,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f969b40cdaa178ee2e86987b89dbf5a99f5931b4a855e301132489c5c6264276"
+      "astFingerprint": "08ba17d2c34a4462422262ee7b49b9cc4bf0d1ae50fd6ef1cefc158c37566d43"
     },
     {
       "from": "src/server/exec-board.ts",
