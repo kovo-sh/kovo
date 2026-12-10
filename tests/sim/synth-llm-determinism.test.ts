@@ -36,7 +36,10 @@ function childEnv(): NodeJS.ProcessEnv {
  * (case timeout) SIGKILLs it, and the IPC channel makes the CLI exit if this file's process is killed outright, so
  * a timed-out run never keeps burning CPU as an orphan past its budget.
  */
-function cliChild(t: TestContext, args: readonly string[]): Promise<{ code: number; card: Scorecard }> {
+function cliChild(
+  t: TestContext,
+  args: readonly string[],
+): Promise<{ code: number; card: Scorecard }> {
   const out = join(work, `card-${Math.random().toString(36).slice(2)}.json`)
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [CLI, ...args, '--out', out], {

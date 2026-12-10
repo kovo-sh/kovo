@@ -176,10 +176,10 @@ const serveChild = spawn(
   { cwd: REPO, env: childEnv({}), stdio: ['ignore', 'pipe', 'inherit', 'ipc'] },
 )
 let serveStdout = ''
-serveChild.stdout.on('data', (c: Buffer) => (serveStdout += c.toString('utf8')))
+serveChild.stdout!.on('data', (c: Buffer) => (serveStdout += c.toString('utf8')))
 const serveExited = new Promise<number | null>(done => serveChild.on('close', done))
 const serveReady = new Promise<Record<string, unknown>>((done, fail) => {
-  serveChild.stdout.on('data', () => {
+  serveChild.stdout!.on('data', () => {
     if (serveStdout.includes('\n'))
       done(JSON.parse(serveStdout.split('\n')[0]!) as Record<string, unknown>)
   })
