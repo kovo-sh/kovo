@@ -1,7 +1,7 @@
 /**
- * Verify custody lease concurrency contract: the 3-tier `verify_finding` custody plan (none / entity_op /
- * origin_tenant_global) over the reader/writer tenant custody lease, the client-side AIMD LLM concurrency governor,
- * and surface-density-scaled swarm worker slots. Pure in-process timing (no I/O), well under 5s.
+ * Verify custody concurrency contract: the `verify_finding` origin quiesce class (stateless oracles hold nothing), the
+ * client-side AIMD LLM concurrency governor, and surface-density-scaled swarm worker slots. Pure in-process timing (no
+ * I/O), well under 5s. The quiesce window itself is pinned by `tests/plane1-adjudicator-quiesce.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -11,235 +11,17 @@ import {
   SWARM_SURFACE_SCALED_CONCURRENCY,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { LLM_CONCURRENCY_GOVERNOR_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import {
-  participatingTenantCustodyKeys,
-  verifyCustodyOracleClass,
-  verifyFindingCustodyTerminal,
-} from '../src/server/engine/live-adapters.ts'
-import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { verifyCustodyOracleClass } from '../src/server/engine/live-adapters.ts'
 import { resolveV9AssetConcurrency } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { createLlmConcurrencyGovernor } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
-import {
-  createTenantCustodyLease,
-  resolveVerifyCustodyLeaseKeys,
-  verifyCustodyTerminalOf,
-  withTenantCustodyLease,
-  type VerifyCustodyLeasePlan,
-  type TenantCustodyLease,
-} from '../src/server/verify/inline/tenant-custody-lease.ts'
 
-const ORIGIN = 'http://127.0.0.1:9'
-const PERSONAS = new Map([
-  ['alpha_owner', { handle: 'alpha_owner', tenantRef: 'tenant-alpha' }],
-  ['beta_owner', { handle: 'beta_owner', tenantRef: 'tenant-beta' }],
-])
-const HOLD_MS = 60
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
-const fact = (
-  exchangeId: string,
-  method: string,
-  pathAndQuery: string,
-  body: string | null = null,
-) =>
-  ({
-    exchangeId,
-    origin: ORIGIN,
-    method,
-    pathAndQuery,
-    requestHeaders: { 'content-type': 'application/json' },
-    rawRequestBody: body,
-  }) as unknown as HostExchangeFact
-
-/** Plan one verify call exactly as the live seam does: oracle class + cited terminal + participating tenants. */
-function planVerify(
-  oracle: string | undefined,
-  terminal: HostExchangeFact,
-): VerifyCustodyLeasePlan {
-  return resolveVerifyCustodyLeaseKeys({
-    oracleClass: verifyCustodyOracleClass(oracle),
-    terminal: verifyFindingCustodyTerminal({}, [terminal.exchangeId], id =>
-      id === terminal.exchangeId ? terminal : undefined,
-    ),
-    tenantKeys: participatingTenantCustodyKeys(
-      [{ origin: ORIGIN, principalId: 'beta_owner' }],
-      PERSONAS,
-    ),
-  })
-}
-
-/** Run one simulated verify (fixed hold) under its plan; returns [start, end] timestamps. */
-async function runVerify(
-  lease: TenantCustodyLease,
-  plan: VerifyCustodyLeasePlan,
-): Promise<[number, number]> {
-  const body = async (): Promise<[number, number]> => {
-    const start = performance.now()
-    await sleep(HOLD_MS)
-    return [start, performance.now()]
-  }
-  return plan.tier === 'none'
-    ? body()
-    : withTenantCustodyLease(lease, plan.exclusiveKeys, body, undefined, {
-        shared: plan.sharedKeys,
-      })
-}
-
-const overlaps = (spans: ReadonlyArray<[number, number]>): boolean =>
-  spans.some((a, i) => spans.some((b, j) => i !== j && a[0] < b[1] && b[0] < a[1]))
-
-test('custody tiers: stateless oracles take no lease, entity-bound AuthZ is entity_op, unbound writes stay global', () => {
-  const sqli = planVerify('sqli_boolean', fact('e1', 'GET', '/search?q=x'))
-  assert.equal(sqli.tier, 'none')
-  assert.deepEqual([sqli.exclusiveKeys, sqli.sharedKeys], [[], []])
-  assert.equal(planVerify('xss_reflected', fact('e2', 'GET', '/p')).tier, 'none')
-  assert.equal(planVerify('step_up_bypass', fact('e3', 'POST', '/account/email')).tier, 'none')
-
-  const authz = planVerify(undefined, fact('e4', 'GET', '/api/items/4711'))
-  assert.equal(authz.tier, 'entity_op')
-  assert.deepEqual(authz.sharedKeys, [
-    `${ORIGIN}|tenant:tenant-alpha`,
-    `${ORIGIN}|tenant:tenant-beta`,
-  ])
-  assert.ok(
-    authz.exclusiveKeys.every(k => k.includes('::op::get /api/items/:id::entity::4711')),
-    authz.exclusiveKeys.join(),
-  )
-  assert.equal(
-    planVerify('mass_assignment', fact('e5', 'PATCH', '/api/items/4711')).tier,
-    'entity_op',
-  )
-
-  const collectionDelete = planVerify('tenancy_canary', fact('e6', 'DELETE', '/api/items'))
-  assert.equal(collectionDelete.tier, 'origin_tenant_global')
-  assert.deepEqual(collectionDelete.sharedKeys, [])
-  assert.equal(collectionDelete.exclusiveKeys.length, 2)
-  const singleton = planVerify(undefined, fact('e7', 'PUT', '/api/settings', '{"retention":30}'))
-  assert.equal(
-    singleton.tier,
-    'origin_tenant_global',
-    'a numeric body field is never read as an entity id',
-  )
-  assert.equal(
-    planVerify('flow_canary', fact('e8', 'GET', '/api/items/4711')).tier,
-    'origin_tenant_global',
-  )
-  assert.equal(
-    resolveVerifyCustodyLeaseKeys({
-      oracleClass: 'entity_scoped',
-      terminal: null,
-      tenantKeys: [`${ORIGIN}|tenant:t`],
-    }).tier,
-    'origin_tenant_global',
-    'script-only trace with no terminal stays exclusive',
-  )
-})
-
-test('custody terminal: multiplexed op ids come from opaque body ids; attackerSteps tail wins', () => {
-  const uuid = '3f2504e0-4f89-41d3-9a0c-0305e82c3301'
-  const t = verifyCustodyTerminalOf({
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      query: 'query Doc($id: ID!) { doc(id: $id) { title } }',
-      variables: { id: uuid },
-    }),
-  })
-  assert.equal(t.entityId, uuid)
-  const facts = new Map([
-    ['a', fact('a', 'GET', '/api/items/1')],
-    ['b', fact('b', 'GET', '/api/items/2')],
-  ])
-  const picked = verifyFindingCustodyTerminal({ attackerSteps: ['a'] }, ['a', 'b'], id =>
-    facts.get(id),
-  )
-  assert.equal(picked?.entityId, '1')
-  assert.equal(verifyFindingCustodyTerminal({}, ['a', 'b'], id => facts.get(id))?.entityId, '2')
-})
-
-test('>= 4 concurrent verifies on distinct entities / stateless oracles run in parallel (< 1.5x single latency)', async () => {
-  const lease = createTenantCustodyLease()
-  const single = await runVerify(lease, planVerify(undefined, fact('s', 'GET', '/api/items/1')))
-  const singleMs = single[1] - single[0]
-  const plans = [
-    planVerify(undefined, fact('p1', 'GET', '/api/items/101')),
-    planVerify(undefined, fact('p2', 'GET', '/api/items/102')),
-    planVerify('mass_assignment', fact('p3', 'PATCH', '/api/projects/7')),
-    planVerify('sqli_boolean', fact('p4', 'GET', '/search?q=a')),
-    planVerify('ssti', fact('p5', 'POST', '/render')),
-  ]
-  const t0 = performance.now()
-  const spans = await Promise.all(plans.map(p => runVerify(lease, p)))
-  const wallMs = performance.now() - t0
-  assert.ok(overlaps(spans))
-  assert.ok(
-    wallMs < 1.5 * Math.max(singleMs, HOLD_MS),
-    `wall ${wallMs.toFixed(1)}ms vs single ${singleMs.toFixed(1)}ms`,
-  )
-})
-
-test('Tier-2 global verifies mutually exclude each other AND in-flight Tier-1 entity verifies (0 race)', async () => {
-  const lease = createTenantCustodyLease()
-  const globalA = planVerify(undefined, fact('g1', 'DELETE', '/api/items'))
-  const globalB = planVerify(undefined, fact('g2', 'PUT', '/api/settings'))
-  const entity = planVerify(undefined, fact('g3', 'GET', '/api/items/9'))
-  const sameEntity = planVerify(undefined, fact('g4', 'DELETE', '/api/items/9'))
-  const spans = await Promise.all([
-    runVerify(lease, globalA),
-    runVerify(lease, globalB),
-    runVerify(lease, entity),
-  ])
-  assert.ok(
-    !overlaps(spans),
-    'global windows never interleave with any custody holder of the same tenants',
-  )
-  const sameOp = planVerify(undefined, fact('g5', 'GET', '/api/items/9'))
-  assert.ok(
-    !overlaps(await Promise.all([runVerify(lease, entity), runVerify(lease, sameOp)])),
-    'same op+entity excludes',
-  )
-  assert.ok(
-    overlaps(await Promise.all([runVerify(lease, entity), runVerify(lease, sameEntity)])),
-    'distinct ops share an entity',
-  )
-})
-
-test('legacy exclusive tenant holders still exclude shared Tier-1 holders (FIFO, no writer starvation)', async () => {
-  const lease = createTenantCustodyLease()
-  const entity = planVerify(undefined, fact('l1', 'GET', '/api/items/5'))
-  const order: string[] = []
-  let started!: () => void
-  const firstHeld = new Promise<void>(resolve => (started = resolve))
-  const first = withTenantCustodyLease(
-    lease,
-    entity.exclusiveKeys,
-    async () => {
-      order.push('t1-start')
-      started()
-      await sleep(20)
-      order.push('t1-end')
-    },
-    undefined,
-    { shared: entity.sharedKeys },
-  )
-  await firstHeld
-  const writer = withTenantCustodyLease(lease, [`${ORIGIN}|tenant:tenant-beta`], async () => {
-    order.push('writer')
-  })
-  const late = planVerify(undefined, fact('l2', 'GET', '/api/items/6'))
-  const second = withTenantCustodyLease(
-    lease,
-    late.exclusiveKeys,
-    async () => {
-      order.push('t1b')
-    },
-    undefined,
-    { shared: late.sharedKeys },
-  )
-  await Promise.all([first, writer, second])
-  assert.deepEqual(order, ['t1-start', 't1-end', 'writer', 't1b'])
+test('verify quiesce class: stateless oracles hold no origin; AuthZ, protocol-state and flow_canary hold their window', () => {
+  for (const oracle of ['sqli_boolean', 'xss_reflected', 'ssti', 'step_up_bypass'])
+    assert.equal(verifyCustodyOracleClass(oracle), 'stateless', oracle)
+  for (const oracle of [undefined, '', 'mass_assignment', 'tenancy_canary', 'flow_canary'])
+    assert.equal(verifyCustodyOracleClass(oracle), 'origin_window', String(oracle))
 })
 
 test('AIMD governor: 429 multiplicative decrease to the floor, clean-streak additive recovery, FIFO permits', async () => {

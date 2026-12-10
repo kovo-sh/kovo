@@ -12,10 +12,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import {
-  createLiveEntityFactory,
-  participatingTenantCustodyKeys,
-} from '../src/server/engine/live-adapters.ts'
+import { createLiveEntityFactory } from '../src/server/engine/live-adapters.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import {
   executeVerifyFinding,
@@ -343,15 +340,6 @@ test('verify_finding: attacker-only trace auto-seeds per round via RunEntityFact
     !noFactory.verified && noFactory.failureCode === 'no_victim_setup',
     'without the factory it fails closed',
   )
-})
-
-test('participatingTenantCustodyKeys: sorted (origin, tenant) leases cover attacker AND every victim tenant on the origin', () => {
-  const origin = 'http://127.0.0.1:9'
-  const personas = makePersonas(origin)
-  const keys = participatingTenantCustodyKeys([{ origin, principalId: 'org_b_owner' }], personas)
-  assert.deepEqual(keys, [`${origin}|tenant:org-a`, `${origin}|tenant:org-b`])
-  assert.deepEqual(keys, [...keys].sort())
-  assert.deepEqual(participatingTenantCustodyKeys([], personas), [], 'no cited origin, no lease')
 })
 
 // ===== 2. field_scope_rls: `{ id }`-only GraphQL create mutation =====

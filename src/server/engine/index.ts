@@ -131,7 +131,6 @@ export interface V9Option7ExecutionSeam {
   readonly runtimeServerActions?: readonly RuntimeServerAction[]
   readonly routes?: readonly GridRoute[]
   readonly allowedOrigins?: readonly string[]
-  readonly assetConcurrency?: number
   readonly maxTurnsPerBranch?: number
   readonly principals?: readonly GridPrincipal[]
   readonly principalScopePolicy?: PrincipalScopePolicy | readonly string[]

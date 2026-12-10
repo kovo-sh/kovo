@@ -37,6 +37,10 @@ import { createLlmTurnSource } from '../src/server/orchestration/run-session-tur
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import {
+  brokerQuiesceLeaseMethods,
+  testVerifyQuiesceCustody,
+} from './helpers/verify-quiesce-custody.ts'
 
 const ORIGIN = 'https://plane1-collapse.example.test'
 
@@ -101,6 +105,7 @@ function composeDeps(storage: Store, respond: Responder, maxDurationMs: number):
         durationMs: 1,
       }
     },
+    ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold their origin on the run quiesce seam
   }
   return {
     storage,
@@ -449,6 +454,7 @@ function unitDeps(
     capture: arms.capture,
     transport: arms.transport,
     personas: new Map(),
+    quiesce: testVerifyQuiesceCustody().custody,
     signal,
     shouldStop: () => null,
     persist: async out => {

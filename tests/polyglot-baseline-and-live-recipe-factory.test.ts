@@ -14,6 +14,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { SANDBOX_REPL_POOL_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../src/server/run-safety-budgets.ts'
 import {
   createLiveEntityFactory,
   liveActionExportNames,
@@ -326,13 +328,16 @@ test('factory seed fallback policy + polyglot kind hint ranking', () => {
 
 // ---- 2. Sandbox REPL pool sizing ----
 
-test('sandbox REPL pool follows the asset pool width, capped at the single-origin swarm ceiling', () => {
-  assert.equal(resolveLiveSandboxReplCapacity(6, 20, {}), 20)
-  assert.equal(resolveLiveSandboxReplCapacity(6, 40, {}), 24)
-  assert.equal(resolveLiveSandboxReplCapacity(6, 2, {}), 6)
-  assert.equal(resolveLiveSandboxReplCapacity(6, Number.NaN, {}), 6)
+test('sandbox REPL pool: one lazy slot per agent the Root topology can run; the operator env pin wins', () => {
   assert.equal(
-    resolveLiveSandboxReplCapacity(6, 20, { KOVO_SANDBOX_REPL_CONCURRENCY: '4' }),
+    resolveLiveSandboxReplCapacity({}),
+    Math.min(
+      SANDBOX_REPL_POOL_BOUNDS.hardMax,
+      RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1,
+    ),
+  )
+  assert.equal(
+    resolveLiveSandboxReplCapacity({ KOVO_SANDBOX_REPL_CONCURRENCY: '4' }),
     4,
     'env pin wins',
   )

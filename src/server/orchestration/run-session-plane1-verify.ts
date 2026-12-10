@@ -48,7 +48,12 @@ import {
   type LiveTenancyOracleId,
   type LiveTenancyVerifyMode,
 } from '../verify/inline/live-tenancy-verifier.ts'
-import type { TenantCustodyLease } from '../verify/inline/tenant-custody-lease.ts'
+import {
+  verifyWindowTelemetry,
+  withVerifyQuiesceCustody,
+  type HeldVerifyWindow,
+  type VerifyQuiesceCustody,
+} from '../verify/adjudicator/verify-quiesce-custody.ts'
 import { attributePlane1Personas } from './plane1-persona-attribution.ts'
 
 /** Race `work` against `signal`: resolves `null` the moment the stage deadline fires (the work is abandoned). */
@@ -197,7 +202,11 @@ export interface VerifyPlane1AnomaliesDeps {
   readonly liveRoleDenialLedger?: LiveRoleDenialLedger
   readonly onCounter?: (counter: string) => void
   readonly credentialProvenance?: CredentialProvenanceStore | null
-  readonly custodyLease?: TenantCustodyLease
+  /**
+   * C47-MWPI W2-S1: the run quiesce barrier's verify custody. Each anomaly's verify window holds its origins
+   * `EXCLUSIVE_PROVE` and every stage send inside it carries the held lease token.
+   */
+  readonly quiesce: VerifyQuiesceCustody
   readonly signal: AbortSignal
   readonly shouldStop: () => string | null
   /** Persist a kernel-confirmed receipt; `null` = not persisted (the anomaly rides as a lead). */
@@ -263,6 +272,28 @@ function choreographSender(transport: AutorizeReplayTransport): ChoreographSendA
       headers: res.responseHeaders,
       body: res.responseBody,
     }
+  }
+}
+
+/** The stage transport inside a held verify window: each send carries its origin's held quiesce lease token. */
+function heldWindowTransport(
+  transport: AutorizeReplayTransport,
+  window: HeldVerifyWindow,
+): AutorizeReplayTransport {
+  return req => {
+    const leaseToken = window.leaseTokenFor(req.origin)
+    return transport(leaseToken === null ? req : { ...req, leaseToken })
+  }
+}
+
+/** Fail-closed settlement of a confirmed verdict whose quiesce window cannot be attested (revoked / uncertain epoch). */
+function rejectUncertainWindow(out: TranscriptAdjudicationOutcome): TranscriptAdjudicationOutcome {
+  const { receiptRow: _unsettled, ...rest } = out
+  return {
+    ...rest,
+    confirmed: false,
+    rejectedBy: 'quiesce_window_uncertain',
+    reason: `Origin quiesce window uncertain (revoked hold, uncertain epoch, or unreleased lease): ${out.reason}`,
   }
 }
 
@@ -430,8 +461,6 @@ async function tryNonRestRbacMarkerBracket(
     liveDenialWitnesses: witnesses,
     onDynamicPremiseEvaluated: ctx.onDynamicPremiseEvaluated,
     credentialProvenance: deps.credentialProvenance ?? null,
-    ...(deps.custodyLease ? { custodyLease: deps.custodyLease } : {}),
-    signal: deps.signal,
   })
 }
 
@@ -529,8 +558,6 @@ async function tryFactoryMode1CrossRead(
     scopedMintLedger: [mintedRecord],
     credentialProvenance: deps.credentialProvenance ?? null,
     sendAsPersona: ctx.sendAsPersona,
-    ...(deps.custodyLease ? { custodyLease: deps.custodyLease } : {}),
-    signal: deps.signal,
   })
 }
 
@@ -545,7 +572,6 @@ export async function verifyPlane1Anomalies(
   const now = deps.now ?? Date.now
   const startedAt = now()
   const adjudicate = deps.adjudicate ?? adjudicateTranscriptWithChoreography
-  const sendAsPersona = choreographSender(deps.transport)
   const hostMintLedger = seedHostMintLedgerFromGrant(deps.personas)
   const stopped = (): boolean => deps.signal.aborted || deps.shouldStop() !== null
   const sizeBefore = deps.capture.size
@@ -581,72 +607,98 @@ export async function verifyPlane1Anomalies(
         }),
       }
     }
-    const liveDenialWitnesses = await ensureDynamicWitnessesForAnomaly(anomaly, deps, stopped)
-    const witnessPrefix = (liveDenialWitnesses ?? []).flatMap((w: LiveDynamicDenialWitness) =>
-      w.memberAliveExchange ? [w.ownerExchange, w.memberExchange, w.memberAliveExchange] : [],
+    // The verify window holds every origin it acts on (replay arms + anomaly origin) exclusively on the run quiesce
+    // barrier; every stage send inside it (witness probe, choreographed controls, bracket, factory mint) re-enters it.
+    const custodied = await withVerifyQuiesceCustody(
+      deps.quiesce,
+      [anomaly.origin, ...recorded.map(ex => ex.origin)],
+      async window => {
+        const transport = heldWindowTransport(deps.transport, window)
+        const wDeps = { ...aDeps, transport }
+        const sendAsPersona = choreographSender(transport)
+        const liveDenialWitnesses = await ensureDynamicWitnessesForAnomaly(anomaly, wDeps, stopped)
+        const witnessPrefix = (liveDenialWitnesses ?? []).flatMap((w: LiveDynamicDenialWitness) =>
+          w.memberAliveExchange ? [w.ownerExchange, w.memberExchange, w.memberAliveExchange] : [],
+        )
+        const recordedWithWitnesses =
+          witnessPrefix.length > 0
+            ? mergeDynamicWitnessExchanges(recorded, witnessPrefix)
+            : recorded
+        const onDynamicPremiseEvaluated: NonNullable<
+          AdjudicateWithChoreographyInput['onDynamicPremiseEvaluated']
+        > = (counter, detail) => {
+          dynamicPremisesEvaluated += 1
+          deps.onCounter?.(counter)
+          deps.onEvent?.(
+            counter,
+            `Kernel evaluated dynamic intra-tenant RBAC premise (${detail.kind}).`,
+            { captureId: anomaly.captureId, ...detail },
+          )
+        }
+        let windowOut = await adjudicate({
+          oracleHint: route.oracleHint,
+          ...(route.mode ? { mode: route.mode } : {}),
+          vulnClassHint: route.vulnClassHint,
+          recordedExchanges: recordedWithWitnesses,
+          personas: aDeps.personas,
+          terminalExchangeId: ids.variant,
+          ...(ids.owner ? { ownerExchangeId: ids.owner } : {}),
+          controlExchangeId: ids.anon,
+          hostMintLedger,
+          ...(deps.hostRolePremises ? { hostRolePremises: deps.hostRolePremises } : {}),
+          ...(liveDenialWitnesses ? { liveDenialWitnesses } : {}),
+          onDynamicPremiseEvaluated,
+          credentialProvenance: deps.credentialProvenance ?? null,
+          sendAsPersona,
+        })
+        if (
+          !windowOut.confirmed &&
+          anomaly.kind === 'ANOMALY_INTRA_TENANT_RBAC' &&
+          anomaly.transport !== 'rest' &&
+          liveDenialWitnesses?.length &&
+          windowOut.missingFact === 'before_after_readback'
+        ) {
+          const bracketed = await tryNonRestRbacMarkerBracket(anomaly, liveDenialWitnesses, {
+            deps: wDeps,
+            adjudicate,
+            hostMintLedger,
+            stopped,
+            onDynamicPremiseEvaluated,
+          })
+          if (bracketed) windowOut = bracketed
+        }
+        if (
+          !windowOut.confirmed &&
+          anomaly.kind === 'ANOMALY_CROSS_TENANT_READ' &&
+          (windowOut.missingFact === 'attacker_baseline' || windowOut.missingFact === 'victim_seed')
+        ) {
+          const minted = await tryFactoryMode1CrossRead(anomaly, {
+            deps: wDeps,
+            adjudicate,
+            sendAsPersona,
+            hostMintLedger,
+            stopped,
+            onSetupWrite: () => void (setupWriteExchanges += 1),
+          })
+          if (minted) windowOut = minted
+        }
+        return windowOut
+      },
+      deps.signal,
     )
-    const recordedWithWitnesses =
-      witnessPrefix.length > 0 ? mergeDynamicWitnessExchanges(recorded, witnessPrefix) : recorded
-    const onDynamicPremiseEvaluated: NonNullable<
-      AdjudicateWithChoreographyInput['onDynamicPremiseEvaluated']
-    > = (counter, detail) => {
-      dynamicPremisesEvaluated += 1
-      deps.onCounter?.(counter)
-      deps.onEvent?.(
-        counter,
-        `Kernel evaluated dynamic intra-tenant RBAC premise (${detail.kind}).`,
-        { captureId: anomaly.captureId, ...detail },
-      )
-    }
-    let out = await adjudicate({
-      oracleHint: route.oracleHint,
-      ...(route.mode ? { mode: route.mode } : {}),
-      vulnClassHint: route.vulnClassHint,
-      recordedExchanges: recordedWithWitnesses,
-      personas: aDeps.personas,
-      terminalExchangeId: ids.variant,
-      ...(ids.owner ? { ownerExchangeId: ids.owner } : {}),
-      controlExchangeId: ids.anon,
-      hostMintLedger,
-      ...(deps.hostRolePremises ? { hostRolePremises: deps.hostRolePremises } : {}),
-      ...(liveDenialWitnesses ? { liveDenialWitnesses } : {}),
-      onDynamicPremiseEvaluated,
-      credentialProvenance: deps.credentialProvenance ?? null,
-      sendAsPersona,
-      ...(deps.custodyLease ? { custodyLease: deps.custodyLease } : {}),
-      signal: deps.signal,
-    })
-    if (
-      !out.confirmed &&
-      anomaly.kind === 'ANOMALY_INTRA_TENANT_RBAC' &&
-      anomaly.transport !== 'rest' &&
-      liveDenialWitnesses?.length &&
-      out.missingFact === 'before_after_readback'
-    ) {
-      const bracketed = await tryNonRestRbacMarkerBracket(anomaly, liveDenialWitnesses, {
-        deps: aDeps,
-        adjudicate,
-        hostMintLedger,
-        stopped,
-        onDynamicPremiseEvaluated,
-      })
-      if (bracketed) out = bracketed
-    }
-    if (
-      !out.confirmed &&
-      anomaly.kind === 'ANOMALY_CROSS_TENANT_READ' &&
-      (out.missingFact === 'attacker_baseline' || out.missingFact === 'victim_seed')
-    ) {
-      const minted = await tryFactoryMode1CrossRead(anomaly, {
-        deps: aDeps,
-        adjudicate,
-        sendAsPersona,
-        hostMintLedger,
-        stopped,
-        onSetupWrite: () => void (setupWriteExchanges += 1),
-      })
-      if (minted) out = minted
-    }
+    const windowTelemetry = verifyWindowTelemetry(custodied.windows)
+    deps.onEvent?.(
+      'autorize.confirm.quiesce_window',
+      'Plane-1 verify window released its origin holds.',
+      {
+        captureId: anomaly.captureId,
+        ...windowTelemetry,
+      },
+    )
+    const out =
+      custodied.value.confirmed && windowTelemetry.uncertain
+        ? rejectUncertainWindow(custodied.value)
+        : custodied.value
     if (out.confirmed && out.receiptRow) {
       // Deadline fence: an attempt the stage already abandoned never persists (no row behind an unconfirmed lead).
       // No await between this check and `persist`, so a commit that starts is awaited by the stage (`committing`).
