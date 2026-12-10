@@ -269,7 +269,6 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    livePaths: routes.map(r => r.pathTemplate),
     runtimeServerActions,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'

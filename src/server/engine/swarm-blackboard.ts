@@ -16,7 +16,6 @@
  * through a `truncated` event (never silent). Listener failures are isolated and reported once.
  */
 import { structuralPriorityTier } from '../discovery/audit/sink-hypothesis-slices.ts'
-import type { RouteMatchTier } from '../discovery/audit/sink-template-compile.ts'
 import { MAX_SINK_CALL_DEPTH } from '../run-safety-budgets.ts'
 import type { SwarmModuleSignal, SwarmUnitTier, SwarmUnitTrack } from './swarm-unit-planning.ts'
 
@@ -63,7 +62,7 @@ export interface SwarmWorkUnit {
   readonly brief?: string
   /** Route module of a `bp/*` unit's endpoint (binds the compiled sink dossier to the blueprint hunter). */
   readonly routeModule?: string
-  /** Max `structuralPriorityTier` (0..17) of the hypotheses a `hyp/*` unit binds (fair `bp/*` admission). */
+  /** Max `structuralPriorityTier` (0..2) of the hypotheses a `hyp/*` unit binds (fair `bp/*` admission). */
   readonly structuralPriorityTier?: number
   /** Impact-first fair-share scheduling track (`interleaveImpactFirst`); untracked units ride `rest`. */
   readonly track?: SwarmUnitTrack
@@ -83,20 +82,16 @@ export interface SwarmSinkHypothesisRef {
   readonly hops: number
   readonly unboundParams: readonly string[]
   readonly requestShapeHint?: string
-  readonly routeMatchTier?: RouteMatchTier
 }
 
 /**
- * Structural risk score of a sink hypothesis (higher first): the shared 18-band `structuralPriorityTier` (route
- * evidence tier x concrete `k=v` dispatch guard x multi-action alternates; the same primitive ranks code slices), then
+ * Structural risk score of a sink hypothesis (higher first): the shared `structuralPriorityTier` (request-shape hint
+ * strength: concrete `k=v` dispatch guard > free hint > none; the same primitive ranks code slices), then
  * the base score (unchecked caller-controlled names weigh double, fewer call hops rank higher) squashed into `[0, 1)`
  * so no unbound count can cross a band. No vocabulary.
  */
 export function sinkHypothesisRisk(
-  h: Pick<
-    SwarmSinkHypothesisRef,
-    'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint' | 'routeMatchTier'
-  >,
+  h: Pick<SwarmSinkHypothesisRef, 'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint'>,
 ): number {
   const base = h.unboundParams.length * 2 + Math.max(0, MAX_SINK_CALL_DEPTH - h.hops)
   return structuralPriorityTier(h) + Math.floor((base / (base + 1)) * 1000) / 1000

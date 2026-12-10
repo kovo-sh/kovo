@@ -404,10 +404,7 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
   maxTurns: 6_000,
 } as const
 
-export {
-  WITNESS_CAPTURED_READBACK_MAX_CANDIDATES,
-  TEMPLATE_SLICE_HEADER_BUDGETS,
-} from './core/budgets/run-safety-budgets-swarm.ts'
+export { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from './core/budgets/run-safety-budgets-swarm.ts'
 /**
  * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work on
  * large HTML shells). Never silent: a side over the ceiling sets `truncated: true` on the diff summary.
@@ -510,13 +507,6 @@ export const DISCOVERY_PARSE_CEILINGS = {
 // the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
-/** Template sink indexing bounds (reverse include walk, live-route projection, taint fixpoint; truncation reported). */
-export const TEMPLATE_SINK_SCAN_BUDGETS = {
-  maxIncludeHops: 4,
-  maxIncludeCallersPerTemplate: 8,
-  maxLiveRoutesPerTemplate: 8,
-  maxTaintPasses: 2,
-} as const
 export const APP_KNOWLEDGE_BRIEFING_MAX_CHARS = 64_000
 export const BRANCH_ECONOMY_DEFAULTS = {
   /** Finite branch turn curve: `baseTurns + turnsPerWorkloadUnit * workload`, clamped to the hard ceiling. */

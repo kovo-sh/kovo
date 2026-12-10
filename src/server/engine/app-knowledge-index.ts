@@ -200,13 +200,7 @@ function surfaceRolePremises(
 export function orderSinkHypothesesByFamilyDiversity<
   T extends Pick<
     CompiledSinkHypothesis,
-    | 'id'
-    | 'family'
-    | 'hops'
-    | 'unboundParams'
-    | 'operationKey'
-    | 'requestShapeHint'
-    | 'routeMatchTier'
+    'id' | 'family' | 'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint'
   >,
 >(hs: readonly T[]): T[] {
   const groups = hs.map(h => ({
