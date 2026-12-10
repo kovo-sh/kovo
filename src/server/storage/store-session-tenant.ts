@@ -1,6 +1,6 @@
 /**
- * Tenant isolation primitives: the typed isolation error, tenant-id normalization, the
- * and the hash-chained audit-log digest.
+ * Tenant isolation primitives: the typed isolation error, tenant-id normalization, and the
+ * hash-chained audit-log digest.
  */
 import { createHash } from 'node:crypto'
 
