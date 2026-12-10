@@ -120,7 +120,9 @@ test('repo reads reject secret files; allowSecretDirList admits secret directori
 
 test('patch application resolves through the scratch jail: every symlink component is refused', t => {
   const { root } = fixture(t)
-  assert.equal(safeResolveUnderRoot(root, 'b/src/new.ts'), join(root, 'src', 'new.ts'))
+  assert.equal(safeResolveUnderRoot(root, 'src/new.ts'), join(root, 'src', 'new.ts'))
+  // Paths are verbatim repo-relative: a top-level `b/` dir is not a diff prefix here.
+  assert.equal(safeResolveUnderRoot(root, 'b/src/new.ts'), join(root, 'b', 'src', 'new.ts'))
   assert.throws(() => safeResolveUnderRoot(root, 'inside-link/lib/a.ts'), /Symlinked path rejected/)
   assert.throws(() => safeResolveUnderRoot(root, 'escape-dir/x.ts'), /Symlinked path rejected/)
   assert.throws(() => safeResolveUnderRoot(root, './'), /Unsafe file path rejected/)

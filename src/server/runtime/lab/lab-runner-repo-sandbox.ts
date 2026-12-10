@@ -171,8 +171,13 @@ function lstatOrNull(fullPath: string, relPath: string): Stats | null {
   }
 }
 
+/**
+ * Resolve a repository-relative path inside `rootDir`. The path is taken verbatim: diff-header `a/` / `b/`
+ * prefixes are stripped once by `parseUnifiedDiff` (`normalizedPath`), so a top-level `a/` or `b/` directory
+ * in the repo (compose files, Dockerfiles, patch targets) resolves to itself.
+ */
 export function safeResolveUnderRoot(rootDir: string, relPath: string): string {
-  const clean = relPath.replace(/^[ab]\//, '').replace(/\\/g, '/')
+  const clean = relPath.replace(/\\/g, '/')
   const segments = clean.split('/').filter(seg => seg !== '' && seg !== '.')
   if (
     !clean ||
@@ -342,13 +347,11 @@ export function applyUnifiedDiffToDirectory(
 
   try {
     for (const patch of patches) {
-      const isDelete = patch.newPath === '/dev/null'
-      const isCreate = patch.oldPath === '/dev/null'
-      const relTarget = isDelete ? patch.oldPath : patch.newPath
-      const fullPath = safeResolveUnderRoot(rootDir, relTarget)
-      const normalizedRel = relTarget.replace(/^[ab]\//, '')
+      const { isCreate, isDelete } = patch
+      const normalizedRel = patch.normalizedPath
+      const fullPath = safeResolveUnderRoot(rootDir, normalizedRel)
 
-      const leaf = lstatOrNull(fullPath, relTarget)
+      const leaf = lstatOrNull(fullPath, normalizedRel)
       const existed = leaf !== null
       if (existed && !leaf.isFile()) {
         throw new Error(`Patch target is not a regular file: ${normalizedRel}`)
@@ -419,18 +422,18 @@ export function applyUnifiedDiffToDirectory(
       }
 
       if (isDelete) {
-        const current = lstatOrNull(fullPath, relTarget)
+        const current = lstatOrNull(fullPath, normalizedRel)
         if (current) {
           if (current.isSymbolicLink()) {
-            throw new Error(`Symlinked path rejected inside repository: "${relTarget}"`)
+            throw new Error(`Symlinked path rejected inside repository: "${normalizedRel}"`)
           }
           unlinkSync(fullPath)
         }
       } else {
-        ensureSafeParentChain(rootDir, fullPath, relTarget)
-        const latestLeaf = lstatOrNull(fullPath, relTarget)
+        ensureSafeParentChain(rootDir, fullPath, normalizedRel)
+        const latestLeaf = lstatOrNull(fullPath, normalizedRel)
         if (latestLeaf?.isSymbolicLink()) {
-          throw new Error(`Symlinked path rejected inside repository: "${relTarget}"`)
+          throw new Error(`Symlinked path rejected inside repository: "${normalizedRel}"`)
         }
         if (isCreate && latestLeaf) {
           throw new Error(`Create-file patch target already exists: ${normalizedRel}`)
