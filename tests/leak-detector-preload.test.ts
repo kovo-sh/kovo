@@ -8,9 +8,17 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { buildHermeticNodeTestArgs, LEAK_DETECTOR_PRELOAD_PATH } from '../scripts/runtime-profile.ts'
+import {
+  buildHermeticNodeTestArgs,
+  LEAK_DETECTOR_PRELOAD_PATH,
+} from '../scripts/runtime-profile.ts'
 
-const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'leak-detector', 'leaky.ts')
+const FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'fixtures',
+  'leak-detector',
+  'leaky.ts',
+)
 const FIXTURE_LINES = readFileSync(FIXTURE, 'utf8').split('\n')
 
 function leakLine(kind: string): number {
@@ -28,7 +36,9 @@ interface Run {
 function runFixture(leakCase: string, mode: string, extra: readonly string[] = []): Promise<Run> {
   // Parent env decides whether the preload is wired; the child mode rides KOVO_LEAK_DETECT.
   const args = buildHermeticNodeTestArgs(FIXTURE, extra)
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'))
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'),
+  )
   const t0 = Date.now()
   return new Promise(res => {
     execFile(
@@ -80,5 +90,8 @@ test('report mode prints the leak without failing the run', async () => {
   // Report mode never tears handles down, so exit relies on --test-force-exit (as run-fast-tests passes).
   const run = await runFixture('interval', 'report', ['--test-force-exit'])
   assert.equal(run.code, 0, run.output)
-  assert.match(run.output, /\[leak-detector\] report: .*\n\s+interval @ tests\/fixtures\/leak-detector\/leaky\.ts:\d+/)
+  assert.match(
+    run.output,
+    /\[leak-detector\] report: .*\n\s+interval @ tests\/fixtures\/leak-detector\/leaky\.ts:\d+/,
+  )
 })

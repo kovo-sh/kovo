@@ -60,7 +60,9 @@ function loadBaseline(): Set<string> {
   if (!existsSync(BASELINE_PATH)) return new Set()
   const parsed = JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as { entries?: unknown }
   if (!Array.isArray(parsed.entries) || !parsed.entries.every(e => typeof e === 'string')) {
-    throw new Error(`${BASELINE_PATH}: "entries" must be an array of "<kind> @ <repo-relative file>" strings`)
+    throw new Error(
+      `${BASELINE_PATH}: "entries" must be an array of "<kind> @ <repo-relative file>" strings`,
+    )
   }
   return new Set(parsed.entries as string[])
 }
@@ -94,53 +96,73 @@ function track(key: object, kind: LeakKind, isLive: () => boolean, teardown: () 
   live.set(key, { kind, stack, site, isLive, teardown })
 }
 
+type AnyFn = (...a: unknown[]) => unknown
+type TimerFn = (...a: unknown[]) => NodeJS.Timeout
+
 function installPatches(): void {
   const origListen = net.Server.prototype.listen
   net.Server.prototype.listen = function patchedListen(this: net.Server, ...args: unknown[]) {
     // `listening` flips asynchronously (address lookup), so a server is live from `listen()` until
     // its 'close' event unless unref'd (`_unref` is the flag net.Server#unref sets).
-    track(this, 'server', () => (this as net.Server & { _unref?: boolean })._unref !== true, () => this.close())
+    track(
+      this,
+      'server',
+      () => (this as net.Server & { _unref?: boolean })._unref !== true,
+      () => this.close(),
+    )
     this.once('close', () => live.delete(this))
     return (origListen as (...a: unknown[]) => net.Server).apply(this, args)
   } as typeof origListen
 
-  const origSpawn = ChildProcess.prototype.spawn
-  ChildProcess.prototype.spawn = function patchedSpawn(this: ChildProcess, ...args: unknown[]) {
-    track(this, 'child', () => this.exitCode === null && this.signalCode === null, () => this.kill('SIGKILL'))
+  // `spawn` is an untyped internal prototype method every child_process entry point funnels through.
+  const childProto = ChildProcess.prototype as unknown as { spawn: AnyFn }
+  const origSpawn = childProto.spawn
+  childProto.spawn = function patchedSpawn(this: ChildProcess, ...args: unknown[]) {
+    track(
+      this,
+      'child',
+      () => this.exitCode === null && this.signalCode === null,
+      () => this.kill('SIGKILL'),
+    )
     this.once('exit', () => live.delete(this))
     suppressWrapTracking++
     try {
-      return (origSpawn as (...a: unknown[]) => unknown).apply(this, args)
+      return origSpawn.apply(this, args)
     } finally {
       suppressWrapTracking--
     }
-  } as typeof origSpawn
+  }
 
-  const origSetInterval = globalThis.setInterval
+  const origSetInterval = globalThis.setInterval as unknown as TimerFn
   const origClearInterval = globalThis.clearInterval
-  const origSetTimeout = globalThis.setTimeout
+  const origSetTimeout = globalThis.setTimeout as unknown as TimerFn
   const origClearTimeout = globalThis.clearTimeout
   const timerLive = (t: NodeJS.Timeout) => () => t.hasRef()
 
   const patchedSetInterval = function (this: unknown, ...args: unknown[]) {
-    const t = (origSetInterval as (...a: unknown[]) => NodeJS.Timeout).apply(this, args)
+    const t = origSetInterval.apply(this, args)
     track(t, 'interval', timerLive(t), () => origClearInterval(t))
     return t
-  } as typeof setInterval
-  const patchedSetTimeout = function (this: unknown, fn: unknown, ms?: unknown, ...rest: unknown[]) {
+  } as unknown as typeof setInterval
+  const patchedSetTimeout = function (
+    this: unknown,
+    fn: unknown,
+    ms?: unknown,
+    ...rest: unknown[]
+  ) {
     if (typeof fn !== 'function' || !(Number(ms) >= LONG_TIMER_MS)) {
-      return (origSetTimeout as (...a: unknown[]) => NodeJS.Timeout).call(this, fn, ms, ...rest)
+      return origSetTimeout.call(this, fn, ms, ...rest)
     }
     let t: NodeJS.Timeout | undefined
     const wrapped = (...cbArgs: unknown[]) => {
       if (t) live.delete(t)
-      return (fn as (...a: unknown[]) => unknown)(...cbArgs)
+      return (fn as AnyFn)(...cbArgs)
     }
-    t = (origSetTimeout as (...a: unknown[]) => NodeJS.Timeout).call(this, wrapped, ms, ...rest)
+    t = origSetTimeout.call(this, wrapped, ms, ...rest)
     const timer = t
     track(timer, 'timeout', timerLive(timer), () => origClearTimeout(timer))
     return timer
-  } as typeof setTimeout
+  } as unknown as typeof setTimeout
   const untrack = (orig: (t?: NodeJS.Timeout | string | number) => void) =>
     function (t?: NodeJS.Timeout | string | number) {
       if (t !== null && typeof t === 'object') live.delete(t)
@@ -212,7 +234,9 @@ async function settleLeaks(): Promise<TrackedHandle[]> {
   for (;;) {
     const leaked = [...live.values()].filter(h => h.isLive())
     if (leaked.length === 0 || Date.now() >= deadline) return leaked
-    await new Promise<void>(res => (globalThis.setTimeout as typeof setTimeout)(res, SETTLE_POLL_MS))
+    await new Promise<void>(res =>
+      (globalThis.setTimeout as typeof setTimeout)(res, SETTLE_POLL_MS),
+    )
   }
 }
 
@@ -238,7 +262,9 @@ if (mode !== 'off') {
 
   after(async () => {
     const leaked = await settleLeaks()
-    const fresh = leaked.filter(h => !baseline.has(`${h.kind} @ ${repoRelative(h.site.replace(/:\d+$/, ''))}`))
+    const fresh = leaked.filter(
+      h => !baseline.has(`${h.kind} @ ${repoRelative(h.site.replace(/:\d+$/, ''))}`),
+    )
     if (fresh.length === 0) return
     const untracked = activeResourceDelta(loadSnapshot)
     const message =
