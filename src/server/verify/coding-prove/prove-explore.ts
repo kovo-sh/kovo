@@ -78,6 +78,7 @@ import {
   type KovoExploreState,
 } from './prove-explore-state.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
+import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
@@ -655,16 +656,18 @@ export function roundBrowserApi(
   > & {
     readonly origin: string
     readonly origins: Iterable<string>
+    /** The round's quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
+    readonly quiesceOf: ProveRoundQuiesceOf
   },
 ): ProveBrowserApi {
-  const { origin, origins, ...options } = scope
+  const { origin, origins, quiesceOf, ...options } = scope
   const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
   let api: ProveBrowserApi
   switch (binding.kind) {
     case 'bound':
       api = createProveBrowserApi({
         ...options,
-        browserPort: binding.port,
+        browserPort: binding.forRound(quiesceOf),
         allowedOrigins: [origin, ...others],
         onCapturedExchange: io.onBrowserExchange,
         ...(io.browserScratch ? { scratch: io.browserScratch } : {}),

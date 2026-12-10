@@ -46,13 +46,12 @@ import {
   type CodingProveWsInput,
   type CodingProveWsOutcome,
   type CodingProveWsSend,
-  type ProveWsQuiesce,
 } from './prove-ws-external.ts'
+import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import {
   credentialFingerprintOf,
   dispatchPersonaOf,
   personaInfoOf,
-  roundQuiesceLeaseOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import {
@@ -155,9 +154,7 @@ export async function dispatchExchange(
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    const leaseToken = state.explore
-      ? null
-      : await roundQuiesceLeaseOf(core, state.session, resolvedUrl.origin, signal)
+    const quiesce = await roundHopQuiesceOf(core, state, resolvedUrl.origin, signal)
     res = await sendThroughThrottle(core, signal, () =>
       core.sendFn(
         persona,
@@ -170,7 +167,7 @@ export async function dispatchExchange(
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
           ...(followRedirects ? { followRedirects } : {}),
           session: state.session,
-          ...(leaseToken !== null ? { leaseToken } : {}),
+          ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
         },
         signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
@@ -463,22 +460,19 @@ async function ensureWsAnonControl(
 type BrokerWsRequest = Parameters<CodingProveWsSend>[1]
 
 /**
- * A `kovo.ws` hop's origin quiesce admission, exactly as `kovo.http`: a proof hop (probe or its anonymous control) rides
- * the round's exclusive lease on the conversation origin (acquired on the round's first hop there), so a mixed HTTP+WS
- * round never waits on its own hold; an explore hop (or an unbound quiesce port, counted) enters on a broker hop lease.
+ * A `kovo.ws` hop's origin quiesce admission (probe or its anonymous control): the round's shared
+ * {@link roundHopQuiesceOf}, after an aborted round fails the hop closed.
  */
 async function wsQuiesceOf(
   core: ProveHostCore,
   state: RoundState,
   origin: string,
-): Promise<ProveWsQuiesce> {
+): Promise<ProveHopQuiesce> {
   const signal = effectiveRoundSignal(state.signal)
   if (signal.aborted) {
     throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
   }
-  if (state.explore) return { kind: 'hop_lease' }
-  const leaseToken = await roundQuiesceLeaseOf(core, state.session, origin, signal)
-  return leaseToken === null ? { kind: 'hop_lease' } : { kind: 'round_lease', leaseToken }
+  return roundHopQuiesceOf(core, state, origin, signal)
 }
 
 /** Recorded-exchange method of a `kovo.ws` conversation. */

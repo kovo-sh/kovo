@@ -29,6 +29,7 @@ import {
   type WireTapContext,
   type WireTapRoute,
   type WireTapSite,
+  HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   BrokerExchangeResult,
@@ -125,6 +126,7 @@ function wireTapPort(
             pageOrigin: req.origin,
             persona: req.persona,
             brokerScope: {},
+            quiesceOf: HOP_LEASE_ONLY,
             secrets: [],
             timeoutMs: 5_000,
             signal,

@@ -152,7 +152,7 @@ function host() {
         body: await res.text(),
       }
     },
-    browserPort: { kind: 'bound', port: runtime },
+    browserPort: { kind: 'bound', forRound: () => runtime },
   })
 }
 

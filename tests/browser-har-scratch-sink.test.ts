@@ -32,6 +32,7 @@ import {
   type WireTapContext,
   type WireTapRoute,
   type WireTapSite,
+  HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   BrokerExchangeResult,
@@ -150,6 +151,7 @@ async function driveWire(
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [...wireSecrets],
     timeoutMs: 2_000,
     signal: AbortSignal.timeout(2_000),
