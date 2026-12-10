@@ -3,8 +3,8 @@
  *
  * The engine-neutral Script API core (`CODING_SWARM_PROOF_API_PREAMBLE`) stays a small static pointer into the host
  * catalogs, never a hand-copied SDK: it fits the ~500-token budget, carries no hand-written skeleton scripts, lists
- * exactly the `SDK_SURFACE_SPEC` members, points at the generated `kovo.d.ts` (which carries every route note the
- * prompt no longer repeats), names no verdict tool, and keeps the no-module-syntax and source-to-live guidance.
+ * exactly the `SDK_SURFACE_SPEC` members, points at the generated SDK docs, names no verdict tool, and keeps the
+ * no-module-syntax and source-to-live guidance. The bash schema carries the command grammar.
  * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
@@ -14,17 +14,22 @@ import {
   CODING_SWARM_PROOF_API_PREAMBLE as CORE,
   codingSwarmProofApiPreamble,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import {
+  KOVO_SDK_DIR,
+  KOVO_SDK_DTS_FILE,
+  KOVO_SDK_RECIPES_FILE,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import { renderKovoRunDiscoveryLine } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
 /**
- * ~544 tokens at 4 bytes / token: the static Script API core never regrows into a hand-written SDK copy (the
- * registry-derived oracle menu line grows one row per route, e.g. the `xss_stored` browser_exec route, and one token
- * per registry mode: SDK S1 gave every route >= 1 mode row and registered the settlement-accepted modes).
+ * ~545 tokens at 4 bytes per token, including the registry-derived menu and the generated types and recipes pointers.
  */
-const CORE_BYTE_BUDGET = 2176
+const CORE_BYTE_BUDGET = 2180
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {
@@ -38,8 +43,9 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.deepEqual(line[1]!.split(' '), Object.keys(SDK_SURFACE_SPEC.members))
   })
 
-  test('the core points at the generated kovo.d.ts, which carries every route note and mint kind', () => {
-    assert.match(CORE, /\/kovo-shared\/kovo-sdk\/kovo\.d\.ts/)
+  test('the core points at the generated SDK docs, which carry route notes and mint kinds', () => {
+    assert.ok(CORE.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`))
+    assert.ok(CORE.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
     const dts = renderKovoSdkDts()
     for (const r of describeOracles()) {
       if (r.note)
@@ -69,11 +75,11 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.doesNotMatch(CORE, /curl|wget/)
   })
 
-  test('live-read discovery: the core points at explore rounds, the bash channel at kovo.get explore reads', () => {
+  test('live-read discovery points at explore rounds and the bash command grammar', () => {
     assert.match(CORE, /in an explore round/)
     assert.match(
       codingSwarmProofApiPreamble('bash'),
-      /Resolve missing live ids with kovo\.get reads in an explore/,
+      /command grammar in the bash tool description/,
     )
   })
 
@@ -90,10 +96,16 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.equal(/(?<![\w-])prove(?![\w-])/.test(CORE), false, 'bare prove tool name')
   })
 
-  test('the one preamble is the core plus the kovo-run verdict channel', () => {
+  test('the preamble points to the verdict channel and the bash schema supplies its grammar', () => {
     const full = codingSwarmProofApiPreamble('bash')
     assert.ok(full.startsWith(`${CORE}\n`))
-    assert.match(full, /kovo-run --prove <oracle> --mode <mode>/)
+    // The discovery forms (`--oracle <o> --help`, `--dry-run`) live once, in the generated bash schema.
+    assert.equal(full.includes('--oracle'), false)
+    const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
+    assert.ok(bash)
+    assert.ok(bash.function.description.split('\n').includes(renderKovoRunDiscoveryLine()))
+    assert.match(bash.function.description, /^  kovo-run --prove <oracle> \[--mode <mode>\]/m)
+    assert.doesNotMatch(full, /kovo-run --prove <oracle>/)
     assert.doesNotMatch(full, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })
 })
