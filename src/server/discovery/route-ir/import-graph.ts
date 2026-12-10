@@ -14,7 +14,7 @@ import ts from 'typescript'
 import type { RouteIRSourceFile } from './types.ts'
 import { buildWorkspacePackageIndex, resolveWorkspacePackageSpec } from './workspace-package-resolver.ts'
 
-const MAX_IMPORT_RESOLVE_DEPTH = 16
+export const MAX_IMPORT_RESOLVE_DEPTH = 16
 const RESOLVE_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
 export interface ParsedSource { readonly path: string; readonly sf: ts.SourceFile }

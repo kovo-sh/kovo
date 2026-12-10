@@ -24,9 +24,12 @@ import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
 import type { RepoSourceIndex } from './data-access-obligations.ts'
 import { isPolicyClassName, policyClassStem } from './policy-class-scope.ts'
+import { repoTsImportGraph } from './policy-callee-guards.ts'
 import { extractPolicyModel, type PolicyModel, type PolicyRule } from './policy-model-extractor.ts'
 import { buildPolicySourceIndex, withUnifiedPolicyWalk } from './policy-source-walk.ts'
 import { sameOperation } from './sibling-role-attestation.ts'
+import type { ImportGraph } from '../route-ir/import-graph.ts'
+import { ancestorDirs } from '../route-ir/workspace-package-resolver.ts'
 
 /**
  * One repository's whole-repo policy context: the policy model and the bounded source index it was extracted from
@@ -40,6 +43,12 @@ export interface RepoPolicyContext {
   readonly declarationsOf: (
     symbol: string,
   ) => readonly { readonly file: string; readonly line: number }[]
+  /**
+   * The shared TS / JS `ImportGraph` over the SAME index (`repoTsImportGraph`, the policy callee guards' resolver; alias
+   * configs of every walked TS directory), built lazily once per context. Manifests past the workspace byte budget
+   * bind nothing (fail closed).
+   */
+  readonly importGraph: () => ImportGraph
 }
 
 /** Extract the whole-repo policy context of `repoRoot` under the operator's policy-walk budget. */
@@ -47,10 +56,14 @@ export function repoPolicyContextOf(repoRoot: string): RepoPolicyContext {
   const { env } = defaultRuntimeEnv()
   const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
   const index = buildPolicySourceIndex(repoRoot, walk)
-  return policyContextOver(extractPolicyModel({ repoRoot, index, env }), index)
+  return policyContextOver(extractPolicyModel({ repoRoot, index, env }), index, repoRoot)
 }
 
-function policyContextOver(model: PolicyModel, index: RepoSourceIndex): RepoPolicyContext {
+function policyContextOver(
+  model: PolicyModel,
+  index: RepoSourceIndex,
+  repoRoot: string,
+): RepoPolicyContext {
   const byRel = new Map(index.files.map(f => [f.rel, f]))
   const lines = new Map<string, readonly string[]>(),
     decls = new Map<string, { file: string; line: number }[]>()
@@ -78,7 +91,14 @@ function policyContextOver(model: PolicyModel, index: RepoSourceIndex): RepoPoli
     decls.set(symbol, out)
     return out
   }
-  return { model, linesOf, declarationsOf }
+  let graph: ImportGraph | undefined
+  const importGraph = (): ImportGraph => {
+    if (graph) return graph
+    const fileText = new Map(index.files.map(f => [f.rel, f.text] as const))
+    const tsDirs = ancestorDirs(index.files.filter(f => TS_EXT_RE.test(f.ext)).map(f => f.rel))
+    return (graph = repoTsImportGraph(new Set(), fileText, repoRoot, tsDirs).graph)
+  }
+  return { model, linesOf, declarationsOf, importGraph }
 }
 
 /** One polyglot role guard bound to the anchor; `crossFile` when its role is attested by another file's definition. */
