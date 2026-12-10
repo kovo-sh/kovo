@@ -67,6 +67,7 @@ function harness(
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           ...(opts.factLog === false ? {} : { factLog }),
           persistProveArtifact: findingId => void artifacts.push(findingId),
           ...(opts.bindSink === false

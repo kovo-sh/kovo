@@ -124,6 +124,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,

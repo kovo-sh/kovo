@@ -116,6 +116,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
     allowedOrigins: [ORIGIN],
     browser: null,
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: new HostFactLog(),
     },
     transcript: { directory: dir, sessionId: 'session-1' },

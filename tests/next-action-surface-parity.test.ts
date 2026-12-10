@@ -72,6 +72,7 @@ function catalogSeam(): V9Option7ExecutionSeam {
     wireCatalog: { size: exemplars.length, topTemplates: () => exemplars },
     routes: [{ method: 'POST', pathTemplate: `${PAGE}#next-action:${ACTION_IDS[0]}` }],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0 },
       personas: new Map(),
       hostBreaker: { check: () => ({ quarantined: false }) },

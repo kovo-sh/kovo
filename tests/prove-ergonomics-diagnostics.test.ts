@@ -72,6 +72,7 @@ function premiseGapHarness(t: TestContext) {
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog: createHostFactLog(),
         },
       },

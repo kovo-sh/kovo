@@ -19,6 +19,8 @@ export function testKernelPort(overrides: Partial<KernelPort> = {}): KernelPort 
     listOracles: () => [],
     runProofScript: async () => unwired('runProofScript')(),
     runExploreScript: async () => unwired('runExploreScript')(),
+    // An explicit no-op sink: any worker final reply posts a source lead, and these fakes have no durable board.
+    postSourceLead: () => {},
     ...overrides,
   }
 }

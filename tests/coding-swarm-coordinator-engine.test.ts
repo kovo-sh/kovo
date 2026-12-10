@@ -170,6 +170,7 @@ function runtime(llm: SwarmLlmPort | null) {
       factLogCount: () => 0,
     },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,

@@ -95,6 +95,7 @@ describe('durable transcript commit acknowledgments', () => {
       hostRolePremises: [],
       principals: [],
       swarmRuntime: {
+        persistSwarmLead: () => {}, // no durable run board in this harness
         factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
         personas: new Map(),
       },

@@ -258,6 +258,7 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,

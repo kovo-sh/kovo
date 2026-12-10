@@ -171,6 +171,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog,
           // The run's FindingSink: persists a confirmed finding row and reports its id.
           persistHostConfirmedReceipt: bindHostReceiptPersistence({
