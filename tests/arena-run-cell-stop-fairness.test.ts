@@ -54,8 +54,11 @@ describe('arena fairness: RunCellStopReason classification', () => {
       assert.equal(isPrematureNonBudgetStop(earlyCell(reason)), true, reason)
   })
 
-  it('a timed_out engine counter outranks other recorded stops and is never premature', () => {
-    const reason = stopReasonFromCounters({ 'exp.stop.timed_out': 1, 'exp.stop.run_end': 1 })
+  it('the authoritative timed_out engine counter wins over subordinate stops and is never premature', () => {
+    const reason = stopReasonFromCounters({
+      'coding_swarm.stop.timed_out': 1,
+      'root.stop.run_end': 1,
+    })
     assert.equal(reason, 'timed_out')
     assert.equal(isPrematureNonBudgetStop(earlyCell(reason)), false)
   })

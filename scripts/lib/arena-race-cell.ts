@@ -41,9 +41,12 @@ import {
 import { createBroker } from '../../src/server/execution.ts'
 import { classifyPersonaMetadata } from '../../src/server/persona-privilege.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
-import { RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS } from '../../src/server/run-safety-budgets.ts'
+import { resolveRunWallClockBudget } from '../../src/server/run-safety-budgets.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import { loadLabFsSentinelFromEnv } from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import {
+  resolveLabFsSentinelForOrigins,
+  type LabFsSentinelMap,
+} from '../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { Store } from '../../src/server/store.ts'
 import { labFsSentinelPortOf } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { acquireCredentialsDirEnv, prepareIsolatedDataDir } from '../benchmark-realistic.ts'
@@ -285,6 +288,8 @@ export interface ArenaRunCellInput {
   readonly cassette: ArenaCassetteSelection
   readonly llmPool: Parameters<typeof openArenaCellCassette>[0]['llmPool']
   readonly raceStop: ArenaRaceStop
+  /** The race's multi-origin FS sentinel map, loaded ONCE at startup (`loadLabFsSentinelMap`; env consumed). */
+  readonly fsSentinels: LabFsSentinelMap
   /** The race's one canary listener (null: OOB rounds fail closed). */
   readonly oob: Pick<ArenaOobBroker, 'canaryBroker'> | null
 }
@@ -297,6 +302,39 @@ function scopedEnv(vars: Readonly<Record<string, string>>): () => void {
     for (const [k, v] of prev)
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
+  }
+}
+
+/**
+ * The cell's REAL wall-clock horizon (ms) through the one registered resolver: the operator's `--timeout-sec` when
+ * armed (explicit), else `KOVO_MAX_DURATION_MS` / the workload-scaled run budget, always clamped to the hard ceiling.
+ * The seam's stall-credited `RunTimeHorizon` and the race stop then read one clock instead of a fake 4h one.
+ */
+export function arenaCellHorizonMs(
+  raceStop: Pick<ArenaRaceStop, 'cellTimeoutMs'>,
+  cell: { readonly budgetUsd: number; readonly repoDir: string | null },
+): number {
+  const timeoutMs = raceStop.cellTimeoutMs()
+  return resolveRunWallClockBudget({
+    budgetUsd: cell.budgetUsd,
+    approvedHosts: 1,
+    mountedRepos: cell.repoDir === null ? 0 : 1,
+    ...(timeoutMs === null ? {} : { explicitMs: timeoutMs }),
+  }).ms
+}
+
+/** The cell's mounted-lab sentinel port for its primary origin, from the startup-loaded multi-origin map. */
+export function arenaCellFsSentinel(map: LabFsSentinelMap, url: string) {
+  const resolved = resolveLabFsSentinelForOrigins(map, [url])
+  switch (resolved.kind) {
+    case 'mounted':
+      return labFsSentinelPortOf(resolved.mount, 'arena_target_no_lab_fs_sentinel_descriptor')
+    case 'unavailable':
+      return labFsSentinelPortOf(undefined, `arena_target_lab_fs_sentinel_${resolved.reason}`)
+    default: {
+      const unhandled: never = resolved
+      throw new Error(`unhandled LabFsSentinelResolution: ${JSON.stringify(unhandled)}`)
+    }
   }
 }
 
@@ -332,6 +370,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     return { ...live.host, ...(live.engine.kind === 'live' ? live.engine.counters : {}) }
   }
   let stopTick: () => void = () => {}
+  let cellHorizonSec: number | null = null
   let llmModel = 'none'
   let runResult: RunCellResult | null = null
   let failure: { readonly error: unknown } | null = null
@@ -371,6 +410,8 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     const surfaceDir = mkdtempSync(join(tmpdir(), 'kovo-arena-surface-'))
     teardown.push(['surface removal', () => removeSurfaceDir(surfaceDir)])
     const ctl = new AbortController()
+    const horizonMs = arenaCellHorizonMs(input.raceStop, { ...step, repoDir: input.repoDir })
+    cellHorizonSec = horizonMs / 1000
     const observe = (rt: CellRuntime): CellRuntime => {
       // `runCell` hands `observe` the seam bridge runtime only (`seamRuntimeOf` fails closed otherwise).
       const seamRt = rt as CellRuntime &
@@ -427,21 +468,15 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
         personas: input.personas,
         ...(profileFilter !== '' && llm.kind !== 'disabled_no_llm' ? { profileFilter } : {}),
         budgetUsd: step.budgetUsd,
-        // The cell's own deadline is `--timeout-sec` (race stop); the seam keeps the registered hard ceiling.
-        maxDurationMs: RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS.maxDurationMs,
+        // The cell's real horizon: the seam's stall-credited RunTimeHorizon and the race stop share one clock.
+        maxDurationMs: horizonMs,
         signal: ctl.signal,
         observe,
         onLiveCountersReady: read => (readLive = read),
         surfaceOutDir: surfaceDir,
         seedTemplates: input.seedTemplates,
         // An external (containerized) target reaches only its lab's mounted sentinel (origin-bound descriptor).
-        fsSentinel: {
-          kind: 'mounted_lab',
-          port: labFsSentinelPortOf(
-            loadLabFsSentinelFromEnv([url], { ...process.env }).mount,
-            'arena_target_no_lab_fs_sentinel_descriptor',
-          ),
-        },
+        fsSentinel: { kind: 'mounted_lab', port: arenaCellFsSentinel(input.fsSentinels, url) },
       }),
       `${cellId} run cell`,
     )
@@ -500,6 +535,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
   const cell = {
     ...result,
     ...hostStopOf(stop, cellRun.stopReason),
+    ...(cellHorizonSec === null ? {} : { cellHorizonSec }),
     connRefused,
     roleCost: roleMeter.snapshot(),
     llmLatency: latency.snapshot(counters),
