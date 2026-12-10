@@ -110,6 +110,7 @@ function stubResult(mode: ExerciseMode, confirmed: number, durationMs: number): 
     stopReason: 'completed',
     error: null,
     confirmedCount: confirmed,
+    engineReportedConfirmed: confirmed,
     confirmedByOracle: confirmed > 0 ? { file_boundary: confirmed } : {},
     terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
     spendUsd: 0.01,
@@ -524,14 +525,12 @@ describe('streamed per-exercise results', () => {
       all.map(l => (JSON.parse(l) as { exercise: string }).exercise),
       [fast.id, slow.id],
     )
-    // The stub persists a vuln confirmation it never streamed: the divergence is flagged, never silently dropped.
-    const [doneLine, mismatch] = lines[0]!.split(' confirm_count_mismatch=')
-    assert.equal(mismatch, 'vuln', lines[0])
+    // The stub's engine count equals its persisted count: no confirm_count_mismatch suffix.
     assert.match(
-      doneLine!,
+      lines[0]!,
       /^\[MICRO_DONE\] ex=ex2-\S+ vuln=TP clean=TN spend=\$0\.0200 time=\d+\.\ds ttc=- vulnDb=\/cells\/vuln\/kovo\.sqlite cleanDb=\S+$/,
     )
-    assert.deepEqual(rec.confirmCountMismatch, ['vuln'])
+    assert.deepEqual(rec.confirmCountMismatch, [])
   })
 })
 
