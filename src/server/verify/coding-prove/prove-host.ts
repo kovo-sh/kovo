@@ -72,7 +72,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { isBrowserExecOracle, settleRound } from './prove-host-settlement.ts'
+import { settleRound } from './prove-host-settlement.ts'
 import {
   lintProofScriptBeforeRun,
   proofContractChecklist,
@@ -142,12 +142,8 @@ export class CodingProveHost {
     return Object.freeze([...new Set([...CANONICAL_PROVE_ORACLES, ...v8])])
   }
 
-  /**
-   * The preflight routability decision for `oracle`: route table, registered v8 family, kernel vulnClass, or a
-   * kernel `browser_exec` class (`xss_stored` / `xss_reflected` / `xss_dom`, attested-browser settlement).
-   */
+  /** The preflight routability decision for `oracle`: route table, registered v8 family, or kernel vulnClass. */
   routesOracle(oracle: string): boolean {
-    if (isBrowserExecOracle(oracle)) return true
     return isRoutableOracle(this.core, oracle, resolveOracleRoute(oracle))
   }
 

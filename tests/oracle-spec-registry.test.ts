@@ -1,7 +1,7 @@
 /**
  * Rung-1 guard for `ORACLE_SPEC_REGISTRY` (C48 W0): the registry is the one oracle manifest. Routes, catalog
  * dialects and mint kinds are derived from it 1:1, `parseProveJsonPath` is the one JSON path grammar, the
- * signed_url_upload_policy / protocol_state sub-oracles are routable and documented, and browser_exec stays pinned.
+ * signed_url_upload_policy / protocol_state sub-oracles are routable and documented, and xss_* route browser_exec.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -23,6 +23,7 @@ import {
   describeOracles,
   oracleNotRoutableHint,
   resolveOracleRoute,
+  settledKernelClass,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { REGISTERED_V8_FAMILIES } from '../src/server/oracle-spec.ts'
 
@@ -97,18 +98,35 @@ describe('required oracles are routable and documented', () => {
       assert.match(path!, /^\/(?:srv\/)?fixture-[a-d]\b/, `${name} neutral route ${path}`)
   }
 
-  it('browser_exec / xss_* stay an unrouted pinned gap (no host sink-nonce mint yet)', () => {
-    const names = new Set(
-      ORACLE_SPEC_REGISTRY.flatMap(o => [
-        o.canonicalName,
-        ...(o.kind === 'route' ? o.aliases : []),
-      ]),
-    )
-    for (const name of ['browser_exec', 'xss_stored', 'xss_reflected', 'xss_dom']) {
-      assert.equal(resolveOracleRoute(name), null, name)
-      assert.ok(!names.has(name), name)
+  it('xss_* are one registry route settled by browser_exec (no side table); browser_exec itself is no name', () => {
+    for (const name of ['xss_stored', 'xss_reflected', 'XSS_DOM ']) {
+      const route = resolveOracleRoute(name)!
+      assert.equal(route.canonical, 'xss_stored', name)
+      assert.equal(route.settlement, 'browser_exec', name)
+      assert.equal(route.kernelVulnClass, 'browser_exec', name)
     }
+    assert.deepEqual(resolveOracleRoute('xss_stored')!.aliases, ['xss_reflected', 'xss_dom'])
+    assert.ok(CANONICAL_PROVE_ORACLES.includes('xss_stored'))
+    assert.equal(resolveOracleRoute('browser_exec'), null)
     assert.ok(!Object.hasOwn(SDK_MINT_SPECS, 'browserExecNonce'))
+  })
+
+  it('settledKernelClass reads mode, then oracle name, then registry modes; fails closed outside the domain', () => {
+    const computeExpr = { ssti: true, cmdi: true, code_eval: true } as const
+    const queryDiff = { sqli_boolean: true, sqli_error: true, nosqli: true } as const
+    assert.equal(settledKernelClass('compute_expr', undefined, computeExpr), 'ssti')
+    assert.equal(settledKernelClass('compute_expr', 'stored', computeExpr), 'ssti')
+    assert.equal(settledKernelClass('cmdi', 'stored', computeExpr), 'cmdi')
+    assert.equal(settledKernelClass('template_eval', 'code_eval', computeExpr), 'code_eval')
+    assert.equal(settledKernelClass('query_differential', undefined, queryDiff), 'sqli_boolean')
+    assert.equal(settledKernelClass(' NoSQLi', undefined, queryDiff), 'nosqli')
+    assert.equal(settledKernelClass('boolean', 'sqli_error', queryDiff), 'sqli_error')
+    assert.equal(settledKernelClass('xss_stored', undefined, queryDiff), null)
+    assert.equal(settledKernelClass('no_such_oracle', 'bogus', queryDiff), null)
+  })
+
+  it('route specs carry no stale lease metadata', () => {
+    for (const r of ROUTE_ORACLE_SPECS) assert.ok(!Object.hasOwn(r, 'readOnly'), r.canonicalName)
   })
 
   it('signed_url_upload_policy and the five protocol_state sub-oracles', () => {

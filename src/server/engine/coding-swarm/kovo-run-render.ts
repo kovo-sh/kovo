@@ -513,7 +513,7 @@ export function renderOracleHelp(name: string): string | null {
     const flags = [
       `settlement ${spec.settlement}`,
       ...(spec.defaultMode !== undefined ? [`default mode ${spec.defaultMode}`] : []),
-      ...(spec.readOnly ? ['read-only'] : []),
+      'exclusive per-origin quiesce lease',
     ]
     const aliasText = spec.aliases.length > 0 ? ` (aliases: ${spec.aliases.join(', ')})` : ''
     return [

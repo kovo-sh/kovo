@@ -143,10 +143,11 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     protocol_state: 'race_condition',
     timing_dose: 'blind_time_sqli',
     auth_bypass: 'auth_bypass',
+    xss_stored: 'xss_reflected',
   }
 
   it('persists every canonical prove route under its exact settled sub-class', () => {
-    assert.equal(CANONICAL_PROVE_ORACLES.length, 14)
+    assert.equal(CANONICAL_PROVE_ORACLES.length, 15)
     for (const oracle of CANONICAL_PROVE_ORACLES) {
       const vulnClass = settled[oracle]
       assert.ok(vulnClass, `fixture covers ${oracle}`)

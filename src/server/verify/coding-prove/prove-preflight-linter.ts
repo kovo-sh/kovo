@@ -2,7 +2,7 @@
  * Static pre-flight linter for `--prove` scripts (`layer: verify`): runs before Round 1 opens a sandbox, a broker
  * session or a route-family lease, so an unambiguous typo costs one cheap `ProveDiagnostic` instead of two rounds.
  * It rejects ONLY what can never run:
- *   - an `--oracle` no host settlement routes (`routesOracle`), with the closest routable name;
+ *   - an `--oracle` no host settlement routes (`routesOracle`), with the closest route contract;
  *   - `--args` that are not a plain object (the sandbox would silently spread a string / array into `kovo.args`);
  *   - a tenancy write / delete / secondary-FK mode on a run whose personas span fewer than 2 tenants (its victim
  *     object can never sit in a tenant other than the prober's); tenancy `read` always passes (anonymous probes);
@@ -10,10 +10,9 @@
  *   - a non-optional call / dereference of a `kovo.<member>` the frozen sandbox API does not have;
  *   - a string-literal `kovo.mint('<kind>')` the host does not mint;
  *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`);
- *   - a `kovo.http` / verb / `ws` / `browser.*` call whose promise is discarded (a bare, unawaited statement);
- *   - a literal `role: '<tag>'` that is a near-miss of a role the (oracle, mode) contract of `ORACLE_SPEC_REGISTRY`
- *     reads and is no role tag any settlement reads (settlement matches tags exactly).
- * Dynamic scripts always pass: computed members (`kovo[x]`), optional chains (`kovo.x?.()`), non-literal mint kinds
+ *   - a `kovo.http` / verb / `ws` / `browser.*` call whose promise is discarded (a bare, unawaited statement).
+ * Role tags are never rejected here: the dry-run checklist reports them against the contract and the settlement
+ * names any missing arm. Dynamic scripts always pass: computed members (`kovo[x]`), optional chains (`kovo.x?.()`), non-literal mint kinds
  * or role tags, and scripts that declare or reassign their own `kovo` binding are never linted.
  *
  * `proofContractChecklist` is the `dryRun` view of the same AST: the (oracle, mode) contract's roles, host mints and
@@ -28,103 +27,38 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   premiseMintAlternatives,
-  ROUTE_ORACLE_SPECS,
+  SDK_MINT_SPECS,
   type OracleModeSpec,
 } from './oracle-spec-registry.ts'
-import { ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
-import {
-  compileProveScript,
-  kovoHttpVerbs,
-  sandboxScopeMetadataOf,
-  scriptLineOf,
-} from './prove-explore.ts'
+import { compileProveScript, kovoHttpVerbs, scriptLineOf } from './prove-explore.ts'
 import {
   describeOracles,
   oracleNotRoutableHint,
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
-import type { ProveMintKind } from './prove-round-state.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
 import { wrongOraclePivotOf } from './prove-wire-diff.ts'
+import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 const HTTP_VERB_MEMBERS: readonly string[] = Object.keys(
   kovoHttpVerbs(() => Promise.resolve(), null),
 )
 
-/**
- * Own members of the frozen round `kovo` (`openRoundSandbox`): verbs (enumerated, never called) and scope metadata
- * come from their real builders; the rest mirror the sandbox literal (drift-guarded against a live round's keys).
- */
-const KOVO_SANDBOX_MEMBERS: ReadonlySet<string> = new Set([
-  ...'round args http mint ws defer note bind adopt browser matrix state'.split(' '),
-  ...HTTP_VERB_MEMBERS,
-  ...Object.keys(sandboxScopeMetadataOf('', [], [])),
-])
+/** Own members of the frozen round `kovo` (`SDK_SURFACE_SPEC.members`, drift-guarded against a live round's keys). */
+const KOVO_SANDBOX_MEMBERS: ReadonlySet<string> = new Set(Object.keys(SDK_SURFACE_SPEC.members))
 
-/** The kinds `kovo.mint` accepts in a proof round (the host's `PROVE_HOST_MINT_KINDS`). */
-const PROVE_MINT_KINDS: ReadonlySet<string> = new Set([
-  ...ALLOWED_MINT_KINDS,
-  'booleanOperands' satisfies ProveMintKind,
-])
+/** The kinds `kovo.mint` accepts in a proof round (`SDK_MINT_SPECS`). */
+const PROVE_MINT_KINDS: ReadonlySet<string> = new Set(Object.keys(SDK_MINT_SPECS))
 
 const LINT_FILENAME = 'kovo-prove-preflight.js'
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
-
-/** Optimal-string-alignment distance (adjacent transpositions cost 1), case-insensitive. */
-function typoDistance(rawA: string, rawB: string): number {
-  const [a, b] = [rawA.toLowerCase(), rawB.toLowerCase()]
-  const rows: number[][] = [Array.from({ length: b.length + 1 }, (_, j) => j)]
-  for (let i = 1; i <= a.length; i += 1) {
-    const row = [i]
-    for (let j = 1; j <= b.length; j += 1) {
-      const swap =
-        i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]
-          ? rows[i - 2]![j - 2]! + 1
-          : Number.POSITIVE_INFINITY
-      const edit = rows[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)
-      row.push(Math.min(rows[i - 1]![j]! + 1, row[j - 1]! + 1, edit, swap))
-    }
-    rows.push(row)
-  }
-  return rows[a.length]![b.length]!
-}
-
-/** `short` is an in-order (case-insensitive) subsequence of `long`: an abbreviation such as `mutCanary`. */
-function abbreviates(short: string, long: string): boolean {
-  const [a, b] = [short.toLowerCase(), long.toLowerCase()]
-  let i = 0
-  for (let j = 0; j < b.length && i < a.length; j += 1) if (a[i] === b[j]) i += 1
-  return i === a.length
-}
-
-/**
- * The candidate nearest to `name`: abbreviations of a candidate rank first, then by typo distance (ties keep
- * candidate order); `undefined` for an empty candidate list.
- */
-function closestOf(
-  name: string,
-  candidates: Iterable<string>,
-): { readonly name: string; readonly distance: number } | undefined {
-  const ranked = [...candidates].map(c => ({
-    name: c,
-    distance: typoDistance(name, c),
-    rank: abbreviates(name, c) ? 0 : 1,
-  }))
-  // `Array#sort` is stable: equal-score candidates keep their order.
-  return ranked.sort((x, y) => x.rank - y.rank || x.distance - y.distance)[0]
-}
-
-/** A one-character slip per three characters of the name reads as a typo of the candidate, not another intent. */
-const isTypoOf = (name: string, distance: number): boolean =>
-  distance <= Math.max(1, Math.floor(name.length / 3))
 
 /** Script-text lint codes in diagnostic precedence order: the first one present names the rejection. */
 const LINT_CODES = [
   'sandbox_api_misuse',
   'preflight_readonly_args_write',
   'preflight_unawaited_call',
-  'preflight_unknown_role',
 ] as const
 type LintCode = (typeof LINT_CODES)[number]
 
@@ -134,7 +68,6 @@ const LINT_EXPECTED: Readonly<Record<LintCode, string>> = {
     'kovo.args is read-only: settlement params come from --args or kovo.bind({ params })',
   preflight_unawaited_call:
     'every kovo.http / verb / ws / browser call awaited before the script ends',
-  preflight_unknown_role: 'role tags spelled exactly as the oracle settlement reads them',
 }
 
 interface LintFinding {
@@ -151,17 +84,6 @@ const ASYNC_KOVO_MEMBERS: ReadonlySet<string> = new Set(['http', 'ws', ...HTTP_V
 /** `kovo.bind` slot keys whose role tag differs from the key (the rest tag their own name). */
 const BIND_ARRAY_SLOT_TAGS: ReadonlyMap<string, string> = new Map([['controls', 'control']])
 const BIND_PARAMS_KEY = 'params'
-
-const roleTagsOfMode = (m: OracleModeSpec): string[] => [
-  ...m.requiredRoles,
-  ...m.optionalRoles,
-  ...Object.entries(m.roleAliases).flatMap(([canonical, synonyms]) => [canonical, ...synonyms]),
-]
-
-/** Every role tag some registry contract names: a tag outside it is read by no route settlement. */
-const REGISTRY_ROLE_TAGS: ReadonlySet<string> = new Set(
-  ROUTE_ORACLE_SPECS.flatMap(r => r.modes.flatMap(roleTagsOfMode)),
-)
 
 /**
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call: the mode named by `mode`, else by the oracle
@@ -251,15 +173,8 @@ function asyncKovoCallee(call: ts.CallExpression): string | null {
   return isKovoMember(c.expression, 'browser') ? `kovo.browser.${c.name.text}` : null
 }
 
-interface RoleSite {
-  readonly tag: string
-  readonly line: number
-  readonly column: number
-}
-
 /** What a script provably carries: literal role tags / mint kinds / bind params, and where it goes dynamic. */
 interface ScriptFacts {
-  readonly roleSites: RoleSite[]
   readonly roleTags: Set<string>
   readonly mintKinds: Set<string>
   readonly paramKeys: Set<string>
@@ -288,7 +203,7 @@ function requestOptionsOf(call: ts.CallExpression): ts.Expression | undefined {
 }
 
 /** Record the literal `role` of one request options argument (anything non-literal makes roles dynamic). */
-function noteRequestRole(sf: ts.SourceFile, opts: ts.Expression, facts: ScriptFacts): void {
+function noteRequestRole(opts: ts.Expression, facts: ScriptFacts): void {
   const obj = skipParens(opts)
   if (!ts.isObjectLiteralExpression(obj)) {
     facts.rolesDynamic = true
@@ -301,10 +216,7 @@ function noteRequestRole(sf: ts.SourceFile, opts: ts.Expression, facts: ScriptFa
     else if (ts.isPropertyAssignment(prop) && propNameOf(prop.name) === 'role') {
       const init = skipParens(prop.initializer)
       if (!ts.isStringLiteralLike(init)) facts.rolesDynamic = true
-      else {
-        facts.roleSites.push({ tag: init.text, ...atOf(sf, init) })
-        facts.roleTags.add(init.text)
-      }
+      else facts.roleTags.add(init.text)
     } else if (ts.isPropertyAssignment(prop) && propNameOf(prop.name) === null)
       facts.rolesDynamic = true
   }
@@ -352,7 +264,6 @@ function scanScript(script: string): ScriptScan {
     ts.ScriptKind.JS,
   )
   const facts: ScriptFacts = {
-    roleSites: [],
     roleTags: new Set(),
     mintKinds: new Set(),
     paramKeys: new Set(),
@@ -390,7 +301,7 @@ function scanScript(script: string): ScriptScan {
     if (ts.isCallExpression(node)) {
       const callee = asyncKovoCallee(node)
       const opts = callee !== null ? requestOptionsOf(node) : undefined
-      if (opts !== undefined) noteRequestRole(sf, opts, facts)
+      if (opts !== undefined) noteRequestRole(opts, facts)
       const stmt = node.parent
       if (callee !== null && ts.isExpressionStatement(stmt) && skipParens(stmt.expression) === node)
         findings.push(unawaitedFinding(sf, node, callee))
@@ -421,29 +332,6 @@ function unawaitedFinding(sf: ts.SourceFile, call: ts.CallExpression, callee: st
     message: `${callee}(...) is not awaited (its exchange may never be recorded before settlement)`,
     fix: `await ${callee}(...) — or keep the promise and await it (await Promise.all([...]) for a burst)`,
   }
-}
-
-/**
- * Role-tag typos: a literal tag no registry contract names that is a near-miss of a role the (oracle, mode)
- * contract reads, in a script that never spells that role correctly and has no dynamic role tag.
- */
-function roleFindings(facts: ScriptFacts, modes: readonly OracleModeSpec[]): LintFinding[] {
-  if (facts.rolesDynamic || modes.length === 0) return []
-  const contract = [...new Set(modes.flatMap(roleTagsOfMode))]
-  return facts.roleSites.flatMap(site => {
-    if (REGISTRY_ROLE_TAGS.has(site.tag)) return []
-    const near = closestOf(site.tag, contract)
-    if (!near || !isTypoOf(site.tag, near.distance) || facts.roleTags.has(near.name)) return []
-    return [
-      {
-        code: 'preflight_unknown_role' as const,
-        line: site.line,
-        column: site.column,
-        message: `role: ${JSON.stringify(site.tag)} is no role tag this oracle settles`,
-        fix: `did you mean role: '${near.name}'? (the contract reads: ${contract.join(', ')})`,
-      },
-    ]
-  })
 }
 
 /** `kovo` resolves to something else when the script declares or assigns its own binding of that name. */
@@ -492,12 +380,8 @@ function isHardUse(access: ts.PropertyAccessExpression): boolean {
 function memberFinding(sf: ts.SourceFile, access: ts.PropertyAccessExpression): LintFinding {
   const name = access.name.text
   const at = sf.getLineAndCharacterOfPosition(access.name.getStart(sf))
-  const near = closestOf(name, KOVO_SANDBOX_MEMBERS)
   const verbs = HTTP_VERB_MEMBERS.filter(v => v !== 'fetchPageBundles').join('/')
-  const fix =
-    near && isTypoOf(name, near.distance)
-      ? `did you mean "kovo.${near.name}"?`
-      : `send requests with kovo.http(persona, 'METHOD /path', opts?) or kovo.${verbs}(persona, url, opts?)`
+  const fix = `send requests with kovo.http(persona, 'METHOD /path', opts?) or kovo.${verbs}(persona, url, opts?)`
   return {
     code: 'sandbox_api_misuse',
     line: at.line + 1,
@@ -509,13 +393,12 @@ function memberFinding(sf: ts.SourceFile, access: ts.PropertyAccessExpression): 
 
 function mintFinding(sf: ts.SourceFile, kindArg: ts.StringLiteralLike): LintFinding {
   const at = sf.getLineAndCharacterOfPosition(kindArg.getStart(sf))
-  const near = closestOf(kindArg.text, PROVE_MINT_KINDS)
   return {
     code: 'sandbox_api_misuse',
     line: at.line + 1,
     column: at.character + 1,
     message: `kovo.mint(${JSON.stringify(kindArg.text)}) is not a host mint kind`,
-    fix: `${near ? `did you mean "${near.name}"? ` : ''}${kovoMintUsage(PROVE_MINT_KINDS)}`,
+    fix: kovoMintUsage(PROVE_MINT_KINDS),
   }
 }
 
@@ -624,17 +507,11 @@ export function lintProofScriptBeforeRun(
   oracles: ProvePreflightOracles,
 ): ProvePreflightRejection | null {
   if (!oracles.routesOracle(input.oracle)) {
-    // Aliases route too (`resolveOracleRoute`), so a typo of an alias suggests that alias.
-    const aliases = describeOracles().flatMap(r => r.aliases)
-    const near = closestOf(input.oracle.trim(), [...oracles.listOracles(), ...aliases])
     const diagnostic: ProveDiagnostic = {
       code: 'oracle_not_routable',
       observed: `preflight: --prove ${JSON.stringify(input.oracle)} routes to no host settlement; no request sent`,
       expected: oracleNotRoutableHint(input.oracle),
-      fix: [
-        ...(near ? [`did you mean "${near.name}"? kovo-run --prove ${near.name}`] : []),
-        KOVO_RUN_USAGE_LINE,
-      ],
+      fix: [KOVO_RUN_USAGE_LINE],
     }
     return { diagnostic, scriptError: false }
   }
@@ -657,8 +534,7 @@ export function lintProofScriptBeforeRun(
       return { diagnostic: syntaxDiagnostic(input, err), scriptError: true }
     throw err
   }
-  const { findings, facts } = scanScript(input.script)
-  findings.push(...roleFindings(facts, oracleModeContractsOf(input.oracle, input.mode)))
+  const { findings } = scanScript(input.script)
   if (findings.length === 0) return null
   return { diagnostic: findingsDiagnostic(findings), scriptError: true }
 }

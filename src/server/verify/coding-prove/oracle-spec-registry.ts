@@ -102,6 +102,7 @@ const SETTLEMENT_KINDS = [
   'signed_url_upload_policy',
   'protocol_state',
   'timing_dose',
+  'browser_exec',
   'terminal',
 ] as const
 /** Host settlement a route is evaluated by (all settle through the untouched confirmation kernel). */
@@ -144,8 +145,6 @@ export interface RouteOracleSpec {
   readonly settlement: ProveSettlementKind
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
-  /** Read-only proofs share the per-route-family lease; everything else takes the write lease. */
-  readonly readOnly: boolean
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
   readonly kernelVulnClass: string
   /** Choreography sentence rendered beside the route in oracle catalogs. */
@@ -171,13 +170,12 @@ interface ModeRow {
   readonly params?: readonly OracleParamSpec[]
   readonly syntax?: OracleModeSyntax
 }
-/** `route` = `'<canonical> <settlement> <kernelVulnClass>'`; `readOnly` is stated only when true. */
+/** `route` = `'<canonical> <settlement> <kernelVulnClass>'`. */
 interface RouteRow {
   readonly route: string
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string
-  readonly readOnly?: true
   readonly note?: string
   readonly modes: readonly ModeRow[]
 }
@@ -294,7 +292,6 @@ const ROUTE_ROWS: readonly RouteRow[] = [
     route: 'query_differential query_differential sqli',
     aliases: ['boolean', 'sqli_boolean', 'sqli_error', 'nosqli'],
     summary: 'Host-minted boolean arms flip the response while the benign baseline stays stable.',
-    readOnly: true,
     modes: [
       ...(['numeric', 'single_quote', 'double_quote'] as const).map(style => ({
         spec: `query_differential_${style} sqli_boolean | booleanPair | baseline trueArm falseArm`,
@@ -311,7 +308,6 @@ const ROUTE_ROWS: readonly RouteRow[] = [
     route: 'compute_expr compute_expr ssti',
     aliases: ['template_eval', 'ssti', 'cmdi', 'code_eval'],
     summary: 'A host-minted arithmetic expression evaluates server-side; its benign twin does not.',
-    readOnly: true,
     modes: (
       [
         ['compute_expr_template', 'ssti', '{{', '}}'],
@@ -388,7 +384,6 @@ await kovo.get(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
     route: 'header_contract header_contract open_redirect',
     aliases: ['cors_credentialed_read', 'cors', 'open_redirect'],
     summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
-    readOnly: true,
     note:
       "role:'variant' + role:'control' on one surface: CORS = credentialed read sending kovo.mint('corsCanaryOrigin') " +
       "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control.",
@@ -531,6 +526,17 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
       },
     ],
   },
+  {
+    route: 'xss_stored browser_exec browser_exec',
+    aliases: ['xss_reflected', 'xss_dom'],
+    summary:
+      'A planted host-minted sink nonce executes in an attested browser navigation; its clean twin does not.',
+    note:
+      'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class: plant the browserExecNonce ' +
+      "handle via kovo.http, then kovo.browser.visit the rendering page armed with it as role:'probe', plus a " +
+      "role:'control' clean-twin visit of the same page without the payload, armed with the same handle.",
+    modes: [],
+  },
 ]
 
 function compileRegistry(): readonly OracleSpec[] {
@@ -540,27 +546,24 @@ function compileRegistry(): readonly OracleSpec[] {
     if (set.has(n)) throw new TypeError(`oracle-spec-registry: duplicate ${what} "${n}"`)
     set.add(n)
   }
-  const routes = ROUTE_ROWS.map(
-    ({ route, modes, readOnly, aliases = [], ...row }): RouteOracleSpec => {
-      const [canonicalName = '', settlement = '', kernelVulnClass = '', extra] = words(route)
-      const kind = SETTLEMENT_KINDS.find(k => k === settlement)
-      if (!kind || !kernelVulnClass || extra !== undefined)
-        throw new TypeError(`oracle-spec-registry: malformed route head "${route}"`)
-      for (const n of [canonicalName, ...aliases]) claim(names, n, 'oracle name')
-      const compiled = modes.map(compileMode)
-      for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
-      return Object.freeze({
-        ...row,
-        kind: 'route',
-        canonicalName,
-        settlement: kind,
-        kernelVulnClass,
-        readOnly: readOnly === true,
-        aliases: Object.freeze([...aliases]),
-        modes: compiled,
-      })
-    },
-  )
+  const routes = ROUTE_ROWS.map(({ route, modes, aliases = [], ...row }): RouteOracleSpec => {
+    const [canonicalName = '', settlement = '', kernelVulnClass = '', extra] = words(route)
+    const kind = SETTLEMENT_KINDS.find(k => k === settlement)
+    if (!kind || !kernelVulnClass || extra !== undefined)
+      throw new TypeError(`oracle-spec-registry: malformed route head "${route}"`)
+    for (const n of [canonicalName, ...aliases]) claim(names, n, 'oracle name')
+    const compiled = modes.map(compileMode)
+    for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
+    return Object.freeze({
+      ...row,
+      kind: 'route',
+      canonicalName,
+      settlement: kind,
+      kernelVulnClass,
+      aliases: Object.freeze([...aliases]),
+      modes: compiled,
+    })
+  })
   const v8 = REGISTERED_V8_FAMILIES.map((family): V8FamilyOracleSpec => {
     claim(names, family, 'oracle name')
     const summary = `Kernel v8 family: settles by exact id "${family}" via the kernel v8 handler.`

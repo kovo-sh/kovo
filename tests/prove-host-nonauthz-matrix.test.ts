@@ -437,6 +437,7 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   header_contract: 'tests/na-t1-file-authsm-header.test.ts',
   missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
   signed_url_upload_policy: 'tests/na-t1-file-authsm-header.test.ts',
+  xss_stored: 'tests/prove-browser-exec-settlement.test.ts',
 }
 const AUTHZ_SETTLEMENTS: ReadonlySet<string> = new Set(['tenancy', 'intra_tenant_rbac', 'terminal'])
 

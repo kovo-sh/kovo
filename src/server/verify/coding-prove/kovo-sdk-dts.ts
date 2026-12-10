@@ -30,7 +30,7 @@ function oracleMember(r: ProveOracleDescriptor): string {
   return [
     docComment(
       [
-        `Settlement \`${r.settlement}\` (${r.readOnly ? 'read lease' : 'write lease'}), kernel class \`${r.kernelVulnClass}\`.`,
+        `Settlement \`${r.settlement}\` (exclusive per-origin quiesce lease), kernel class \`${r.kernelVulnClass}\`.`,
         ...(r.aliases.length > 0 ? [`Aliases: ${r.aliases.map(a => `\`${a}\``).join(', ')}.`] : []),
         ...(r.defaultMode !== undefined ? [`Default mode: \`${r.defaultMode}\`.`] : []),
         ...(r.note !== undefined ? [r.note] : []),

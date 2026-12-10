@@ -4,8 +4,8 @@
  *   - `timing_dose` (host-minted interleaved dose schedule, host-timed trials; `mssql_waitfor_delay` literal format)
  *   - `protocol_state` sub-oracles `jwt_oauth_bypass`, `csrf_bypass`, `serial_twin_race`,
  *     `authority_twin_mass_assign` (mass assignment with a host-recorded `capability_unlock` premise)
- * plus the pinned `browser_exec` gap: the prove host's browser port cannot inject a host-minted sink nonce nor return
- * attestor snapshots, so `xss_*` / `browser_exec` must stay unroutable (never shunted to a weaker settlement).
+ * plus the `browser_exec` routing pin: `xss_*` route only to the attested `browser_exec` settlement (never shunted to a
+ * weaker one), and the kernel family name `browser_exec` itself is no oracle name.
  */
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
@@ -324,13 +324,14 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   })
 })
 
-describe('browser_exec pinned gap', () => {
-  it('xss_* / browser_exec stay unroutable until the browser port carries a host sink nonce + attestation', () => {
-    for (const name of ['browser_exec', 'xss_stored', 'xss_reflected', 'xss_dom'])
+describe('browser_exec routing pin', () => {
+  it('xss_* settle only through the attested browser_exec settlement; browser_exec is no oracle name', () => {
+    for (const name of ['xss_stored', 'xss_reflected', 'xss_dom'])
       assert.equal(
-        resolveOracleRoute(name),
-        null,
+        resolveOracleRoute(name)?.settlement,
+        'browser_exec',
         `${name} must not be shunted to a weaker settlement`,
       )
+    assert.equal(resolveOracleRoute('browser_exec'), null)
   })
 })

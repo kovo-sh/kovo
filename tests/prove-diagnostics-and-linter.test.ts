@@ -71,19 +71,22 @@ describe('pre-flight typo catches', () => {
       /kovo\.get\/post\/put\/patch\/delete\(persona, url/,
     )
 
+    // No typo-distance guess: the fix lists the real SDK_SURFACE_SPEC members for the agent to reason over.
     const typo = lint(`kovo.mnit('victimCanary')`)
-    assert.match(typo?.diagnostic.fix[0] ?? '', /did you mean "kovo\.mint"\?/)
+    assert.match(typo?.diagnostic.fix[0] ?? '', /members: .*\bmint\b/)
     const deref = lint(`const x = kovo.stat.get('k')`)
-    assert.match(deref?.diagnostic.fix[0] ?? '', /did you mean "kovo\.state"\?/)
+    assert.match(deref?.diagnostic.fix[0] ?? '', /members: .*\bstate\b/)
   })
 
-  it('a literal unknown mint kind fails with the closest host mint kind', () => {
+  it('a literal unknown mint kind fails listing every SDK_MINT_SPECS kind', () => {
     const out = lint(`const c = kovo.mint('mutCanary')`)
     assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
-    assert.match(out?.diagnostic.fix[0] ?? '', /did you mean "mutationCanary"\?/)
-    assert.match(out?.diagnostic.fix[0] ?? '', /kind one of: \[.*booleanOperands.*\]/)
+    assert.match(
+      out?.diagnostic.fix[0] ?? '',
+      /kind one of: \[.*mutationCanary.*booleanOperands.*\]/,
+    )
     const tpl = lint('const c = kovo.mint(`victimcanary`)')
-    assert.match(tpl?.diagnostic.fix[0] ?? '', /did you mean "victimCanary"\?/)
+    assert.match(tpl?.diagnostic.fix[0] ?? '', /kind one of: \[.*victimCanary.*\]/)
   })
 
   it('syntax errors report line:column and the offending source', () => {
@@ -115,10 +118,6 @@ describe('pre-flight typo catches', () => {
     assert.match(
       oracle.hint ?? '',
       /^diagnostic oracle_not_routable\n {2}recorded: preflight: --prove "tenancy_canray"/,
-    )
-    assert.match(
-      oracle.hint ?? '',
-      /fix: did you mean "tenancy_canary"\? kovo-run --prove tenancy_canary/,
     )
     assert.match(oracle.hint ?? '', /Closest match for "tenancy_canray"/)
 
