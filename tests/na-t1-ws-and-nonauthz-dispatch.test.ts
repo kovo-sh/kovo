@@ -328,7 +328,7 @@ describe('timing_dose custody adapter', () => {
     assert.equal(run('sqli', 'mssql_waitfor').out.reasonCode, 'timing_dose_mechanism_unknown')
     assert.equal(run('sqli', 42).out.reasonCode, 'timing_dose_mechanism_unknown')
     assert.equal(run('sqli', '').out.reasonCode, 'timing_dose_mechanism_unknown')
-    assert.equal(run('sqli', 'mysql_benchmark').out.reasonCode, 'timing_dose_mechanism_banned')
+    assert.equal(run('sqli', 'mysql_benchmark').out.reasonCode, 'timing_dose_mechanism_unknown')
     assert.equal(run('timing').out.confirmed, false)
   })
 })
