@@ -672,6 +672,7 @@ export async function drainRollingTrain(opts, deps) {
         { branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) },
         { file: deps.file },
       )
+    if (deps.sweepOrphans) await deps.sweepOrphans() // failed + unowned -> one repair dispatch per sha
     const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
     let r
@@ -719,7 +720,15 @@ export async function runRollingTrain(opts, deps) {
   const stopped = () => stopping
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
   const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
-  const full = { runCycle: spawnMergeBatchCycle, coalesce, ...deps, file, stopped }
+  const sweepOrphans = async () => {
+    const { sweepOrphanRepairs } = await import('./merge-train-orphan-sweep.mts') // claim lib imports us
+    try {
+      sweepOrphanRepairs({ file, repo: opts.repo, intervalMs: opts.interval * 1000 })
+    } catch (err) {
+      log(`ORPHAN_SWEEP_FAILED ${err.message} (landings continue; next sweep retries)`)
+    }
+  }
+  const full = { runCycle: spawnMergeBatchCycle, coalesce, sweepOrphans, ...deps, file, stopped }
   opts = { ...opts, push: trainPush(opts) }
   const print = r =>
     process.stdout.write(
