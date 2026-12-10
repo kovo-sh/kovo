@@ -41,6 +41,11 @@
 #             `Reviewed-by:` + rejecting FP corpus pin yet) fails the verdict closed, as does a missing/erroring checker.
 #             => { kernelPostReview: { checked, passed, openCount, open: [{ reviewId, commit, ageHours }], ... } }
 #
+#   Post-merge Opus review backstop (every mode): `node scripts/check-post-merge-review.mts --fail-on-open --json`
+#             reads the merge-train post-merge review ledger (post-merge-reviews.jsonl); ANY open P0 (not yet
+#             `--close <id> --by <fix-forward sha>`), an unparsable ledger, or a missing/erroring checker fails closed.
+#             => { postMergeReview: { checked, passed, openP0Count, openP0: [{ id, ruleId, branch, file, line }] } }
+#
 #   --rescore <dir>  Re-score a previous run's artifact dir (its saved exit codes, TAP, and org-sim scorecard)
 #             without running anything — e.g. after a parser fix, or to re-check one layer.
 #
@@ -420,6 +425,15 @@ if [[ -f "$ROOT/scripts/check-kernel-review.ts" ]]; then
 else
   log "kernel post-review backstop: scripts/check-kernel-review.ts missing (fails closed)"
 fi
+PMR_JSON=""
+PMR_RC=""
+if [[ -f "$ROOT/scripts/check-post-merge-review.mts" ]]; then
+  log "post-merge review backstop: check-post-merge-review.mts --fail-on-open..."
+  PMR_RC=0
+  PMR_JSON="$(node "$ROOT/scripts/check-post-merge-review.mts" --fail-on-open --json --root "$ROOT" 2>/dev/null)" || PMR_RC=$?
+else
+  log "post-merge review backstop: scripts/check-post-merge-review.mts missing (fails closed)"
+fi
 
 # ------------------------------------------------------------------------------------------------
 # Structured verdict
@@ -516,6 +530,20 @@ function kernelPostReview() {
   return {
     checked: true, passed: E.FG_KR_RC === '0' && scan.ok === true && open.length === 0 && errors.length === 0,
     openCount: open.length, open, closedCount: Array.isArray(scan.closed) ? scan.closed.length : null, window: short(scan.window), error: errors[0] ?? null,
+  }
+}
+function postMergeReview() {
+  let scan = null
+  try { scan = JSON.parse(E.FG_PMR_JSON ?? '') } catch { scan = null }
+  const unchecked = error => ({ checked: false, passed: false, openP0Count: null, openP0: [], error })
+  if (E.FG_PMR_RC === '') return unchecked('checker_missing')
+  if (!scan || !Array.isArray(scan.openP0)) return unchecked(`checker_exit_${E.FG_PMR_RC}`)
+  const openP0 = scan.openP0.map(f => ({
+    id: String(f.id), ruleId: String(f.ruleId), branch: f.branch ?? null, file: String(f.file), line: f.line ?? null,
+  }))
+  return {
+    checked: true, passed: E.FG_PMR_RC === '0' && scan.ok === true && openP0.length === 0,
+    openP0Count: openP0.length, openP0, malformed: Number(scan.malformed ?? 0), error: scan.malformed ? 'ledger_malformed' : null,
   }
 }
 const readmeChecks = topoChecks(readme), orgSimChecks = topoChecks(orgSim)
@@ -646,11 +674,13 @@ const result = {
   staticTopology,
   legs,
   kernelPostReview: kernelPostReview(),
+  postMergeReview: postMergeReview(),
   ...(runL1 ? { layer1: dry ? nullL1 : layer1() } : {}),
   ...(runL2 ? { layer2: dry ? { ...nullL2, imageCache, v10FlagsForwarded: withV10 ? staticTopology.orgSimForwardsV10Flags : null } : layer2() } : {}),
 }
 if (!dry) for (const k of ['layer1', 'layer2']) if (result[k] && !legOk(legs[k])) result[k].passed = false
-result.passed = dry ? null : result.kernelPostReview.passed === true && [runL1 && result.layer1, runL2 && result.layer2].filter(Boolean).every(l => l.passed === true)
+const backstopsPassed = result.kernelPostReview.passed === true && result.postMergeReview.passed === true
+result.passed = dry ? null : backstopsPassed && [runL1 && result.layer1, runL2 && result.layer2].filter(Boolean).every(l => l.passed === true)
 process.stdout.write(JSON.stringify(result) + '\n')
 EOF
 }
@@ -660,6 +690,7 @@ SUMMARY="$(FG_ROOT="$ROOT" FG_ART="$ART_DIR" FG_SCHEMA="$SCHEMA" FG_DRY_RUN="$DR
   FG_PLAN_L1="$PLAN_L1" FG_PLAN_L2="$PLAN_L2" FG_L1_UNITS="${L1_UNIT_SUITES[*]}" FG_L1_E2E="$L1_E2E_SUITE" FG_L1_RCS="$L1_RCS" \
   FG_L2_RC="$L2_RC" FG_L2_PREREQ="$L2_PREREQ" FG_L2_IMAGE="$L2_IMAGE" FG_L2_IMAGE_SHA="$L2_IMAGE_SHA" FG_IMAGE="$FLIP_KOVO_IMAGE" \
   FG_LEG_MODE="$LEG_MODE" FG_L1_LEG_RC="$L1_LEG_RC" FG_L2_LEG_RC="$L2_LEG_RC" \
+  FG_PMR_RC="$PMR_RC" FG_PMR_JSON="$PMR_JSON" \
   FG_BUILD_ONCE="$([[ "$RUN_L1" == 1 && "$SKIP_BUILD" == 0 ]] && echo 1 || echo 0)" \
   FG_NO_CACHE="$NO_CACHE" FG_KR_RC="$KR_RC" FG_KR_JSON="$KR_JSON" FG_README_COMPOSE="$README_COMPOSE" FG_ORG_SIM_COMPOSE="$ORG_SIM_COMPOSE" \
   node --input-type=module - < <(summary_js))"

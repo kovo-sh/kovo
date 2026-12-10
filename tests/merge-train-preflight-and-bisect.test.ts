@@ -63,7 +63,7 @@ function fixture(t: TestContext) {
   return { root, repo, scratch, env, git, write, base, branch, run }
 }
 
-test('merge-batch gates balanced halves and reviews only passing landing tips', t => {
+test('merge-batch gates balanced halves, lands, then reviews the landed range once (detached, post-merge)', async t => {
   const fx = fixture(t)
   const lanes = ['01', '02', '03']
   for (const id of lanes) fx.branch('lane-' + id, 'src/lane-' + id + '.ts', 'export {}\n')
@@ -79,7 +79,7 @@ test('merge-batch gates balanced halves and reviews only passing landing tips', 
   const review = [
     'printf \'{"stage":"review","base":"%s","tip":"%s"}\n\' \\',
     '  "$KOVO_REVIEW_BASE" "$KOVO_REVIEW_HEAD" >> "$TRAIN_TRACE"',
-    'printf \'{"verdict":"PASS","findings":[]}\n\'',
+    'printf \'{"verdict":"BLOCK","findings":[{"severity":"P0","ruleId":"R1","file":"src/lane-02.ts","line":1,"proof":"p"}]}\n\'',
   ].join('\n')
   const run = fx.run(
     'merge-batch.mjs',
@@ -118,19 +118,45 @@ test('merge-batch gates balanced halves and reviews only passing landing tips', 
       .map(([start, end]) => lanes.slice(start, end).join(','))
       .sort(),
   )
-  const passed = new Set<string>()
-  const reviewed = new Set<string>()
-  for (const event of events) {
-    const key = event.base + ':' + event.tip
-    if (event.stage === 'gate' && event.pass) passed.add(key)
-    if (event.stage === 'review') {
-      assert.ok(passed.has(key), 'review started before the exact tip passed its gate')
-      assert.ok(!reviewed.has(key), 'tip was reviewed twice')
-      reviewed.add(key)
-    }
-  }
-  assert.equal(passed.size, 2)
-  assert.deepEqual(reviewed, passed)
+  const passed = events.filter(event => event.stage === 'gate' && event.pass)
+  assert.equal(passed.length, 2)
+  assert.equal(
+    events.filter(event => event.stage === 'review').length,
+    0,
+    'no pre-merge review: the train never waits on Opus',
+  )
+  const head = fx.git(['rev-parse', 'main'])
+  assert.equal(batch.postMergeReview.started, true, JSON.stringify(batch.postMergeReview))
+  assert.equal(batch.postMergeReview.base, fx.base)
+  assert.equal(batch.postMergeReview.head, head)
+  // The detached child reviews pre-batch base..landed main exactly once and ledgers the P0 (blamed to lane-02).
+  const ledgerFile = join(fx.root, 'state', 'post-merge-reviews.jsonl')
+  const readLedger = () =>
+    readFileSync(ledgerFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+  for (let i = 0; i < 100 && !readLedger().some(r => r.kind !== 'review_started'); i++)
+    await new Promise(r => setTimeout(r, 50))
+  const ledger = readLedger()
+  const finding = ledger.find(r => r.kind === 'finding')
+  assert.ok(finding, JSON.stringify(ledger))
+  assert.deepEqual(
+    [finding.severity, finding.branch, finding.status, finding.proof],
+    ['P0', 'lane-02', 'open', 'p'],
+  )
+  assert.ok(ledger.some(r => r.kind === 'review_done' && r.openP0 === 1))
+  const reviews = readFileSync(trace, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+    .filter(event => event.stage === 'review')
+  assert.deepEqual(reviews, [{ stage: 'review', base: fx.base, tip: head }])
+  const p0Log = readFileSync(join(fx.root, 'state', 'merge-logs', 'post-merge-p0.log'), 'utf8')
+  assert.match(
+    p0Log,
+    new RegExp(`POST_MERGE_P0 id=${finding.id} branch=lane-02 file=src/lane-02.ts:1`),
+  )
 })
 
 test('job-done tests a pulled-back branch before deferring it to the merge train', t => {
