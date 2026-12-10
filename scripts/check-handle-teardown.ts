@@ -38,9 +38,10 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 export const HANDLE_TEARDOWN_BASELINE_PATH = 'scripts/handle-teardown-baseline.json'
 export const HANDLE_TEARDOWN_SCAN_ROOTS: readonly string[] = ['src/server', 'tests']
-/** Excluded subtrees (repo-relative prefixes): third-party-shaped fixture apps, never harness code. */
+/** Excluded subtrees (repo-relative prefixes): third-party-shaped fixture apps and intentional-leak detector fixtures. */
 export const HANDLE_TEARDOWN_EXCLUDED_PREFIXES: readonly string[] = [
   'tests/fixtures/multihop-compat/apps/',
+  'tests/fixtures/leak-detector/',
 ]
 /** Files that own handle teardown by construction (the disposable-handle primitives themselves). */
 export const HANDLE_TEARDOWN_ALLOWLIST: readonly string[] = [
