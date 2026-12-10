@@ -65,7 +65,13 @@ export async function withLabExclusiveLease<T>(
   const gate = new Promise<void>(resolve => {
     release = resolve
   })
-  const entry: LeaseTail = { tail: prev.then(() => gate) }
+  const entry: LeaseTail = {
+    tail: prev.then(async () => {
+      await gate
+      // An aborted waiter still represents its predecessor until both have released.
+      if (leaseTails.get(runId) === entry) leaseTails.delete(runId)
+    }),
+  }
   leaseTails.set(runId, entry)
   let acquired = false
   try {
@@ -76,7 +82,6 @@ export async function withLabExclusiveLease<T>(
   } finally {
     if (acquired) activeHolders.delete(runId)
     release()
-    if (leaseTails.get(runId) === entry) leaseTails.delete(runId)
   }
 }
 

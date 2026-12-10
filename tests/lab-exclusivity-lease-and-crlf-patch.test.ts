@@ -125,6 +125,37 @@ describe('per-run lab exclusivity lease', () => {
     assert.equal(successorSawHolderDone, true)
   })
 
+  test('a caller arriving after the last waiter aborts waits for the failing holder', async () => {
+    const runId = 'run-lease-abort-last'
+    const holderGate = deferred()
+    const failure = new Error('patch trial failed')
+    let holderDone = false
+    const holder = withLabExclusiveLease(runId, 'patch_trial', async () => {
+      await holderGate.promise
+      holderDone = true
+      throw failure
+    })
+    const holderRejected = assert.rejects(holder, error => error === failure)
+
+    const controller = new AbortController()
+    const cancellation = new Error('retest cancelled')
+    const waiter = withLabExclusiveLease(
+      runId,
+      'verify_fix_retest',
+      async () => assert.fail('aborted waiter ran'),
+      controller.signal,
+    )
+    controller.abort(cancellation)
+    await assert.rejects(waiter, error => error === cancellation)
+
+    const successor = withLabExclusiveLease(runId, 'verify_fix_retest', async () => holderDone)
+    await tick()
+    holderGate.resolve()
+    await holderRejected
+    assert.equal(await successor, true)
+    assert.equal(isPatchTrialActive(runId), false)
+  })
+
   test('LabRunner.rebuildWithPatch queues behind a Verify-Fix retest lease', async () => {
     const prev = process.env.KOVO_ALLOW_LOCAL_LAB
     process.env.KOVO_ALLOW_LOCAL_LAB = '1'
