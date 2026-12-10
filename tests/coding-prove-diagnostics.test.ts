@@ -2,8 +2,8 @@
  * C40-W0-B falsifiers for `CodingProveHost`:
  *   1. zero-custody explore: `kovo.round === 0`, ephemeral `kovo_exp_*` mints, the process host oracle untouched and
  *      no custody stamper ever handed to the transport;
- *   2. per-hop route-family leases: concurrent explore GETs run in parallel (no origin-wide write lease), while a
- *      mutating explore hop still yields to an active `--prove` write lease;
+ *   2. per-hop origin quiesce admission: concurrent explore GETs run in parallel (no explore lease), while a mutating
+ *      explore hop still waits out an active proof round's exclusive `OriginQuiesceBarrier` lease;
  *   3. structured rejection diagnostics: Round 2 `201 -> 409` `roundDiff`, `literalIdLint`, `expectedRoles`, `trace`,
  *      `console`, `errorLine` / `errorSource`;
  *   4. protocol-faithful `ensureAnonControl`: the automatic anonymous control keeps Server Action framing headers and
@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { after, describe, it } from 'node:test'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
@@ -24,7 +25,8 @@ import {
   traceOf,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { barrierQuiescePort } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { enterBarrierLikeTransport, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -119,7 +121,7 @@ describe('zero-custody explore', () => {
   })
 })
 
-describe('per-hop route-family leases', () => {
+describe('per-hop origin quiesce admission', () => {
   it('4 concurrent 150ms explore GETs finish in parallel (< 350ms)', async () => {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
@@ -145,21 +147,28 @@ describe('per-hop route-family leases', () => {
     assert.ok(elapsed < 350, `explore reads serialized: ${elapsed}ms`)
   })
 
-  it('a mutating explore hop waits for an active --prove write lease on its route family', async () => {
+  it("a mutating explore hop waits out an active proof round's exclusive origin lease", async () => {
     const order: string[] = []
     let releaseProve!: () => void
     const proveHeld = new Promise<void>(resolve => {
       releaseProve = resolve
     })
+    const barrier = new OriginQuiesceBarrierRegistry().forRun('c40-yield')
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'c40-yield',
       targetOrigin: 'http://127.0.0.1:9',
       personas: PERSONAS,
-      send: async (_p, req) => {
-        order.push(`${req.method} ${new URL(req.url).pathname}`)
-        if (req.url.endsWith('/api/items/hold')) await proveHeld
-        return { status: 200, headers: {}, body: '{}' }
+      originQuiesce: barrierQuiescePort(barrier, 'test:prove'),
+      send: async (_p, req, signal) => {
+        const leave = await enterBarrierLikeTransport(barrier, req, signal, 'test:prove')
+        try {
+          order.push(`${req.method} ${new URL(req.url).pathname}`)
+          if (req.url.endsWith('/api/items/hold')) await proveHeld
+          return { status: 200, headers: {}, body: '{}' }
+        } finally {
+          leave()
+        }
       },
     })
     const prove = host.runProofScript({
@@ -176,7 +185,7 @@ describe('per-hop route-family leases', () => {
     assert.deepEqual(
       order,
       ['POST /api/items/hold'],
-      'mutating explore hop yields to the prove lease',
+      'mutating explore hop yields to the proof round lease',
     )
     releaseProve()
     await prove

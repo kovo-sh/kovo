@@ -39,6 +39,12 @@ export interface RuntimeHttpRequest {
    * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
    */
   readonly followRedirects?: boolean
+  /**
+   * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
+   * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
+   * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
+   */
+  readonly leaseToken?: string
 }
 
 export interface RuntimeHttpResponse {

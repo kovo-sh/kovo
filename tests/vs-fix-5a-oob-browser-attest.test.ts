@@ -29,6 +29,7 @@ import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   bindRecordedEvidence,
   createProveHostFactLog,
@@ -216,6 +217,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
         browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
         sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },
+        originQuiesce: proveHostTestPorts().originQuiesce,
       })
       const outcome = await host.runProofScript({
         oracle: 'oob_custody',

@@ -687,9 +687,14 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.originQuiesce.snapshotLease(normalizeRunKey(runId), leaseToken)
   }
 
-  /** Close a quiesce lease window (dropping exclusivity); returns its final snapshot. */
+  /**
+   * Close a quiesce lease window (dropping exclusivity); returns its final snapshot. The lease's own hops still in
+   * flight (a timed-out / aborted round) are first retired as an uncertain epoch (`retireUncertainEpoch`).
+   */
   releaseQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
-    return this.originQuiesce.releaseLease(normalizeRunKey(runId), leaseToken)
+    const runKey = normalizeRunKey(runId)
+    this.originQuiesce.forRun(runKey).retireUncertainEpoch(leaseToken)
+    return this.originQuiesce.releaseLease(runKey, leaseToken)
   }
 
   /** Persona auth custody v2 counters of one run (`broker.persona_auth.<name>`). */

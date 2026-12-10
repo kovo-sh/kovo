@@ -5,8 +5,6 @@ export {
   DEFAULT_PROVE_ROUND_TIMEOUT_MS,
   parseProveDialectsCatalog,
   PROVE_DIALECTS_SCHEMA,
-  RouteFamilyRwLock,
-  routeFamilyKeyOf,
   type CodingProveHostOptions,
   type CodingProvePersonaInfo,
   type ProveDialectEntry,
@@ -14,6 +12,7 @@ export {
   type ProveMintKind,
 } from './prove-host.ts'
 
+export { barrierQuiescePort, type ProveOriginQuiescePort } from './prove-host-core.ts'
 export type { CodingProveWsSend } from './prove-ws-external.ts'
 export type {
   ProveExploreExchange,
