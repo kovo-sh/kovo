@@ -4,6 +4,10 @@
  *
  *   node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>]
  *
+ * `--run <runId>` scopes every table to one run; a run id matching zero rows in BOTH `kernel_input_snapshots` and
+ * `events` fails closed (exit 2) naming the DB's available run count and latest run id, never an empty report.
+ * The report's `modeReason` says why native or legacy mode was chosen.
+ *
  * Two modes, chosen automatically:
  *   1. Native KIS mode: `kernel_input_snapshots` has rows -> each rejected Kernel-Input Snapshot is re-evaluated
  *      against the UNCHANGED kernel under single/pair counterfactual edits (`analyzeCounterfactuals`), yielding ranked,
@@ -18,9 +22,9 @@
  *
  * Secret-free by construction: the DB is opened read-only; HTTP bodies, headers, messages, and free-text reasons are
  * never selected or printed. Output is codes, counts, operation templates, and edit names.
- * Exit codes: 0 ok, 1 unreadable DB, 2 usage error.
+ * Exit codes: 0 ok, 1 unreadable DB (prints the SQLite error code), 2 usage error or unknown `--run`.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -39,6 +43,20 @@ const MAX_SNAPSHOTS = 200_000
 
 export class KovoWhyUsageError extends Error {
   constructor(message: string) { super(message); this.name = 'KovoWhyUsageError' }
+}
+/** `--run <id>` matched zero rows in both `kernel_input_snapshots` and `events` (fail closed, exit 2). */
+export class KovoWhyUnknownRunError extends Error {
+  constructor(runId: string, availableRuns: number, latestRunId: string | null) {
+    super(`kovo-why: --run ${safeRunId(runId)} matches no kernel_input_snapshots or events rows `
+      + `(available runs: ${availableRuns}; latest run id: ${latestRunId === null ? 'none' : safeRunId(latestRunId)})`)
+    this.name = 'KovoWhyUnknownRunError'
+  }
+}
+/** `--help`: this file's full header doc (the one source of the CLI's documentation). */
+function helpText(): string {
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const doc = /\/\*\*\n([\s\S]*?)\n \*\//.exec(src)?.[1] ?? ''
+  return doc.split('\n').map(l => l.replace(/^ \* ?/, '').replace(/^ \*$/, '')).join('\n')
 }
 export interface KovoWhyOptions { readonly db: string; readonly json: boolean; readonly top: number; readonly runId?: string }
 
@@ -73,6 +91,8 @@ const CODE_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/
 const OPAQUE_SEGMENT_RE = /^(?:[A-Za-z0-9_-]{24,}|\d{6,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const OP_METHOD_RE = /^[A-Z]{3,10}$/
 
+/** Run ids are opaque identifiers (uuid / slug); anything else collapses to `redacted`. */
+const safeRunId = (v: string): string => (/^[A-Za-z0-9_.:-]{1,80}$/.test(v) ? v : 'redacted')
 /** Identifier-shaped enum codes only; anything else collapses to `redacted`. */
 export function safeCode(v: unknown): string {
   if (v === undefined || v === null || v === '') return 'unknown'
@@ -311,9 +331,17 @@ export function unverifiedLeadsOracleGaps(db: DatabaseSync, top: number, runId?:
 // Entry
 // ------------------------------------------------------------------------------------------------
 
+/** Why `kovoWhy` picked its mode (emitted in the JSON report and the text header). */
+export type KovoWhyModeReason =
+  | 'kernel_input_snapshots_present'
+  | 'no_kernel_input_snapshots_table'
+  | 'no_kernel_input_snapshots_rows'
+  | 'no_kernel_input_snapshots_rows_for_run'
+
 export interface KovoWhyReport {
   readonly schema: typeof KOVO_WHY_SCHEMA
   readonly mode: 'kis' | 'legacy'
+  readonly modeReason: KovoWhyModeReason
   readonly db: string
   readonly elapsedMs: number
   readonly kis?: KisModeReport
@@ -321,17 +349,47 @@ export interface KovoWhyReport {
   readonly unverifiedLeadsOracleGaps: UnverifiedLeadsOracleGaps
 }
 
+/** Fail closed when `runId` has no `events` rows either (the KIS table already matched none). */
+function assertRunHasEvents(db: DatabaseSync, runId: string): void {
+  const runTables = ['kernel_input_snapshots', 'events'].filter(t => hasColumn(db, t, 'run_id'))
+  if (runTables.includes('events') && countOf(db, 'SELECT count(*) AS c FROM events WHERE run_id = ?', runId) > 0) return
+  const union = runTables.map(t => `SELECT run_id FROM ${t} WHERE run_id IS NOT NULL`).join(' UNION ')
+  const available = union ? countOf(db, `SELECT count(*) AS c FROM (${union})`) : 0
+  // Latest = the most recently inserted row's run (events first: every run writes events; else the newest snapshot).
+  const latestOf = (t: string): string | undefined => runTables.includes(t)
+    ? (db.prepare(`SELECT run_id AS r FROM ${t} WHERE run_id IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get() as
+      { r?: string } | undefined)?.r
+    : undefined
+  throw new KovoWhyUnknownRunError(runId, available, latestOf('events') ?? latestOf('kernel_input_snapshots') ?? null)
+}
+
+/** Safe SQLite / fs error code (`ERR_SQLITE_ERROR:26`, `sqlite_not_found`, ...), never a free-text message. */
+function dbErrorCode(err: unknown): string {
+  if (!(err instanceof Error)) return 'unknown'
+  const { code, errcode } = err as Error & { code?: unknown; errcode?: unknown }
+  if (typeof code === 'string') return `${safeCode(code)}${typeof errcode === 'number' ? `:${errcode}` : ''}`
+  return safeCode(err.message.split(':')[0])
+}
+
 export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
   if (!existsSync(opts.db)) throw new Error('sqlite_not_found')
   const t0 = performance.now()
   const db = new DatabaseSync(opts.db, { readOnly: true })
   try {
-    const native = hasTable(db, 'kernel_input_snapshots')
-      && countOf(db, `SELECT count(*) AS c FROM kernel_input_snapshots${opts.runId ? ' WHERE run_id = ?' : ''}`, ...(opts.runId ? [opts.runId] : [])) > 0
+    const kisTable = hasTable(db, 'kernel_input_snapshots')
+    const kisRows = kisTable
+      ? countOf(db, `SELECT count(*) AS c FROM kernel_input_snapshots${opts.runId ? ' WHERE run_id = ?' : ''}`,
+        ...(opts.runId ? [opts.runId] : []))
+      : 0
+    if (opts.runId && kisRows === 0) assertRunHasEvents(db, opts.runId)
+    const modeReason: KovoWhyModeReason = !kisTable ? 'no_kernel_input_snapshots_table'
+      : kisRows > 0 ? 'kernel_input_snapshots_present'
+        : opts.runId ? 'no_kernel_input_snapshots_rows_for_run' : 'no_kernel_input_snapshots_rows'
     const base = {
-      schema: KOVO_WHY_SCHEMA, db: basename(opts.db), unverifiedLeadsOracleGaps: unverifiedLeadsOracleGaps(db, opts.top, opts.runId),
+      schema: KOVO_WHY_SCHEMA, db: basename(opts.db), modeReason,
+      unverifiedLeadsOracleGaps: unverifiedLeadsOracleGaps(db, opts.top, opts.runId),
     } as const
-    if (native) {
+    if (kisRows > 0) {
       const { snapshots, invalid, truncated } = readSnapshots(db, opts.runId)
       const kis = kisModeReport(snapshots, opts.top, { invalid, truncated })
       return { ...base, mode: 'kis', elapsedMs: Math.round(performance.now() - t0), kis }
@@ -345,7 +403,8 @@ export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
 
 const tupleLine = (t: KisRejectTuple): string => `  ${String(t.count).padStart(6)}  ${t.oracle}  ${t.opId}  ${t.failedStage}  ${t.reasonCode}`
 export function renderText(r: KovoWhyReport): string {
-  const out: string[] = [`kovo-why ${r.mode === 'kis' ? 'native KIS mode' : 'legacy mode (no kernel_input_snapshots)'} — ${r.db} (${r.elapsedMs}ms)`]
+  const modeLabel = r.mode === 'kis' ? 'native KIS mode' : 'legacy mode'
+  const out: string[] = [`kovo-why ${modeLabel} (${r.modeReason}) — ${r.db} (${r.elapsedMs}ms)`]
   if (r.kis) {
     const a = r.kis.analysis
     out.push(`snapshots ${r.kis.snapshots} (invalid ${r.kis.invalidSnapshots}${r.kis.truncated ? ', TRUNCATED' : ''}) | rejected ${a.totalRejected}`
@@ -387,10 +446,11 @@ export async function main(argv: readonly string[], io = { stdout: process.stdou
     io.stderr.write(`${err.message}\n${USAGE}\n`)
     return 2
   }
-  if (opts.help) { io.stdout.write(`${USAGE}\n`); return 0 }
+  if (opts.help) { io.stdout.write(`${helpText()}\n${USAGE}\n`); return 0 }
   let report: KovoWhyReport
   try { report = await kovoWhy(opts) } catch (err) {
-    io.stderr.write(`kovo-why: cannot read database (${err instanceof Error ? safeCode(err.message.split(':')[0]) : 'unknown'})\n`)
+    if (err instanceof KovoWhyUnknownRunError) { io.stderr.write(`${err.message}\n`); return 2 }
+    io.stderr.write(`kovo-why: cannot read database (${dbErrorCode(err)})\n`)
     return 1
   }
   io.stdout.write(`${opts.json ? JSON.stringify(report, null, 2) : renderText(report)}\n`)

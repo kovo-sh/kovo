@@ -34,11 +34,22 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import {
   ORACLE_SPEC_REGISTRY,
-  type OracleModeSpec,
   type V8FamilyOracleSpec,
 } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { oracleModeContractsOf } from '../../verify/coding-prove/prove-preflight-linter.ts'
+import {
+  explicitModesOf,
+  oracleModeContractsOf,
+} from '../../verify/coding-prove/prove-preflight-linter.ts'
+import {
+  KOVO_RUN_FLAG_SPEC,
+  KOVO_RUN_FLAGS,
+  type KovoRunFlag,
+  flagUsage,
+  renderKovoRunProveArgs,
+  renderModeHelp,
+  renderOracleRecipe,
+} from '../../verify/coding-prove/kovo-run-grammar.ts'
 
 /** Parsed `kovo-run` arguments. `prove` absent = explore mode (only `--args` is accepted there). */
 export interface KovoRunArgs {
@@ -59,19 +70,6 @@ export interface KovoRunArgs {
   readonly dryRun: boolean
 }
 
-const KOVO_RUN_FLAGS = [
-  'prove',
-  'mode',
-  'from',
-  'op',
-  'path',
-  'hypothesis',
-  'guard-anchor',
-  'guard-scope',
-  'args',
-  'dry-run',
-] as const
-type KovoRunFlag = (typeof KOVO_RUN_FLAGS)[number]
 /** Flags that take a string value (`args` / `dry-run` are parsed into their own typed fields). */
 type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run'>
 type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun'>
@@ -88,51 +86,6 @@ const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
 /** Flags explore mode (no `--prove`) accepts. */
 const EXPLORE_FLAGS: ReadonlySet<KovoRunFlag> = new Set(['args'])
 
-/**
- * The ONE source of `kovo-run` flag documentation: every flag the parser accepts (`KOVO_RUN_FLAGS`) must have an entry
- * (compile-time exhaustive), and every usage / schema / tombstone text is rendered from it. `arg: null` = a switch.
- */
-export const KOVO_RUN_FLAG_SPEC: Readonly<
-  Record<KovoRunFlag, { arg: string | null; help: string }>
-> = {
-  prove: { arg: '<oracle>', help: 'prove mode: settle the script with this oracle via the kernel' },
-  mode: { arg: '<mode>', help: 'oracle mode' },
-  from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script' },
-  op: { arg: '<opId>', help: 'operation id the proof targets' },
-  path: { arg: '<targetPath>', help: 'target path the proof targets' },
-  hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict' },
-  'guard-anchor': {
-    arg: '<relPath:line>',
-    help: 'intra_tenant_rbac: source role guard (decorator / middleware / role check) the host AST-verifies',
-  },
-  'guard-scope': {
-    arg: '<target|sibling>',
-    help: 'the anchored guard protects the probed route (target) or a non-self sibling resource router (sibling)',
-  },
-  args: {
-    arg: "'<json>'",
-    help: 'one JSON object read in the script as kovo.args.<key> (oracle params; explore too)',
-  },
-  'dry-run': {
-    arg: null,
-    help: 'preflight + oracle contract checklist only: no round runs, no request is sent',
-  },
-}
-
-const flagUsage = (f: KovoRunFlag): string => {
-  const { arg } = KOVO_RUN_FLAG_SPEC[f]
-  return arg === null ? `--${f}` : `--${f} ${arg}`
-}
-
-/**
- * What follows `kovo-run --prove` (`<oracle> [--mode <mode>] ...`), every optional flag included. Callers keep the
- * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
- */
-export function renderKovoRunProveArgs(): string {
-  const optional = KOVO_RUN_FLAGS.filter(f => f !== 'prove').map(f => `[${flagUsage(f)}]`)
-  return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
-}
-
 /** Full `kovo-run` usage (synopsis + one help line per flag), generated from `KOVO_RUN_FLAG_SPEC`. */
 export function renderKovoRunUsage(): string {
   return [
@@ -143,7 +96,7 @@ export function renderKovoRunUsage(): string {
 }
 
 const KOVO_RUN_HELP_SYNOPSIS =
-  'kovo-run --help (flags + oracle catalog) | kovo-run --oracle <oracle> --help (contract + recipe)'
+  'kovo-run --help (flags + oracle catalog) | kovo-run --oracle <oracle> [--mode <mode>] --help (contract + recipe)'
 const KOVO_RUN_USAGE = renderKovoRunUsage()
 const isKovoRunFlag = (name: string): name is KovoRunFlag =>
   (KOVO_RUN_FLAGS as readonly string[]).includes(name)
@@ -163,35 +116,46 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
   return Object.freeze(value as Record<string, unknown>)
 }
 
+/** One actionable usage line: every parse error points at the full `kovo-run --help` instead of inlining usage. */
+const usageError = (why: string): string => `kovo-run: ${why}. ${KOVO_RUN_HELP_HINT}`
+const KOVO_RUN_HELP_HINT = 'Run: kovo-run --help'
+
+/** `--prove --oracle x` style misuse: a value-taking flag followed by another flag token. */
+function flagShapedValueError(name: KovoRunFlag, value: string): string {
+  if (name === 'prove') {
+    return usageError(
+      `--prove takes the oracle name directly (got '${value}'): kovo-run --prove <oracle> [--mode <mode>]`,
+    )
+  }
+  return usageError(`--${name} needs a value, got the flag '${value}'`)
+}
+
 /** Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string). */
 export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string {
   const out: Partial<Record<KovoRunFlag, string>> = {}
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
-    if (!a.startsWith('--')) return `kovo-run: unexpected argument '${a}'\n${KOVO_RUN_USAGE}`
+    if (!a.startsWith('--')) return usageError(`unexpected argument '${a}'`)
     const eq = a.indexOf('=')
     const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
-    if (!isKovoRunFlag(name)) return `kovo-run: unknown flag '--${name}'\n${KOVO_RUN_USAGE}`
-    if (out[name] !== undefined) return `kovo-run: --${name} given twice\n${KOVO_RUN_USAGE}`
+    if (!isKovoRunFlag(name)) return usageError(`unknown flag '--${name}'`)
+    if (out[name] !== undefined) return usageError(`--${name} given twice`)
     if (KOVO_RUN_FLAG_SPEC[name].arg === null) {
-      if (eq >= 0) return `kovo-run: --${name} takes no value\n${KOVO_RUN_USAGE}`
+      if (eq >= 0) return usageError(`--${name} takes no value`)
       out[name] = ''
       continue
     }
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
-    if (value === undefined || value.trim() === '') {
-      return `kovo-run: --${name} needs a value\n${KOVO_RUN_USAGE}`
-    }
+    if (value === undefined || value.trim() === '') return usageError(`--${name} needs a value`)
+    if (value.startsWith('--')) return flagShapedValueError(name, value)
     out[name] = value
   }
   if (out.prove === undefined) {
     const stray = (Object.keys(out) as KovoRunFlag[]).filter(f => !EXPLORE_FLAGS.has(f))
-    if (stray.length > 0) {
-      return `kovo-run: --${stray[0]} is only valid with --prove <oracle>\n${KOVO_RUN_USAGE}`
-    }
+    if (stray.length > 0) return usageError(`--${stray[0]} is only valid with --prove <oracle>`)
   }
   const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
-  if (typeof parsedArgs === 'string') return `${parsedArgs}\n${KOVO_RUN_USAGE}`
+  if (typeof parsedArgs === 'string') return `${parsedArgs}. ${KOVO_RUN_HELP_HINT}`
   const args: Partial<Record<KovoRunStringKey, string>> = {}
   for (const f of Object.keys(ARG_KEY) as KovoRunValueFlag[])
     if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
@@ -242,12 +206,12 @@ export function proveGuardAnchorOf(
   if (anchor === undefined) {
     return scope === undefined
       ? {}
-      : `kovo-run: --guard-scope is only valid with --guard-anchor <relPath:line>\n${KOVO_RUN_USAGE}`
+      : usageError('--guard-scope is only valid with --guard-anchor <relPath:line>')
   }
   if (!GUARD_ANCHOR_RE.test(anchor.trim()))
-    return `kovo-run: --guard-anchor must be <relPath:line> (got '${anchor}')\n${KOVO_RUN_USAGE}`
+    return usageError(`--guard-anchor must be <relPath:line> (got '${anchor}')`)
   if (scope !== undefined && scope !== 'target' && scope !== 'sibling')
-    return `kovo-run: --guard-scope must be target or sibling (got '${scope}')\n${KOVO_RUN_USAGE}`
+    return usageError(`--guard-scope must be target or sibling (got '${scope}')`)
   return { guardAnchor: { anchor: anchor.trim(), scope: scope ?? 'target' } }
 }
 
@@ -465,51 +429,15 @@ const V8_FAMILY_SPECS = ORACLE_SPEC_REGISTRY.filter(
   (s): s is V8FamilyOracleSpec => s.kind === 'v8_family',
 )
 
-/** The one-line recipe of one registry mode contract: flags, mints, role chronology, anon control, params. */
-export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string {
-  const roles = m.chronologyGroups.map(g => g.join(' ')).join(' > ')
-  const optional = m.optionalRoles.length > 0 ? ` ? ${m.optionalRoles.join(' ')}` : ''
-  const parts = [
-    `kovo-run --prove ${canonical} --mode ${m.mode}`,
-    `mint ${m.requiredMints.length > 0 ? m.requiredMints.join(' ') : '(none)'}`,
-    `roles ${roles}${optional}`,
-    ...(m.requiresAnonControl ? ['+anon denied control'] : []),
-    ...(m.requiredParams.length > 0
-      ? [
-          `--args '${JSON.stringify(Object.fromEntries(m.requiredParams.map(x => [x.name, `<${x.type}>`])))}'`,
-        ]
-      : []),
-  ]
-  return parts.join(' | ')
-}
-
-const syntaxLine = (m: OracleModeSpec): string | undefined => {
-  const { syntax } = m
-  if (syntax.kind === 'delimiters')
-    return `syntax: delimiters ${syntax.openDelim} ${syntax.closeDelim}`
-  if (syntax.kind === 'boolean_style') return `syntax: boolean style ${syntax.booleanStyle}`
-  return undefined
-}
-
-function renderModeHelp(canonical: string, m: OracleModeSpec): string[] {
-  const aliases = Object.entries(m.roleAliases).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
-  const lines = [
-    `mode ${m.mode} (${m.dialectId}):`,
-    `  recipe: ${renderOracleRecipe(canonical, m)}`,
-    ...(aliases.length > 0 ? [`  role synonyms: ${aliases.join('; ')}`] : []),
-    ...m.requiredParams.map(x => `  param ${x.name} (${x.type}): ${x.summary}`),
-    ...[syntaxLine(m)].flatMap(l => (l ? [`  ${l}`] : [])),
-    '  example:',
-    ...m.exampleScript.split('\n').map(l => `    ${l}`),
-  ]
-  return lines
-}
-
-/** `kovo-run --oracle <id> --help`: the oracle's full registry contract + recipe per mode; `null` = unknown oracle. */
-export function renderOracleHelp(name: string): string | null {
+/**
+ * `kovo-run --oracle <id> [--mode <m>] --help`: the oracle's registry contract + recipe per mode (only mode `m` when
+ * scoped; the caller has validated it); `null` = unknown oracle.
+ */
+export function renderOracleHelp(name: string, scopeMode: string | null = null): string | null {
   const route = resolveOracleRoute(name)
   if (route !== null) {
     const { spec } = route
+    const modes = scopeMode === null ? spec.modes : oracleModeContractsOf(name, scopeMode)
     const flags = [
       `settlement ${spec.settlement}`,
       ...(spec.defaultMode !== undefined ? [`default mode ${spec.defaultMode}`] : []),
@@ -520,7 +448,7 @@ export function renderOracleHelp(name: string): string | null {
       `oracle ${spec.canonicalName}${aliasText}: ${flags.join(', ')}`,
       spec.summary,
       ...(spec.note !== undefined ? [`note: ${spec.note}`] : []),
-      ...spec.modes.flatMap(m => renderModeHelp(spec.canonicalName, m)),
+      ...modes.flatMap(m => renderModeHelp(spec.canonicalName, m)),
       `check a proof without sending: kovo-run --prove ${spec.canonicalName} --dry-run <<'EOF' ... EOF`,
     ].join('\n')
   }
@@ -563,9 +491,14 @@ export interface KovoRunHelp {
 
 const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
 
+/** Help-scoping flags: `--oracle` / `--prove` name the oracle, `--mode` narrows its help to one mode. */
+const HELP_SCOPE_FLAGS: ReadonlySet<string> = new Set(['--oracle', '--prove', '--mode'])
+
 /**
- * `kovo-run --help` / `kovo-run --oracle <id> --help` (`--prove <id> --help` is the same oracle help), answered
- * host-side from the registry before any parse, script or round; `null` when `argv` asks for no help.
+ * `kovo-run --help` / `kovo-run --oracle <id> [--mode <m>] --help` (`--prove <id>` names the oracle too), answered
+ * host-side from the registry before any parse, script or round; `null` when `argv` asks for no help. `--help` takes
+ * precedence over every other flag (their values are skipped, never validated); an unknown `--mode` lists the valid
+ * modes of the oracle.
  */
 export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
   if (!argv.some(isHelpFlag)) return null
@@ -573,25 +506,36 @@ export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
     exitCode: 2,
     text: `kovo-run: ${why}\n${KOVO_RUN_HELP_SYNOPSIS}`,
   })
-  let oracle: string | undefined
-  let helps = 0
+  const scope = new Map<string, string>()
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
-    if (isHelpFlag(a)) {
-      helps += 1
-      continue
-    }
+    if (isHelpFlag(a) || !a.startsWith('--')) continue
     const eq = a.indexOf('=')
     const name = eq < 0 ? a : a.slice(0, eq)
-    if (name !== '--oracle' && name !== '--prove') return usage(`'${a}' is not valid with --help`)
-    if (oracle !== undefined) return usage('name one oracle per --help')
-    const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
-    if (value === undefined || value.trim() === '') return usage(`${name} needs an oracle name`)
-    oracle = value.trim()
+    const takesValue =
+      HELP_SCOPE_FLAGS.has(name) ||
+      (isKovoRunFlag(name.slice(2)) &&
+        KOVO_RUN_FLAG_SPEC[name.slice(2) as KovoRunFlag].arg !== null)
+    const value = !takesValue ? undefined : eq < 0 ? argv[++i] : a.slice(eq + 1)
+    if (!HELP_SCOPE_FLAGS.has(name)) continue
+    const key = name === '--mode' ? 'mode' : 'oracle'
+    if (value === undefined || value.trim() === '' || value.startsWith('--'))
+      return usage(`${name} needs ${key === 'mode' ? 'a mode' : 'an oracle name'}`)
+    if (scope.has(key)) return usage(`name one ${key} per --help`)
+    scope.set(key, value.trim())
   }
-  if (helps > 1) return usage('--help given twice')
-  if (oracle === undefined) return { exitCode: 0, text: renderKovoRunHelp() }
-  const text = renderOracleHelp(oracle)
+  const oracle = scope.get('oracle')
+  const mode = scope.get('mode')
+  if (oracle === undefined) {
+    if (mode !== undefined) return usage('--mode needs --oracle <oracle> to scope --help')
+    return { exitCode: 0, text: renderKovoRunHelp() }
+  }
+  const route = resolveOracleRoute(oracle)
+  if (mode !== undefined && route !== null && oracleModeContractsOf(oracle, mode).length === 0) {
+    const valid = explicitModesOf(oracle).join('|')
+    return usage(`unknown mode '${mode}' for ${route.canonical}; valid modes: ${valid}`)
+  }
+  const text = renderOracleHelp(oracle, route === null ? null : (mode ?? null))
   if (text === null) return usage(`unknown oracle '${oracle}'; kovo-run --help lists every oracle`)
   return { exitCode: 0, text }
 }
