@@ -408,18 +408,15 @@ export function evaluateSuperiorTargetMutation(
   if (referencesSubject(m, ts) !== 'yes') return fail('mutation_not_target_bound', 'mutation')
   if (input.facts.some(f => f !== m && f.seq > b.seq && f.seq < r.seq && mayHaveMutated(f)))
     return fail('intervening_mutation', 'capability_readback')
-  // Stale epoch: drop evidence predating any state change naming (or not provably not naming) either principal.
+  // Stale epoch: drop evidence predating any state change naming either principal. A change the leaf walk could not
+  // fully see fails closed: advancing would also drop counter cells, keeping would keep a stale witness.
+  const named = input.facts.filter(f => f !== m && f.seq < m.seq && mayHaveMutated(f))
+  const refs = named.map(f => [referencesSubject(f, as), referencesSubject(f, ts)])
+  if (refs.some(x => !x.includes('yes') && x.includes('unknown')))
+    return fail('leaf_walk_budget_exhausted', 'capability_lattice')
   const epoch = Math.max(
     -Infinity,
-    ...input.facts
-      .filter(
-        f =>
-          f !== m &&
-          f.seq < m.seq &&
-          mayHaveMutated(f) &&
-          (referencesSubject(f, as) !== 'no' || referencesSubject(f, ts) !== 'no'),
-      )
-      .map(f => f.seq),
+    ...named.filter((_, i) => refs[i]!.includes('yes')).map(f => f.seq),
   )
   const lattice = buildCapabilityLattice(input.facts.filter(f => f.seq < m.seq && f.seq > epoch))
   if (!assessCapabilityDominance(lattice, tenant, a, t))
