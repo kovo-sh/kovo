@@ -111,9 +111,9 @@ describe('exec-dispatch facade split', () => {
 
   test('RunOrchestrationStateStore projections still drive the split state primitives', () => {
     const store = new facade.RunOrchestrationStateStore()
-    const lab = store.setView('startedLabRun')
+    const lab = store.setView('verificationDraining')
     lab.add('run-a')
-    assert.equal(store.get('run-a')?.startedLabRun, true)
+    assert.equal(store.get('run-a')?.verificationDraining, true)
     const seeded = store.prefixedSetView('tierAStepKeys', ':')
     seeded.add('run-a:k1')
     seeded.add('run-b:k2')
