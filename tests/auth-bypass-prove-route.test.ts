@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
   parseProveDialectsCatalog,
@@ -17,8 +17,8 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 
-describe('auth_bypass prove route', () => {
-  const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:9' })
+describe('auth_bypass prove route', async () => {
+  const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   after(() => rt.dispose())
 
   it('listOracles() and resolveOracleRoute advertise the canonical terminal auth_bypass route', () => {

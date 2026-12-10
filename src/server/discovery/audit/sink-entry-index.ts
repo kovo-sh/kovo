@@ -1,17 +1,12 @@
 /**
- * Sink-compiler source index anchored on route-IR entry files: the bounded repo walk plus every in-root entry file
- * (and its package) the walk's budget missed, with route-IR `sourceFile`s normalized to repo-relative POSIX paths.
+ * Sink-compiler source index: the bounded repo walk with code-anchored route-IR `sourceFile`s normalized to
+ * repo-relative POSIX paths (declared-spec records carry no handler body and are dropped).
  */
 import ts from 'typescript'
 import * as rsb from '../../run-safety-budgets.ts'
-import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
 import { isPassthroughMiddlewareFn } from './middleware-passthrough.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
-import {
-  anchorRouteIrEntryFiles,
-  isDeclaredSpecPath,
-  repoRelSourcePath,
-} from '../route-ir/walker.ts'
+import { isDeclaredSpecPath, repoRelSourcePath } from '../route-ir/walker.ts'
 import * as dao from './data-access-obligations.ts'
 import { staticEarlyBypass, strip } from './middleware-path-bypass.ts'
 import * as cg from './sink-callgraph-binder.ts'
@@ -21,12 +16,7 @@ export interface SinkEntryIndex {
   readonly files: readonly dao.RepoSourceFile[]
   readonly roots: readonly string[]
   readonly truncated: boolean
-  /** Files the anchored entry pass added beyond the bounded walk. */
-  readonly anchoredFiles: number
 }
-
-const fileOf = (rel: string, text: string): dao.RepoSourceFile | null =>
-  isSecretWorkspacePath(rel) ? null : { rel, ext: rel.slice(rel.lastIndexOf('.')), text }
 
 export function buildSinkEntryIndex(input: {
   readonly repoDir: string
@@ -51,32 +41,12 @@ export function buildSinkEntryIndex(input: {
           }
         : {}),
     }))
-  const entryFiles = routeIr.map(r => r.sourceFile).filter(f => cg.underRelRoots(f, walked.roots))
-  // Physical OOM ceilings only (the operator-tunable walk default must not decide which routes resolve).
-  const hard = rsb.DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS
-  const anchored = anchorRouteIrEntryFiles(
-    input.repoDir,
-    walked,
-    entryFiles,
-    { maxFiles: hard.maxFiles, maxTotalBytes: hard.maxTotalBytes, maxFileBytes: hard.maxFileBytes },
-    (dir, left) =>
-      dao.buildRepoSourceIndex(dir, {
-        ...budgets,
-        maxFiles: left.maxFiles,
-        maxTotalBytes: left.maxTotalBytes,
-      }),
-    fileOf,
-  )
-  const restricted = dao.restrictToRelRoots(
-    { ...walked, files: anchored.files },
-    input.allowedRelRoots,
-  )
+  const restricted = dao.restrictToRelRoots(walked, input.allowedRelRoots)
   return {
     routeIr,
     files: restricted.files,
     roots: walked.roots,
     truncated: walked.truncated,
-    anchoredFiles: anchored.anchoredFiles,
   }
 }
 

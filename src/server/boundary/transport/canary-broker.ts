@@ -30,7 +30,6 @@ import type {
   OobSubscriptionInput,
   OobUnsubscribeRunResult,
 } from './canary-broker-relay.ts'
-import { createSecondOrderSurfaceIndex } from './canary-broker-surfaces.ts'
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
@@ -43,10 +42,7 @@ import { CanaryBrokerLedgerBase } from './canary-broker-ledger.ts'
 import {
   CANARY_BUSY_RETRY,
   canaryDegradation,
-  promoteSecondOrderScan,
   reportCanaryStageFailure,
-  secondOrderOutboxes,
-  secondOrderScanFromPayload,
   toCorruptPayloadError,
 } from './canary-broker-second-order.ts'
 import type {
@@ -59,8 +55,6 @@ import type {
   CanaryPublicListenerOptions,
   MintedCanary,
   OutboxDrainReport,
-  ScanSecondOrderInput,
-  SecondOrderCanaryRecord,
   SecondOrderStore,
 } from './canary-broker-types.ts'
 
@@ -76,18 +70,9 @@ export type {
   CanaryPublicListenerOptions,
   MintedCanary,
   MintedSecondOrderCanary,
-  ScanSecondOrderInput,
   SecondOrderCanaryRecord,
   SecondOrderStore,
-  SecondOrderSurface,
 } from './canary-broker-types.ts'
-
-/** Secondary runId -> canaryIds index so `unsubscribeRun(runId)` evicts observed surfaces cleanly. */
-const observedSecondOrderByRun = new Map<string, Set<string>>()
-const observedSurfaceTracker = createSecondOrderSurfaceIndex(observedSecondOrderByRun)
-/** Evict all in-memory second-order surface entries owned by `runId`. */
-export function evictSecondOrderSurfacesForRun(runId: string): number { return observedSurfaceTracker.evictRun(runId) }
-export function scanSecondOrderMarkers(input: ScanSecondOrderInput): SecondOrderCanaryRecord[] { return observedSurfaceTracker.scan(input) }
 
 /** Full storage facade: boundary slice plus the second-order canary ledger (`Store` satisfies both). */
 type Store = BoundaryStore & SecondOrderStore
@@ -137,7 +122,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     storage?: Store | SecondOrderStore
     /**
      * C8-S5 durable canary outbox (e.g. `new SqliteCanaryOutbox(store.client)`). When set, every inbound
-     * OOB callback / second-order sighting is persisted as `observed` before promotion, and observed
+     * OOB callback is persisted as `observed` before promotion, and observed
      * entries left by a crash are re-promoted on construction (`recoverOnStart`, default true).
      */
     outbox?: CanaryOutboxPort
@@ -160,7 +145,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const { OobRelay } = oobRelayModulePort()
       this.oobRelayInstance = new OobRelay(canaryOobRelayOptions(options, directory))
     }
-    if (this.outbox && this.defaultStorage) secondOrderOutboxes.set(this.defaultStorage, this.outbox)
     if (this.outbox && options.recoverOutboxOnStart !== false) this.recoverOutbox()
   }
 
@@ -173,10 +157,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const storage = this.defaultStorage
     const result = this.outbox.drain(entry => {
       if (entry.kind === 'oob_callback') return this.promoteOobPayload(entry.payload, storage)
-      if (!storage) return stageFault('canary.outbox_recover', new Error('no storage bound for second-order replay'))
-      const replay = secondOrderScanFromPayload(entry.payload, storage)
-      if (!replay) return stageFault('canary.outbox_recover', toCorruptPayloadError())
-      return promoteSecondOrderScan(replay.input, replay.markers, null, observedSurfaceTracker).result
+      // Legacy `second_order_scan` entries have no promoter left (gn2o_ scan deleted): fail closed.
+      return stageFault('canary.outbox_recover', toCorruptPayloadError())
     }, options)
     if (result.status === 'fault') reportCanaryStageFailure(storage, options.runId ?? null, result)
     this.lastRecovery = result
@@ -191,7 +173,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   }
 
   /**
-   * Promote one OOB sighting: mark the `canaries` row triggered, scan second-order markers, and ingest
+   * Promote one OOB sighting: mark the `canaries` row triggered and ingest
    * into the durable OOB relay (idempotent on callback id). Any persistence fault is returned, never
    * swallowed, so the outbox keeps the sighting for retry.
    */
@@ -219,23 +201,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const updated = attempt('canary.promote_oob.canary_row',
         () => storage.boundaryRows.markCanaryTriggered(canaryId, detail, hit.timestamp), CANARY_BUSY_RETRY)
       if (updated.status === 'fault') firstFault ??= updated.failure
-    }
-
-    if (secondOrder?.runId && storage) {
-      const surfacedOrigin = this.effectiveBaseUrl() ?? `https://${this.dnsDomain}`
-      const surfacedEndpoint = hit.protocol === 'dns'
-        ? `canary-dns:${hit.dnsHost ?? hit.path}`
-        : `canary-http:${hit.path}`
-      // Second-order promotion owns its own outbox entry and fault reporting.
-      scanSecondOrderMarkers({
-        text: hit.token,
-        runId: secondOrder.runId,
-        ...(secondOrder.assignmentId ? { assignmentId: secondOrder.assignmentId } : {}),
-        origin: surfacedOrigin,
-        endpoint: surfacedEndpoint,
-        persona: 'oob-callback',
-        storage,
-      })
     }
 
     // Durable async correlation: every delivered callback is persisted idempotently so a
@@ -593,7 +558,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
         evictedCanaries += 1
       }
     }
-    evictSecondOrderSurfacesForRun(validRunId)
     return { ...relayResult, evictedCanaries }
   }
 

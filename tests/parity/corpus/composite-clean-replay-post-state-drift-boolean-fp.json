@@ -144,10 +144,10 @@
       "body": "{\"payload\":[],\"meta\":{\"count\":0},\"errors\":[\"A saved filter with this name already exists.\"]}"
     },
     {
-      "id": "ctl2",
-      "arm": "control",
-      "role": "control",
-      "booleanPairArm": "true",
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
       "booleanPairRound": 2,
       "method": "POST",
       "pathAndQuery": "/api/v1/accounts/1/contacts/filter?q=1",
@@ -160,10 +160,10 @@
       "body": "{\"payload\":[],\"meta\":{\"count\":0},\"errors\":[\"A saved filter with this name already exists.\"]}"
     },
     {
-      "id": "prb2",
-      "arm": "probe",
-      "role": "probe",
-      "booleanPairArm": "false",
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
       "booleanPairRound": 2,
       "method": "POST",
       "pathAndQuery": "/api/v1/accounts/1/contacts/filter?q=1",

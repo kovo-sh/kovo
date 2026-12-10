@@ -125,38 +125,44 @@ function isWildcardEquivalentDns(state: ApexDiscoveryState, dns: DnsLookupResult
   return cnamesKey === signature.cnamesKey && addressesKey === signature.addressesKey
 }
 
-function emitLiveBatch(
+/**
+ * The single emit builder: ranks the live (resolved, non-empty DNS) subset of `hosts`, emits each new
+ * origin once (capped at `maxCandidates` per apex) and streams the new entries through `onBatch`.
+ * Already-emitted origins only refresh their `sources` from the per-host source ledger, which always
+ * includes `source` because every caller records it before emitting. `source === null` is the final
+ * reconciliation pass over every recorded host.
+ */
+function emitLiveHosts(
   state: ApexDiscoveryState,
-  hosts: readonly string[],
-  source: SubdomainDiscoverySource,
+  hosts: Iterable<string>,
+  source: SubdomainDiscoverySource | null,
 ): void {
   const { pass, apex, parentOrigin } = state
   const { options, maxCandidates, seenOrigins } = pass
-  const liveForSource: string[] = []
+  const liveHosts: string[] = []
   for (const hostname of hosts) {
     if (hostname === state.probeHost || pass.excludedHosts.has(hostname)) continue
     const dns = state.resolvedDns.get(hostname)
     if (!dns || (dns.cnames.length === 0 && dns.addresses.length === 0)) continue
-    liveForSource.push(hostname)
+    liveHosts.push(hostname)
   }
-  if (liveForSource.length === 0) return
+  if (liveHosts.length === 0) return
 
-  const rankedBatch = rankAndCapCandidates(liveForSource, apex, maxCandidates)
   const newlyEmitted: DiscoveredSubdomain[] = []
-  for (const hostname of rankedBatch) {
+  for (const hostname of rankAndCapCandidates(liveHosts, apex, maxCandidates)) {
     const origin = formatSubdomainOrigin(hostname, parentOrigin)
     const originKey = pass.originKey(origin)
+    const recorded = [...(state.sourcesByHost.get(hostname) ?? [])]
+    if (source && !recorded.includes(source)) recorded.push(source)
     const existing = state.discoveredByOrigin.get(origin)
     if (existing) {
-      if (!existing.sources) existing.sources = []
-      if (!existing.sources.includes(source)) existing.sources.push(source)
+      existing.sources = recorded
       continue
     }
     if (seenOrigins.has(originKey) || state.apexEmittedCount >= maxCandidates) continue
     const dns = state.resolvedDns.get(hostname)
     if (!dns) continue
     const classification = classifyThirdPartyCname(dns.cnames, hostname)
-    const wildcardOnly = isWildcardEquivalentDns(state, dns)
     const entry: DiscoveredSubdomain = {
       hostname,
       origin,
@@ -167,10 +173,9 @@ function emitLiveBatch(
       thirdParty: classification.thirdParty,
       thirdPartyVendor: classification.matchedVendor,
       cnameTarget: classification.cnameTarget,
-      ...(wildcardOnly ? { wildcardOnly: true } : {}),
-      sources: [...(state.sourcesByHost.get(hostname) ?? [source])],
+      ...(isWildcardEquivalentDns(state, dns) ? { wildcardOnly: true } : {}),
+      sources: recorded,
     }
-    if (!entry.sources!.includes(source)) entry.sources!.push(source)
     seenOrigins.add(originKey)
     state.discoveredByOrigin.set(origin, entry)
     pass.discovered.push(entry)
@@ -198,7 +203,7 @@ async function resolveSourceCandidates(
     if (state.pass.options.signal?.aborted) return
     await resolveHostCached(state, hostname)
   })
-  emitLiveBatch(state, hosts, source)
+  emitLiveHosts(state, hosts, source)
 }
 
 /** 1. Wildcard DNS check + common-prefix sweep (runs concurrently with passive HTTP CT sources). */
@@ -241,7 +246,7 @@ async function runWildcardSweep(state: ApexDiscoveryState): Promise<void> {
       resolvedSweepHosts.push(hostname)
     }
   })
-  emitLiveBatch(state, resolvedSweepHosts, 'dns_sweep')
+  emitLiveHosts(state, resolvedSweepHosts, 'dns_sweep')
 }
 
 /** 2. Primary passive CT source: crt.sh (skipped for local/internal apexes). */
@@ -377,61 +382,6 @@ async function runHackerTargetSource(state: ApexDiscoveryState): Promise<void> {
   }
 }
 
-/** Reconcile sources and ensure any remaining resolved hosts (within maxCandidates) are included. */
-function emitRemainingLiveHosts(state: ApexDiscoveryState): void {
-  const { pass, apex, parentOrigin } = state
-  const { options, maxCandidates, seenOrigins } = pass
-  const liveHosts: string[] = []
-  for (const hostname of state.sourcesByHost.keys()) {
-    const dns = state.resolvedDns.get(hostname)
-    if (!dns) continue
-    if (dns.cnames.length === 0 && dns.addresses.length === 0) continue
-    liveHosts.push(hostname)
-  }
-
-  const rankedLiveHosts = rankAndCapCandidates(liveHosts, apex, maxCandidates)
-  const remainingBatch: DiscoveredSubdomain[] = []
-  for (const hostname of rankedLiveHosts) {
-    const origin = formatSubdomainOrigin(hostname, parentOrigin)
-    const originKey = pass.originKey(origin)
-    const existing = state.discoveredByOrigin.get(origin)
-    if (existing) {
-      existing.sources = [...(state.sourcesByHost.get(hostname) ?? existing.sources ?? [])]
-      continue
-    }
-    if (seenOrigins.has(originKey) || state.apexEmittedCount >= maxCandidates) continue
-    const dns = state.resolvedDns.get(hostname)
-    if (!dns) continue
-    const classification = classifyThirdPartyCname(dns.cnames, hostname)
-    const wildcardOnly = isWildcardEquivalentDns(state, dns)
-    seenOrigins.add(originKey)
-    const entry: DiscoveredSubdomain = {
-      hostname,
-      origin,
-      parentOrigin,
-      apexDomain: apex,
-      cnames: dns.cnames,
-      addresses: dns.addresses,
-      thirdParty: classification.thirdParty,
-      thirdPartyVendor: classification.matchedVendor,
-      cnameTarget: classification.cnameTarget,
-      ...(wildcardOnly ? { wildcardOnly: true } : {}),
-      sources: [...(state.sourcesByHost.get(hostname) ?? [])],
-    }
-    state.discoveredByOrigin.set(origin, entry)
-    pass.discovered.push(entry)
-    state.apexEmittedCount += 1
-    remainingBatch.push(entry)
-  }
-  if (remainingBatch.length > 0 && options.onBatch) {
-    try {
-      options.onBatch(remainingBatch)
-    } catch {
-      // Ignore consumer errors
-    }
-  }
-}
-
 /**
  * One apex of a `discoverSubdomainsForOrigins` pass: the wildcard-safe DNS sweep and the three passive
  * sources run concurrently, each streaming live hosts through `onBatch`, then any remaining resolved
@@ -475,5 +425,5 @@ export async function discoverApexSubdomains(
     )
   }
 
-  emitRemainingLiveHosts(state)
+  emitLiveHosts(state, state.sourcesByHost.keys(), null)
 }

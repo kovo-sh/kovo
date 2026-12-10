@@ -1,11 +1,10 @@
 /**
  * ci-auto-heal.mjs: zero-ping verify.yml watcher + bounded Opus self-healer, and merge-stream.sh's
- * stale-SHA CI guard. Hermetic: every gh / git / dispatch / merge call goes through an injected
- * fake `exec`; state, lock, and prompt files live in per-test temp dirs. No network, no SSH.
+ * stale-SHA CI guard. Hermetic: fake exec or a gh shim and an isolated Git repo.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -13,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +29,9 @@ const mod = (await import(
   buildDossier: Fn
   parseArgs: Fn
 }
+const { lintWorkerBrief } = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'check-worker-brief.mjs')).href
+)) as { lintWorkerBrief: (brief: string) => { findings: { id: string }[] } }
 
 const tmpRoots: string[] = []
 after(() => {
@@ -47,6 +50,7 @@ interface Call {
 interface Reply {
   code?: number
   stdout?: string
+  stderr?: string
 }
 type Responder = (cmd: string, args: string[]) => Reply | undefined
 
@@ -61,6 +65,7 @@ function sandbox() {
   )
   const env = {
     KOVO_CI_HEAL_STATE_DIR: join(dir, 'state'),
+    KOVO_GATE_STATE_DIR: join(dir, 'state'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
     KOVO_GH_BIN: 'gh',
   }
@@ -74,12 +79,31 @@ function fakeExec(runs: unknown[], respond: Responder = () => undefined) {
   const exec = (cmd: string, args: string[]) => {
     calls.push({ cmd, args })
     const custom = respond(cmd, args)
-    if (custom) return { code: custom.code ?? 0, stdout: custom.stdout ?? '', stderr: '' }
+    if (custom)
+      return { code: custom.code ?? 0, stdout: custom.stdout ?? '', stderr: custom.stderr ?? '' }
     if (cmd === 'gh' && args[0] === 'run' && args[1] === 'list')
       return { code: 0, stdout: JSON.stringify(runs), stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
   return { exec, calls }
+}
+
+function initEmptyRepo(cwd: string) {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', input: '' }).trim()
+  git('init', '-q', '-b', 'main')
+  const tree = git('mktree')
+  const head = git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit-tree', tree, '-m', 'base')
+  git('update-ref', 'refs/heads/main', head)
+  return head
+}
+
+function attemptEvents(sb: ReturnType<typeof sandbox>) {
+  return readFileSync(join(sb.env.KOVO_CI_HEAL_STATE_DIR, 'ci-heal-log.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+    .filter(event => event.type === 'heal_attempt')
 }
 
 function run(sb: ReturnType<typeof sandbox>, argv: string[], exec: Fn) {
@@ -314,6 +338,7 @@ describe('ci-auto-heal healing ladder', () => {
       '--pool',
       'auto',
       '--allow-kernel',
+      '--allow-raw-security-terms',
     ])
     assert.deepEqual(a1.json.plan.merge, [
       'bash',
@@ -330,6 +355,7 @@ describe('ci-auto-heal healing ladder', () => {
     assert.deepEqual(a1.json.plan.kernelFiles, [KERNEL_FILE])
     assert.ok(a1.json.promptFile.endsWith('ci-heal-900-attempt1.prompt.md'))
     const prompt = readFileSync(a1.json.promptFile, 'utf8')
+    assert.deepEqual(lintWorkerBrief(prompt).findings, [])
     assert.ok(prompt.includes('NEVER skip, delete'))
     assert.ok(prompt.includes('NEVER raise a ratchet baseline'))
     assert.ok(prompt.includes('agents/ci-heal-900'))
@@ -377,6 +403,8 @@ describe('ci-auto-heal healing ladder', () => {
     )
     assert.equal(dispatches.length, 2)
     for (const d of dispatches) assert.ok(d.args.includes('--allow-kernel'), d.args.join(' '))
+    assert.equal(dispatches[0].args.includes('--allow-raw-security-terms'), true)
+    assert.equal(dispatches[1].args.includes('--allow-raw-security-terms'), false)
     assert.ok(
       dispatches[1].args.includes(
         join(sb.env.KOVO_CI_HEAL_PROMPT_DIR, 'ci-heal-900-attempt1-kernel-review.prompt.md'),
@@ -397,11 +425,7 @@ describe('ci-auto-heal healing ladder', () => {
       false,
       'pid lock released',
     )
-    const events = readFileSync(join(sb.env.KOVO_CI_HEAL_STATE_DIR, 'ci-heal-log.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l))
-    assert.ok(events.some(e => e.type === 'heal_attempt' && e.outcome === 'merged'))
+    assert.ok(attemptEvents(sb).some(e => e.outcome === 'merged'))
 
     // The merged heal awaits CI on the new origin HEAD: no second dispatch for the same failed run.
     const awaiting = fakeExec(
@@ -451,6 +475,64 @@ describe('ci-auto-heal healing ladder', () => {
     assert.equal(again.code, 2)
     assert.equal(again.json.repeat, true)
     assert.equal(calls.filter(c => c.cmd === 'node').length, 2)
+  })
+
+  it('logs a bounded, redacted stderr tail for dispatcher exit 2', () => {
+    const sb = sandbox()
+    const diagnostic = 'BRIEF_LINT_FAIL stream=ci-heal-900'
+    const stderr = `discard this prefix\n${'x'.repeat(32 * 1024)}\n\x1b[31m${diagnostic}\x1b[0m ghp_${'x'.repeat(36)}\n`
+    const { exec } = fakeExec(
+      [failedRun()],
+      ghFailure(realJobs, realLog, cmd => (cmd === 'node' ? { code: 2, stderr } : undefined)),
+    )
+    assert.equal(run(sb, ['--heal', '--max-attempts', '1'], exec).code, 2)
+    const [attempt] = attemptEvents(sb)
+    assert.equal(attempt.outcome, 'dispatch_failed')
+    assert.equal(attempt.exit, 2)
+    assert.ok(attempt.reason.endsWith(`${diagnostic} [redacted]`))
+    assert.doesNotMatch(attempt.reason, /discard this prefix|\x1b|ghp_/)
+  })
+
+  it('CLI passes quoted CI wording through dispatcher lint and records a subsequent usage error', () => {
+    const sb = sandbox()
+    const head = initEmptyRepo(sb.root)
+    symlinkSync(
+      join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'),
+      join(sb.root, 'scripts/kovo-dispatch.mjs'),
+    )
+    const failingTest = 'not ok 1 - "rejects exploit fixture"'
+    const replies = {
+      list: JSON.stringify([failedRun(900, head)]),
+      jobs: JSON.stringify(realJobs),
+      '--log-failed': `fast-tests (1)\tRun fast hermetic unit suites\t2026-12-04T10:01:00.000Z ${failingTest}`,
+    }
+    const gh = join(sb.dir, 'fake-gh')
+    writeFileSync(
+      gh,
+      [
+        `#!${process.execPath}`,
+        `const replies = ${JSON.stringify(replies)}`,
+        "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
+        'process.stdout.write(replies[key])',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    const script = join(REPO_ROOT, 'scripts/ci-auto-heal.mjs')
+    const args = [script, '--root', sb.root, '--heal', '--json', '--max-attempts', '1']
+    // The real dispatcher fails pool validation before launching any worker.
+    const env = { ...process.env, ...sb.env, KOVO_GH_BIN: gh, KOVO_COMPUTE_POOL: '[]' }
+    const result = spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 4_000 })
+    assert.equal(result.status, 2, result.error?.message ?? result.stderr)
+    const prompt = readFileSync(
+      join(sb.env.KOVO_CI_HEAL_PROMPT_DIR, 'ci-heal-900-attempt1.prompt.md'),
+      'utf8',
+    )
+    assert.ok(prompt.includes(`\n${failingTest}\n`))
+    assert.ok(lintWorkerBrief(prompt).findings.some(finding => finding.id === 'verb-offensive-arm'))
+    const [attempt] = attemptEvents(sb)
+    assert.equal(attempt.outcome, 'dispatch_failed')
+    assert.equal(attempt.exit, 2)
+    assert.match(attempt.reason, /KOVO_COMPUTE_POOL: the compute pool is empty/)
   })
 
   it('COORDINATOR_ESCALATE: a verdict-flip merge rejection escalates immediately', () => {
@@ -525,16 +607,10 @@ describe('merge-stream.sh stale-SHA CI guard', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ci-heal-ms-'))
     tmpRoots.push(dir)
     const repo = join(dir, 'repo')
-    const git = (...args: string[]) =>
-      spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).stdout.trim()
     mkdirSync(repo)
-    git('init', '-q', '-b', 'main')
-    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
+    const head = initEmptyRepo(repo)
     const gh = join(dir, 'fake-gh')
-    writeFileSync(
-      gh,
-      `#!/usr/bin/env bash\nprintf '%s\\n' '${JSON.stringify(runsFor(git('rev-parse', 'main')))}'\n`,
-    )
+    writeFileSync(gh, `#!/usr/bin/env bash\nprintf '%s\\n' '${JSON.stringify(runsFor(head))}'\n`)
     chmodSync(gh, 0o755)
     const stateDir = join(dir, 'state')
     const res = spawnSync(

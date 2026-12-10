@@ -1,6 +1,6 @@
 /**
- * Live execution seam `/surface/` binding (C44-W0-02): the production `Execution` / `runCell` counterpart of the
- * hosted runtime's projector binding (`app/kovo-scan-runtime-surface.ts`), so both runtimes serve one surface spine.
+ * Live execution seam `/surface/` binding (C44-W0-02): the ONE runtime `surface` port of the production `Execution` /
+ * `runCell` spine.
  *
  *   - topology: a white-box run builds the `$0` universal repo topology digest once at bind time
  *     (`discovery/repo-topology.ts`, the SAME walker + doc writer the app projector uses; an unreadable repo root

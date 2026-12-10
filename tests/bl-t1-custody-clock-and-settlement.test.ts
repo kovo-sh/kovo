@@ -6,13 +6,13 @@
  *     rejects `missing_flawed_parameter` even on the vulnerable twin;
  *   - single-hop terminal settlement lists untagged candidates spanning several targets instead of guessing one,
  *     while an untagged round naming one target still settles.
- * Signed-URL / state-machine rounds run through the real `createKovoScanRuntime` -> prove host -> untouched kernel.
+ * Signed-URL / state-machine rounds run through the real `createSeamScanRuntime` -> prove host -> untouched kernel.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
@@ -82,7 +82,7 @@ describe('signed_url_upload_policy: host clock custody (forged args.nowMs is nev
       const url = urls[new URL(req.url ?? '/', 'http://localhost').pathname]
       return url ? sendJson(res, 200, { uploadUrl: url }) : sendJson(res, 404, {})
     })
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
       personas: { member: { tenant: 't1', role: 'member', headers: { authorization: token } } },
     })
@@ -139,7 +139,7 @@ describe('auth_state_machine: the flawed parameter is the script claim, never a 
       }
       return sendJson(res, 404, {})
     })
-    const rt = createKovoScanRuntime({
+    const rt = await createSeamScanRuntime({
       target: origin,
       personas: {
         member: {

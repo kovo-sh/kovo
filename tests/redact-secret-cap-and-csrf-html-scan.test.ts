@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { isRedactionPlaceholder } from '../src/secret-redaction.ts'
-import { extractCsrfFromBody } from '../src/server/boundary/transport/broker-exchange-stages.ts'
+import { extractCsrfFromBody } from '../src/server/core/http/csrf-extract.ts'
 import {
   compileSecretMatcher,
   DEFAULT_MAX_EXACT_SECRETS,

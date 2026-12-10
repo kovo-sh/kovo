@@ -607,7 +607,7 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   assert.equal((raceRetest.replay.evidencePayload.retestHealth as { failureReason?: string } | undefined)?.failureReason, 'receipt_unbuildable')
   raceFixed = true
 
-  // --- 3B. DOM-sink browser proof (browser_sink recipe + runBrowserSession) ---
+  // --- 3B. DOM-sink browser proof (browser_sink recipe + isolated visitPage) ---
   // Schema MUST reject unsafe selector / destructive payload.
   assert.equal(declarativeReplaySpecSchema.safeParse({
     ...replayBase(sandpackOrigin),
@@ -652,11 +652,13 @@ test('verifyReplaySpec & retestReplaySpec verify race_burst and browser_chain sp
   const browser = new ScopedBrowser(broker)
   t.after(async () => { await browser.close().catch(() => undefined) })
 
-  // Pooled per-persona session (one Chromium, one context per persona) renders the sink page.
-  const sessionVisits = await browser.runBrowserSession([
-    { id: 'sink', role: 'probe', origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', action: 'navigate', waitAfterLoadMs: 200 },
-  ], tier2Grant, AbortSignal.timeout(20_000))
-  assert.equal(sessionVisits[0]?.status, 200)
+  // An isolated visit (dedicated Chromium + context) renders the sink page.
+  const sinkVisit = await browser.visitPage(
+    { origin: sandpackOrigin, pathAndQuery: '/sink?q=kovo', waitAfterLoadMs: 200 },
+    tier2Grant,
+    AbortSignal.timeout(20_000),
+  )
+  assert.equal(sinkVisit.status, 200)
 
   // Out-of-scope step origin MUST be blocked before the recipe launches a browser.
   const outOfScopeBrowserRes = await verifyReplaySpec({

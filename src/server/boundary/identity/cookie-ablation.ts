@@ -22,6 +22,7 @@
  * Raw cookie values are never retained: the ledger keeps a truncated SHA-256 digest plus shape.
  */
 import { createHash } from 'node:crypto'
+import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
 
 export type CookieStrength = 0 | 1 | 2 | 3
 
@@ -76,17 +77,13 @@ function decodeCookieValue(raw: string): string {
   }
 }
 
-/** Shannon entropy of `value` in total bits (bits per char × length). */
-export function shannonEntropyBits(value: string): number {
-  if (!value) return 0
-  const counts = new Map<string, number>()
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-  let perChar = 0
-  for (const count of counts.values()) {
-    const p = count / value.length
-    perChar -= p * Math.log2(p)
-  }
-  return perChar * value.length
+/**
+ * Structural non-secret cookie value shapes (name-agnostic): a URL / origin / path or a boolean flag.
+ * Shared with exact-scrub needle admission so both cookie judgements read the value, never the name.
+ */
+export function isStructuralCookieValue(raw: string): boolean {
+  const value = decodeCookieValue(raw.trim())
+  return urlShape.test(value) || booleanShape.test(value)
 }
 
 /** Value-shape strength of one cookie value (see module doc). Name-agnostic by construction. */
@@ -94,7 +91,7 @@ export function cookieValueStrength(raw: string): CookieStrength {
   const value = decodeCookieValue(raw.trim())
   if (value.length <= MAX_TRIVIAL_VALUE_LENGTH || urlShape.test(value) || booleanShape.test(value)) return 0
   if (jwtShape.test(value)) return 3
-  return shannonEntropyBits(value) >= MIN_IDENTITY_ENTROPY_BITS ? 2 : 1
+  return shannonEntropyBitsPerChar(value) * value.length >= MIN_IDENTITY_ENTROPY_BITS ? 2 : 1
 }
 
 /** True when a single cookie value is identity-shaped on its own (high-entropy or JWT). */

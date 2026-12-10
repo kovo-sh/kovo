@@ -1,5 +1,5 @@
 /**
- * Persona authentication facade: `PersonaAuthManager` (adapter resolution + dispatch, operator session import,
+ * Persona authentication facade: `PersonaAuthManager` (adapter resolution + dispatch,
  * drizzle-backed refresher scope inputs) over `PersonaAuthManagerBase` (credential transport, target validation,
  * session pool + run refresher lifecycle), plus the provider-specific pieces that stay beside it.
  * Strategy and helper bodies live in the `persona-auth-*.ts` sub-modules; every historical export of this
@@ -11,8 +11,8 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps, PersonaSessionPoolOptions, PlaywrightFormBrowserLike } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
-import { isBrowserSessionConfig, resolveRunPersonas, writePersonaSessionFile } from '../custody/vault.ts'
-import type { BrowserSessionLoginConfig, MintedPersonaSession, PersonaCookieRecord, PersonaStorageSnapshot, ResolvedPersona } from '../custody/vault.ts'
+import { isBrowserSessionConfig } from '../custody/vault.ts'
+import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -23,7 +23,6 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { buildImportedBundle, isOriginInScope, storageStateCookieToRecord } from './persona-auth-cookies.ts'
 import { isJwtTokenCharCode } from './persona-auth-tokens.ts'
 import { browserLoginStrategy } from './persona-auth-login.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
@@ -37,8 +36,6 @@ import type { CustodyTelemetryCounts } from './observed-custody-manifest.ts'
 export {
   PersonaAuthError,
   type AuthenticateResult,
-  type EphemeralPersonaSessionHandle,
-  type EphemeralSessionBootstrapOptions,
   type PersonaAuthErrorCode,
   type PersonaSessionClone,
   type PersonaSessionPoolOptions,
@@ -76,8 +73,6 @@ export interface PersonaAuthManagerOptions {
   /** Injectable Chromium launcher for universal `browser_session` refresh (deterministic contract tests). */
   launchBrowserSession?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<PlaywrightBrowserLike>
   timeoutMs?: number
-  /** Minimum interval between broker-invoked 401 re-auths per persona (default 60s). */
-  reauthMinIntervalMs?: number
   /** Injectable DNS resolver for deterministic SSRF/rebinding checks in tests. */
   resolveHost?: (hostname: string) => Promise<string[]>
   /** Kill switch checked before every credential/refresh request (defaults to `globalKillSwitch`). */
@@ -94,93 +89,6 @@ export interface PersonaAuthManagerOptions {
 
 function mfaAbortMessage(email: string): string {
   return `Authentication aborted: Multi-factor authentication (MFA / second factor) is required for ${email}. Kovo cannot bypass MFA — capture a browser session, import a cookie/token (imported adapter), or use a test account without MFA.`
-}
-
-/** Import a Playwright `storageState` object (passkey / hardware-MFA apps). */
-export function importStorageState(input: unknown, allowlist: readonly string[]): { session: MintedPersonaSession; origins: string[] } {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new PersonaAuthError('AUTH_FAILED', 'storageState must be a JSON object.')
-  }
-  const rec = input as { cookies?: unknown; origins?: unknown }
-  const cookies = Array.isArray(rec.cookies)
-    ? rec.cookies.map(storageStateCookieToRecord).filter((cookie): cookie is PersonaCookieRecord => Boolean(cookie))
-    : []
-  const storageByOrigin = new Map<string, PersonaStorageSnapshot>()
-  if (Array.isArray(rec.origins)) {
-    for (const entry of rec.origins.slice(0, 64)) {
-      if (!entry || typeof entry !== 'object') continue
-      const originRec = entry as { origin?: unknown; localStorage?: unknown }
-      if (typeof originRec.origin !== 'string') continue
-      let origin: string
-      try { origin = new URL(originRec.origin).origin } catch { continue }
-      const local: Record<string, string> = {}
-      if (Array.isArray(originRec.localStorage)) {
-        for (const item of originRec.localStorage.slice(0, 256)) {
-          if (!item || typeof item !== 'object') continue
-          const pair = item as { name?: unknown; value?: unknown }
-          if (typeof pair.name === 'string' && typeof pair.value === 'string') local[pair.name] = pair.value
-        }
-      }
-      if (Object.keys(local).length) storageByOrigin.set(origin, { localStorage: local })
-    }
-  }
-  return buildImportedBundle({ cookies, headersByOrigin: new Map(), storageByOrigin, allowlist })
-}
-
-const HAR_HEADER_ALLOW = /^(authorization|cookie|x-[a-z0-9-]*csrf[a-z0-9-]*|x-xsrf-token|x-tenant-id|x-org-id|x-organization-id)$/i
-
-/** Import a HAR capture: cookies, Authorization/Cookie, tenant/org/CSRF headers per origin. */
-export function importHar(input: unknown, allowlist: readonly string[]): { session: MintedPersonaSession; origins: string[] } {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new PersonaAuthError('AUTH_FAILED', 'HAR must be a JSON object.')
-  }
-  const log = (input as { log?: unknown }).log
-  const entries = log && typeof log === 'object' ? (log as { entries?: unknown }).entries : undefined
-  if (!Array.isArray(entries)) {
-    throw new PersonaAuthError('AUTH_FAILED', 'HAR is missing log.entries.')
-  }
-  const headersByOrigin = new Map<string, Record<string, string>>()
-  const cookies: PersonaCookieRecord[] = []
-  for (const entry of entries.slice(0, 5_000)) {
-    if (!entry || typeof entry !== 'object') continue
-    const request = (entry as { request?: unknown }).request
-    if (!request || typeof request !== 'object') continue
-    const req = request as { url?: unknown; headers?: unknown; cookies?: unknown }
-    if (typeof req.url !== 'string') continue
-    let origin: string
-    let parsed: URL
-    try {
-      parsed = new URL(req.url)
-      origin = parsed.origin
-    } catch {
-      continue
-    }
-    if (isOriginInScope(origin, allowlist)) {
-      const headers = headersByOrigin.get(origin) ?? {}
-      if (Array.isArray(req.headers)) {
-        for (const header of req.headers) {
-          if (!header || typeof header !== 'object') continue
-          const pair = header as { name?: unknown; value?: unknown }
-          if (typeof pair.name !== 'string' || typeof pair.value !== 'string') continue
-          if (!HAR_HEADER_ALLOW.test(pair.name)) continue
-          headers[pair.name] = pair.value
-        }
-      }
-      if (Object.keys(headers).length) headersByOrigin.set(origin, headers)
-    }
-    if (Array.isArray(req.cookies)) {
-      for (const rawCookie of req.cookies.slice(0, 64)) {
-        const cookie = storageStateCookieToRecord({
-          ...(rawCookie && typeof rawCookie === 'object' ? rawCookie : {}),
-          domain: (rawCookie && typeof rawCookie === 'object' && typeof (rawCookie as { domain?: unknown }).domain === 'string'
-            ? (rawCookie as { domain: string }).domain
-            : parsed.hostname),
-        })
-        if (cookie) cookies.push(cookie)
-      }
-    }
-  }
-  return buildImportedBundle({ cookies, headersByOrigin, storageByOrigin: new Map(), allowlist })
 }
 
 const MAX_JWT_SCAN_CHARS = 256 * 1024
@@ -282,41 +190,6 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
    */
   custodyTelemetry(): CustodyTelemetryCounts {
     return custodyTelemetrySnapshot()
-  }
-
-  /** Import operator-captured session state (Playwright storageState or HAR) for MFA-hardened apps. */
-  async importSession(
-    storage: Store,
-    projectId: string,
-    personaId: string,
-    input: unknown,
-    format: 'storage-state' | 'har' | 'auto' = 'auto',
-  ): Promise<AuthenticateResult> {
-    const resolved = resolveRunPersonas(storage, projectId, [personaId])
-    const persona = [...resolved.values()][0]
-    if (!persona) throw new PersonaAuthError('AUTH_FAILED', 'Persona not found.')
-    if (persona.authKind !== 'login' || !persona.sessionPath) {
-      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Persona "${persona.handle}" is not a login persona.`)
-    }
-    const looksLikeHar = Boolean(input && typeof input === 'object' && 'log' in (input as Record<string, unknown>))
-    const resolvedFormat = format === 'auto' ? (looksLikeHar ? 'har' : 'storage-state') : format
-    const imported = resolvedFormat === 'har'
-      ? importHar(input, persona.originAllowlist)
-      : importStorageState(input, persona.originAllowlist)
-    const session: MintedPersonaSession = {
-      ...imported.session,
-      adapterUsed: 'import',
-      scrubTokens: [...new Set([...(imported.session.scrubTokens ?? []), ...(persona.secretHistory ?? [])])],
-    }
-    writePersonaSessionFile(persona.sessionPath, session)
-    return {
-      personaId: persona.id,
-      handle: persona.handle,
-      adapterUsed: 'import',
-      headerType: session.headerType,
-      ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-      session,
-    }
   }
 
   async authenticatePersona(

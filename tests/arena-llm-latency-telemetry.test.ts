@@ -1,11 +1,10 @@
 /**
  * Arena per-cell LLM latency telemetry (`scripts/lib/arena-llm-latency.ts`): nearest-rank percentiles, the 10s stall
- * threshold, runtime back-pressure counters (429 / retry backoff) fed by the real OpenRouter retry ladder, and a
- * pure-numeric JSON round trip carrying no prompt or response text.
+ * threshold, runtime back-pressure counters (429 / retry backoff), and a pure-numeric JSON round trip carrying no
+ * prompt or response text.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import {
   ARENA_LLM_STALL_MS,
   createArenaLlmLatencyMeter,
@@ -94,47 +93,5 @@ describe('arena LLM latency telemetry', () => {
       finishLengthCount: 0,
     })
     for (const v of Object.values(back)) assert.equal(typeof v, 'number')
-  })
-
-  it('the runtime retry ladder meters HTTP 429s and the Retry-After backoff it slept', async () => {
-    let served = 0
-    const slept: number[] = []
-    const ok = JSON.stringify({
-      output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
-      usage: { input_tokens: 1, output_tokens: 1 },
-    })
-    const rt = createKovoScanRuntime({
-      target: 'http://127.0.0.1:9',
-      llmConfig: {
-        endpoint: 'https://llm.invalid/api/v1',
-        model: 'm',
-        protocol: 'responses',
-        apiKey: 'k',
-        inputCostPerMtok: 1,
-        cachedInputCostPerMtok: 0.1,
-        outputCostPerMtok: 2,
-      },
-      llmFetchImpl: (async () =>
-        ++served <= 2
-          ? new Response('{}', { status: 429, headers: { 'retry-after': '2' } })
-          : new Response(ok, {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-            })) as typeof fetch,
-      llmSleepMs: async ms => void slept.push(ms),
-    })
-    try {
-      const meter = createArenaLlmLatencyMeter()
-      await meter.wrap(rt.llm!).complete({ messages: [{ role: 'user', content: 'hi' }] })
-      const counters = rt.counters()
-      assert.deepEqual(slept, [2000, 2000])
-      assert.equal(counters['llm.retries'], 2)
-      const s = meter.snapshot(counters)
-      assert.equal(s.llmCalls, 1)
-      assert.equal(s.rateLimit429Count, 2)
-      assert.equal(s.governorWaitMs, 4000)
-    } finally {
-      rt.dispose()
-    }
   })
 })

@@ -1571,7 +1571,7 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
       assert.deepEqual(validVisit.attestedSinks, ['dom_xss:eval'])
     })
 
-    test('buildVerifiedTraceSinks never maps unverified executedSentinels into trace.sinks, and runBrowserSession rotates nonces per step', async (t: TestContext) => {
+    test('buildVerifiedTraceSinks never maps unverified executedSentinels into trace.sinks', () => {
       const attestor = createHostExecutionAttestor({ expectedOrigin: 'https://app.fixture.test' })
 
       // Before host binding verification: arbitrary sentinels / title / sink traces produce ZERO sinks.
@@ -1596,42 +1596,6 @@ describe('WS-17 scoped-browser pool, attestation, and wire placeholder isolation
       })
       assert.deepEqual(verifiedSinks, ['binding:dom_exec', 'sentinel:exec'])
       assert.ok(!verifiedSinks.some(s => s.includes('alert') || s.includes('console')))
-
-      // Multi-step runBrowserSession with reusePage=true mints distinct nonces per step.
-      const origin = 'https://session-xss.fixture.test'
-      const nonceStep1 = mintExecutionAttestationNonce()
-      const nonceStep2 = mintExecutionAttestationNonce()
-      let stepIndex = 0
-      const fake = new FakeBrowser({
-        onGoto: (page) => {
-          stepIndex += 1
-          if (stepIndex === 2) {
-            // Attempting to replay Step 1's nonce during Step 2 MUST be rejected!
-            const replay = page.invokeBinding(
-              KOVO_EXECUTION_ATTESTATION_BINDING,
-              { frame: { url: () => `${origin}/probe` } },
-              nonceStep1,
-              'dom_xss:replay',
-            ) as { attested: boolean }
-            assert.equal(replay.attested, false, 'previous step nonce must not satisfy a subsequent step')
-          }
-        },
-      })
-      const browser = new ScopedBrowser(makeFakeBroker(), { launchBrowser: async () => fake.asPlaywright() })
-      t.after(() => browser.close())
-      const grant = makeLabGrant(origin, { tier: 2, allowLocalLab: false })
-
-      const results = await browser.runBrowserSession([
-        { id: 'c1', role: 'control', origin, pathAndQuery: '/control', attestationNonce: nonceStep1 },
-        { id: 'p1', role: 'probe', origin, pathAndQuery: '/probe', reusePage: true, attestationNonce: nonceStep2 },
-      ], grant, AbortSignal.timeout(10_000))
-
-      assert.equal(results.length, 2)
-      assert.equal(results[0]!.attestation?.nonce, nonceStep1)
-      assert.equal(results[1]!.attestation?.nonce, nonceStep2)
-      assert.equal(results[1]!.attestation?.verified, false)
-      assert.equal(results[1]!.attestation?.rejectedAttempts, 1)
-      assert.equal(results[1]!.canaryCheck.triggered, false)
     })
   })
 

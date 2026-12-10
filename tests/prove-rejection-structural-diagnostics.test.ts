@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -66,7 +66,7 @@ async function rbacHarness() {
     tenant: 'tenant-a',
     role,
   })
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: origin,
     personas: {
       owner: persona('tok-owner', 'owner'),
@@ -162,7 +162,7 @@ async function tenancyHarness() {
     }
     json(res, 404, { error: 'not_found' })
   })
-  const rt = createKovoScanRuntime({
+  const rt = await createSeamScanRuntime({
     target: origin,
     personas: {
       principal_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },

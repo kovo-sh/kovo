@@ -10,12 +10,27 @@ import {
 } from '../../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import { barrierQuiescePort } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import type { ProveOriginQuiescePort } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
   type ProveEvidenceBinding,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+
+/** The prove quiesce port over an in-process run barrier; `workerId` is the identity the transport enters hops as. */
+export function barrierQuiescePort(
+  barrier: OriginQuiesceBarrier,
+  workerId: string,
+): ProveOriginQuiescePort {
+  return {
+    kind: 'bound',
+    acquire: (origin, signal) => barrier.acquireExclusiveLease({ origin, workerId, signal }),
+    release: leaseToken => {
+      barrier.retireUncertainEpoch(leaseToken)
+      return barrier.releaseLease(leaseToken)
+    },
+  }
+}
 
 export function proveHostTestPorts(
   evidence: ProveEvidenceBinding = { kind: 'unbound', reason: 'test_no_fact_log' },

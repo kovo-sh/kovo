@@ -13,7 +13,7 @@ import {
   type Option7TurnEntry,
 } from '../src/server/engine/live-transcript-writer.ts'
 import { detectSessionExpiry } from '../src/server/boundary/auth/persona-auth.ts'
-import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-expiry.ts'
+import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-liveness.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SOFT200_RPC_REAUTH_CHECKED_EVENT } from '../src/server/boundary/transport/broker-exchange-stages.ts'

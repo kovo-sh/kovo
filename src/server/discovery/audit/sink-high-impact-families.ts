@@ -34,11 +34,6 @@ export type SinkSiteClass =
   | 'auth_state'
 /** Potential CVSS band of a confirmed sink: code / command / query execution is critical, the rest high. */
 export type CvssPotentialTier = 'critical' | 'high'
-export interface SinkSite {
-  readonly sinkFile: string
-  readonly sinkLine: number
-  readonly sinkClass: SinkSiteClass
-}
 
 /** sink class -> [`high_impact` hypothesis kind, suggested kernel oracle, CVSS potential tier, summary label]. */
 const CLASS_META = {
@@ -506,8 +501,6 @@ function isAuthStateSink(line: string): boolean {
 
 /** Line comment / block-comment continuation across the six stacks (shared with the Code Auditor guard pass). */
 export const isCommentLine = (line: string): boolean => /^\s*(\/\/|#(?!\{)|\*|\/\*|--)/.test(line)
-const isTemplateCommentLine = (line: string): boolean =>
-  /^\s*(##|#\*|<#--|\{#|<%#|<%--|<!--)/.test(line)
 /** JVM-style `import a.b.C;` / `package a.b;` declarations name a type, never call it. */
 const isJvmDeclarationLine = (line: string): boolean =>
   /^\s*(import(\s+static)?|package)\s+[\w.]+(\.\*)?\s*;?\s*$/.test(line)
@@ -570,56 +563,6 @@ export function classifySinkLine(
   if (path) return 'path_archive'
   if (!CLIENT_COMPONENT_EXTS.has(ext) && isOutboundFetchSink(line, lang)) return 'outbound_fetch'
   return isAuthStateSink(line) ? 'auth_state' : null
-}
-
-const siteOf = (sinkFile: string, sinkLine: number, sinkClass: SinkSiteClass): SinkSite => ({
-  sinkFile,
-  sinkLine,
-  sinkClass,
-})
-
-/** Sink sites of one walked file (template documents: directive / embedded-engine lines only). */
-export function fileSinkSites(file: dao.RepoSourceFile): SinkSite[] {
-  const comment = TEMPLATE_LANGUAGE_EXTS.has(file.ext) ? isTemplateCommentLine : isCommentLine
-  const out: SinkSite[] = []
-  file.text.split('\n').forEach((line, i) => {
-    if (comment(line)) return
-    const c = classifySinkLine(line, file.ext)
-    if (c !== null) out.push(siteOf(file.rel, i + 1, c))
-  })
-  return out
-}
-
-/** Template-language documents plus Groovy scripts (code-shaped, outside the shared source extensions). */
-const SITE_TEMPLATE_EXTS: ReadonlySet<string> = new Set([...TEMPLATE_LANGUAGE_EXTS, '.groovy'])
-
-export interface SinkSiteWalk {
-  readonly sites: readonly SinkSite[]
-  /** The shared bounded source walk (read once; callers reuse it for structural passes). */
-  readonly source: dao.RepoSourceIndex
-  /** The supplemental template / Groovy walk over the same walker, budgets and skip sets. */
-  readonly templates: dao.RepoSourceIndex
-}
-
-/**
- * Repo-wide high-impact sink sites over the compiler's bounded, symlink-free, secret-free walker (`buildRepoSourceIndex`):
- * one source walk plus one template / Groovy walk under the same budgets and extra skip directories.
- */
-export function compileSinkSites(input: {
-  readonly repoDir: string
-  readonly budgets: Parameters<typeof dao.buildRepoSourceIndex>[1]
-  readonly extraSkipDirs: ReadonlySet<string>
-}): SinkSiteWalk {
-  const { repoDir, budgets, extraSkipDirs } = input
-  const source = dao.buildRepoSourceIndex(repoDir, budgets, { extraSkipDirs })
-  const templates = dao.buildRepoSourceIndex(repoDir, budgets, {
-    extraSkipDirs,
-    exts: SITE_TEMPLATE_EXTS,
-    skipFileNames: TEMPLATE_SKIP_FILENAMES,
-    preserveLexOrder: true,
-  })
-  const sites = [...source.files, ...templates.files].flatMap(fileSinkSites)
-  return { sites, source, templates }
 }
 
 // ---- route binding ---------------------------------------------------------------------------------------------

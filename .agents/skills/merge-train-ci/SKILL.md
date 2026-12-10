@@ -23,6 +23,9 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 - Non-kernel Opus review is post-merge (`POSTMERGE-REVIEW-*: a`); open P0s get a single-owner fix-forward and block
   releases (`check-post-merge-review --fail-on-open`).
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.
+- No silent failure: every background action (dispatch, consumer, review, heal) must confirm it started; every failure
+  must land in a ledger that `merge-queue-daemon.mjs --status` reports; never pipe a check's exit code through
+  `tail`/`head`; kill processes by `pid`, never `pkill -f`.
 
 ## 1. SLOs (measured, not guessed)
 

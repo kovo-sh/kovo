@@ -1,13 +1,13 @@
 /**
  * `capped_out` coverage-gap classification (structured floor/planner cap events keyed per
  * `(origin, method, route, class, stage)`, enriched with persisted unprobed-tail facts), plus the
- * scrub / route-normalization primitives every `coverage-gaps.ts` classifier shares.
+ * scrub / route-normalization / gap-bucket primitives every `coverage-gaps.ts` classifier shares.
  */
 import { routePatternForPath } from '../../core/scope/policy.ts'
 import { redact, redactZdr } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { RunCoverageTelemetry } from '../../storage/repos/run-telemetry-rows.ts'
-import type { CoverageGapEntry } from './coverage-gaps.ts'
+import type { CoverageGapEntry, CoverageGapKind } from './coverage-gaps.ts'
 
 export function scrub(text: string, secrets: readonly NamedSecret[], zdr: boolean): string {
   return zdr ? redactZdr(text, secrets) : redact(text, secrets)
@@ -34,15 +34,80 @@ export function formatRouteLabel(method: string, route: string): string {
   return `${method} ${route}`
 }
 
-interface CappedBucket {
-  origin: string
-  method: string
-  route: string
-  vulnClass: string
-  stage: string
+/** Identity fields a gap bucket carries into its `CoverageGapEntry` (absent keys stay absent). */
+export type GapScope = Pick<
+  CoverageGapEntry,
+  'origin' | 'method' | 'route' | 'vulnClass' | 'precondition' | 'stage'
+>
+
+/** One accumulating gap bucket; every classifier keys its own `(origin, …)` identity onto the same shape. */
+export interface GapBucket {
+  readonly scope: GapScope
   count: number
-  eventIds: number[]
-  reasons: Set<string>
+  readonly exchangeIds: string[]
+  readonly eventIds: number[]
+  readonly statuses: Set<number>
+  readonly reasons: Set<string>
+}
+
+/** One piece of telemetry evidence noted into a bucket. */
+export interface GapCitation {
+  readonly count: number
+  readonly exchangeId?: string | undefined
+  readonly eventId?: number | undefined
+  readonly status?: number | undefined
+  readonly reason?: string | undefined
+}
+
+export interface GapBuckets {
+  readonly note: (key: string, scope: GapScope, cite: GapCitation) => void
+  /** Render every bucket as one `kind` gap; `summary(bucket, extra)` gets `extra` = `: <reasons>` or `''`. */
+  readonly emit: (
+    kind: CoverageGapKind,
+    summary: (b: GapBucket, extra: string) => string,
+  ) => CoverageGapEntry[]
+}
+
+/** The single bucket builder behind every coverage-gap classifier (scrubbed reasons, bounded render citations). */
+export function createGapBuckets(secrets: readonly NamedSecret[], zdr: boolean): GapBuckets {
+  const byKey = new Map<string, GapBucket>()
+  const note = (key: string, scope: GapScope, cite: GapCitation): void => {
+    let b = byKey.get(key)
+    if (!b) {
+      b = {
+        scope,
+        count: 0,
+        exchangeIds: [],
+        eventIds: [],
+        statuses: new Set(),
+        reasons: new Set(),
+      }
+      byKey.set(key, b)
+    }
+    b.count += cite.count
+    if (cite.exchangeId !== undefined) b.exchangeIds.push(cite.exchangeId)
+    if (cite.eventId !== undefined) b.eventIds.push(cite.eventId)
+    if (cite.status !== undefined) b.statuses.add(cite.status)
+    // kovo-cap: render:gap-reason-chars
+    if (cite.reason) b.reasons.add(scrub(cite.reason, secrets, zdr).slice(0, 180))
+  }
+  const emit: GapBuckets['emit'] = (kind, summary) =>
+    [...byKey.values()].map(b => {
+      // kovo-cap: render:gap-summary-reasons
+      const reasons = [...b.reasons].slice(0, 2).join('; ')
+      return {
+        kind,
+        ...b.scope,
+        count: b.count,
+        summary: scrub(summary(b, reasons ? `: ${reasons}` : ''), secrets, zdr),
+        // kovo-cap: render:gap-exchange-id-citations
+        exchangeIds: [...new Set(b.exchangeIds)].slice(0, 25),
+        // kovo-cap: render:gap-event-id-citations
+        eventIds: [...new Set(b.eventIds)].slice(0, 25),
+        ...(b.statuses.size ? { sampleStatuses: [...b.statuses].sort((x, y) => x - y) } : {}),
+      }
+    })
+  return { note, emit }
 }
 
 interface CappedNote {
@@ -241,31 +306,17 @@ function noteUnmatchedTailFacts(
 
 /** `capped_out` gaps for one run's events/facts, one entry per capped `(origin, method, route, class, stage)`. */
 export function collectCappedOutGaps(input: CappedOutInput): CoverageGapEntry[] {
-  const { secrets, zdr } = input
-  const gaps: CoverageGapEntry[] = []
   const unprobedTailFacts = input.runFacts.filter(
     f => f.data?.subkind === 'deterministic_engine_unprobed_tail',
   )
-  const cappedByKey = new Map<string, CappedBucket>()
+  const buckets = createGapBuckets(input.secrets, input.zdr)
   const noteCapped = (entry: CappedNote) => {
-    const key = `${entry.origin}\0${entry.method}\0${entry.normalizedPath}\0${entry.vulnClass}\0${entry.stage}`
-    let bucket = cappedByKey.get(key)
-    if (!bucket) {
-      bucket = {
-        origin: entry.origin,
-        method: entry.method,
-        route: formatRouteLabel(entry.method, entry.route),
-        vulnClass: entry.vulnClass,
-        stage: entry.stage,
-        count: 0,
-        eventIds: [],
-        reasons: new Set(),
-      }
-      cappedByKey.set(key, bucket)
-    }
-    bucket.count += Math.max(1, entry.count)
-    if (entry.eventId !== undefined) bucket.eventIds.push(entry.eventId)
-    if (entry.reason) bucket.reasons.add(scrub(entry.reason, secrets, zdr).slice(0, 180))
+    const { origin, method, vulnClass, stage } = entry
+    buckets.note(
+      `${origin}\0${method}\0${entry.normalizedPath}\0${vulnClass}\0${stage}`,
+      { origin, method, route: formatRouteLabel(method, entry.route), vulnClass, stage },
+      { count: Math.max(1, entry.count), eventId: entry.eventId, reason: entry.reason },
+    )
   }
   const matchedTailIds = new Set<string>()
   let firstCappedEventId: number | null = null
@@ -282,26 +333,9 @@ export function collectCappedOutGaps(input: CappedOutInput): CoverageGapEntry[] 
       noteCapped,
     )
   }
-  for (const b of cappedByKey.values()) {
-    // kovo-cap: render:gap-summary-reasons
-    const extra = [...b.reasons].slice(0, 2).join('; ')
-    gaps.push({
-      kind: 'capped_out',
-      origin: b.origin,
-      method: b.method,
-      route: b.route,
-      vulnClass: b.vulnClass,
-      stage: b.stage,
-      count: b.count,
-      summary: scrub(
-        `Capped out (${b.stage}) dropped ${b.count} ${b.vulnClass} hypothesis(es) on ${b.route}${extra ? `: ${extra}` : ''}.`,
-        secrets,
-        zdr,
-      ),
-      exchangeIds: [],
-      // kovo-cap: render:gap-event-id-citations
-      eventIds: [...new Set(b.eventIds)].slice(0, 25),
-    })
-  }
-  return gaps
+  return buckets.emit(
+    'capped_out',
+    (b, extra) =>
+      `Capped out (${b.scope.stage}) dropped ${b.count} ${b.scope.vulnClass} hypothesis(es) on ${b.scope.route}${extra}.`,
+  )
 }

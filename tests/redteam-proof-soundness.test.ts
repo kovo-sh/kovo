@@ -62,6 +62,7 @@ import type {
   ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -379,6 +380,7 @@ const searchRows = (term: string, n: number): string =>
   })
 const search = (exchangeId: string, term: string, n: number): QueryDiffExchange => ({
   exchangeId,
+  seq: nestedArmSeq(exchangeId),
   method: 'GET',
   pathAndQuery: `${SEARCH_ROUTE}?q=${term}`,
   status: 200,

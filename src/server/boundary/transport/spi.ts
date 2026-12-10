@@ -34,11 +34,9 @@ import type {
   BrokerRaceBurstResult,
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
-  DnsInspectionResult,
   Grant,
   PublicAddress,
   RawHttpResponse,
-  TlsInspectionResult,
   Transport as HttpWireTransport,
   WebsocketTransport,
 } from './broker.ts'
@@ -255,8 +253,6 @@ export interface BrokerPort {
   executeBatch(reqs: readonly BrokerHttpRequest[], grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult[]>
   executeRaceBurst(requests: readonly BrokerHttpRequest[], grant: Grant, signal: AbortSignal): Promise<BrokerRaceBurstResult>
   probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
-  inspectDns(origin: string, grant: Grant, signal: AbortSignal): Promise<DnsInspectionResult>
-  inspectTls(origin: string, grant: Grant, signal: AbortSignal): Promise<TlsInspectionResult>
   disposeRun(runId: string): void
 }
 

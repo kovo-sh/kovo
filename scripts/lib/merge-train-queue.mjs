@@ -14,8 +14,8 @@
  * Also hosts two merge-lane helpers that must stay fail-closed:
  *   - `verifyPremergeReview()`: a `refs/notes/premerge-opus-review` note lets merge-batch skip ONLY the
  *     redundant post-merge Opus seam review, and only when the note is a concrete PASS bound to the
- *     branch's exact tree SHA AND the exact base SHA being merged onto. A gate-only DAG claim may
- *     also skip that review after checking that the pinned diff is outside the kernel lane.
+ *     branch's exact tree SHA AND the exact base SHA being merged onto. `skipPreflightReview` tickets only
+ *     skip the PRE-merge review: without such a note they still get the post-merge Opus review.
  *     The merged-tree worker-gate and the R3-05 kernel review lane are never skipped.
  *   - `coalesceSingleTicket()`: a lone claimable ticket waits up to KOVO_MERGE_COALESCE_MS (default 15s; 0 under
  *     `node --test` unless set) while feeder leases (`coding-worker` / `worker-gate` in the pool-leases ledger)
@@ -27,6 +27,7 @@
  * CLI:
  *   node scripts/lib/merge-train-queue.mjs enqueue --branch <b> [--sha <s>] [--stream <id>] [--repo <dir>]
  *                                                  [--preflight-verified] [--opus-review-sha <s>]
+ *                                                  [--priority critical|normal]
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  */
@@ -49,6 +50,7 @@ import { promisify } from 'node:util'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
+import * as lane from './merge-train-priority.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import {
   isMergeStatus,
@@ -68,7 +70,6 @@ const GH_TIMEOUT_MS = 4000
 const MAX_DIAG_ITEMS = 12
 const SHA_RE = /^[0-9a-f]{40}$/
 const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opus', 'unknown'])
-const DAG_GATE_ONLY = Symbol('DAG ticket uses the deterministic merge gate')
 const runFile = promisify(execFile)
 const COALESCE_MS = 50
 /** Lone-ticket coalesce window (KOVO_MERGE_COALESCE_MS overrides; a tunable, not a feature flag). */
@@ -191,6 +192,7 @@ export function enqueueBranch(
   if (!branch || typeof branch !== 'string') throw new Error('enqueueBranch: branch is required')
   if (!SHA_RE.test(String(sha || '')))
     throw new Error(`enqueueBranch: ${branch} needs a 40-hex sha`)
+  const priority = lane.parseTicketPriority(ticket.priority) // null = keep previous (default normal)
   return withQueue(file, q => {
     const at = now()
     const fields = {
@@ -206,6 +208,7 @@ export function enqueueBranch(
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
+      cur.priority = priority ?? lane.entryPriority(cur)
       const mainMoved =
         SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
       if (cur.state !== 'failed' || !mainMoved) return { ...cur, enqueued: false }
@@ -217,6 +220,7 @@ export function enqueueBranch(
       branch,
       sha,
       ...fields,
+      priority: priority ?? (cur ? lane.entryPriority(cur) : 'normal'),
       state: 'queued',
       attempts: 0,
       enqueuedAt: at,
@@ -234,7 +238,8 @@ export function enqueueBranch(
 
 /**
  * Atomically claim up to `max` queued tickets (oldest first) for ONE rolling cycle. In-flight claims held
- * by a dead consumer are reclaimed first. Returns the claimed tickets (copies).
+ * by a dead consumer are reclaimed first. A ready critical ticket is claimed ALONE (merge-train-priority.mts
+ * lane rules). Returns the claimed tickets (copies).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -247,10 +252,20 @@ export function dequeueReadyBatch({
       if (e.state === 'in_flight' && !pidAlive(e.claimedBy))
         Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at })
     }
-    const ready = q.entries
+    const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))
-      .slice(0, max)
+    const { lane: picked, picked: ready } = lane.selectPriorityBatch(
+      queued,
+      lane.queueLastLane(q),
+      max,
+    )
+    if (ready.length) {
+      q.lastLane = picked
+      log(
+        `claimed ${ready.map(e => `${e.branch}@${e.sha.slice(0, 12)}${lane.priorityTag(e)}`).join(' ')}`,
+      )
+    }
     for (const e of ready) {
       Object.assign(e, {
         state: 'in_flight',
@@ -260,12 +275,7 @@ export function dequeueReadyBatch({
         attempts: (e.attempts || 0) + 1,
       })
     }
-    return ready.map(e => {
-      // merge-batch forwards opusReviewSha to verifyPremergeReview for the exact pinned head.
-      // Keep this in-process marker out of the persisted ticket and preserve explicit preflight.
-      const skip = e.skipPreflightReview === true && !e.preflightVerified && !e.opusReviewSha
-      return { ...e, ...(skip ? { opusReviewSha: DAG_GATE_ONLY } : {}) }
-    })
+    return ready.map(e => ({ ...e }))
   })
 }
 
@@ -291,17 +301,20 @@ export function countFeederLeases(opts = {}) {
 
 /** Tickets the next dequeueReadyBatch() would claim (queued + in-flight claims of a dead consumer). */
 export function claimableCount(file = queuePath()) {
-  return readQueue(file).entries.filter(
-    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
-  ).length
+  return claimable(file).length
 }
+const claimable = file =>
+  readQueue(file).entries.filter(
+    e => e.state === 'queued' || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+  )
 
 /**
  * Hold a lone claimable ticket for up to `windowMs` while feeder leases are live, so concurrently finishing
  * branches batch into one gate. Ends early once no feeder lease remains or `stopped()`. A ledger read error
  * ends the wait (logged): coalescing only ever delays, it never blocks a landing.
- * Returns `{ waitedMs, queued, feeders, reason }` (reason: disabled | not_single | no_feeders | feeders_done |
- * window_elapsed | stopped | lease_ledger_error).
+ * A lone CRITICAL ticket never waits (solo priority lane).
+ * Returns `{ waitedMs, queued, feeders, reason }` (reason: disabled | not_single | critical | no_feeders |
+ * feeders_done | window_elapsed | stopped | lease_ledger_error).
  */
 export async function coalesceSingleTicket({
   file = queuePath(),
@@ -312,10 +325,12 @@ export async function coalesceSingleTicket({
   now = Date.now,
   stopped = () => false,
 } = {}) {
-  let queued = claimableCount(file)
+  const lone = claimable(file)
+  let queued = lone.length
   const done = (reason, waitedMs, active) => ({ waitedMs, queued, feeders: active, reason })
   if (!(windowMs > 0)) return done('disabled', 0, null)
   if (queued !== 1) return done('not_single', 0, null)
+  if (lane.entryPriority(lone[0]) === 'critical') return done('critical', 0, null)
   const readFeeders = () => {
     try {
       return feeders()
@@ -477,7 +492,7 @@ function isNonKernelBranch(repo, base, head) {
       return !changed.some(path => files.has(path))
     })
   } catch (err) {
-    log(`could not classify ${head.slice(0, 8)} for gate-only review: ${err.message}`)
+    log(`could not classify ${head.slice(0, 8)} as non-kernel: ${err.message}`)
     return false
   }
 }
@@ -503,11 +518,6 @@ export function parsePremergeReviewNote(text) {
 export function verifyPremergeReview({ repo, branchSha, baseSha, opusReviewSha = null }) {
   if (!SHA_RE.test(String(branchSha || '')) || !SHA_RE.test(String(baseSha || '')))
     return { ok: false, reason: 'non-sha input' }
-  if (opusReviewSha === DAG_GATE_ONLY) {
-    return isNonKernelBranch(repo, baseSha, branchSha)
-      ? { ok: true, reason: 'DAG ticket uses the deterministic merge gate' }
-      : { ok: false, reason: 'gate-only review requires a non-kernel diff' }
-  }
   if (opusReviewSha && opusReviewSha !== branchSha)
     return { ok: false, reason: `ticket reviewed ${opusReviewSha.slice(0, 8)}, head moved` }
   const note = gitOut(repo, ['notes', `--ref=${PREMERGE_NOTES_REF}`, 'show', branchSha])
@@ -683,6 +693,7 @@ export async function drainRollingTrain(opts, deps) {
         { branch: e.branch, sha: e.head, mainSha: mainHead(opts.repo) },
         { file: deps.file },
       )
+    if (deps.sweepOrphans) await deps.sweepOrphans() // failed + unowned -> one repair dispatch per sha
     const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
     let r
@@ -730,7 +741,15 @@ export async function runRollingTrain(opts, deps) {
   const stopped = () => stopping
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
   const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
-  const full = { runCycle: spawnMergeBatchCycle, coalesce, ...deps, file, stopped }
+  const sweepOrphans = async () => {
+    const { sweepOrphanRepairs } = await import('./merge-train-orphan-sweep.mts') // claim lib imports us
+    try {
+      sweepOrphanRepairs({ file, repo: opts.repo, intervalMs: opts.interval * 1000 })
+    } catch (err) {
+      log(`ORPHAN_SWEEP_FAILED ${err.message} (landings continue; next sweep retries)`)
+    }
+  }
+  const full = { runCycle: spawnMergeBatchCycle, coalesce, sweepOrphans, ...deps, file, stopped }
   opts = { ...opts, push: trainPush(opts) }
   const print = r =>
     process.stdout.write(
@@ -869,7 +888,9 @@ export async function cli(argv) {
     return 0
   }
   if (cmd === 'status') {
-    process.stdout.write(`${JSON.stringify(readQueue())}\n`)
+    const queue = readQueue()
+    process.stderr.write(lane.formatStatusLines(queue.entries)) // stdout stays the JSON document
+    process.stdout.write(`${JSON.stringify(queue)}\n`)
     return 0
   }
   if (cmd === 'enqueue') {
@@ -884,6 +905,7 @@ export async function cli(argv) {
       preflightVerified: o.preflightVerified,
       skipPreflightReview: o.skipPreflightReview,
       opusReviewSha: o['opus-review-sha'],
+      priority: o.priority,
       mainSha: mainHead(repo),
     }
     const r = enqueueBranch(ticket)
@@ -892,6 +914,7 @@ export async function cli(argv) {
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
+      ' [--priority critical|normal]' +
       ' | status | red-lock-fields --run <id> [--gh bin]\n',
   )
   return 2

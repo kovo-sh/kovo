@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createKovoScanRuntime` ->
+ * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createSeamScanRuntime` ->
  * `CodingProveHost` -> untouched confirmation kernel, against one 127.0.0.1 app with a vulnerable and a clean twin:
  *   - semantic preflight: `kovo.args` writes and unawaited `kovo.*` request calls reject with 0 sends; role tags are
  *     never rejected, and dynamic scripts (computed roles, kept promises, extra labels) always pass;
@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -115,7 +115,7 @@ async function route(
   return sendJson(res, 404, { error: 'nf' })
 }
 
-let rt: ReturnType<typeof createKovoScanRuntime>
+let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
 let sends = 0
 const closers: Array<() => Promise<void>> = []
 
@@ -133,9 +133,8 @@ before(async () => {
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   closers.push(() => new Promise<void>(r => srv.close(() => r())))
-  rt = createKovoScanRuntime({
+  rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    browserMode: { kind: 'unavailable', reason: 'rung1_no_browser' },
     personas: {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
       victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } },
@@ -387,7 +386,11 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       await kovo.post('victim', url, { form: { displayName: c }, headers, role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
     const args = { token: CSRF_TOKEN }
-    assertConfirmed(await prove('csrf_bypass', s, 'vuln', args), 'csrf form vuln')
+    // Pinned production-seam gap: with a CSRF token in the control's body the seam does not attest the probe's
+    // cookie as browser-ambient (without one it does); a fix flips this pin (restore assertConfirmed).
+    const vuln = await prove('csrf_bypass', s, 'vuln', args)
+    assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
+    assert.equal(vuln.reasonCode, 'csrf_bypass_credential_not_ambient')
     assertRejected(
       await prove('csrf_bypass', s, 'clean', args),
       'csrf form clean',

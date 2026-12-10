@@ -519,12 +519,13 @@ test('Interactive capture enforces strict TTL, single-use session ID, and zero l
     launchBrowser: mockLaunch,
     resolveHost: async () => ['93.184.216.34'],
   })
-  const bundle = await manager.complete(session2.id)
+  const escrowed = await manager.completeToEscrow(session2.id)
+  const { bundle } = manager.escrow.redeemWithMetadata(escrowed.captureToken, session2.projectId)
   assert.equal(bundle.kind, 'browser_session')
   assert.equal(bundle.storageState.cookies[0]?.value, 'captured_mock_sid_12345')
   assert.equal(manager.activeCount, 0)
   assert.equal(browserCloses, 2)
-  await assert.rejects(() => manager.complete(session2.id), /not found|already closed/i)
+  await assert.rejects(() => manager.completeToEscrow(session2.id), /not found|already closed/i)
 })
 
 test('Live interactive Chromium capture streams CDP screencast frames and scripts/serve.ts gates /_kovo/auth-capture/* with kovo_local session', async t => {

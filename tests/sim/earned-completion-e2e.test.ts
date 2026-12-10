@@ -1,6 +1,6 @@
 /**
  * Hermetic G0 falsifier suite for earned completion (C39-E7): real in-process arena cells (`runExperimentStep` ->
- * `createKovoScanRuntime` against a loopback target) read the host ledger's `rt.getCoverageSummary()` into the
+ * `runCell` against a loopback target) read the host ledger's `rt.getCoverageSummary()` into the
  * `ArenaFairnessGate` (`evaluateArenaFairness` / `verifyHostCoverageSummary`), never an engine self-report:
  *   - confirming one bug at $0.16 / $2.00 with open tier-0 work is `PREMATURE_NON_BUDGET_STOP` (one-finding loophole);
  *   - a clean twin that converges with nothing open at stop passes the gate with zero violations;

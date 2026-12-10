@@ -1,13 +1,13 @@
 /**
  * Request-broker exchange-stage layer: the mutable per-exchange hop state and the stage steps the
  * HTTP/1.1 and HTTP/2 exchange hooks share (persona/jar cookie binding, slot lease, response
- * observation, session refresh, jar + CSRF capture, second-order scan, redaction projection).
+ * observation, session refresh, jar + CSRF capture, raw-body capture, redaction projection).
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
 import { createHash } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { scanSecondOrderMarkers, type SecondOrderStore } from './canary-broker.ts'
+import type { SecondOrderStore } from './canary-broker.ts'
 import {
   type injectPersonaHeadersOntoOutbound,
   mergeJarAndVaultCookieMaps,
@@ -17,10 +17,9 @@ import {
 import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
-import { isServerActionApplicationError, isServerActionPost } from './breaker-status-exemptions.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS, runPersonaSessionSentinel } from './persona-auth-custody.ts'
-import { PersonaSessionKeeper } from '../auth/session-expiry.ts'
+import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
@@ -57,14 +56,15 @@ import {
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { sha256Hex } from './broker-ephemeral-tokens.ts'
-import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import {
+  CSRF_RESPONSE_HEADER_NAMES,
+  csrfCookieNameRegex,
+  extractCsrfFromBody,
+} from '../../core/http/csrf-extract.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
-export const csrfCookieNameRegex = /^(?:xsrf-token|csrf[_-]?token|_csrf|csrf)$/i
-const csrfInputNameRegex =
-  /^(?:_csrf|csrf[_-]?token|csrfmiddlewaretoken|__RequestVerificationToken|authenticity_token|_token)$/i
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 
@@ -119,96 +119,6 @@ export interface HopCookieBinding {
 export type VaultHeaderNames = ReturnType<
   typeof injectPersonaHeadersOntoOutbound
 >['vaultHeaderNames']
-
-/** Bounded tag interiors (`[^<>]{0,1024}`) keep the scan linear on hostile `<meta <meta …` bodies. */
-const CSRF_META_TAG_RE = /<meta\b[^<>]{0,1024}>/gi
-const CSRF_INPUT_TAG_RE = /<input\b[^<>]{0,1024}>/gi
-let csrfHtmlScanTruncationWarned = false
-
-/** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */
-function boundedCsrfHtmlScanWindow(body: string): string {
-  const { maxScanChars } = CSRF_HTML_SCAN_BUDGETS
-  if (body.length <= maxScanChars) return body
-  if (!csrfHtmlScanTruncationWarned) {
-    csrfHtmlScanTruncationWarned = true
-    process.emitWarning(`CSRF HTML scan clipped to ${maxScanChars} of ${body.length} chars`, {
-      code: 'KOVO_CSRF_HTML_SCAN_TRUNCATED',
-    })
-  }
-  return body.slice(0, maxScanChars)
-}
-
-export function extractCsrfFromBody(
-  mediaType: string,
-  body: string,
-  extractHtmlAttr: (tag: string, attrName: string) => string | null,
-): Omit<StoredCsrfToken, 'updatedAt'> | null {
-  if (!body) return null
-  const lowerMedia = mediaType.toLowerCase()
-  const looksHtml = lowerMedia.includes('html') || /^\s*</.test(body)
-  if (looksHtml) {
-    const html = boundedCsrfHtmlScanWindow(body)
-    const metaTags = html.match(CSRF_META_TAG_RE) ?? []
-    for (const tag of metaTags) {
-      const name = extractHtmlAttr(tag, 'name')
-      if (name && /^(?:csrf-token|xsrf-token|_csrf|csrf_token)$/i.test(name)) {
-        const content = extractHtmlAttr(tag, 'content')
-        if (content) {
-          return { value: content, sourceKind: 'meta', detectedName: name }
-        }
-      }
-    }
-    const inputTags = html.match(CSRF_INPUT_TAG_RE) ?? []
-    for (const tag of inputTags) {
-      const name = extractHtmlAttr(tag, 'name')
-      const type = extractHtmlAttr(tag, 'type')?.toLowerCase()
-      if (
-        name &&
-        (csrfInputNameRegex.test(name) || (type === 'hidden' && /csrf|xsrf|token/i.test(name)))
-      ) {
-        const value = extractHtmlAttr(tag, 'value')
-        if (value) {
-          return { value, sourceKind: 'hidden_input', detectedName: name }
-        }
-      }
-    }
-  }
-  const looksJson = lowerMedia.includes('json') || /^\s*\{/.test(body)
-  if (looksJson) {
-    try {
-      const parsed = JSON.parse(body) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>
-        const candidateKeys = [
-          'csrfToken',
-          'csrf_token',
-          'xsrfToken',
-          'xsrf_token',
-          '_csrf',
-          'csrf',
-        ]
-        for (const k of candidateKeys) {
-          const v = rec[k]
-          if (typeof v === 'string' && v.trim()) {
-            return { value: v.trim(), sourceKind: 'json', detectedName: k }
-          }
-        }
-        if (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) {
-          const dataRec = rec.data as Record<string, unknown>
-          for (const k of candidateKeys) {
-            const v = dataRec[k]
-            if (typeof v === 'string' && v.trim()) {
-              return { value: v.trim(), sourceKind: 'json', detectedName: k }
-            }
-          }
-        }
-      }
-    } catch {
-      // Not valid JSON
-    }
-  }
-  return null
-}
 
 /** Exchange-stage layer of `RequestBroker` (shared H1/H2 hop steps + jar/CSRF capture). */
 export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
@@ -296,7 +206,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     }
 
     // Response-header CSRF sources (double-submit / Next.js / XSRF variants).
-    for (const headerName of ['x-csrf-token', 'x-xsrf-token', 'csrf-token', 'x-csrftoken']) {
+    for (const headerName of CSRF_RESPONSE_HEADER_NAMES) {
       const raw = response.headers[headerName]
       const value = Array.isArray(raw) ? raw[0] : raw
       if (!value || !value.trim()) continue
@@ -543,26 +453,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   /** Audit the observed status, feed the origin/route breaker, and project the public observation. */
   protected observeExchangeResponse(
     s: ExchangeHopState,
-    ctx: ExchangeCtx,
     req: BrokerHttpRequest,
     grant: Grant,
   ): void {
     grant.audit('observed', s.url.origin, s.response.status)
-    if (
-      !isServerActionApplicationError(
-        s.response.status,
-        isServerActionPost(ctx.hop.method, s.cleanHeaders),
-      )
-    )
-      this.recordStatus(s.url.origin, s.response.status, grant.audit, {
-        routeTemplate: s.hopRouteTemplate,
-        headers: s.response.headers,
-        configuredRps: resolveGrantMaxRps(grant, s.maxRps || s.defaultRps),
-        probeClass: req.probeClass,
-        runId: s.telemetryRunId,
-        targetClass: s.hopTargetClass,
-        storage: grant.storage,
-      })
+    // Plain 500/501 (incl. Server Action exceptions) are exempt inside `recordStatus` (`isApplicationErrorStatus`).
+    this.recordStatus(s.url.origin, s.response.status, grant.audit, {
+      routeTemplate: s.hopRouteTemplate,
+      headers: s.response.headers,
+      configuredRps: resolveGrantMaxRps(grant, s.maxRps || s.defaultRps),
+      probeClass: req.probeClass,
+      runId: s.telemetryRunId,
+      targetClass: s.hopTargetClass,
+      storage: grant.storage,
+    })
 
     const requestOriginHeader = s.cleanHeaders.origin
     s.obs = observed(
@@ -675,24 +579,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     }
   }
 
+  /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
   protected scanExchangeSecondOrder(
     s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
+    _req: BrokerHttpRequest,
+    _grant: Grant,
   ): void {
     s.rawBody = s.response.body ?? ''
-    const secondOrderStorage = this.options.storage ?? grant.storage
-    if (secondOrderStorage && req.runId && s.rawBody) {
-      scanSecondOrderMarkers({
-        text: s.rawBody,
-        runId: req.runId,
-        assignmentId: req.assignmentId,
-        origin: s.url.origin,
-        endpoint: s.url.pathname + s.url.search,
-        persona: s.personaHandle ?? null,
-        storage: secondOrderStorage,
-      })
-    }
   }
 
   /**

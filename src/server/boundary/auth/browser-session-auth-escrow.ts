@@ -193,10 +193,6 @@ export class CaptureEscrowStore {
     return { bundle: entry.bundle, metadata: entry.metadata }
   }
 
-  redeem(captureToken: string, projectId: string): BrowserStorageBundle {
-    return this.redeemWithMetadata(captureToken, projectId).bundle
-  }
-
   clear(): void {
     for (const token of [...this.entries.keys()]) {
       this.deleteKey(token)
@@ -293,14 +289,6 @@ export class BrowserCaptureManager {
       return null
     }
     return session
-  }
-
-  async complete(id: string): Promise<BrowserStorageBundle> {
-    const session = this.get(id)
-    if (!session) throw new Error('Capture session not found or already closed.')
-    // Remove immediately to guarantee single-use semantics even under concurrent calls.
-    this.sessions.delete(id)
-    return await session.completeCapture()
   }
 
   async completeToEscrow(id: string, options?: { ttlMs?: number }): Promise<EscrowedCapture> {

@@ -165,7 +165,7 @@ export function buildSessionStaticSurface(
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
       extractDeclaredRouteIR({
-        source: { kind: 'root', root: repoDir, allowedRelRoots: null },
+        source: { kind: 'root', root: repoDir },
         signal: graph.signal,
       }),
     ),
@@ -176,7 +176,6 @@ export function buildSessionStaticSurface(
     attempt('session.server_action_declarations', () =>
       extractRepoServerActionDeclarations({
         root: repoDir,
-        allowedRelRoots: null,
         signal: graph.signal,
       }),
     ),
@@ -277,7 +276,6 @@ export function buildSessionStaticSurface(
         walkTruncated: sinkReport.walkTruncated,
         templateWalkTruncated: sinkReport.templateWalkTruncated,
         oversizeSkipped: sinkReport.oversizeSkipped,
-        slicesDropped: sinkReport.slicesDropped,
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         summariesClipped: sinkReport.summariesClipped,

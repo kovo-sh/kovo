@@ -40,9 +40,8 @@ import type {
 } from '../src/server/boundary/auth/spi.ts'
 import { installBrowserContextEgressGuards, newHardenedBrowserContext } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardRoute, BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
-import * as derived from '../src/server/boundary/custody/derived.ts'
-import * as principal from '../src/server/boundary/custody/principal.ts'
 import { createCustodyVault, defaultCustodyVault } from '../src/server/boundary/custody/spi.ts'
+import * as derived from '../src/server/boundary/custody/derived.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import * as gateway from '../src/server/boundary/egress/gateway.ts'
@@ -1191,52 +1190,24 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
   // 3. CustodyVault SPI
   // ---------------------------------------------------------------------------
 
-  test('W1-A custody: default vault members are the canonical custody functions', () => {
+  test('W1-A custody: default vault members are the canonical custody functions; overrides stay isolated', () => {
     const v = defaultCustodyVault
     assert.ok(Object.isFrozen(v) && Object.isFrozen(v.budget))
+    assert.deepEqual(Object.keys(v).sort(), [
+      'assertOriginsWithinProjectScope', 'budget', 'parseHandle', 'readLoginCredentials', 'resolvePersonas', 'scrubDerivedSecrets',
+    ])
     assert.equal(v.resolvePersonas, vault.resolveRunPersonas)
     assert.equal(v.readLoginCredentials, vault.readLoginCredentialFile)
-    assert.equal(v.readBrowserSessionCredentials, vault.readBrowserSessionCredentialFile)
-    assert.equal(v.personaSecrets, vault.personaSecrets)
-    assert.equal(v.buildPersonaSecretNeedles, vault.buildPersonaSecretNeedles)
-    assert.equal(v.createSecretNeedleBuilder, vault.createSecretNeedleBuilder)
-    assert.equal(v.bundleSecrets, vault.bundleSecrets)
     assert.equal(v.assertOriginsWithinProjectScope, vault.assertOriginsWithinProjectScope)
-    assert.equal(v.originMatchesAttachment, vault.originMatchesAttachment)
-    assert.equal(v.formatHandle, derived.formatDerivedHandle)
     assert.equal(v.parseHandle, derived.parseDerivedHandle)
-    assert.equal(v.isHandle, derived.isDerivedCapabilityHandle)
     assert.equal(v.scrubDerivedSecrets, derived.scrubDerivedSecrets)
-    assert.equal(v.principalStore, principal.getPrincipalCustodyStore)
-    assert.equal(v.mergeRunSecretsWithCustody, principal.mergeRunSecretsWithCustody)
-    assert.equal(v.budget.consumeSeal, derived.consumeRunSealBudget)
-    assert.equal(v.budget.consumeCompositeVerify, derived.consumeRunCompositeVerifyBudget)
     assert.equal(v.budget.usage, derived.getRunCustodyBudgetUsage)
     assert.equal(v.budget.has, derived.hasRunCustodyBudget)
-    assert.equal(v.budget.reset, derived.resetRunCustodyBudgets)
-  })
-
-  test('W1-A custody: handles round-trip, budgets track per run, and overrides stay isolated', () => {
-    const v = defaultCustodyVault
-    const handle = v.formatHandle('hop-1', 'token')
-    assert.equal(v.isHandle(handle), true)
-    assert.deepEqual(v.parseHandle(handle), { hopReceiptId: 'hop-1', slot: 'token' })
-    assert.equal(v.parseHandle('not-a-handle'), null)
-    const runId = `w1a-budget-${randomUUID()}`
-    try {
-      assert.equal(v.budget.has(runId), false)
-      v.budget.consumeSeal(runId, 'GET /a')
-      assert.equal(v.budget.has(runId), true)
-      assert.equal(v.budget.usage(runId).sealTotal, 1)
-    } finally {
-      v.budget.reset(runId)
-    }
-    assert.equal(v.budget.has(runId), false)
-    const overridden = createCustodyVault({ parseHandle: () => null, budget: { has: () => true } })
-    assert.equal(overridden.parseHandle(handle), null)
-    assert.equal(overridden.budget.has(runId), true)
-    assert.equal(overridden.budget.usage, derived.getRunCustodyBudgetUsage)
-    assert.equal(defaultCustodyVault.parseHandle, derived.parseDerivedHandle)
+    const stub = () => ({ email: 'stub@w1a-boundary.example', password: 'stub-benign', mtimeMs: 0, ino: 0 })
+    const overridden = createCustodyVault({ readLoginCredentials: stub })
+    assert.equal(overridden.readLoginCredentials, stub)
+    assert.equal(overridden.resolvePersonas, vault.resolveRunPersonas)
+    assert.equal(defaultCustodyVault.readLoginCredentials, vault.readLoginCredentialFile)
   })
 
   // ---------------------------------------------------------------------------
@@ -1246,21 +1217,11 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
   test('W1-A egress: default boundary members are the canonical gateway functions (zero transport drift)', () => {
     const b = defaultEgressBoundary
     assert.ok(Object.isFrozen(b))
+    assert.deepEqual(Object.keys(b).sort(), ['createLoopbackProxy', 'fetch', 'http2'])
     assert.equal(b.fetch, gateway.egressFetch)
-    assert.equal(b.fetchStream, gateway.egressFetchStream)
     assert.equal(b.http2, gateway.egressHttp2)
-    assert.equal(b.rawHttp1, gateway.egressRawHttp1)
     assert.equal(b.createLoopbackProxy, gateway.createLoopbackProxy)
-    assert.equal(b.classifyAddress, gateway.classifyAddress)
-    assert.equal(b.classifyDetailedAddress, gateway.classifyDetailedAddress)
-    assert.equal(b.createPinnedLookup, gateway.createPinnedLookup)
-    assert.equal(b.resolveAndValidateHost, gateway.resolveAndValidateHost)
-    assert.equal(b.resolveHost, gateway.defaultResolveHost)
-    assert.equal(b.isLoopbackLiteral, gateway.isLoopbackLiteral)
-    assert.equal(b.warnIfEnvProxyEnabled, gateway.warnIfEnvProxyEnabled)
     assert.equal(gateway.EgressGateway.egressFetch, gateway.egressFetch, 'legacy EgressGateway namespace is preserved')
-    assert.equal(b.classifyAddress('169.254.169.254'), 'blocked')
-    assert.equal(b.classifyAddress('127.0.0.1'), 'loopback')
     const stub = async () => new Response('stub')
     const overridden = createEgressBoundary({ fetch: stub as unknown as typeof gateway.egressFetch })
     assert.equal(overridden.fetch, stub)
@@ -1274,7 +1235,7 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
       const rel = repoRel(abs)
       const src = readFileSync(abs, 'utf8')
       // Sound text prefilter before the (expensive) AST parse: outside boundary/{egress,auth} a relative
-      // specifier resolving to boundary/egress/{spi,index}.ts must spell an `egress/` path segment, and
+      // specifier resolving to boundary/egress/spi.ts must spell an `egress/` path segment, and
       // the auth rule needs the identifier text. Files with neither cannot produce a violation.
       const mayImportSpi = !allowed.test(rel) && src.includes('egress/')
       const mayReferenceGateway = rel.startsWith('src/server/boundary/auth/') && src.includes('EgressGateway')
@@ -1288,7 +1249,7 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
             ? bindings.elements.filter(el => !el.isTypeOnly).map(el => (el.propertyName ?? el.name).text)
             : bindings ? ['*'] : []
           const spiValue = valueNames.some(n => n === '*' || n === 'defaultEgressBoundary' || n === 'createEgressBoundary')
-          if (/^src\/server\/boundary\/egress\/(?:spi|index)\.ts$/.test(target) && spiValue && !allowed.test(rel)) {
+          if (/^src\/server\/boundary\/egress\/spi\.ts$/.test(target) && spiValue && !allowed.test(rel)) {
             violations.push(`${rel}: value import of EgressBoundary SPI from ${node.moduleSpecifier.text}`)
           }
         }
@@ -1510,9 +1471,7 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
       'src/server/core/scope/spi.ts',
       'src/server/core/scope/index.ts',
       'src/server/boundary/egress/spi.ts',
-      'src/server/boundary/egress/index.ts',
       'src/server/boundary/custody/spi.ts',
-      'src/server/boundary/custody/index.ts',
       'src/server/boundary/auth/spi.ts',
       'src/server/boundary/auth/registry.ts',
       ...readdirSync(join(REPO_ROOT, 'src/server/boundary/auth/adapters')).map(f => `src/server/boundary/auth/adapters/${f}`),

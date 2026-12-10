@@ -7,6 +7,7 @@
  * through every layer (admission, jar Set-Cookie / CSRF capture, CSRF binding, per-run disposal).
  */
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 // Import the base layers before `broker.ts`: each must evaluate without a runtime import cycle.
 import { BrokerRecordingBase } from '../src/server/boundary/transport/broker-recording.ts'
@@ -36,8 +37,6 @@ import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
   BrowserMirrorCookie,
-  DnsInspectionResult,
-  DnsRecordResolver,
   Grant,
   GrantScopeCheck,
   IsolatedPersonaSession,
@@ -52,15 +51,12 @@ import type {
   Resolver,
   RouteScope,
   SetCookieSummary,
-  TlsInspectionResult,
-  TlsInspector,
   TlsMetadata,
   Transport,
   WebsocketTransport,
   WireCredentialProvenance,
   WireCredentialSource,
 } from '../src/server/boundary/transport/broker.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 /** Compile-time pin: every type `broker.ts` exported before the split still resolves from it. */
 export type BrokerSplitTypeSurface = [
@@ -77,8 +73,6 @@ export type BrokerSplitTypeSurface = [
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
   BrowserMirrorCookie,
-  DnsInspectionResult,
-  DnsRecordResolver,
   Grant,
   GrantScopeCheck,
   IsolatedPersonaSession,
@@ -93,8 +87,6 @@ export type BrokerSplitTypeSurface = [
   Resolver,
   RouteScope,
   SetCookieSummary,
-  TlsInspectionResult,
-  TlsInspector,
   TlsMetadata,
   Transport,
   WebsocketTransport,
@@ -146,8 +138,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'getRunStateCounts',
   'getStorage',
   'getTransportSummary',
-  'inspectDns',
-  'inspectTls',
   'invalidateAndRemintPersonaSession',
   'isCircuitOpen',
   'isOriginExclusivelyHeld',
@@ -155,7 +145,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'probeWebsocket',
   'purgeRunState',
   'purgeSessionJars',
-  'readPublicRoot',
   'resetCircuit',
   'resolveEffectiveLoadPolicy',
   'resolveJarKey',
@@ -215,6 +204,14 @@ describe('request broker split parity', () => {
     )
   })
 
+  it('keeps the retired DNS/TLS/public-root recon helpers and the transport barrel deleted', () => {
+    const proto = RequestBroker.prototype as unknown as Record<string, unknown>
+    for (const name of ['readPublicRoot', 'inspectDns', 'inspectTls', 'isOfflineMode'])
+      assert.equal(name in proto, false, `RequestBroker.${name} must stay deleted`)
+    const barrel = new URL('../src/server/boundary/transport/index.ts', import.meta.url)
+    assert.equal(existsSync(barrel), false, 'boundary/transport/index.ts barrel must stay deleted')
+  })
+
   it('keeps RequestBroker as one concrete class over the layered bases with every public method', () => {
     const instance = new RequestBroker({ resolve: async () => [publicAddr] })
     for (const base of [
@@ -248,18 +245,6 @@ describe('request broker split parity', () => {
       instance.getTransportSummary().http2 ? 'http2' : 'http1',
     )
     instance.closeTransport()
-  })
-
-  it('reads KOVO_OFFLINE at call time for public-root discovery', async () => {
-    const instance = new RequestBroker({
-      resolve: async () => [publicAddr],
-      transport: async () => ({ status: 200, headers: {}, body: '' }),
-    })
-    using _env = withEnv({ KOVO_OFFLINE: '1' })
-    await assert.rejects(
-      instance.readPublicRoot(makeGrant(), AbortSignal.timeout(5_000)),
-      (err: unknown) => err instanceof BrokerDenied && /offline mode/.test(err.message),
-    )
   })
 
   it('captures a jar CSRF cookie, binds it decoded on the next hop, and disposes per-run state', async () => {

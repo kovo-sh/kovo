@@ -205,35 +205,6 @@ export interface PersonaSessionClone {
   dispose(): void
 }
 
-export interface EphemeralPersonaSessionHandle {
-  readonly scopeId: string
-  readonly ready: boolean
-  /** Login persona handles authenticated and registered under `scopeId`. */
-  readonly authenticatedHandles: string[]
-  /** Login personas that could not be bootstrapped/refreshed (redacted reasons). */
-  readonly unavailable: Array<{
-    personaId: string
-    handle: string
-    reason: string
-    code?: PersonaAuthErrorCode
-  }>
-  /** True when any required login persona failed to bootstrap — retest callers MUST report inconclusive, never fixed. */
-  readonly inconclusive: boolean
-  /** Human-readable explanation when `inconclusive` is true. */
-  readonly reason?: string
-  /** Tear down ephemeral pool entries and abort any in-flight refresh for this retest scope. */
-  dispose: () => void
-}
-
-export interface EphemeralSessionBootstrapOptions {
-  scopeId: string
-  projectId: string
-  approvedPersonaIds: readonly string[]
-  /** Optional subset of persona handles required by the retest (defaults to all login personas in `approvedPersonaIds`). */
-  requiredHandles?: readonly string[]
-  signal?: AbortSignal
-}
-
 export interface RunRefresherControllerEntry {
   controller: AbortController
   releaseKillSwitch: () => void

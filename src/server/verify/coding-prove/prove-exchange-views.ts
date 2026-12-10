@@ -77,6 +77,7 @@ export function toComputeExprExchange(ex: RecordedRoundExchange): ComputeExprExc
 export function toQueryDiffExchange(ex: RecordedRoundExchange): QueryDiffExchange {
   return {
     exchangeId: ex.exchangeId,
+    seq: ex.seq,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
     status: ex.status,

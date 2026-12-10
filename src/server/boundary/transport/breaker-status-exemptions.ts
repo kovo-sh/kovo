@@ -14,18 +14,3 @@ import { PROBE_INDUCED_EXEMPT_HTTP_STATUSES } from '../../target-load-policy.ts'
 export function isApplicationErrorStatus(status: number): boolean {
   return PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(status)
 }
-
-/** True for a `POST` carrying a (non-empty) Next.js `Next-Action` Server Action header (case-insensitive name). */
-export function isServerActionPost(method: string | null | undefined, headers: Readonly<Record<string, string | undefined>> | undefined): boolean {
-  if (typeof method !== 'string' || method.trim().toUpperCase() !== 'POST' || !headers) return false
-  return Object.entries(headers).some(([name, value]) => name.trim().toLowerCase() === 'next-action' && typeof value === 'string' && value.trim().length > 0)
-}
-
-/**
- * C11-A: an HTTP 500 to a `POST` + `Next-Action` request is an application-level Server Action exception (e.g. an
- * unauthenticated caller or a mismatched action payload throws inside the action), NOT a host outage — it never counts
- * toward the origin or route breaker. Every other status (502/503/504, regular 500s, ...) is unaffected.
- */
-export function isServerActionApplicationError(status: number, serverActionPost: boolean | undefined): boolean {
-  return serverActionPost === true && status === 500
-}

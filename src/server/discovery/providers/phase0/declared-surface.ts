@@ -17,9 +17,8 @@ import {
   declaredSpecDocumentOperations,
   isOpenApiDocument,
 } from '../../graph/world-graph-openapi.ts'
-import type { Phase0SurfaceClassifier } from '../index.ts'
 import { phase0MountedRepos } from './repo-files.ts'
-import { isDeclaredPathSlot } from './surface-classifier.ts'
+import { NEUTRAL_ENDPOINT_RISK, upsertSurfaceParam } from './surface-classifier.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
 import { extractStaticSdlRoutes } from './static-routes.ts'
 import type { DeclaredSurfaceSummary } from './types.ts'
@@ -34,7 +33,6 @@ export interface DeclaredSurfaceInput {
   readonly reposDir: string | undefined
   readonly staticSnapshot: StaticWorkspaceSnapshot | undefined
   readonly signal: AbortSignal
-  readonly classify: Phase0SurfaceClassifier
 }
 
 /** Declared `in` locations that travel as request parameters (OpenAPI `in` values; `body` is read from bodyKeys). */
@@ -60,7 +58,7 @@ function persistDeclaredDocument(
   doc: Record<string, unknown>,
   origins: readonly string[],
 ): { endpoints: number; params: number } {
-  const { storage, runId, scopeRevision, classify } = input
+  const { storage, runId, scopeRevision } = input
   let endpoints = 0
   let params = 0
   for (const op of declaredSpecDocumentOperations(doc)) {
@@ -82,21 +80,12 @@ function persistDeclaredDocument(
         pathTemplate,
         source: 'openapi',
         authRequirement,
-        riskScore: classify.riskOf(op.method, pathTemplate),
+        riskScore: NEUTRAL_ENDPOINT_RISK,
       })
       endpoints += 1
       for (const slot of slots) {
-        if (!classify.isUseful(slot.name, slot.location)) continue
-        storage.upsertEndpointParam({
-          runId,
-          endpointId: ep.id,
-          name: slot.name,
-          location: slot.location,
-          isCsrf: classify.isCsrf(slot.name),
-          isObjectId: isDeclaredPathSlot(slot.location),
-          source: 'openapi',
-        })
-        params += 1
+        const row = { runId, endpointId: ep.id, ...slot, source: 'openapi' }
+        if (upsertSurfaceParam(storage, row)) params += 1
       }
     }
   }
