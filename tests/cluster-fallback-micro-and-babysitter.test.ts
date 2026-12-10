@@ -424,7 +424,10 @@ require('node:fs').writeFileSync(process.env.KOVO_BABYSIT_OUT, '\`\`\`json\\n' +
           detached: true,
         })
         let stderr = ''
-        boundChild(child, () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`))
+        boundChild(
+          child,
+          () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`),
+        )
         child.stderr.on('data', c => (stderr += c))
         child.on('close', code => res({ code, stderr, out, sshLog }))
       },

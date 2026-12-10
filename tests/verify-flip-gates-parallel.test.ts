@@ -367,7 +367,10 @@ test('SIGTERM tears down both running legs (org-sim teardown trap runs, no orpha
     },
   )
   let stderr = ''
-  boundChild(child, () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`))
+  boundChild(
+    child,
+    () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`),
+  )
   // Whatever the assertions below do, the leg runner's whole process group never outlives this test.
   t.after(() => teardownGroup(child))
   child.stderr.on('data', (d: Buffer) => {
