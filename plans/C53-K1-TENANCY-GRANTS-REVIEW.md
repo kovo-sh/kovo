@@ -27,7 +27,7 @@
 
 Kept after review: issuer-side value-only response extraction (Set-Cookie names / flags), `factLogSeq` ordering of hop
 vs issuer (extends the accepted same-timeline rule to host-attested cross-timeline order), and the host-attested
-formatted `victim_seed` admission (strict shape, non-degenerate hex, owner-persona mutating mint exchange that carried it).
+formatted `victim_seed` admission (later deleted as hollow wiring: `pmr-23f69465a817`).
 
 Residuals:
 
@@ -73,3 +73,9 @@ Residuals:
 | C53-K1-JAR-SCOPE-HOLLOW | `victimIssuedHandle` Set-Cookie redemption | `TenancyCanaryExchange.sessionId` had no producer (`toTenancyExchange`, `toKernelExchange`, `toOracleExchange`, `toPriorRunGrant`), so `jar()` always returned true. If wired, a denied hop in another jar would stop vetoing (the open residual above). | Field and `jar()` deleted: every hop's `Set-Cookie` counts in any jar again (tightening-only). Pin: `Set-Cookie redemption is never jar-scoped` in `tests/kernel-tenancy-issued-handle.test.ts`. |
 
 Jar scoping can come back only with a live host stamp and a pin for the denied-hop cookie-copy residual.
+
+## Fix-forward: post-merge seam review `pmr-23f69465a817` (R1 hollow wiring)
+
+| ID               | Kernel surface                        | Defect                                                                                                                                                                                                                           | Guard                                                                                                                                                                                                |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PMR-23F69465A817 | `canaryCore` entropy gate (`fmtSeed`) | `HostCanaryMintRecord.format` had no producer. `hostMintLedgerOf` drops formatted prove mints, which settle only as read-mode `victim_baseline_id`s, so the formatted `victim_seed` admission arm was reachable only from tests. | Field and `fmtSeed` deleted (tightening only). A stray `format` key never relaxes the 128-bit seed rule. Pin: `tests/kernel-tenancy-issued-handle.test.ts` (`formatted victim_seed never admitted`). |

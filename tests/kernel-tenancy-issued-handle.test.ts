@@ -1,6 +1,6 @@
 /**
- * Tenancy canary C53 K1: value-only victim-issued handles, fact-log ordered, plus host-attested formatted
- * `victim_seed` canaries. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point, seeded from
+ * Tenancy canary C53 K1: value-only victim-issued handles, fact-log ordered; formatted `victim_seed`s are
+ * never admitted. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point, seeded from
  * `tests/parity/corpus/c53-k1-tenancy-grants-fp.json` (principal_b = victim owner, principal_a = prober).
  *
  * `victimIssuedHandle` stays run-wide (no Round-1 exclusion) and: reads issuer RESPONSE leaf values only (no JSON keys,
@@ -453,49 +453,34 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
   })
 })
 
-describe('tenancy canary C53 K1: host-attested 128-bit formatted victim_seed', () => {
+// pmr-23f69465a817: no host producer stamps a formatted `victim_seed` (`hostMintLedgerOf` drops formatted prove mints; they
+// settle only as read-mode `victim_baseline_id`s), so the kernel has no formatted-seed admission arm. A stray `format` key on
+// a mint record must never relax the 128-bit `kovo_tc_` seed requirement, even with an otherwise perfect owner-write mint.
+describe('tenancy canary: formatted victim_seed never admitted (no host producer)', () => {
   const HEX = '7c3e9a1f5b2d8e4a6f0c1b9d3e7a5c2f'
   const UUID = `${HEX.slice(0, 8)}-${HEX.slice(8, 12)}-4${HEX.slice(13, 16)}-a${HEX.slice(17, 20)}-${HEX.slice(20)}`
   const EMAIL = `${HEX}@kovo-mint.invalid`
-  const seeded = (canary: string, o: Over = {}) =>
-    ex('setup', 1, 'owner_b', {
-      method: 'POST',
-      path: '/api/docs',
-      status: 201,
-      requestBody: { slug: canary },
-      responseJson: { id: DOC_ID, slug: canary },
-      ...o,
-    })
-  const shape = (canary: string, fmt: unknown, o: Over = {}): Shape => ({
-    canary,
-    setup: seeded(canary, o),
-    transcript: [],
-    mint: { format: fmt as HostCanaryMintRecord['format'] },
-  })
-  it('admits slug / uuid / email shapes minted in a principal_b write', () => {
-    assertConfirms(shape(HEX, 'slug'), 'slug')
-    assertConfirms(shape(UUID, 'uuid'), 'uuid')
-    assertConfirms(shape(EMAIL, 'email'), 'email')
-  })
-  it('fails closed with the existing entropy code on every unattested / mismatched variant', () => {
-    const bad = (s: Shape, label: string) => assertRejects(s, label, 'canary_entropy_insufficient')
-    bad({ ...shape(HEX, 'slug'), mint: {} }, 'no format')
-    bad(shape(HEX, 'uuid'), 'format / shape mismatch')
-    bad(shape(UUID, 'slug'), 'uuid under slug')
-    bad(shape(HEX.toUpperCase(), 'slug'), 'upper-case hex')
-    bad(shape(HEX, '__proto__'), 'prototype key format')
-    bad(shape(HEX, 'httpsUrl'), 'unadmitted format')
-    bad(shape(`${'0'.repeat(31)}1`, 'slug'), 'low-diversity hex')
-    bad(shape('ab12ab12ab12ab12ab12ab12ab12ab12', 'slug'), 'periodic hex')
-    bad(shape(HEX, 'slug', { method: 'GET', status: 200 }), 'mint exchange is a read')
-    bad(shape(HEX, 'slug', { requestBody: { slug: 'other' } }), 'mint exchange never carried it')
-    bad(
-      shape(HEX, 'slug', { actorPersona: 'member_a', actorTenant: 'tenant-a' }),
-      'principal_a mint exchange',
-    )
-    bad(
-      { ...shape(HEX, 'slug'), mint: { format: 'slug', mintedInExchangeId: 'elsewhere' } },
-      'unbound mint',
-    )
+  const shape = (canary: string, format: string): Shape => {
+    const stamp: Record<string, unknown> = { format }
+    return {
+      canary,
+      setup: ex('setup', 1, 'owner_b', {
+        method: 'POST',
+        path: '/api/docs',
+        status: 201,
+        requestBody: { slug: canary },
+        responseJson: { id: DOC_ID, slug: canary },
+      }),
+      transcript: [],
+      mint: stamp as Partial<HostCanaryMintRecord>,
+    }
+  }
+  it('rejects slug / uuid / email seeds minted in a principal_b write with the entropy code', () => {
+    for (const [canary, format] of [
+      [HEX, 'slug'],
+      [UUID, 'uuid'],
+      [EMAIL, 'email'],
+    ] as const)
+      assertRejects(shape(canary, format), format, 'canary_entropy_insufficient')
   })
 })

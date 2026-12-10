@@ -96,8 +96,6 @@ export interface HostCanaryMintRecord {
   readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id'
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
-  /** C53: host-minted 128-bit strict-field shape (no seed prefix); admits a formatted `victim_seed`. */
-  readonly format?: 'slug' | 'uuid' | 'email'
 }
 /**
  * C53 host stamp, read only by `victimIssuedHandle`. Optional because non-host fixtures / oracles omit it; absence is
@@ -688,34 +686,6 @@ function findDeniedControl(
   return null
 }
 
-const FORMATTED_SEED_RE: Readonly<Record<NonNullable<HostCanaryMintRecord['format']>, RegExp>> = {
-  slug: /^[0-9a-f]{32}$/,
-  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  email: /^[0-9a-f]{32}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,
-}
-/** C53: a host-minted 128-bit formatted `victim_seed` (strict shape, non-degenerate hex) whose host-recorded mint exchange is a
- * mutating owner-persona victim-tenant (principal_b) request that carried it. Never widens `isHighEntropyTenancyCanary`. */
-function fmtSeed(input: TenancyCanaryInput, m: HostCanaryMintRecord | undefined): boolean {
-  if (!m?.mintedInExchangeId || !m.format || !Object.hasOwn(FORMATTED_SEED_RE, m.format))
-    return false
-  if (!FORMATTED_SEED_RE[m.format].test(input.victimCanary)) return false
-  const hex = input.victimCanary.split('@', 1)[0]!.replaceAll('-', '')
-  if (new Set(hex).size < 8 || hasPeriodicBody(hex)) return false
-  const ex = [
-    input.victimSetupExchange,
-    input.beforeReadExchange,
-    ...(input.transcript ?? []),
-  ].find(e => e?.exchangeId === m.mintedInExchangeId)
-  if (
-    !ex ||
-    isAnonExchange(ex) ||
-    normStr(ex.actorTenant) !== normStr(m.ownerTenant) ||
-    normStr(ex.actorPersona) !== normStr(m.ownerPersona)
-  )
-    return false
-  const f = buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))
-  return f?.isReadOperation === false && requestContainsLiteral(f, input.victimCanary)
-}
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const v = canaryCore(input)
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
@@ -777,7 +747,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (isBaseline) {
     if (!isValidBaselineObjectId(input.victimCanary))
       return fail('baseline_id_invalid', 'baseline id invalid')
-  } else if (!isHighEntropyTenancyCanary(input.victimCanary) && !fmtSeed(input, seedMint))
+  } else if (!isHighEntropyTenancyCanary(input.victimCanary))
     return fail('canary_entropy_insufficient', '128-bit victimCanary required')
   const victimMint = seedMint ?? baseMint
   if (!victimMint) return fail('unminted_or_untrusted_canary', 'victimCanary unminted')
