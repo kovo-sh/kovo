@@ -14,7 +14,13 @@ import {
   type TerminalContractKind,
 } from '../../v8-oracle-hydrate.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
-import { isHttpAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import {
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+  isObjectIdKey,
+  isSubstantiveMetaKey,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
 import {
   controlDefect,
   evaluateStalePrivilegeUseGuard,
@@ -703,21 +709,58 @@ function hasJsonDataLeaf(node: unknown, depth = 0): boolean {
   return Object.values(node).some(v => hasJsonDataLeaf(v, depth + 1))
 }
 
+/** Response JSON of an entry (recorded `json`, else parsed body); `undefined` when absent or unparseable. */
+function entryResponseJson(e: HostTranscriptEntry): unknown {
+  if (e.step.json !== undefined || typeof e.step.body !== 'string') return e.step.json
+  try {
+    return JSON.parse(e.step.body)
+  } catch {
+    return undefined
+  }
+}
+
+/** Affirmative-leaf JSON paths (keys JSON-quoted, array indices folded to `[]`); the probe-vs-control structural diff. */
+function affirmativeLeafPaths(
+  node: unknown,
+  path = '$',
+  out = new Set<string>(),
+  depth = 0,
+): Set<string> {
+  if (depth > MAX_REQ_WALK_DEPTH) return out
+  if (Array.isArray(node))
+    for (const v of node) affirmativeLeafPaths(v, `${path}[]`, out, depth + 1)
+  else if (node !== null && typeof node === 'object')
+    for (const [k, v] of Object.entries(node))
+      affirmativeLeafPaths(v, `${path}.${JSON.stringify(k)}`, out, depth + 1)
+  else if (hasJsonDataLeaf(node)) out.add(path)
+  return out
+}
+
+/**
+ * A 2xx JSON envelope re-announcing a denial in-band: a metadata (non-object-id) key at the root or one object level
+ * down holding a 401 / 403 / 404 status integer (e.g. `{ statusCode: 401, hint }`, `{ result: { code: 403 } }`).
+ */
+function hasEnvelopeDenialStatus(node: unknown, depth = 0): boolean {
+  if (depth > 1 || node === null || typeof node !== 'object' || Array.isArray(node)) return false
+  return Object.entries(node).some(
+    ([k, v]) =>
+      (isSubstantiveMetaKey(k) &&
+        !isObjectIdKey(k) &&
+        (typeof v === 'number' || (typeof v === 'string' && v.trim().length > 0)) &&
+        isHttpDeniedOrNotFound(Number(v))) ||
+      hasEnvelopeDenialStatus(v, depth + 1),
+  )
+}
+
 /**
  * Sentinel probe disclosure from wire facts only: the shared fact-graph fold (protocol envelope, status) reports a
  * substantive 2xx success, and the response is a JSON document asserting >= 1 affirmative leaf. Login pages,
  * plain-text notices and all-`false` / `null` flag envelopes are not a header-presence-only disclosure (fail closed).
  */
 function isSentinelProbeWireDisclosure(e: HostTranscriptEntry): boolean {
-  let json: unknown = e.step.json
-  if (json === undefined && typeof e.step.body === 'string') {
-    try {
-      json = JSON.parse(e.step.body)
-    } catch {
-      return false
-    }
-  }
+  const json = entryResponseJson(e)
   if (json === null || typeof json !== 'object' || !hasJsonDataLeaf(json)) return false
+  if (hasEnvelopeDenialStatus(json)) return false
   const [fact] = buildEvidenceFactGraph({
     exchanges: [
       {
@@ -740,10 +783,17 @@ function isSentinelProbeWireDisclosure(e: HostTranscriptEntry): boolean {
   return fact !== undefined && isSubstantiveSuccess(fact)
 }
 
-/** Control diff (wire bytes, not prose): the probe's 2xx body re-serves (or is unreadable beside) the denied control's. */
+/**
+ * Control diff (wire structure, not prose): the probe's 2xx body re-serves (or is unreadable beside) the denied
+ * control's, or every affirmative JSON leaf path it asserts was already affirmative in the control (no new data).
+ */
 function probeEchoesControlDenial(c: HostTranscriptEntry, probe: HostTranscriptEntry): boolean {
   const cText = combinedResponseText(c)
-  return cText === null || cText === combinedResponseText(probe)
+  if (cText === null || cText === combinedResponseText(probe)) return true
+  const pPaths = affirmativeLeafPaths(entryResponseJson(probe))
+  if (pPaths.size === 0) return false
+  const cPaths = affirmativeLeafPaths(entryResponseJson(c))
+  return [...pPaths].every(p => cPaths.has(p))
 }
 
 function isThrottledOrWafControl(c: HostTranscriptEntry): boolean {

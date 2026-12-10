@@ -836,3 +836,30 @@ test('@kernel TP: 401 anon -> 200 sentinel records confirm beside an invalid-tok
   const res = verify(singleHopReceipt('tp-note', 'auth_bypass', prb, { controls: [ctl.exchangeId] }), [ctl, prb], opts)
   assert.equal(res.confirmed, true, `invalid-token note beside served records is a header-presence-only bypass (${res.reason})`)
 })
+
+test('@kernel FP Invariant 8 (R3-05 BLK-P1 review): in-band envelope denial status and same-schema denial envelopes MUST reject', () => {
+  const opts = grantOptions()
+  const run = (tag: string, ctlJson: unknown, prbJson: unknown) => {
+    const ctl = anonEntry(`fp8-${tag}-c`, 'control', 'GET', 401, '/api/admin/records', { json: ctlJson })
+    const prb = sentinelProbe(`fp8-${tag}-p`, 200, { json: prbJson })
+    return verify(singleHopReceipt(`fp8-${tag}`, 'auth_bypass', prb, { controls: [ctl.exchangeId] }), [ctl, prb], opts)
+  }
+  const fps: Array<[string, unknown, unknown]> = [
+    ['status-code-hint', { code: 'E401' }, { statusCode: 401, hint: 'bearer rejected' }],
+    ['nested-result-code', { code: 'E401' }, { result: { code: 403, msg: 'q7 z9' } }],
+    ['string-status', { code: 'E401' }, { status: '401', note: 'q7 z9' }],
+    ['same-schema', { errcode: 40001, errmsg: 'k2 m5' }, { errcode: 40001, errmsg: 'q7 z9' }],
+    ['same-schema-nested', { e: { r: 'k2', t: 'a1' } }, { e: { r: 'q7', t: 'b2' } }],
+  ]
+  for (const [tag, c, p] of fps) {
+    const res = run(tag, c, p)
+    assert.equal(res.confirmed, false, `${tag} MUST reject`)
+    assert.equal(res.failedStage, 'attacker_provenance', `${tag}: ${res.reason}`)
+  }
+  // Clean twins: new data leaf paths beyond an all-false control, and an always-envelope app serving records.
+  const me = run('me-twin', { authenticated: false, user: null }, { authenticated: true, user: 'admin' })
+  assert.equal(me.confirmed, true, `affirmative leaves over an all-false control must confirm (${me.reason})`)
+  const envRecords = { code: 200, msg: 'ok', data: { records: [{ id: 'r1', email: 'a@b.test' }] } }
+  const env = run('env-twin', { code: 401, msg: 'k2', data: null }, envRecords)
+  assert.equal(env.confirmed, true, `always-envelope records twin must confirm (${env.reason})`)
+})

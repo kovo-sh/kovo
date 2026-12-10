@@ -15,6 +15,16 @@
 | BLK-P1-3 | canonical query ordering         | `canonicalFullQuery` sorted with locale-dependent `localeCompare` (canonically-equivalent Unicode compared equal, making order input-dependent). | `codepointCmp` (shared with `state-witness.ts` / `crypto-forgery.ts`).                                                                                                                                                                        |
 | BLK-P1-4 | control freshness window         | `MAX_ANON_CONTROL_AGE_MS` was an undocumented local ceiling.                                                                                     | Documented in place (value unchanged; kernel members cannot import `run-safety-budgets.ts`).                                                                                                                                                  |
 
+## R3-05 review (claude-opus-5-5)
+
+| ID       | Surface                          | Defect                                                                                                                                                     | Guard                                                                                                                                                                                            |
+| -------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| BLK-P1-5 | in-band envelope denial status   | `{ statusCode: 401, hint }` / `{ result: { code: 403, msg } }` 200 envelopes confirmed (main rejected them): the fact-graph fold reads metadata keys as non-substantive but never as a denial. | A metadata (non-object-id) key at the root or one object level down holding a 401 / 403 / 404 integer (number or numeric string) vetoes the probe disclosure. Pin: `blk-p1-cred-prov-sentinel-envelope-status-fp`. |
+| BLK-P1-6 | control diff = exact body bytes  | A probe re-serving the control's denial envelope schema with different values (`{ errcode, errmsg }`, `{ msg }`) confirmed; byte inequality is trivially satisfied. | The probe must assert >= 1 affirmative JSON leaf path that was not already affirmative in the bound denied control (structural diff, no prose). Pin: `blk-p1-cred-prov-sentinel-same-schema-denial-fp`. |
+
+Residual (accepted, prose-free by design): a non-JSON denied control beside a 200 JSON probe whose only affirmative
+leaves are free-text strings at non-metadata keys (e.g. `{ msg: <invalid-token prose> }`) still confirms.
+
 ## Verdict flip
 
 `json-token-hyphen-invalid-body` (anon `401` control; sentinel probe `200` with `records: [{ id }]` plus a prose note
