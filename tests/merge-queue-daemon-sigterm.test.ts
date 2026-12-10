@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -36,7 +37,8 @@ test(
   'double SIGTERM stops the merge process group, including a TERM-ignoring grandchild',
   { timeout: 4500 },
   async t => {
-    const repo = mkdtempSync(fileURLToPath(new URL('../.kovo-queue-sigterm-', import.meta.url)))
+    // OS temp dir: a killed run must never leave an untracked fixture inside the checkout.
+    const repo = mkdtempSync(join(tmpdir(), 'kovo-queue-sigterm-'))
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !/^(?:_?KOVO_|GIT_)/.test(key)),
     )

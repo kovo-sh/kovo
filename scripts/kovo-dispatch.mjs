@@ -501,8 +501,14 @@ export function resolveRepoContext(cwd = process.cwd(), { git = defaultGit, env 
 
 /** Fail-closed dirtiness probe: uncommitted (staged, unstaged, or untracked) edits, or an unreadable status. */
 export function worktreeIsDirty(wt, git = defaultGit) {
+  const paths = worktreeDirtyPaths(wt, git)
+  return paths === null || paths.length > 0
+}
+
+/** Porcelain paths of uncommitted edits ([] when clean); null when `git status` is unreadable. */
+function worktreeDirtyPaths(wt, git) {
   const st = git(wt, ['status', '--porcelain'])
-  return st.code !== 0 || Boolean(st.stdout?.trim())
+  return st.code !== 0 ? null : (st.stdout ?? '').split('\n').filter((l) => l.trim()).map((l) => l.slice(3))
 }
 
 /**
@@ -1192,8 +1198,12 @@ async function executePlan(plan, opts, deps) {
       }
       const job = jobCtx[bj.name]
       if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
-      if (!hook?.mergePending || (existsSync(job.localWorktree) && worktreeIsDirty(job.localWorktree, git))) {
-        return { ...row, exit: 1, detail: hook?.mergePending ? 'dirty-worktree' : 'merge-not-deferred' }
+      if (!hook?.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' }
+      const dirty = existsSync(job.localWorktree) ? worktreeDirtyPaths(job.localWorktree, git) : []
+      if (dirty === null || dirty.length > 0) { // refuse, never auto-clean; say why in the dispatch log
+        const paths = dirty === null ? '<git-status-failed>' : dirty.slice(0, 5).join(',') + (dirty.length > 5 ? ',...' : '')
+        stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
+        return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
       const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined }
       const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
