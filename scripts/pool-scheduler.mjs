@@ -15,7 +15,7 @@
  *
  * Telemetry (`probePool`):
  *  - local: os.loadavg(), os.cpus().length, /proc/meminfo (MemTotal, MemAvailable), /proc/pressure/{cpu,memory},
- *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 180s
+ *    and heavy process groups classified by executable, deduplicated by pgid, weighted per kind with a 45s
  *    launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
  *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [0 [bench]]]]]]`
