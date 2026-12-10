@@ -146,6 +146,25 @@ bash scripts/sync-warm-farm.sh --host kovo-worker-<N> --browser-parity --preflig
    node scripts/pool-scheduler.mjs status
    ```
 
+### Host-Migration Cutover Checklist (AGY-MEM-GUARD)
+
+When migrating an active coordinator or workstation (`~/.gemini/antigravity-cli/brain/`) to a new
+host, quiesce the source host before the final transfer. Live `@pino` `AGY-MEM-GUARD` forensics
+traced dangling parent conversation references on a migrated host (not a runtime deleter) to a
+running `agy` process on the old host spawning 3 sub-agent conversations in a 7-minute window after
+the bulk copy (`17:33–17:34Z` copy vs `17:40–17:41Z` spawn).
+
+- **Quiesce before the final copy:** Stop all live `agy` / Pino sessions on the source host before
+  the final `rsync`/`tar` of `~/.gemini/antigravity-cli/brain/` (or run a final quiesced
+  `rsync --delete` after shutdown) so no sub-agent conversation stores are created after the copy
+  cutoff.
+- **Verify no live `agy` processes hold brain/log FDs:** Confirm no live `agy` PID remains running
+  or holds open brain/log file descriptors on the source host before cutting over (`pgrep -af agy`).
+- **Exclude transient state & verify sub-agent stores on destination:** Exclude transient
+  lock/socket/PID state during transfer, and confirm parent transcript sub-agent IDs exist under
+  `~/.gemini/antigravity-cli/brain/<subagent-id>` before resuming long-lived coordinator
+  conversations.
+
 ## 4. Credential Custody Matrix
 
 Every secret file stays **outside the repo**, mode `0600` inside a `0700` directory (regular files,
