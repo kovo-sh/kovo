@@ -379,8 +379,9 @@ export function runMergeCmd(opts, args) {
     }
     const child = spawn('bash', ['-c', `${opts.mergeCmd} "$@" 2>&1`, 'merge-queue', ...args], {
       cwd: opts.repo,
-      // The daemon parses full gate segments (rework briefs), so merge-stream.sh must stream verbosely.
-      env: { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1' },
+      // The daemon parses full gate segments (rework briefs), so merge-stream.sh must stream verbosely. It IS
+      // the train consumer here (holding merge-queue.lock): KOVO_MERGE_STREAM_DIRECT stops a re-enqueue.
+      env: { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1', KOVO_MERGE_STREAM_DIRECT: '1' },
       stdio: ['ignore', 'pipe', 'inherit'],
       detached: Boolean(abort), // Keep one-shot merges in the invoking terminal's process group.
     })

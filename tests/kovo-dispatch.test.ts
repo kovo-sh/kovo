@@ -633,7 +633,6 @@ fi
         KOVO_MERGE_AUTO_SYNC_FARM: '0',
         KOVO_MERGE_BATCH_GATE_CMD: 'bash scripts/worker-gate.sh',
         KOVO_MERGE_REMOTE_GATE: 'local',
-        KOVO_MERGE_TRAIN: '1',
         KOVO_NO_OPUS_REVIEW: '1',
         KOVO_POOL_LEASES_OFF: '1',
         KOVO_TMPDIR: join(root, 'scratch'),

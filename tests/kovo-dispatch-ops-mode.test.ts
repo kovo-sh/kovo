@@ -135,7 +135,7 @@ describe('kovo-dispatch --mode ops', () => {
     assert.match(r.stderr, /--pool remote impossible: ops mode runs on the local node/)
   })
 
-  for (const flag of ['--auto-merge', '--enqueue-merge', '--kernel-review']) {
+  for (const flag of ['--auto-merge', '--kernel-review']) {
     it(`--mode ops ${flag} fails fast with usage exit 2`, () => {
       const { repo, brief } = makeRepo()
       const r = kovoCli(

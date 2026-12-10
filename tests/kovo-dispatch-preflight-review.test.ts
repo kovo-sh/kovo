@@ -75,13 +75,12 @@ function setup(t: TestContext, stream = 'feat') {
   git(repo, 'worktree', 'add', '-q', '-b', branch, wt, 'main')
   commit(wt, 'scripts/feature.mjs', 'export const x = 1\n')
   const job = { stream, mode: 'implement', branch, baseSha: base, localWorktree: wt }
-  const queueFile = join(state, 'merge-train-queue.json')
   const lines: string[] = []
-  const deps = { repoRoot: repo, env: GIT_ENV, say: (l: string) => lines.push(l), queueFile }
+  const deps = { repoRoot: repo, env: GIT_ENV, say: (l: string) => lines.push(l) }
   const head = () => git(repo, 'rev-parse', branch)
   const verify = (sha = head(), opusReviewSha: string | null = sha) =>
     q.verifyPremergeReview({ repo, branchSha: sha, baseSha: base, opusReviewSha })
-  return { repo, state, wt, git, commit, base, branch, job, deps, lines, head, verify, queueFile }
+  return { repo, state, wt, git, commit, base, branch, job, deps, lines, head, verify }
 }
 
 /** Scripted reviews (last one repeats) + a gate result + a repair that commits a fix. */
@@ -142,7 +141,7 @@ describe('preflight review chain', () => {
   test('still dirty after the single repair fails closed with no note', t => {
     const s = setup(t)
     const r = runners(s, [{ verdict: 'BLOCK', findings: [finding('R1', 'P0')] }])
-    const out = pr.runPreflightReviewChain(s.job, { ...s.deps, ...r, queueFile: s.queueFile })
+    const out = pr.runPreflightReviewChain(s.job, { ...s.deps, ...r })
     assert.equal(out.ok, false)
     assert.equal(out.detail, pr.PREFLIGHT_REVIEW_FAILED)
     assert.equal(r.calls.repair.length, pr.MAX_SELF_REPAIR)
@@ -170,43 +169,6 @@ describe('preflight review chain', () => {
   })
 })
 
-describe('--enqueue-merge', () => {
-  test('a verified head is enqueued atomically with preflightVerified + opusReviewSha', t => {
-    const s = setup(t)
-    const out = pr.runPreflightReviewChain(
-      { ...s.job, enqueueMerge: true },
-      { ...s.deps, ...runners(s, [PASS]) },
-    )
-    assert.equal(out.enqueued, true)
-    const [e] = q.readQueue(s.queueFile).entries
-    assert.equal(e.branch, s.branch)
-    assert.equal(e.sha, s.head())
-    assert.equal(e.state, 'queued')
-    assert.equal(e.preflightVerified, true)
-    assert.equal(e.opusReviewSha, s.head())
-    assert.equal(s.verify(e.sha, e.opusReviewSha).ok, true)
-  })
-
-  test('a degraded review writes no note and enqueues without opusReviewSha (full merge review)', t => {
-    const s = setup(t)
-    const r = runners(s, [{ verdict: 'DEGRADED_ASYNC', findings: [] }])
-    const out = pr.runPreflightReviewChain({ ...s.job, enqueueMerge: true }, { ...s.deps, ...r })
-    assert.equal(out.ok, true)
-    assert.equal(out.noted, false)
-    const [e] = q.readQueue(s.queueFile).entries
-    assert.equal(e.preflightVerified, true)
-    assert.equal(e.opusReviewSha, null)
-    assert.equal(s.verify().ok, false)
-  })
-
-  test('a dirty branch is never enqueued', t => {
-    const s = setup(t)
-    const r = runners(s, [{ verdict: 'BLOCK', findings: [finding('R4', 'P0')] }])
-    pr.runPreflightReviewChain({ ...s.job, enqueueMerge: true }, { ...s.deps, ...r })
-    assert.deepEqual(q.readQueue(s.queueFile).entries, [])
-  })
-})
-
 describe('kovo-dispatch wiring', () => {
   const parse = (...flags: string[]) =>
     kd.parseDispatchArgs(['--stream', 's', '--prompt-file', 'p.md', ...flags], {
@@ -214,16 +176,11 @@ describe('kovo-dispatch wiring', () => {
       cwd: '/r',
     })
 
-  test('flags: --enqueue-merge implies --preflight-review and excludes --auto-merge / --target-branch', () => {
+  test('flags: --preflight-review parses; the deleted --enqueue-merge dual path is an unknown flag', () => {
     assert.equal(parse('--preflight-review').preflightReview, true)
-    const o = parse('--enqueue-merge')
-    assert.equal(o.preflightReview, true)
-    assert.equal(o.enqueueMerge, true)
-    assert.throws(() => parse('--enqueue-merge', '--auto-merge'), /--auto-merge/)
-    assert.throws(
-      () => parse('--enqueue-merge', '--target-branch', 'agents/int'),
-      /--target-branch/,
-    )
+    assert.equal(parse('--preflight-review', '--auto-merge').autoMerge, true)
+    assert.throws(() => parse('--enqueue-merge'), /--enqueue-merge/)
+    assert.doesNotMatch(kd.USAGE, /enqueue-merge/)
     assert.equal(
       parse('--dry-run', '--promote-main', '--target-branch', 'agents/int', '--auto-merge')
         .promoteMain,
@@ -232,12 +189,11 @@ describe('kovo-dispatch wiring', () => {
   })
 
   test('job ctx keeps the R3-05 lane distinct and only implement jobs get the preflight', () => {
-    const plan = pr.premergePlan({ preflightReview: true, enqueueMerge: true })
+    const plan = pr.premergePlan({ preflightReview: true })
     assert.deepEqual(pr.premergeJobCtx({ mode: 'implement', kernelReview: false }, plan), {
       kernelReview: true,
       kernelLane: false,
       preflightReview: true,
-      enqueueMerge: true,
       reviewBase: 'main',
     })
     assert.equal(pr.premergeJobCtx({ mode: 'review' }, plan).preflightReview, false)
@@ -262,7 +218,7 @@ describe('kovo-dispatch wiring', () => {
     assert.deepEqual(seen, ['preflight'])
   })
 
-  test('end to end: the job-done hook runs the branch gate + real opus-diff-review CLI and enqueues', async t => {
+  test('end to end: the job-done hook runs the branch gate + real opus-diff-review CLI and notes the head', async t => {
     const s = setup(t)
     chmodSync(join(s.wt, 'scripts', 'worker-gate.sh'), 0o755)
     const stub = join(s.state, 'reviewer.sh')
@@ -276,7 +232,7 @@ describe('kovo-dispatch wiring', () => {
     const ctxJob = { ...s.job, out: null, autoMerge: false, deferMerge: false }
     const job = {
       ...ctxJob,
-      ...pr.premergeJobCtx(ctxJob, pr.premergePlan({ preflightReview: true, enqueueMerge: true })),
+      ...pr.premergeJobCtx(ctxJob, pr.premergePlan({ preflightReview: true })),
     }
     const ctxFile = join(s.state, 'ctx.json')
     writeFileSync(
@@ -303,9 +259,8 @@ describe('kovo-dispatch wiring', () => {
       err.some(l => l.includes('PREFLIGHT_REVIEW_PASS')),
       err.join(''),
     )
-    const [e] = q.readQueue(q.queuePath(env)).entries
-    assert.equal(e.sha, s.head())
-    assert.equal(e.opusReviewSha, s.head())
+    // Landing is --auto-merge's job (the ONE merge train in kovo-dispatch); the review never enqueues itself.
+    assert.deepEqual(q.readQueue(q.queuePath(env)).entries, [])
     assert.equal(s.verify().ok, true)
   })
 })

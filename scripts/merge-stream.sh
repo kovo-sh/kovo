@@ -74,6 +74,8 @@
 #   KOVO_GH_BIN              Override gh CLI binary (default: gh)
 #   KOVO_TMPDIR              Preferred temp root when TMPDIR is unset/empty (default: $HOME/guardian-bench-tmp if writable)
 #   KOVO_MERGE_STREAM_VERBOSE Set to 1 for --verbose (merge-queue-daemon sets it: it parses the full output)
+#   KOVO_MERGE_STREAM_DIRECT Set to 1 by the merge-train consumer: run in place (default for a plain <branch>
+#                            onto main: enqueue onto the coalescing merge train via scripts/lib/merge-train-land.mts)
 #   KOVO_MERGE_LOG_DIR       Quiet-mode log dir (default: ${KOVO_STATE_DIR:-<gate state dir>}/merge-logs)
 #   KOVO_MERGE_BASE_MOVED_RETRIES  Single-branch BASE_MOVED auto-retries (0|1, default 1; capped at 1)
 #   KOVO_REF_LOCK_WAIT_SEC   Max wait for the ref-update flock (default: 10)
@@ -513,6 +515,19 @@ fi
 if (( TRAIN == 0 )) && [[ -z "$STREAM_REF" && "$CLEAR_RED_LOCK" -eq 0 ]]; then
   echo "merge-stream: missing <branch-or-commit> argument (use --help for usage)" >&2
   exit 2
+fi
+
+# ONE coalescing merge path: a plain `<branch>` landing on main ([--push] [--sync-warm-farm] [--json]
+# [--remote-gate auto|local]) enqueues onto the merge train and waits for its batch verdict. Direct: the train
+# consumer (KOVO_MERGE_STREAM_DIRECT=1), red-main recovery, --train/--dry-run/non-main, and gate knobs.
+if [[ "${KOVO_MERGE_STREAM_DIRECT:-0}" != "1" && "$BASE_REF" == "main" && "$GATE_CMD" == "$DEFAULT_GATE_CMD" ]] &&
+  (( TRAIN + CLEAR_RED_LOCK + DRY_RUN + NO_FF + INTEGRATION_PROMOTION == 0 )) && [[ "$REMOTE_GATE_MODE" =~ ^(auto|local)$ ]] &&
+  [[ "$SKIP_KERNEL_REVIEW" != "1" && "$SKIP_CI_CHECK" != "1" && "$FORCE_FULL_GATE" != "1" ]]; then
+  land_args=("$STREAM_REF" --remote-gate "$REMOTE_GATE_MODE")
+  if (( AUTO_PUSH == 1 )); then land_args+=(--push); fi
+  if (( AUTO_SYNC_FARM == 1 )); then land_args+=(--sync-warm-farm); fi
+  if (( JSON_OUT == 1 )); then land_args+=(--json); fi
+  cd "$REPO_ROOT" && exec node "${SCRIPT_DIR}/lib/merge-train-land.mts" "${land_args[@]}"
 fi
 
 read_base_sha() {
