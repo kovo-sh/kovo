@@ -6,6 +6,8 @@
  *  2. Race-batched form / multipart deposits authorize exactly what JSON deposits authorize: a conserving clean twin
  *     never confirms, a real over-credit with form bodies still confirms.
  *  3. Fail closed: an amount neither echoed nor readable from the request (opaque body) never counts as minted value.
+ *  4. Fail closed: a transfer key pair visible only through body decode (form / JSON text) may be an internal transfer
+ *     or an external top-up, so its amount is never authorized credit (post-merge review pmr-14fe6c83b305).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -237,10 +239,27 @@ test('balance_minting: conserving form-body clean twin rejects; real form-body o
   )
 })
 
-test('balance_minting: a form top-up naming an external source and destination still counts as credit', () => {
-  const chain = depositChain(200, 'amount=50&source=card_1&destination=wal_9', FORM)
-  assert.equal(hydrate(chain).authorizedDeposits, 100)
-  assert.equal(confirmed(chain), false)
+test('balance_minting: a transfer pair seen only through body decode never authorizes credit (fails closed)', () => {
+  const JSON_CT = { 'content-type': 'application/json' }
+  for (const [body, headers] of [
+    ['from_account=acc_1&to_account=acc_2&amount=50', FORM],
+    ['amount=50&source=card_1&destination=wal_9', FORM],
+    ['{"from":"acc_1","to":"acc_2","amount":50}', JSON_CT],
+  ] as const) {
+    for (const fin of [200, 300]) {
+      const chain = depositChain(fin, body, headers)
+      const label = `${body} -> ${fin}`
+      assert.equal(hydrate(chain).authorizedDeposits, undefined, label)
+      assert.equal(confirmed(chain), false, label)
+    }
+  }
+  const structured = { fromAccount: 'acc_1', toAccount: 'acc_2', amount: 50 }
+  assert.equal(
+    hydrate(depositChain(200, structured, JSON_CT)).authorizedDeposits,
+    0,
+    'a structured JSON transfer stays excluded from credit',
+  )
+  assert.equal(confirmed(depositChain(200, structured, JSON_CT)), true)
 })
 
 test('balance_minting: an unreadable credit amount fails closed instead of reading as minted value', () => {

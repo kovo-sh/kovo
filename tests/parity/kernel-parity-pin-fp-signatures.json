@@ -939,6 +939,8 @@
     "r305-bh35-scalar-json-body-fp",
     "r305-bh35-untyped-form-body-fp",
     "r305-bh35-unread-sibling-credit-fp",
+    "r305-pmr14fe-race-echoed-form-transfer-pair-fp",
+    "r305-pmr14fe-seq-json-text-from-to-topup-fp",
     "r9-kernel-econ-guard-opus-bypass-fp"
   ],
   "terminal_impact/v8_oracle_parser_cache_differential": [
