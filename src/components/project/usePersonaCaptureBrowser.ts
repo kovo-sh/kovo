@@ -4,6 +4,10 @@ import { getKeyModifiers, parseOriginList } from './persona-form-model.ts'
 import type { ActiveCaptureSession, CaptureSummary } from './persona-form-model.ts'
 import type { ProjectLoaderData } from './types.ts'
 
+const STREAM_INTERRUPTED_ERROR = 'Live browser stream interrupted — reconnecting…'
+const STREAM_CLOSED_ERROR =
+  'Live browser stream closed. Start sign-in again if the session expired.'
+
 /** Form state the live sign-in browser reads (start target, allowlists) and writes back after a capture. */
 export interface PersonaCaptureFormBindings {
   project: Pick<ProjectLoaderData['project'], 'id'>
@@ -60,6 +64,10 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
   const navHistoryRef = useRef<string[]>([])
   const navHistoryIndexRef = useRef(-1)
   const pendingHistoryIndexRef = useRef<number | null>(null)
+  /** Non-hover inputs (keys, clicks, navigation) are delivered strictly in order, one POST at a time. */
+  const inputChainRef = useRef<Promise<void>>(Promise.resolve())
+  /** Bumped on every cancel/unmount so a `/start` that resolves afterwards cancels its orphaned session. */
+  const captureGenerationRef = useRef(0)
 
   function syncRemoteUrl(
     remoteUrl: string | undefined,
@@ -117,8 +125,8 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     }
   }
 
-  async function cancelActiveCaptureSession(captureId?: string | null) {
-    const idToCancel = captureId ?? activeCaptureIdRef.current
+  /** Drops all live-session state (stream, id, address bar, history) without touching the server. */
+  function resetLiveState() {
     closeLiveStream()
     activeCaptureIdRef.current = null
     isEditingUrlRef.current = false
@@ -131,15 +139,24 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     setCurrentRemoteUrl('')
     setBrowserNavError('')
     setActiveCapture(null)
-    if (!idToCancel) return
+  }
+
+  async function postCaptureCancel(captureId: string) {
     try {
-      await fetch(`/_kovo/auth-capture/${encodeURIComponent(idToCancel)}/cancel`, {
+      await fetch(`/_kovo/auth-capture/${encodeURIComponent(captureId)}/cancel`, {
         method: 'POST',
         credentials: 'same-origin',
       })
     } catch {
-      // Best-effort cleanup on close/cancel.
+      // Best-effort cleanup on close/cancel; the server TTL reaps anything we fail to reach.
     }
+  }
+
+  async function cancelActiveCaptureSession(captureId?: string | null) {
+    const idToCancel = captureId ?? activeCaptureIdRef.current
+    captureGenerationRef.current += 1
+    resetLiveState()
+    if (idToCancel) await postCaptureCancel(idToCancel)
   }
 
   async function handleStartInteractiveCapture() {
@@ -156,6 +173,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     setBrowserNavError('')
     try {
       await cancelActiveCaptureSession()
+      const generation = captureGenerationRef.current
       const res = await fetch('/_kovo/auth-capture/start', {
         method: 'POST',
         credentials: 'same-origin',
@@ -180,18 +198,20 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
           payload.error || `Could not launch interactive browser (HTTP ${res.status}).`,
         )
       }
+      if (generation !== captureGenerationRef.current) {
+        // Dialog closed / unmounted / restarted while /start was in flight: release the orphan session.
+        await postCaptureCancel(payload.captureId)
+        return
+      }
+      resetLiveState()
       activeCaptureIdRef.current = payload.captureId
       const initialUrl = payload.currentUrl || targetOrigin
-      isEditingUrlRef.current = false
       lastSyncedRemoteUrlRef.current = initialUrl
       navHistoryRef.current = [initialUrl]
       navHistoryIndexRef.current = 0
-      pendingHistoryIndexRef.current = null
-      setNavFlags({ canBack: false, canForward: false })
-      setHasReceivedFrame(false)
       setCurrentRemoteUrl(initialUrl)
       setCaptureUrlInput(initialUrl)
-      setBrowserNavError(typeof payload.lastError === 'string' ? payload.lastError : '')
+      if (typeof payload.lastError === 'string') setBrowserNavError(payload.lastError)
       setActiveCapture({
         captureId: payload.captureId,
         targetOrigin: payload.targetOrigin || targetOrigin,
@@ -230,17 +250,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
       if (!res.ok || !payload.captureToken) {
         throw new Error(payload.error || `Could not capture browser session (HTTP ${res.status}).`)
       }
-      closeLiveStream()
-      activeCaptureIdRef.current = null
-      isEditingUrlRef.current = false
-      lastSyncedRemoteUrlRef.current = ''
-      navHistoryRef.current = []
-      navHistoryIndexRef.current = -1
-      pendingHistoryIndexRef.current = null
-      setNavFlags({ canBack: false, canForward: false })
-      setHasReceivedFrame(false)
-      setBrowserNavError('')
-      setActiveCapture(null)
+      resetLiveState()
       setCapturedToken(payload.captureToken)
       setImportedStorageStateJson('')
       setImportJsonText('')
@@ -293,10 +303,25 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     }
   }
 
-  async function sendCaptureInput(
+  /**
+   * Hover moves stay fire-and-forget (dropping/reordering them is harmless); every other input is
+   * chained behind the previous one so typed secrets and press/release pairs arrive in order.
+   */
+  function sendCaptureInput(
     body: Record<string, unknown>,
     options?: { forceUrlSync?: boolean; recordHistory?: boolean },
-  ) {
+  ): Promise<void> {
+    if (body.kind === 'mouse' && body.type === 'mouseMoved')
+      return deliverCaptureInput(body, options)
+    const next = inputChainRef.current.then(() => deliverCaptureInput(body, options))
+    inputChainRef.current = next
+    return next
+  }
+
+  async function deliverCaptureInput(
+    body: Record<string, unknown>,
+    options?: { forceUrlSync?: boolean; recordHistory?: boolean },
+  ): Promise<void> {
     const id = activeCaptureIdRef.current
     if (!id) return
     const isHover = body.kind === 'mouse' && body.type === 'mouseMoved'
@@ -324,18 +349,14 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
       }
       const errData = (await res.json().catch(() => ({}))) as { error?: string }
       if (res.status === 401) {
-        closeLiveStream()
-        activeCaptureIdRef.current = null
-        setActiveCapture(null)
+        resetLiveState()
         setCaptureError(
           'Local session expired — open the Kovo startup bootstrap URL to sign back in.',
         )
         return
       }
       if (res.status === 404) {
-        closeLiveStream()
-        activeCaptureIdRef.current = null
-        setActiveCapture(null)
+        resetLiveState()
         setCaptureError(errData.error || 'Browser sign-in session ended or expired. Start again.')
         return
       }
@@ -505,7 +526,6 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
 
   return {
     activeCapture,
-    setActiveCapture,
     captureUrlInput,
     setCaptureUrlInput,
     currentRemoteUrl,
@@ -520,11 +540,11 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     canvasRef,
     addressInputRef,
     eventSourceRef,
-    activeCaptureIdRef,
     isEditingUrlRef,
     lastSyncedRemoteUrlRef,
     syncRemoteUrl,
     closeLiveStream,
+    resetLiveState,
     cancelActiveCaptureSession,
     handleStartInteractiveCapture,
     handleCompleteInteractiveCapture,
@@ -545,16 +565,14 @@ export type PersonaCaptureBrowser = ReturnType<typeof usePersonaCaptureBrowser>
 export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
   const {
     activeCapture,
-    setActiveCapture,
     setHasReceivedFrame,
     setCaptureError,
     setBrowserNavError,
     canvasRef,
     eventSourceRef,
-    activeCaptureIdRef,
-    isEditingUrlRef,
     syncRemoteUrl,
     closeLiveStream,
+    resetLiveState,
   } = capture
   useEffect(() => {
     if (!activeCapture) {
@@ -565,6 +583,12 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
       `/_kovo/auth-capture/${encodeURIComponent(activeCapture.captureId)}/stream`,
     )
     eventSourceRef.current = es
+
+    // A live frame proves the stream recovered; it must not wipe input / capture errors.
+    const clearStreamHealthError = () =>
+      setCaptureError(prev =>
+        prev === STREAM_INTERRUPTED_ERROR || prev === STREAM_CLOSED_ERROR ? '' : prev,
+      )
 
     const handleInit = (ev: MessageEvent) => {
       try {
@@ -581,7 +605,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
     const handleFrame = (ev: MessageEvent) => {
       try {
         const frame = JSON.parse(ev.data) as { data?: string; url?: string }
-        setCaptureError('')
+        clearStreamHealthError()
         if (frame.url) syncRemoteUrl(frame.url)
         if (!frame.data || !canvasRef.current) return
         const img = new Image()
@@ -602,7 +626,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
     const handleUrl = (ev: MessageEvent) => {
       try {
         const payload = JSON.parse(ev.data) as { url?: string }
-        setCaptureError('')
+        clearStreamHealthError()
         if (payload.url) syncRemoteUrl(payload.url)
       } catch {
         /* ignore */
@@ -623,10 +647,7 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
       try {
         const payload = JSON.parse(ev.data) as { state?: string; reason?: string }
         if (payload.state && payload.state !== 'active') {
-          closeLiveStream()
-          activeCaptureIdRef.current = null
-          isEditingUrlRef.current = false
-          setActiveCapture(null)
+          resetLiveState()
           if (payload.state === 'expired') {
             setCaptureError(
               payload.reason || 'Browser sign-in session expired (5 min limit). Start again.',
@@ -654,24 +675,20 @@ export function usePersonaCaptureStream(capture: PersonaCaptureBrowser) {
         .then(res => {
           if (aborted) return
           if (res.status === 401) {
-            closeLiveStream()
-            activeCaptureIdRef.current = null
-            setActiveCapture(null)
+            resetLiveState()
             setCaptureError(
               'Local session expired — open the Kovo startup bootstrap URL to sign back in.',
             )
             return
           }
           if (es.readyState === EventSource.CLOSED) {
-            setCaptureError(
-              'Live browser stream closed. Start sign-in again if the session expired.',
-            )
+            setCaptureError(STREAM_CLOSED_ERROR)
           } else {
-            setCaptureError('Live browser stream interrupted — reconnecting…')
+            setCaptureError(STREAM_INTERRUPTED_ERROR)
           }
         })
         .catch(() => {
-          if (!aborted) setCaptureError('Live browser stream interrupted — reconnecting…')
+          if (!aborted) setCaptureError(STREAM_INTERRUPTED_ERROR)
         })
     }
 

@@ -19,7 +19,6 @@ import type { BrowserSessionLoginConfig } from '../custody/vault.ts'
 import { defaultCustodyVault as custodyVault } from '../custody/spi.ts'
 import { getCaptureEscrowStore } from './browser-session-auth-escrow.ts'
 import type { CaptureEscrowStore } from './browser-session-auth-escrow.ts'
-import { normalizeVerifyPath } from './session-liveness.ts'
 
 /** Facade-owned bounds applied to operator-supplied persona metadata. */
 export interface BrowserSessionPersonaHost {
@@ -84,7 +83,6 @@ function persistBrowserSessionLoginMeta(
   personaId: string,
   meta: {
     verifyOrigin?: string | null
-    verifyPath?: string | null
     idpOrigins?: readonly string[] | null
   },
 ): void {
@@ -116,14 +114,6 @@ function persistBrowserSessionLoginMeta(
     }
   }
 
-  if (meta.verifyPath !== undefined) {
-    if (meta.verifyPath === null || !meta.verifyPath.trim()) {
-      delete nextCfg.verifyPath
-    } else {
-      nextCfg.verifyPath = normalizeVerifyPath(meta.verifyPath)
-    }
-  }
-
   if (meta.idpOrigins !== undefined) {
     if (meta.idpOrigins === null) {
       delete nextCfg.idpOrigins
@@ -147,20 +137,6 @@ function persistBrowserSessionLoginMeta(
   }
 
   writeProjectPersonaLoginConfig(db, projectId, personaId, nextCfg as unknown as PersonaLoginConfig)
-}
-
-export function updateBrowserSessionPersonaMeta(
-  db: Store,
-  input: {
-    projectId: string
-    personaId: string
-    verifyOrigin?: string | null
-    verifyPath?: string | null
-    idpOrigins?: readonly string[] | null
-  },
-): { ok: true } {
-  persistBrowserSessionLoginMeta(db, input.projectId, input.personaId, input)
-  return { ok: true }
 }
 
 export function registerBrowserSessionPersonaFromAction(
