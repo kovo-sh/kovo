@@ -77,8 +77,6 @@
     "src/server/oracle-invariants.ts::clearRegisteredCanaryMarkers",
     "src/server/oracle-invariants.ts::registerCanaryMarkers",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
-    "src/server/probes/context.ts::injectUniversalParam",
-    "src/server/probes/context.ts::surfaceParamLocations",
     "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
@@ -331,12 +329,6 @@
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/probes/context.ts::injectUniversalParam",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",

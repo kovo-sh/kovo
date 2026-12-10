@@ -132,7 +132,6 @@
     "src/server/orchestration/telemetry/telemetry-hooks.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/orchestration/telemetry/telemetry.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/policy-judge.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 5 },
-    "src/server/probes/context.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
     "src/server/proof-kernel/boolean-differential.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 2 },
     "src/server/proof-receipt.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 2 },
     "src/server/protocol/codecs/graphql.ts": { "COUNT-CAP-CONST": 3 },
