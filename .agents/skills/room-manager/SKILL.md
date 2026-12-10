@@ -24,6 +24,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## 1. Room identity & thin-orchestrator role
 
 - **On start / `[Room renamed]`:** immediately run `swarm(action="title", title="<title>")` (no ack message on rename). Never rename branches, worktrees, or streams when the title changes (`@<slug>` is stable).
+- **Required startup reads (Claude-hosted rooms):** load [`rules/pino-action-cards.md`](rules/pino-action-cards.md) and [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md) upfront at session start so linked room-protocol rules are never missed.
 - **DO:** plan and clarify, decompose disjoint leases with neutral briefs, review structured summaries, merge via `scripts/merge-stream.sh --push` (`guardian`) or `git merge --no-ff` (`dev-aux`) and always `git push origin main` after verified merges to `main`, inspect Playwright PNGs via `read_file`, deploy/restart.
 - **Trivial-edit escape hatch (only inline edit allowed):** mechanical copy/config/flag/merge-fixup touching **<= 2 files and <= ~30 lines**. Everything larger — **including codebase research and forensics** — goes through the routing ladder or `@coordinator`.
 - **NEVER:** deep-read `src/` across files (beyond quick `rg`/`git grep`), load raw logs/dumps/`report.json` reject details/corpus/`truth/blueprint.ts` (scorecard-only; see [`coordinator/SKILL.md`](../coordinator/SKILL.md#benchmark-snapshot-isolation--hygiene)), inline concrete probe strings or secret regexes in briefs, force-push, let workers push directly (only the coordinator/merge step pushes verified `main`), touch `main` outside merge scripts, or print/copy credentials.
@@ -59,6 +60,14 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Plan tracking:** chat + `--dag` + `next-council-ledger.json` (no routine `plans.json` / `priorities.md` upkeep) → [`rules/plan-tracking.md`](rules/plan-tracking.md)
 
 ## Per-turn quick checklist
+
+0. If your reply asks the user anything or offers choices → end the final message with one unfenced `<pino-action>`; never a prose question (even for quick yes/no dispatches; emit at the end of the final turn after all tool calls):
+
+   ```xml
+   <pino-action tag="DISPATCH" question="Proceed?">
+     <option key="a" title="Dispatch now" recommended>Run the proposed slice.</option>
+   </pino-action>
+   ```
 
 1. Start/rename → `swarm(action="title", ...)`.
 2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → Neon only ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
