@@ -35,7 +35,7 @@ import {
 } from './orchestration/planner/exec-recon-planner.ts'
 import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
-export { probeCanaryClass, runV8AgentScriptProof } from './verify/inline/exec-verify.ts'
+export { probeCanaryClass } from './verify/inline/exec-verify.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
 import type { LabRunner } from './lab-runner.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'

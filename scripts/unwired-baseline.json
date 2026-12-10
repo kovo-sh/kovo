@@ -145,7 +145,6 @@
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::normOrigin",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::slugifyChainId",
     "src/server/verify/compiler/trace-proof-compiler-constants.ts::stepClaimedDelta",
-    "src/server/verify/inline/exec-verify.ts::runV8AgentScriptProof",
     "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
     "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
     "src/server/verify/rpc/verify-rpc.ts::createLocalAttemptFactory",

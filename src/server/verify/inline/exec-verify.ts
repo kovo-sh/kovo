@@ -15,7 +15,7 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import { runAgentScriptProof, type V8CompositeProofBundle } from '../script/agent-script-proof.ts'
+import type { V8CompositeProofBundle } from '../../kernel/receipts/composite-script.ts'
 import type {
   CompositeProofReceipt,
   CompositeReceiptVerification,
@@ -194,10 +194,6 @@ export function buildReplayFindingPatch(
 }
 
 // --- v8 Layer-1 Vault, CompositeProofReceipt & CapabilityLedger Wiring ------
-
-export type { V8CompositeProofBundle }
-/** Unified agent-script proof runner (re-exported for backwards compatibility). */
-export const runV8AgentScriptProof = runAgentScriptProof
 
 export function serializeCompositeProofReceiptRow(
   bundle: V8CompositeProofBundle,
