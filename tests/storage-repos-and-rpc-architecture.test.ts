@@ -30,7 +30,6 @@ import { labRpc } from '../src/server/app/rpc/lab.ts'
 import { reportsRpc } from '../src/server/app/rpc/reports.ts'
 import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { triageRpc } from '../src/server/app/rpc/triage.ts'
-import { compositeChainOriginsEquivalent } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
 import {
@@ -642,21 +641,6 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
     ]) {
       assert.throws(() => createOriginPolicy([{ origins: ['https://ok.example.test', bad] }]), /invalid http\(s\) origin/, bad)
     }
-  })
-
-  test('compositeChainOriginsEquivalent is the default D2=B policy (behavior-identical routing)', () => {
-    const pairs: Array<[string | null | undefined, string | null | undefined]> = [
-      ['http://127.0.0.1:4300', 'http://localhost:4300'],
-      ['http://127.0.0.1:4300', 'http://localhost:4301'],
-      ['https://a.example.test', 'https://a.example.test/'],
-      ['https://a.example.test', 'http://a.example.test'],
-      [null, 'https://a.example.test'],
-      ['not a url', 'not a url'],
-    ]
-    for (const [a, b] of pairs) {
-      assert.equal(compositeChainOriginsEquivalent(a, b), DEFAULT_ORIGIN_POLICY.equivalent(a, b), `${a} vs ${b}`)
-    }
-    assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4300', 'http://localhost:4301'), false)
   })
 
   test('agent-proof origin shim is retired; dedup origin equivalence is the single D2=B policy predicate', () => {

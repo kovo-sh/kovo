@@ -12,7 +12,7 @@
  * The lookup reads one unscoped policy-model extraction of the repo (no process-global session registry) and binds
  * the probe's normalized operation identity (`premiseKeyCandidates`: tRPC method twin, deployed mount prefix stripped) only
  * when the exact key has no premise; a read binds only its OWN guard that way.
- * The kernel still runs with `attestedPremiseOnly: true` (no role-defining inference) and re-validates every premise.
+ * The live verifier never infers a role-defining premise from path/key wordlists; the kernel re-validates every premise.
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import {

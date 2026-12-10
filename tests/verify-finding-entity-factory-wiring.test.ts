@@ -208,7 +208,6 @@ function harness(origin: string, personas = makePersonas(origin)) {
   const live = createTestEntityFactory({
     runId: `c25-w1a-${(runSeq += 1)}`,
     personaLedger,
-    wireCatalog: null,
     vault,
     allowedOrigins: [origin],
     transport: req => transport(req),

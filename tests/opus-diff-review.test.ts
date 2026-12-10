@@ -751,6 +751,13 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     assert.deepEqual(s.merged, ['a'])
     assert.equal(s.postMergeReview.skipped, 'no_prod_files')
     assert.equal(existsSync(calls), false)
-    assert.equal(existsSync(join(stateOf(env), 'post-merge-reviews.jsonl')), false)
+    // pmr-c0083969e332: an intentional skip is still ledgered (review_skipped), never a silent gap.
+    const { readLedger, ledgerPath } = await import('../scripts/lib/post-merge-review-ledger.mts')
+    const { records, malformed } = readLedger(ledgerPath(stateOf(env)))
+    assert.equal(malformed, 0)
+    assert.deepEqual(
+      records.map((r) => (r.kind === 'review_skipped' ? [r.kind, r.reason, r.landed] : [r.kind])),
+      [['review_skipped', 'no_prod_files', ['a']]],
+    )
   })
 })

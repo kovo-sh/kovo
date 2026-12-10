@@ -169,6 +169,8 @@ function harness(
     lockOwnerPid: () => 31337,
     redLocked: () => red,
     onBase: b => (opts.onBase?.includes(b) ? 'c'.repeat(40) : null),
+    branchHead: () => 'a'.repeat(40),
+    settleTicket: () => null,
     runMergeBatch: b => {
       ran.push(b)
       clock += 2000
@@ -240,6 +242,44 @@ describe('runFastLane', () => {
     const h = harness({ acquireLock: () => (++tries < 3 ? null : { release() {} }) })
     assert.equal(await runFastLane(['agents/a'], h.deps), 0)
     assert.equal(h.logs.filter(l => l.startsWith('FAST_LANE_WAIT')).length, 2)
+  })
+})
+
+describe('runFastLane queue tickets', () => {
+  test('settles matching tickets, skips other heads, leaves failures', async () => {
+    const H = 'a'.repeat(40)
+    const tickets = new Map<string, { sha: string; state: string; landed?: string }>([
+      ['agents/ok', { sha: H, state: 'in_flight' }],
+      ['agents/moved', { sha: 'f'.repeat(40), state: 'queued' }],
+      ['agents/base', { sha: 'c'.repeat(40), state: 'queued' }],
+      ['agents/bad', { sha: H, state: 'queued' }],
+    ])
+    const h = harness(
+      {
+        runMergeBatch: b => ({
+          status: b === 'agents/bad' ? 'CONFLICT' : 'MERGED',
+          sha: 'd'.repeat(40),
+        }),
+        settleTicket: (b, head, landedSha) => {
+          const t = tickets.get(b)
+          if (!t || t.state === 'landed') return null
+          if (t.sha === head) Object.assign(t, { state: 'landed', landed: landedSha })
+          return t.sha
+        },
+      },
+      { onBase: ['agents/base'] },
+    )
+    const order = ['agents/ok', 'agents/moved', 'agents/base', 'agents/bad']
+    assert.equal(await runFastLane(order, h.deps), 1)
+    assert.deepEqual(tickets.get('agents/ok'), { sha: H, state: 'landed', landed: 'd'.repeat(40) })
+    assert.equal(tickets.get('agents/moved')?.state, 'queued')
+    assert.ok(
+      h.logs.includes(
+        `FAST_LANE_TICKET_SKIPPED branch=agents/moved ticket=${'f'.repeat(40)} landed=${H}`,
+      ),
+    )
+    assert.equal(tickets.get('agents/base')?.state, 'landed')
+    assert.deepEqual(tickets.get('agents/bad'), { sha: H, state: 'queued' })
   })
 })
 

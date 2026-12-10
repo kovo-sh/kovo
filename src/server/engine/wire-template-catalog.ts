@@ -4,14 +4,13 @@
  * Every capture lands losslessly in the catalog's vault first (`catalog.vault`); the catalog then projects the frame
  * into a secret-scrubbed, prompt-safe `WireExemplar`: protocol headers (`Next-Action`, `x-trpc-source`,
  * `apollo-require-preflight`, `rsc`, `next-router-state-tree`, `content-type`, CSRF header presence), tenant-context
- * headers (`x-team-id`, `x-org-id`, ...), concrete body templates that KEEP real JSON types (GraphQL query +
- * variables, tRPC JSON/SuperJSON incl. `meta`, Next.js Flight arrays, REST JSON, form field names), response status,
- * and non-secret entity IDs extracted from JSON or `text/x-component` Flight responses.
+ * headers (`x-team-id`, `x-org-id`, ...), the Plane-1 protocol transport, response status, and non-secret entity IDs
+ * extracted from JSON or `text/x-component` Flight responses. Request bodies stay in the vault (never projected).
  *
  * Strict privacy invariant: NEVER stores raw cookies, Authorization headers, API keys, CSRF token values, or secrets
- * (`redact` / `redactJsonValue` / `redactSignedUrlQueryParams` plus secret-keyed field scrubbing).
+ * (`redact` / `redactSignedUrlQueryParams`).
  */
-import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
+import type { CapturedWireFrame, CapturedWireTransport } from '../core/ports/run-graph.ts'
 import {
   boundaryError,
   defaultRuntimeEnv,
@@ -30,13 +29,7 @@ import {
 } from '../core/fx/index.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import {
-  decodeProtocolRequest,
-  type GraphqlSlotInfo,
-  inspectGraphqlRequestSlots,
-} from '../protocol/operation-ir.ts'
-import {
   redact,
-  redactJsonValue,
   redactSignedUrlQueryParams,
   SENSITIVE_HTTP_HEADER_RE,
   type NamedSecret,
@@ -47,7 +40,6 @@ import {
   CapturedWireVault,
   CSRF_HEADER_NAMES,
   decodeWireResponsePayload,
-  scrubWireJsonValue,
 } from './captured-wire-vault.ts'
 import {
   extractDeepEntityIds,
@@ -68,25 +60,16 @@ export interface WireProtocolHeaders {
   readonly csrfHeaderName?: string
 }
 
-export type WireBodyKind = 'graphql' | 'trpc' | 'next_action' | 'json' | 'form' | 'text' | 'empty'
-
-export interface RedactedBodySkeleton {
-  readonly kind: WireBodyKind
-  readonly graphqlOperationName?: string
-  readonly graphqlQuery?: string
-  readonly variablesShape?: Record<string, unknown>
-  readonly jsonShape?: unknown
-  readonly formFields?: readonly string[]
-  readonly preview?: string
-}
-
 export interface WireExemplar {
   readonly origin: string
   readonly method: string
   readonly path: string
   readonly pathTemplate: string
   readonly protocolHeaders: WireProtocolHeaders
-  readonly redactedBodySkeleton: RedactedBodySkeleton | null
+  /** Plane-1 protocol transport (`CapturedWireFrame.transport`, decoded by the Operation IR). */
+  readonly transport: CapturedWireTransport
+  /** True when the captured request carried a non-empty body (the body itself stays in the Plane-1 vault). */
+  readonly hasRequestBody: boolean
   readonly responseStatus: number
   readonly extractedEntityIds: readonly DeepExtractedEntityId[]
   readonly personaLabel: string
@@ -115,8 +98,6 @@ export interface WireExemplarCaptureInput {
   readonly secrets?: readonly NamedSecret[]
 }
 
-/** GraphQL query skeleton ceiling: large enough for real fragment-heavy documents, bounded against OOM. */
-const MAX_QUERY_CHARS = 4_096 // kovo-cap: physical:WIRE_QUERY_SKELETON_OOM_GUARD
 /**
  * Keep-score weights for eviction (each above the max `exemplarRichness`, 84): covering a route no other exemplar
  * covers dominates, then a distinct auth context (persona) on that route, then a distinct status class.
@@ -139,7 +120,6 @@ const REPLAY_PROTOCOL_HEADERS: readonly string[] = Object.freeze([
   'next-router-prefetch',
   'x-requested-with',
 ])
-const GRAPHQL_OP_RE = /\b(?:query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)/
 const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 function lookupHeader(
@@ -244,15 +224,6 @@ function sanitizePath(
   }
 }
 
-/**
- * Plane-2 concrete JSON template: heuristic + registered-secret redaction (`redactJsonValue`) and secret-keyed field
- * scrubbing, while real numbers, booleans, nulls, full arrays and SuperJSON `meta` keep their values and types (a
- * schema-validated replay of tRPC / GraphQL / Next.js Flight never sees `"<number>"` placeholders).
- */
-export function redactWireJson(node: unknown, secrets: readonly NamedSecret[] = []): unknown {
-  return scrubWireJsonValue(redactJsonValue(node, secrets)).value
-}
-
 function jsonEnvelope(raw: string): Result<string, KovoBoundaryError> {
   const trimmed = raw.trim()
   return trimmed && (trimmed[0] === '{' || trimmed[0] === '[')
@@ -270,128 +241,6 @@ function parseWireJson(raw: string): Result<unknown, KovoBoundaryError> {
   )
 }
 
-function tryParseJson(raw: string): unknown {
-  return unwrapOr(parseWireJson(raw), undefined)
-}
-
-function parseFormFields(body: string, contentType: string): string[] {
-  const fields = new Set<string>()
-  if (contentType.includes('application/x-www-form-urlencoded')) {
-    try {
-      const params = new URLSearchParams(body.slice(0, MAX_PARSE_BYTES))
-      for (const key of params.keys()) {
-        if (fields.size >= 32) break
-        if (key.trim()) fields.add(key.trim().slice(0, 64))
-      }
-    } catch {
-      /* ignore malformed form */
-    }
-    return [...fields]
-  }
-  if (contentType.includes('multipart/form-data')) {
-    const nameRe = /\bname="([^"]{1,64})"/g // `\b`: never the `filename="..."` value
-    for (const m of body.slice(0, MAX_PARSE_BYTES).matchAll(nameRe)) {
-      if (fields.size >= 32) break
-      if (m[1]) fields.add(m[1])
-    }
-    return [...fields]
-  }
-  return []
-}
-
-/** Request facts the Operation IR needs to pick the transport (raw headers keep the multipart boundary). */
-export interface SkeletonWireContext {
-  readonly method?: string
-  readonly requestHeaders?: Readonly<Record<string, string>>
-}
-
-function graphqlSkeleton(
-  slot: GraphqlSlotInfo,
-  envelope: unknown,
-  args: Readonly<Record<string, unknown>>,
-  isBatch: boolean,
-  secrets: readonly NamedSecret[],
-): RedactedBodySkeleton {
-  const env: Record<string, unknown> =
-    envelope && typeof envelope === 'object' && !Array.isArray(envelope) ? { ...envelope } : {}
-  const redactedQuery = redact(String(env.query ?? slot.normalizedQuery ?? ''), secrets)
-    .trim()
-    .slice(0, MAX_QUERY_CHARS)
-  const named = typeof env.operationName === 'string' ? env.operationName.trim() : ''
-  // The IR-selected (executed) operation wins over the envelope / first-operation guess.
-  const op = slot.operationName ?? (named || GRAPHQL_OP_RE.exec(redactedQuery)?.[1])
-  // IR args are the first slot's variables (`0.`-prefixed in a batch).
-  const vars = Object.entries(args).flatMap(([k, v]) =>
-    !isBatch ? [[k, v] as const] : k.startsWith('0.') ? [[k.slice(2), v] as const] : [],
-  )
-  const variablesShape =
-    vars.length > 0
-      ? (redactWireJson(Object.fromEntries(vars), secrets) as Record<string, unknown>)
-      : undefined
-  return {
-    kind: 'graphql',
-    ...(op ? { graphqlOperationName: op } : {}),
-    graphqlQuery: redactedQuery,
-    ...(variablesShape ? { variablesShape } : {}),
-  }
-}
-
-/**
- * Build a secret-redacted request body skeleton preserving protocol structure. `kind` is THE Operation IR transport
- * (`decodeProtocolRequest`): GraphQL / tRPC / Next-Action keep their shape, every other transport is JSON / form / text.
- */
-export function buildRedactedBodySkeleton(
-  rawBody: string | undefined,
-  path: string,
-  protocolHeaders: WireProtocolHeaders,
-  secrets: readonly NamedSecret[] = [],
-  wire: SkeletonWireContext = {},
-): RedactedBodySkeleton | null {
-  const body = (rawBody ?? '').slice(0, MAX_PARSE_BYTES)
-  const contentType = (protocolHeaders.contentType ?? '').toLowerCase()
-  const headers = wire.requestHeaders ?? {
-    ...(protocolHeaders.contentType ? { 'content-type': protocolHeaders.contentType } : {}),
-    ...(protocolHeaders.nextAction ? { 'next-action': protocolHeaders.nextAction } : {}),
-  }
-  const req = { method: wire.method ?? (body.trim() ? 'POST' : 'GET'), path, headers, body }
-  const decoded = decodeProtocolRequest(req)
-  const parsed = body.trim() ? tryParseJson(body) : undefined
-  if (decoded.transport === 'graphql') {
-    const slot = inspectGraphqlRequestSlots(req)?.[0]
-    if (slot) {
-      // JSON envelope (first batch slot) or GET `?query=`; multipart / raw-document bodies use the IR-normalized query.
-      const query = new URLSearchParams((path.split('#')[0] ?? '').split('?')[1] ?? '')
-      const envelope = body.trim()
-        ? Array.isArray(parsed)
-          ? parsed[0]
-          : parsed
-        : Object.fromEntries(query)
-      return graphqlSkeleton(slot, envelope, decoded.args, decoded.isBatch === true, secrets)
-    }
-  }
-  if (!body.trim()) return null
-  if (decoded.transport === 'next-action') {
-    if (parsed !== undefined)
-      return { kind: 'next_action', jsonShape: redactWireJson(parsed, secrets) }
-    return { kind: 'next_action', preview: redact(body.trim(), secrets).slice(0, 240) }
-  }
-  if (parsed !== undefined) {
-    const kind = decoded.transport === 'trpc' ? 'trpc' : 'json'
-    return { kind, jsonShape: redactWireJson(parsed, secrets) }
-  }
-
-  // Form URL-encoded / multipart body (field names only, never raw secret values).
-  if (
-    contentType.includes('application/x-www-form-urlencoded') ||
-    contentType.includes('multipart/form-data')
-  ) {
-    const formFields = parseFormFields(body, contentType)
-    return { kind: 'form', formFields }
-  }
-
-  return { kind: 'text', preview: redact(body.trim(), secrets).slice(0, 200) }
-}
-
 /** Result-typed response decode: JSON, or Next.js Flight when the frame was served as `text/x-component`. */
 function decodeExemplarResponse(frame: CapturedWireFrame): Result<unknown, KovoBoundaryError> {
   if (!frame.rawResponseBody) return err(boundaryError('invalid_envelope', 'empty response body'))
@@ -407,8 +256,8 @@ function decodeExemplarResponse(frame: CapturedWireFrame): Result<unknown, KovoB
 }
 
 /**
- * Plane-2 projection of a Plane-1 frame: heuristic-redacted path, protocol + tenant headers, concrete body template,
- * and entity IDs from the JSON or Next.js Flight (`text/x-component`) response.
+ * Plane-2 projection of a Plane-1 frame: heuristic-redacted path, protocol + tenant headers, transport, and entity IDs
+ * from the JSON or Next.js Flight (`text/x-component`) response.
  */
 export function projectWireExemplar(
   frame: CapturedWireFrame,
@@ -424,13 +273,6 @@ export function projectWireExemplar(
   }
   const tenantHeaders = extractTenantContextHeaders(frame.requestHeaders, secrets)
   const requestHeaders = extractReplayHeaders(frame.requestHeaders, secrets)
-  const redactedBodySkeleton = buildRedactedBodySkeleton(
-    frame.rawRequestBody ?? undefined,
-    path,
-    protocolHeaders,
-    secrets,
-    { method: frame.method, requestHeaders: frame.requestHeaders },
-  )
   const extractedEntityIds = unwrapOr(
     mapResult(decodeExemplarResponse(frame), payload =>
       extractDeepEntityIds(payload, { path: pathTemplate, secrets }),
@@ -443,7 +285,8 @@ export function projectWireExemplar(
     path,
     pathTemplate,
     protocolHeaders,
-    redactedBodySkeleton,
+    transport: frame.transport,
+    hasRequestBody: Boolean(frame.rawRequestBody?.trim()),
     responseStatus: frame.status,
     extractedEntityIds,
     personaLabel: frame.persona,
@@ -459,10 +302,10 @@ function exemplarRichness(ex: WireExemplar): number {
   let score = 0
   if (ex.responseStatus >= 200 && ex.responseStatus < 300) score += 20
   if (ex.protocolHeaders.nextAction) score += 15
-  if (ex.protocolHeaders.xTrpcSource || ex.redactedBodySkeleton?.kind === 'trpc') score += 12
-  if (ex.redactedBodySkeleton?.kind === 'graphql') score += 12
+  if (ex.protocolHeaders.xTrpcSource || (ex.transport === 'trpc' && ex.hasRequestBody)) score += 12
+  if (ex.transport === 'graphql') score += 12
   if (ex.protocolHeaders.hasCsrfToken) score += 4
-  if (ex.redactedBodySkeleton) score += 6
+  if (ex.hasRequestBody || ex.transport === 'graphql') score += 6
   if (MUTATING_METHODS.has(ex.method)) score += 5
   score += Math.min(10, ex.extractedEntityIds.length * 2)
   return score

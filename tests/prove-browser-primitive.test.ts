@@ -166,11 +166,7 @@ function driver(stats: DriverStats): BrowserHandle {
       stats.inFlight -= 1
     }
   }
-  return {
-    visitPage,
-    visitPages: async (reqs, grant, signal) =>
-      Promise.all(reqs.map(r => visitPage(r, grant, signal))),
-  } as BrowserHandle
+  return { visitPage } as BrowserHandle
 }
 
 function harness(maxConcurrent = 2, signal?: AbortSignal) {

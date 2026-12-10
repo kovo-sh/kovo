@@ -326,6 +326,27 @@ export async function executeHttpFault(
   }
 }
 
+/**
+ * `true` for an L1 fault the product must NOT retry on the same profile: a hard, non-retryable provider failure (the
+ * quota body). A sole-profile session that draws one ends its conversation; every other L1 fault is retried.
+ */
+export function isHardNonRetryableHttpFault(fault: HttpFault): boolean {
+  switch (fault.kind) {
+    case 'http_429_quota':
+      return true
+    case 'http_429':
+    case 'http_400_reasoning':
+    case 'http_5xx':
+    case 'non_sse_200':
+    case 'ttfb_stall':
+      return false
+    default: {
+      const unhandled: never = fault
+      throw new Error(`unhandled HttpFault ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
 export interface SseWriteResult {
   readonly frames: number
   readonly completed: boolean

@@ -32,6 +32,7 @@ import {
   type OriginRole,
 } from '../../core/scope/policy.ts'
 import type { ApprovalRequest, Run } from '../store-session.ts'
+import { StaleApprovalScopeError } from './runs-approval-decisions.ts'
 import { RunsExchangesRepository } from './runs-exchanges.ts'
 
 export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
@@ -438,14 +439,9 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
     const existingPersona = existing.personaHandle?.trim() || null
     let updated = existing
     if (existing.status === 'pending') {
-      if (existing.scopeRevision !== currentRun.scopeRevision) {
-        this.session.db
-          .update(tables.approvalRequests)
-          .set({ status: 'canceled', decidedAt: now })
-          .where(eq(tables.approvalRequests.id, existing.id))
-          .run()
-        throw new Error('Scope changed before this approval could be decided.')
-      }
+      // Callers wrap the outermost tx in `commitStaleApprovalCancelOnThrow`, which commits the cancel.
+      if (existing.scopeRevision !== currentRun.scopeRevision)
+        throw new StaleApprovalScopeError(currentRun.id, existing.id)
       const scopeNote =
         mode === 'prefix'
           ? `Approved by operator with prefix pattern ${existing.method.toUpperCase()} ${opts.prefixPattern}.`

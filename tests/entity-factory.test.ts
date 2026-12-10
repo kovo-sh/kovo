@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
-import type { CanaryDagNode, WorldSetupRequest, WorldSetupResponse } from '../src/server/engine/engine-types.ts'
-import { getRunCanaryRegistry, MAX_ECHO_LEAVES, RunCanaryRegistry, WORLD_SEED_PLAN_ID } from '../src/server/engine/entity-factory.ts'
+import type { WorldSetupRequest, WorldSetupResponse } from '../src/server/engine/engine-types.ts'
+import { getRunCanaryRegistry, MAX_ECHO_LEAVES, RunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
@@ -10,7 +10,7 @@ import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 const ORIGIN = 'http://app.test'
 const VICTIM = 'org-a:owner'
 const ATTACKER = 'org-b:owner'
-/** Random field names: proves the factory has zero field-name heuristics (no `name|title|email|slug` dictionary). */
+/** Random payload field names: zero field-name heuristics for slot choice (no `name|title|email|slug` dictionary). */
 const rk = (): string => `k${randomBytes(4).toString('hex')}`
 const rid = (p: string): string => `${p}${randomBytes(5).toString('hex')}1`
 
@@ -18,7 +18,9 @@ interface Row { readonly id: string; readonly owner: string; readonly fields: Re
 
 /** In-memory app with randomized nested field names, an enum-validated leaf, and a parent FK ownership check. */
 function makeApp() {
-  const f = { pOuter: rk(), pLabel: rk(), pId: rk(), cOuter: rk(), cMode: rk(), cLabel: rk(), cParent: rk(), cId: rk(), cWrap: rk(), owner: rk() }
+  const f = {
+    pOuter: rk(), pLabel: rk(), pId: 'id', cOuter: rk(), cMode: rk(), cLabel: rk(), cParent: rk(), cId: 'id', cWrap: rk(), owner: rk(),
+  }
   const hangars = new Map<string, Row>(), gadgets = new Map<string, Row>(), notes = new Map<string, Row>()
   const sent: WorldSetupRequest[] = []
   let seq = 0
@@ -106,9 +108,8 @@ function seedVictimWorld(app: ReturnType<typeof makeApp>) {
 test('C11 factory: randomized nested field names + parent FK recursion bind the reflection-probed canary slot', async () => {
   const app = makeApp(), { catalog, ledger, victimHangar } = seedVictimWorld(app)
   const registry = new RunCanaryRegistry('run-fk')
-  const factory = registry.createFactory({ ledger, catalog, transport: app.transport, allowedOrigins: [ORIGIN] })
-  assert.equal(factory.learnFromCatalog(), 2)
-  assert.equal(factory.isAttested('gadget'), false)
+  const factory = registry.createFactory({ ledger, transport: app.transport, allowedOrigins: [ORIGIN] })
+  assert.equal(factory.learnFromVault(catalog.vault), 2)
 
   const out = await factory.mintAndBind(ATTACKER, 'gadgets', 'victim_seed', 'plan-1')
   assert.ok(out.ok, `mint failed: ${JSON.stringify(out)}`)
@@ -126,20 +127,17 @@ test('C11 factory: randomized nested field names + parent FK recursion bind the 
   assert.equal(h.createHasEchoJson, true)
   assert.deepEqual([h.scope, h.planId, h.persona, h.tenant, h.purpose, h.entityKind], ['proof_plan', 'plan-1', ATTACKER, 'org-b', 'victim_seed', 'gadget'])
   assert.ok(Object.isFrozen(h))
-  // Requests: hangar (1, single slot) + gadget multi-slot probe (400) + label leaf (201): value-shape ranking tries the
-  // free-text label before the closed-set enum leaf, so the rejected enum slot costs no per-leaf send.
-  assert.equal(out.requests, 3)
+  // Requests: hangar (1) + gadget (1): the vault recipe hints the echoed label slot, so the enum leaf is never probed.
+  assert.equal(out.requests, 2)
   assert.ok(out.requests <= MAX_ECHO_LEAVES)
   assert.ok(ledger.query({ ownerPersona: ATTACKER, entityKind: 'hangar' }).some(e => e.resourceId === parentId && e.scope === 'proof_plan'))
   assert.ok(ledger.query({ ownerPersona: ATTACKER, entityKind: 'gadget' }).some(e => e.canaryMarker === h.canary))
 
   // Attested slot + attacker-owned parent => exactly one send next time.
-  assert.equal(factory.isAttested('gadget'), true)
   const again = await factory.mintAndBind(ATTACKER, 'gadget', 'control', 'plan-1')
   assert.ok(again.ok)
   assert.equal(again.requests, 1)
   assert.equal(app.gadgets.get(again.handle.entityId)?.fields[app.f.cParent], parentId)
-  assert.equal(registry.scopedLedger('plan-1').handles.length, 3) // hangar parent + 2 gadgets
   assert.ok(app.sent.every(r => r.arm === 'setup' && r.origin === ORIGIN))
 })
 
@@ -148,7 +146,11 @@ test('C11 factory: parent FK cycle guard and out-of-scope origins fail closed wi
   const factory = new RunCanaryRegistry('run-cycle').createFactory({ ledger, transport: app.transport, allowedOrigins: [ORIGIN] })
   ledger.record({ resourceId: 'wq1a2b3c4d', entityKind: 'widget', ownerPersona: VICTIM, tenant: 'org-a', role: 'owner', fieldName: rk(), mintSource: 'browser' })
   const selfRef = { entityKind: 'widget', origin: ORIGIN, method: 'POST', path: '/api/widgets', bodyTemplate: { [rk()]: 'wq1a2b3c4d', [rk()]: 'text' }, source: 'explicit' as const }
-  factory.learnObservedCreate({ origin: ORIGIN, method: 'POST', path: '/api/widgets', status: 201, requestBody: JSON.stringify(selfRef.bodyTemplate) })
+  assert.equal(factory.learnFromExchanges([{
+    exchangeId: 'ex-w', origin: ORIGIN, method: 'POST', pathAndQuery: '/api/widgets', status: 201, actor: VICTIM,
+    requestHeaders: { 'content-type': 'application/json' }, rawRequestBody: JSON.stringify(selfRef.bodyTemplate),
+    responseHeaders: { 'content-type': 'application/json' }, rawResponseBody: JSON.stringify({ id: 'wq9z8y7x6w' }),
+  }]), 1)
   const cyc = await factory.mintAndBind(ATTACKER, selfRef, 'victim_seed', 'p')
   assert.deepEqual([cyc.ok, !cyc.ok && cyc.reasonCode], [false, 'parent_fk_cycle'])
   const off = await factory.mintAndBind(ATTACKER, { ...selfRef, origin: 'http://evil.test' }, 'victim_seed', 'p')
@@ -197,57 +199,6 @@ test('C11 factory: 2xx JSON without echo is attested by a separate readback exch
   assert.equal(app.notes.get(out.handle.entityId)?.fields[app.f.pLabel], out.handle.canary)
 })
 
-test('C11 factory: harvestBaselinePair returns an isolated, frozen, plan-scoped BaselineHandle', async () => {
-  const app = makeApp(), { catalog, ledger } = seedVictimWorld(app)
-  const registry = new RunCanaryRegistry('run-bl')
-  const factory = registry.createFactory({ ledger, catalog, transport: app.transport, allowedOrigins: [ORIGIN] })
-  factory.learnFromCatalog()
-  assert.ok((await factory.mintAndBind(ATTACKER, 'gadget', 'attacker_mutation', 'plan-x')).ok)
-  const victimGadget = [...app.gadgets.values()].find(g => g.owner === VICTIM)!
-  const listOp = { origin: ORIGIN, method: 'GET', path: '/api/gadgets' }
-  const a = await factory.harvestBaselinePair(VICTIM, ATTACKER, listOp, 'plan-A')
-  const b = await factory.harvestBaselinePair(VICTIM, ATTACKER, listOp, 'plan-B')
-  assert.ok(a.ok && b.ok, JSON.stringify([a, b]))
-  assert.equal(a.baseline.victimBaselineId, victimGadget.id)
-  assert.equal(a.baseline.entityKind, 'gadget')
-  assert.notEqual(a.baseline.victimListExchangeId, a.baseline.attackerListExchangeId)
-  assert.notEqual(a.baseline, b.baseline)
-  assert.ok(Object.isFrozen(a.baseline))
-  assert.deepEqual(registry.scopedLedger('plan-A').baselines.map(x => x.victimListExchangeId), [a.baseline.victimListExchangeId])
-  assert.deepEqual(registry.scopedLedger('plan-B').baselines.map(x => x.victimListExchangeId), [b.baseline.victimListExchangeId])
-  assert.equal(registry.scopedLedger('plan-x').baselines.length, 0)
-  const unscoped = await factory.harvestBaselinePair(VICTIM, ATTACKER, listOp)
-  assert.ok(unscoped.ok)
-  assert.equal(registry.scopedLedger(WORLD_SEED_PLAN_ID).baselines.length, 0)
-  const denied = await factory.harvestBaselinePair(VICTIM, ATTACKER, { ...listOp, origin: 'http://evil.test' }, 'plan-A')
-  assert.deepEqual(denied, { ok: false, reasonCode: 'origin_out_of_scope' })
-})
-
-test('C11 registry: Stage 0.5 world_seed handles never shadow a plan baseline read unless explicitly referenced', () => {
-  const registry = new RunCanaryRegistry('run-ws')
-  const shared = 'gq9f8e7d6c'
-  const node: CanaryDagNode = {
-    nodeId: 'wbn_org-a_gadget_1', entity: 'gadgets', parentNodeId: null, depth: 0, tenantId: 'org-a', ownerPrincipalId: VICTIM,
-    resourceId: shared, canary: `seed kovo_tc_${'ab'.repeat(16)}`, tenancyCanary: `kovo_tc_${'ab'.repeat(16)}`,
-    createdExchangeId: 'ex-c', attestExchangeId: 'ex-r', scope: 'world_seed',
-  }
-  assert.equal(registry.registerWorldSeeds([node]), 1)
-  assert.equal(registry.registerWorldSeeds([node]), 0, 'canary re-bind fails closed')
-  registry.registerBaseline('plan-1', { victimListExchangeId: 'ex-v', attackerListExchangeId: 'ex-a', victimBaselineId: shared, entityKind: 'gadget' })
-  assert.equal(registry.lookup('plan-1', shared), undefined)
-  assert.equal(registry.lookup('plan-1', node.tenancyCanary), undefined)
-  assert.equal(registry.scopedLedger('plan-1').handles.length, 0)
-  assert.equal(registry.scopedLedger('plan-1').baselines[0]?.victimBaselineId, shared)
-  assert.equal(registry.referenceWorldSeed('plan-1', 'kovo_tc_unknown'), false)
-  assert.equal(registry.referenceWorldSeed('plan-1', node.tenancyCanary), true)
-  const seen = registry.lookup('plan-1', shared)
-  assert.deepEqual([seen?.scope, seen?.planId, seen?.anchorExchangeId, seen?.createExchangeId, seen?.readbackExchangeId, seen?.entityKind], ['world_seed', WORLD_SEED_PLAN_ID, 'ex-c', 'ex-c', 'ex-r', 'gadget'])
-  assert.equal(registry.lookup('plan-2', shared), undefined, 'references are per plan')
-  // A proof_plan handle never resolves inside another plan.
-  assert.ok(registry.register({ ...seen!, canary: 'kovo_tc_p1', scope: 'proof_plan', planId: 'plan-1', entityId: 'gq1x' }))
-  assert.equal(registry.lookup('plan-2', 'gq1x'), undefined)
-})
-
 test('C11 registry: run-scoped via registerRunDisposer (no cross-run bleed)', () => {
   const r1 = getRunCanaryRegistry('run-dispose-1'), r2 = getRunCanaryRegistry('run-dispose-2')
   assert.equal(getRunCanaryRegistry('run-dispose-1'), r1)
@@ -275,5 +226,4 @@ test('C11 factory: Flash mintSpec is an untrusted hint cached only after live at
   assert.equal(r2.requests, 1)
   assert.equal(app.gadgets.get(r2.handle.entityId)?.fields[app.f.cLabel], r2.handle.canary)
   assert.equal(factory.recipeFor('gadget')?.source, 'flash_mint_spec')
-  assert.equal(factory.isAttested('gadget'), true)
 })

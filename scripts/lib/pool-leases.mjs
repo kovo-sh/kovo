@@ -335,12 +335,12 @@ export function withContainerReservations(nodes, leases, now = Date.now()) {
   })
 }
 
-function newLease(ledger, decision, spec, now) {
+function newLease(ledger, decision, spec, now, callerKind) {
   const { node } = decision
   if (!node || typeof node !== 'string') throw new Error('pool-leases: node is required')
   const ttlMs = Number(spec.ttlMs)
   if (!(ttlMs > 0)) throw new Error('pool-leases: ttlMs must be > 0')
-  const jobKind = spec.jobKind ?? 'generic'
+  const jobKind = requireJobKind(spec.jobKind ?? callerKind)
   const pid = Number.isInteger(spec.pid) && spec.pid > 0 ? spec.pid : process.pid
   const lease = {
     id: `pl-${now.toString(36)}-${randomBytes(6).toString('hex')}`,
@@ -385,6 +385,14 @@ export function releasePlacementLease(id, opts = {}) {
  * wait a polling placer (oss-fleet-split, warm-farm placement) paid. Bounded by the job-kind catalog.
  */
 const waitingSince = new Map()
+
+/** Every lease and `place` event names a known job kind: a missing / unknown kind is a hard error, never `generic`. */
+function requireJobKind(kind) {
+  if (typeof kind === 'string' && Object.hasOwn(JOB_PROFILES, kind)) return kind
+  throw new TypeError(
+    `pool-leases: placement needs a known jobKind (got ${JSON.stringify(kind ?? null)})`,
+  )
+}
 const MAX_WAITING_KINDS = 64
 
 function journalPlacement({ decision, rec, jobKind, now, env }) {
@@ -396,6 +404,7 @@ function journalPlacement({ decision, rec, jobKind, now, env }) {
     return
   }
   if (decision?.action !== 'place') return
+  requireJobKind(kind)
   const since = waitingSince.get(key) ?? now
   waitingSince.delete(key)
   const ev = { type: 'place', ts: now, node: decision.node, jobKind: kind, leased: !!rec }
@@ -441,13 +450,23 @@ export function transactPlacement({ select, lease, jobKind, journal = true, ...o
         lease: null,
         activeLeases: 0,
       }
-    : selectAndRecord(o, { select, lease })
+    : selectAndRecord(o, { select, lease, jobKind })
+  // A disabled ledger records nothing: the kind still comes from the caller or its lease spec (never dropped).
+  const kind =
+    jobKind ??
+    (o.off && res.decision?.action === 'place' ? lease?.(res.decision)?.jobKind : undefined)
   if (journal)
-    journalPlacement({ decision: res.decision, rec: res.lease, jobKind, now: o.now, env: o.env })
+    journalPlacement({
+      decision: res.decision,
+      rec: res.lease,
+      jobKind: kind,
+      now: o.now,
+      env: o.env,
+    })
   return res
 }
 
-function selectAndRecord(o, { select, lease }) {
+function selectAndRecord(o, { select, lease, jobKind }) {
   return transact(o, ledger => {
     const leases = ledger.leases.map(l => ({ ...l }))
     const decision = select({
@@ -456,7 +475,7 @@ function selectAndRecord(o, { select, lease }) {
       leases,
     })
     const spec = decision?.action === 'place' && lease ? lease(decision) : null
-    const rec = spec ? newLease(ledger, decision, spec, o.now) : null
+    const rec = spec ? newLease(ledger, decision, spec, o.now, jobKind) : null
     return { dirty: !!rec, value: { decision, lease: rec, activeLeases: leases.length } }
   })
 }

@@ -8,8 +8,8 @@
  *     signatures, no unhandled 5xx) — both fresh sessions with distinct nonces under `doubleReplay`;
  *   - attempt 1 must carry a host-confirmed composite (and attempt 2 too under `doubleReplay`), the
  *     deepest confirmed composite per attempt is chosen, and under `doubleReplay` both chosen composites
- *     must agree on chain identity (chain id, terminal class, hop count, terminal endpoint, oracle family)
- *     or the verdict fails closed with `transcript_mismatch`.
+ *     must agree on chain identity (chain id, terminal class, hop count, non-empty terminal endpoint, oracle
+ *     family) or the verdict fails closed with `transcript_mismatch`.
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
@@ -18,10 +18,11 @@ import type {
   CompositeProofReceipt,
   CompositeReceiptVerification,
 } from '../../composite-receipt.ts'
-import type { VerifyVerdict } from './script-replay.ts'
-
-/** Missing-evidence marker the verify runner records on any attempt that hit an unhandled 5xx. */
-const SERVER_ERROR_MISSING_EVIDENCE = 'non_5xx_clean_response'
+import {
+  SERVER_ERROR_MISSING_EVIDENCE,
+  SERVER_ERROR_REJECTED_BY,
+  type VerifyVerdict,
+} from './script-replay.ts'
 
 export interface V8CompositeProofBundle {
   receipt: CompositeProofReceipt
@@ -70,6 +71,8 @@ export function compositeProofsAgreeAcrossAttempts(
     c2.receipt.terminalImpact.oracleFamily ??
     ''
   ).trim()
+  // Two composites with no resolvable terminal endpoint never agree (`'' === ''` is not chain identity).
+  if (!endpoint1 || !endpoint2) return false
   return (
     chainId1 === chainId2 &&
     class1 === class2 &&
@@ -148,7 +151,7 @@ export function evaluateCompositeScriptVerdict(
       !r.nonceMismatch &&
       r.exitCode === 0 &&
       r.signaturesValid === true &&
-      r.rejectedBy !== 'server_error' &&
+      r.rejectedBy !== SERVER_ERROR_REJECTED_BY &&
       r.rejectedBy !== 'execution' &&
       r.rejectedBy !== 'nonce' &&
       !(

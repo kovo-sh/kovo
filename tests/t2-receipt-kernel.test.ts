@@ -40,11 +40,9 @@ import {
   MAX_REPLAY_REGEX_HAYSTACK_LENGTH,
   MAX_REPLAY_REGEX_PATTERN_LENGTH,
   isSafeRegexPattern,
-  retestReplaySpec,
   safeRegexTest,
-  verifyReplaySpec,
-  type ReplayVerificationResult,
-} from '../src/server/verify/replay/replay-verifier.ts'
+} from '../src/server/proof-receipt.ts'
+import { retestReplaySpec, verifyReplaySpec, type ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 

@@ -25,7 +25,7 @@ export {
 export { isSafeMetadataPath, scanSecretHeaders, scanSecrets, sha256Prefix } from './core/redact/redact-scan.ts'
 export { type PiiRedactionOptions, redactPii, redactZdr, redactZdrJsonValue } from './core/redact/redact-pii.ts'
 export {
-  isSensitiveExportKey, redactExportText, type RedactionPolicy, splitForRedaction,
+  redactExportText, type RedactionPolicy, splitForRedaction,
 } from './core/redact/redact-export.ts'
 export { scrubSensitiveSubtree } from './core/redact/redact-heuristic.ts'
 

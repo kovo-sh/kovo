@@ -391,6 +391,49 @@ const BOUNDARY_REASONS: Readonly<Record<BoundaryCode, string>> = Object.freeze({
 })
 
 const okPlane = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_PLANE_CHARS
+/** Decode layers searched for an encoded secret echo; a plane still decoding past this depth fails closed (echo). */
+const MAX_PLANE_DECODE_DEPTH = 4
+const PLANE_ESCAPE_RE =
+  /%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});?|&#(\d{1,7});?/gi
+/** Shortest base64 run that can carry the 16 raw secret bytes; hex runs carry >= 16 bytes. */
+const BASE64_RUN_RE = /[A-Za-z0-9+/_-]{22,}/g
+const HEX_RUN_RE = /[0-9a-f]{32,}/gi
+/** Line breaks (raw or JSON-escaped) that wrap an encoded run (MIME / PEM style). */
+const RUN_BREAK_RE = /\\[nr]|\s+/g
+
+/**
+ * One decode layer: character escapes (URL / JSON / C / XML), then every unwrapped base64 / hex run as latin1 bytes at
+ * every alignment offset (a run absorbs adjacent `/`, `-`, or hex characters, e.g. a path prefix).
+ */
+function decodeLayer(s: string): string[] {
+  const unescaped = s.replace(PLANE_ESCAPE_RE, (m, ...g: (string | undefined)[]) => {
+    const hex = g.slice(0, 4).find(x => x !== undefined)
+    const code = hex !== undefined ? parseInt(hex, 16) : Number(g[4])
+    return code <= 0x10ffff ? String.fromCodePoint(code) : m
+  })
+  const unwrapped = s.replace(RUN_BREAK_RE, '')
+  const runs = (re: RegExp, enc: 'base64' | 'hex', align: number): string[] =>
+    (unwrapped.match(re) ?? []).flatMap(r =>
+      Array.from({ length: align }, (_, k) => Buffer.from(r.slice(k), enc).toString('latin1')),
+    )
+  return [unescaped, ...runs(BASE64_RUN_RE, 'base64', 4), ...runs(HEX_RUN_RE, 'hex', 2)]
+}
+
+/** The secret (text or raw bytes) in a plane or any decoded view of it; undecodable within the depth = echo. */
+function planeEchoes(plane: string, secret: string): boolean {
+  const seen = new Set<string>()
+  let frontier = [plane]
+  for (let depth = 0; frontier.length > 0; depth++) {
+    if (depth > MAX_PLANE_DECODE_DEPTH) return true
+    for (const v of frontier) {
+      const bytesHex = Buffer.from(v, 'latin1').toString('hex')
+      if (v.toLowerCase().includes(secret) || bytesHex.includes(secret)) return true
+      seen.add(v)
+    }
+    frontier = [...new Set(frontier.flatMap(decodeLayer))].filter(v => !seen.has(v))
+  }
+  return false
+}
 const sha256Hex = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 
 /** Run-bound HTTP(S) broker receipt of `kind`, attested by a sha256 digest, not the inert control's token. */
@@ -453,8 +496,7 @@ function readbackTier(
     b.controlResponseBody,
     after?.requestText ?? '',
   ]
-  if (planes.some(x => x.toLowerCase().includes(secret)))
-    return { code: 'oob_readback_echo_not_isolated' }
+  if (planes.some(x => planeEchoes(x, secret))) return { code: 'oob_readback_echo_not_isolated' }
   const echoes = (body: string): boolean => body.toLowerCase().includes(secret)
   if (at <= p.endedAtMs && echoes(b.probeResponseBody))
     return { code: 'ok', tier: 'response_secret_readback' }

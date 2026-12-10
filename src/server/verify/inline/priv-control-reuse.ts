@@ -13,15 +13,15 @@ import { randomBytes } from 'node:crypto'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../adjudicator/v11-claim-adjudicator.ts'
+import { norm } from './live-tenancy-baseline-helpers.ts'
 
-const norm = (s: string | null | undefined): string => (typeof s === 'string' ? s.trim().toLowerCase() : '')
 /** Status codes a replayed create returns when it collides with the probe's just-created unique row. */
 const UNIQUE_CONFLICT_STATUSES: ReadonlySet<number> = new Set([400, 409, 422])
 const UNIQUE_FIELD_KEYS: ReadonlySet<string> = new Set(['email', 'emailaddress', 'username', 'login', 'handle', 'slug', 'name'])
 const HOST_MARKER_RE = /kovo_(?:rb|tc|canary)_/
-const DELETE_OP_RE = /(?:^|[._/-])(?:delete|remove|destroy|purge)(?:$|[._/-])/i
+export const DELETE_OP_RE = /(?:^|[._/-])(?:delete|remove|destroy|purge)(?:$|[._/-])/i
 
-export interface ReusablePrivilegedControlQuery {
+interface ReusablePrivilegedControlQuery {
   readonly factLog: HostFactLog; readonly termFact: HostExchangeFact; readonly termDecoded: DecodedRequest
   /** Normalized handles of higher-ranked same-tenant peers (the only personas that may supply a privileged control). */
   readonly peerHandles: ReadonlySet<string>

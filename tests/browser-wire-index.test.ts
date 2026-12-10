@@ -189,7 +189,6 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
               consoleMessages: [],
             } as unknown as BrowserVisitResult
           },
-          visitPages: async () => [],
         },
         close: async () => undefined,
       }),

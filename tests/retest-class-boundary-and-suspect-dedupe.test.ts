@@ -3,17 +3,14 @@
  *
  * - Retest class resolution goes through the canonical taxonomy (underscore-joined IDs included); an unresolved
  *   class still reaches the target-gone gate and fails closed.
- * - Source-audit suspect planning deduplicates by `fact.id`, never by the truncated display title.
  * - The unwired pause-aware `ActiveClock` is gone: run duration is the single wall-clock path.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
-import { planDeferredCodeAuditSuspects } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { resolveRetestClassBoundary } from '../src/server/retest-class-boundary.ts'
 import { assessRetestHealth, buildAgentScriptRetestInputs } from '../src/server/retest-health.ts'
-import type { Fact, Run, Store } from '../src/server/store.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -105,61 +102,6 @@ describe('retest class boundary resolves through the canonical taxonomy', () => 
 
   test('resolved non-boundary class keeps the target-gone gate off', () => {
     assert.equal(assessFor('sqli').inputs.baseline.accessBoundary, false)
-  })
-})
-
-describe('source-audit suspect planning dedupes strictly by fact id', () => {
-  const sharedRoute = `/api/v1/${'x'.repeat(100)}`
-  const suspect = (id: string, file: string, routeOrAction: string): Fact =>
-    ({
-      id,
-      runId: 'run_da2',
-      origin: ORIGIN,
-      kind: 'note',
-      summary: `Suspect ${id}`,
-      tainted: false,
-      createdAt: 1,
-      data: {
-        subkind: 'code_audit_suspect',
-        file,
-        line: 10,
-        routeOrAction,
-        authCheck: 'missing',
-        ownershipCheck: 'missing',
-      },
-    }) as unknown as Fact
-  const run = {
-    id: 'run_da2',
-    goalRevision: 1,
-    approved: ['cand_1'],
-    candidates: [{ id: 'cand_1', origin: ORIGIN }],
-  } as unknown as Run
-  const storage = { listChainSteps: () => [] } as unknown as Store
-
-  test('distinct facts sharing a truncated 90-char title are both planned', () => {
-    const a = suspect('fact_a', 'svc/a.ts', `${sharedRoute}/alpha`)
-    const b = suspect('fact_b', 'svc/b.ts', `${sharedRoute}/beta`)
-    assert.deepEqual(
-      planDeferredCodeAuditSuspects(storage, run, [a, b])
-        .map(f => f.id)
-        .sort(),
-      ['fact_a', 'fact_b'],
-    )
-  })
-
-  test('the same fact id is planned once and a step-covered fact is skipped', () => {
-    const a = suspect('fact_a', 'svc/a.ts', '/api/a')
-    assert.deepEqual(
-      planDeferredCodeAuditSuspects(storage, run, [a, a]).map(f => f.id),
-      ['fact_a'],
-    )
-    const covered = {
-      listChainSteps: () => [{ title: 'unrelated', dependsOnFactIds: ['fact_a'] }],
-    } as unknown as Store
-    assert.deepEqual(
-      planDeferredCodeAuditSuspects(covered, run, [a]).map(f => f.id),
-      [],
-    )
   })
 })
 

@@ -1,5 +1,5 @@
 /**
- * `Execution` scheduling layer: dry-streak / reinvestigation guards, dispatch funnels, stranded
+ * `Execution` scheduling layer: reinvestigation guard, open-chain hold, dispatch funnels, stranded
  * steps, OOB drain + final report, orphan reaping and worker dispatch.
  */
 import { ExecutionLanes } from './execution-lanes.ts'
@@ -7,8 +7,6 @@ import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
 import {
   DISPATCH_FUNNEL_COUNT_KEYS,
   ReinvestigationGuard,
-  countConsecutiveDrySteps,
-  diminishingReturnsDryThreshold,
   dispatchableReadySteps,
   emptyDispatchFunnel,
   isDetLeadDispatchStep,
@@ -35,28 +33,6 @@ import type { ExecActiveJob } from './exec-exchange.ts'
 type Active = ExecActiveJob
 
 export abstract class ExecutionScheduling extends ExecutionLanes {
-  /**
-   * v6: record the current dry-streak length as telemetry. A productive step resets the streak by
-   * definition, so only increases are emitted. This is deliberately **not** a halt: the planner
-   * keeps scheduling until the budget/round contract ends the investigation phase.
-   */
-  protected noteDryStreak(run: Pick<Run, 'id' | 'goalRevision'>): void {
-    const streak = countConsecutiveDrySteps(this.storage, run, this.agenticLaneAssignmentIds)
-    const previous = this.dryStreakObserved.get(run.id) ?? 0
-    if (streak <= previous) return
-    this.dryStreakObserved.set(run.id, streak)
-    this.storage.event(
-      run.id,
-      'planner.dry_streak',
-      `Observed ${streak} consecutive dry step(s); planning continues while budget and work remain.`,
-      {
-        consecutiveDrySteps: streak,
-        threshold: diminishingReturnsDryThreshold,
-        halted: false,
-      },
-    )
-  }
-
   /** Per-run reinvestigation guard (cap 2 per normalized route+class unless evidence unlocks). */
   protected reinvestigationGuardFor(runId: string): ReinvestigationGuard {
     let guard = this.reinvestigationGuards.get(runId)
@@ -68,7 +44,7 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
   }
 
   /** True when no ready/pending high-priority step (`det_lead` upgrade / chain-primitive dispatch) remains
-   * and no open chain hypothesis or deferred audit suspect holds the queue within run bounds (Lever 1).
+   * and no open chain hypothesis holds the queue within run bounds (Lever 1).
    */
   protected highPriorityQueueEmpty(run: Pick<Run, 'id' | 'goalRevision'>): boolean {
     try {
@@ -86,25 +62,9 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
         return false
       return !openChainHoldForRun(this.storage, fullRun, {
         maxDurationMs: this.runMaxDurationMs(fullRun),
-        carried: this.deterministicOnly ? null : (this.deferredAuditSuspects.get(run.id) ?? []),
       }).hold
     } catch {
       return true
-    }
-  }
-
-  /** Record a capped reinvestigation attempt as telemetry (one event per run). */
-  protected noteCappedReinvestigation(run: Pick<Run, 'id'>, key: string, attempted: number): void {
-    const guard = this.reinvestigationGuardFor(run.id)
-    try {
-      this.storage.event(
-        run.id,
-        'planner.capped_reinvestigations',
-        `Capped reinvestigation of ${key.replace('\u0000', ' ')} (attempt ${attempted + 1} > cap ${guard.cap}); no new chain primitive or parent evidence.`,
-        { routeClass: key, attempted: attempted + 1, cap: guard.cap, ...guard.snapshot() },
-      )
-    } catch {
-      /* best-effort */
     }
   }
 
@@ -191,11 +151,6 @@ export abstract class ExecutionScheduling extends ExecutionLanes {
       { ...result, promotedReceipts },
     )
     return result
-  }
-
-  /** Read-only access to the last drain result (benchmark/test report meta). */
-  getLastOobDrain(runId: string): OobDrainResult | null {
-    return this.lastOobDrain.get(runId) ?? null
   }
 
   private scheduleFinalReport(run: Run): void {

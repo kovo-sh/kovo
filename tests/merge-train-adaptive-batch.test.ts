@@ -174,6 +174,12 @@ describe('adaptive normal-lane merge-train batch size', () => {
       enqueuedAt: string
     }[]
     assert.equal(after.filter(e => e.state === 'queued').length, 64)
+    assert.ok(
+      after
+        .filter(e => e.state === 'queued')
+        .every(e => (e as { attempts?: number }).attempts === 0),
+      'a reclaimed claim refunds its attempt (never drains the re-queue budget)',
+    )
     assert.deepEqual(
       after.map(e => e.enqueuedAt).sort(),
       inFlight.map(e => e.enqueuedAt).sort(),

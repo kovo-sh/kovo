@@ -541,20 +541,3 @@ export function frameForSessionOrigin(
     storage: storage && (storage.localStorage || storage.sessionStorage) ? storage : null,
   }
 }
-
-/** Serialize a storage snapshot into a safe Playwright init script. */
-export function storageHydrationScript(storage: PersonaStorageSnapshot | null): string | null {
-  if (!storage || (!storage.localStorage && !storage.sessionStorage)) return null
-  const encode = (value: unknown) =>
-    JSON.stringify(value)
-      .replace(/</g, '\\u003c')
-      .replace(/>/g, '\\u003e')
-      .replace(/\u2028/g, '\\u2028')
-      .replace(/\u2029/g, '\\u2029')
-  const local = encode(storage.localStorage ?? {})
-  const session = encode(storage.sessionStorage ?? {})
-  return `(() => { try { const local = ${local}; const session = ${session};
-    for (const [k, v] of Object.entries(local)) window.localStorage.setItem(k, v);
-    for (const [k, v] of Object.entries(session)) window.sessionStorage.setItem(k, v);
-  } catch { /* storage may be unavailable */ } })();`
-}

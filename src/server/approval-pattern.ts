@@ -24,8 +24,8 @@ import {
   canonicalPathAndQuery,
   detectMethodOverride,
   isVerifiedReadOnlyGraphqlQuery,
-  parseStrictJsonObject,
 } from './core/scope/policy.ts'
+import { parseStrictJson } from './core/scope/policy-strict-json.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
 import { LEASE_BODY_SCAN_MAX_CHARS, scanLeaseBody } from './core/scope/lease-body-walk.ts'
 import type { LeaseBodyScanResult } from './core/scope/lease-body-walk.ts'
@@ -380,22 +380,19 @@ function isGraphqlMutationBodyForLease(
   }
   if (trimmed[0] === '{' || trimmed[0] === '[') {
     if (!/"query"\s*:|"operations"\s*:|\\u0071/i.test(trimmed)) return false
-    try {
-      const parsed = trimmed[0] === '{' ? parseStrictJsonObject(trimmed) : JSON.parse(trimmed)
-      if (!parsed) return true
-      const items = Array.isArray(parsed) ? parsed : [parsed]
-      for (const item of items) {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-        const rec = item as Record<string, unknown>
-        if (typeof rec.query === 'string') {
-          const q = rec.query.trim()
-          if (/^\s*(?:mutation|subscription)\b/i.test(q) || /\b(?:mutation|subscription)\s*(?:[A-Za-z_]\w*)?\s*[({]/i.test(q)) {
-            return true
-          }
+    // Strict for object AND array roots: a duplicate `query` key must never let the last copy mask a mutation.
+    const parsed = parseStrictJson(trimmed)
+    if (parsed === undefined) return true
+    const items = Array.isArray(parsed) ? parsed : [parsed]
+    for (const item of items) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const rec = item as Record<string, unknown>
+      if (typeof rec.query === 'string') {
+        const q = rec.query.trim()
+        if (/^\s*(?:mutation|subscription)\b/i.test(q) || /\b(?:mutation|subscription)\s*(?:[A-Za-z_]\w*)?\s*[({]/i.test(q)) {
+          return true
         }
       }
-    } catch {
-      return /"query"\s*:/i.test(trimmed)
     }
   }
   return false
@@ -411,13 +408,8 @@ function classifyJsonRpcForLease(
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
   if (contentType && !contentType.includes('json')) return 'none'
   if (!/"jsonrpc"|"\\u006a/i.test(trimmed)) return 'none'
-  let parsed: unknown
-  try {
-    parsed = trimmed[0] === '{' ? parseStrictJsonObject(trimmed) : JSON.parse(trimmed)
-    if (parsed === undefined) return 'malformed'
-  } catch {
-    return 'malformed'
-  }
+  const parsed = parseStrictJson(trimmed)
+  if (parsed === undefined) return 'malformed'
   const items = Array.isArray(parsed) ? parsed : [parsed]
   if (items.length === 0) return 'none'
   if (!items.some(item => Boolean(item && typeof item === 'object' && !Array.isArray(item) && 'jsonrpc' in (item as Record<string, unknown>)))) {
