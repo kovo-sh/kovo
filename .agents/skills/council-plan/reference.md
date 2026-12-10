@@ -89,7 +89,7 @@ Any council touching `src/server/kernel/**` MUST include this counterexample tab
 | Create-into-restricted-collection | A create landing in a collection the actor may legitimately write is not a bypass               |
 | Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a bypass nor an authorization-denial premise |
 
-Pre-include `src/server/verify/leads/reject-lattice.ts`, `src/server/verify/leads/refuted-reject-codes.ts`, `scripts/kernel-manifest.json`, and `scripts/kernel-guards-baseline.json` in every R3-05 kernel stream's initial lease.
+Pre-include `src/server/verify/leads/reject-lattice.ts`, `src/server/verify/leads/refuted-reject-codes.ts`, and `scripts/kernel-manifest.json` in every R3-05 kernel stream's initial lease.
 
 ## Step 1–5 Execution Templates
 
