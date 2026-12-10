@@ -31,13 +31,23 @@ const editedProfile: ProfileFormDefaults = {
 }
 
 test('model profile form omits blank window and prices instead of submitting 0 or a default', () => {
-  const blank = formOf({ contextWindow: '', inputCostPerMtok: '  ', cachedInputCostPerMtok: '', outputCostPerMtok: '' })
+  const blank = formOf({
+    contextWindow: '',
+    inputCostPerMtok: '  ',
+    cachedInputCostPerMtok: '',
+    outputCostPerMtok: '',
+  })
   assert.deepEqual(readAutoLimitFields(blank), {})
   assert.deepEqual(readAutoLimitFields(formOf({})), {})
 })
 
 test('model profile form keeps operator-entered window and prices, including an explicit 0', () => {
-  const filled = formOf({ contextWindow: '8192', inputCostPerMtok: '2.5', cachedInputCostPerMtok: '0', outputCostPerMtok: '10' })
+  const filled = formOf({
+    contextWindow: '8192',
+    inputCostPerMtok: '2.5',
+    cachedInputCostPerMtok: '0',
+    outputCostPerMtok: '10',
+  })
   assert.deepEqual(readAutoLimitFields(filled), {
     contextWindow: 8192,
     inputCostPerMtok: 2.5,
@@ -51,14 +61,23 @@ test('model profile form drops the previous model window and prices once the mod
   assert.equal(autoLimitPrefill(editedProfile, 'outputCostPerMtok', ' vendor/model-a '), '15')
   assert.equal(autoLimitPrefill(editedProfile, 'contextWindow', 'vendor/model-b'), '')
   assert.equal(autoLimitPrefill(editedProfile, 'inputCostPerMtok', 'vendor/model-b'), '')
-  const { contextWindow: _window, ...newCustom } = { ...editedProfile, model: DEFAULT_PROVIDER.model }
+  const { contextWindow: _window, ...newCustom } = {
+    ...editedProfile,
+    model: DEFAULT_PROVIDER.model,
+  }
   assert.equal(autoLimitPrefill(newCustom, 'contextWindow', DEFAULT_PROVIDER.model), '')
 })
 
 test('model profile form select values narrow to their option tuple', () => {
   assert.equal(pickOption(providerProtocols, 'messages', DEFAULT_PROVIDER.protocol), 'messages')
-  assert.equal(pickOption(providerProtocols, 'bogus', DEFAULT_PROVIDER.protocol), DEFAULT_PROVIDER.protocol)
-  assert.equal(pickOption(providerProtocols, null, DEFAULT_PROVIDER.protocol), DEFAULT_PROVIDER.protocol)
+  assert.equal(
+    pickOption(providerProtocols, 'bogus', DEFAULT_PROVIDER.protocol),
+    DEFAULT_PROVIDER.protocol,
+  )
+  assert.equal(
+    pickOption(providerProtocols, null, DEFAULT_PROVIDER.protocol),
+    DEFAULT_PROVIDER.protocol,
+  )
 })
 
 test('blank custom-model prices reach the server pricing normalizer as absent, so conservative fallback applies', () => {
@@ -68,7 +87,14 @@ test('blank custom-model prices reach the server pricing normalizer as absent, s
     model: 'vendor/model-b',
     protocol: 'responses' as const,
     key: 'sk-test-12345678',
-    ...readAutoLimitFields(formOf({ contextWindow: '', inputCostPerMtok: '', cachedInputCostPerMtok: '', outputCostPerMtok: '' })),
+    ...readAutoLimitFields(
+      formOf({
+        contextWindow: '',
+        inputCostPerMtok: '',
+        cachedInputCostPerMtok: '',
+        outputCostPerMtok: '',
+      }),
+    ),
   }
   assert.equal('contextWindow' in payload, false)
   const normalized = normalizeModelProfilePricingInput(payload)

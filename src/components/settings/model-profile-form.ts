@@ -22,7 +22,9 @@ export type ProfileFormDefaults = Omit<
   Partial<Pick<PublicModelProfile, AutoLimitField>>
 
 /** Reads the auto fields, omitting blanks: `Number('') === 0` would save a $0 price and zero the USD hard cap. */
-export function readAutoLimitFields(form: Pick<FormData, 'get'>): Partial<Record<AutoLimitField, number>> {
+export function readAutoLimitFields(
+  form: Pick<FormData, 'get'>,
+): Partial<Record<AutoLimitField, number>> {
   const values: Partial<Record<AutoLimitField, number>> = {}
   for (const field of AUTO_LIMIT_FIELDS) {
     const raw = form.get(field)
@@ -36,12 +38,20 @@ export function readAutoLimitFields(form: Pick<FormData, 'get'>): Partial<Record
  * Prefill for an untouched auto field after the model ID changes: the source profile's value only while the model
  * still matches it, so another model's window and prices are never resubmitted as explicit values.
  */
-export function autoLimitPrefill(defaults: ProfileFormDefaults, field: AutoLimitField, model: string): string {
+export function autoLimitPrefill(
+  defaults: ProfileFormDefaults,
+  field: AutoLimitField,
+  model: string,
+): string {
   const value = model.trim() === defaults.model ? defaults[field] : undefined
   return value === undefined ? '' : String(value)
 }
 
 /** Narrows a submitted `<select>` value to its option tuple, falling back when it is absent or unknown. */
-export function pickOption<T extends string>(options: readonly T[], raw: FormDataEntryValue | null, fallback: T): T {
+export function pickOption<T extends string>(
+  options: readonly T[],
+  raw: FormDataEntryValue | null,
+  fallback: T,
+): T {
   return options.find(option => option === raw) ?? fallback
 }
