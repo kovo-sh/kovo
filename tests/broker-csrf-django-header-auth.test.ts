@@ -11,11 +11,14 @@
  *     cookies ride the request; the pre-fix shape (no `csrfBind`) is the failure class (`403`);
  *   - the header persona's request body is never rewritten by CSRF binding;
  *   - a jar `csrftoken` cookie maps to Django's `X-CSRFToken` header, `XSRF-TOKEN` still maps to `X-XSRF-TOKEN`;
- *   - a non-2xx `ownerExchangeId` setup create never binds the victim seed mint (`findVictimSeedExchange`).
+ *   - a non-2xx `ownerExchangeId` setup create never binds the victim seed mint (`findVictimSeedExchange`);
+ *   - generic HTML form-token custody across a login: a hidden per-render single-use form token and a session id
+ *     rotated at login both ride the run jar, so each submit binds the NEWEST token under the ROTATED session.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -55,9 +58,25 @@ const cookieValue = (raw: string, name: string): string | undefined =>
     ?.slice(name.length + 1)
 
 /** Django/DRF-shaped twin: `SessionMiddleware` mints `sessionid` + `csrftoken`; a session-bearing unsafe call needs `X-CSRFToken`. */
-function startDjangoTwin(t: { after: (fn: () => void | Promise<void>) => void }) {
+type TwinScope = { after: (fn: () => void | Promise<void>) => void }
+
+/** One loopback listener for every twin; teardown drops kept-alive sockets before closing. */
+async function listenTwin(t: TwinScope, handler: RequestListener): Promise<string> {
+  const server = createServer(handler)
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  )
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+async function startDjangoTwin(t: TwinScope): Promise<{ origin: string; seen: Seen[] }> {
   const seen: Seen[] = []
-  const server = createServer((req, res) => {
+  const handler: RequestListener = (req, res) => {
     const chunks: Buffer[] = []
     req.on('data', c => chunks.push(Buffer.from(c as Buffer)))
     req.on('end', () => {
@@ -102,18 +121,8 @@ function startDjangoTwin(t: { after: (fn: () => void | Promise<void>) => void })
         return reply(403, { id: randomUUID(), detail: 'CSRF Failed: CSRF token missing.' })
       return reply(201, { id: randomUUID() })
     })
-  })
-  server.listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  return new Promise<{ origin: string; seen: Seen[] }>(resolve => {
-    server.once('listening', () => {
-      const addr = server.address()
-      resolve({
-        origin: `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`,
-        seen,
-      })
-    })
-  })
+  }
+  return { origin: await listenTwin(t, handler), seen }
 }
 
 function persona(origin: string, handle: string, extra: Partial<ResolvedPersona>): ResolvedPersona {
@@ -275,6 +284,154 @@ test('cookie persona: jar csrftoken -> X-CSRFToken, XSRF-TOKEN -> X-XSRF-TOKEN',
   assert.equal(angular.xXsrfToken, XSRF_COOKIE)
   assert.equal(angular.xCsrfToken, undefined)
   assert.equal(angular.xCsrfTokenHyphen, undefined)
+})
+
+interface FormSeen {
+  method: string
+  path: string
+  sid: string | undefined
+  formToken: string | null
+}
+
+/**
+ * Framework-neutral server-rendered login twin: every session gets a fresh single-use hidden `form_token` per render,
+ * login rotates the session id (fixation defense) and drops the pre-login session, and each unsafe submit must carry
+ * the session's current token in the urlencoded body (else `403`) under an authenticated session (else `401`).
+ */
+async function startFormLoginTwin(t: TwinScope): Promise<{ origin: string; seen: FormSeen[] }> {
+  const sessions = new Map<string, { user: string | null; formToken: string | null }>()
+  const seen: FormSeen[] = []
+  let issued = 0
+  const handler: RequestListener = (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(Buffer.from(c as Buffer)))
+    req.on('end', () => {
+      const method = (req.method ?? 'GET').toUpperCase()
+      const path = new URL(req.url ?? '/', 'http://twin.local').pathname
+      const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
+      const presented = cookieValue(String(req.headers.cookie ?? ''), 'sid')
+      seen.push({ method, path, sid: presented, formToken: form.get('form_token') })
+      const setCookies: string[] = []
+      const openSession = (user: string | null): string => {
+        const sid = `sid-${++issued}-${randomUUID().slice(0, 8)}`
+        sessions.set(sid, { user, formToken: null })
+        setCookies.push(`sid=${sid}; Path=/; HttpOnly`)
+        return sid
+      }
+      let sid = presented !== undefined && sessions.has(presented) ? presented : openSession(null)
+      const reply = (status: number, html: string): void => {
+        res.writeHead(status, {
+          'content-type': 'text/html; charset=utf-8',
+          ...(setCookies.length > 0 ? { 'set-cookie': setCookies } : {}),
+        })
+        res.end(html)
+      }
+      const renderForm = (action: string): void => {
+        const token = randomUUID()
+        sessions.get(sid)!.formToken = token
+        reply(
+          200,
+          `<html><body><form method="post" action="${action}">` +
+            `<input type="hidden" name="form_token" value="${token}"><button>go</button></form></body></html>`,
+        )
+      }
+      // Single-use: any submit consumes the session's current token, matching or not.
+      const consumeToken = (): boolean => {
+        const session = sessions.get(sid)!
+        const ok = session.formToken !== null && form.get('form_token') === session.formToken
+        session.formToken = null
+        return ok
+      }
+      if (method === 'GET' && path === '/login') return renderForm('/login')
+      if (method === 'POST' && path === '/login') {
+        if (!consumeToken()) return reply(403, '<p>form token rejected</p>')
+        if (form.get('username') !== 'ada' || form.get('password') !== 'pw-ada')
+          return reply(401, '<p>bad credentials</p>')
+        sessions.delete(sid)
+        sid = openSession('ada')
+        return renderForm('/items')
+      }
+      if (!sessions.get(sid)!.user) return reply(401, '<p>login required</p>')
+      if (method === 'GET' && path === '/items/new') return renderForm('/items')
+      if (method === 'POST' && path === '/items')
+        return consumeToken()
+          ? reply(201, '<p>created</p>')
+          : reply(403, '<p>form token rejected</p>')
+      return reply(404, '<p>not found</p>')
+    })
+  }
+  return { origin: await listenTwin(t, handler), seen }
+}
+
+test('form-token + session rotation: the jar binds the newest hidden token under the rotated login session', async t => {
+  const twin = await startFormLoginTwin(t)
+  const runId = 'run-form-token-rotation'
+  const grant = makeLabGrant(twin.origin, { tier: 3, personas: new Map() })
+  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const signal = new AbortController().signal
+  const send = async (method: 'GET' | 'POST', path: string, body?: string) =>
+    (
+      await broker.executeHttp(
+        {
+          origin: twin.origin,
+          method,
+          pathAndQuery: path,
+          headers:
+            body === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded' },
+          runId,
+          assignmentId: `${runId}-a1`,
+          scopeRevision: 1,
+          csrfBind: true,
+          ...(body === undefined ? {} : { body }),
+        } as BrokerHttpRequest,
+        grant,
+        signal,
+      )
+    ).status
+  const lastSeen = (method: string, path: string): FormSeen => {
+    const hit = twin.seen.findLast(s => s.method === method && s.path === path)
+    assert.ok(hit, `twin saw ${method} ${path}`)
+    return hit
+  }
+
+  assert.equal(await send('GET', '/login'), 200)
+  assert.equal(lastSeen('GET', '/login').sid, undefined, 'the first render carries no session yet')
+  assert.equal(
+    await send('POST', '/login', 'username=ada&password=pw-ada'),
+    200,
+    'login form token bound',
+  )
+  const login = lastSeen('POST', '/login')
+  assert.ok(login.sid, 'the pre-login session cookie rides the login submit')
+  assert.ok(login.formToken, 'the hidden login form token is bound into the urlencoded body')
+
+  assert.equal(
+    await send('POST', '/items', 'title=first'),
+    201,
+    'post-login form token under the rotated session',
+  )
+  const first = lastSeen('POST', '/items')
+  assert.ok(first.sid)
+  assert.notEqual(
+    first.sid,
+    login.sid,
+    'the jar replays the rotated session id, never the pre-login one',
+  )
+  assert.notEqual(
+    first.formToken,
+    login.formToken,
+    'the newest rendered token wins over the pre-login one',
+  )
+
+  // Failure class: a consumed single-use token is not re-minted by the host; the next submit is rejected ...
+  assert.equal(await send('POST', '/items', 'title=stale'), 403)
+  assert.equal(lastSeen('POST', '/items').formToken, first.formToken)
+  // ... until a fresh render rotates it, which the jar harvests and binds on the following submit.
+  assert.equal(await send('GET', '/items/new'), 200)
+  assert.equal(await send('POST', '/items', 'title=second'), 201)
+  const second = lastSeen('POST', '/items')
+  assert.equal(second.sid, first.sid, 'the rotated session stays stable after login')
+  assert.notEqual(second.formToken, first.formToken)
 })
 
 test('findVictimSeedExchange: a non-2xx ownerExchangeId setup create never binds the victim seed mint', () => {
