@@ -178,19 +178,19 @@ describe('structured ProveDiagnostic on settled rejections', () => {
     assert.match(hint, new RegExp(`diagnostic ${out.reasonCode}\\n`))
     assert.match(
       hint,
-      /recorded: round 1: exchanges=\d+, personas=\[bob:2[^\]]*\], roles=\[untagged:\d+[^\]]*\], statuses=\[200:\d+\], mints=\[\]/,
+      /recorded: round 1: exchanges=\d+, personas=\[bob:2[^\]]*\], roleTags=\[untagged:\d+[^\]]*\], statuses=\[200:\d+\], mints=\[\]/,
     )
     assert.match(
       hint,
-      /expected: intra_tenant_rbac settlement; role tags \[probe, privilegedControl\|control\]/,
+      /expected: intra_tenant_rbac settlement; role tags \[privilegedControl, probe\]/,
     )
     assert.match(
       hint,
-      /fix: tag the step that plays probe: kovo\.http\(persona, 'METHOD \/path', \{ role: 'probe' \}\)/,
+      /tag the step that plays probe: kovo\.http\(persona, 'METHOD \/path', \{ role: 'probe' \}\)/,
     )
     assert.match(
       hint,
-      /tag the step that plays privilegedControl\|control: .*\{ role: 'privilegedControl' \}/,
+      /fix: tag the step that plays privilegedControl: .*\{ role: 'privilegedControl' \}/,
     )
     assert.match(hint, /re-run: kovo-run --prove intra_tenant_rbac/)
   })

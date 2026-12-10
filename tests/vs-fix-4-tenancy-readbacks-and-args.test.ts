@@ -259,8 +259,13 @@ describe('VS-FIX-4 query-differential baseline scoping and named missing arms', 
 })
 
 describe('VS-FIX-4 compute_expr expected roles', () => {
-  it('same-exchange demands no role tag; stored mode demands afterRead', () => {
+  // expectedRoles is the ORACLE_SPEC_REGISTRY mode projection (advisory): no mode leaves the multi-mode
+  // compute_expr route unresolved (no demanded tag); the `stored` row declares `benignControl > probe`.
+  it('same-exchange demands no role tag; stored mode projects its registry roles', () => {
     assert.deepEqual(expectedRolesOf('compute_expr', [], undefined).missing, [])
-    assert.deepEqual(expectedRolesOf('compute_expr', [], 'stored').missing, ['afterRead'])
+    assert.deepEqual(expectedRolesOf('compute_expr', [], 'stored').missing, [
+      'benignControl',
+      'probe',
+    ])
   })
 })
