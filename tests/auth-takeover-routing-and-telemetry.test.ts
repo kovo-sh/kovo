@@ -7,37 +7,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
 import {
   handleProveHighImpact,
   proveOutcomeOf,
 } from '../src/server/verify/rpc/prove-high-impact-handlers.ts'
 import type { UniversalProveHost } from '../src/server/verify/rpc/universal-prove-handlers.ts'
-
-describe('verify_finding account-takeover aliases', () => {
-  for (const oracle of ['auth_state_machine', 'account_takeover', 'session_fixation']) {
-    it(`${oracle} with cited exchanges rejects unknown_oracle without dialing`, async () => {
-      let dials = 0
-      const out = await executeVerifyFinding(
-        { oracle, exchangeIds: ['ex-1'] },
-        {
-          factLog: new HostFactLog({ runId: 'run-ato-routing' }),
-          personas: new Map(),
-          transport: async () => {
-            dials += 1
-            throw new Error('unknown oracles never dial')
-          },
-        },
-      )
-      assert.equal(dials, 0)
-      assert.equal(out.verified, false, 'an unregistered alias never verifies (0 FP)')
-      if (out.verified) return
-      assert.equal(out.failureCode, 'unknown_oracle')
-    })
-  }
-})
 
 describe('per-op high-impact prove telemetry', () => {
   const fakeHost = (counters: string[]): UniversalProveHost =>

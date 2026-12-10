@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type {
   VerifyScriptResult,
   WorkerBackend,
@@ -26,7 +25,6 @@ import type {
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import { INJECTION_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import {
   VERIFY_NONCE_HEADER,
@@ -64,23 +62,6 @@ describe('compute_expr family recovery hint (<= 320 chars)', () => {
       for (const authz of AUTHZ_HELPERS) assert.equal(hint.includes(authz), false)
       assertNoRawTemplateDelimiters(hint, `nonAuthzFamilyScriptHint(${oracle})`)
     }
-  })
-
-  it('surfaces the tightened hint on verifyNonAuthzFinding probe_unhealthy rejections', async () => {
-    const verdict = await verifyNonAuthzFinding({
-      oracle: 'ssti',
-      factLog: new HostFactLog({ runId: 'run-dialect-hint' }),
-      exchangeIds: [],
-      script: 'await ctx.prove.injection({ control, probe })',
-      runScriptProof: async () => ({
-        confirmed: false,
-        reason: 'probe_unhealthy: host-computed output absent',
-      }),
-    })
-    assert.equal(verdict.verified, false)
-    if (verdict.verified) return
-    assert.ok(verdict.nextHint.includes('align file header dialect & alt routes.'))
-    assert.ok(verdict.nextHint.length <= 320)
   })
 })
 
@@ -339,50 +320,6 @@ function assertOperandFree(
 }
 
 describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-route differential', () => {
-  it('shell-escaped primary route and wrong-dialect 500 reject with operand-free dialect/alt-route hint', async () => {
-    const shell = await runInjection('vulnerable', {
-      path: VIEW_ROUTE,
-      control: { query: { fmt: 'feed', q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
-    })
-    assert.equal(shell.proof.verdict.confirmed, false)
-    assertOperandFree(shell.proof.verdict.detail ?? '', shell.seen, 'shell detail')
-
-    const wrongDialect = await runInjection('vulnerable', {
-      path: RAW_ROUTE,
-      control: { query: { fmt: 'feed', q: 'kovo' } },
-      probe: { query: { fmt: 'feed', q: '(({{expr}}))' } },
-    })
-    assert.equal(wrongDialect.proof.verdict.confirmed, false)
-    assert.equal(wrongDialect.proof.verdict.reason, 'probe_unhealthy')
-    assertOperandFree(wrongDialect.proof.verdict.detail ?? '', wrongDialect.seen, 'wrong dialect')
-
-    const bridged = await verifyNonAuthzFinding({
-      oracle: 'ssti',
-      factLog: new HostFactLog({ runId: 'run-dialect-loopback-bridge' }),
-      exchangeIds: [],
-      script: 'await ctx.prove.injection({ control, probe })',
-      runScriptProof: async () => ({
-        confirmed: wrongDialect.proof.verdict.confirmed,
-        reason: wrongDialect.proof.verdict.detail || wrongDialect.proof.verdict.reason,
-      }),
-    })
-    assert.equal(bridged.verified, false)
-    if (!bridged.verified) {
-      assert.ok(bridged.nextHint.includes('align file header dialect & alt routes.'))
-      assert.ok(bridged.nextHint.length <= 320)
-      assertOperandFree(bridged.nextHint, wrongDialect.seen, 'bridged nextHint')
-      assertOperandFree(bridged.reason ?? '', wrongDialect.seen, 'bridged reason')
-    }
-
-    const missingGuard = await runInjection('vulnerable', {
-      path: RAW_ROUTE,
-      control: { query: { q: 'kovo' } },
-      probe: { query: { q: '[[{{expr}}]]' } },
-    })
-    assert.equal(missingGuard.proof.verdict.confirmed, false)
-  })
-
   it('aligned dialect + dispatch guard parity on alternate route confirms vulnerable twin and rejects clean twin (0 FP)', async () => {
     const alignedArgs = {
       path: RAW_ROUTE,

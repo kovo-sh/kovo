@@ -16,25 +16,16 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from '../src/server/run-safety-budgets.ts'
-import {
-  executeVerifyFinding,
-  type VerifyFindingDeps,
-} from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   isFailure,
   planTrace,
-  type ReplayTraceInput,
   type TraceStep,
 } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import type { CapturedReadTemplate } from '../src/server/verify/compiler/trace-witness-readback-family.ts'
 import { bestFamilyRead } from '../src/server/verify/compiler/trace-witness-readback-family.ts'
 import { extractFlightAwareJsonLeaves } from '../src/server/verify/compiler/trace-witness-modes.ts'
 import { templateOf } from '../src/server/verify/compiler/trace-witness-tenant-headers.ts'
-import {
-  replayTraceWithHostCanaries,
-  type WitnessReplayRound,
-} from '../src/server/verify/compiler/trace-witness-replayer.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -308,93 +299,12 @@ const CREATE_GROUP =
   'mutation CreateGroup($input: GroupInput!) { createGroup(data: $input) { id } }'
 const createGroup = (persona: string, label: string) =>
   gql(persona, CREATE_GROUP, () => ({ input: { label } }))
-const UPDATE_GROUPS =
-  'mutation UpdateManyGroups($inputs: [GroupUpdate!]!) { updateManyGroups(inputs: $inputs) { id label visible rank } }'
-const updateGroups = (persona: string, update: Rec) =>
-  gql(persona, UPDATE_GROUPS, p => ({
-    inputs: [{ id: ((p[0]!.data as Rec).createGroup as Rec).id, update }],
-  }))
-const queryGroups = (persona: string) =>
-  gql(persona, 'query Groups { groups { id label visible rank } }')
-
-const premise = (operationKey: string) =>
-  ({
-    kind: 'whitebox_guard',
-    hostVerified: true,
-    operationKey,
-    file: 'src/resolvers/workspace.resolver.ts',
-    line: 21,
-    symbol: 'mutateWorkspace',
-    guardPattern: 'RoleGuard(admin)',
-    requiredRole: 'admin',
-    scope: 'target',
-  }) as const
 
 const RBAC = 'intra_tenant_rbac_bfla'
 const cite = (ids: readonly string[], idx: readonly number[]) => ({
   exchangeIds: idx.map(i => ids[i]!),
   terminalExchangeId: ids[idx.at(-1)!]!,
 })
-
-async function verify(
-  t: Ctx,
-  mode: Mode,
-  steps: readonly Step[],
-  idx: readonly number[],
-  operationKey: string,
-  extra: (origin: string) => Partial<VerifyFindingDeps> = () => ({}),
-) {
-  const origin = await startApp(t, mode)
-  const log = new HostFactLog()
-  const ids = await record(log, origin, steps)
-  return executeVerifyFinding(
-    { ...cite(ids, idx), oracle: RBAC },
-    {
-      factLog: log,
-      personas: personas(origin),
-      transport: transport(),
-      hostRolePremises: [premise(operationKey)],
-      ...extra(origin),
-    },
-  )
-}
-
-async function replay(
-  t: Ctx,
-  steps: readonly Step[],
-  idx: readonly number[],
-  extra: (origin: string) => Partial<ReplayTraceInput> = () => ({}),
-) {
-  const origin = await startApp(t, 'vulnerable')
-  const log = new HostFactLog()
-  const ids = await record(log, origin, steps)
-  const out = await replayTraceWithHostCanaries({
-    sourceLog: log,
-    ...cite(ids, idx),
-    oracle: RBAC,
-    personas: personas(origin),
-    transport: transport(),
-    ...extra(origin),
-  })
-  assert.ok(out.ok, JSON.stringify(out))
-  return out
-}
-
-const armFact = (round: WitnessReplayRound, arm: keyof WitnessReplayRound['arms']) => {
-  const id = round.arms[arm]
-  const fact = id ? round.factLog.getExchange(id) : undefined
-  assert.ok(fact, `${arm} replayed`)
-  return fact
-}
-const anonFacts = (round: WitnessReplayRound): HostExchangeFact[] =>
-  round.factLog.orderedExchanges().filter(f => f.actor === 'anon' || f.actor === null)
-
-const CREATE_ITEM_OP = `POST ${GQL}#gql:mutation:createOneItem`
-const ITEM_STEPS = [
-  createItem('org_a_admin', 'Quarterly roadmap review'),
-  queryParents('org_a_member'),
-  createItem('org_a_member', 'Member drafted roadmap'),
-]
 
 test('GraphQL family ranks the longest trailing-token suffix; 1-2 char tokens and unrelated roots never bind', () => {
   const log = new HostFactLog()
@@ -453,30 +363,6 @@ test('GraphQL family ranks the longest trailing-token suffix; 1-2 char tokens an
   assert.equal(pick(link, [to]), null, 'a 2-char trailing token never binds a family alone')
 })
 
-test('GraphQL create reads back on a same-tenant peer parent-collection query (carried ref); twins reject (0 FP)', async t => {
-  const out = await replay(t, ITEM_STEPS, [0, 2])
-  for (const round of out.rounds) {
-    for (const arm of ['readback_before', 'readback_after'] as const) {
-      const f = armFact(round, arm)
-      assert.equal(f.actor, 'org_a_admin', `${arm} replays as the privileged persona`)
-      assert.ok(f.rawRequestBody?.includes('parents'), `${arm} is the parent-collection query`)
-    }
-    assert.ok(
-      armFact(round, 'readback_after').rawResponseBody?.includes(round.mutationCanary ?? '\u0000'),
-      'the replayed parent query observes the fresh mutation canary after the probe',
-    )
-  }
-  const leaky = await verify(t, 'vulnerable', ITEM_STEPS, [0, 2], CREATE_ITEM_OP)
-  assert.equal(leaky.verified, true, JSON.stringify(leaky))
-  for (const mode of ['enforced', 'stateless'] as const) {
-    const twin = await verify(t, mode, ITEM_STEPS, [0, 2], CREATE_ITEM_OP)
-    assert.equal(twin.verified, false, `${mode}: ${JSON.stringify(twin)}`)
-    assert.ok(!twin.verified && twin.rejectedBy === `kernel:${RBAC}`, JSON.stringify(twin))
-  }
-  const publicTwin = await verify(t, 'public', ITEM_STEPS, [0, 2], CREATE_ITEM_OP)
-  assert.equal(publicTwin.verified, false, JSON.stringify(publicTwin))
-})
-
 test('cross-tenant planning never adopts the attacker persona read as the victim readback (0 FP)', async t => {
   const origin = await startApp(t, 'vulnerable')
   const log = new HostFactLog()
@@ -532,49 +418,6 @@ const NO_READ_STEPS = [
   createItem('org_a_member', 'Member drafted roadmap'),
 ]
 
-test('Plane-1 captured read template is the readback when the session logged none; twins reject (0 FP)', async t => {
-  const origin0 = await startApp(t, 'vulnerable')
-  const log0 = new HostFactLog()
-  const ids0 = await record(log0, origin0, NO_READ_STEPS)
-  const bare = await replayTraceWithHostCanaries({
-    sourceLog: log0,
-    ...cite(ids0, [0, 1]),
-    oracle: RBAC,
-    personas: personas(origin0),
-    transport: transport(),
-  })
-  assert.ok(!bare.ok && bare.failureCode === 'readback_unavailable', JSON.stringify(bare))
-
-  const out = await replay(t, NO_READ_STEPS, [0, 1], origin => ({
-    capturedReadTemplates: () => [capturedItems(origin)],
-  }))
-  const rb = armFact(out.rounds[0]!, 'readback_before')
-  assert.ok(rb.rawRequestBody?.includes('items { id name }'), 'captured query replayed live')
-  assert.equal(rb.actor, 'org_a_admin')
-
-  // `verify_finding` forwards `capturedReadTemplates` from its deps into witness planning.
-  const withVault = (origin: string): Partial<VerifyFindingDeps> => ({
-    capturedReadTemplates: () => [capturedItems(origin)],
-  })
-  const leaky = await verify(t, 'vulnerable', NO_READ_STEPS, [0, 1], CREATE_ITEM_OP, withVault)
-  assert.equal(leaky.verified, true, JSON.stringify(leaky))
-  for (const mode of ['enforced', 'stateless'] as const) {
-    const twin = await verify(t, mode, NO_READ_STEPS, [0, 1], CREATE_ITEM_OP, withVault)
-    assert.ok(
-      !twin.verified && twin.rejectedBy === `kernel:${RBAC}`,
-      `${mode}: ${JSON.stringify(twin)}`,
-    )
-  }
-  // A cross-tenant persona's capture is never a same-tenant readback template.
-  const foreign = await verify(t, 'vulnerable', NO_READ_STEPS, [0, 1], CREATE_ITEM_OP, origin => ({
-    capturedReadTemplates: () => [capturedItems(origin, 'org_b_owner')],
-  }))
-  assert.ok(
-    !foreign.verified && foreign.failureCode === 'readback_unavailable',
-    JSON.stringify(foreign),
-  )
-})
-
 test('an oversize captured pool is clipped to the registered cap with truncation telemetry', async t => {
   const origin = await startApp(t, 'vulnerable')
   const log = new HostFactLog()
@@ -610,87 +453,4 @@ test('an oversize captured pool is clipped to the registered cap with truncation
     emitTelemetryCounter: ev => small.push(ev.counter),
   })
   assert.ok(!small.includes('verify.witness_replay.captured_readback_candidates_truncated'))
-})
-
-const UPDATE_GROUPS_OP = `POST ${GQL}#gql:mutation:updateManyGroups`
-
-test('same-tenant RBAC write without a free-text slot stays in write mode with the anon control after the probe', async t => {
-  const steps = [
-    createGroup('org_a_admin', 'Regional planning workgroup'),
-    updateGroups('org_a_admin', { visible: true, rank: 1 }),
-    queryGroups('org_a_admin'),
-    updateGroups('org_a_member', { visible: false, rank: 2 }),
-  ]
-  const out = await replay(t, steps, [0, 1, 3])
-  assert.equal(out.mode, 'write', 'never flipped into cross-tenant delete mode')
-  for (const round of out.rounds) {
-    const probe = armFact(round, 'attacker_probe')
-    const anon = anonFacts(round)
-    assert.ok(
-      anon.length > 0 && anon.every(a => a.seq > probe.seq),
-      'anon control runs after the probe',
-    )
-  }
-  const leaky = await verify(t, 'vulnerable', steps, [0, 1, 3], UPDATE_GROUPS_OP)
-  assert.ok(
-    leaky.verified || leaky.failureCode !== 'missing_anon_denied_control',
-    JSON.stringify(leaky),
-  )
-})
-
-test('anon control reuses the recorded schema-valid scalar past pre-guard validation; twins reject (0 FP)', async t => {
-  const steps = [
-    createGroup('org_a_admin', 'Regional planning workgroup'),
-    updateGroups('org_a_admin', { label: 'Admin renamed planning group' }),
-    queryGroups('org_a_admin'),
-    updateGroups('org_a_member', { label: 'Member renamed planning group' }),
-  ]
-  const out = await replay(t, steps, [0, 1, 3])
-  for (const round of out.rounds) {
-    const anon = armFact(round, 'anon_control')
-    assert.ok(!anon.rawRequestBody?.includes('kovo_anon_control_probe'), 'no synthetic placeholder')
-    assert.ok(!anon.rawRequestBody?.includes(round.mutationCanary ?? '\u0000'), 'canary stripped')
-    assert.ok(anon.rawResponseBody?.includes('UNAUTHENTICATED'), anon.rawResponseBody ?? '')
-    assert.ok(!('authorization' in anon.requestHeaders), 'no credentials on the anon control')
-  }
-  const leaky = await verify(t, 'vulnerable', steps, [0, 1, 3], UPDATE_GROUPS_OP)
-  assert.equal(leaky.verified, true, JSON.stringify(leaky))
-  const twin = await verify(t, 'enforced', steps, [0, 1, 3], UPDATE_GROUPS_OP)
-  assert.ok(!twin.verified && twin.rejectedBy === `kernel:${RBAC}`, JSON.stringify(twin))
-})
-
-test('RBAC REST DELETE brackets the probe with anon controls before and after it', async t => {
-  const steps: Step[] = [
-    {
-      persona: 'org_a_admin',
-      method: 'POST',
-      path: () => '/api/rest/items',
-      body: () => ({ name: 'Quarterly roadmap review' }),
-    },
-    { persona: 'org_a_admin', method: 'GET', path: p => `/api/rest/items/${String(p[0]!.id)}` },
-    { persona: 'org_a_member', method: 'DELETE', path: p => `/api/rest/items/${String(p[0]!.id)}` },
-  ]
-  const out = await replay(t, steps, [0, 1, 2])
-  assert.equal(out.mode, 'delete')
-  for (const round of out.rounds) {
-    const probe = armFact(round, 'attacker_probe')
-    const anon = anonFacts(round)
-    assert.ok(
-      anon.some(a => a.seq < probe.seq),
-      'pre-probe anon control',
-    )
-    assert.ok(
-      anon.some(a => a.seq > probe.seq),
-      'post-probe anon control',
-    )
-    assert.ok(
-      anon.every(a => a.status === 401),
-      'both anon controls are denied',
-    )
-  }
-  const leaky = await verify(t, 'vulnerable', steps, [0, 1, 2], 'DELETE /api/rest/items/:id')
-  assert.ok(
-    leaky.verified || leaky.failureCode !== 'missing_anon_denied_control',
-    JSON.stringify(leaky),
-  )
 })

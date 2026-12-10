@@ -11,12 +11,11 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import {
   observeCsrfTokenTags,
   preflightGrantsCredentialedWrite,
 } from '../src/server/verify/compiler/non-authz-choreo-primitives.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const SESSION = 'sid=victim-session-42'
@@ -119,109 +118,6 @@ describe('csrf choreography: SameSite and CORS preflight browser-reachability (0
       bodyText: await resp.text(),
     }
   }
-
-  const verdictFor = async (opts: {
-    readonly fam: string
-    readonly method: string
-    readonly setCookie: string | null
-    readonly form?: boolean
-  }) => {
-    bios.set(opts.fam, 'initial')
-    crossOriginWrites.length = 0
-    sent = 0
-    const log = new HostFactLog()
-    const exchangeId = `ex-${opts.fam}-${opts.method}`
-    log.recordExchange({
-      exchangeId,
-      origin,
-      method: opts.method,
-      pathAndQuery: `/${opts.fam}/account`,
-      status: 200,
-      requestHeaders: {
-        'content-type': opts.form ? 'application/x-www-form-urlencoded' : 'application/json',
-        cookie: SESSION,
-      },
-      responseHeaders: {
-        'content-type': 'application/json',
-        ...(opts.setCookie ? { 'set-cookie': opts.setCookie } : {}),
-      },
-      rawRequestBody: opts.form ? 'bio=hi' : JSON.stringify({ bio: 'hi' }),
-      rawResponseBody: JSON.stringify({ name: 'Victim', bio: 'hi' }),
-      actor: 'victim',
-      ambientAuth: 'cookie',
-    })
-    return verifyNonAuthzFinding({
-      oracle: 'csrf',
-      factLog: log,
-      exchangeIds: [exchangeId],
-      transport,
-    })
-  }
-
-  test('SameSite=Lax / Strict / unspecified / unrecorded session cookie never confirms and sends nothing', async () => {
-    const cookies = [
-      `${SESSION}; Path=/; SameSite=Lax`,
-      `${SESSION}; Path=/; SameSite=Strict; Secure`,
-      `${SESSION}; Path=/; HttpOnly`,
-      null,
-    ]
-    for (const setCookie of cookies) {
-      for (const form of [false, true]) {
-        const v = await verdictFor({ fam: 'lax', method: 'POST', setCookie, form })
-        assert.ok(!v.verified, JSON.stringify(v))
-        if (v.verified) continue
-        assert.equal(v.failureCode, 'csrf_choreography_unavailable')
-        assert.match(v.reason ?? '', /csrf_samesite_blocked/)
-        assert.equal(sent, 0, 'blocked before any choreography write')
-        assert.equal(bios.get('lax'), 'initial')
-      }
-    }
-  })
-
-  test('PUT / PATCH / DELETE without a credentialed preflight grant never confirm and are never sent', async () => {
-    const none = `${SESSION}; Path=/; SameSite=None; Secure`
-    for (const fam of ['plain', 'cors-post-only', 'cors-no-creds', 'cors-wildcard']) {
-      for (const method of ['PUT', 'PATCH', 'DELETE']) {
-        for (const form of [false, true]) {
-          const v = await verdictFor({ fam, method, setCookie: none, form })
-          assert.ok(!v.verified, `${fam} ${method} ${JSON.stringify(v)}`)
-          if (v.verified) continue
-          assert.equal(v.failureCode, 'csrf_choreography_unavailable')
-          assert.match(v.reason ?? '', /csrf_preflight_required/)
-          assert.deepEqual(
-            crossOriginWrites,
-            [],
-            `${fam} ${method}: mutating probe must not be sent`,
-          )
-        }
-      }
-    }
-  })
-
-  test('PATCH with an explicit credentialed preflight grant is browser-reachable (TP); PUT on the same grant is not', async () => {
-    const none = `${SESSION}; Path=/; SameSite=None; Secure`
-    const patch = await verdictFor({ fam: 'cors-patch', method: 'PATCH', setCookie: none })
-    assert.ok(patch.verified && patch.oracleId === 'csrf_bypass', JSON.stringify(patch))
-    assert.deepEqual(crossOriginWrites, ['cors-patch:PATCH'])
-    const put = await verdictFor({ fam: 'cors-patch', method: 'PUT', setCookie: none })
-    assert.ok(
-      !put.verified && /csrf_preflight_required/.test(put.reason ?? ''),
-      JSON.stringify(put),
-    )
-  })
-
-  test('genuine SameSite=None tokenless POST still confirms (JSON via text/plain and form)', async () => {
-    for (const form of [false, true]) {
-      const v = await verdictFor({
-        fam: 'vuln',
-        method: 'POST',
-        setCookie: `${SESSION}; Path=/; SameSite=None; Secure`,
-        form,
-      })
-      assert.ok(v.verified && v.oracleId === 'csrf_bypass', JSON.stringify(v))
-      assert.match(bios.get('vuln') ?? '', /^kovo_csrf_[0-9a-f]{16,}$/)
-    }
-  })
 
   test('preflight grant requires exact origin, credentials, requested headers, and non-simple method', () => {
     const pf = (headers: Record<string, string>, status = 204) =>

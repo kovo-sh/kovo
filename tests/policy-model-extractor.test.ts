@@ -13,8 +13,7 @@ import test from 'node:test'
 import { bindServerActionsToPolicyLeads, extractPolicyModel, type NextServerActionBinding, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
-import { attestSiblingRolePremise, resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { canonicalRoleOperationKey } from '../src/server/discovery/audit/policy-schema-premises.ts'
 
 type Twin = 'vulnerable' | 'clean'
@@ -790,19 +789,6 @@ const gqlWorkspaceResolver = (twin: Twin): Files => ({
   ].join('\n'),
 })
 
-function withRepo<T>(files: Files, fn: (root: string) => T): T {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-policy-resolve-'))
-  try {
-    for (const [rel, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, rel)), { recursive: true })
-      writeFileSync(join(root, rel), text, 'utf8')
-    }
-    return fn(root)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-}
-
 test('role premise lookup: any GraphQL transport mount resolves one #gql: operation (never a bare path)', () => {
   const vuln = modelOf(gqlWorkspaceResolver('vulnerable'))
   for (const mount of ['/graphql', '/metadata', '/api/metadata', '/metadata/graphql', '/v1/gql/:tenantId']) {
@@ -823,27 +809,6 @@ test('role premise lookup: any GraphQL transport mount resolves one #gql: operat
   const clean = modelOf(gqlWorkspaceResolver('clean'))
   const guarded = resolveVerifiedRolePremise(clean, 'POST /metadata#gql:mutation:deleteWorkspace')
   assert.equal(guarded?.kind, 'whitebox_guard_premise', 'the clean twin resolves its OWN guard over /metadata')
-})
-
-test('role premise lookup: an unguarded mutation resolves through its attested sibling guard (both mounts)', () => {
-  withRepo(gqlWorkspaceResolver('vulnerable'), root => {
-    const model = extractPolicyModel({ repoRoot: root, env: {} })
-    for (const mount of ['/graphql', '/metadata']) {
-      const key = `POST ${mount}#gql:mutation:deleteWorkspace`
-      const hit = resolveVerifiedRolePremise(model, key)
-      assert.equal(hit?.kind, 'sibling_handler_premise', mount)
-      assert.equal(hit?.requiredRole, 'admin')
-      assert.equal(hit?.operationKey, key)
-      const auto = autoResolvedRolePremises(root, key)
-      assert.equal(auto.kind, 'sibling_handler_premise')
-      assert.ok(auto.premises.every(p => p.operationKey === key && p.hostVerified === true), mount)
-    }
-    // The sibling attestation still sees the probed handler as weaker: its OWN lookup ignores the sibling premise.
-    const attested = attestSiblingRolePremise(root, 'removeWorkspace', 'rotateApiKey', {
-      operationKey: 'POST /metadata#gql:mutation:deleteWorkspace',
-    })
-    assert.equal(attested.attested, true, JSON.stringify(attested))
-  })
 })
 
 test('role premise lookup: a sibling premise without a verified same-scope guard of its tier never resolves (0 FP)', () => {

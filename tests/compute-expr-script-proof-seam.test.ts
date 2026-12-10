@@ -26,7 +26,6 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { bugClassFromVulnClassHint } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
 import {
@@ -50,7 +49,6 @@ import {
   VERIFY_RPC_SOCKET_NAME,
   VERIFY_RPC_TOKEN_NAME,
 } from '../src/server/verify/rpc/verify-rpc.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -367,24 +365,6 @@ describe('compute_expr hints never teach an AuthZ helper', () => {
       'template_injection',
     ])
       assert.equal(bugClassFromVulnClassHint(cls), 'injection_file_read', cls)
-  })
-
-  test('script rejections carry the class hint instead of an opaque "Adjust the <oracle> script reproducer" sentence', async () => {
-    const verdict = await verifyNonAuthzFinding({
-      oracle: 'ssti',
-      factLog: new HostFactLog({ runId: 'run-cx-hint' }),
-      exchangeIds: [],
-      script: 'await ctx.prove.injection({ control, probe })',
-      runScriptProof: async () => ({
-        confirmed: false,
-        reason: 'Claims did not survive transcript re-check',
-      }),
-    })
-    assert.equal(verdict.verified, false)
-    if (verdict.verified) return
-    assert.equal(verdict.nextHint, nonAuthzFamilyScriptHint('compute_expr', 'ssti'))
-    assert.equal(verdict.nextHint.includes('Adjust the'), false)
-    assert.equal(verdict.reason, 'Claims did not survive transcript re-check')
   })
 })
 

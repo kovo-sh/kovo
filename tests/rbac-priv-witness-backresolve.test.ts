@@ -13,7 +13,6 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   isFailure,
@@ -30,7 +29,6 @@ type Ctx = { after: (fn: () => void | Promise<void>) => void }
 
 const GQL = '/api/gql'
 const RBAC = 'intra_tenant_rbac_bfla'
-const OP = `POST ${GQL}#gql:mutation:updateSetting`
 const UPDATE =
   'mutation UpdateSetting($input: SettingInput!) { updateSetting(data: $input) { id label } }'
 const TOKEN: Readonly<Record<string, string>> = {
@@ -196,33 +194,6 @@ async function planOf(t: Ctx, s: Scenario) {
   return planTrace(input)
 }
 
-const premise = {
-  kind: 'whitebox_guard',
-  hostVerified: true,
-  operationKey: OP,
-  file: 'src/resolvers/settings.resolver.ts',
-  line: 14,
-  symbol: 'mutateSetting',
-  guardPattern: 'RoleGuard(admin)',
-  requiredRole: 'admin',
-  scope: 'target',
-} as const
-
-async function verify(t: Ctx, mode: Mode, actors: readonly string[]) {
-  const app = await startApp(t, mode)
-  const log = new HostFactLog()
-  const ids = await record(log, app.origin, actors)
-  return executeVerifyFinding(
-    { exchangeIds: [ids.at(-1)!], terminalExchangeId: ids.at(-1)!, oracle: RBAC },
-    {
-      factLog: log,
-      personas: personas(app.origin, DEFAULT_TOPOLOGY),
-      transport: transport(),
-      hostRolePremises: [premise],
-    },
-  )
-}
-
 test('uncited same-tenant higher-rank same-op exchange back-resolves the privileged control', async t => {
   const plan = await planOf(t, { actors: ['t_hi', 't_lo'] })
   assert.ok(!isFailure(plan), JSON.stringify(plan))
@@ -231,13 +202,6 @@ test('uncited same-tenant higher-rank same-op exchange back-resolves the privile
   const unset = await planOf(t, { actors: ['t_hi', 't_lo'], oracle: null })
   assert.ok(!isFailure(unset), JSON.stringify(unset))
   assert.equal(unset.privilegedPersona, 't_hi')
-})
-
-test('back-resolved privileged control verifies the vulnerable app; enforced twin never verifies (0 FP)', async t => {
-  const leaky = await verify(t, 'vulnerable', ['t_hi', 'read:t_hi', 't_lo'])
-  assert.equal(leaky.verified, true, JSON.stringify(leaky))
-  const twin = await verify(t, 'enforced', ['t_hi', 'read:t_hi', 't_lo'])
-  assert.equal(twin.verified, false, JSON.stringify(twin))
 })
 
 test('explicit RBAC oracle picks the higher-rank same-tenant persona from the run topology', async t => {

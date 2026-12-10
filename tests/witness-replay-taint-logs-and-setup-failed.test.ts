@@ -11,7 +11,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { replayTraceWithHostCanaries } from '../src/server/verify/compiler/trace-witness-replayer.ts'
@@ -196,29 +195,6 @@ const WRITE: Step = {
   body: { title: 'Rescheduled planning sync' },
 }
 const VICTIM_READ: Step = { persona: 'org_b_owner', method: 'GET', path: '/api/leaky/tasks/{id}' }
-
-/** Mode A: the session log holds create + leak (cited) and optionally a prior, uncited cross-tenant invite. */
-async function runModeA(origin: string, priorInvite: boolean) {
-  const transport = transportFor()
-  const personas = personasFor(origin)
-  const sessionLog = new HostFactLog()
-  if (priorInvite) await record(sessionLog, transport, origin, [INVITE], 'sess')
-  const ids = await record(sessionLog, transport, origin, [CREATE, READ], 'sx')
-  return executeVerifyFinding({ exchangeIds: ids }, { factLog: sessionLog, personas, transport })
-}
-
-test('Mode A scans the whole session log — a prior uncited 2xx invite poisons the cited trace (0 FP)', async t => {
-  const app = await startApp(t)
-  const poisoned = await runModeA(app.origin, true)
-  assert.equal(poisoned.mode, 'A')
-  assert.ok(
-    !poisoned.verified && poisoned.failureCode === 'tenant_isolation_poisoned_by_prior_invite',
-    JSON.stringify(poisoned),
-  )
-  const genuine = await runModeA(app.origin, false)
-  assert.equal(genuine.verified, true, JSON.stringify(genuine))
-  assert.equal(genuine.mode, 'A')
-})
 
 test('replayer taintLogs — invite only in a taint log rejects; sourceLog alone stays scoped', async t => {
   const app = await startApp(t)

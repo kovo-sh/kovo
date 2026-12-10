@@ -6,10 +6,6 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
   handleProveAccessBoundary,
   handleProvePersistedMutation,
@@ -19,7 +15,6 @@ import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'http://127.0.0.1:3000'
 const ACTION_ID = 'ab'.repeat(20)
-const PAGE = '/environments/:environmentId/surveys/:surveyId/summary'
 
 type Reply = { status: number; body: string; headers?: Record<string, string> }
 
@@ -233,89 +228,5 @@ describe('handleProvePersistedMutation decodes Flight readbacks', () => {
     )) as { delta: { collectionPath?: string }; missingEvidence: string[] }
     assert.equal(out.delta.collectionPath, undefined)
     assert.ok(!out.missingEvidence.includes('delete_readback'))
-  })
-})
-
-describe('autoResolvedRolePremises binds live Server Actions', () => {
-  const write = (root: string, rel: string, lines: string[]) => {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), lines.join('\n'))
-  }
-  const fixture = (twin: 'vulnerable' | 'clean'): string => {
-    const root = mkdtempSync(join(tmpdir(), `kovo-na-premise-${twin}-`))
-    write(root, 'apps/web/lib/utils/action-client.ts', [
-      "import { createSafeActionClient } from 'next-safe-action'",
-      'export const actionClient = createSafeActionClient()',
-      'export const authenticatedActionClient = actionClient.use(async ({ next }) => {',
-      '  const session = await getServerSession()',
-      "  if (!session) throw new Error('UNAUTHENTICATED')",
-      '  return next({ ctx: { user: session.user } })',
-      '})',
-    ])
-    const guard = "  if (ctx.user.role !== 'owner') throw new Error('FORBIDDEN')"
-    write(
-      root,
-      'apps/web/app/(app)/environments/[environmentId]/surveys/[surveyId]/summary/actions.ts',
-      [
-        "'use server'",
-        "import { authenticatedActionClient } from '@/lib/utils/action-client'",
-        'export const updateSurveyAction = authenticatedActionClient.schema(ZUpdate).action(async ({ ctx, parsedInput }) => {',
-        guard,
-        '  return updateSurvey(parsedInput.surveyId, parsedInput.data)',
-        '})',
-        '',
-        'export const deleteOrganizationAction = authenticatedActionClient.schema(ZDelete).action(async ({ ctx, parsedInput }) => {',
-        ...(twin === 'clean' ? [guard] : []),
-        '  return deleteOrganization(parsedInput.organizationId)',
-        '})',
-        '',
-        'export const archiveSurveyAction = authenticatedActionClient.schema(ZArchive).action(async ({ ctx, parsedInput }) => {',
-        guard,
-        '  return archiveSurvey(parsedInput.surveyId)',
-        '})',
-      ],
-    )
-    return root
-  }
-  const actions = [
-    {
-      origin: ORIGIN,
-      actionId: ACTION_ID,
-      exportName: 'deleteOrganizationAction',
-      pageRoute: PAGE,
-    },
-    {
-      origin: ORIGIN,
-      actionId: 'cd'.repeat(20),
-      exportName: 'updateSurveyAction',
-      pageRoute: PAGE,
-    },
-  ]
-  const opKey = `POST ${PAGE}#next-action:${ACTION_ID}`
-
-  it('resolves the next-action operation key against the authenticatedActionClient sibling-guard lead', () => {
-    const root = fixture('vulnerable')
-    try {
-      const bound = autoResolvedRolePremises(root, opKey, actions)
-      assert.equal(bound.kind, 'sibling_handler_premise')
-      assert.ok(bound.premises.length > 0)
-      assert.ok(bound.premises.every(p => p.operationKey === opKey))
-      assert.ok(bound.premises.some(p => p.requiredRole === 'owner'))
-      const unbound = autoResolvedRolePremises(root, opKey)
-      assert.equal(unbound.kind, null, 'without live actions the next-action key binds nothing')
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('binds nothing on the guarded clean twin (0 FP)', () => {
-    const root = fixture('clean')
-    try {
-      const bound = autoResolvedRolePremises(root, opKey, actions)
-      assert.ok(bound.kind !== 'sibling_handler_premise')
-      assert.ok(!bound.premises.some(p => p.kind === 'role_defining_mutation'))
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
   })
 })

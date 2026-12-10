@@ -7,32 +7,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { canonicalMissingAuthLabel } from '../src/server/verify/compiler/missing-auth-hints.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
-
-function deps(dials: { n: number }) {
-  return {
-    factLog: createHostFactLog(),
-    personas: new Map(),
-    transport: async () => {
-      dials.n += 1
-      throw new Error('missing_authentication never uses the choreography transport')
-    },
-  }
-}
 
 describe('missing_authentication agent surface', () => {
-  it('oracle missing_authentication (and CWE-306 aliases) with cited exchanges rejects unknown_oracle', async () => {
-    for (const oracle of ['missing_authentication', 'missing_auth', 'CWE-306']) {
-      const dials = { n: 0 }
-      const out = await executeVerifyFinding({ oracle, exchangeIds: ['ex-1'] }, deps(dials))
-      assert.equal(dials.n, 0, oracle)
-      assert.equal(out.verified, false, oracle)
-      if (!out.verified) assert.equal(out.failureCode, 'unknown_oracle', oracle)
-    }
-  })
-
   it('explicit CWE-306 aliases rewrite to missing_authentication; unauthenticated_* stays untouched', () => {
     for (const alias of [
       'missing_auth',

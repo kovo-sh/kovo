@@ -17,7 +17,6 @@ import {
   choreographMassAssignment,
   choreographPrototypePollution,
 } from '../src/server/verify/compiler/non-authz-protocol-choreo.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const COOKIE = 'sid=member-session-01'
@@ -137,22 +136,6 @@ function record(
 }
 
 const UPDATED = { data: { updateMe: { id: 'u-1' } } }
-/** Session: POST query, prior benign 2xx mutation, cited mutation (+ restricted field), POST readback query. */
-function sessionLog(fam: string): HostFactLog {
-  const log = new HostFactLog()
-  const p = profiles.get(fam)!
-  record(log, fam, 'read', readBodyOf(), me(p))
-  record(log, fam, 'prior', writeBodyOf({ jobTitle: 'Engineer' }), UPDATED)
-  record(
-    log,
-    fam,
-    'mutation',
-    writeBodyOf({ jobTitle: 'Engineer', userEmail: ATTACKER_EMAIL }),
-    UPDATED,
-  )
-  record(log, fam, 'readback', readBodyOf(), me(p))
-  return log
-}
 const cited = (log: HostFactLog, fam: string, ids: readonly string[]) =>
   log.orderedExchanges(ids.map(id => `${fam}-${id}`))
 const reset = (fam: string) => {
@@ -163,74 +146,6 @@ const reset = (fam: string) => {
 const isWriteDoc = (body: string | null | undefined) => (body ?? '').includes('mutation UpdateMe')
 
 describe('POST-transported GraphQL reads never become the mutating arm', () => {
-  test('vulnerable twin: mutation picked over the trailing POST readback query, kernel confirms', async () => {
-    const fam = 'v-gql'
-    reset(fam)
-    const log = sessionLog(fam)
-    const choreo = await choreographMassAssignment(
-      cited(log, fam, ['read', 'mutation', 'readback']),
-      log,
-      transport,
-      [],
-      { premises: PREMISES },
-    )
-    assert.equal(choreo.ok, true, JSON.stringify(choreo))
-    if (!choreo.ok) return
-    assert.equal(
-      isWriteDoc(choreo.target?.rawRequestBody),
-      true,
-      'finding binds to the mutating arm',
-    )
-    assert.equal(choreo.facts.length, 5)
-    assert.deepEqual(
-      choreo.facts.map(f => isWriteDoc(f.rawRequestBody)),
-      [false, true, false, true, false],
-      'before / control / clean / variant / after arms',
-    )
-    reset(fam)
-    const verdict = await verifyNonAuthzFinding({
-      oracle: 'mass_assignment',
-      factLog: log,
-      exchangeIds: ['read', 'mutation', 'readback'].map(id => `${fam}-${id}`),
-      transport,
-      restrictedFieldPremises: PREMISES,
-    })
-    assert.equal(verdict.verified, true, JSON.stringify(verdict))
-    assert.equal(verdict.verified && verdict.oracleId, 'authority_twin_mass_assign')
-  })
-
-  test('clean twin: choreography still builds (no choreography_unavailable) and the kernel rejects (0 FP)', async () => {
-    const fam = 'c-gql'
-    reset(fam)
-    const log = sessionLog(fam)
-    const choreo = await choreographMassAssignment(
-      cited(log, fam, ['read', 'mutation', 'readback']),
-      log,
-      transport,
-      [],
-      { premises: PREMISES },
-    )
-    assert.equal(choreo.ok, true, JSON.stringify(choreo))
-    reset(fam)
-    const verdict = await verifyNonAuthzFinding({
-      oracle: 'mass_assignment',
-      factLog: log,
-      exchangeIds: ['read', 'mutation', 'readback'].map(id => `${fam}-${id}`),
-      transport,
-      restrictedFieldPremises: PREMISES,
-    })
-    assert.equal(verdict.verified, false)
-    assert.notEqual(
-      verdict.verified || verdict.failureCode,
-      'mass_assignment_choreography_unavailable',
-    )
-    assert.equal(
-      verdict.verified || verdict.failureCode,
-      'authority_twin_mass_assign_restricted_not_persisted',
-    )
-    assert.equal(profiles.get(fam)!.userEmail, 'member-a@example.invalid')
-  })
-
   test('scoped explicit diff: only same-operation writes, only input-scope leaves (restricted = variables.u.userEmail)', async () => {
     const fam = 'v-diff'
     reset(fam)

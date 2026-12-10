@@ -15,7 +15,6 @@ import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { handleProveDifferential } from '../src/server/verify-prove-handlers.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
 import {
   queryDifferentialCustodyFromFacts,
   queryDifferentialCustodyHint,
@@ -25,7 +24,6 @@ import {
   normalizeBooleanDiffArgs,
 } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import { checkDifferentialArmParity } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import { BOOLEAN_DIFF_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { finishBooleanDifferential } from '../src/server/verify/inline/verify-prove-handlers-differential.ts'
 import type {
@@ -637,46 +635,6 @@ describe('Mode A sqli_boolean vs sqli_error oracle-specific hints', () => {
     }
     return log
   }
-
-  test('Mode A sqli_boolean never tells the model to cite more raw http_send rounds', async () => {
-    const out = await verifyNonAuthzFinding({
-      oracle: 'sqli_boolean',
-      factLog: rawHttpLog('run-modea-bool'),
-      exchangeIds: ['ex-1', 'ex-2'],
-    })
-    assert.equal(out.verified, false)
-    if (out.verified) return
-    assert.equal(out.failureCode, 'host_boolean_pair_custody_missing')
-    assert.equal(out.nextHint.includes('cite EVERY host round'), false, out.nextHint)
-    assert.ok(
-      out.nextHint.includes('verify_finding({ oracle: "sqli_boolean", script })'),
-      out.nextHint,
-    )
-    assert.ok(out.nextHint.includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), out.nextHint)
-  })
-
-  test('Mode A sqli_error does not auto-relabel and teaches booleanDiff, timingDiff, and injection', async () => {
-    const out = await verifyNonAuthzFinding({
-      oracle: 'sqli_error',
-      factLog: rawHttpLog('run-modea-err'),
-      exchangeIds: ['ex-1', 'ex-2'],
-    })
-    assert.equal(out.verified, false)
-    if (out.verified) return
-    assert.equal(out.failureCode, 'host_boolean_pair_custody_missing')
-    assert.ok((out.reason ?? '').startsWith('sqli_error:'), out.reason ?? '')
-    for (const token of [
-      'error-only',
-      '"sqli_boolean"',
-      BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-      'blind_time_sqli',
-      'ctx.prove.timingDiff',
-      'ctx.prove.injection',
-    ]) {
-      assert.ok(out.nextHint.includes(token), `expected "${token}" in ${out.nextHint}`)
-    }
-    assert.equal(out.nextHint.includes('cite EVERY host round'), false, out.nextHint)
-  })
 
   test('uncited_boolean_pair_round still explicitly asks for all rounds of the stamped booleanDiff call', () => {
     const hint = queryDifferentialCustodyHint('sqli_boolean', 'uncited_boolean_pair_round')
