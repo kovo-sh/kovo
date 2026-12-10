@@ -50,7 +50,6 @@
     "src/server/runtime/sandbox/container-supervisor.ts": 1,
     "src/server/runtime/sandbox/run-container-pool.ts": 2,
     "src/server/runtime/sandbox/untrusted-compute-pool-core.ts": 2,
-    "src/server/storage/repos/canary-outbox.ts": 1,
     "src/server/storage/repos/findings-mutations.ts": 2,
     "src/server/storage/repos/findings-remediation.ts": 1,
     "src/server/storage/repos/frontier-store.ts": 2,

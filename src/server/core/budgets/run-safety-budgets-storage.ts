@@ -43,3 +43,13 @@ export function resolveFunnelLedgerRowCap(workload: number): number {
   )
   return Math.min(FUNNEL_LEDGER_ROW_BUDGETS.hardCeilingRows, scaled)
 }
+
+/**
+ * Physical OOM / DoS ceilings on directory entries visited per GC walk root (bounds lstat/readdir work): the
+ * orphan sweep (`scratch/`, `artifacts/`, `agent-sessions/`) and the TTL temp-file purge. Never silent: a walk
+ * that hits its ceiling reports `walkTruncated: true` and degrades the maintenance cycle's completeness verdict.
+ */
+// kovo-cap: physical:GC_WALK_OOM_GUARD — directory entries visited per orphan-sweep root.
+export const ORPHAN_SWEEP_WALK_MAX_ENTRIES = 50_000
+// kovo-cap: physical:GC_WALK_OOM_GUARD — directory entries visited per TTL temp-purge root.
+export const TTL_TEMP_PURGE_WALK_MAX_ENTRIES = 25_000
