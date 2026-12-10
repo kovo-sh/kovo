@@ -7,11 +7,11 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { resolveKovoPaths } from '../core/config/kovo-paths.ts'
 import { applyUnifiedDiffToDirectory } from '../lab-runner.ts'
+import { resolveKovoTmpDir } from '../runtime/lab/lab-runner-repo-sandbox.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { assertNever } from '../run-status.ts'
 import { parseUnifiedDiff } from '../unified-diff.ts'
@@ -77,10 +77,17 @@ const CONFLICT_HUNK_RE = /^<{7}(?:[ \t][^\n]*)?\r?\n[\s\S]*?^={7}\r?\n[\s\S]*?^>
 function repoExecCacheDir(): string {
   return join(resolveKovoPaths(runtimeConfigEnv()).cacheDir, 'repo-exec')
 }
+/** Files a host-local native parser checks in Gate 1: TS/JS (TypeScript / `node --check`), Python, JSON. */
+const HOST_JS_LIKE_RE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i
+const HOST_PY_RE = /\.py$/i
+const HOST_JSON_RE = /\.json$/i
+const hasHostLocalParser = (rel: string): boolean =>
+  HOST_JS_LIKE_RE.test(rel) || HOST_PY_RE.test(rel) || HOST_JSON_RE.test(rel)
+
 /**
  * Deterministic post-patch static sanity check with native parsers only: TS/JS parse (TypeScript compiler), JSON parse,
- * and unresolved git conflict hunks in any modified file. Languages without a host-local parser are verified by the
- * authoritative repo build/test run (`execInPatchedRepo`) and `py_compile`, never by a hand-written lexer.
+ * and unresolved git conflict hunks in any modified file. Every other file (any language) is verified only by the
+ * authoritative repo build/test run (`execInPatchedRepo`), never by a hand-written lexer.
  */
 export function verifyStaticAstPostPatch(
   workDir: string,
@@ -99,7 +106,7 @@ export function verifyStaticAstPostPatch(
       continue
     }
     if (CONFLICT_HUNK_RE.test(content)) issues.push(`${rel}: unresolved merge-conflict marker`)
-    if (/\.json$/i.test(rel)) {
+    if (HOST_JSON_RE.test(rel)) {
       try {
         JSON.parse(content)
       } catch (err) {
@@ -189,13 +196,13 @@ async function runLocalOfflineSyntaxCheck(
 
 /**
  * Fold host syntax facts into the `PatchSyntaxCheckResult` verdict (fail closed): a definite syntax / static-AST failure
- * beats a missing toolchain, and a missing toolchain (incl. compiled sources no passing repo build verified) is never
- * reported as a pass.
+ * beats a missing toolchain, and a missing toolchain (incl. any source without a host-local parser that no passing repo
+ * build verified) is never reported as a pass.
  */
 function decidePatchSyntaxCheck(
   local: OfflineSyntaxTally,
   staticAstIssues: readonly string[],
-  unverifiedCompiled: readonly string[],
+  unverifiedSources: readonly string[],
   repoExecPassed: boolean,
 ): PatchSyntaxCheckResult {
   if (staticAstIssues.length > 0 || local.failed) {
@@ -205,9 +212,13 @@ function decidePatchSyntaxCheck(
     ])
     return { kind: 'failed', command: OFFLINE_SYNTAX_COMMAND, output }
   }
-  const missing = [...unverifiedCompiled, ...local.unavailable]
+  const missing = [...unverifiedSources, ...local.unavailable]
   if (missing.length > 0) {
-    const reason = `toolchain_unavailable: ${missing.join(', ')}${unverifiedCompiled.length > 0 ? ' (supply a repo build/test command)' : ''}`
+    const hint =
+      unverifiedSources.length > 0
+        ? ' (no host-local parser; supply a repo build/test command)'
+        : ''
+    const reason = `toolchain_unavailable: ${missing.join(', ')}${hint}`
     return {
       kind: 'toolchain_unavailable',
       reason,
@@ -292,7 +303,7 @@ export async function verifyPatchApplicability(params: {
       )
   }
 
-  const workDir = mkdtempSync(join(tmpdir(), 'kovo-patch-check-'))
+  const workDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-patch-check-'))
   try {
     const parsedPatches = parseUnifiedDiff(diff)
     const sensitiveTarget = parsedPatches.find(fp => isSensitiveRepoRelativePath(fp.normalizedPath))
@@ -348,9 +359,11 @@ export async function verifyPatchApplicability(params: {
       fixAppliedToCitedFile = true
     }
 
-    const jsLike = survivingFiles.filter(f => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f))
-    const pyLike = survivingFiles.filter(f => /\.py$/i.test(f))
-    const compiledExternal = survivingFiles.filter(f => /\.(?:go|java|kt)$/i.test(f))
+    const jsLike = survivingFiles.filter(f => HOST_JS_LIKE_RE.test(f))
+    const pyLike = survivingFiles.filter(f => HOST_PY_RE.test(f))
+    // Fail closed by inversion: every surviving file no host-local parser covers (any language, listed or not) is
+    // unverified until the repo's own build/test run passes — never a false-green `passed`.
+    const hostUnparsed = survivingFiles.filter(f => !hasHostLocalParser(f))
     const localSyntax = await runLocalOfflineSyntaxCheck(workDir, jsLike, pyLike)
 
     // The repository's own toolchain (author `testCommand` via `kovo.repoExec`) is the authoritative compile/test check.
@@ -366,20 +379,25 @@ export async function verifyPatchApplicability(params: {
           ...(params.onCounter ? { onCounter: params.onCounter } : {}),
         })
       : undefined
-    // Compiled sources have no host-local parser: only a repo build/test run that passed verifies them (never green).
     const repoExecPassed = repoExec?.status === 'passed'
-    const unverifiedCompiled = repoExecPassed
+    const unverifiedSources = repoExecPassed
       ? []
-      : compiledExternal.map(f => `${extname(f).slice(1)}:${f}`)
+      : hostUnparsed.map(f => `${extname(f).slice(1) || 'file'}:${f}`)
 
     const staticAst = verifyStaticAstPostPatch(workDir, survivingFiles)
     const syntaxCheck = decidePatchSyntaxCheck(
       localSyntax,
       staticAst.issues,
-      unverifiedCompiled,
+      unverifiedSources,
       repoExecPassed,
     )
+    // Definite failures outrank "unverified": a syntax failure first, then a red repo run (`failed` always carries a real
+    // exit code; timeout/abort is `toolchain_unavailable`), and only then a missing-toolchain refusal.
     const syntaxError = syntaxCheckError(syntaxCheck)
+    const error =
+      syntaxCheck.kind !== 'failed' && repoExec?.status === 'failed'
+        ? `Repo tests failed on the patched copy (exit ${repoExec.exitCode}).`
+        : syntaxError
 
     return {
       applicable: true,
@@ -389,12 +407,7 @@ export async function verifyPatchApplicability(params: {
       citedFileModified,
       fixAppliedToCitedFile,
       ...(repoExec ? { repoExec } : {}),
-      ...(syntaxError
-        ? { error: syntaxError }
-        : repoExec?.status === 'failed'
-          ? // `failed` always carries a real exit code: timeout/abort is `toolchain_unavailable` (no verdict on the patch).
-            { error: `Repo tests failed on the patched copy (exit ${repoExec.exitCode}).` }
-          : {}),
+      ...(error ? { error } : {}),
     }
   } catch (err) {
     return failApplicability(err instanceof Error ? err.message : String(err))
@@ -416,7 +429,7 @@ export async function execOnPatchedRepoCopy(params: {
   signal?: AbortSignal
   onCounter?: (name: string) => void
 }): Promise<RepoExecResult> {
-  const workDir = mkdtempSync(join(tmpdir(), 'kovo-patch-exec-'))
+  const workDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-patch-exec-'))
   try {
     copyRepoTreeWithoutSymlinks(params.repoRoot, workDir, {
       excludeSensitive: true,
