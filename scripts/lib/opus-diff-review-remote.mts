@@ -44,14 +44,18 @@ type SelectNode = (
 type ProbePool = (opts: {
   nodes: readonly PoolNodeConfig[]
 }) => Promise<{ nodes: readonly ProbedNode[] }>
-// pool-scheduler.mjs ships no typings (tsconfig has no allowJs): load it through a typed dynamic import.
-const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url).href)) as {
-  SSH_KEEPALIVE_OPTS: readonly string[]
-  probePool: ProbePool
-  selectNode: SelectNode
-  shellQuote: (value: string) => string
+interface Scheduler {
+  readonly SSH_KEEPALIVE_OPTS: readonly string[]
+  readonly probePool: ProbePool
+  readonly selectNode: SelectNode
+  readonly shellQuote: (value: string) => string
 }
-const { SSH_KEEPALIVE_OPTS, shellQuote } = scheduler
+/**
+ * pool-scheduler.mjs ships no typings (tsconfig has no allowJs) and sits in an import cycle with this module's
+ * importers: load it lazily (typed dynamic import) when a route plan is first needed, never at module load.
+ */
+const loadScheduler = async () =>
+  (await import(new URL('../pool-scheduler.mjs', import.meta.url).href)) as Scheduler
 
 /** Forces the local `claude` reviewer (same effect as `--local`). */
 export const LOCAL_REVIEW_ENV = 'KOVO_OPUS_REVIEW_LOCAL'
@@ -89,6 +93,7 @@ export interface ReviewRouteDeps {
 function buildRemoteReviewScript(
   repoDir: string,
   { claudeArgs, killSwitchEnv }: ReviewRouteOpts,
+  shellQuote: Scheduler['shellQuote'],
 ): string {
   const envArgs = Object.entries(killSwitchEnv).map(([k, v]) => `${k}=${shellQuote(v)}`)
   return [
@@ -129,15 +134,16 @@ export async function planReviewRoutes(
   opts: ReviewRouteOpts,
   deps: ReviewRouteDeps = {},
 ): Promise<ReviewPlan> {
+  const { env, claudeArgs } = opts
+  const local: ReviewRoute = { id: 'local', cmd: 'claude', args: claudeArgs, remote: false }
+  if (env[LOCAL_REVIEW_ENV] === '1') return { routes: [local], notes: [] }
+  const scheduler = await loadScheduler()
   const {
     loadPool = loadPoolConfig,
     probe = scheduler.probePool,
     select = scheduler.selectNode,
     authWarning = claudeAuthWarning,
   } = deps
-  const { env, claudeArgs } = opts
-  const local: ReviewRoute = { id: 'local', cmd: 'claude', args: claudeArgs, remote: false }
-  if (env[LOCAL_REVIEW_ENV] === '1') return { routes: [local], notes: [] }
   const notes: string[] = []
   const routes: ReviewRoute[] = []
   let headless: PoolNodeConfig[] = []
@@ -154,13 +160,17 @@ export async function planReviewRoutes(
     }
     for (const n of rankReviewNodes(nodes, select)) {
       try {
-        const script = buildRemoteReviewScript(remoteLayoutDir(n, 'repo'), opts)
+        const script = buildRemoteReviewScript(
+          remoteLayoutDir(n, 'repo'),
+          opts,
+          scheduler.shellQuote,
+        )
         const sshArgs = [
           '-o',
           'BatchMode=yes',
           '-o',
           `ConnectTimeout=${REMOTE_REVIEW_CONNECT_TIMEOUT_SEC}`,
-          ...SSH_KEEPALIVE_OPTS,
+          ...scheduler.SSH_KEEPALIVE_OPTS,
         ]
         routes.push({
           id: `remote:${n.name}`,
