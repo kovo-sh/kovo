@@ -617,6 +617,14 @@ export abstract class ScopedBrowserPooledVisits extends ScopedBrowserPool {
             runtimeSecrets: [...secrets, ...this.broker.getRegisteredSecrets()],
             state,
             sockets: runtime.sockets,
+            socketAttribution:
+              req.persona || req.session || req.sessionBundle
+                ? {
+                    kind: 'session',
+                    canCarryCredentials: socketOrigin =>
+                      bundle !== null && !runtime.wireVault.hasPlaceholdersFor(socketOrigin),
+                  }
+                : { kind: 'anonymous' },
             initialOrigin,
             targetHref: targetUrl.href,
             navResponse,
