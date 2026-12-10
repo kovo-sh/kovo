@@ -57,5 +57,4 @@ describe('hillclimb-loop.sh (real process, PATH shims)', () => {
     assert.ok(!nodeCalls.some(c => c.includes('benchmark-realistic-matrix')))
     assert.match(r.stdout, /== realistic Execution --no-llm \(--smoke\) ==\nTOTAL status=VALID/)
   })
-
 })
