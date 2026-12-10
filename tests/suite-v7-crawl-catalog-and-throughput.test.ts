@@ -39,7 +39,8 @@ import type {
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { type AgentScriptProofRecord, Store, STORE_SCHEMA_VERSION } from '../src/server/store.ts'
-import { persistedAgentScriptOf, retestReplaySpec, runAgentScriptProof } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { persistedAgentScriptOf, runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_CONTEXT_NAME,
