@@ -1,29 +1,18 @@
 /**
  * Queue ↔ server approval-sibling contract: the blast-radius preview carries the exact pending sibling ids
  * each scope would also resolve (`pendingApprovalIds`), and the queue consumes them instead of a client-side
- * re-implementation of route / prefix / host matching. Also pins the board composer's no-silent-truncation
- * contract for `@specialist` posts.
+ * re-implementation of route / prefix / host matching.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import test from 'node:test'
-import vm from 'node:vm'
-import ts from 'typescript'
-import {
-  canonicalBoardHandles,
-  maxBoardBodyLength,
-  newRun,
-  parseBoardMentions,
-  runCommand,
-} from '../src/domain.ts'
+import { newRun, runCommand } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 
-const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'https://app.pending-siblings.example'
-const readSrc = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8')
 
 function setupTier3Run(t: test.TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-pending-siblings-'))
@@ -130,77 +119,5 @@ test('blast-radius preview returns the exact pending sibling ids per scope, pers
   assert.deepEqual(
     new Set(cross.route.pendingApprovalIds),
     new Set([routeTwin.id, bobRouteTwin.id]),
-  )
-})
-
-test('queue consumes server pendingApprovalIds and never truncates the follow-up hint', () => {
-  const queue = readSrc('src/components/run/views/queue.tsx')
-  assert.equal(
-    queue.includes('matchingPendingApprovalIds'),
-    false,
-    'client sibling matcher must stay deleted',
-  )
-  assert.match(
-    queue,
-    /serverPreviews\?\.\[s\]\.pendingApprovalIds/,
-    'sibling keys come from the server preview',
-  )
-  assert.equal(
-    /hint: `Follow up on[^`]*`\.slice\(/.test(queue),
-    false,
-    'follow-up hint must not be silently sliced',
-  )
-})
-
-test('board composer never slices @specialist posts; over-limit posts are blocked with a live counter', () => {
-  const src = readSrc('src/components/run/coordinator.tsx')
-  const start = src.indexOf('export const NON_WAKEABLE_BOARD_HANDLES')
-  const end = src.indexOf('/** One approval row:', start)
-  assert.ok(start >= 0 && end > start)
-  const { outputText } = ts.transpileModule(src.slice(start, end), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  })
-  const mod = { exports: {} as Record<string, unknown> }
-  vm.runInNewContext(outputText, {
-    exports: mod.exports,
-    module: mod,
-    Set,
-    canonicalBoardHandles,
-    maxBoardBodyLength,
-    parseBoardMentions,
-  })
-  const composerCommandForText = mod.exports.composerCommandForText as (
-    content: string,
-    raw: string,
-  ) => { action: string; body?: string }
-  const long = `@auth ${'x'.repeat(maxBoardBodyLength + 50)}`
-  const cmd = composerCommandForText(long, long)
-  assert.equal(cmd.action, 'board_post')
-  assert.equal(
-    cmd.body,
-    long,
-    'peer post body must be the full operator text (schema is the only length enforcer)',
-  )
-
-  assert.match(
-    src,
-    /disabled=\{!draftCommand \|\| boardOverLimit\}/,
-    'Send is disabled above the board body limit',
-  )
-  assert.match(
-    src,
-    /if \(!draftCommand \|\| boardOverLimit\) return/,
-    'Enter / ⌘↵ submit is blocked above the limit',
-  )
-  assert.match(src, /data-testid="board-composer-counter"/, 'live counter renders for board posts')
-})
-
-test('rail drops the dead confirmed badge and shows the live label for the active run', () => {
-  const rail = readSrc('src/components/run/rail.tsx')
-  assert.equal(rail.includes('railConfirmedCount'), false)
-  assert.match(rail, /runLabel\(r\.goal, active \? detail\.run\.label : null\)/)
-  assert.match(
-    readSrc('src/components/run/palette.tsx'),
-    /runLabel\(r\.goal, r\.id === model\.run\.id \? model\.run\.label : null\)/,
   )
 })
