@@ -1,10 +1,5 @@
-import { Link, useRouter } from '@tanstack/react-router'
+import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
-import { KovoMark } from './brand/KovoMark.tsx'
-
-export const timeText = (value: number) => new Date(value).toLocaleString(undefined, {
-  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-})
 
 export interface HumanTime {
   label: string
@@ -85,15 +80,4 @@ export function useAction(refresh?: () => Promise<void>) {
 
 export function FormError({ error }: { error: string }) {
   return error ? <p role="alert" className="form-error">{error}</p> : null
-}
-
-export function Brand() {
-  return <Link className="brand" to="/" aria-label="Kovo workspace">
-    <KovoMark size={20} />
-    <span>Kovo</span>
-  </Link>
-}
-
-export function Status({ status }: { status: string }) {
-  return <span className="state" data-status={status}><i aria-hidden="true" />{status.replaceAll('_', ' ')}</span>
 }
