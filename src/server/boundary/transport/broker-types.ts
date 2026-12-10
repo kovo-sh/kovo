@@ -31,7 +31,12 @@ import {
   type TargetLoadStatusClass,
 } from '../../target-load-policy.ts'
 import type { ScopeHook } from '../../core/scope/policy.ts'
-import type { AdmissionDecision, BrokerAuthMutation } from './request-admission.ts'
+import type {
+  AdmissionDecision,
+  AdmissionReasonCode,
+  BrokerAuthMutation,
+} from './request-admission.ts'
+import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
 
@@ -384,7 +389,14 @@ export type RawHttpResponse = {
 export type PublicAddress = { address: string; family: number }
 export type Resolver = (host: string) => Promise<PublicAddress[]>
 
+/**
+ * Structured code persisted on every `broker.denied` audit: the admission decision's `reasonCode`, the egress gateway
+ * deny code, or `broker_denied` for broker-local request-shape refusals that never reached a scope decision.
+ */
+export type BrokerDenialReasonCode = AdmissionReasonCode | EgressDenyCode | 'broker_denied'
+
 export interface BrokerAuditMeta {
+  reasonCode: BrokerDenialReasonCode
   reason?: string
   method?: string
   path?: string
