@@ -157,6 +157,7 @@
     "w4a3-final-runners-neon-fp"
   ],
   "claims/boundary+impact+terminal_impact_unproven": [
+    "blk-p1-r3-r305-bola-job-handle-stub-poll-fp",
     "c42-w1-09-r305-trace-echo-victim-id-fp",
     "c47-fp-missing-auth-public-signup",
     "job-handle-stub-fp",
