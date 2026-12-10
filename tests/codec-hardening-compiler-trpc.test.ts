@@ -17,7 +17,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   ANON_CONTROL_PLACEHOLDER,
   compileControlEnvelope,
-  compileReadbackEnvelope,
+  compileRestReadback,
   compileVariant,
   decodeTemplate,
 } from '../src/server/protocol/request-compiler.ts'
@@ -571,7 +571,7 @@ test('CC-12: bodiless readbacks drop body framing headers; JSON normalization re
       'x-trace': 't',
     },
   })
-  const rb = compileReadbackEnvelope(target, undefined, { kind: 'none' })
+  const rb = compileRestReadback(target)
   assert.ok(rb.ok)
   const names = Object.keys(rb.ok ? rb.request.headers : {}).map(k => k.toLowerCase())
   assert.deepEqual(names, ['x-trace'])
