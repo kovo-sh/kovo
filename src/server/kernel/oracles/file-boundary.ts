@@ -17,8 +17,14 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  exchangePathname, exchangeSucceeded, exchangeSurface, isReadMethod, normalizeWireOrigin, wireHeaderValues,
-  witnessedExchangesError, type WitnessedWireExchange,
+  exchangePathname,
+  exchangeSucceeded,
+  exchangeSurface,
+  isReadMethod,
+  normalizeWireOrigin,
+  wireHeaderValues,
+  witnessedExchangesError,
+  type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 
 export type FileBoundaryMode = 'out_of_root_read' | 'out_of_root_write' | 'archive_slip'
@@ -38,7 +44,10 @@ export interface FileBoundarySentinelSpec {
   /** Plane-1 host sequence number at which the sentinel was planted. */
   readonly mintedSeq: number
 }
-export interface FileBoundaryDirEntry { readonly name: string; readonly contentSha256: string }
+export interface FileBoundaryDirEntry {
+  readonly name: string
+  readonly contentSha256: string
+}
 export interface FileBoundaryDirSnapshotSpec {
   readonly runId: string
   readonly dir: string
@@ -68,13 +77,37 @@ export interface FileBoundaryWriteInput {
 export type FileBoundaryInput = FileBoundaryReadInput | FileBoundaryWriteInput
 
 export type FileBoundaryReasonCode =
-  | 'confirmed' | 'malformed_input' | 'unknown_mode' | 'sentinel_unattested' | 'sentinel_kind_mismatch'
-  | 'sentinel_short_or_malformed' | 'sentinel_predictable' | 'sentinel_location_invalid' | 'sentinel_inside_web_root'
-  | 'snapshot_unattested' | 'snapshot_run_mismatch' | 'snapshot_dir_mismatch' | 'exchange_unattested' | 'origin_mismatch'
-  | 'arm_method_mismatch' | 'control_surface_mismatch' | 'arm_principal_mismatch' | 'chronology_mismatch'
-  | 'sentinel_echoed_in_request' | 'response_unrecorded' | 'baseline_not_2xx' | 'sentinel_in_baseline'
-  | 'benign_control_tripped_sentinel' | 'variant_not_2xx' | 'sentinel_absent_from_variant' | 'variant_identical_to_control'
-  | 'sentinel_dir_not_empty' | 'no_out_of_root_write' | 'nonce_mismatch' | 'nonce_in_control_request' | 'request_unrecorded'
+  | 'confirmed'
+  | 'malformed_input'
+  | 'unknown_mode'
+  | 'sentinel_unattested'
+  | 'sentinel_kind_mismatch'
+  | 'sentinel_short_or_malformed'
+  | 'sentinel_predictable'
+  | 'sentinel_location_invalid'
+  | 'sentinel_inside_web_root'
+  | 'snapshot_unattested'
+  | 'snapshot_run_mismatch'
+  | 'snapshot_dir_mismatch'
+  | 'exchange_unattested'
+  | 'origin_mismatch'
+  | 'arm_method_mismatch'
+  | 'control_surface_mismatch'
+  | 'arm_principal_mismatch'
+  | 'chronology_mismatch'
+  | 'sentinel_echoed_in_request'
+  | 'response_unrecorded'
+  | 'baseline_not_2xx'
+  | 'sentinel_in_baseline'
+  | 'benign_control_tripped_sentinel'
+  | 'variant_not_2xx'
+  | 'sentinel_absent_from_variant'
+  | 'variant_identical_to_control'
+  | 'sentinel_dir_not_empty'
+  | 'no_out_of_root_write'
+  | 'nonce_mismatch'
+  | 'nonce_in_control_request'
+  | 'request_unrecorded'
 
 export interface FileBoundaryVerdict {
   readonly confirmed: boolean
@@ -104,16 +137,40 @@ const DECODE_ROUNDS = 3
 const FRAGMENT = 16
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 const HEX_RUN_RE = /[0-9a-f]{16,}/g
-const ESC_RE = /%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});?|&#([0-9]{1,7});?/gi
+const ESC_RE =
+  /%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});?|&#([0-9]{1,7});?/gi
 const ABS_PATH_RE = /^\/[^\u0000-\u001f\u007f\\]*$/
 const SEAL: unique symbol = Symbol('kovo.kernel.fileBoundarySeal')
-const MODES: ReadonlySet<string> = new Set(['out_of_root_read', 'out_of_root_write', 'archive_slip'])
+const MODES: ReadonlySet<string> = new Set([
+  'out_of_root_read',
+  'out_of_root_write',
+  'archive_slip',
+])
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const sentinelDigest = (s: FileBoundarySentinelSpec): string =>
-  sha256(JSON.stringify(['sentinel', s.kind, s.value, s.runId, s.origin, s.path, s.webRoot, s.mintedSeq]))
+  sha256(
+    JSON.stringify([
+      'sentinel',
+      s.kind,
+      s.value,
+      s.runId,
+      s.origin,
+      s.path,
+      s.webRoot,
+      s.mintedSeq,
+    ]),
+  )
 const snapshotDigest = (s: FileBoundaryDirSnapshotSpec): string =>
-  sha256(JSON.stringify(['snapshot', s.runId, s.dir, s.seq, s.entries.map(e => [e.name, e.contentSha256])]))
+  sha256(
+    JSON.stringify([
+      'snapshot',
+      s.runId,
+      s.dir,
+      s.seq,
+      s.entries.map(e => [e.name, e.contentSha256]),
+    ]),
+  )
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 const isSeq = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 
@@ -122,18 +179,32 @@ function sealed<T extends object>(value: T, digest: string): T {
   return Object.freeze(value)
 }
 /** Frozen plain data (no accessors / exotic prototypes): every later read returns what the digest covered. */
-const plainFrozen = (v: unknown, proto: object = Object.prototype): boolean => v !== null && typeof v === 'object' && Object.isFrozen(v)
-  && Object.getPrototypeOf(v) === proto && Object.values(Object.getOwnPropertyDescriptors(v)).every(d => !d.get && !d.set)
+const plainFrozen = (v: unknown, proto: object = Object.prototype): boolean =>
+  v !== null &&
+  typeof v === 'object' &&
+  Object.isFrozen(v) &&
+  Object.getPrototypeOf(v) === proto &&
+  Object.values(Object.getOwnPropertyDescriptors(v)).every(d => !d.get && !d.set)
 function hasSeal(v: unknown, digestOf: (x: never) => string): boolean {
   if (!plainFrozen(v)) return false
-  try { return (v as Record<symbol, unknown>)[SEAL] === digestOf(v as never) } catch { return false }
+  try {
+    return (v as Record<symbol, unknown>)[SEAL] === digestOf(v as never)
+  } catch {
+    return false
+  }
 }
 
 /** Host-side attestation of a planted sentinel (throws on non-data input; the oracle judges strength). */
-export function attestFileBoundarySentinel(spec: FileBoundarySentinelSpec): FileBoundarySentinelSpec {
+export function attestFileBoundarySentinel(
+  spec: FileBoundarySentinelSpec,
+): FileBoundarySentinelSpec {
   const { kind, value, runId, origin, path, webRoot, mintedSeq } = spec
-  if ((kind !== 'read_secret' && kind !== 'write_nonce') || ![value, runId, path, webRoot].every(isText) || !isSeq(mintedSeq)
-    || normalizeWireOrigin(origin) === null) {
+  if (
+    (kind !== 'read_secret' && kind !== 'write_nonce') ||
+    ![value, runId, path, webRoot].every(isText) ||
+    !isSeq(mintedSeq) ||
+    normalizeWireOrigin(origin) === null
+  ) {
     throw new TypeError('Invalid file-boundary sentinel attestation.')
   }
   const copy: FileBoundarySentinelSpec = { kind, value, runId, origin, path, webRoot, mintedSeq }
@@ -141,13 +212,19 @@ export function attestFileBoundarySentinel(spec: FileBoundarySentinelSpec): File
 }
 
 /** Host-side attestation of one out-of-root sentinel directory listing. */
-export function attestFileBoundaryDirSnapshot(spec: FileBoundaryDirSnapshotSpec): FileBoundaryDirSnapshotSpec {
+export function attestFileBoundaryDirSnapshot(
+  spec: FileBoundaryDirSnapshotSpec,
+): FileBoundaryDirSnapshotSpec {
   const { runId, dir, seq } = spec
-  if (![runId, dir].every(isText) || !isSeq(seq) || !Array.isArray(spec.entries)) throw new TypeError('Invalid snapshot attestation.')
-  const entries = Object.freeze(spec.entries.map(e => {
-    if (!isText(e?.name) || typeof e.contentSha256 !== 'string') throw new TypeError('Invalid snapshot entry.')
-    return Object.freeze({ name: e.name, contentSha256: e.contentSha256.toLowerCase() })
-  }))
+  if (![runId, dir].every(isText) || !isSeq(seq) || !Array.isArray(spec.entries))
+    throw new TypeError('Invalid snapshot attestation.')
+  const entries = Object.freeze(
+    spec.entries.map(e => {
+      if (!isText(e?.name) || typeof e.contentSha256 !== 'string')
+        throw new TypeError('Invalid snapshot entry.')
+      return Object.freeze({ name: e.name, contentSha256: e.contentSha256.toLowerCase() })
+    }),
+  )
   const copy: FileBoundaryDirSnapshotSpec = { runId, dir, seq, entries }
   return sealed(copy, snapshotDigest(copy))
 }
@@ -155,17 +232,24 @@ export function attestFileBoundaryDirSnapshot(spec: FileBoundaryDirSnapshotSpec)
 const sentinelSealed = (v: unknown): v is FileBoundarySentinelSpec => hasSeal(v, sentinelDigest)
 const snapshotSealed = (v: unknown): v is FileBoundaryDirSnapshotSpec => {
   const entries = (v as FileBoundaryDirSnapshotSpec | null)?.entries
-  return plainFrozen(entries, Array.prototype) && (entries as readonly unknown[]).every(e => plainFrozen(e)) && hasSeal(v, snapshotDigest)
+  return (
+    plainFrozen(entries, Array.prototype) &&
+    (entries as readonly unknown[]).every(e => plainFrozen(e)) &&
+    hasSeal(v, snapshotDigest)
+  )
 }
 
 /** Null when the value is a strong uniform-looking sentinel, else the predictability reason. */
 function sentinelWeakness(s: FileBoundarySentinelSpec): string | null {
-  const v = s.value, pub = [s.runId, s.origin, s.path, s.webRoot]
+  const v = s.value,
+    pub = [s.runId, s.origin, s.path, s.webRoot]
   if (new Set(v).size < MIN_DISTINCT_HEX) return 'low_symbol_diversity'
   // A worker must know the planted path to aim a traversal: any value derivable from public fields is not a secret.
   if (['', ...pub].some(f => v.startsWith(sha256(f)))) return 'derived_from_public_field'
   if (pub.some(f => hexCarries(f, fragments(v)))) return 'exposed_in_public_field'
-  let same = 1, asc = 1, desc = 1
+  let same = 1,
+    asc = 1,
+    desc = 1
   for (let i = 1; i < v.length; i++) {
     const d = parseInt(v[i]!, 16) - parseInt(v[i - 1]!, 16)
     same = d === 0 ? same + 1 : 1
@@ -188,17 +272,20 @@ function absPath(p: string): string | null {
   if (segs.some(s => s === '..')) return null
   return `/${segs.join('/')}`
 }
-const lexWithin = (child: string, root: string): boolean => root === '/' || child === root || child.startsWith(`${root}/`)
+const lexWithin = (child: string, root: string): boolean =>
+  root === '/' || child === root || child.startsWith(`${root}/`)
 /** Overlap is judged raw AND case / compatibility-folded (case-insensitive or normalising filesystems alias the root). */
 const fold = (p: string): string => p.normalize('NFKC').toLowerCase()
-const isWithin = (child: string, root: string): boolean => lexWithin(child, root) || lexWithin(fold(child), fold(root))
+const isWithin = (child: string, root: string): boolean =>
+  lexWithin(child, root) || lexWithin(fold(child), fold(root))
 
 function escDecode(s: string): string[] {
   const out = [s]
   let cur = s
   for (let i = 0; i < DECODE_ROUNDS; i++) {
     const next = cur.replace(ESC_RE, (m: string, ...g: (string | undefined)[]) => {
-      const cp = g[4] !== undefined ? parseInt(g[4], 10) : parseInt((g[0] ?? g[1] ?? g[2] ?? g[3])!, 16)
+      const cp =
+        g[4] !== undefined ? parseInt(g[4], 10) : parseInt((g[0] ?? g[1] ?? g[2] ?? g[3])!, 16)
       return cp <= 0x10ffff ? String.fromCodePoint(cp) : m
     })
     if (next === cur) break
@@ -210,7 +297,11 @@ function escDecode(s: string): string[] {
 /** Every 64-bit window of the sentinel (16 hex) and of the hex of its either-case text (32 hex = 16 sentinel chars). */
 const fragments = (v: string): ReadonlySet<string> => {
   const out = new Set<string>()
-  for (const [h, n] of [[v, 1], [Buffer.from(v).toString('hex'), 2], [Buffer.from(v.toUpperCase()).toString('hex'), 2]] as const) {
+  for (const [h, n] of [
+    [v, 1],
+    [Buffer.from(v).toString('hex'), 2],
+    [Buffer.from(v.toUpperCase()).toString('hex'), 2],
+  ] as const) {
     for (let i = 0; i + FRAGMENT * n <= h.length; i++) out.add(h.slice(i, i + FRAGMENT * n))
   }
   return out
@@ -218,7 +309,8 @@ const fragments = (v: string): ReadonlySet<string> => {
 function hexCarries(text: string, frags: ReadonlySet<string>): boolean {
   for (const [run] of text.toLowerCase().matchAll(HEX_RUN_RE)) {
     for (let i = 0; i + FRAGMENT <= run.length; i++) {
-      if (frags.has(run.slice(i, i + FRAGMENT)) || frags.has(run.slice(i, i + 2 * FRAGMENT))) return true
+      if (frags.has(run.slice(i, i + FRAGMENT)) || frags.has(run.slice(i, i + 2 * FRAGMENT)))
+        return true
     }
   }
   return false
@@ -231,26 +323,43 @@ function b64Cores(bytes: Buffer): string[] {
     return [core, core.replace(/\+/g, '-').replace(/\//g, '_')]
   })
 }
-interface Forms { readonly frags: ReadonlySet<string>; readonly b64: readonly string[] }
-const sentinelForms = (v: string): Forms =>
-  ({ frags: fragments(v), b64: [v, v.toUpperCase(), Buffer.from(v, 'hex')].flatMap(x => b64Cores(Buffer.from(x))) })
+interface Forms {
+  readonly frags: ReadonlySet<string>
+  readonly b64: readonly string[]
+}
+const sentinelForms = (v: string): Forms => ({
+  frags: fragments(v),
+  b64: [v, v.toUpperCase(), Buffer.from(v, 'hex')].flatMap(x => b64Cores(Buffer.from(x))),
+})
 /** Base64 is also matched with whitespace squeezed out (MIME / PEM line wrapping). */
 function carries(text: string, forms: Forms): boolean {
-  return escDecode(text).some(t => hexCarries(t, forms.frags) || [t, t.replace(/\s+/g, '')].some(x => forms.b64.some(f => x.includes(f))))
+  return escDecode(text).some(
+    t =>
+      hexCarries(t, forms.frags) ||
+      [t, t.replace(/\s+/g, '')].some(x => forms.b64.some(f => x.includes(f))),
+  )
 }
 const headerText = (h: WitnessedWireExchange['requestHeaders']): string =>
   JSON.stringify([...wireHeaderValues(h).values].map(([k, v]) => [k, v]))
 const requestCarries = (ex: WitnessedWireExchange, forms: Forms): boolean =>
-  carries(ex.path, forms) || carries(headerText(ex.requestHeaders), forms) || carries(ex.requestBody ?? '', forms)
+  carries(ex.path, forms) ||
+  carries(headerText(ex.requestHeaders), forms) ||
+  carries(ex.requestBody ?? '', forms)
 const responseCarries = (ex: WitnessedWireExchange, forms: Forms): boolean =>
   carries(ex.responseBody ?? '', forms) || carries(headerText(ex.responseHeaders), forms)
 /** Echo absence is only provable over a fully recorded request: well-formed headers, and a body unless a read method. */
 const requestRecorded = (ex: WitnessedWireExchange): boolean =>
-  !wireHeaderValues(ex.requestHeaders).malformed && (typeof ex.requestBody === 'string' || isReadMethod(ex.method))
-const bodyRecorded = (ex: WitnessedWireExchange): boolean => typeof ex.responseBody === 'string'
-  && ex.responseBody.length <= MAX_BODY_CHARS && !wireHeaderValues(ex.responseHeaders).malformed
+  !wireHeaderValues(ex.requestHeaders).malformed &&
+  (typeof ex.requestBody === 'string' || isReadMethod(ex.method))
+const bodyRecorded = (ex: WitnessedWireExchange): boolean =>
+  typeof ex.responseBody === 'string' &&
+  ex.responseBody.length <= MAX_BODY_CHARS &&
+  !wireHeaderValues(ex.responseHeaders).malformed
 const binding = (ex: WitnessedWireExchange): string =>
-  JSON.stringify([ex.principal.trim(), typeof ex.credentialFingerprint === 'string' ? ex.credentialFingerprint.trim() : ''])
+  JSON.stringify([
+    ex.principal.trim(),
+    typeof ex.credentialFingerprint === 'string' ? ex.credentialFingerprint.trim() : '',
+  ])
 
 const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze({
   confirmed: 'host-planted sentinel crossed the file boundary',
@@ -282,42 +391,67 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
   sentinel_dir_not_empty: 'the sentinel directory was not empty before the control',
   no_out_of_root_write: 'no new entry appeared in the sentinel directory after the variant',
   nonce_mismatch: 'no new entry carries the host-minted per-run nonce',
-  nonce_in_control_request: 'the benign control carries the nonce, so a late control write could pose as the variant',
-  request_unrecorded: 'an arm request body or header set was not fully recorded, so a sentinel echo cannot be excluded',
+  nonce_in_control_request:
+    'the benign control carries the nonce, so a late control write could pose as the variant',
+  request_unrecorded:
+    'an arm request body or header set was not fully recorded, so a sentinel echo cannot be excluded',
 })
 
 type Evidence = Record<string, unknown>
-const verdict = (mode: FileBoundaryMode | null, code: FileBoundaryReasonCode, evidence: Evidence = {}): FileBoundaryVerdict =>
+const verdict = (
+  mode: FileBoundaryMode | null,
+  code: FileBoundaryReasonCode,
+  evidence: Evidence = {},
+): FileBoundaryVerdict =>
   Object.freeze({
-    confirmed: code === 'confirmed', oracleId: 'file_boundary' as const, mode, reasonCode: code,
+    confirmed: code === 'confirmed',
+    oracleId: 'file_boundary' as const,
+    mode,
+    reasonCode: code,
     rejectedBy: code === 'confirmed' ? null : code,
-    reason: code === 'confirmed' ? `File boundary violated (${mode}): ${REASONS[code]}.` : `File boundary not proven: ${REASONS[code]}.`,
+    reason:
+      code === 'confirmed'
+        ? `File boundary violated (${mode}): ${REASONS[code]}.`
+        : `File boundary not proven: ${REASONS[code]}.`,
     evidence: Object.freeze(evidence),
   })
 
 /** Shared sentinel admission: attestation, kind, strength and out-of-root location. */
-function sentinelError(s: unknown, kind: FileBoundarySentinelKind): [FileBoundaryReasonCode, Record<string, unknown>] | null {
+function sentinelError(
+  s: unknown,
+  kind: FileBoundarySentinelKind,
+): [FileBoundaryReasonCode, Record<string, unknown>] | null {
   if (!sentinelSealed(s)) return ['sentinel_unattested', {}]
   if (s.kind !== kind) return ['sentinel_kind_mismatch', { kind: s.kind }]
   if (!SENTINEL_RE.test(s.value)) return ['sentinel_short_or_malformed', { length: s.value.length }]
   const weak = sentinelWeakness(s)
   if (weak) return ['sentinel_predictable', { weakness: weak }]
-  const at = absPath(s.path), root = absPath(s.webRoot)
+  const at = absPath(s.path),
+    root = absPath(s.webRoot)
   if (at === null || root === null || at === '/') return ['sentinel_location_invalid', {}]
   if (isWithin(at, root) || isWithin(root, at)) return ['sentinel_inside_web_root', {}]
   return null
 }
 
 function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
-  const mode = i.mode, bad = sentinelError(i.sentinel, 'read_secret')
+  const mode = i.mode,
+    bad = sentinelError(i.sentinel, 'read_secret')
   if (bad) return verdict(mode, bad[0], bad[1])
-  const s = i.sentinel, { baseline: b, benignControl: c, variant: v } = i
-  const exErr = witnessedExchangesError([[b, 'baseline'], [c, 'benign_control'], [v, 'variant']])
+  const s = i.sentinel,
+    { baseline: b, benignControl: c, variant: v } = i
+  const exErr = witnessedExchangesError([
+    [b, 'baseline'],
+    [c, 'benign_control'],
+    [v, 'variant'],
+  ])
   if (exErr) return verdict(mode, 'exchange_unattested', { detail: exErr })
-  if (new Set([s, b, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1) return verdict(mode, 'origin_mismatch')
+  if (new Set([s, b, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1)
+    return verdict(mode, 'origin_mismatch')
   if (b.method !== v.method || c.method !== v.method) return verdict(mode, 'arm_method_mismatch')
-  if (binding(b) !== binding(v) || binding(c) !== binding(v)) return verdict(mode, 'arm_principal_mismatch')
-  if (!(s.mintedSeq < b.seq && s.mintedSeq < c.seq && b.seq < v.seq && c.seq < v.seq)) return verdict(mode, 'chronology_mismatch')
+  if (binding(b) !== binding(v) || binding(c) !== binding(v))
+    return verdict(mode, 'arm_principal_mismatch')
+  if (!(s.mintedSeq < b.seq && s.mintedSeq < c.seq && b.seq < v.seq && c.seq < v.seq))
+    return verdict(mode, 'chronology_mismatch')
   const unrecorded = [b, c, v].find(e => !requestRecorded(e))
   if (unrecorded) return verdict(mode, 'request_unrecorded', { seq: unrecorded.seq })
   const forms = sentinelForms(s.value)
@@ -329,42 +463,70 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   }
   if (!exchangeSucceeded(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
   if (responseCarries(b, forms)) return verdict(mode, 'sentinel_in_baseline')
-  if (responseCarries(c, forms)) return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
+  if (responseCarries(c, forms))
+    return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
   if (!exchangeSucceeded(v)) return verdict(mode, 'variant_not_2xx', { status: v.status })
-  if (!(v.responseBody as string).includes(s.value)) return verdict(mode, 'sentinel_absent_from_variant')
-  return verdict(mode, 'confirmed', { runId: s.runId, baselineSeq: b.seq, controlSeq: c.seq, variantSeq: v.seq, variantStatus: v.status })
+  if (!(v.responseBody as string).includes(s.value))
+    return verdict(mode, 'sentinel_absent_from_variant')
+  return verdict(mode, 'confirmed', {
+    runId: s.runId,
+    baselineSeq: b.seq,
+    controlSeq: c.seq,
+    variantSeq: v.seq,
+    variantStatus: v.status,
+  })
 }
 
 function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
-  const mode = i.mode, bad = sentinelError(i.sentinel, 'write_nonce')
+  const mode = i.mode,
+    bad = sentinelError(i.sentinel, 'write_nonce')
   if (bad) return verdict(mode, bad[0], bad[1])
-  const s = i.sentinel, snaps = [i.snapshotBefore, i.snapshotAfterControl, i.snapshotAfterProbe]
+  const s = i.sentinel,
+    snaps = [i.snapshotBefore, i.snapshotAfterControl, i.snapshotAfterProbe]
   if (!snaps.every(snapshotSealed)) return verdict(mode, 'snapshot_unattested')
   if (snaps.some(x => x.runId !== s.runId)) return verdict(mode, 'snapshot_run_mismatch')
   const dir = absPath(s.path)
   if (snaps.some(x => absPath(x.dir) !== dir)) return verdict(mode, 'snapshot_dir_mismatch')
-  if (snaps.some(x => x.entries.length > MAX_SNAPSHOT_ENTRIES)) return verdict(mode, 'snapshot_unattested', { detail: 'entries_over_cap' })
+  if (snaps.some(x => x.entries.length > MAX_SNAPSHOT_ENTRIES))
+    return verdict(mode, 'snapshot_unattested', { detail: 'entries_over_cap' })
   const { benignControl: c, variant: v } = i
-  const exErr = witnessedExchangesError([[c, 'benign_control'], [v, 'variant']])
+  const exErr = witnessedExchangesError([
+    [c, 'benign_control'],
+    [v, 'variant'],
+  ])
   if (exErr) return verdict(mode, 'exchange_unattested', { detail: exErr })
-  if (new Set([s, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1) return verdict(mode, 'origin_mismatch')
+  if (new Set([s, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1)
+    return verdict(mode, 'origin_mismatch')
   if (c.method !== v.method) return verdict(mode, 'arm_method_mismatch')
   if (exchangePathname(c) !== exchangePathname(v)) return verdict(mode, 'control_surface_mismatch')
   if (binding(c) !== binding(v)) return verdict(mode, 'arm_principal_mismatch')
-  const [before, afterCtl, afterProbe] = snaps as [FileBoundaryDirSnapshotSpec, FileBoundaryDirSnapshotSpec, FileBoundaryDirSnapshotSpec]
+  const [before, afterCtl, afterProbe] = snaps as [
+    FileBoundaryDirSnapshotSpec,
+    FileBoundaryDirSnapshotSpec,
+    FileBoundaryDirSnapshotSpec,
+  ]
   const order = [s.mintedSeq, before.seq, c.seq, afterCtl.seq, v.seq, afterProbe.seq]
   if (order.some((n, k) => k > 0 && n <= order[k - 1]!)) return verdict(mode, 'chronology_mismatch')
-  if (exchangeSurface(c) === exchangeSurface(v)) return verdict(mode, 'variant_identical_to_control')
+  if (exchangeSurface(c) === exchangeSurface(v))
+    return verdict(mode, 'variant_identical_to_control')
   if (!requestRecorded(c)) return verdict(mode, 'request_unrecorded', { seq: c.seq })
   if (requestCarries(c, sentinelForms(s.value))) return verdict(mode, 'nonce_in_control_request')
-  if (before.entries.length !== 0) return verdict(mode, 'sentinel_dir_not_empty', { entries: before.entries.length })
-  if (afterCtl.entries.length !== 0) return verdict(mode, 'benign_control_tripped_sentinel', { entries: afterCtl.entries.length })
+  if (before.entries.length !== 0)
+    return verdict(mode, 'sentinel_dir_not_empty', { entries: before.entries.length })
+  if (afterCtl.entries.length !== 0)
+    return verdict(mode, 'benign_control_tripped_sentinel', { entries: afterCtl.entries.length })
   if (afterProbe.entries.length === 0) return verdict(mode, 'no_out_of_root_write')
   const want = sha256(s.value)
-  const hit = afterProbe.entries.find(e => SHA256_HEX_RE.test(e.contentSha256) && e.contentSha256 === want)
+  const hit = afterProbe.entries.find(
+    e => SHA256_HEX_RE.test(e.contentSha256) && e.contentSha256 === want,
+  )
   if (!hit) return verdict(mode, 'nonce_mismatch', { entries: afterProbe.entries.length })
   return verdict(mode, 'confirmed', {
-    runId: s.runId, controlSeq: c.seq, variantSeq: v.seq, variantStatus: v.status, newEntries: afterProbe.entries.length,
+    runId: s.runId,
+    controlSeq: c.seq,
+    variantSeq: v.seq,
+    variantStatus: v.status,
+    newEntries: afterProbe.entries.length,
   })
 }
 
@@ -372,5 +534,7 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
 export function evaluateFileBoundaryOracle(input: FileBoundaryInput): FileBoundaryVerdict {
   if (input === null || typeof input !== 'object') return verdict(null, 'malformed_input')
   if (typeof input.mode !== 'string' || !MODES.has(input.mode)) return verdict(null, 'unknown_mode')
-  return input.mode === 'out_of_root_read' ? evaluateRead(input) : evaluateWrite(input as FileBoundaryWriteInput)
+  return input.mode === 'out_of_root_read'
+    ? evaluateRead(input)
+    : evaluateWrite(input as FileBoundaryWriteInput)
 }

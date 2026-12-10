@@ -10,7 +10,13 @@ export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'othe
 
 /** Pure runtime guard for valid `FactExchangeArm` values (fail-closed to `'other'` in builder). */
 export function isFactExchangeArm(value: unknown): value is FactExchangeArm {
-  return value === 'setup' || value === 'probe' || value === 'control' || value === 'readback' || value === 'other'
+  return (
+    value === 'setup' ||
+    value === 'probe' ||
+    value === 'control' ||
+    value === 'readback' ||
+    value === 'other'
+  )
 }
 
 export type FactPredicateOutcome =
@@ -44,12 +50,17 @@ export interface RawFactExchangeInput {
   readonly responseJson?: unknown
   readonly emittedCapabilities?: readonly string[] | null
   readonly consumedCapabilities?: readonly string[] | null
-  readonly isJobStub?: boolean; readonly isMasked?: boolean
+  readonly isJobStub?: boolean
+  readonly isMasked?: boolean
 }
 
 export interface MintedCanaryInput {
-  readonly value: string; readonly tenant?: string | null; readonly persona?: string | null
-  readonly mintExchangeId?: string | null; readonly mintSeq?: number | null; readonly objectId?: string | null
+  readonly value: string
+  readonly tenant?: string | null
+  readonly persona?: string | null
+  readonly mintExchangeId?: string | null
+  readonly mintSeq?: number | null
+  readonly objectId?: string | null
 }
 
 export interface BuildEvidenceFactGraphInput {
@@ -84,15 +95,27 @@ export interface FactExchange {
   readonly isMasked: boolean
   readonly entityId: string | null
   readonly objectIds: readonly string[]
-  readonly requestHeaders: Readonly<Record<string, string>>; readonly requestBody: string | null; readonly requestJson: unknown
-  readonly args: Readonly<Record<string, unknown>>; readonly argSlots: readonly ArgSlot[]; readonly decodeSucceeded: boolean
-  readonly responseHeaders: Readonly<Record<string, string>>; readonly responseBody: string | null; readonly responseJson: unknown
-  readonly emittedCapabilities: readonly string[]; readonly consumedCapabilities: readonly string[]; readonly hasAuthHeaders: boolean
+  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly requestBody: string | null
+  readonly requestJson: unknown
+  readonly args: Readonly<Record<string, unknown>>
+  readonly argSlots: readonly ArgSlot[]
+  readonly decodeSucceeded: boolean
+  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseBody: string | null
+  readonly responseJson: unknown
+  readonly emittedCapabilities: readonly string[]
+  readonly consumedCapabilities: readonly string[]
+  readonly hasAuthHeaders: boolean
 }
 
 export interface MintedCanaryFact {
-  readonly value: string; readonly tenant: string | null; readonly persona: string | null
-  readonly mintExchangeId: string | null; readonly mintSeq: number | null; readonly objectId: string | null
+  readonly value: string
+  readonly tenant: string | null
+  readonly persona: string | null
+  readonly mintExchangeId: string | null
+  readonly mintSeq: number | null
+  readonly objectId: string | null
 }
 
 export interface ControlFact {

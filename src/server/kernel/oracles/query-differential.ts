@@ -318,7 +318,8 @@ function argGroups(e: QueryDiffExchange): Map<string, string> | null {
   const req = { method, path, headers: requestHeaders ?? undefined, body }
   const q = path.indexOf('?')
   const raw = new Map<string, string[]>()
-  for (const [k, v] of new URLSearchParams(q >= 0 ? path.slice(q + 1) : '')) pushTo(raw, groupOf(k), v)
+  for (const [k, v] of new URLSearchParams(q >= 0 ? path.slice(q + 1) : ''))
+    pushTo(raw, groupOf(k), v)
   const dup = Object.fromEntries([...raw].filter(([, vs]) => vs.length > 1))
   const w = walkJsonLeaves({ args: decodeProtocolRequest(req).args, dup }, { onOverflow: 'fail' })
   if (!w.ok) return null

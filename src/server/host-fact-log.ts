@@ -12,17 +12,32 @@ import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
 import type { ArmProvenance } from './evidence-provenance.ts'
-import { resolvePersonaIdentity, type AmbientAuth, type ImpactStep, type RoleName } from './oracle-invariants.ts'
+import {
+  resolvePersonaIdentity,
+  type AmbientAuth,
+  type ImpactStep,
+  type RoleName,
+} from './oracle-invariants.ts'
 export type { ArmProvenance, WireCredentialProvenance }
 import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
 import type {
-  HostAsyncPollRecord, HostBrowserTrace, HostCryptoAttestation,
-  HostOobEvent, HostSignedTranscript, HostTranscriptEntry,
+  HostAsyncPollRecord,
+  HostBrowserTrace,
+  HostCryptoAttestation,
+  HostOobEvent,
+  HostSignedTranscript,
+  HostTranscriptEntry,
 } from './composite-receipt.ts'
 import type {
-  HostMintedExpressionChallenge, HostMintedRedirectCanary, HostMintedTimingChallenge,
-  HostStampedBooleanPair, ReceiptBrowserTrace, ReceiptOobEvent,
-  ReceiptTranscript, ReceiptTranscriptEntry, ScriptProofExchange,
+  HostMintedExpressionChallenge,
+  HostMintedRedirectCanary,
+  HostMintedTimingChallenge,
+  HostStampedBooleanPair,
+  ReceiptBrowserTrace,
+  ReceiptOobEvent,
+  ReceiptTranscript,
+  ReceiptTranscriptEntry,
+  ScriptProofExchange,
 } from './proof-receipt.ts'
 import type { TranscriptStore, VerifyTranscriptRecord } from './verify-claims.ts'
 import { stampOperation, type OperationStamp } from './protocol/operation-stamp.ts'
@@ -56,17 +71,21 @@ function pickKeys<T extends object, K extends keyof T>(
 }
 
 const freezeCompact = <T extends object>(obj: T): Readonly<T> => Object.freeze(omitUndefined(obj))
-const freezeShallow = <T extends object>(v: T | null | undefined): Readonly<T> | undefined => (v ? Object.freeze({ ...v }) : undefined)
-const freezeStringList = (values: readonly string[] | undefined): readonly string[] | undefined => (values ? Object.freeze([...values]) : undefined)
-const freezeArr = <T>(values: readonly T[] | undefined): T[] => Object.freeze([...(values ?? [])]) as T[]
-const cloneList = (values: readonly string[] | undefined): string[] | undefined => (values ? [...values] : undefined)
+const freezeShallow = <T extends object>(v: T | null | undefined): Readonly<T> | undefined =>
+  v ? Object.freeze({ ...v }) : undefined
+const freezeStringList = (values: readonly string[] | undefined): readonly string[] | undefined =>
+  values ? Object.freeze([...values]) : undefined
+const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
+  Object.freeze([...(values ?? [])]) as T[]
+const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
+  values ? [...values] : undefined
 const cloneValues = <T extends object>(items: Iterable<T>): T[] => [...items].map(v => ({ ...v }))
 const resolveEntrySessionId = (
   sessionId: string | null | undefined,
   wire?: WireCredentialProvenance,
-): string | null | undefined => (sessionId !== undefined ? sessionId : (wire?.session || undefined))
+): string | null | undefined => (sessionId !== undefined ? sessionId : wire?.session || undefined)
 const stringifyJsonOrRaw = (value: unknown): string | null =>
-  value === undefined ? null : (typeof value === 'string' ? value : JSON.stringify(value))
+  value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value)
 const seqOrIndex = (seq: number | undefined, index: number): number =>
   typeof seq === 'number' && Number.isFinite(seq) ? seq : index + 1
 
@@ -74,7 +93,10 @@ function dedupNonEmpty(values: Iterable<string | null | undefined>): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const v of values) {
-    if (v && !seen.has(v)) { seen.add(v); out.push(v) }
+    if (v && !seen.has(v)) {
+      seen.add(v)
+      out.push(v)
+    }
   }
   return out
 }
@@ -108,7 +130,11 @@ export function hasVaultScrubbedRequestPlane(input: {
   rawRequestBody?: string | null
   carrierText?: string | null
 }): boolean {
-  if (hasVaultScrubbedToken(input.pathAndQuery) || hasVaultScrubbedToken(input.rawRequestBody) || hasVaultScrubbedToken(input.carrierText)) {
+  if (
+    hasVaultScrubbedToken(input.pathAndQuery) ||
+    hasVaultScrubbedToken(input.rawRequestBody) ||
+    hasVaultScrubbedToken(input.carrierText)
+  ) {
     return true
   }
   if (input.requestHeaders && typeof input.requestHeaders === 'object') {
@@ -121,7 +147,10 @@ export function hasVaultScrubbedRequestPlane(input: {
 }
 
 export function stepHasRedactedRequestPlane(
-  step: Pick<ImpactStep, 'pathAndQuery' | 'route' | 'requestHeaders' | 'requestJson' | 'requestBody'>,
+  step: Pick<
+    ImpactStep,
+    'pathAndQuery' | 'route' | 'requestHeaders' | 'requestJson' | 'requestBody'
+  >,
 ): boolean {
   return hasVaultScrubbedRequestPlane({
     pathAndQuery: step.pathAndQuery ?? step.route ?? null,
@@ -143,19 +172,33 @@ export function assertCleanKernelRequestPlane(
   if (hasVaultScrubbedRequestPlane(input)) {
     const idTag = input.exchangeId ? ` for exchange "${input.exchangeId}"` : ''
     throw new Error(
-      `${context}: kernel request plane${idTag} contains a vault-scrubbed/redacted placeholder ([redacted...]); `
-      + 'kernel truth must remain pre-redaction.',
+      `${context}: kernel request plane${idTag} contains a vault-scrubbed/redacted placeholder ([redacted...]); ` +
+        'kernel truth must remain pre-redaction.',
     )
   }
 }
 
 /** C-5: Reserved host-owned evidence roles that workers MUST NOT supply directly. */
 export const RESERVED_EVIDENCE_ROLES: ReadonlySet<string> = new Set([
-  'baseline_read', 'pre_read', 'baseline_balance', 'balance_before', 'pre_burst_read',
-  'post_read', 'post_burst_read', 'after_read', 'balance_after',
-  'serial_pre_read', 'serial_baseline_read', 'serial_before_read', 'serial_post_read',
-  'serial_after_read', 'serial_read', 'serial_balance_after',
-  'post_chain_readback', 'host_capability_op', 'host_crypto_op',
+  'baseline_read',
+  'pre_read',
+  'baseline_balance',
+  'balance_before',
+  'pre_burst_read',
+  'post_read',
+  'post_burst_read',
+  'after_read',
+  'balance_after',
+  'serial_pre_read',
+  'serial_baseline_read',
+  'serial_before_read',
+  'serial_post_read',
+  'serial_after_read',
+  'serial_read',
+  'serial_balance_after',
+  'post_chain_readback',
+  'host_capability_op',
+  'host_crypto_op',
 ])
 
 const RESERVED_BURST_OR_SERIAL_ROLE_RE =
@@ -164,7 +207,10 @@ const RESERVED_BURST_OR_SERIAL_ROLE_RE =
 export function isReservedEvidenceRole(role: string | null | undefined): boolean {
   if (typeof role !== 'string') return false
   const normalized = role.trim().toLowerCase()
-  return normalized.length > 0 && (RESERVED_EVIDENCE_ROLES.has(normalized) || RESERVED_BURST_OR_SERIAL_ROLE_RE.test(normalized))
+  return (
+    normalized.length > 0 &&
+    (RESERVED_EVIDENCE_ROLES.has(normalized) || RESERVED_BURST_OR_SERIAL_ROLE_RE.test(normalized))
+  )
 }
 
 /** H-13: Host-only wire credential placement provenance. */
@@ -291,8 +337,20 @@ export interface HostExchangeFactInput extends HostExchangeCommonFields {
 
 export interface WorkerExchangeView extends Pick<
   HostExchangeFact,
-  | 'seq' | 'exchangeId' | 'op' | 'method' | 'url' | 'origin' | 'pathAndQuery'
-  | 'status' | 'requestHeaders' | 'responseHeaders' | 'actor' | 'actorRole' | 'actorTenant' | 'durationMs'
+  | 'seq'
+  | 'exchangeId'
+  | 'op'
+  | 'method'
+  | 'url'
+  | 'origin'
+  | 'pathAndQuery'
+  | 'status'
+  | 'requestHeaders'
+  | 'responseHeaders'
+  | 'actor'
+  | 'actorRole'
+  | 'actorTenant'
+  | 'durationMs'
 > {
   readonly requestBody: string | null
   readonly responseBody: string | null
@@ -309,39 +367,92 @@ export interface HostFactLogOptions {
 }
 
 const COMMON_EXCHANGE_KEYS = [
-  'credentialPlacement', 'wireCredentialProvenance', 'raceBatchId', 'hostExpressionChallenge',
-  'hostTimingChallenge', 'hostBooleanPair', 'hostRedirectCanaryHost', 'startedAt', 'endedAt',
+  'credentialPlacement',
+  'wireCredentialProvenance',
+  'raceBatchId',
+  'hostExpressionChallenge',
+  'hostTimingChallenge',
+  'hostBooleanPair',
+  'hostRedirectCanaryHost',
+  'startedAt',
+  'endedAt',
   'consumedCapabilityId',
 ] as const
 
 const FACT_SCALAR_KEYS = [
-  'actorRoleLabel', 'raceBatchId', 'hostRedirectCanaryHost', 'startedAt', 'endedAt', 'timestampMs',
-  'arm', 'sessionRole', 'evidenceRole', 'consumedCapabilityId', 'entityId', 'cleanSession',
-  'replayAttempt', 'hostSignature',
+  'actorRoleLabel',
+  'raceBatchId',
+  'hostRedirectCanaryHost',
+  'startedAt',
+  'endedAt',
+  'timestampMs',
+  'arm',
+  'sessionRole',
+  'evidenceRole',
+  'consumedCapabilityId',
+  'entityId',
+  'cleanSession',
+  'replayAttempt',
+  'hostSignature',
 ] as const
 
-const BASE_ENTRY_KEYS = [...COMMON_EXCHANGE_KEYS, 'sessionId', 'hostRedirectCanary', 'armProvenance'] as const
+const BASE_ENTRY_KEYS = [
+  ...COMMON_EXCHANGE_KEYS,
+  'sessionId',
+  'hostRedirectCanary',
+  'armProvenance',
+] as const
 
 const HOST_ENTRY_SCALAR_KEYS = [
-  'actorRoleLabel', 'actorPrivilege', 'entityId', 'cleanSession', 'replayAttempt', 'hostSignature',
+  'actorRoleLabel',
+  'actorPrivilege',
+  'entityId',
+  'cleanSession',
+  'replayAttempt',
+  'hostSignature',
 ] as const
 
 const TRANSCRIPT_PASSTHROUGH_KEYS = [
-  ...COMMON_EXCHANGE_KEYS, 'hostRedirectCanary', 'timestampMs', 'armProvenance',
-  'consumedCapabilities', 'emittedCapabilities', 'observedResponseDigests', 'injectedRequestDigests',
-  'cryptoAttestations', 'entityId', 'correlationIds', 'cleanSession', 'replayAttempt',
-  'hostSignature', 'carrierText',
+  ...COMMON_EXCHANGE_KEYS,
+  'hostRedirectCanary',
+  'timestampMs',
+  'armProvenance',
+  'consumedCapabilities',
+  'emittedCapabilities',
+  'observedResponseDigests',
+  'injectedRequestDigests',
+  'cryptoAttestations',
+  'entityId',
+  'correlationIds',
+  'cleanSession',
+  'replayAttempt',
+  'hostSignature',
+  'carrierText',
 ] as const
 
-const SCRIPT_EXCHANGE_KEYS = [...COMMON_EXCHANGE_KEYS, 'sessionRole', 'consumedCapabilities', 'artifact'] as const
+const SCRIPT_EXCHANGE_KEYS = [
+  ...COMMON_EXCHANGE_KEYS,
+  'sessionRole',
+  'consumedCapabilities',
+  'artifact',
+] as const
 
 const STORE_HOST_ENTRY_KEYS = [
-  'armProvenance', 'observedResponseDigests', 'injectedRequestDigests', 'cryptoAttestations',
-  'correlationIds', 'cleanSession',
+  'armProvenance',
+  'observedResponseDigests',
+  'injectedRequestDigests',
+  'cryptoAttestations',
+  'correlationIds',
+  'cleanSession',
 ] as const
 
 const BROKER_META_KEYS = [
-  'actorPrivilege', 'actorRole', 'actorRoleLabel', 'actorTenant', 'startedAt', 'armProvenance',
+  'actorPrivilege',
+  'actorRole',
+  'actorRoleLabel',
+  'actorTenant',
+  'startedAt',
+  'armProvenance',
 ] as const
 
 function freezeWireCredentialProvenance(
@@ -381,7 +492,9 @@ function headerValues(
   return out
 }
 
-function freezeHeaderMap(headers: Readonly<Record<string, string>> | null | undefined): Readonly<Record<string, string>> {
+function freezeHeaderMap(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): Readonly<Record<string, string>> {
   const entries: [string, string][] = []
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
@@ -450,13 +563,18 @@ export function parseCookieHeaderNames(cookieHeader: string | null | undefined):
   return names
 }
 
-function pickAuthenticatingCookieName(cookieNames: readonly string[], explicitName?: string | null): string | null {
+function pickAuthenticatingCookieName(
+  cookieNames: readonly string[],
+  explicitName?: string | null,
+): string | null {
   if (explicitName && explicitName.trim()) return explicitName.trim()
   if (cookieNames.length === 0) return null
-  return cookieNames.find(n => AUTH_COOKIE_NAME_RE.test(n))
-    ?? cookieNames.find(n => !NON_AUTH_COOKIE_NAME_RE.test(n))
-    ?? cookieNames[0]
-    ?? null
+  return (
+    cookieNames.find(n => AUTH_COOKIE_NAME_RE.test(n)) ??
+    cookieNames.find(n => !NON_AUTH_COOKIE_NAME_RE.test(n)) ??
+    cookieNames[0] ??
+    null
+  )
 }
 
 /** H-13: `Set-Cookie` -> lowercase cookie name -> SameSite (`Strict|Lax|None|null`) map; never splits `Expires=`. */
@@ -492,7 +610,11 @@ export function parseSetCookieSameSiteMap(
   return map
 }
 
-const NON_AUTH_PLACEMENT_HEADERS: ReadonlySet<string> = new Set(['cookie', 'x-csrf-token', 'x-xsrf-token'])
+const NON_AUTH_PLACEMENT_HEADERS: ReadonlySet<string> = new Set([
+  'cookie',
+  'x-csrf-token',
+  'x-xsrf-token',
+])
 const CAPABILITY_INJECTED_COOKIE_RE = /(?:\[injected\]|\[redacted:cap:|cap:hop_)/i
 
 export function deriveCredentialPlacement(
@@ -508,9 +630,10 @@ export function deriveCredentialPlacement(
   const cookieHeader = cookieVals.length > 0 ? cookieVals.join('; ') : null
   const cookieNamesFromHeader = parseCookieHeaderNames(cookieHeader)
   const capTargets = explicit?.capabilityTargets ? [...new Set(explicit.capabilityTargets)] : []
-  const capAuthInjected = explicit?.capabilityAuthInjected === true
-    || capTargets.some(t => t === 'bearer' || t === 'cookie' || t === 'header')
-    || Boolean(cookieHeader && CAPABILITY_INJECTED_COOKIE_RE.test(cookieHeader))
+  const capAuthInjected =
+    explicit?.capabilityAuthInjected === true ||
+    capTargets.some(t => t === 'bearer' || t === 'cookie' || t === 'header') ||
+    Boolean(cookieHeader && CAPABILITY_INJECTED_COOKIE_RE.test(cookieHeader))
 
   // R3-H-5: ALWAYS derive wire auth headers from signed `wireCredentialProvenance`, even with a `Cookie` header.
   const authHeaderSet = new Set<string>()
@@ -534,31 +657,43 @@ export function deriveCredentialPlacement(
   const jarCookieSet = new Set<string>()
   if (!capAuthInjected) {
     addTrimmedTokens(vaultCookieSet, explicit?.vaultCookieNames)
-    if (!explicit?.basePersonaDropped) addTrimmedTokens(vaultCookieSet, wireProvenance?.vaultCookieNames)
+    if (!explicit?.basePersonaDropped)
+      addTrimmedTokens(vaultCookieSet, wireProvenance?.vaultCookieNames)
   }
   addTrimmedTokens(jarCookieSet, explicit?.jarCookieNames)
   addTrimmedTokens(jarCookieSet, wireProvenance?.jarCookieNames)
   const vaultCookieNames = [...vaultCookieSet].sort()
   let hostBoundCookies = [...new Set([...vaultCookieNames, ...jarCookieSet])].sort()
   // Legacy fallback ONLY with no explicit placement/wireProvenance and no capability-injected Cookie header.
-  if (hostBoundCookies.length === 0 && !explicit && !wireProvenance && !capAuthInjected && cookieNamesFromHeader.length > 0) {
+  if (
+    hostBoundCookies.length === 0 &&
+    !explicit &&
+    !wireProvenance &&
+    !capAuthInjected &&
+    cookieNamesFromHeader.length > 0
+  ) {
     hostBoundCookies = [...cookieNamesFromHeader]
   }
 
-  const hasBearer = explicit?.personaAuthKind === 'bearer'
-    || capTargets.includes('bearer')
-    || authVals.some(v => BEARER_RE.test(v))
-  const hasHeaderAuth = explicit?.personaAuthKind === 'header'
-    || capTargets.includes('header')
-    || hasApiKey || hasAuthToken || hasProxyAuth
-    || authVals.some(v => !BEARER_RE.test(v))
-    || headerNames.some(h => h !== 'authorization' || !hasBearer)
-  const hasCookie = explicit?.personaAuthKind === 'cookie'
-    || capTargets.includes('cookie')
-    || hostBoundCookies.length > 0
-    || (wireProvenance?.cookieNames?.length ?? 0) > 0
-    || cookieNamesFromHeader.length > 0
-    || Boolean(cookieHeader)
+  const hasBearer =
+    explicit?.personaAuthKind === 'bearer' ||
+    capTargets.includes('bearer') ||
+    authVals.some(v => BEARER_RE.test(v))
+  const hasHeaderAuth =
+    explicit?.personaAuthKind === 'header' ||
+    capTargets.includes('header') ||
+    hasApiKey ||
+    hasAuthToken ||
+    hasProxyAuth ||
+    authVals.some(v => !BEARER_RE.test(v)) ||
+    headerNames.some(h => h !== 'authorization' || !hasBearer)
+  const hasCookie =
+    explicit?.personaAuthKind === 'cookie' ||
+    capTargets.includes('cookie') ||
+    hostBoundCookies.length > 0 ||
+    (wireProvenance?.cookieNames?.length ?? 0) > 0 ||
+    cookieNamesFromHeader.length > 0 ||
+    Boolean(cookieHeader)
 
   const mixed = explicit?.mixed === true || ((hasBearer || hasHeaderAuth) && hasCookie)
   const personaAuthKind: HostCredentialPlacement['personaAuthKind'] = hasBearer
@@ -577,24 +712,30 @@ export function deriveCredentialPlacement(
       authenticatingCookieName = null
     } else if (explicit?.authenticatingCookieName && explicit.authenticatingCookieName.trim()) {
       const explicitName = explicit.authenticatingCookieName.trim()
-      const boundMatches = hostBoundCookies.some(c => c.toLowerCase() === explicitName.toLowerCase())
-      authenticatingCookieName = (!capAuthInjected && (boundMatches || (!wireProvenance && hostBoundCookies.length === 0)))
-        ? explicitName
-        : pickAuthenticatingCookieName(hostBoundCookies)
+      const boundMatches = hostBoundCookies.some(
+        c => c.toLowerCase() === explicitName.toLowerCase(),
+      )
+      authenticatingCookieName =
+        !capAuthInjected && (boundMatches || (!wireProvenance && hostBoundCookies.length === 0))
+          ? explicitName
+          : pickAuthenticatingCookieName(hostBoundCookies)
     } else {
       authenticatingCookieName = pickAuthenticatingCookieName(hostBoundCookies)
     }
   }
 
   const frozenHeaderNames = headerNames.length > 0 ? Object.freeze(headerNames) : undefined
-  const rawSources = wireProvenance?.sources?.length ? wireProvenance.sources : explicit?.authSources
+  const rawSources = wireProvenance?.sources?.length
+    ? wireProvenance.sources
+    : explicit?.authSources
   return freezeCompact({
     personaAuthKind,
     capabilityTargets: capTargets.length > 0 ? Object.freeze(capTargets) : undefined,
     jarCookieNames: hostBoundCookies.length > 0 ? Object.freeze(hostBoundCookies) : undefined,
-    vaultCookieNames: vaultCookieNames.length > 0 || explicit?.vaultCookieNames !== undefined
-      ? Object.freeze(vaultCookieNames)
-      : undefined,
+    vaultCookieNames:
+      vaultCookieNames.length > 0 || explicit?.vaultCookieNames !== undefined
+        ? Object.freeze(vaultCookieNames)
+        : undefined,
     headerNames: frozenHeaderNames,
     wireAuthHeaders: frozenHeaderNames,
     authenticatingCookieName,
@@ -614,10 +755,16 @@ export function deriveAmbientAuthFromHeaders(
   if (placement) {
     // H-13 / R3-H-5: Mixed auth (e.g. bearer persona + junk cookie capability) MUST NEVER classify as `cookie`.
     if (placement.mixed) {
-      if (placement.personaAuthKind === 'bearer' || placement.capabilityTargets?.includes('bearer') || explicit === 'bearer') return 'bearer'
+      if (
+        placement.personaAuthKind === 'bearer' ||
+        placement.capabilityTargets?.includes('bearer') ||
+        explicit === 'bearer'
+      )
+        return 'bearer'
       return authVals.some(v => BEARER_RE.test(v)) ? 'bearer' : 'header'
     }
-    if (placement.personaAuthKind === 'bearer' || placement.capabilityTargets?.includes('bearer')) return 'bearer'
+    if (placement.personaAuthKind === 'bearer' || placement.capabilityTargets?.includes('bearer'))
+      return 'bearer'
     if (placement.personaAuthKind === 'header' || placement.capabilityTargets?.includes('header')) {
       return explicit === 'bearer' ? 'bearer' : 'header'
     }
@@ -625,7 +772,11 @@ export function deriveAmbientAuthFromHeaders(
   }
   if (headers) {
     if (authVals.length > 0) return authVals.some(v => BEARER_RE.test(v)) ? 'bearer' : 'header'
-    if (headerValues(headers, 'x-api-key').length > 0 || headerValues(headers, 'x-auth-token').length > 0) return 'header'
+    if (
+      headerValues(headers, 'x-api-key').length > 0 ||
+      headerValues(headers, 'x-auth-token').length > 0
+    )
+      return 'header'
     if (headerValues(headers, 'cookie').length > 0) return 'cookie'
   }
   return explicit && explicit !== 'unknown' ? explicit : 'unknown'
@@ -645,7 +796,10 @@ export function extractSameSiteFromHeaders(
   authenticatingCookieName?: string | null,
 ): string | null {
   if (!authenticatingCookieName || !authenticatingCookieName.trim()) return null
-  return lookupBoundSameSite(parseSetCookieSameSiteMap(headers), authenticatingCookieName.trim().toLowerCase())
+  return lookupBoundSameSite(
+    parseSetCookieSameSiteMap(headers),
+    authenticatingCookieName.trim().toLowerCase(),
+  )
 }
 
 function isBoundSameSiteCandidate(
@@ -660,7 +814,10 @@ function isBoundSameSiteCandidate(
   const candOrigin = candRawOrigin ? normalizeOriginKey(candRawOrigin) : ''
   if ((targetRawOrigin && !targetOrigin) || (candRawOrigin && !candOrigin)) return false
   if (targetOrigin && candOrigin && candOrigin !== targetOrigin) return false
-  return Boolean((targetSession && candSession && targetSession === candSession) || (targetActor && candActor && targetActor === candActor))
+  return Boolean(
+    (targetSession && candSession && targetSession === candSession) ||
+    (targetActor && candActor && targetActor === candActor),
+  )
 }
 
 type RecordWithPlacement = VerifyTranscriptRecord & {
@@ -678,7 +835,11 @@ export function deriveRecordAuthMeta(
 ): { placement: HostCredentialPlacement; ambientAuth: AmbientAuth; sameSite: string | null } {
   const rec = record as RecordWithPlacement | undefined
   const req = rec?.request
-  const placement = deriveCredentialPlacement(req?.headers, req?.credentialPlacement, req?.wireCredentialProvenance)
+  const placement = deriveCredentialPlacement(
+    req?.headers,
+    req?.credentialPlacement,
+    req?.wireCredentialProvenance,
+  )
   const ambientAuth = deriveAmbientAuthFromHeaders(req?.headers, undefined, placement)
   const authCookie = placement.authenticatingCookieName?.trim().toLowerCase() ?? null
   if (!rec || placement.mixed || ambientAuth !== 'cookie' || !authCookie) {
@@ -692,8 +853,18 @@ export function deriveRecordAuthMeta(
     for (const candidateRaw of boundRecords) {
       const cand = candidateRaw as RecordWithPlacement | undefined
       if (!cand || cand.exchangeId === rec.exchangeId) continue
-      const candSession = cand.request?.sessionId ?? cand.request?.wireCredentialProvenance?.session ?? null
-      if (!isBoundSameSiteCandidate(req?.origin, targetActor, targetSession, cand.request?.origin, cand.request?.personaHandle ?? null, candSession)) {
+      const candSession =
+        cand.request?.sessionId ?? cand.request?.wireCredentialProvenance?.session ?? null
+      if (
+        !isBoundSameSiteCandidate(
+          req?.origin,
+          targetActor,
+          targetSession,
+          cand.request?.origin,
+          cand.request?.personaHandle ?? null,
+          candSession,
+        )
+      ) {
         continue
       }
       const found = extractSameSiteFromHeaders(cand.response?.headers, authCookie)
@@ -705,7 +876,11 @@ export function deriveRecordAuthMeta(
 
 function safeJsonParse(raw: string | null | undefined): unknown {
   if (typeof raw !== 'string' || !raw.trim()) return undefined
-  try { return JSON.parse(raw) } catch { return undefined }
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
 }
 
 function buildUrlString(origin: string, pathAndQuery: string, explicitUrl?: string): string {
@@ -733,14 +908,23 @@ export function parseBodyFromCarrierText(
   rawResponseBody?: string | null,
 ): string | null {
   if (!carrierText) return null
-  const hdrJson = requestHeaders && Object.keys(requestHeaders).length > 0 ? JSON.stringify(requestHeaders) : null
+  const hdrJson =
+    requestHeaders && Object.keys(requestHeaders).length > 0 ? JSON.stringify(requestHeaders) : null
   const respTrim = rawResponseBody?.trim() || null
   const bodyFrom = (text: string): string | null => {
     const content: string[] = []
     for (const line of text.split('\n')) {
       const trimmed = line.trim()
-      if (!trimmed) { if (content.length > 0) content.push(''); continue }
-      if (content.length === 0 && (/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(trimmed) || trimmed.startsWith('/'))) continue
+      if (!trimmed) {
+        if (content.length > 0) content.push('')
+        continue
+      }
+      if (
+        content.length === 0 &&
+        (/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(trimmed) ||
+          trimmed.startsWith('/'))
+      )
+        continue
       if (content.length === 0 && hdrJson && trimmed === hdrJson) continue
       if (content.length === 0 && /^[A-Za-z0-9-]+:\s/.test(trimmed)) continue
       content.push(line)
@@ -770,7 +954,12 @@ export function resolveCanonicalArm(
   explicitArm?: ImpactStep['arm'],
 ): ImpactStep['arm'] {
   if (explicitArm) return explicitArm
-  if (sessionRole === 'control' || sessionRole === 'probe' || sessionRole === 'setup' || sessionRole === 'cleanup') {
+  if (
+    sessionRole === 'control' ||
+    sessionRole === 'probe' ||
+    sessionRole === 'setup' ||
+    sessionRole === 'cleanup'
+  ) {
     return sessionRole
   }
   return 'probe'
@@ -792,7 +981,10 @@ export function resolveCanonicalArmWithProvenance(
   explicitProvenance?: ArmProvenance,
 ): ResolvedCanonicalArm {
   const arm = resolveCanonicalArm(sessionRole, explicitArm)
-  return Object.freeze({ arm, provenance: explicitProvenance ?? (explicitArm ? 'host_assigned' : 'worker_selected') })
+  return Object.freeze({
+    arm,
+    provenance: explicitProvenance ?? (explicitArm ? 'host_assigned' : 'worker_selected'),
+  })
 }
 
 export interface HostExchangeCapabilityFlow {
@@ -805,7 +997,10 @@ export interface HostExchangeCapabilityFlow {
   readonly cryptoAttestations: readonly HostCryptoAttestation[]
 }
 
-function recordOnce<T extends { readonly id: string }>(map: Map<string, T>, frozen: T): Readonly<T> {
+function recordOnce<T extends { readonly id: string }>(
+  map: Map<string, T>,
+  frozen: T,
+): Readonly<T> {
   if (!map.has(frozen.id)) map.set(frozen.id, frozen)
   return map.get(frozen.id)!
 }
@@ -829,7 +1024,9 @@ export class HostFactLog {
     this.runId = options.runId
   }
 
-  get size(): number { return this.exchanges.size }
+  get size(): number {
+    return this.exchanges.size
+  }
 
   /** R2-C-9: Assert that recorded kernel request-plane fields never contain vault-scrubbed `[redacted:cap:...]` tokens. */
   assertKernelRequestPlaneClean(exchangeId?: string): void {
@@ -846,9 +1043,10 @@ export class HostFactLog {
     const exchangeId = mintExchangeId(input.exchangeId)
     const existing = this.exchanges.get(exchangeId)
     if (existing) return existing
-    const seq = typeof input.seq === 'number' && Number.isFinite(input.seq)
-      ? (this.nextSeq = Math.max(this.nextSeq, input.seq), input.seq)
-      : ++this.nextSeq
+    const seq =
+      typeof input.seq === 'number' && Number.isFinite(input.seq)
+        ? ((this.nextSeq = Math.max(this.nextSeq, input.seq)), input.seq)
+        : ++this.nextSeq
 
     const requestHeaders = freezeHeaderMap(input.requestHeaders)
     const responseHeaders = freezeHeaderMap(input.responseHeaders)
@@ -865,39 +1063,66 @@ export class HostFactLog {
       handle: actor,
     })
     const actorHasLabelSyntax = Boolean(actor && /[@()[\]]/.test(actor))
-    const actorIsBareRole = Boolean(actor && /^(?:owner|admin(?:istrator)?|member|viewer|guest|user|editor)$/i.test(actor.trim()))
-    const actorIdentity = actor && (
-      (primaryIdentity.role === null && !hasExplicitPrivilege && (actorHasLabelSyntax || actorIsBareRole))
-      || (primaryIdentity.tenant === null && !hasExplicitTenant && actorHasLabelSyntax)
+    const actorIsBareRole = Boolean(
+      actor && /^(?:owner|admin(?:istrator)?|member|viewer|guest|user|editor)$/i.test(actor.trim()),
     )
-      ? resolvePersonaIdentity({ roleLabel: actor, handle: actor })
-      : null
-    const actorRole: RoleName | null = primaryIdentity.role ?? (!hasExplicitPrivilege ? actorIdentity?.role ?? null : null)
+    const actorIdentity =
+      actor &&
+      ((primaryIdentity.role === null &&
+        !hasExplicitPrivilege &&
+        (actorHasLabelSyntax || actorIsBareRole)) ||
+        (primaryIdentity.tenant === null && !hasExplicitTenant && actorHasLabelSyntax))
+        ? resolvePersonaIdentity({ roleLabel: actor, handle: actor })
+        : null
+    const actorRole: RoleName | null =
+      primaryIdentity.role ?? (!hasExplicitPrivilege ? (actorIdentity?.role ?? null) : null)
     // B1: a derived (capability-sealed) credential's principal is the SERVER-BOUND identity the host recorded for
     // the minted credential (`actorTenant`), else unknown — never a tenant parsed from the minter's inherited role label.
     const actorTenant: string | null = actor?.startsWith('cap:')
       ? (input.actorTenant ?? null)
-      : primaryIdentity.tenant ?? (!hasExplicitTenant && actorHasLabelSyntax ? actorIdentity?.tenant ?? null : null)
+      : (primaryIdentity.tenant ??
+        (!hasExplicitTenant && actorHasLabelSyntax ? (actorIdentity?.tenant ?? null) : null))
 
     const wireCredentialProvenance = freezeWireCredentialProvenance(input.wireCredentialProvenance)
-    const credentialPlacement = deriveCredentialPlacement(requestHeaders, input.credentialPlacement, wireCredentialProvenance)
-    const ambientAuth = deriveAmbientAuthFromHeaders(requestHeaders, input.ambientAuth, credentialPlacement)
-    const resolvedSessionId = input.sessionId ?? wireCredentialProvenance?.session ?? (input.sessionId === null ? null : undefined)
+    const credentialPlacement = deriveCredentialPlacement(
+      requestHeaders,
+      input.credentialPlacement,
+      wireCredentialProvenance,
+    )
+    const ambientAuth = deriveAmbientAuthFromHeaders(
+      requestHeaders,
+      input.ambientAuth,
+      credentialPlacement,
+    )
+    const resolvedSessionId =
+      input.sessionId ??
+      wireCredentialProvenance?.session ??
+      (input.sessionId === null ? null : undefined)
     const setCookieMap = parseSetCookieSameSiteMap(responseHeaders)
-    const sameSiteCookie = credentialPlacement.authenticatingCookieName
-      ?? pickAuthenticatingCookieName(credentialPlacement.jarCookieNames ?? [])
-    const sameSite = input.sameSite !== undefined
-      ? (credentialPlacement.mixed || ambientAuth !== 'cookie' ? null : input.sameSite)
-      : extractSameSiteFromHeaders(responseHeaders, sameSiteCookie)
+    const sameSiteCookie =
+      credentialPlacement.authenticatingCookieName ??
+      pickAuthenticatingCookieName(credentialPlacement.jarCookieNames ?? [])
+    const sameSite =
+      input.sameSite !== undefined
+        ? credentialPlacement.mixed || ambientAuth !== 'cookie'
+          ? null
+          : input.sameSite
+        : extractSameSiteFromHeaders(responseHeaders, sameSiteCookie)
 
     const method = (input.method || 'GET').toUpperCase()
     const pathAndQuery = input.pathAndQuery || '/'
     const origin = input.origin || ''
     const url = buildUrlString(origin, pathAndQuery, input.url)
-    const carrierText = input.carrierText !== undefined
-      ? input.carrierText
-      : buildCarrierText(method, pathAndQuery, requestHeaders, rawRequestBody)
-    const requestPlaneVaultScrubbed = hasVaultScrubbedRequestPlane({ pathAndQuery, requestHeaders, rawRequestBody, carrierText })
+    const carrierText =
+      input.carrierText !== undefined
+        ? input.carrierText
+        : buildCarrierText(method, pathAndQuery, requestHeaders, rawRequestBody)
+    const requestPlaneVaultScrubbed = hasVaultScrubbedRequestPlane({
+      pathAndQuery,
+      requestHeaders,
+      rawRequestBody,
+      carrierText,
+    })
     if (this.assertCleanRequestPlane && requestPlaneVaultScrubbed) {
       assertCleanKernelRequestPlane(
         { exchangeId: input.exchangeId, pathAndQuery, requestHeaders, rawRequestBody, carrierText },
@@ -924,13 +1149,15 @@ export class HostFactLog {
       rawResponseBody,
       actor,
       actorRole,
-      actorPrivilege: primaryIdentity.source === 'typed' && actorRole !== null ? actorRole : undefined,
+      actorPrivilege:
+        primaryIdentity.source === 'typed' && actorRole !== null ? actorRole : undefined,
       actorTenant,
       ambientAuth,
       sameSite,
       credentialPlacement,
       wireCredentialProvenance,
-      setCookieSameSiteByName: Object.keys(setCookieMap).length > 0 ? Object.freeze(setCookieMap) : undefined,
+      setCookieSameSiteByName:
+        Object.keys(setCookieMap).length > 0 ? Object.freeze(setCookieMap) : undefined,
       requestPlaneVaultScrubbed: requestPlaneVaultScrubbed ? true : undefined,
       hostExpressionChallenge: freezeShallow(input.hostExpressionChallenge),
       hostTimingChallenge: freezeShallow(input.hostTimingChallenge),
@@ -939,7 +1166,11 @@ export class HostFactLog {
       oobCallbacks,
       operation: stampOperation({ origin, method, pathAndQuery, requestHeaders, rawRequestBody }),
       durationMs: Math.max(0, Number.isFinite(input.durationMs ?? 0) ? (input.durationMs ?? 0) : 0),
-      armProvenance: resolveCanonicalArmWithProvenance(input.sessionRole, input.arm, input.armProvenance).provenance,
+      armProvenance: resolveCanonicalArmWithProvenance(
+        input.sessionRole,
+        input.arm,
+        input.armProvenance,
+      ).provenance,
       sessionId: resolvedSessionId,
       consumedCapabilities: freezeStringList(input.consumedCapabilities),
       emittedCapabilities: freezeStringList(input.emittedCapabilities),
@@ -951,7 +1182,12 @@ export class HostFactLog {
       correlationIds: freezeStringList(input.correlationIds),
       carrierText,
       secretMatches: freezeStringList(input.secretMatches),
-      artifact: input.artifact === undefined ? undefined : (input.artifact ? Object.freeze({ ...input.artifact }) : null),
+      artifact:
+        input.artifact === undefined
+          ? undefined
+          : input.artifact
+            ? Object.freeze({ ...input.artifact })
+            : null,
     })
     this.exchanges.set(exchangeId, fact)
     if (this.signingKey && !fact.hostSignature) {
@@ -965,7 +1201,9 @@ export class HostFactLog {
     return fact
   }
 
-  recordOobEvent(event: HostOobCallbackFact | ReceiptOobEvent | HostOobEvent): Readonly<HostOobCallbackFact> {
+  recordOobEvent(
+    event: HostOobCallbackFact | ReceiptOobEvent | HostOobEvent,
+  ): Readonly<HostOobCallbackFact> {
     return recordOnce(this.oobEvents, freezeSideChannel(event))
   }
 
@@ -979,14 +1217,20 @@ export class HostFactLog {
 
   private rememberSignedEntry(entry: HostTranscriptEntry | undefined): void {
     const key = entry?.hostSignature ? parseExchangeId(entry.exchangeId) : null
-    if (entry && key !== null && !this.signedEntries.has(key)) this.signedEntries.set(key, freezeHostEntry(entry))
+    if (entry && key !== null && !this.signedEntries.has(key))
+      this.signedEntries.set(key, freezeHostEntry(entry))
   }
 
-  private recordSideChannels(src: {
-    oobEvents?: readonly (HostOobCallbackFact | ReceiptOobEvent | HostOobEvent)[]
-    browserTraces?: readonly (ReceiptBrowserTrace | HostBrowserTrace)[]
-    asyncPollRecords?: readonly HostAsyncPollRecord[]
-  } | null | undefined): void {
+  private recordSideChannels(
+    src:
+      | {
+          oobEvents?: readonly (HostOobCallbackFact | ReceiptOobEvent | HostOobEvent)[]
+          browserTraces?: readonly (ReceiptBrowserTrace | HostBrowserTrace)[]
+          asyncPollRecords?: readonly HostAsyncPollRecord[]
+        }
+      | null
+      | undefined,
+  ): void {
     if (!src) return
     for (const oob of src.oobEvents ?? []) this.recordOobEvent(oob)
     for (const tr of src.browserTraces ?? []) this.recordBrowserTrace(tr)
@@ -1023,12 +1267,24 @@ export class HostFactLog {
     })
   }
 
-  getOobEvent(id: string): Readonly<HostOobCallbackFact> | undefined { return this.oobEvents.get(id) }
-  getBrowserTrace(id: string): Readonly<HostBrowserTrace> | undefined { return this.browserTraces.get(id) }
-  getAsyncPoll(id: string): Readonly<HostAsyncPollRecord> | undefined { return this.asyncPolls.get(id) }
-  listOobEvents(): readonly Readonly<HostOobCallbackFact>[] { return [...this.oobEvents.values()] }
-  listBrowserTraces(): readonly Readonly<HostBrowserTrace>[] { return [...this.browserTraces.values()] }
-  listAsyncPolls(): readonly Readonly<HostAsyncPollRecord>[] { return [...this.asyncPolls.values()] }
+  getOobEvent(id: string): Readonly<HostOobCallbackFact> | undefined {
+    return this.oobEvents.get(id)
+  }
+  getBrowserTrace(id: string): Readonly<HostBrowserTrace> | undefined {
+    return this.browserTraces.get(id)
+  }
+  getAsyncPoll(id: string): Readonly<HostAsyncPollRecord> | undefined {
+    return this.asyncPolls.get(id)
+  }
+  listOobEvents(): readonly Readonly<HostOobCallbackFact>[] {
+    return [...this.oobEvents.values()]
+  }
+  listBrowserTraces(): readonly Readonly<HostBrowserTrace>[] {
+    return [...this.browserTraces.values()]
+  }
+  listAsyncPolls(): readonly Readonly<HostAsyncPollRecord>[] {
+    return [...this.asyncPolls.values()]
+  }
 
   /** Exchanges sorted by host monotonic `seq` (`startedAt`/`timestampMs` tie-break); worker ID order is NEVER trusted. */
   orderedExchanges(ids?: readonly string[]): readonly Readonly<HostExchangeFact>[] {
@@ -1041,7 +1297,11 @@ export class HostFactLog {
     } else {
       list.push(...this.exchanges.values())
     }
-    list.sort((a, b) => (a.seq !== b.seq ? a.seq - b.seq : (a.startedAt ?? a.timestampMs ?? 0) - (b.startedAt ?? b.timestampMs ?? 0)))
+    list.sort((a, b) =>
+      a.seq !== b.seq
+        ? a.seq - b.seq
+        : (a.startedAt ?? a.timestampMs ?? 0) - (b.startedAt ?? b.timestampMs ?? 0),
+    )
     return Object.freeze(list)
   }
 
@@ -1054,12 +1314,22 @@ export class HostFactLog {
   resolveSameSite(exchangeId: string): string | null {
     const fact = this.getExchange(exchangeId)
     if (!fact || fact.credentialPlacement?.mixed || fact.ambientAuth !== 'cookie') return null
-    const authCookie = fact.credentialPlacement?.authenticatingCookieName?.trim().toLowerCase() ?? null
+    const authCookie =
+      fact.credentialPlacement?.authenticatingCookieName?.trim().toLowerCase() ?? null
     if (!authCookie) return 'Lax'
     const direct = lookupBoundSameSite(fact.setCookieSameSiteByName, authCookie)
     if (direct) return direct
     for (const item of this.orderedExchanges()) {
-      if (!isBoundSameSiteCandidate(fact.origin, fact.actor, fact.sessionId ?? null, item.origin, item.actor, item.sessionId ?? null)) {
+      if (
+        !isBoundSameSiteCandidate(
+          fact.origin,
+          fact.actor,
+          fact.sessionId ?? null,
+          item.origin,
+          item.actor,
+          item.sessionId ?? null,
+        )
+      ) {
         continue
       }
       const found = lookupBoundSameSite(item.setCookieSameSiteByName, authCookie)
@@ -1077,7 +1347,9 @@ export class HostFactLog {
     const fact = this.getExchange(id)
     if (!fact) return undefined
     if (!sanitizer) {
-      throw new Error('HostFactLog.buildWorkerView requires an injected EgressSanitizer (fail-closed; no unsanitized fallback).')
+      throw new Error(
+        'HostFactLog.buildWorkerView requires an injected EgressSanitizer (fail-closed; no unsanitized fallback).',
+      )
     }
     return freezeCompact({
       seq: fact.seq,
@@ -1088,10 +1360,16 @@ export class HostFactLog {
       origin: fact.origin,
       pathAndQuery: sanitizer.redactText(fact.pathAndQuery, channel),
       status: fact.status,
-      requestHeaders: Object.freeze(sanitizer.sanitizeHttpHeaders({ ...fact.requestHeaders }, channel)),
-      requestBody: fact.rawRequestBody !== null ? sanitizer.redactText(fact.rawRequestBody, channel) : null,
-      responseHeaders: Object.freeze(sanitizer.sanitizeHttpHeaders({ ...fact.responseHeaders }, channel)),
-      responseBody: fact.rawResponseBody !== null ? sanitizer.redactText(fact.rawResponseBody, channel) : null,
+      requestHeaders: Object.freeze(
+        sanitizer.sanitizeHttpHeaders({ ...fact.requestHeaders }, channel),
+      ),
+      requestBody:
+        fact.rawRequestBody !== null ? sanitizer.redactText(fact.rawRequestBody, channel) : null,
+      responseHeaders: Object.freeze(
+        sanitizer.sanitizeHttpHeaders({ ...fact.responseHeaders }, channel),
+      ),
+      responseBody:
+        fact.rawResponseBody !== null ? sanitizer.redactText(fact.rawResponseBody, channel) : null,
       actor: fact.actor,
       actorRole: fact.actorRole,
       actorTenant: fact.actorTenant,
@@ -1107,7 +1385,10 @@ export class HostFactLog {
     const fact = this.getExchange(exchangeId)
     if (!fact) return undefined
     const json = safeJsonParse(fact.rawResponseBody)
-    const requestJson = fact.rawRequestBody !== null ? (safeJsonParse(fact.rawRequestBody) ?? fact.rawRequestBody) : undefined
+    const requestJson =
+      fact.rawRequestBody !== null
+        ? (safeJsonParse(fact.rawRequestBody) ?? fact.rawRequestBody)
+        : undefined
     const evidenceRole = overrides?.evidenceRole ?? fact.evidenceRole
     return omitUndefined({
       id: fact.exchangeId,
@@ -1127,9 +1408,12 @@ export class HostFactLog {
       json,
       body: fact.rawResponseBody !== null ? fact.rawResponseBody : undefined,
       requestJson,
-      requestHeaders: Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
-      responseHeaders: Object.keys(fact.responseHeaders).length > 0 ? { ...fact.responseHeaders } : undefined,
-      secretMatches: fact.secretMatches && fact.secretMatches.length > 0 ? [...fact.secretMatches] : undefined,
+      requestHeaders:
+        Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
+      responseHeaders:
+        Object.keys(fact.responseHeaders).length > 0 ? { ...fact.responseHeaders } : undefined,
+      secretMatches:
+        fact.secretMatches && fact.secretMatches.length > 0 ? [...fact.secretMatches] : undefined,
       evidenceRole: evidenceRole || undefined,
       durationMs: fact.durationMs,
       startedAt: fact.startedAt,
@@ -1142,10 +1426,18 @@ export class HostFactLog {
     overrides: { arm?: ImpactStep['arm']; evidenceRole?: string } | undefined,
     fallbackCapId: boolean,
   ): ReceiptTranscriptEntry {
-    const evidenceRole = overrides?.evidenceRole ?? fact.evidenceRole ?? fact.sessionRole ?? undefined
-    const step = this.toImpactStep(fact.exchangeId, omitUndefined({ arm: overrides?.arm, evidenceRole: evidenceRole || undefined }))!
+    const evidenceRole =
+      overrides?.evidenceRole ?? fact.evidenceRole ?? fact.sessionRole ?? undefined
+    const step = this.toImpactStep(
+      fact.exchangeId,
+      omitUndefined({ arm: overrides?.arm, evidenceRole: evidenceRole || undefined }),
+    )!
     const consumedCapabilities = fallbackCapId
-      ? (fact.consumedCapabilities?.length ? [...fact.consumedCapabilities] : fact.consumedCapabilityId ? [fact.consumedCapabilityId] : undefined)
+      ? fact.consumedCapabilities?.length
+        ? [...fact.consumedCapabilities]
+        : fact.consumedCapabilityId
+          ? [fact.consumedCapabilityId]
+          : undefined
       : cloneList(fact.consumedCapabilities)
     return omitUndefined({
       ...pickKeys(fact, BASE_ENTRY_KEYS),
@@ -1167,11 +1459,16 @@ export class HostFactLog {
     armOverrides?: ReadonlyMap<string, ImpactStep['arm']>
     evidenceRoleOverrides?: ReadonlyMap<string, string>
   }): ReceiptTranscript {
-    const entries = this.orderedExchanges().map(fact => this.projectBaseEntry(
-      fact,
-      { arm: options?.armOverrides?.get(fact.exchangeId), evidenceRole: options?.evidenceRoleOverrides?.get(fact.exchangeId) },
-      false,
-    ))
+    const entries = this.orderedExchanges().map(fact =>
+      this.projectBaseEntry(
+        fact,
+        {
+          arm: options?.armOverrides?.get(fact.exchangeId),
+          evidenceRole: options?.evidenceRoleOverrides?.get(fact.exchangeId),
+        },
+        false,
+      ),
+    )
     return omitUndefined({
       entries,
       oobEvents: cloneValues(this.oobEvents.values()),
@@ -1217,7 +1514,9 @@ export class HostFactLog {
       const roleOverride = options?.evidenceRoleOverrides?.get(fact.exchangeId)
       if (signed) {
         const armDiffers = armOverride !== undefined && armOverride !== signed.step.arm
-        const roleDiffers = roleOverride !== undefined && roleOverride !== (signed.evidenceRole ?? signed.step.evidenceRole)
+        const roleDiffers =
+          roleOverride !== undefined &&
+          roleOverride !== (signed.evidenceRole ?? signed.step.evidenceRole)
         if (!armDiffers && !roleDiffers) return signed
         return {
           ...signed,
@@ -1229,7 +1528,10 @@ export class HostFactLog {
           },
         }
       }
-      const entry = this.projectFactToHostEntry(fact, omitUndefined({ arm: armOverride, evidenceRole: roleOverride }))
+      const entry = this.projectFactToHostEntry(
+        fact,
+        omitUndefined({ arm: armOverride, evidenceRole: roleOverride }),
+      )
       return effectiveSigningKey && !entry.hostSignature
         ? { ...entry, hostSignature: signHostRecord(entry, effectiveSigningKey) }
         : entry
@@ -1254,36 +1556,40 @@ export class HostFactLog {
       const entry = rawEntry as HostTranscriptEntry
       const step = entry.step
       const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
-      const rawReq = step.requestJson !== undefined
-        ? stringifyJsonOrRaw(step.requestJson)
-        : parseBodyFromCarrierText(entry.carrierText, step.requestHeaders ?? null, rawResp)
+      const rawReq =
+        step.requestJson !== undefined
+          ? stringifyJsonOrRaw(step.requestJson)
+          : parseBodyFromCarrierText(entry.carrierText, step.requestHeaders ?? null, rawResp)
       const hasActorPriv = entry.actorPrivilege !== undefined
-      log.recordExchange(omitUndefined({
-        ...pickKeys(entry, TRANSCRIPT_PASSTHROUGH_KEYS),
-        seq: seqOrIndex(entry.seq, index),
-        exchangeId: entry.exchangeId,
-        op: entry.op || undefined,
-        method: step.method,
-        origin: entry.origin ?? '',
-        pathAndQuery: step.pathAndQuery ?? step.route ?? '/',
-        status: step.status,
-        requestHeaders: step.requestHeaders ?? null,
-        rawRequestBody: rawReq,
-        responseHeaders: step.responseHeaders ?? null,
-        rawResponseBody: rawResp,
-        actor: entry.actorPersona !== undefined ? entry.actorPersona : (step.actor.handle ?? null),
-        actorPrivilege: hasActorPriv ? entry.actorPrivilege : undefined,
-        actorRole: !hasActorPriv ? step.actor.role : undefined,
-        actorRoleLabel: entry.actorRoleLabel ?? null,
-        actorTenant: entry.actorTenant !== undefined ? entry.actorTenant : step.actor.tenant,
-        ambientAuth: step.actor.auth,
-        sameSite: step.actor.sameSite ?? undefined,
-        durationMs: entry.durationMs ?? step.durationMs ?? 0,
-        arm: step.arm,
-        evidenceRole: (entry.evidenceRole ?? step.evidenceRole) || undefined,
-        sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
-        secretMatches: step.secretMatches,
-      }))
+      log.recordExchange(
+        omitUndefined({
+          ...pickKeys(entry, TRANSCRIPT_PASSTHROUGH_KEYS),
+          seq: seqOrIndex(entry.seq, index),
+          exchangeId: entry.exchangeId,
+          op: entry.op || undefined,
+          method: step.method,
+          origin: entry.origin ?? '',
+          pathAndQuery: step.pathAndQuery ?? step.route ?? '/',
+          status: step.status,
+          requestHeaders: step.requestHeaders ?? null,
+          rawRequestBody: rawReq,
+          responseHeaders: step.responseHeaders ?? null,
+          rawResponseBody: rawResp,
+          actor:
+            entry.actorPersona !== undefined ? entry.actorPersona : (step.actor.handle ?? null),
+          actorPrivilege: hasActorPriv ? entry.actorPrivilege : undefined,
+          actorRole: !hasActorPriv ? step.actor.role : undefined,
+          actorRoleLabel: entry.actorRoleLabel ?? null,
+          actorTenant: entry.actorTenant !== undefined ? entry.actorTenant : step.actor.tenant,
+          ambientAuth: step.actor.auth,
+          sameSite: step.actor.sameSite ?? undefined,
+          durationMs: entry.durationMs ?? step.durationMs ?? 0,
+          arm: step.arm,
+          evidenceRole: (entry.evidenceRole ?? step.evidenceRole) || undefined,
+          sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
+          secretMatches: step.secretMatches,
+        }),
+      )
       log.rememberSignedEntry(entry)
     })
     log.recordSideChannels(transcript)
@@ -1298,26 +1604,28 @@ export class HostFactLog {
   ): HostFactLog {
     const log = new HostFactLog(options)
     exchanges.forEach((ex, index) => {
-      log.recordExchange(omitUndefined({
-        ...pickKeys(ex, SCRIPT_EXCHANGE_KEYS),
-        seq: seqOrIndex(ex.seq, index),
-        exchangeId: ex.exchangeId,
-        op: ex.op || undefined,
-        method: ex.method,
-        origin: ex.origin,
-        pathAndQuery: ex.pathAndQuery,
-        status: ex.status,
-        requestHeaders: ex.requestHeaders ?? null,
-        rawRequestBody: ex.requestBody ?? null,
-        responseHeaders: ex.responseHeaders ?? null,
-        rawResponseBody: ex.body ?? null,
-        actor: ex.personaHandle ?? null,
-        actorRoleLabel: ex.actorRoleLabel ?? null,
-        ambientAuth: ex.ambientAuth,
-        sameSite: ex.sessionSameSite,
-        durationMs: ex.durationMs ?? 0,
-        sessionId: resolveEntrySessionId(ex.sessionId, ex.wireCredentialProvenance),
-      }))
+      log.recordExchange(
+        omitUndefined({
+          ...pickKeys(ex, SCRIPT_EXCHANGE_KEYS),
+          seq: seqOrIndex(ex.seq, index),
+          exchangeId: ex.exchangeId,
+          op: ex.op || undefined,
+          method: ex.method,
+          origin: ex.origin,
+          pathAndQuery: ex.pathAndQuery,
+          status: ex.status,
+          requestHeaders: ex.requestHeaders ?? null,
+          rawRequestBody: ex.requestBody ?? null,
+          responseHeaders: ex.responseHeaders ?? null,
+          rawResponseBody: ex.body ?? null,
+          actor: ex.personaHandle ?? null,
+          actorRoleLabel: ex.actorRoleLabel ?? null,
+          ambientAuth: ex.ambientAuth,
+          sameSite: ex.sessionSameSite,
+          durationMs: ex.durationMs ?? 0,
+          sessionId: resolveEntrySessionId(ex.sessionId, ex.wireCredentialProvenance),
+        }),
+      )
     })
     log.recordSideChannels({ oobEvents })
     return log
@@ -1335,45 +1643,86 @@ export class HostFactLog {
     },
   ): HostFactLog {
     const effRunId = opts?.runId ?? opts?.hostTranscript?.runId ?? store.runId
-    const log = new HostFactLog(omitUndefined({ sanitizer: opts?.sanitizer, runId: effRunId || undefined }))
-    const hostEntriesById = new Map((opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e]))
+    const log = new HostFactLog(
+      omitUndefined({ sanitizer: opts?.sanitizer, runId: effRunId || undefined }),
+    )
+    const hostEntriesById = new Map(
+      (opts?.hostTranscript?.entries ?? []).map(e => [e.exchangeId, e]),
+    )
     const records = store.list() as readonly VerifyTranscriptRecord[]
     for (const record of records) {
       const hostEntry = hostEntriesById.get(record.exchangeId)
       const req = record.request
-      const rawResp = opts?.rawResponseBodies?.get(record.exchangeId)
-        ?? hostEntry?.step.body
-        ?? (hostEntry?.step.json !== undefined ? JSON.stringify(hostEntry.step.json) : undefined)
-        ?? store.body(record.exchangeId)
-        ?? null
+      const rawResp =
+        opts?.rawResponseBodies?.get(record.exchangeId) ??
+        hostEntry?.step.body ??
+        (hostEntry?.step.json !== undefined ? JSON.stringify(hostEntry.step.json) : undefined) ??
+        store.body(record.exchangeId) ??
+        null
       const captured = opts?.rawRequestBodies?.get(record.exchangeId)
-      const rawReq = store.requestBody?.(record.exchangeId)
-        ?? (captured !== undefined && sha256Hex(captured) === req?.bodySha256 ? captured : undefined)
-        ?? (hostEntry?.step.requestJson !== undefined
+      const rawReq =
+        store.requestBody?.(record.exchangeId) ??
+        (captured !== undefined && sha256Hex(captured) === req?.bodySha256
+          ? captured
+          : undefined) ??
+        (hostEntry?.step.requestJson !== undefined
           ? stringifyJsonOrRaw(hostEntry.step.requestJson)
-          : parseBodyFromCarrierText(hostEntry?.carrierText, hostEntry?.step.requestHeaders, rawResp))
-      const reqExtra = req as (typeof req & {
-        kernelPathAndQuery?: string; rawPathAndQuery?: string
-        kernelHeaders?: Record<string, string>; rawHeaders?: Record<string, string>
-        raceBatchId?: string | null; credentialPlacement?: HostCredentialPlacement
-        wireCredentialProvenance?: WireCredentialProvenance; sessionId?: string | null
-      }) | undefined
-      const artExtra = record.artifact as (typeof record.artifact & {
-        subscriptionId?: string; canaryId?: string; callbackId?: string
-        receivedAtMs?: number; hostSignature?: string; callbackSignature?: string
-      }) | undefined
-      const kernelPathAndQuery = reqExtra?.kernelPathAndQuery ?? reqExtra?.rawPathAndQuery
-        ?? req?.pathAndQuery ?? hostEntry?.step.pathAndQuery ?? hostEntry?.step.route ?? '/'
-      const kernelHeaders = reqExtra?.kernelHeaders ?? reqExtra?.rawHeaders
-        ?? req?.headers ?? hostEntry?.step.requestHeaders ?? null
-      const rawActorPrivilege = req?.actorPrivilege !== undefined
-        ? req.actorPrivilege
-        : hostEntry?.actorPrivilege !== undefined ? hostEntry.actorPrivilege : (hostEntry?.step.actor.role ?? undefined)
-      const rawActorTenant = req?.actorTenant !== undefined
-        ? req.actorTenant
-        : hostEntry?.actorTenant !== undefined ? hostEntry.actorTenant : (hostEntry?.step.actor.tenant ?? undefined)
-      const capHandle = record.op === 'capability' && typeof record.artifact?.capabilityHandle === 'string'
-        ? record.artifact.capabilityHandle : ''
+          : parseBodyFromCarrierText(
+              hostEntry?.carrierText,
+              hostEntry?.step.requestHeaders,
+              rawResp,
+            ))
+      const reqExtra = req as
+        | (typeof req & {
+            kernelPathAndQuery?: string
+            rawPathAndQuery?: string
+            kernelHeaders?: Record<string, string>
+            rawHeaders?: Record<string, string>
+            raceBatchId?: string | null
+            credentialPlacement?: HostCredentialPlacement
+            wireCredentialProvenance?: WireCredentialProvenance
+            sessionId?: string | null
+          })
+        | undefined
+      const artExtra = record.artifact as
+        | (typeof record.artifact & {
+            subscriptionId?: string
+            canaryId?: string
+            callbackId?: string
+            receivedAtMs?: number
+            hostSignature?: string
+            callbackSignature?: string
+          })
+        | undefined
+      const kernelPathAndQuery =
+        reqExtra?.kernelPathAndQuery ??
+        reqExtra?.rawPathAndQuery ??
+        req?.pathAndQuery ??
+        hostEntry?.step.pathAndQuery ??
+        hostEntry?.step.route ??
+        '/'
+      const kernelHeaders =
+        reqExtra?.kernelHeaders ??
+        reqExtra?.rawHeaders ??
+        req?.headers ??
+        hostEntry?.step.requestHeaders ??
+        null
+      const rawActorPrivilege =
+        req?.actorPrivilege !== undefined
+          ? req.actorPrivilege
+          : hostEntry?.actorPrivilege !== undefined
+            ? hostEntry.actorPrivilege
+            : (hostEntry?.step.actor.role ?? undefined)
+      const rawActorTenant =
+        req?.actorTenant !== undefined
+          ? req.actorTenant
+          : hostEntry?.actorTenant !== undefined
+            ? hostEntry.actorTenant
+            : (hostEntry?.step.actor.tenant ?? undefined)
+      const capHandle =
+        record.op === 'capability' && typeof record.artifact?.capabilityHandle === 'string'
+          ? record.artifact.capabilityHandle
+          : ''
       const artifact = record.artifact
         ? {
             kind: record.artifact.kind,
@@ -1391,52 +1740,68 @@ export class HostFactLog {
             }),
           }
         : undefined
-      log.recordExchange(omitUndefined({
-        ...pickKeys(hostEntry, STORE_HOST_ENTRY_KEYS),
-        seq: record.seq,
-        exchangeId: record.exchangeId,
-        op: record.op,
-        method: req?.method ?? hostEntry?.step.method ?? (record.op === 'oob' ? 'OOB' : 'GET'),
-        origin: req?.origin ?? hostEntry?.origin ?? '',
-        pathAndQuery: kernelPathAndQuery,
-        status: record.response?.status ?? hostEntry?.step.status ?? null,
-        requestHeaders: kernelHeaders,
-        rawRequestBody: rawReq,
-        responseHeaders: record.response?.headers ?? hostEntry?.step.responseHeaders ?? null,
-        rawResponseBody: rawResp,
-        actor: req?.personaHandle ?? hostEntry?.actorPersona ?? hostEntry?.step.actor.handle ?? null,
-        actorPrivilege: rawActorPrivilege,
-        actorRoleLabel: req?.actorRoleLabel ?? hostEntry?.actorRoleLabel ?? null,
-        actorTenant: rawActorTenant,
-        ambientAuth: hostEntry?.step.actor.auth,
-        sameSite: hostEntry?.step.actor.sameSite ?? undefined,
-        credentialPlacement: reqExtra?.credentialPlacement ?? hostEntry?.credentialPlacement,
-        wireCredentialProvenance: reqExtra?.wireCredentialProvenance ?? hostEntry?.wireCredentialProvenance,
-        raceBatchId: reqExtra?.raceBatchId ?? hostEntry?.raceBatchId,
-        hostExpressionChallenge: hostEntry?.hostExpressionChallenge ?? record.hostExpressionChallenge,
-        hostTimingChallenge: hostEntry?.hostTimingChallenge ?? record.hostTimingStamp,
-        hostBooleanPair: hostEntry?.hostBooleanPair ?? record.hostBooleanPair,
-        hostRedirectCanaryHost: hostEntry?.hostRedirectCanaryHost ?? record.hostRedirectHost ?? record.hostRedirectCanary?.host,
-        hostRedirectCanary: hostEntry?.hostRedirectCanary ?? record.hostRedirectCanary,
-        durationMs: record.durationMs,
-        startedAt: record.startedAt,
-        endedAt: record.startedAt + Math.max(0, record.durationMs),
-        timestampMs: hostEntry?.timestampMs ?? record.startedAt,
-        arm: hostEntry?.step.arm,
-        sessionRole: req?.sessionRole ?? null,
-        sessionId: reqExtra?.sessionId ?? hostEntry?.sessionId
-          ?? reqExtra?.wireCredentialProvenance?.session ?? hostEntry?.wireCredentialProvenance?.session,
-        evidenceRole: hostEntry?.evidenceRole || undefined,
-        consumedCapabilityId: req?.consumedCapabilityId,
-        consumedCapabilities: hostEntry?.consumedCapabilities
-          ?? (req?.consumedCapabilityId ? [req.consumedCapabilityId] : undefined),
-        emittedCapabilities: hostEntry?.emittedCapabilities ?? (capHandle ? [capHandle] : undefined),
-        entityId: hostEntry?.entityId || undefined,
-        replayAttempt: hostEntry?.replayAttempt || undefined,
-        hostSignature: hostEntry?.hostSignature || undefined,
-        carrierText: hostEntry?.carrierText && !hasVaultScrubbedToken(hostEntry.carrierText) ? hostEntry.carrierText : undefined,
-        artifact,
-      }))
+      log.recordExchange(
+        omitUndefined({
+          ...pickKeys(hostEntry, STORE_HOST_ENTRY_KEYS),
+          seq: record.seq,
+          exchangeId: record.exchangeId,
+          op: record.op,
+          method: req?.method ?? hostEntry?.step.method ?? (record.op === 'oob' ? 'OOB' : 'GET'),
+          origin: req?.origin ?? hostEntry?.origin ?? '',
+          pathAndQuery: kernelPathAndQuery,
+          status: record.response?.status ?? hostEntry?.step.status ?? null,
+          requestHeaders: kernelHeaders,
+          rawRequestBody: rawReq,
+          responseHeaders: record.response?.headers ?? hostEntry?.step.responseHeaders ?? null,
+          rawResponseBody: rawResp,
+          actor:
+            req?.personaHandle ?? hostEntry?.actorPersona ?? hostEntry?.step.actor.handle ?? null,
+          actorPrivilege: rawActorPrivilege,
+          actorRoleLabel: req?.actorRoleLabel ?? hostEntry?.actorRoleLabel ?? null,
+          actorTenant: rawActorTenant,
+          ambientAuth: hostEntry?.step.actor.auth,
+          sameSite: hostEntry?.step.actor.sameSite ?? undefined,
+          credentialPlacement: reqExtra?.credentialPlacement ?? hostEntry?.credentialPlacement,
+          wireCredentialProvenance:
+            reqExtra?.wireCredentialProvenance ?? hostEntry?.wireCredentialProvenance,
+          raceBatchId: reqExtra?.raceBatchId ?? hostEntry?.raceBatchId,
+          hostExpressionChallenge:
+            hostEntry?.hostExpressionChallenge ?? record.hostExpressionChallenge,
+          hostTimingChallenge: hostEntry?.hostTimingChallenge ?? record.hostTimingStamp,
+          hostBooleanPair: hostEntry?.hostBooleanPair ?? record.hostBooleanPair,
+          hostRedirectCanaryHost:
+            hostEntry?.hostRedirectCanaryHost ??
+            record.hostRedirectHost ??
+            record.hostRedirectCanary?.host,
+          hostRedirectCanary: hostEntry?.hostRedirectCanary ?? record.hostRedirectCanary,
+          durationMs: record.durationMs,
+          startedAt: record.startedAt,
+          endedAt: record.startedAt + Math.max(0, record.durationMs),
+          timestampMs: hostEntry?.timestampMs ?? record.startedAt,
+          arm: hostEntry?.step.arm,
+          sessionRole: req?.sessionRole ?? null,
+          sessionId:
+            reqExtra?.sessionId ??
+            hostEntry?.sessionId ??
+            reqExtra?.wireCredentialProvenance?.session ??
+            hostEntry?.wireCredentialProvenance?.session,
+          evidenceRole: hostEntry?.evidenceRole || undefined,
+          consumedCapabilityId: req?.consumedCapabilityId,
+          consumedCapabilities:
+            hostEntry?.consumedCapabilities ??
+            (req?.consumedCapabilityId ? [req.consumedCapabilityId] : undefined),
+          emittedCapabilities:
+            hostEntry?.emittedCapabilities ?? (capHandle ? [capHandle] : undefined),
+          entityId: hostEntry?.entityId || undefined,
+          replayAttempt: hostEntry?.replayAttempt || undefined,
+          hostSignature: hostEntry?.hostSignature || undefined,
+          carrierText:
+            hostEntry?.carrierText && !hasVaultScrubbedToken(hostEntry.carrierText)
+              ? hostEntry.carrierText
+              : undefined,
+          artifact,
+        }),
+      )
       log.rememberSignedEntry(hostEntry)
     }
     log.recordSideChannels(opts?.hostTranscript)
@@ -1459,28 +1824,30 @@ export class HostFactLog {
       startedAt?: number
     },
   ): Readonly<HostExchangeFact> {
-    return this.recordExchange(omitUndefined({
-      ...pickKeys(meta, BROKER_META_KEYS),
-      exchangeId,
-      op: 'http',
-      method: exchange.method || request.method,
-      origin: exchange.origin || request.origin,
-      pathAndQuery: exchange.pathAndQuery || request.pathAndQuery,
-      status: exchange.status,
-      requestHeaders: { ...(request.headers ?? {}), ...(exchange.reqHeaders ?? {}) },
-      rawRequestBody: request.body ?? null,
-      responseHeaders: exchange.respHeaders ?? null,
-      rawResponseBody: exchange.body,
-      actor: exchange.personaHandle ?? request.persona ?? null,
-      durationMs: exchange.durationMs,
-      endedAt: meta?.startedAt !== undefined ? meta.startedAt + exchange.durationMs : undefined,
-      arm: meta?.arm || undefined,
-      evidenceRole: meta?.evidenceRole || undefined,
-      sessionId: request.session || undefined,
-      wireCredentialProvenance: exchange.wireCredentialProvenance,
-      secretMatches: exchange.secretMatches?.length
-        ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
-        : undefined,
-    }))
+    return this.recordExchange(
+      omitUndefined({
+        ...pickKeys(meta, BROKER_META_KEYS),
+        exchangeId,
+        op: 'http',
+        method: exchange.method || request.method,
+        origin: exchange.origin || request.origin,
+        pathAndQuery: exchange.pathAndQuery || request.pathAndQuery,
+        status: exchange.status,
+        requestHeaders: { ...(request.headers ?? {}), ...(exchange.reqHeaders ?? {}) },
+        rawRequestBody: request.body ?? null,
+        responseHeaders: exchange.respHeaders ?? null,
+        rawResponseBody: exchange.body,
+        actor: exchange.personaHandle ?? request.persona ?? null,
+        durationMs: exchange.durationMs,
+        endedAt: meta?.startedAt !== undefined ? meta.startedAt + exchange.durationMs : undefined,
+        arm: meta?.arm || undefined,
+        evidenceRole: meta?.evidenceRole || undefined,
+        sessionId: request.session || undefined,
+        wireCredentialProvenance: exchange.wireCredentialProvenance,
+        secretMatches: exchange.secretMatches?.length
+          ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
+          : undefined,
+      }),
+    )
   }
 }

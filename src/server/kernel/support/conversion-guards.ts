@@ -33,15 +33,24 @@ export { isDistinctCrossRouteExportReadback }
 export interface ConversionEntryLike {
   exchangeId: string
   origin?: string | null
-  step: { method: string; status?: number | null; arm?: string | null; route?: string | null; pathAndQuery?: string | null; requestJson?: unknown }
+  step: {
+    method: string
+    status?: number | null
+    arm?: string | null
+    route?: string | null
+    pathAndQuery?: string | null
+    requestJson?: unknown
+  }
 }
 
 // --- 1. Credential-issuance exclusion + control-aware hint -------------------------------------------------------
 
 /** Credential / token / key / session collection nouns (exact canonical segment, extension stripped). */
-const CREDENTIAL_SEG_RE = /^(?:tokens?|(?:access|refresh|bearer|id|auth|session|scim|provisioning|oauth|service|api|client|jwt)[-_]?tokens?|pats?|personal[-_]?access[-_]?tokens?|(?:api|access|signing|deploy|ssh|service|client|secret|private|auth|webhook)[-_]?keys?|apikeys?|keys?|keypairs?|sessions?|credentials?|client[-_]?secrets?|app[-_]?passwords?|bearer|jwt|jwts)$/
+const CREDENTIAL_SEG_RE =
+  /^(?:tokens?|(?:access|refresh|bearer|id|auth|session|scim|provisioning|oauth|service|api|client|jwt)[-_]?tokens?|pats?|personal[-_]?access[-_]?tokens?|(?:api|access|signing|deploy|ssh|service|client|secret|private|auth|webhook)[-_]?keys?|apikeys?|keys?|keypairs?|sessions?|credentials?|client[-_]?secrets?|app[-_]?passwords?|bearer|jwt|jwts)$/
 const AUTH_GRANT_SEG_RE = /^(?:oauth2?|oidc|openid|connect|auth|authn|sso|saml|scim)$/
-const AUTH_GRANT_ACTION_RE = /^(?:token|tokens|authorize|login|signin|sign[-_]in|introspect|exchange|refresh|issue|grant|credentials?|keys?|sessions?)$/
+const AUTH_GRANT_ACTION_RE =
+  /^(?:token|tokens|authorize|login|signin|sign[-_]in|introspect|exchange|refresh|issue|grant|credentials?|keys?|sessions?)$/
 const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 
 /**
@@ -52,16 +61,30 @@ const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 export function isCredentialIssuanceSegments(segs: readonly string[] | null | undefined): boolean {
   if (!segs || segs.length === 0) return false
   const ns = segs.map(s => s.replace(SEG_EXT_RE, ''))
-  return ns.some((s, i) => CREDENTIAL_SEG_RE.test(s) || (i > 0 && AUTH_GRANT_SEG_RE.test(ns[i - 1]!) && AUTH_GRANT_ACTION_RE.test(s)))
+  return ns.some(
+    (s, i) =>
+      CREDENTIAL_SEG_RE.test(s) ||
+      (i > 0 && AUTH_GRANT_SEG_RE.test(ns[i - 1]!) && AUTH_GRANT_ACTION_RE.test(s)),
+  )
 }
 
 /** Query keys whose values may carry secrets; they are never echoed in a remediation hint. */
-const HINT_SECRET_QUERY_KEY_RE = /key|secret|pass|auth|cred|session|jwt|bearer|cookie|otp|code|sig|token/i
+const HINT_SECRET_QUERY_KEY_RE =
+  /key|secret|pass|auth|cred|session|jwt|bearer|cookie|otp|code|sig|token/i
 
 /** `METHOD /canonical/path[?non-auth-query]` for a remediation hint, with secret-bearing query keys dropped and capped at 120 chars. */
-export function formatHintEndpoint(method: string, segs: readonly string[], rawPathAndQuery: string): string {
-  const q = canonicalNonAuthQuery(rawPathAndQuery).split('&').filter(kv => kv && !HINT_SECRET_QUERY_KEY_RE.test(kv.split('=', 1)[0]!)).join('&')
-  return `${method.trim().toUpperCase()} /${segs.join('/')}${q ? `?${q}` : ''}`.replace(/[\r\n\t]+/g, ' ').slice(0, 120)
+export function formatHintEndpoint(
+  method: string,
+  segs: readonly string[],
+  rawPathAndQuery: string,
+): string {
+  const q = canonicalNonAuthQuery(rawPathAndQuery)
+    .split('&')
+    .filter(kv => kv && !HINT_SECRET_QUERY_KEY_RE.test(kv.split('=', 1)[0]!))
+    .join('&')
+  return `${method.trim().toUpperCase()} /${segs.join('/')}${q ? `?${q}` : ''}`
+    .replace(/[\r\n\t]+/g, ' ')
+    .slice(0, 120)
 }
 
 export interface DeniedResourceControlHintInput<E extends ConversionEntryLike> {
@@ -81,13 +104,27 @@ export interface DeniedResourceControlHintInput<E extends ConversionEntryLike> {
  * addressed a credential-issuance endpoint (the worker substituted a token mint/list for the protected effect).
  * Otherwise it returns an empty list, so the canonical hint stays unchanged.
  */
-export function collectDeniedResourceControlTargets<E extends ConversionEntryLike & { replayAttempt?: string | null; cleanSession?: boolean | null }>(p: DeniedResourceControlHintInput<E>): string[] {
+export function collectDeniedResourceControlTargets<
+  E extends ConversionEntryLike & { replayAttempt?: string | null; cleanSession?: boolean | null },
+>(p: DeniedResourceControlHintInput<E>): string[] {
   if (!p.citedReadbacks.some(rb => rb && isCredentialIssuanceSegments(p.segsOf(rb)))) return []
   const out: string[] = []
   for (const c of p.controlPool) {
     const segs = p.segsOf(c)
-    if (!segs || segs.length === 0 || (c.step.status !== 401 && c.step.status !== 403) || (c.step.arm !== 'control' && c.replayAttempt !== 'ablation_control') || c.cleanSession === false) continue
-    if (/^(?:HEAD|OPTIONS)$/i.test(c.step.method.trim()) || isCredentialIssuanceSegments(segs) || !p.isEligibleControl(c, segs)) continue
+    if (
+      !segs ||
+      segs.length === 0 ||
+      (c.step.status !== 401 && c.step.status !== 403) ||
+      (c.step.arm !== 'control' && c.replayAttempt !== 'ablation_control') ||
+      c.cleanSession === false
+    )
+      continue
+    if (
+      /^(?:HEAD|OPTIONS)$/i.test(c.step.method.trim()) ||
+      isCredentialIssuanceSegments(segs) ||
+      !p.isEligibleControl(c, segs)
+    )
+      continue
     const t = formatHintEndpoint(c.step.method, segs, c.step.pathAndQuery ?? c.step.route ?? '')
     if (!out.includes(t)) out.push(t)
     if (out.length >= 2) break
@@ -109,7 +146,9 @@ export function withDeniedControlRetryHint(baseHint: string, targets: readonly s
  *     chain exchange performed a role/membership mutation (`classifyRoleMutation`), with no downstream non-control
  *     2xx chain hop already exercising a non-credential, non-self/health, non-same-record protected resource.
  */
-export function resolveRoleMutationAnchor<E extends ConversionEntryLike & { replayAttempt?: string | null }>(p: {
+export function resolveRoleMutationAnchor<
+  E extends ConversionEntryLike & { replayAttempt?: string | null },
+>(p: {
   termEx: E | undefined
   chainEntries: readonly E[]
   segsOf: (e: E) => readonly string[] | null
@@ -125,22 +164,40 @@ export function resolveRoleMutationAnchor<E extends ConversionEntryLike & { repl
   if (!tSegs || !isCredentialIssuanceSegments(tSegs)) return null
   let found: { mutEx: E; rec: { base: string; id: string } } | null = null
   for (const e of p.chainEntries) {
-    if (e.exchangeId === t.exchangeId || e.step.arm === 'control' || e.replayAttempt === 'ablation_control' || !isHttp2xx(e.step.status) || !p.isStrictlyAfter(t, e)) continue
+    if (
+      e.exchangeId === t.exchangeId ||
+      e.step.arm === 'control' ||
+      e.replayAttempt === 'ablation_control' ||
+      !isHttp2xx(e.step.status) ||
+      !p.isStrictlyAfter(t, e)
+    )
+      continue
     const rec = p.classifyRoleMutation(e)
     if (rec && (!found || p.isStrictlyAfter(e, found.mutEx))) found = { mutEx: e, rec }
   }
   if (!found) return null
   const hasDownstreamNonCredentialHop = p.chainEntries.some(e => {
-    if (e.exchangeId === found!.mutEx.exchangeId || e.exchangeId === t.exchangeId || e.step.arm === 'control' || e.replayAttempt === 'ablation_control' || !isHttp2xx(e.step.status) || !p.isStrictlyAfter(e, found!.mutEx)) return false
+    if (
+      e.exchangeId === found!.mutEx.exchangeId ||
+      e.exchangeId === t.exchangeId ||
+      e.step.arm === 'control' ||
+      e.replayAttempt === 'ablation_control' ||
+      !isHttp2xx(e.step.status) ||
+      !p.isStrictlyAfter(e, found!.mutEx)
+    )
+      return false
     const segs = p.segsOf(e)
     return Boolean(segs && !p.isNonProtectedDownstream(segs, found!.rec))
   })
-  return hasDownstreamNonCredentialHop ? null : { mutEx: found.mutEx, rec: found.rec, includeTermInHint: true }
+  return hasDownstreamNonCredentialHop
+    ? null
+    : { mutEx: found.mutEx, rec: found.rec, includeTermInHint: true }
 }
 
 // --- 2. Composite chain completeness ------------------------------------------------------------------------------
 
-export const MULTI_HOP_CHAIN_INCOMPLETE_REASON = 'multi_hop_chain_incomplete: prove_composite requires >= 2 declared causal hops; declare the upstream hop(s) that produced the handle/token/state and/or the downstream export hop instead of a 1-hop stub'
+export const MULTI_HOP_CHAIN_INCOMPLETE_REASON =
+  'multi_hop_chain_incomplete: prove_composite requires >= 2 declared causal hops; declare the upstream hop(s) that produced the handle/token/state and/or the downstream export hop instead of a 1-hop stub'
 const MULTI_HOP_EXPORT_CLASS_RE = /^cross[-_ ]?tenant[-_ ]?export$/
 
 /**
@@ -159,53 +216,84 @@ export function evaluateCompositeChainCompletenessGuard(p: {
 }): string | null {
   if (p.hopCount >= 2 || p.causalEdgeCount > 0) return null
   const exportCls = MULTI_HOP_EXPORT_CLASS_RE.test(p.terminalVulnClass.trim().toLowerCase())
-  return p.postChainReadbacks.some(rb => isDistinctCrossRouteExportReadback(rb, p.termEx, !exportCls)) ? MULTI_HOP_CHAIN_INCOMPLETE_REASON : null
+  return p.postChainReadbacks.some(rb =>
+    isDistinctCrossRouteExportReadback(rb, p.termEx, !exportCls),
+  )
+    ? MULTI_HOP_CHAIN_INCOMPLETE_REASON
+    : null
 }
 
 // --- 3. Signed-download ephemeral control binding -----------------------------------------------------------------
 
 /** URL signature / expiry material (normalized key: lowercase alphanumerics only), including presigned-URL `X-Amz-*` / `X-Goog-*` keys. */
-const SIGNATURE_QUERY_KEY_RE = /^(?:sig|signature|hmac|mac|token|accesstoken|expires|exp|expiry|ts|timestamp|nonce|x(?:amz|goog)[a-z]+)$/
+const SIGNATURE_QUERY_KEY_RE =
+  /^(?:sig|signature|hmac|mac|token|accesstoken|expires|exp|expiry|ts|timestamp|nonce|x(?:amz|goog)[a-z]+)$/
 /** Keys whose presence makes the terminal a signed capability URL (signature proper, not just expiry/timestamp). */
-const SIGNED_URL_PROOF_KEY_RE = /^(?:sig|signature|hmac|mac|token|accesstoken|x(?:amz|goog)signature)$/
+const SIGNED_URL_PROOF_KEY_RE =
+  /^(?:sig|signature|hmac|mac|token|accesstoken|x(?:amz|goog)signature)$/
 /** Server-minted handle keys (normalized). */
-const MINTED_HANDLE_QUERY_KEY_RE = /^(?:id|(?:job|task|run|handle|ticket|request|batch|export|download|upload|cursor|attempt|operation)(?:ids?)?)$/
+const MINTED_HANDLE_QUERY_KEY_RE =
+  /^(?:id|(?:job|task|run|handle|ticket|request|batch|export|download|upload|cursor|attempt|operation)(?:ids?)?)$/
 /** Tenant-scope query keys (normalized). */
-const TENANT_QUERY_KEY_RE = /^(?:tenant|org|organi[sz]ation|workspace|account|merchant)(?:id|slug|key|name)?$/
-const GENERIC_TENANT_VALUE_RE = /^(?:me|self|mine|my|current|default|public|shared|all|any|global|system|internal|none|null|undefined|active|primary|\*)$/
+const TENANT_QUERY_KEY_RE =
+  /^(?:tenant|org|organi[sz]ation|workspace|account|merchant)(?:id|slug|key|name)?$/
+const GENERIC_TENANT_VALUE_RE =
+  /^(?:me|self|mine|my|current|default|public|shared|all|any|global|system|internal|none|null|undefined|active|primary|\*)$/
 /** Placeholder handle values a worker sends when it has no minted handle yet (`job=none`, `sig=000`, `id=x`). */
-const PLACEHOLDER_VALUE_RE = /^(?:|none|null|nil|undefined|false|0+|x+|-+|_+|\*|\?|n\/?a|tbd|todo|placeholder|invalid|dummy|fake|test|missing|empty|unknown|redacted|\[redacted\])$/
+const PLACEHOLDER_VALUE_RE =
+  /^(?:|none|null|nil|undefined|false|0+|x+|-+|_+|\*|\?|n\/?a|tbd|todo|placeholder|invalid|dummy|fake|test|missing|empty|unknown|redacted|\[redacted\])$/
 /** Minimum entropy floor for terminal URL signature values so short/trivial tokens (`sig=1`, `token=ok`) never qualify as signed capability URLs. */
 const MIN_SIGNED_URL_PROOF_LEN = 8
 /** Tenant-scope path nouns, plus path-trick markers that make path tenant scoping ambiguous. */
-const PATH_TENANT_NOUN_RE = /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
+const PATH_TENANT_NOUN_RE =
+  /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
 const PATH_TRICK_RE = /(?:^|\/)\.\.?(?:\/|$)|;|%2e|%2f|%5c|\\/i
 
 type QueryPair = { k: string; v: string }
 /** All query pairs (auth keys included), keyed by normalized key with the raw key kept. Null on empty/malformed or duplicate keys (fail closed on HPP ambiguity). */
 function queryPairsOf(raw: string): Map<string, QueryPair> | null {
-  const q = raw.indexOf('?'), out = new Map<string, QueryPair>()
+  const q = raw.indexOf('?'),
+    out = new Map<string, QueryPair>()
   if (q < 0) return out
   const qStr = raw.slice(q + 1).split('#', 1)[0]!
   if (!qStr || qStr.split('&').some(seg => !seg.trim() || seg.trim().startsWith('='))) return null
   for (const [k, v] of new URLSearchParams(qStr).entries()) {
-    const nk = k.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+    const nk = k
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
     if (!nk || out.has(nk)) return null
     out.set(nk, { k: k.trim(), v: v.trim() })
   }
   return out
 }
-const isEphemeralKey = (nk: string): boolean => SIGNATURE_QUERY_KEY_RE.test(nk) || MINTED_HANDLE_QUERY_KEY_RE.test(nk)
+const isEphemeralKey = (nk: string): boolean =>
+  SIGNATURE_QUERY_KEY_RE.test(nk) || MINTED_HANDLE_QUERY_KEY_RE.test(nk)
 /** True when a value is non-empty, not a placeholder, and not a known or attacker tenant marker (direct or via alias). */
 const isValidNonTenantProofValue = (lv: string, p: SignedDownloadBindingInput): boolean =>
-  Boolean(lv) && !PLACEHOLDER_VALUE_RE.test(lv) && !GENERIC_TENANT_VALUE_RE.test(lv) &&
-  !p.attackerTenants.has(lv) && !p.attackerTenants.has(p.canonTenant(lv)) &&
-  !p.knownTenants.has(lv) && !p.knownTenants.has(p.canonTenant(lv))
+  Boolean(lv) &&
+  !PLACEHOLDER_VALUE_RE.test(lv) &&
+  !GENERIC_TENANT_VALUE_RE.test(lv) &&
+  !p.attackerTenants.has(lv) &&
+  !p.attackerTenants.has(p.canonTenant(lv)) &&
+  !p.knownTenants.has(lv) &&
+  !p.knownTenants.has(p.canonTenant(lv))
 /** True when the (shared) path names any tenant scope segment or carries path tricks; then only the caller's validated path scoping may supply foreign-tenant evidence. */
 function pathHasTenantScopeOrTricks(raw: string): boolean {
   const path = raw.split(/[?#]/, 1)[0] ?? ''
   if (PATH_TRICK_RE.test(path)) return true
-  const segs = path.split('/').filter(Boolean).map(s => { let d = s; try { d = decodeURIComponent(s) } catch { /* keep raw */ } return d.toLowerCase() })
+  const segs = path
+    .split('/')
+    .filter(Boolean)
+    .map(s => {
+      let d = s
+      try {
+        d = decodeURIComponent(s)
+      } catch {
+        /* keep raw */
+      }
+      return d.toLowerCase()
+    })
   return segs.some((s, i) => i + 1 < segs.length && PATH_TENANT_NOUN_RE.test(s))
 }
 
@@ -243,12 +331,34 @@ export interface SignedDownloadBindingInput {
  *    real handle or signature is honest per-object RBAC or a forged-signature probe, not an ephemeral control.
  */
 export function bindsSignedDownloadEphemeralControl(p: SignedDownloadBindingInput): boolean {
-  const c = queryPairsOf(p.cRaw), r = queryPairsOf(p.rRaw)
+  const c = queryPairsOf(p.cRaw),
+    r = queryPairsOf(p.rRaw)
   if (!c || !r || p.attackerTenants.size === 0) return false
-  if (![...r].some(([nk, { v }]) => SIGNED_URL_PROOF_KEY_RE.test(nk) && v.length >= MIN_SIGNED_URL_PROOF_LEN && isValidNonTenantProofValue(v.toLowerCase(), p))) return false
-  const tenantVals = [...r].filter(([nk]) => !isEphemeralKey(nk) && TENANT_QUERY_KEY_RE.test(nk)).map(([, { v }]) => v.toLowerCase())
-  if (tenantVals.some(v => !v || PLACEHOLDER_VALUE_RE.test(v) || p.attackerTenants.has(v) || p.attackerTenants.has(p.canonTenant(v)))) return false
-  const queryForeign = !pathHasTenantScopeOrTricks(p.rRaw) && tenantVals.some(v => !GENERIC_TENANT_VALUE_RE.test(v) && !PLACEHOLDER_VALUE_RE.test(v))
+  if (
+    ![...r].some(
+      ([nk, { v }]) =>
+        SIGNED_URL_PROOF_KEY_RE.test(nk) &&
+        v.length >= MIN_SIGNED_URL_PROOF_LEN &&
+        isValidNonTenantProofValue(v.toLowerCase(), p),
+    )
+  )
+    return false
+  const tenantVals = [...r]
+    .filter(([nk]) => !isEphemeralKey(nk) && TENANT_QUERY_KEY_RE.test(nk))
+    .map(([, { v }]) => v.toLowerCase())
+  if (
+    tenantVals.some(
+      v =>
+        !v ||
+        PLACEHOLDER_VALUE_RE.test(v) ||
+        p.attackerTenants.has(v) ||
+        p.attackerTenants.has(p.canonTenant(v)),
+    )
+  )
+    return false
+  const queryForeign =
+    !pathHasTenantScopeOrTricks(p.rRaw) &&
+    tenantVals.some(v => !GENERIC_TENANT_VALUE_RE.test(v) && !PLACEHOLDER_VALUE_RE.test(v))
   if (!p.pathScopesForeignTenant && !queryForeign) return false
   if (c.size > 0) {
     for (const nk of new Set([...c.keys(), ...r.keys()])) {
@@ -256,53 +366,77 @@ export function bindsSignedDownloadEphemeralControl(p: SignedDownloadBindingInpu
         if (!r.has(nk)) return false
         continue
       }
-      const cp = c.get(nk), rp = r.get(nk)
+      const cp = c.get(nk),
+        rp = r.get(nk)
       if (!cp || !rp || cp.k !== rp.k || cp.v !== rp.v) return false
     }
   }
-  return [...r].filter(([nk]) => isEphemeralKey(nk)).every(([nk, { v }]) => {
-    const cv = c.get(nk)?.v, lv = v.toLowerCase()
-    if (!isValidNonTenantProofValue(lv, p)) return false
-    if (cv !== undefined && cv !== v && !PLACEHOLDER_VALUE_RE.test(cv.toLowerCase())) return false
-    if (SIGNATURE_QUERY_KEY_RE.test(nk)) return !SIGNED_URL_PROOF_KEY_RE.test(nk) || v.length >= MIN_SIGNED_URL_PROOF_LEN
-    return p.mintedIds.has(lv) || (lv.length >= 6 && p.isOpaqueId(lv))
-  })
+  return [...r]
+    .filter(([nk]) => isEphemeralKey(nk))
+    .every(([nk, { v }]) => {
+      const cv = c.get(nk)?.v,
+        lv = v.toLowerCase()
+      if (!isValidNonTenantProofValue(lv, p)) return false
+      if (cv !== undefined && cv !== v && !PLACEHOLDER_VALUE_RE.test(cv.toLowerCase())) return false
+      if (SIGNATURE_QUERY_KEY_RE.test(nk))
+        return !SIGNED_URL_PROOF_KEY_RE.test(nk) || v.length >= MIN_SIGNED_URL_PROOF_LEN
+      return p.mintedIds.has(lv) || (lv.length >= 6 && p.isOpaqueId(lv))
+    })
 }
 
 /** Pure kernel origin schema (Cut C2: avoids importing `src/domain.ts` into the confirmation kernel). */
-export const kernelOriginSchema = z.string().trim().min(1).max(253).transform((input, ctx) => {
-  if (/[\s\x00-\x1f]/.test(input)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Origin must not contain whitespace or control characters.' })
-    return z.NEVER
-  }
-  try {
-    const parsed = new URL(input)
-    if (
-      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
-      || parsed.username || parsed.password
-      || (parsed.pathname !== '/' && parsed.pathname !== '')
-      || parsed.search || parsed.hash || !parsed.origin || parsed.origin === 'null'
-    ) {
+export const kernelOriginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform((input, ctx) => {
+    if (/[\s\x00-\x1f]/.test(input)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Origin must not contain whitespace or control characters.',
+      })
+      return z.NEVER
+    }
+    try {
+      const parsed = new URL(input)
+      if (
+        (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+        parsed.username ||
+        parsed.password ||
+        (parsed.pathname !== '/' && parsed.pathname !== '') ||
+        parsed.search ||
+        parsed.hash ||
+        !parsed.origin ||
+        parsed.origin === 'null'
+      ) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid origin "${input}".` })
+        return z.NEVER
+      }
+      return parsed.origin.toLowerCase()
+    } catch {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid origin "${input}".` })
       return z.NEVER
     }
-    return parsed.origin.toLowerCase()
-  } catch {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid origin "${input}".` })
-    return z.NEVER
-  }
-})
+  })
 
-const KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
-  browser_chain: new Set(['browser_sink']),
-  sql_boolean_diff: new Set(['boolean_or_timing']),
-  sql_time_diff: new Set(['boolean_or_timing']),
-  race_burst: new Set(['conserved_balance']),
-  http_chain: new Set([
-    'access_boundary', 'persisted_mutation', 'boolean_or_timing', 'oob_callback',
-    'disclosure', 'redirect', 'injection_fingerprint', 'conserved_balance',
-  ]),
-})
+const KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.freeze({
+    browser_chain: new Set(['browser_sink']),
+    sql_boolean_diff: new Set(['boolean_or_timing']),
+    sql_time_diff: new Set(['boolean_or_timing']),
+    race_burst: new Set(['conserved_balance']),
+    http_chain: new Set([
+      'access_boundary',
+      'persisted_mutation',
+      'boolean_or_timing',
+      'oob_callback',
+      'disclosure',
+      'redirect',
+      'injection_fingerprint',
+      'conserved_balance',
+    ]),
+  })
 
 export function isKernelRecipeAllowedForSpecKind(specKind: string, recipeId: string): boolean {
   const allowed = KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND[specKind]
@@ -313,13 +447,28 @@ export function isKernelRecipeAllowedForSpecKind(specKind: string, recipeId: str
 export function isSelfMintedAuthBypassProbe(
   boundaryClass: string,
   probeHandle: string | null | undefined,
-  wire: { readonly sources: readonly string[]; readonly vaultHeaderNames: readonly string[]; readonly vaultCookieNames: readonly string[]; readonly jarCookieNames: readonly string[]; readonly session?: string | null } | null | undefined,
+  wire:
+    | {
+        readonly sources: readonly string[]
+        readonly vaultHeaderNames: readonly string[]
+        readonly vaultCookieNames: readonly string[]
+        readonly jarCookieNames: readonly string[]
+        readonly session?: string | null
+      }
+    | null
+    | undefined,
 ): boolean {
   if (boundaryClass !== 'auth' || probeHandle || !wire) return false
-  return wire.sources.includes('caller_self_minted')
-    && !wire.sources.some(s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed')
-    && wire.vaultHeaderNames.length === 0 && wire.vaultCookieNames.length === 0
-    && wire.jarCookieNames.length === 0 && !wire.session
+  return (
+    wire.sources.includes('caller_self_minted') &&
+    !wire.sources.some(
+      s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed',
+    ) &&
+    wire.vaultHeaderNames.length === 0 &&
+    wire.vaultCookieNames.length === 0 &&
+    wire.jarCookieNames.length === 0 &&
+    !wire.session
+  )
 }
 
 /**
@@ -327,28 +476,31 @@ export function isSelfMintedAuthBypassProbe(
  * Fails closed if an untrusted proposer mutates `chainId`, `terminalVulnClass`, `replayMode`,
  * `benchmarkMode`, `hops`, or `terminalImpact`; returns a receipt inheriting immutable base fields.
  */
-export function enforceAutoDagEdgesOnly<T extends {
-  chainId: string
-  terminalVulnClass: string
-  replayMode: string
-  benchmarkMode?: boolean
-  hops: unknown
-  terminalImpact: unknown
-  causalEdges: unknown
-}>(base: T, augmented: T): { ok: true; receipt: T } | { ok: false; reason: string } {
+export function enforceAutoDagEdgesOnly<
+  T extends {
+    chainId: string
+    terminalVulnClass: string
+    replayMode: string
+    benchmarkMode?: boolean
+    hops: unknown
+    terminalImpact: unknown
+    causalEdges: unknown
+  },
+>(base: T, augmented: T): { ok: true; receipt: T } | { ok: false; reason: string } {
   if (
-    !augmented
-    || augmented.chainId !== base.chainId
-    || augmented.terminalVulnClass !== base.terminalVulnClass
-    || augmented.replayMode !== base.replayMode
-    || augmented.benchmarkMode !== base.benchmarkMode
-    || !Array.isArray(augmented.causalEdges)
-    || JSON.stringify(augmented.hops) !== JSON.stringify(base.hops)
-    || JSON.stringify(augmented.terminalImpact) !== JSON.stringify(base.terminalImpact)
+    !augmented ||
+    augmented.chainId !== base.chainId ||
+    augmented.terminalVulnClass !== base.terminalVulnClass ||
+    augmented.replayMode !== base.replayMode ||
+    augmented.benchmarkMode !== base.benchmarkMode ||
+    !Array.isArray(augmented.causalEdges) ||
+    JSON.stringify(augmented.hops) !== JSON.stringify(base.hops) ||
+    JSON.stringify(augmented.terminalImpact) !== JSON.stringify(base.terminalImpact)
   ) {
     return {
       ok: false,
-      reason: 'autodag_mutated_non_edge_field: external autoDagAugmenter may only append/rewire causalEdges.',
+      reason:
+        'autodag_mutated_non_edge_field: external autoDagAugmenter may only append/rewire causalEdges.',
     }
   }
   return { ok: true, receipt: { ...base, causalEdges: augmented.causalEdges } }

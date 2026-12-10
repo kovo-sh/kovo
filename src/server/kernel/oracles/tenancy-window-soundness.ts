@@ -17,19 +17,22 @@ import type { OracleExchangeLike } from './tenancy-visibility.ts'
 /** Broker origin quiescence over the proof window (anchor -> readback), per origin mutation epoch. */
 export type OriginQuiesceProof =
   | {
-    readonly kind: 'broker_origin_quiesced'
-    /** Origin mutation epoch at the anchor / at the readback (each admitted mutation advances it by one). */
-    readonly epochStart: number; readonly epochEnd: number
-    /** This worker's own mutating exchanges admitted in the window (the probe included for write / delete). */
-    readonly ownMutatingExchanges: number
-    readonly foreignMutationsInWindow: number
-    readonly uncertainEpoch: false
-  }
+      readonly kind: 'broker_origin_quiesced'
+      /** Origin mutation epoch at the anchor / at the readback (each admitted mutation advances it by one). */
+      readonly epochStart: number
+      readonly epochEnd: number
+      /** This worker's own mutating exchanges admitted in the window (the probe included for write / delete). */
+      readonly ownMutatingExchanges: number
+      readonly foreignMutationsInWindow: number
+      readonly uncertainEpoch: false
+    }
   | { readonly kind: 'unquiesced'; readonly reason: string }
 
 /** Host evidence-validity tag: the exchange ran under a superseded credential / session generation. */
 export type EvidenceInvalidTag = 'stale_generation'
-export type WindowEvidenceExchange = OracleExchangeLike & { readonly evidenceInvalid?: EvidenceInvalidTag }
+export type WindowEvidenceExchange = OracleExchangeLike & {
+  readonly evidenceInvalid?: EvidenceInvalidTag
+}
 
 /** Any `evidenceInvalid` tag (including an unknown value from untyped JSON) voids positive credit. */
 export const isStaleGenerationEvidence = (ex: WindowEvidenceExchange): boolean =>
@@ -42,19 +45,29 @@ const isCount = (x: number): boolean => Number.isSafeInteger(x) && x >= 0
  * Fail-closed: `unquiesced`, an uncertain epoch, any foreign mutation in the window, malformed counters, an epoch span that
  * does not equal the worker's own mutating exchanges, or a write / delete window holding no own mutation (the probe).
  */
-export function originQuiesceReject(proof: OriginQuiesceProof | undefined, mode: string): string | null {
+export function originQuiesceReject(
+  proof: OriginQuiesceProof | undefined,
+  mode: string,
+): string | null {
   if (proof === undefined) return null
   if (!proof || typeof proof !== 'object') return 'origin_quiesce_proof_invalid'
   switch (proof.kind) {
-    case 'unquiesced': return 'origin_unquiesced'
+    case 'unquiesced':
+      return 'origin_unquiesced'
     case 'broker_origin_quiesced': {
-      const { epochStart: s, epochEnd: e, ownMutatingExchanges: n, foreignMutationsInWindow: f } = proof
+      const {
+        epochStart: s,
+        epochEnd: e,
+        ownMutatingExchanges: n,
+        foreignMutationsInWindow: f,
+      } = proof
       if (proof.uncertainEpoch !== false) return 'origin_quiesce_uncertain_epoch'
       if (![s, e, n, f].every(isCount) || e < s) return 'origin_quiesce_proof_invalid'
       if (f > 0) return 'foreign_mutations_in_window'
       return e - s !== n || (mode !== 'read' && n < 1) ? 'origin_quiesce_epoch_mismatch' : null
     }
-    default: return 'origin_quiesce_proof_invalid'
+    default:
+      return 'origin_quiesce_proof_invalid'
   }
 }
 
@@ -68,16 +81,31 @@ export function mutationMayHaveCommitted(f: FactExchange): boolean {
   const s = f.status
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
   if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && f.semanticOutcome === 'denied')) return false
-  return !(s >= 200 && s < 300 && f.hasTypedDenialError && gqlPartialSurvivingData(f.responseJson) === null)
+  return !(
+    s >= 200 &&
+    s < 300 &&
+    f.hasTypedDenialError &&
+    gqlPartialSurvivingData(f.responseJson) === null
+  )
 }
 
 /** ORM / driver delete-result count keys (`deletedCount`, TypeORM `affected`, mysql2 `affectedRows`, `rowCount`, Prisma `count`). */
 const DELETE_COUNT_KEYS: ReadonlySet<string> = new Set([
-  'deletedcount', 'deleted', 'deletedids', 'affected', 'affectedcount', 'affectedrows', 'rowsaffected', 'rowcount', 'count', 'n',
+  'deletedcount',
+  'deleted',
+  'deletedids',
+  'affected',
+  'affectedcount',
+  'affectedrows',
+  'rowsaffected',
+  'rowcount',
+  'count',
+  'n',
 ])
 /** Explicit failure / no-op booleans on a delete result envelope. */
 const DELETE_FLAG_KEYS: ReadonlySet<string> = new Set(['deleted', 'success', 'ok'])
-const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
 const isZero = (v: unknown): boolean => v === 0 || v === '0' || (Array.isArray(v) && v.length === 0)
 const isFalse = (v: unknown): boolean => v === false || v === 0 || v === 'false'
 
@@ -88,16 +116,22 @@ const isFalse = (v: unknown): boolean => v === false || v === 0 || v === 'false'
  * level below (`data` / GraphQL root field). A no-op delete never proves a cross-tenant deletion, whatever the readback shows.
  */
 export function deleteProbeZeroAffected(leaf: unknown, depth = 0): boolean {
-  if (depth === 0 && (leaf === 0 || (Array.isArray(leaf) && leaf.some(x => deleteProbeZeroAffected(x, 1))))) return true
+  if (
+    depth === 0 &&
+    (leaf === 0 || (Array.isArray(leaf) && leaf.some(x => deleteProbeZeroAffected(x, 1))))
+  )
+    return true
   if (depth > 2 || !isRec(leaf)) return false
   for (const [k, v] of Object.entries(leaf)) {
     const nk = k.toLowerCase().replace(/[_-]/g, '')
-    if ((DELETE_COUNT_KEYS.has(nk) && isZero(v)) || (DELETE_FLAG_KEYS.has(nk) && isFalse(v))) return true
+    if ((DELETE_COUNT_KEYS.has(nk) && isZero(v)) || (DELETE_FLAG_KEYS.has(nk) && isFalse(v)))
+      return true
   }
   return Object.values(leaf).some(v => deleteProbeZeroAffected(v, depth + 1))
 }
 
-const mediaType = (f: FactExchange): string => (f.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
+const mediaType = (f: FactExchange): string =>
+  (f.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
 const isJsonMedia = (m: string): boolean => m === 'application/json' || m.endsWith('+json')
 const isHtmlMedia = (m: string): boolean => m === 'text/html' || m === 'application/xhtml+xml'
 

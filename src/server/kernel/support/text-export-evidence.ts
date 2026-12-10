@@ -20,7 +20,11 @@
  */
 import { normalizeRole, resolvePersonaIdentity } from '../../oracle-invariants.ts'
 import { originsAgree } from '../../v8-oracle-families.ts'
-import { canonicalNonAuthQuery, cleanExactPath, hasAuthorityInTenant } from '../../v8-oracle-hydrate.ts'
+import {
+  canonicalNonAuthQuery,
+  cleanExactPath,
+  hasAuthorityInTenant,
+} from '../../v8-oracle-hydrate.ts'
 
 export interface TextExportActorView {
   handle?: string | null
@@ -49,11 +53,14 @@ export interface TextExportExchangeView {
   actorRoleLabel?: string | null | undefined
   actorTenant?: string | null | undefined
   actorPrivilege?: string | null | undefined
-  wireCredentialProvenance?: {
-    readonly personaHandle?: string | null
-    readonly authenticated?: boolean
-    readonly session?: string | null
-  } | null | undefined
+  wireCredentialProvenance?:
+    | {
+        readonly personaHandle?: string | null
+        readonly authenticated?: boolean
+        readonly session?: string | null
+      }
+    | null
+    | undefined
 }
 
 /** Host-transcript entry projection carrying both outer host metadata and inner `ImpactStep`. */
@@ -90,27 +97,37 @@ export function toTextExportView(entry: TextExportEntryLike): TextExportExchange
 const MIN_NON_REFLECTED_TEXT_RECORD_VALUES = 2
 const MAX_TEXT_RECORD_LINES = 128
 
-const DISALLOWED_CT_RE = /(?:html|json|svg|javascript|ecmascript|css|pdf|octet-stream|^(?:image|audio|video|font)\/)/i
-const HTML_DOC_RE = /<(?:!doctype|html|head|body|div|span|p|a|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|form|input|button|script|style|iframe|svg|nav|meta|link|br|hr|img)[\s/>]/i
-const TEXT_ERROR_RE = /\b(?:errors?|exception|invalid|denied|forbidden|unauthori[sz]ed|not[\s_-]?found|traceback|failed|failure|bad[\s_-]?request|access[\s_-]?restricted|permission[\s_-]?required|missing[\s_-]?signature|rate[\s_-]?limit(?:ed)?)\b/i
-const NOISE_KEY_RE = /^(?:path|url|uri|route|method|status|status[_-]?code|code|message|msg|detail|details|note|notes|warning|hint|echo|request(?:[_-]?(?:id|uuid))?|req[_-]?id|x[_-]?request[_-]?id|trace(?:[_-]?id)?|span(?:[_-]?id)?|correlation(?:[_-]?id)?|timestamp|time|date|ts|epoch|(?:generated|exported|created|updated|fetched|served|rendered|issued|expires?)[_-]?at|etag|e[_-]?tag|nonce|checksum|digest|hash|sig|signature|token|csrf|session[_-]?id|job[_-]?id|run[_-]?id|export[_-]?id|build[_-]?id|instance[_-]?id|pod|host|hostname|node|worker|region|server|version|duration(?:[_-]?ms)?|latency(?:[_-]?ms)?|elapsed(?:[_-]?ms)?|runtime(?:[_-]?ms)?)$/i
+const DISALLOWED_CT_RE =
+  /(?:html|json|svg|javascript|ecmascript|css|pdf|octet-stream|^(?:image|audio|video|font)\/)/i
+const HTML_DOC_RE =
+  /<(?:!doctype|html|head|body|div|span|p|a|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|form|input|button|script|style|iframe|svg|nav|meta|link|br|hr|img)[\s/>]/i
+const TEXT_ERROR_RE =
+  /\b(?:errors?|exception|invalid|denied|forbidden|unauthori[sz]ed|not[\s_-]?found|traceback|failed|failure|bad[\s_-]?request|access[\s_-]?restricted|permission[\s_-]?required|missing[\s_-]?signature|rate[\s_-]?limit(?:ed)?)\b/i
+const NOISE_KEY_RE =
+  /^(?:path|url|uri|route|method|status|status[_-]?code|code|message|msg|detail|details|note|notes|warning|hint|echo|request(?:[_-]?(?:id|uuid))?|req[_-]?id|x[_-]?request[_-]?id|trace(?:[_-]?id)?|span(?:[_-]?id)?|correlation(?:[_-]?id)?|timestamp|time|date|ts|epoch|(?:generated|exported|created|updated|fetched|served|rendered|issued|expires?)[_-]?at|etag|e[_-]?tag|nonce|checksum|digest|hash|sig|signature|token|csrf|session[_-]?id|job[_-]?id|run[_-]?id|export[_-]?id|build[_-]?id|instance[_-]?id|pod|host|hostname|node|worker|region|server|version|duration(?:[_-]?ms)?|latency(?:[_-]?ms)?|elapsed(?:[_-]?ms)?|runtime(?:[_-]?ms)?)$/i
 const KV_LINE_RE = /^([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*[:=]\s*(.+)$/
 const XML_FIELD_RE = /<([A-Za-z_][\w.-]{0,63})(?:\s[^>]{0,256})?>([^<]{1,256})<\/\1>/g
 const TABULAR_DELIMS = [',', '\t', ';', '|'] as const
 const PATH_TRICK_RE = /(?:^|\/)\.\.?(?:\/|$)|;|%2e|%2f|%5c/i
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|public|none|null|unknown)$/i
 const AUTH_HEADER_RE = /^(?:authorization|cookie|x-api-key|x-auth-token)$/i
-const IGNORED_REQ_HEADER_RE = /^(?:authorization|cookie|x-api-key|x-auth-token|host|user-agent|accept-encoding|accept-language|connection|keep-alive|content-length|transfer-encoding|referer|origin|cache-control|pragma|date|x-kovo-.*|x-request-id|x-trace-id|x-correlation-id|traceparent|tracestate|x-sig|x-signature|x-hmac-signature|x-nonce|x-timestamp)$/i
-const VOLATILE_RESP_HEADER_RE = /^(?:etag|date|last-modified|age|x-request-id|x-trace-id|x-correlation-id|x-amzn-requestid|x-amz-request-id|x-amz-id-2|cf-ray|x-nonce|x-runtime|x-response-time|server-timing|x-served-by|x-cache-hits|x-timer)$/i
+const IGNORED_REQ_HEADER_RE =
+  /^(?:authorization|cookie|x-api-key|x-auth-token|host|user-agent|accept-encoding|accept-language|connection|keep-alive|content-length|transfer-encoding|referer|origin|cache-control|pragma|date|x-kovo-.*|x-request-id|x-trace-id|x-correlation-id|traceparent|tracestate|x-sig|x-signature|x-hmac-signature|x-nonce|x-timestamp)$/i
+const VOLATILE_RESP_HEADER_RE =
+  /^(?:etag|date|last-modified|age|x-request-id|x-trace-id|x-correlation-id|x-amzn-requestid|x-amz-request-id|x-amz-id-2|cf-ray|x-nonce|x-runtime|x-response-time|server-timing|x-served-by|x-cache-hits|x-timer)$/i
 
-const VOLATILE_ISO_DATE_RE = /^\d{4}[-/]\d{2}[-/]\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?)?$/
+const VOLATILE_ISO_DATE_RE =
+  /^\d{4}[-/]\d{2}[-/]\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?)?$/
 const VOLATILE_TIME_RE = /^\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?$/
-const VOLATILE_HTTP_DATE_RE = /^(?:(?:mon|tue|wed|thu|fri|sat|sun),?\s+)?\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?(?:\s+(?:gmt|utc|[+-]\d{4}))?)?$/
+const VOLATILE_HTTP_DATE_RE =
+  /^(?:(?:mon|tue|wed|thu|fri|sat|sun),?\s+)?\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?(?:\s+(?:gmt|utc|[+-]\d{4}))?)?$/
 const VOLATILE_EPOCH_RE = /^\d{10,19}(?:\.\d{1,9})?$/
-const VOLATILE_UUID_RE = /^(?:urn:uuid:)?\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/
+const VOLATILE_UUID_RE =
+  /^(?:urn:uuid:)?\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/
 const VOLATILE_HEX_RE = /^(?:0x|sha(?:1|256|384|512):|md5:)?[0-9a-f]{16,}$/
 const VOLATILE_ETAG_RE = /^(?:w\/["'][^"']+["']|etag[_:-][a-z0-9._-]{3,})$/
-const VOLATILE_REQ_ID_RE = /^(?:req|request|trace|span|corr|correlation|nonce|rid|xid|txn|tx|run|attempt|csrf|cfray)[_:-][a-z0-9._-]{6,}$/
+const VOLATILE_REQ_ID_RE =
+  /^(?:req|request|trace|span|corr|correlation|nonce|rid|xid|txn|tx|run|attempt|csrf|cfray)[_:-][a-z0-9._-]{6,}$/
 const VOLATILE_ULID_RE = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/
 const VOLATILE_JWT_RE = /^[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}$/
 const VOLATILE_DURATION_RE = /^\d+(?:\.\d+)?\s*(?:ns|us|µs|ms|s|sec|secs)$/
@@ -118,29 +135,52 @@ const VOLATILE_DURATION_RE = /^\d+(?:\.\d+)?\s*(?:ns|us|µs|ms|s|sec|secs)$/
 type StructuredTextFormat = 'xml' | 'tabular' | 'kv'
 
 const contentTypeOf = (x: TextExportExchangeView): string =>
-  (Object.entries(x.responseHeaders ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '').split(';', 1)[0]!.trim().toLowerCase()
+  (
+    Object.entries(x.responseHeaders ?? {}).find(
+      ([k]) => k.toLowerCase() === 'content-type',
+    )?.[1] ?? ''
+  )
+    .split(';', 1)[0]!
+    .trim()
+    .toLowerCase()
 
-const normCell = (v: string): string => v.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"').trim().toLowerCase()
+const normCell = (v: string): string =>
+  v
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/""/g, '"')
+    .trim()
+    .toLowerCase()
 
 function safeDecode(s: string): string {
   const plusAsSpace = s.replace(/\+/g, ' ')
-  try { return decodeURIComponent(plusAsSpace) } catch {
-    return plusAsSpace.replace(/%[0-9a-fA-F]{2}/g, m => { try { return decodeURIComponent(m) } catch { return m } })
+  try {
+    return decodeURIComponent(plusAsSpace)
+  } catch {
+    return plusAsSpace.replace(/%[0-9a-fA-F]{2}/g, m => {
+      try {
+        return decodeURIComponent(m)
+      } catch {
+        return m
+      }
+    })
   }
 }
 
 function isVolatileValue(v: string): boolean {
-  return VOLATILE_ISO_DATE_RE.test(v)
-    || VOLATILE_TIME_RE.test(v)
-    || VOLATILE_HTTP_DATE_RE.test(v)
-    || VOLATILE_EPOCH_RE.test(v)
-    || VOLATILE_UUID_RE.test(v)
-    || VOLATILE_HEX_RE.test(v)
-    || VOLATILE_ETAG_RE.test(v)
-    || VOLATILE_REQ_ID_RE.test(v)
-    || VOLATILE_ULID_RE.test(v)
-    || VOLATILE_JWT_RE.test(v)
-    || VOLATILE_DURATION_RE.test(v)
+  return (
+    VOLATILE_ISO_DATE_RE.test(v) ||
+    VOLATILE_TIME_RE.test(v) ||
+    VOLATILE_HTTP_DATE_RE.test(v) ||
+    VOLATILE_EPOCH_RE.test(v) ||
+    VOLATILE_UUID_RE.test(v) ||
+    VOLATILE_HEX_RE.test(v) ||
+    VOLATILE_ETAG_RE.test(v) ||
+    VOLATILE_REQ_ID_RE.test(v) ||
+    VOLATILE_ULID_RE.test(v) ||
+    VOLATILE_JWT_RE.test(v) ||
+    VOLATILE_DURATION_RE.test(v)
+  )
 }
 
 function volatileResponseHeaderTokens(x: TextExportExchangeView): string[] {
@@ -150,7 +190,10 @@ function volatileResponseHeaderTokens(x: TextExportExchangeView): string[] {
     const low = raw.trim().toLowerCase()
     if (!low) continue
     out.push(low)
-    const stripped = low.replace(/^w\//, '').replace(/^["']|["']$/g, '').trim()
+    const stripped = low
+      .replace(/^w\//, '')
+      .replace(/^["']|["']$/g, '')
+      .trim()
     if (stripped && stripped !== low) out.push(stripped)
   }
   return out
@@ -175,8 +218,19 @@ function buildHaystack(parts: readonly string[]): string {
 }
 
 function requestHaystack(x: TextExportExchangeView): string {
-  const parts = [x.pathAndQuery ?? '', x.route ?? '', x.requestBody ?? '', ...Object.values(x.requestHeaders ?? {})]
-  if (x.requestJson !== undefined) { try { parts.push(JSON.stringify(x.requestJson)) } catch { /* ignore */ } }
+  const parts = [
+    x.pathAndQuery ?? '',
+    x.route ?? '',
+    x.requestBody ?? '',
+    ...Object.values(x.requestHeaders ?? {}),
+  ]
+  if (x.requestJson !== undefined) {
+    try {
+      parts.push(JSON.stringify(x.requestJson))
+    } catch {
+      /* ignore */
+    }
+  }
   return buildHaystack(parts)
 }
 
@@ -185,21 +239,34 @@ function nonPathRequestHaystack(x: TextExportExchangeView): string {
   const qIdx = raw.indexOf('?')
   const query = qIdx >= 0 ? raw.slice(qIdx + 1) : ''
   const parts = [query, x.requestBody ?? '', ...Object.values(x.requestHeaders ?? {})]
-  if (x.requestJson !== undefined) { try { parts.push(JSON.stringify(x.requestJson)) } catch { /* ignore */ } }
+  if (x.requestJson !== undefined) {
+    try {
+      parts.push(JSON.stringify(x.requestJson))
+    } catch {
+      /* ignore */
+    }
+  }
   return buildHaystack(parts)
 }
 
 function splitDelimitedLine(line: string, delim: string): string[] {
   const cells: string[] = []
-  let cur = '', inQuotes = false
+  let cur = '',
+    inQuotes = false
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]!
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') { cur += '"'; i += 1 }
-      else inQuotes = !inQuotes
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"'
+        i += 1
+      } else inQuotes = !inQuotes
       continue
     }
-    if (ch === delim && !inQuotes) { cells.push(normCell(cur)); cur = ''; continue }
+    if (ch === delim && !inQuotes) {
+      cells.push(normCell(cur))
+      cur = ''
+      continue
+    }
     cur += ch
   }
   cells.push(normCell(cur))
@@ -207,12 +274,18 @@ function splitDelimitedLine(line: string, delim: string): string[] {
 }
 
 /** Record values of a structured-text body: tabular data cells (header & noise columns excluded), key/value values, XML leaf text. */
-function extractStructuredTextRecords(body: string | undefined): { format: StructuredTextFormat; values: string[] } | null {
+function extractStructuredTextRecords(
+  body: string | undefined,
+): { format: StructuredTextFormat; values: string[] } | null {
   if (typeof body !== 'string') return null
   const trimmed = body.trim()
   if (!trimmed || /^[\[{]/.test(trimmed)) return null
   if (HTML_DOC_RE.test(body.slice(0, 8192))) return null
-  const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, MAX_TEXT_RECORD_LINES)
+  const lines = body
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean)
+    .slice(0, MAX_TEXT_RECORD_LINES)
   if (lines.length === 0 || lines.some(l => TEXT_ERROR_RE.test(l))) return null
   const out: string[] = []
   const xml = [...body.slice(0, 65_536).matchAll(XML_FIELD_RE)]
@@ -239,8 +312,11 @@ function extractStructuredTextRecords(body: string | undefined): { format: Struc
 }
 
 /** Distinct non-reflected, non-volatile record values of a 2xx non-JSON, non-HTML structured-text body (null when ineligible). */
-function nonReflectedTextRecords(x: TextExportExchangeView): { format: StructuredTextFormat; values: Set<string>; allValues: Set<string> } | null {
-  if (x.json !== undefined || typeof x.status !== 'number' || x.status < 200 || x.status > 299) return null
+function nonReflectedTextRecords(
+  x: TextExportExchangeView,
+): { format: StructuredTextFormat; values: Set<string>; allValues: Set<string> } | null {
+  if (x.json !== undefined || typeof x.status !== 'number' || x.status < 200 || x.status > 299)
+    return null
   const ct = contentTypeOf(x)
   if (ct && DISALLOWED_CT_RE.test(ct)) return null
   const extracted = extractStructuredTextRecords(x.body)
@@ -248,7 +324,13 @@ function nonReflectedTextRecords(x: TextExportExchangeView): { format: Structure
   const hay = requestHaystack(x)
   const respVol = volatileResponseHeaderTokens(x)
   const filtered = new Set(
-    extracted.values.filter(v => v.length >= 2 && !isVolatileValue(v) && !hay.includes(v) && !matchesVolatileResponseHeader(v, respVol)),
+    extracted.values.filter(
+      v =>
+        v.length >= 2 &&
+        !isVolatileValue(v) &&
+        !hay.includes(v) &&
+        !matchesVolatileResponseHeader(v, respVol),
+    ),
   )
   return { format: extracted.format, values: filtered, allValues: new Set(extracted.values) }
 }
@@ -258,14 +340,23 @@ function pathSegmentsOf(x: TextExportExchangeView, canon: (t: string) => string)
   if (!raw) return null
   let path = raw.split(/[?#]/, 1)[0]!
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
-    try { path = new URL(raw).pathname } catch { return null }
+    try {
+      path = new URL(raw).pathname
+    } catch {
+      return null
+    }
   }
   if (PATH_TRICK_RE.test(path)) return null
   const segs: string[] = []
   for (const seg of path.split('/').filter(Boolean)) {
     let d = seg
-    try { d = decodeURIComponent(seg) } catch { /* keep raw */ }
-    if (d === '.' || d === '..' || d.includes('/') || d.includes('\\') || d.includes(';')) return null
+    try {
+      d = decodeURIComponent(seg)
+    } catch {
+      /* keep raw */
+    }
+    if (d === '.' || d === '..' || d.includes('/') || d.includes('\\') || d.includes(';'))
+      return null
     segs.push(canon(d.trim().toLowerCase()))
   }
   return segs.length > 0 ? segs : null
@@ -283,12 +374,20 @@ function canonicalJsonValue(v: unknown, depth = 0): unknown {
 
 function canonicalRequestPayload(x: TextExportExchangeView): string {
   if (x.requestJson !== undefined) {
-    try { return `json:${JSON.stringify(canonicalJsonValue(x.requestJson))}` } catch { return 'json:[unserializable]' }
+    try {
+      return `json:${JSON.stringify(canonicalJsonValue(x.requestJson))}`
+    } catch {
+      return 'json:[unserializable]'
+    }
   }
   const raw = typeof x.requestBody === 'string' ? x.requestBody.trim() : ''
   if (!raw) return ''
   if (/^[\[{]/.test(raw)) {
-    try { return `json:${JSON.stringify(canonicalJsonValue(JSON.parse(raw)))}` } catch { /* fall through */ }
+    try {
+      return `json:${JSON.stringify(canonicalJsonValue(JSON.parse(raw)))}`
+    } catch {
+      /* fall through */
+    }
   }
   return `raw:${raw}`
 }
@@ -300,7 +399,10 @@ function canonicalNonAuthRequestHeaders(x: TextExportExchangeView): string {
     if (!lk || IGNORED_REQ_HEADER_RE.test(lk)) continue
     pairs.push([lk, v.trim().toLowerCase()])
   }
-  return pairs.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)).map(([k, v]) => `${k}:${v}`).join('\n')
+  return pairs
+    .sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
+    .map(([k, v]) => `${k}:${v}`)
+    .join('\n')
 }
 
 interface ActorProfile {
@@ -313,17 +415,27 @@ interface ActorProfile {
   tenant: string
 }
 
-function extractActorProfile(x: TextExportExchangeView, canon: (t: string) => string): ActorProfile {
+function extractActorProfile(
+  x: TextExportExchangeView,
+  canon: (t: string) => string,
+): ActorProfile {
   const rawHandle = (x.actorPersona !== undefined ? x.actorPersona : x.actor?.handle) ?? ''
   const normHandle = rawHandle.trim().toLowerCase()
   const handle = !normHandle || ANON_ACTOR_RE.test(normHandle) ? '' : normHandle
   const wireRaw = (x.wireCredentialProvenance?.personaHandle ?? '').trim().toLowerCase()
   const wireHandle = !wireRaw || ANON_ACTOR_RE.test(wireRaw) ? '' : wireRaw
   const authKind = (x.actor?.auth ?? '').trim().toLowerCase()
-  const hasAuthHeader = Object.entries(x.requestHeaders ?? {}).some(([k, v]) => AUTH_HEADER_RE.test(k.trim()) && v.trim().length > 0)
+  const hasAuthHeader = Object.entries(x.requestHeaders ?? {}).some(
+    ([k, v]) => AUTH_HEADER_RE.test(k.trim()) && v.trim().length > 0,
+  )
   const wireAuth = x.wireCredentialProvenance?.authenticated === true || Boolean(wireHandle)
   const explicitAnon = authKind === 'none' && !hasAuthHeader && !wireAuth
-  const authenticated = !explicitAnon && (Boolean(handle) || hasAuthHeader || wireAuth || (authKind !== '' && authKind !== 'unknown' && authKind !== 'none'))
+  const authenticated =
+    !explicitAnon &&
+    (Boolean(handle) ||
+      hasAuthHeader ||
+      wireAuth ||
+      (authKind !== '' && authKind !== 'unknown' && authKind !== 'none'))
   const idn = resolvePersonaIdentity({
     roleLabel: x.actorRoleLabel ?? null,
     tenantRef: x.actorTenant ?? x.actor?.tenant ?? null,
@@ -348,7 +460,8 @@ function sameBaselineActorContext(
   const tp = extractActorProfile(term, canon)
   const bp = extractActorProfile(base, canon)
   if (tp.authenticated !== bp.authenticated) return false
-  if (term.requestHeaders && base.requestHeaders && tp.hasAuthHeader !== bp.hasAuthHeader) return false
+  if (term.requestHeaders && base.requestHeaders && tp.hasAuthHeader !== bp.hasAuthHeader)
+    return false
   if (!tp.authenticated) return true
   if (tp.handle !== bp.handle) return false
   if ((tp.wireHandle || bp.wireHandle) && tp.wireHandle !== bp.wireHandle) return false
@@ -356,7 +469,11 @@ function sameBaselineActorContext(
   if ((tp.roleLabel || bp.roleLabel) && tp.roleLabel !== bp.roleLabel) return false
   if ((tp.tenant || bp.tenant) && tp.tenant !== bp.tenant) return false
   if (bp.tenant && !ownTenants.has(bp.tenant)) return false
-  const basePrincipal = { actor: bp.handle || null, role: bp.role || null, roleLabel: bp.roleLabel || null }
+  const basePrincipal = {
+    actor: bp.handle || null,
+    role: bp.role || null,
+    roleLabel: bp.roleLabel || null,
+  }
   for (const fm of swappedForeign) {
     if (hasAuthorityInTenant(basePrincipal, fm).authorized) return false
   }
@@ -440,7 +557,8 @@ export function hasOwnTenantTextBaselineDifferential(
   const termNonPathHay = nonPathRequestHaystack(term)
 
   return baselines.some(b => {
-    if (b === term || b.cleanSession === false || b.arm === 'control' || b.arm === 'cleanup') return false
+    if (b === term || b.cleanSession === false || b.arm === 'control' || b.arm === 'cleanup')
+      return false
     if ((b.method ?? '').trim().toUpperCase() !== method) return false
     if (!originsAgree(b, term)) return false
     if (canonicalNonAuthQuery(b.pathAndQuery ?? b.route ?? '') !== termQuery) return false
@@ -451,17 +569,26 @@ export function hasOwnTenantTextBaselineDifferential(
     const swappedForeign = new Set<string>()
     for (let i = 0; i < tSegs.length; i++) {
       if (tSegs[i] === bSegs[i]) continue
-      const tSeg = tSegs[i]!, bSeg = bSegs[i]!
-      if (!foreignMarkers.has(tSeg) || !ownTenants.has(bSeg) || termNonPathHay.includes(tSeg)) return false
+      const tSeg = tSegs[i]!,
+        bSeg = bSegs[i]!
+      if (!foreignMarkers.has(tSeg) || !ownTenants.has(bSeg) || termNonPathHay.includes(tSeg))
+        return false
       swappedForeign.add(tSeg)
     }
     if (swappedForeign.size === 0) return false
     if (!sameBaselineActorContext(term, b, ownTenants, swappedForeign, canon)) return false
     const baseRecs = nonReflectedTextRecords(b)
-    if (!baseRecs || baseRecs.format !== termRecs.format || baseRecs.values.size < MIN_NON_REFLECTED_TEXT_RECORD_VALUES) return false
+    if (
+      !baseRecs ||
+      baseRecs.format !== termRecs.format ||
+      baseRecs.values.size < MIN_NON_REFLECTED_TEXT_RECORD_VALUES
+    )
+      return false
     const baseHay = requestHaystack(b)
     const novelCount = [...termRecs.values].filter(
-      v => !baseRecs.allValues.has(v) && !isSlugSubstitutionEcho(v, swappedForeign, ownTenants, baseRecs.allValues, baseHay),
+      v =>
+        !baseRecs.allValues.has(v) &&
+        !isSlugSubstitutionEcho(v, swappedForeign, ownTenants, baseRecs.allValues, baseHay),
     ).length
     return novelCount >= MIN_NON_REFLECTED_TEXT_RECORD_VALUES
   })

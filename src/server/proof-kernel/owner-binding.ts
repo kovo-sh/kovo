@@ -16,25 +16,40 @@ import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
 import type { ActorIdentity, ImpactStep } from '../oracle-invariants.ts'
 import { flattenJson } from './reflection.ts'
 
-export const TRIVIAL_VALUES: ReadonlySet<string> = new Set(['', '0', 'null', 'true', 'false', 'undefined'])
+export const TRIVIAL_VALUES: ReadonlySet<string> = new Set([
+  '',
+  '0',
+  'null',
+  'true',
+  'false',
+  'undefined',
+])
 
 export function deRedactIdentityValue(value: string): string {
   return value.replace(/\[persona:([a-z0-9_.-]+):secret\]/gi, '$1').toLowerCase()
 }
 
 /** Not trivial and not a bare denial token (whitespace-insensitive). */
-export const isContentValue = (v: string): boolean => !TRIVIAL_VALUES.has(v) && hasSubstantiveJson(v.replace(/\s+/g, ''))
-export const normVal = (v: string | null | undefined): string => deRedactIdentityValue((v ?? '').trim())
+export const isContentValue = (v: string): boolean =>
+  !TRIVIAL_VALUES.has(v) && hasSubstantiveJson(v.replace(/\s+/g, ''))
+export const normVal = (v: string | null | undefined): string =>
+  deRedactIdentityValue((v ?? '').trim())
 
 /** De-redacted scalar leaf values of a JSON payload (`[[indexFreePath, value]]`). */
 export const leaves = (json: unknown): [string, string][] =>
-  json && typeof json === 'object' ? [...flattenJson(json)].map(([p, v]) => [p.replace(/\[\d+\]/g, '[]'), normVal(v)]) : []
+  json && typeof json === 'object'
+    ? [...flattenJson(json)].map(([p, v]) => [p.replace(/\[\d+\]/g, '[]'), normVal(v)])
+    : []
 
 /** Every value an exchange carried on the wire (request path tokens + JSON body, response JSON or text body). */
 function carried(step: ImpactStep): string[] {
   const path = (step.pathAndQuery ?? step.route ?? '').split(/[/?&=#;]/).map(normVal)
   const text = step.json === undefined ? [normVal(step.body)] : []
-  return [...path, ...text, ...[...leaves(step.requestJson), ...leaves(step.json)].map(([, v]) => v)]
+  return [
+    ...path,
+    ...text,
+    ...[...leaves(step.requestJson), ...leaves(step.json)].map(([, v]) => v),
+  ]
 }
 
 /**
@@ -49,7 +64,9 @@ export function victimWrittenValues(args: {
   isWrite: (step: ImpactStep) => boolean
 }): Set<string> {
   const { probe, steps, isVictim, isWrite } = args
-  const probeAt = steps.indexOf(probe), prior = new Set<string>(), out = new Set<string>()
+  const probeAt = steps.indexOf(probe),
+    prior = new Set<string>(),
+    out = new Set<string>()
   for (const [i, st] of steps.entries()) {
     if (probeAt >= 0 && i >= probeAt) break
     if (st !== probe && isVictim(st.actor) && isWrite(st)) {
@@ -57,7 +74,8 @@ export function victimWrittenValues(args: {
     }
     for (const v of carried(st)) prior.add(v)
   }
-  for (const st of steps) if (st !== probe && !isVictim(st.actor)) for (const v of carried(st)) out.delete(v)
+  for (const st of steps)
+    if (st !== probe && !isVictim(st.actor)) for (const v of carried(st)) out.delete(v)
   return out
 }
 
@@ -82,7 +100,8 @@ export function objectFreeReadBindsVictim(args: {
     if (!isContentValue(v) || excluded(path, v)) continue
     if (isVictimCanary(v)) return true
     if (!written.has(v)) continue
-    const rec = recordOf(path), seen = perRecord.get(rec) ?? new Set<string>()
+    const rec = recordOf(path),
+      seen = perRecord.get(rec) ?? new Set<string>()
     perRecord.set(rec, seen.add(v))
     if (seen.size > 1) return true
   }

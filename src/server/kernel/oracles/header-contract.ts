@@ -16,11 +16,26 @@
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  anonControlInconclusive, exchangeLocationOrigin, exchangePathname, exchangeSurface, isAnonymousExchange, exchangeSucceeded, normalizeWireOrigin,
-  privateWireLeaves, requestHeaderValues, responseWireLeaves, wireLeafValueDigest, wireLeafValuesAt, wireOriginsRelated, witnessedExchangesError,
+  anonControlInconclusive,
+  exchangeLocationOrigin,
+  exchangePathname,
+  exchangeSurface,
+  isAnonymousExchange,
+  exchangeSucceeded,
+  normalizeWireOrigin,
+  privateWireLeaves,
+  requestHeaderValues,
+  responseWireLeaves,
+  wireLeafValueDigest,
+  wireLeafValuesAt,
+  wireOriginsRelated,
+  witnessedExchangesError,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
-import { isHostVerifiedExchangeWitness, type HostVerifiedExchangeWitness } from './sca-corroborated-cve.ts'
+import {
+  isHostVerifiedExchangeWitness,
+  type HostVerifiedExchangeWitness,
+} from './sca-corroborated-cve.ts'
 
 /** Host record of an isolated Chromium session that fetched the target with credentials from the canary origin. */
 export interface BrowserCrossOriginReadWitness {
@@ -46,7 +61,9 @@ export interface OpenRedirectInput {
   readonly benignControl: WitnessedWireExchange
 }
 export type HeaderContractInput = CorsCredentialedReadInput | OpenRedirectInput
-export type HeaderContractVerdict = UniversalImpactVerdict & { readonly oracleId: 'header_contract' }
+export type HeaderContractVerdict = UniversalImpactVerdict & {
+  readonly oracleId: 'header_contract'
+}
 
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 /** HTTP authentication schemes a browser re-sends ambiently on cross-origin credentialed requests (RFC 7617/7616/4559). */
@@ -54,10 +71,27 @@ const AMBIENT_AUTH_SCHEMES: ReadonlySet<string> = new Set(['basic', 'digest', 'n
 const DIGEST_HEX_RE = /^[0-9a-f]{64}$/
 /** Only a no-preflight GET/HEAD read can skip the browser witness: other methods need an (unwitnessed) CORS preflight. */
 
-const verdict = (confirmed: boolean, subRule: string | null, rejectedBy: string | null, reason: string,
-  evidence: Record<string, unknown> = {}): HeaderContractVerdict =>
-  Object.freeze({ confirmed, oracleId: 'header_contract' as const, subRule, rejectedBy, reason, evidence: Object.freeze(evidence) })
-const reject = (subRule: string | null, rejectedBy: string, reason: string, evidence?: Record<string, unknown>): HeaderContractVerdict =>
+const verdict = (
+  confirmed: boolean,
+  subRule: string | null,
+  rejectedBy: string | null,
+  reason: string,
+  evidence: Record<string, unknown> = {},
+): HeaderContractVerdict =>
+  Object.freeze({
+    confirmed,
+    oracleId: 'header_contract' as const,
+    subRule,
+    rejectedBy,
+    reason,
+    evidence: Object.freeze(evidence),
+  })
+const reject = (
+  subRule: string | null,
+  rejectedBy: string,
+  reason: string,
+  evidence?: Record<string, unknown>,
+): HeaderContractVerdict =>
   verdict(false, subRule, rejectedBy, `Header contract not proven: ${reason}`, evidence)
 
 /** The single value of a response header (via canonical `hdr:` leaves); `null` when absent, repeated, or truncated. */
@@ -68,24 +102,37 @@ function singleResponseHeader(ex: WitnessedWireExchange, name: string): string |
 }
 
 function canaryFor(raw: unknown, target: WitnessedWireExchange): string | null {
-  const canary = normalizeWireOrigin(raw), targetOrigin = normalizeWireOrigin(target.origin)
+  const canary = normalizeWireOrigin(raw),
+    targetOrigin = normalizeWireOrigin(target.origin)
   return canary && targetOrigin && !wireOriginsRelated(canary, targetOrigin) ? canary : null
 }
 
 function ambientCredentialOnly(ex: WitnessedWireExchange): boolean {
   if (requestHeaderValues(ex, 'cookie').length > 0 || !isBodilessReadMethod(ex.method)) return false
   const auth = requestHeaderValues(ex, 'authorization')
-  return auth.length === 1 && AMBIENT_AUTH_SCHEMES.has((auth[0]!.split(' ', 1)[0] ?? '').toLowerCase())
+  return (
+    auth.length === 1 && AMBIENT_AUTH_SCHEMES.has((auth[0]!.split(' ', 1)[0] ?? '').toLowerCase())
+  )
 }
 
-function browserWitnessError(w: BrowserCrossOriginReadWitness | null | undefined, canary: string, digests: ReadonlySet<string>,
-  usedIds: ReadonlySet<string>): string | null {
+function browserWitnessError(
+  w: BrowserCrossOriginReadWitness | null | undefined,
+  canary: string,
+  digests: ReadonlySet<string>,
+  usedIds: ReadonlySet<string>,
+): string | null {
   if (!w || typeof w !== 'object') return 'cors_browser_witness_missing'
-  if (!isHostVerifiedExchangeWitness(w.hostWitness) || usedIds.has(w.hostWitness.signedExchangeId)) return 'cors_browser_witness_not_host_witnessed'
-  if (w.engine !== 'chromium' || w.isolated !== true) return 'cors_browser_witness_not_isolated_chromium'
+  if (!isHostVerifiedExchangeWitness(w.hostWitness) || usedIds.has(w.hostWitness.signedExchangeId))
+    return 'cors_browser_witness_not_host_witnessed'
+  if (w.engine !== 'chromium' || w.isolated !== true)
+    return 'cors_browser_witness_not_isolated_chromium'
   if (w.crossOriginRead !== true) return 'cors_browser_cross_origin_read_blocked'
   if (normalizeWireOrigin(w.canaryOrigin) !== canary) return 'cors_browser_witness_canary_mismatch'
-  if (typeof w.leakedLeafDigest !== 'string' || !DIGEST_HEX_RE.test(w.leakedLeafDigest) || !digests.has(w.leakedLeafDigest)) {
+  if (
+    typeof w.leakedLeafDigest !== 'string' ||
+    !DIGEST_HEX_RE.test(w.leakedLeafDigest) ||
+    !digests.has(w.leakedLeafDigest)
+  ) {
     return 'cors_browser_witness_leaf_mismatch'
   }
   return null
@@ -93,19 +140,48 @@ function browserWitnessError(w: BrowserCrossOriginReadWitness | null | undefined
 
 function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderContractVerdict {
   const sub = 'cors_credentialed_read'
-  const exErr = witnessedExchangesError([[input.victimRead, 'cors_victim_read'], [input.anonControl, 'cors_anon_control']])
-  if (exErr) return reject(sub, exErr, 'victim read and anonymous control must be distinct host-witnessed exchanges')
-  const v = input.victimRead, anon = input.anonControl
+  const exErr = witnessedExchangesError([
+    [input.victimRead, 'cors_victim_read'],
+    [input.anonControl, 'cors_anon_control'],
+  ])
+  if (exErr)
+    return reject(
+      sub,
+      exErr,
+      'victim read and anonymous control must be distinct host-witnessed exchanges',
+    )
+  const v = input.victimRead,
+    anon = input.anonControl
   const canary = canaryFor(input.canaryOrigin, v)
-  if (!canary) return reject(sub, 'cors_canary_origin_invalid', 'the canary must be a valid http(s) origin unrelated to the target')
-  if (exchangeSurface(anon) !== exchangeSurface(v)) return reject(sub, 'cors_anon_control_surface_mismatch', 'anonymous control targets another surface')
-  if (!exchangeSucceeded(v)) return reject(sub, 'cors_victim_read_not_2xx', 'the credentialed read did not succeed')
+  if (!canary)
+    return reject(
+      sub,
+      'cors_canary_origin_invalid',
+      'the canary must be a valid http(s) origin unrelated to the target',
+    )
+  if (exchangeSurface(anon) !== exchangeSurface(v))
+    return reject(
+      sub,
+      'cors_anon_control_surface_mismatch',
+      'anonymous control targets another surface',
+    )
+  if (!exchangeSucceeded(v))
+    return reject(sub, 'cors_victim_read_not_2xx', 'the credentialed read did not succeed')
   const reqOrigin = requestHeaderValues(v, 'origin')
   if (reqOrigin.length !== 1 || normalizeWireOrigin(reqOrigin[0]) !== canary) {
-    return reject(sub, 'cors_request_origin_not_canary', 'the credentialed read did not send the host-minted canary Origin')
+    return reject(
+      sub,
+      'cors_request_origin_not_canary',
+      'the credentialed read did not send the host-minted canary Origin',
+    )
   }
   const acao = singleResponseHeader(v, 'access-control-allow-origin')
-  if (acao === '*') return reject(sub, 'cors_wildcard_acao', 'a wildcard ACAO is never honoured for credentialed reads')
+  if (acao === '*')
+    return reject(
+      sub,
+      'cors_wildcard_acao',
+      'a wildcard ACAO is never honoured for credentialed reads',
+    )
   if (acao === null || acao !== reqOrigin[0] || normalizeWireOrigin(acao) !== canary) {
     return reject(sub, 'cors_acao_not_canary_origin', 'ACAO does not echo the exact canary origin')
   }
@@ -113,57 +189,143 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
     return reject(sub, 'cors_credentials_not_allowed', 'ACAC is not exactly "true"')
   }
   if (isAnonymousExchange(v) || !String(v.credentialFingerprint ?? '').trim()) {
-    return reject(sub, 'cors_victim_read_unauthenticated', 'the victim read carries no credential binding')
+    return reject(
+      sub,
+      'cors_victim_read_unauthenticated',
+      'the victim read carries no credential binding',
+    )
   }
-  if (!isAnonymousExchange(anon)) return reject(sub, 'cors_anon_control_not_anonymous', 'the control carries credentials')
-  if (anonControlInconclusive(anon)) return reject(sub, 'anon_control_inconclusive', 'a null / 404 / 429 / 5xx anonymous control proves nothing')
+  if (!isAnonymousExchange(anon))
+    return reject(sub, 'cors_anon_control_not_anonymous', 'the control carries credentials')
+  if (anonControlInconclusive(anon))
+    return reject(
+      sub,
+      'anon_control_inconclusive',
+      'a null / 404 / 429 / 5xx anonymous control proves nothing',
+    )
   const diff = privateWireLeaves(v, anon)
-  if (diff.reason) return reject(sub, `cors_${diff.reason}`, 'no victim-private leaf beyond the anonymous control (public endpoint)')
+  if (diff.reason)
+    return reject(
+      sub,
+      `cors_${diff.reason}`,
+      'no victim-private leaf beyond the anonymous control (public endpoint)',
+    )
   const digests = new Set(diff.leaves.map(l => wireLeafValueDigest(l.value)))
   const ambient = ambientCredentialOnly(v)
   if (!ambient) {
     const used = new Set([v.hostWitness.signedExchangeId, anon.hostWitness.signedExchangeId])
     const wErr = browserWitnessError(input.browserExecWitness, canary, digests, used)
     if (wErr) {
-      return reject(sub, wErr, 'cookie / non-ambient credentials need an isolated Chromium cross-origin read of a victim-private leaf '
-        + '(SameSite and bearer-only auth defeat header-only evidence)')
+      return reject(
+        sub,
+        wErr,
+        'cookie / non-ambient credentials need an isolated Chromium cross-origin read of a victim-private leaf ' +
+          '(SameSite and bearer-only auth defeat header-only evidence)',
+      )
     }
   }
-  return verdict(true, sub, null, 'Credentialed cross-origin read of victim-private data confirmed from the host-minted canary origin.', {
-    canaryOrigin: canary, targetOrigin: normalizeWireOrigin(v.origin), authMode: ambient ? 'ambient_http_auth' : 'browser_witnessed',
-    privateLeafPaths: diff.leaves.map(l => l.path), victimReadId: v.hostWitness.signedExchangeId, anonControlId: anon.hostWitness.signedExchangeId,
-  })
+  return verdict(
+    true,
+    sub,
+    null,
+    'Credentialed cross-origin read of victim-private data confirmed from the host-minted canary origin.',
+    {
+      canaryOrigin: canary,
+      targetOrigin: normalizeWireOrigin(v.origin),
+      authMode: ambient ? 'ambient_http_auth' : 'browser_witnessed',
+      privateLeafPaths: diff.leaves.map(l => l.path),
+      victimReadId: v.hostWitness.signedExchangeId,
+      anonControlId: anon.hostWitness.signedExchangeId,
+    },
+  )
 }
 
 const requestCarries = (ex: WitnessedWireExchange, host: string): boolean => {
   let decoded = ex.path
-  try { decoded = decodeURIComponent(ex.path) } catch { /* undecodable path: match the raw form only */ }
+  try {
+    decoded = decodeURIComponent(ex.path)
+  } catch {
+    /* undecodable path: match the raw form only */
+  }
   const h = host.toLowerCase()
-  return ex.path.toLowerCase().includes(h) || decoded.toLowerCase().includes(h) || String(ex.requestBody ?? '').toLowerCase().includes(h)
+  return (
+    ex.path.toLowerCase().includes(h) ||
+    decoded.toLowerCase().includes(h) ||
+    String(ex.requestBody ?? '')
+      .toLowerCase()
+      .includes(h)
+  )
 }
 
 function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
   const sub = 'open_redirect'
-  const exErr = witnessedExchangesError([[input.variantProbe, 'redirect_variant'], [input.benignControl, 'redirect_control']])
-  if (exErr) return reject(sub, exErr, 'variant and control must be distinct host-witnessed exchanges')
-  const v = input.variantProbe, c = input.benignControl
+  const exErr = witnessedExchangesError([
+    [input.variantProbe, 'redirect_variant'],
+    [input.benignControl, 'redirect_control'],
+  ])
+  if (exErr)
+    return reject(sub, exErr, 'variant and control must be distinct host-witnessed exchanges')
+  const v = input.variantProbe,
+    c = input.benignControl
   const canary = canaryFor(input.canaryOrigin, v)
-  if (!canary) return reject(sub, 'redirect_canary_origin_invalid', 'the canary must be a valid http(s) origin unrelated to the target')
-  if (normalizeWireOrigin(c.origin) !== normalizeWireOrigin(v.origin) || c.method !== v.method || exchangePathname(c) !== exchangePathname(v)) {
-    return reject(sub, 'redirect_control_surface_mismatch', 'control and variant target different endpoints')
+  if (!canary)
+    return reject(
+      sub,
+      'redirect_canary_origin_invalid',
+      'the canary must be a valid http(s) origin unrelated to the target',
+    )
+  if (
+    normalizeWireOrigin(c.origin) !== normalizeWireOrigin(v.origin) ||
+    c.method !== v.method ||
+    exchangePathname(c) !== exchangePathname(v)
+  ) {
+    return reject(
+      sub,
+      'redirect_control_surface_mismatch',
+      'control and variant target different endpoints',
+    )
   }
-  if (v.status === null || !REDIRECT_STATUSES.has(v.status)) return reject(sub, 'redirect_variant_not_3xx', 'the variant is not a redirect')
+  if (v.status === null || !REDIRECT_STATUSES.has(v.status))
+    return reject(sub, 'redirect_variant_not_3xx', 'the variant is not a redirect')
   if (exchangeLocationOrigin(v) !== canary) {
-    return reject(sub, 'redirect_location_not_canary_origin', 'Location does not resolve to the external canary (same-origin / relative / other host)')
+    return reject(
+      sub,
+      'redirect_location_not_canary_origin',
+      'Location does not resolve to the external canary (same-origin / relative / other host)',
+    )
   }
   const canaryHost = new URL(canary).host
-  if (!requestCarries(v, canaryHost)) return reject(sub, 'redirect_canary_not_supplied_by_variant', 'the variant probe never supplied the canary')
-  if (requestCarries(c, canaryHost)) return reject(sub, 'redirect_control_contains_canary', 'the benign control already carried the canary')
-  if (exchangeLocationOrigin(c) === canary) return reject(sub, 'redirect_control_also_reaches_canary', 'the benign control redirects to the canary too')
-  return verdict(true, sub, null, 'Input-controlled redirect to the host-minted external canary origin confirmed.', {
-    canaryOrigin: canary, targetOrigin: normalizeWireOrigin(v.origin), status: v.status,
-    variantProbeId: v.hostWitness.signedExchangeId, benignControlId: c.hostWitness.signedExchangeId,
-  })
+  if (!requestCarries(v, canaryHost))
+    return reject(
+      sub,
+      'redirect_canary_not_supplied_by_variant',
+      'the variant probe never supplied the canary',
+    )
+  if (requestCarries(c, canaryHost))
+    return reject(
+      sub,
+      'redirect_control_contains_canary',
+      'the benign control already carried the canary',
+    )
+  if (exchangeLocationOrigin(c) === canary)
+    return reject(
+      sub,
+      'redirect_control_also_reaches_canary',
+      'the benign control redirects to the canary too',
+    )
+  return verdict(
+    true,
+    sub,
+    null,
+    'Input-controlled redirect to the host-minted external canary origin confirmed.',
+    {
+      canaryOrigin: canary,
+      targetOrigin: normalizeWireOrigin(v.origin),
+      status: v.status,
+      variantProbeId: v.hostWitness.signedExchangeId,
+      benignControlId: c.hostWitness.signedExchangeId,
+    },
+  )
 }
 
 /** Header-contract verdict (`cors_credentialed_read` | `open_redirect`); fail-closed on any missing or ambiguous fact. */

@@ -364,7 +364,11 @@ function jsonScalarCarrier(carrier: string, literal: string): boolean {
 function doseCarrierRejection(trials: readonly TimedTrial[]): TimingDoseVerdict | string[] {
   const vals = trials.map(t => t.carrier)
   if (!vals.every((v): v is string => v !== null))
-    return reject('timing_dose_carrier_unbound', NEED_CARRIER, 'No single dose-varying request arg.')
+    return reject(
+      'timing_dose_carrier_unbound',
+      NEED_CARRIER,
+      'No single dose-varying request arg.',
+    )
   const { prefix: pre, suffix: post, spans: literals } = doseVaryingSpans(vals)
   const byDose = new Map<number, string>()
   const byLiteral = new Map<string, number>()
@@ -435,7 +439,10 @@ export function evaluateTimingDose(input: TimingDoseInput): TimingDoseVerdict {
     return early >= floor && perDoseCounts[i]! - early >= floor
   })
   // Periodic schedule: dose fixed by send position mod k aliases round-robin backends / periodic load.
-  const ks = Array.from({ length: Math.min(DOSE_COUNT_BOUND, trials.length / 3) - 1 }, (_, i) => i + 2)
+  const ks = Array.from(
+    { length: Math.min(DOSE_COUNT_BOUND, trials.length / 3) - 1 },
+    (_, i) => i + 2,
+  )
   const period = ks.find(k => orderDoses.every((d, p) => p < k || d === orderDoses[p - k]))
   if (maxRun > SAME_DOSE_RUN_BOUND || !balanced || period) {
     const ev = { maxSameDoseRun: maxRun, halfBalanced: balanced, period }

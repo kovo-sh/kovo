@@ -18,7 +18,12 @@
  * Defensive QA framing: outcomes are triage labels for control vs. variant differentials, never verdicts.
  * Pure, synchronous, zero I/O, zero clocks/randomness, zero module-level mutable state.
  */
-import { decodeProtocolResponse, isUnauthenticatedDenialReason, type DecodedRequest, type ProtocolRequestInput } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolResponse,
+  isUnauthenticatedDenialReason,
+  type DecodedRequest,
+  type ProtocolRequestInput,
+} from '../../protocol/operation-ir.ts'
 
 /** Re-exported: the ONE structured unauthenticated-vs-forbidden denial-reason classifier lives in the protocol IR. */
 export { isUnauthenticatedDenialReason }
@@ -40,7 +45,11 @@ export type TypedOutcome =
   | (OutcomeBase & { readonly kind: 'forbidden' })
   | (OutcomeBase & { readonly kind: 'not_found'; readonly gone: boolean })
   /** `wellFormed`: the request parsed but was refused on semantics/state (409/412/422), vs. a malformed request (400). */
-  | (OutcomeBase & { readonly kind: 'refused'; readonly refusal: RefusalKind; readonly wellFormed: boolean })
+  | (OutcomeBase & {
+      readonly kind: 'refused'
+      readonly refusal: RefusalKind
+      readonly wellFormed: boolean
+    })
   | (OutcomeBase & { readonly kind: 'throttled' })
   | (OutcomeBase & { readonly kind: 'redirect'; readonly redirect: RedirectKind })
   | (OutcomeBase & { readonly kind: 'error' })
@@ -76,7 +85,9 @@ const WIRE_ONLY: FoldContext = Object.freeze({ envelope: false })
 
 /** Exact wire classes; every other status is banded by its hundreds digit. Status literals live ONLY in this module. */
 type WireEntry =
-  | { readonly kind: 'unauthenticated' } | { readonly kind: 'forbidden' } | { readonly kind: 'throttled' }
+  | { readonly kind: 'unauthenticated' }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'throttled' }
   | { readonly kind: 'not_found'; readonly gone: boolean }
   | { readonly kind: 'refused'; readonly refusal: RefusalKind; readonly wellFormed: boolean }
 const WIRE_EXACT: ReadonlyMap<number, WireEntry> = new Map<number, WireEntry>([
@@ -93,32 +104,57 @@ const WIRE_EXACT: ReadonlyMap<number, WireEntry> = new Map<number, WireEntry>([
 
 const REDIRECT_BASE = 'http://kernel.invalid'
 
-
 /** Only an integer status is an HTTP status; absent / non-finite / fractional values fold fail-closed to `ambiguous`. */
-const wireStatus = (status: number | null | undefined): number | null => (typeof status === 'number' && Number.isInteger(status) ? status : null)
+const wireStatus = (status: number | null | undefined): number | null =>
+  typeof status === 'number' && Number.isInteger(status) ? status : null
 
-function headerValue(headers: Readonly<Record<string, string>> | null | undefined, name: string): string {
+function headerValue(
+  headers: Readonly<Record<string, string>> | null | undefined,
+  name: string,
+): string {
   if (!headers) return ''
-  for (const [k, v] of Object.entries(headers)) if (k.trim().toLowerCase() === name && typeof v === 'string') return v.trim()
+  for (const [k, v] of Object.entries(headers))
+    if (k.trim().toLowerCase() === name && typeof v === 'string') return v.trim()
   return ''
 }
 
-const normRedirectPath = (p: string): string => { const t = p.toLowerCase().replace(/\/+$/, ''); return t.length > 0 ? t : '/' }
+const normRedirectPath = (p: string): string => {
+  const t = p.toLowerCase().replace(/\/+$/, '')
+  return t.length > 0 ? t : '/'
+}
 
 /**
  * Classify a `3xx` by its `Location`: a login/SSO sink (decided by the ONE protocol-codec auth-redirect classifier,
  * never a second wordlist), a canonicalization of the same path, or anything else.
  */
-function classifyRedirect(status: number, headers: Readonly<Record<string, string>> | null | undefined, requestPath: string | null): RedirectKind {
+function classifyRedirect(
+  status: number,
+  headers: Readonly<Record<string, string>> | null | undefined,
+  requestPath: string | null,
+): RedirectKind {
   const location = headerValue(headers, 'location')
   if (!location) return 'other'
-  if (decodeProtocolResponse({ method: 'GET', path: '/' }, { status, headers: { location } }).outcome === 'denied') return 'auth_sink'
+  if (
+    decodeProtocolResponse({ method: 'GET', path: '/' }, { status, headers: { location } })
+      .outcome === 'denied'
+  )
+    return 'auth_sink'
   let target: URL
-  try { target = new URL(location, REDIRECT_BASE) } catch { return 'other' }
+  try {
+    target = new URL(location, REDIRECT_BASE)
+  } catch {
+    return 'other'
+  }
   if (requestPath === null) return 'other'
   let source: URL
-  try { source = new URL(requestPath, REDIRECT_BASE) } catch { return 'other' }
-  return normRedirectPath(target.pathname) === normRedirectPath(source.pathname) ? 'canonical' : 'other'
+  try {
+    source = new URL(requestPath, REDIRECT_BASE)
+  } catch {
+    return 'other'
+  }
+  return normRedirectPath(target.pathname) === normRedirectPath(source.pathname)
+    ? 'canonical'
+    : 'other'
 }
 
 function foldWire(status: number | null, ex: OutcomeExchange): TypedOutcome {
@@ -128,11 +164,20 @@ function foldWire(status: number | null, ex: OutcomeExchange): TypedOutcome {
   const band = Math.floor(status / 100)
   if (band === 2) return { kind: 'ok', substantive: false, status, source: 'wire' }
   if (band === 3) {
-    const redirect = classifyRedirect(status, ex.responseHeaders, typeof ex.pathAndQuery === 'string' ? ex.pathAndQuery : null)
+    const redirect = classifyRedirect(
+      status,
+      ex.responseHeaders,
+      typeof ex.pathAndQuery === 'string' ? ex.pathAndQuery : null,
+    )
     return { kind: 'redirect', redirect, status, source: 'wire' }
   }
   if (band === 5) return { kind: 'error', status, source: 'wire' }
-  return { kind: 'ambiguous', band: band === 4 ? 'client' : band === 1 ? 'informational' : 'unknown', status, source: 'wire' }
+  return {
+    kind: 'ambiguous',
+    band: band === 4 ? 'client' : band === 1 ? 'informational' : 'unknown',
+    status,
+    source: 'wire',
+  }
 }
 
 function toRequestInput(ex: OutcomeExchange): ProtocolRequestInput {
@@ -153,18 +198,39 @@ function toRequestInput(ex: OutcomeExchange): ProtocolRequestInput {
 export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOutcome {
   const status = wireStatus(ex.status)
   const wire = foldWire(status, ex)
-  if (wire.kind !== 'ok' || ctx.envelope === false || (typeof ex.method !== 'string' && !ctx.decodedRequest)) return wire
+  if (
+    wire.kind !== 'ok' ||
+    ctx.envelope === false ||
+    (typeof ex.method !== 'string' && !ctx.decodedRequest)
+  )
+    return wire
   const decoded = decodeProtocolResponse(ctx.decodedRequest ?? toRequestInput(ex), {
-    status: status!, ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}),
-    ...(typeof ex.responseBody === 'string' ? { body: ex.responseBody } : {}), json: ex.responseJson,
+    status: status!,
+    ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}),
+    ...(typeof ex.responseBody === 'string' ? { body: ex.responseBody } : {}),
+    json: ex.responseJson,
   })
   switch (decoded.outcome) {
-    case 'ok': return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }
+    case 'ok':
+      return { kind: 'ok', substantive: decoded.hasSubstantiveData, status, source: 'wire' }
     case 'denied':
-      return { kind: isUnauthenticatedDenialReason(decoded.denialReason) ? 'unauthenticated' : 'forbidden', status, source: 'envelope' }
-    case 'not_found': return { kind: 'not_found', gone: false, status, source: 'envelope' }
-    case 'invalid': return { kind: 'refused', refusal: 'validation', wellFormed: false, status, source: 'envelope' }
-    default: return { kind: 'error', status, source: 'envelope' }
+      return {
+        kind: isUnauthenticatedDenialReason(decoded.denialReason) ? 'unauthenticated' : 'forbidden',
+        status,
+        source: 'envelope',
+      }
+    case 'not_found':
+      return { kind: 'not_found', gone: false, status, source: 'envelope' }
+    case 'invalid':
+      return {
+        kind: 'refused',
+        refusal: 'validation',
+        wellFormed: false,
+        status,
+        source: 'envelope',
+      }
+    default:
+      return { kind: 'error', status, source: 'envelope' }
   }
 }
 
@@ -172,35 +238,58 @@ export function foldOutcome(ex: OutcomeExchange, ctx: FoldContext = {}): TypedOu
 export interface OutcomeTranscriptEntry {
   readonly origin?: string | null
   readonly step: {
-    readonly status: number | null; readonly method: string; readonly pathAndQuery?: string; readonly route?: string
-    readonly requestHeaders?: Readonly<Record<string, string>> | null; readonly requestJson?: unknown; readonly requestBody?: string
-    readonly responseHeaders?: Readonly<Record<string, string>> | null; readonly body?: string; readonly json?: unknown
+    readonly status: number | null
+    readonly method: string
+    readonly pathAndQuery?: string
+    readonly route?: string
+    readonly requestHeaders?: Readonly<Record<string, string>> | null
+    readonly requestJson?: unknown
+    readonly requestBody?: string
+    readonly responseHeaders?: Readonly<Record<string, string>> | null
+    readonly body?: string
+    readonly json?: unknown
   }
 }
 
 /** Re-fold a transcript entry's RAW wire fields (only the request decode may be reused via `decodedRequest`). */
-export function foldTranscriptEntryOutcome(e: OutcomeTranscriptEntry, decodedRequest?: DecodedRequest): TypedOutcome {
+export function foldTranscriptEntryOutcome(
+  e: OutcomeTranscriptEntry,
+  decodedRequest?: DecodedRequest,
+): TypedOutcome {
   const st = e.step
-  return foldOutcome({
-    status: st.status, origin: e.origin, method: st.method, pathAndQuery: st.pathAndQuery ?? st.route ?? '/', requestHeaders: st.requestHeaders,
-    requestJson: st.requestJson, requestBody: st.requestBody, responseHeaders: st.responseHeaders,
-    responseBody: typeof st.body === 'string' ? st.body : undefined, responseJson: st.json,
-  }, decodedRequest ? { decodedRequest } : {})
+  return foldOutcome(
+    {
+      status: st.status,
+      origin: e.origin,
+      method: st.method,
+      pathAndQuery: st.pathAndQuery ?? st.route ?? '/',
+      requestHeaders: st.requestHeaders,
+      requestJson: st.requestJson,
+      requestBody: st.requestBody,
+      responseHeaders: st.responseHeaders,
+      responseBody: typeof st.body === 'string' ? st.body : undefined,
+      responseJson: st.json,
+    },
+    decodedRequest ? { decodedRequest } : {},
+  )
 }
 
 /** Wire-only fold of a bare status (no headers, no envelope) — for status-only kernel call sites. */
-export const foldStatus = (status: number | null | undefined): TypedOutcome => foldOutcome({ status }, WIRE_ONLY)
+export const foldStatus = (status: number | null | undefined): TypedOutcome =>
+  foldOutcome({ status }, WIRE_ONLY)
 
 // ---- Outcome predicates (the kernel's only status vocabulary) ----
 
 /** Succeeding exchange (`2xx` on the wire, not contradicted by its envelope when envelope-folded). */
 export const outcomeIsOk = (o: TypedOutcome): boolean => o.kind === 'ok'
 /** Authentication / authorization denial (401 / 403, or a typed `2xx` envelope denial). */
-export const outcomeIsAuthDenial = (o: TypedOutcome): boolean => o.kind === 'unauthenticated' || o.kind === 'forbidden'
+export const outcomeIsAuthDenial = (o: TypedOutcome): boolean =>
+  o.kind === 'unauthenticated' || o.kind === 'forbidden'
 /** Not found, including `410 Gone`. */
 export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_found'
 /** Denied-control outcome: auth denial or a non-`gone` not-found (401 / 403 / 404). */
-export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean => outcomeIsAuthDenial(o) || (o.kind === 'not_found' && !o.gone)
+export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean =>
+  outcomeIsAuthDenial(o) || (o.kind === 'not_found' && !o.gone)
 /** Redirect of any kind (login bounce, canonicalization, other). */
 export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redirect'
 
@@ -211,25 +300,41 @@ export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redir
  */
 export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
   const o = foldOutcome(ex)
-  if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303)) return false
+  if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303))
+    return false
   const location = headerValue(ex.responseHeaders, 'location')
   if (!location || typeof ex.origin !== 'string') return false
   let origin: URL, target: URL
-  try { origin = new URL(ex.origin.trim()); target = new URL(location, origin) } catch { return false }
-  return (origin.protocol === 'http:' || origin.protocol === 'https:') && target.origin === origin.origin
+  try {
+    origin = new URL(ex.origin.trim())
+    target = new URL(location, origin)
+  } catch {
+    return false
+  }
+  return (
+    (origin.protocol === 'http:' || origin.protocol === 'https:') && target.origin === origin.origin
+  )
 }
 /** Any client-side rejection (the whole `4xx` band, typed or not). */
 export const outcomeIsClientRejection = (o: TypedOutcome): boolean =>
-  o.kind === 'unauthenticated' || o.kind === 'forbidden' || o.kind === 'not_found' || o.kind === 'refused' || o.kind === 'throttled'
-  || (o.kind === 'ambiguous' && o.band === 'client')
+  o.kind === 'unauthenticated' ||
+  o.kind === 'forbidden' ||
+  o.kind === 'not_found' ||
+  o.kind === 'refused' ||
+  o.kind === 'throttled' ||
+  (o.kind === 'ambiguous' && o.band === 'client')
 /**
  * Business-logic refusal control (single-use / limit enforcement): forbidden, conflict, well-formed validation
  * refusal, or throttling — never an anonymous 401, a not-found, a malformed-request 400, or a precondition miss.
  */
 export const outcomeIsRefusalControl = (o: TypedOutcome): boolean =>
-  o.kind === 'forbidden' || o.kind === 'throttled' || (o.kind === 'refused' && (o.refusal === 'conflict' || (o.refusal === 'validation' && o.wellFormed)))
+  o.kind === 'forbidden' ||
+  o.kind === 'throttled' ||
+  (o.kind === 'refused' &&
+    (o.refusal === 'conflict' || (o.refusal === 'validation' && o.wellFormed)))
 /** Malformed-request refusal (400): only a refusal control when the request body is identical to the transition. */
-export const outcomeIsMalformedRefusal = (o: TypedOutcome): boolean => o.kind === 'refused' && o.refusal === 'validation' && !o.wellFormed
+export const outcomeIsMalformedRefusal = (o: TypedOutcome): boolean =>
+  o.kind === 'refused' && o.refusal === 'validation' && !o.wellFormed
 /** Ablation-control denial: denied control or a well-formed state refusal (conflict / precondition / validation). */
 export const outcomeIsAblationDenial = (o: TypedOutcome): boolean =>
   outcomeIsDeniedOrNotFound(o) || (o.kind === 'refused' && o.wellFormed)
@@ -241,11 +346,17 @@ export const outcomeIsAblationDenial = (o: TypedOutcome): boolean =>
 export function outcomeHttpStatus(o: TypedOutcome): number | null {
   if (o.source !== 'envelope') return o.status
   switch (o.kind) {
-    case 'unauthenticated': return 401
-    case 'forbidden': return 403
-    case 'not_found': return 404
-    case 'refused': return 400
-    case 'error': return 500
-    default: return o.status
+    case 'unauthenticated':
+      return 401
+    case 'forbidden':
+      return 403
+    case 'not_found':
+      return 404
+    case 'refused':
+      return 400
+    case 'error':
+      return 500
+    default:
+      return o.status
   }
 }

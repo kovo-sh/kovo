@@ -40,7 +40,11 @@ export interface KernelEnvInput {
 }
 
 const KERNEL_ENV_MODES: ReadonlySet<string> = new Set(['production', 'benchmark', 'test'])
-const FORBIDDEN_METADATA_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+const FORBIDDEN_METADATA_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+])
 
 function isRecordObject(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -61,31 +65,43 @@ function freezeClock(clock: KernelClock): Readonly<KernelClock> {
 
 /** A clock frozen at `epochMs` (default 0) — the deterministic default for verdict evaluation. */
 export function fixedKernelClock(epochMs = 0): KernelClock {
-  if (typeof epochMs !== 'number' || !Number.isFinite(epochMs)) throw new TypeError('KernelClock: epochMs must be a finite number (fail-closed).')
+  if (typeof epochMs !== 'number' || !Number.isFinite(epochMs))
+    throw new TypeError('KernelClock: epochMs must be a finite number (fail-closed).')
   return Object.freeze({ now: () => epochMs })
 }
 
 /** Validate and freeze a kernel environment. Misconfiguration throws instead of falling back silently. */
 export function createKernelEnv(input: KernelEnvInput = {}): Readonly<KernelEnv> {
-  if (!isRecordObject(input)) throw new TypeError('KernelEnv: input must be an object (fail-closed).')
-  if (input.epochMs !== undefined && (typeof input.epochMs !== 'number' || !Number.isFinite(input.epochMs))) {
+  if (!isRecordObject(input))
+    throw new TypeError('KernelEnv: input must be an object (fail-closed).')
+  if (
+    input.epochMs !== undefined &&
+    (typeof input.epochMs !== 'number' || !Number.isFinite(input.epochMs))
+  ) {
     throw new TypeError('KernelEnv: epochMs must be a finite number (fail-closed).')
   }
-  if (input.clock !== undefined && (!isRecordObject(input.clock) || typeof input.clock.now !== 'function')) {
+  if (
+    input.clock !== undefined &&
+    (!isRecordObject(input.clock) || typeof input.clock.now !== 'function')
+  ) {
     throw new TypeError('KernelEnv: clock.now must be a function (fail-closed).')
   }
   const seed = input.seed ?? 'kovo-kernel'
-  if (typeof seed !== 'string' || seed.length === 0) throw new TypeError('KernelEnv: seed must be a non-empty string (fail-closed).')
+  if (typeof seed !== 'string' || seed.length === 0)
+    throw new TypeError('KernelEnv: seed must be a non-empty string (fail-closed).')
   const mode = input.mode ?? 'production'
-  if (!KERNEL_ENV_MODES.has(mode)) throw new TypeError(`KernelEnv: unknown mode "${String(mode)}" (fail-closed).`)
+  if (!KERNEL_ENV_MODES.has(mode))
+    throw new TypeError(`KernelEnv: unknown mode "${String(mode)}" (fail-closed).`)
   if (input.metadata !== undefined && !isRecordObject(input.metadata)) {
     throw new TypeError('KernelEnv: metadata must be a plain record of strings (fail-closed).')
   }
   const metadata: Record<string, string> = {}
   for (const key of Object.keys(input.metadata ?? {})) {
-    if (FORBIDDEN_METADATA_KEYS.has(key)) throw new TypeError(`KernelEnv: forbidden metadata key "${key}" (fail-closed).`)
+    if (FORBIDDEN_METADATA_KEYS.has(key))
+      throw new TypeError(`KernelEnv: forbidden metadata key "${key}" (fail-closed).`)
     const value = (input.metadata as Record<string, unknown>)[key]
-    if (typeof value !== 'string') throw new TypeError(`KernelEnv: metadata "${key}" must be a string (fail-closed).`)
+    if (typeof value !== 'string')
+      throw new TypeError(`KernelEnv: metadata "${key}" must be a string (fail-closed).`)
     metadata[key] = value
   }
   return Object.freeze({
@@ -162,7 +178,11 @@ export interface Verdict {
 }
 
 /** Pure synchronous receipt verification rule. */
-export interface ReceiptRule<TReceipt = unknown, TTranscript = unknown, TVerdict extends Verdict = Verdict> {
+export interface ReceiptRule<
+  TReceipt = unknown,
+  TTranscript = unknown,
+  TVerdict extends Verdict = Verdict,
+> {
   readonly id: string
   verify(receipt: TReceipt, transcript: TTranscript): TVerdict
 }
@@ -178,8 +198,14 @@ export interface ContractGuard<TInput = unknown> {
  * throws fail-closed when an injected handler tried to smuggle async work into the verdict core.
  */
 export function assertSynchronousVerdict<T>(value: T, label: string): T {
-  const then = value !== null && (typeof value === 'object' || typeof value === 'function') ? (value as { then?: unknown }).then : undefined
-  if (typeof then === 'function') throw new TypeError(`${label}: verdict core returned a thenable (D6=B: verdicts are pure synchronous functions of observations).`)
+  const then =
+    value !== null && (typeof value === 'object' || typeof value === 'function')
+      ? (value as { then?: unknown }).then
+      : undefined
+  if (typeof then === 'function')
+    throw new TypeError(
+      `${label}: verdict core returned a thenable (D6=B: verdicts are pure synchronous functions of observations).`,
+    )
   return value
 }
 
@@ -188,10 +214,14 @@ export function assertSynchronousVerdict<T>(value: T, label: string): T {
  * `confirmed: true`. Rejects thenables (D6=B) and anything not strictly `confirmed === true`; the witness is a
  * frozen shallow envelope, so no caller can flip it after minting. Kernel-only (`scripts/brand-registry.json`).
  */
-export function mintKernelConfirmedVerdict<T extends Verdict>(verdict: T): KernelConfirmedVerdict<T> {
+export function mintKernelConfirmedVerdict<T extends Verdict>(
+  verdict: T,
+): KernelConfirmedVerdict<T> {
   const checked = assertSynchronousVerdict(verdict, 'mintKernelConfirmedVerdict')
   if (checked === null || typeof checked !== 'object' || checked.confirmed !== true) {
-    throw new TypeError('mintKernelConfirmedVerdict: only a confirmed kernel verdict can be witnessed (fail-closed).')
+    throw new TypeError(
+      'mintKernelConfirmedVerdict: only a confirmed kernel verdict can be witnessed (fail-closed).',
+    )
   }
   const envelope: Readonly<T> = Object.freeze({ ...checked })
   return envelope as KernelConfirmedVerdict<T>
@@ -228,11 +258,15 @@ export interface TerminalOracleCatalog {
 }
 
 /** Frozen kernel facade: verdict core + terminal oracle catalog + deterministic environment. */
-export type Kernel<Core extends KernelVerdictCore = KernelVerdictCore, Registry = unknown> = Readonly<
-  Core & TerminalOracleCatalog & {
-    readonly spiVersion: typeof KERNEL_SPI_VERSION
-    readonly env: Readonly<KernelEnv>
-    /** The instance's own (sealed) terminal oracle registry. */
-    readonly terminalOracles: Registry
-  }
+export type Kernel<
+  Core extends KernelVerdictCore = KernelVerdictCore,
+  Registry = unknown,
+> = Readonly<
+  Core &
+    TerminalOracleCatalog & {
+      readonly spiVersion: typeof KERNEL_SPI_VERSION
+      readonly env: Readonly<KernelEnv>
+      /** The instance's own (sealed) terminal oracle registry. */
+      readonly terminalOracles: Registry
+    }
 >

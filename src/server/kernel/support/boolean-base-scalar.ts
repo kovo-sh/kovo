@@ -8,16 +8,23 @@ export type BooleanBaseStyle = 'numeric' | 'single_quote' | 'double_quote'
 
 const UNQUOTED_BASE_RE = /^(?:-?\d+(?:\.\d+)?|[a-z_][\w.]*)$/i
 const CLAUSE_OPERATOR_RE = /[=<>();![\]{}]|&&|\|\||--|\/\*/
-const CLAUSE_CONNECTIVE_RE = /(?:^|\s)(?:(?:where|select|from|and|or|not|in|like|order\s+by)(?:\s|$)|[+-]?[a-z_][\w.]*:\S)/i
+const CLAUSE_CONNECTIVE_RE =
+  /(?:^|\s)(?:(?:where|select|from|and|or|not|in|like|order\s+by)(?:\s|$)|[+-]?[a-z_][\w.]*:\S)/i
 
 /** Query-DSL clause reject code (any style), else null. */
 export function booleanBaseClauseRejection(baseValue: string): string | null {
   const base = baseValue.trim()
-  return CLAUSE_OPERATOR_RE.test(base) || (/\s/.test(base) && CLAUSE_CONNECTIVE_RE.test(base)) ? 'boolean_base_query_clause' : null
+  return CLAUSE_OPERATOR_RE.test(base) || (/\s/.test(base) && CLAUSE_CONNECTIVE_RE.test(base))
+    ? 'boolean_base_query_clause'
+    : null
 }
 
 /** Reject code unless `baseValue` is a scalar literal for `style`, else null. */
-export function booleanPairBaseValueRejection(baseValue: string, style: BooleanBaseStyle): string | null {
-  if (style === 'numeric' && !UNQUOTED_BASE_RE.test(baseValue.trim())) return 'boolean_base_not_numeric_literal'
+export function booleanPairBaseValueRejection(
+  baseValue: string,
+  style: BooleanBaseStyle,
+): string | null {
+  if (style === 'numeric' && !UNQUOTED_BASE_RE.test(baseValue.trim()))
+    return 'boolean_base_not_numeric_literal'
   return booleanBaseClauseRejection(baseValue)
 }

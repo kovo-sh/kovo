@@ -28,7 +28,11 @@ type PremiseBase = {
    * Operation the premise is declared for; `{x}` / `:x` template segments match exactly one plain path segment.
    * Multiplexed transports (GraphQL / JSON-RPC / Server Action / WS) also need the decoded `opId`.
    */
-  readonly target: { readonly method: string; readonly pathTemplate: string; readonly opId?: string }
+  readonly target: {
+    readonly method: string
+    readonly pathTemplate: string
+    readonly opId?: string
+  }
   /** DTO-relative field path; must equal the kernel's cleaned restricted write path. */
   readonly fieldPath: H.JsonPath
 }
@@ -142,14 +146,16 @@ const isParamSeg = (s: string): boolean =>
  */
 const plainSeg = (s: string): boolean => {
   const l = s.toLowerCase()
-  if (!l || l.includes(';') || l.includes('%2f') || l.includes('%5c') || l.includes('%00')) return false
+  if (!l || l.includes(';') || l.includes('%2f') || l.includes('%5c') || l.includes('%00'))
+    return false
   const d = l.split('%2e').join('.')
   return d !== '.' && d !== '..'
 }
 
 /** Pure segment-by-segment template match (`{x}` / `:x` = one plain non-empty segment); no regex. */
 export function templateMatches(template: string, path: string): boolean {
-  if (typeof template !== 'string' || !template.startsWith('/') || typeof path !== 'string') return false
+  if (typeof template !== 'string' || !template.startsWith('/') || typeof path !== 'string')
+    return false
   const [ts, ps] = [segOf(template), segOf(path)]
   if (ts.length !== ps.length) return false
   return ts.every((t, i) => (isParamSeg(t) ? plainSeg(ps[i]!) : t === ps[i]))
@@ -177,7 +183,8 @@ function crossTenantProven(
 ): boolean {
   const m = p.mint
   const probe = ctx.arms[3]!
-  if (!m || typeof m !== 'object' || typeof ctx.value !== 'string' || ctx.value !== m.canary) return false
+  if (!m || typeof m !== 'object' || typeof ctx.value !== 'string' || ctx.value !== m.canary)
+    return false
   // Same structural id floor as the tenancy kernel: no small ints / generic words / coerced scalars.
   if (!isValidBaselineObjectId(m.canary) || !FOREIGN_MINT_PURPOSES.has(m.purpose)) return false
   const [owner, writerTenant] = [normStr(m.ownerTenant), normStr(auth.tenant)]
@@ -204,7 +211,8 @@ function capabilityUnlockProven(
   const fp = H.fingerprint(probe!)
   if (!fp || H.fingerprint(denied) !== fp || H.fingerprint(granted) !== fp) return false
   const [dd, gd] = [decodeOp(denied), decodeOp(granted)]
-  if (dd.operationKey !== gd.operationKey || H.canonicalJson(dd.args) !== H.canonicalJson(gd.args)) return false
+  if (dd.operationKey !== gd.operationKey || H.canonicalJson(dd.args) !== H.canonicalJson(gd.args))
+    return false
   const order = [twin!.seq, denied.seq, probe!.seq, after!.seq, granted.seq]
   if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return false
   return foldStatus(denied.status).kind === 'forbidden' && H.isAccepted(granted)
@@ -226,25 +234,33 @@ export function assessMassPremise(
     return 'writer_authority_missing'
   }
   if (H.principal(ctx.arms[1]!) !== writer) return 'writer_authority_missing'
-  if (auth.privilege !== 'low_priv' && auth.privilege !== 'elevated') return 'writer_authority_missing'
+  if (auth.privilege !== 'low_priv' && auth.privilege !== 'elevated')
+    return 'writer_authority_missing'
   const p = input.restrictedFieldPremise
-  if (!p || p.hostVerified !== true || !PREMISE_KINDS.has(p.kind)) return 'restricted_premise_missing'
+  if (!p || p.hostVerified !== true || !PREMISE_KINDS.has(p.kind))
+    return 'restricted_premise_missing'
   const fp = H.cleanPath(p.fieldPath)
   if (!fp || pathKey(fp) !== pathKey(ctx.wp) || fp.at(-1) !== ctx.rp.at(-1)) {
     return 'restricted_premise_unbound'
   }
   const pt = H.targetOf(probe)
   const method = H.cleanStr(p.target?.method).toUpperCase()
-  if (!pt || method !== pt.method || !templateMatches(H.cleanStr(p.target?.pathTemplate), pt.path)) {
+  if (
+    !pt ||
+    method !== pt.method ||
+    !templateMatches(H.cleanStr(p.target?.pathTemplate), pt.path)
+  ) {
     return 'restricted_premise_unbound'
   }
   const op = decodeOp(probe)
   if (op.operationKey !== decodeOp(ctx.arms[1]!).operationKey) return 'twin_operation_mismatch'
-  if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId) return 'restricted_premise_unbound'
+  if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
+    return 'restricted_premise_unbound'
   if (ROLE_DEPENDENT.has(p.kind) && auth.privilege !== 'low_priv') {
     return 'elevated_writer_role_dependent_premise'
   }
-  if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx)) return 'cross_tenant_unproven'
+  if (p.kind === 'cross_tenant_reference' && !crossTenantProven(p, auth, ctx))
+    return 'cross_tenant_unproven'
   if (p.kind === 'capability_unlock' && !capabilityUnlockProven(p, writer, ctx)) {
     return 'capability_unlock_unproven'
   }

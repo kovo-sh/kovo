@@ -8,9 +8,21 @@
  * (or `invalid` / `not_found` / `error`), never `ok`. Pure, synchronous, zero I/O, zero dependencies,
  * static regex literals only (WS-20).
  */
-import { classifyNextActionResponse, decodeNextFlightPayload, hasMediaType, headerCI } from '../../core/http/next-flight.ts'
+import {
+  classifyNextActionResponse,
+  decodeNextFlightPayload,
+  hasMediaType,
+  headerCI,
+} from '../../core/http/next-flight.ts'
 import { isFlightMediaType, isHttpAuthDeniedStatus } from '../../core/http/next-flight.ts'
-import type { ArgSlot, CodecRequestMatch, CodecResponseDecode, ProtocolRequestView, ProtocolResponseView, SemanticOutcome } from '../operation-ir.ts'
+import type {
+  ArgSlot,
+  CodecRequestMatch,
+  CodecResponseDecode,
+  ProtocolRequestView,
+  ProtocolResponseView,
+  SemanticOutcome,
+} from '../operation-ir.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 
 const MAX_JSON_PARSE_CHARS = 262_144
@@ -19,22 +31,69 @@ const MAX_SUBSTANTIVE_DEPTH = 8
 const MAX_ERROR_JSON_DEPTH = 4
 
 export const DENIAL_CODES: ReadonlySet<string> = new Set([
-  'UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED',
-  'NOT_AUTHENTICATED', 'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED',
+  'UNAUTHENTICATED',
+  'UNAUTHORIZED',
+  'UNAUTHORISED',
+  'FORBIDDEN',
+  'ACCESS_DENIED',
+  'PERMISSION_DENIED',
+  'NOT_AUTHORIZED',
+  'NOT_AUTHENTICATED',
+  'AUTH_REQUIRED',
+  'AUTHENTICATION_REQUIRED',
+  'LOGIN_REQUIRED',
+  'INSUFFICIENT_PERMISSIONS',
+  'SESSION_EXPIRED',
 ])
-const NOT_FOUND_CODES: ReadonlySet<string> = new Set(['NOT_FOUND', 'RESOURCE_NOT_FOUND', 'NOTFOUND'])
+const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
+  'NOT_FOUND',
+  'RESOURCE_NOT_FOUND',
+  'NOTFOUND',
+])
 const INVALID_CODES: ReadonlySet<string> = new Set([
-  'BAD_USER_INPUT', 'GRAPHQL_VALIDATION_FAILED', 'GRAPHQL_PARSE_FAILED', 'BAD_REQUEST', 'PARSE_ERROR', 'VALIDATION_ERROR',
-  'VALIDATION_FAILED', 'INVALID_ARGUMENT', 'INVALID_INPUT', 'UNPROCESSABLE_CONTENT', 'UNPROCESSABLE_ENTITY', 'PERSISTED_QUERY_NOT_FOUND',
+  'BAD_USER_INPUT',
+  'GRAPHQL_VALIDATION_FAILED',
+  'GRAPHQL_PARSE_FAILED',
+  'BAD_REQUEST',
+  'PARSE_ERROR',
+  'VALIDATION_ERROR',
+  'VALIDATION_FAILED',
+  'INVALID_ARGUMENT',
+  'INVALID_INPUT',
+  'UNPROCESSABLE_CONTENT',
+  'UNPROCESSABLE_ENTITY',
+  'PERSISTED_QUERY_NOT_FOUND',
 ])
 const DENIAL_TEXT_RE =
   /\b(?:unauthori[sz]ed|forbidden|unauthenticated|not\s+(?:authori[sz]ed|authenticated|allowed|permitted)|access\s+denied|permission\s+denied|insufficient\s+(?:permissions?|privileges?|scopes?)|(?:authentication|login|sign[\s-]?in)\s+required|must\s+be\s+(?:logged|signed)\s+in|session\s+(?:expired|invalid))\b/i
-const NOT_FOUND_TEXT_RE = /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+(?:record|resource|user|item))\b/i
-const INVALID_TEXT_RE = /\b(?:validation|invalid\s+(?:input|argument|request|params?|payload)|bad\s+request|required\s+field|malformed|cannot\s+parse|syntax\s+error)\b/i
-const AUTH_REDIRECT_SEG_RE = /^(?:login|log-in|signin|sign-in|sso|oauth2?|auth|authorize|unauthorized|forbidden|session-expired)$/i
+const NOT_FOUND_TEXT_RE =
+  /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+(?:record|resource|user|item))\b/i
+const INVALID_TEXT_RE =
+  /\b(?:validation|invalid\s+(?:input|argument|request|params?|payload)|bad\s+request|required\s+field|malformed|cannot\s+parse|syntax\s+error)\b/i
+const AUTH_REDIRECT_SEG_RE =
+  /^(?:login|log-in|signin|sign-in|sso|oauth2?|auth|authorize|unauthorized|forbidden|session-expired)$/i
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
-  'status', 'statusCode', 'code', 'message', 'msg', 'error', 'errors', 'error_description', 'detail', 'details', 'reason', 'title',
-  'type', 'instance', 'success', 'ok', 'data', 'timestamp', 'path', 'requestId', 'traceId',
+  'status',
+  'statusCode',
+  'code',
+  'message',
+  'msg',
+  'error',
+  'errors',
+  'error_description',
+  'detail',
+  'details',
+  'reason',
+  'title',
+  'type',
+  'instance',
+  'success',
+  'ok',
+  'data',
+  'timestamp',
+  'path',
+  'requestId',
+  'traceId',
 ])
 const FALSY_ERROR_VALUES: readonly unknown[] = [undefined, null, false, '', 0, '0', 'false']
 
@@ -45,7 +104,11 @@ export function parseJsonLoose(text: string | undefined): unknown {
   if (typeof text !== 'string') return undefined
   const t = text.trim()
   if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS) return undefined
-  try { return JSON.parse(t) as unknown } catch { return undefined }
+  try {
+    return JSON.parse(t) as unknown
+  } catch {
+    return undefined
+  }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,10 +124,18 @@ export function isOversizedJsonText(text: string | undefined): boolean {
 
 /** Own-data-property write: a `__proto__` / `constructor` key never mutates the target's prototype. */
 export function setArg(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
 }
 
-export function assignArgs(target: Record<string, unknown>, src: Readonly<Record<string, unknown>>): void {
+export function assignArgs(
+  target: Record<string, unknown>,
+  src: Readonly<Record<string, unknown>>,
+): void {
   for (const [k, v] of Object.entries(src)) setArg(target, k, v)
 }
 
@@ -101,7 +172,11 @@ export function classifyErrorCode(code: unknown): SemanticOutcome | null {
     return null
   }
   if (typeof code !== 'string') return null
-  const norm = code.trim().replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().replace(/[\s.-]+/g, '_')
+  const norm = code
+    .trim()
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .toUpperCase()
+    .replace(/[\s.-]+/g, '_')
   if (DENIAL_CODES.has(norm)) return 'denied'
   if (NOT_FOUND_CODES.has(norm)) return 'not_found'
   if (INVALID_CODES.has(norm)) return 'invalid'
@@ -135,31 +210,59 @@ export function valueTypeOf(value: unknown): string {
 }
 
 /** Top-level record keys as typed argument slots (bounded). */
-export function slotsFromRecord(rec: Readonly<Record<string, unknown>>, location: ArgSlot['location'], prefix = ''): ArgSlot[] {
-  return Object.entries(rec).slice(0, MAX_ARG_SLOTS).map(([name, v]) => ({ name: `${prefix}${name}`, location, valueType: valueTypeOf(v) }))
+export function slotsFromRecord(
+  rec: Readonly<Record<string, unknown>>,
+  location: ArgSlot['location'],
+  prefix = '',
+): ArgSlot[] {
+  return Object.entries(rec)
+    .slice(0, MAX_ARG_SLOTS)
+    .map(([name, v]) => ({ name: `${prefix}${name}`, location, valueType: valueTypeOf(v) }))
 }
 
 /**
  * Classify one structured error object (`{ code, message, extensions: { code }, data: { code, httpStatus } }`):
  * structured codes win over status hints, which win over message phrasing; `null` when nothing is recognized.
  */
-export function classifyErrorObject(input: unknown): { outcome: SemanticOutcome; reason: string } | null {
-  if (typeof input === 'string') { const o = classifyErrorText(input); return o ? { outcome: o, reason: 'message' } : null }
+export function classifyErrorObject(
+  input: unknown,
+): { outcome: SemanticOutcome; reason: string } | null {
+  if (typeof input === 'string') {
+    const o = classifyErrorText(input)
+    return o ? { outcome: o, reason: 'message' } : null
+  }
   let err = input
   // tRPC-style `{ json: ... }` wrappers unwrap at most MAX_ERROR_JSON_DEPTH levels (never a stack-overflow RangeError).
-  for (let d = 0; isRecord(err) && isRecord(err.json); d += 1) { if (d >= MAX_ERROR_JSON_DEPTH) return null; err = err.json }
+  for (let d = 0; isRecord(err) && isRecord(err.json); d += 1) {
+    if (d >= MAX_ERROR_JSON_DEPTH) return null
+    err = err.json
+  }
   if (!isRecord(err)) return null
   const ext = isRecord(err.extensions) ? err.extensions : undefined
   const data = isRecord(err.data) ? err.data : undefined
   for (const code of [ext?.code, ext?.classification, data?.code, err.code, err.type, err.error]) {
     const o = classifyErrorCode(code)
-    if (o) return { outcome: o, reason: typeof code === 'string' ? code.trim().toUpperCase() : `code_${String(code)}` }
+    if (o)
+      return {
+        outcome: o,
+        reason: typeof code === 'string' ? code.trim().toUpperCase() : `code_${String(code)}`,
+      }
   }
-  for (const st of [data?.httpStatus, ext?.status, isRecord(ext?.http) ? (ext!.http as Record<string, unknown>).status : undefined, err.status, err.statusCode]) {
+  for (const st of [
+    data?.httpStatus,
+    ext?.status,
+    isRecord(ext?.http) ? (ext!.http as Record<string, unknown>).status : undefined,
+    err.status,
+    err.statusCode,
+  ]) {
     const o = classifyErrorCode(typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st)
     if (o) return { outcome: o, reason: `status_${String(st)}` }
   }
-  const textOutcome = classifyErrorText(err.message) ?? classifyErrorText(err.error) ?? classifyErrorText(err.detail) ?? classifyErrorText(err.reason)
+  const textOutcome =
+    classifyErrorText(err.message) ??
+    classifyErrorText(err.error) ??
+    classifyErrorText(err.detail) ??
+    classifyErrorText(err.reason)
   return textOutcome ? { outcome: textOutcome, reason: 'message' } : null
 }
 
@@ -185,7 +288,10 @@ export interface MultipartEnvelope {
 }
 
 /** Declared `boundary=` parameter, else the first `--<token>` line of a header-less body. */
-export function multipartBoundaryOf(contentType: string | undefined, body: string | undefined): string | null {
+export function multipartBoundaryOf(
+  contentType: string | undefined,
+  body: string | undefined,
+): string | null {
   return resolveBoundary(contentType, body)?.boundary ?? null
 }
 
@@ -196,9 +302,13 @@ export function multipartBoundaryOf(contentType: string | undefined, body: strin
 function headerParams(v: string): Map<string, string> | null {
   const out = new Map<string, string>()
   for (let i = v.indexOf(';'); i >= 0 && i < v.length;) {
-    let j = i + 1, val = ''
+    let j = i + 1,
+      val = ''
     while (j < v.length && v[j] !== '=' && v[j] !== ';') j += 1
-    const key = v.slice(i + 1, j).trim().toLowerCase()
+    const key = v
+      .slice(i + 1, j)
+      .trim()
+      .toLowerCase()
     if (v[j] === '=') {
       j += 1
       while (v[j] === ' ' || v[j] === '\t') j += 1
@@ -225,11 +335,21 @@ function headerParams(v: string): Map<string, string> | null {
   return out
 }
 
-function resolveBoundary(contentType: string | undefined, body: string | undefined): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
+function resolveBoundary(
+  contentType: string | undefined,
+  body: string | undefined,
+): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
   const declared = headerParams(contentType ?? '')?.get('boundary')
   if (declared && declared.length <= 200) return { boundary: declared, boundarySource: 'header' }
-  const dash = body ? body.indexOf('--') : -1, nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
-  const line = nl > dash + 2 ? body!.slice(dash + 2, nl).replace(/\r$/, '').trimEnd() : ''
+  const dash = body ? body.indexOf('--') : -1,
+    nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
+  const line =
+    nl > dash + 2
+      ? body!
+          .slice(dash + 2, nl)
+          .replace(/\r$/, '')
+          .trimEnd()
+      : ''
   return line && !line.endsWith('--') ? { boundary: line, boundarySource: 'body' } : null
 }
 
@@ -242,14 +362,18 @@ function delimiterTail(raw: string, pos: number, eol: string): number | 'close' 
 }
 
 function decodePart(chunk: string, eol: string): MultipartPart | null {
-  const crlf = chunk.indexOf('\r\n\r\n'), lf = chunk.indexOf('\n\n')
+  const crlf = chunk.indexOf('\r\n\r\n'),
+    lf = chunk.indexOf('\n\n')
   const useLf = lf >= 0 && (crlf < 0 || (eol === '\n' && lf < crlf))
-  const at = useLf ? lf : crlf, headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
+  const at = useLf ? lf : crlf,
+    headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
   if (at < 0) return null
   const rawHeaders = chunk.slice(0, at)
   let cd: Map<string, string> | null | undefined, partContentType: string | undefined
   for (const line of rawHeaders.split(/\r?\n/)) {
-    const colon = line.indexOf(':'), h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(), v = line.slice(colon + 1).trim()
+    const colon = line.indexOf(':'),
+      h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(),
+      v = line.slice(colon + 1).trim()
     if (h === 'content-type') partContentType = v
     if (h !== 'content-disposition') continue
     // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
@@ -257,10 +381,15 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
   }
   // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
   if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
-  const name = cd?.get('name') ?? null, filename = cd?.get('filename') ?? cd?.get('filename*')
+  const name = cd?.get('name') ?? null,
+    filename = cd?.get('filename') ?? cd?.get('filename*')
   return {
-    rawHeaders, headerSeparator, rawBody: chunk.slice(at + headerSeparator.length), name,
-    ...(filename !== undefined ? { filename } : {}), ...(partContentType !== undefined ? { partContentType } : {}),
+    rawHeaders,
+    headerSeparator,
+    rawBody: chunk.slice(at + headerSeparator.length),
+    name,
+    ...(filename !== undefined ? { filename } : {}),
+    ...(partContentType !== undefined ? { partContentType } : {}),
   }
 }
 
@@ -269,21 +398,32 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
  * followed by `--` or LWSP* EOL delimits; a longer `--boundaryX` line is body text, parts after the close delimiter are
  * epilogue, and a missing close delimiter or part header block makes the whole envelope `null` (never a partial field set).
  */
-export function decodeMultipartEnvelope(contentType: string | undefined, body: string | undefined): MultipartEnvelope | null {
+export function decodeMultipartEnvelope(
+  contentType: string | undefined,
+  body: string | undefined,
+): MultipartEnvelope | null {
   const b = typeof body === 'string' ? resolveBoundary(contentType, body) : null
   if (!b || typeof body !== 'string') return null
-  const marker = `--${b.boundary}`, first = body.indexOf(marker)
+  const marker = `--${b.boundary}`,
+    first = body.indexOf(marker)
   if (first < 0) return null
-  let pos = first + marker.length, p0 = pos, epilogue = ''
+  let pos = first + marker.length,
+    p0 = pos,
+    epilogue = ''
   while (body[p0] === ' ' || body[p0] === '\t') p0 += 1
-  const eol: MultipartEnvelope['eol'] = body.startsWith('\r\n', p0) ? '\r\n' : '\n', next = `${eol}${marker}`
+  const eol: MultipartEnvelope['eol'] = body.startsWith('\r\n', p0) ? '\r\n' : '\n',
+    next = `${eol}${marker}`
   const parts: MultipartPart[] = []
   for (;;) {
     const tail = delimiterTail(body, pos, eol)
-    if (tail === 'close') { epilogue = body.slice(pos + 2); break }
+    if (tail === 'close') {
+      epilogue = body.slice(pos + 2)
+      break
+    }
     if (tail < 0) return null
     let at = body.indexOf(next, tail)
-    while (at >= 0 && delimiterTail(body, at + next.length, eol) === -1) at = body.indexOf(next, at + 1)
+    while (at >= 0 && delimiterTail(body, at + next.length, eol) === -1)
+      at = body.indexOf(next, at + 1)
     const part = at < 0 ? null : decodePart(body.slice(tail, at), eol)
     if (!part) return null
     parts.push(part)
@@ -301,7 +441,12 @@ export function parseMultipartFields(
   files?: Set<string>,
 ): Array<[string, string]> | null {
   const body = req.bodyText
-  if (!hasMediaType(req.headers, 'multipart/form-data') || typeof body !== 'string' || body.length > MAX_JSON_PARSE_CHARS) return null
+  if (
+    !hasMediaType(req.headers, 'multipart/form-data') ||
+    typeof body !== 'string' ||
+    body.length > MAX_JSON_PARSE_CHARS
+  )
+    return null
   const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), body)
   if (env?.boundarySource !== 'header') return null
   const out: Array<[string, string]> = []
@@ -314,7 +459,10 @@ export function parseMultipartFields(
 }
 
 /** The sole multipart field `name` parsed as JSON (`undefined` when absent, repeated, or malformed). */
-export function multipartJsonField(req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>, name: string): unknown {
+export function multipartJsonField(
+  req: Pick<ProtocolRequestView, 'headers' | 'bodyText'>,
+  name: string,
+): unknown {
   const hits = parseMultipartFields(req)?.filter(([k]) => k === name)
   return hits?.length === 1 ? parseJsonLoose(hits[0]![1]) : undefined
 }
@@ -327,7 +475,11 @@ export function decodeFormFields(
   const fields: Record<string, unknown> = {}
   let dup = false
   for (const [k, v] of new URLSearchParams(text)) {
-    const prev = Object.hasOwn(fields, k) ? fields[k] : Object.hasOwn(query, k) ? query[k] : undefined
+    const prev = Object.hasOwn(fields, k)
+      ? fields[k]
+      : Object.hasOwn(query, k)
+        ? query[k]
+        : undefined
     if (prev !== undefined) dup = true
     setArg(fields, k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v])
   }
@@ -338,35 +490,61 @@ export function decodeFormFields(
 export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   const argSlots: ArgSlot[] = []
   const args: Record<string, unknown> = {}
-  req.pathTemplate.split('/').filter(Boolean).forEach((seg, i) => {
-    if (seg === ':id') argSlots.push({ name: `path[${i}]`, location: 'path', valueType: 'string' })
-  })
+  req.pathTemplate
+    .split('/')
+    .filter(Boolean)
+    .forEach((seg, i) => {
+      if (seg === ':id')
+        argSlots.push({ name: `path[${i}]`, location: 'path', valueType: 'string' })
+    })
   assignArgs(args, req.query)
   argSlots.push(...slotsFromRecord(req.query, 'query'))
   if (isRecord(req.bodyJson)) {
     assignArgs(args, req.bodyJson)
     argSlots.push(...slotsFromRecord(req.bodyJson, 'body'))
-  } else if (typeof req.bodyText === 'string' && hasMediaType(req.headers, 'application/x-www-form-urlencoded')) {
+  } else if (
+    typeof req.bodyText === 'string' &&
+    hasMediaType(req.headers, 'application/x-www-form-urlencoded')
+  ) {
     const { fields } = decodeFormFields(req.bodyText, req.query)
     assignArgs(args, fields)
     argSlots.push(...slotsFromRecord(fields, 'body'))
   } else {
     // Multipart parts are body leaves (as form fields); `filename=` parts are typed `file`.
-    const files = new Set<string>(), parts = parseMultipartFields(req, files)
+    const files = new Set<string>(),
+      parts = parseMultipartFields(req, files)
     const { fields } = decodeFormFields(parts ?? [], req.query)
     assignArgs(args, fields)
-    argSlots.push(...slotsFromRecord(fields, 'body').map(s => (files.has(s.name) ? { ...s, valueType: 'file' } : s)))
+    argSlots.push(
+      ...slotsFromRecord(fields, 'body').map(s =>
+        files.has(s.name) ? { ...s, valueType: 'file' } : s,
+      ),
+    )
   }
   const isReadOperation = isReplaySafeReadMethod(req.method)
-  return { opId: `${req.method} ${req.pathTemplate}`, isReadOperation, args, argSlots: argSlots.slice(0, MAX_ARG_SLOTS) }
+  return {
+    opId: `${req.method} ${req.pathTemplate}`,
+    isReadOperation,
+    args,
+    argSlots: argSlots.slice(0, MAX_ARG_SLOTS),
+  }
 }
 
 /** Any whole path segment (percent-decoded; `;matrix` params, `.php`-style extensions stripped; `_` read as `-`) is an auth page. */
 function authPath(path: string): boolean {
   return path.split('/').some(raw => {
     let s = raw
-    try { s = decodeURIComponent(raw) } catch { /* keep the raw segment */ }
-    return AUTH_REDIRECT_SEG_RE.test((s.split(';')[0] ?? '').trim().replace(/\.[a-z0-9]{1,5}$/i, '').replace(/_/g, '-'))
+    try {
+      s = decodeURIComponent(raw)
+    } catch {
+      /* keep the raw segment */
+    }
+    return AUTH_REDIRECT_SEG_RE.test(
+      (s.split(';')[0] ?? '')
+        .trim()
+        .replace(/\.[a-z0-9]{1,5}$/i, '')
+        .replace(/_/g, '-'),
+    )
   })
 }
 
@@ -377,7 +555,10 @@ export function isAuthRedirect(location: string): boolean {
   const hashAt = noOrigin.indexOf('#')
   const frag = hashAt >= 0 ? noOrigin.slice(hashAt + 1).replace(/^!/, '') : ''
   const main = hashAt >= 0 ? noOrigin.slice(0, hashAt) : noOrigin
-  return authPath(main.split('?')[0] ?? '') || (frag.startsWith('/') && authPath(frag.split('?')[0] ?? ''))
+  return (
+    authPath(main.split('?')[0] ?? '') ||
+    (frag.startsWith('/') && authPath(frag.split('?')[0] ?? ''))
+  )
 }
 
 /**
@@ -389,33 +570,63 @@ function isErrorEnvelope(json: Record<string, unknown>): boolean {
   if (!FALSY_ERROR_VALUES.includes(json.error)) return true
   // A non-envelope key breaks bareness only when it carries payload (`{ code: 403, message, result: null }` stays bare).
   const bare = Object.entries(json).every(([k, v]) => ENVELOPE_KEYS.has(k) || !isSubstantive(v))
-  if (Array.isArray(json.errors) && json.errors.length > 0) return bare || json.errors.some(e => classifyErrorObject(e) !== null)
+  if (Array.isArray(json.errors) && json.errors.length > 0)
+    return bare || json.errors.some(e => classifyErrorObject(e) !== null)
   if (!bare) return false
-  if ((typeof json.status === 'number' && json.status >= 400) || (typeof json.statusCode === 'number' && json.statusCode >= 400)) return true
-  if (typeof json.status === 'string' && /^(?:error|fail(?:ed|ure)?|denied|unauthori[sz]ed|forbidden)$/i.test(json.status)) return true
-  return !isSubstantive(json.data) && (classifyErrorCode(json.code) ?? classifyErrorText(json.message ?? json.msg)) !== null
+  if (
+    (typeof json.status === 'number' && json.status >= 400) ||
+    (typeof json.statusCode === 'number' && json.statusCode >= 400)
+  )
+    return true
+  if (
+    typeof json.status === 'string' &&
+    /^(?:error|fail(?:ed|ure)?|denied|unauthori[sz]ed|forbidden)$/i.test(json.status)
+  )
+    return true
+  return (
+    !isSubstantive(json.data) &&
+    (classifyErrorCode(json.code) ?? classifyErrorText(json.message ?? json.msg)) !== null
+  )
 }
 
 /** Worst classification over error objects (`error` when none is recognized); shared by the REST and WebSocket codecs. */
-export function worstErrorHit(errs: readonly unknown[]): { outcome: SemanticOutcome; reason?: string } {
-  const hits = errs.map(e => classifyErrorObject(e)).filter((h): h is { outcome: SemanticOutcome; reason: string } => h !== null)
+export function worstErrorHit(errs: readonly unknown[]): {
+  outcome: SemanticOutcome
+  reason?: string
+} {
+  const hits = errs
+    .map(e => classifyErrorObject(e))
+    .filter((h): h is { outcome: SemanticOutcome; reason: string } => h !== null)
   if (hits.length === 0) return { outcome: 'error' }
   const outcome = worstOutcome(hits.map(h => h.outcome))
   return { outcome, reason: hits.find(h => h.outcome === outcome)!.reason }
 }
 
 /** Classify a 2xx JSON error envelope (`null` when `json` is not one). */
-export function classifyErrorEnvelope(json: unknown): { outcome: SemanticOutcome; reason?: string } | null {
-  return isRecord(json) && isErrorEnvelope(json) ? worstErrorHit([json, json.error, ...(Array.isArray(json.errors) ? json.errors : [])]) : null
+export function classifyErrorEnvelope(
+  json: unknown,
+): { outcome: SemanticOutcome; reason?: string } | null {
+  return isRecord(json) && isErrorEnvelope(json)
+    ? worstErrorHit([json, json.error, ...(Array.isArray(json.errors) ? json.errors : [])])
+    : null
 }
 
 /** 2xx RSC Flight body via the Flight classifier: auth digests / login redirects deny, error rows never `ok`. */
 function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
-  const cls = classifyNextActionResponse({ status: res.status, headers: res.headers, body: res.bodyText ?? null })
-  if (cls === 'auth_redirect' || cls === 'rsc_auth_denial') return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
+  const cls = classifyNextActionResponse({
+    status: res.status,
+    headers: res.headers,
+    body: res.bodyText ?? null,
+  })
+  if (cls === 'auth_redirect' || cls === 'rsc_auth_denial')
+    return { outcome: 'denied', denialReason: cls, hasSubstantiveData: false }
   if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
   const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: `$L` refs stay raw
-  return { outcome: 'ok', hasSubstantiveData: isSubstantive(data), ...(data !== undefined ? { dataPayload: data } : {}) }
+  return {
+    outcome: 'ok',
+    hasSubstantiveData: isSubstantive(data),
+    ...(data !== undefined ? { dataPayload: data } : {}),
+  }
 }
 
 /** REST response: status mapping, auth-redirect 3xx -> `denied`, and fail-closed 2xx denial-shaped envelopes. */
@@ -423,17 +634,30 @@ export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDeco
   const status = res.status
   if (status >= 300 && status < 400) {
     const loc = headerCI(res.headers, 'location')
-    return loc && isAuthRedirect(loc) ? { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false } : { outcome: 'ok', hasSubstantiveData: false }
+    return loc && isAuthRedirect(loc)
+      ? { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
+      : { outcome: 'ok', hasSubstantiveData: false }
   }
   const json = res.json
   if (status < 200 || status >= 300) {
     const base = outcomeFromHttpStatus(status)
-    return { outcome: base, ...(base === 'denied' ? { denialReason: `http_${status}` } : {}), hasSubstantiveData: false }
+    return {
+      outcome: base,
+      ...(base === 'denied' ? { denialReason: `http_${status}` } : {}),
+      hasSubstantiveData: false,
+    }
   }
   if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
-  if (json === undefined && isOversizedJsonText(res.bodyText)) return { outcome: 'error', hasSubstantiveData: false }
+  if (json === undefined && isOversizedJsonText(res.bodyText))
+    return { outcome: 'error', hasSubstantiveData: false }
   const env = classifyErrorEnvelope(json)
-  if (env) return { outcome: env.outcome, ...(env.outcome === 'denied' ? { denialReason: env.reason ?? 'envelope' } : {}), hasSubstantiveData: false }
-  const hasSubstantiveData = json !== undefined ? isSubstantive(json) : (res.bodyText ?? '').trim().length > 0
+  if (env)
+    return {
+      outcome: env.outcome,
+      ...(env.outcome === 'denied' ? { denialReason: env.reason ?? 'envelope' } : {}),
+      hasSubstantiveData: false,
+    }
+  const hasSubstantiveData =
+    json !== undefined ? isSubstantive(json) : (res.bodyText ?? '').trim().length > 0
   return { outcome: 'ok', hasSubstantiveData, ...(json !== undefined ? { dataPayload: json } : {}) }
 }

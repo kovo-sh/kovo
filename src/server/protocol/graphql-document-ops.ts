@@ -5,13 +5,25 @@ import { isRecord, parseJsonLoose } from './codecs/rest.ts'
 /** Every operation parses as a `query`, and a named operation must exist. */
 function docIsRead(query: string, name: string | null): boolean {
   const doc = parseGraphqlDocument(query)
-  return !!doc && doc.ops.length > 0 && doc.ops.every(op => op.kind === 'query') && (name === null || doc.ops.some(op => op.name === name))
+  return (
+    !!doc &&
+    doc.ops.length > 0 &&
+    doc.ops.every(op => op.kind === 'query') &&
+    (name === null || doc.ops.some(op => op.name === name))
+  )
 }
 
 function envIsRead(env: unknown): boolean {
-  if (!isRecord(env) || env.mutation !== undefined || env.subscription !== undefined || typeof env.query !== 'string') return false
+  if (
+    !isRecord(env) ||
+    env.mutation !== undefined ||
+    env.subscription !== undefined ||
+    typeof env.query !== 'string'
+  )
+    return false
   const { operationName: name, variables } = env
-  if ((name != null && typeof name !== 'string') || (variables != null && !isRecord(variables))) return false
+  if ((name != null && typeof name !== 'string') || (variables != null && !isRecord(variables)))
+    return false
   return docIsRead(env.query, typeof name === 'string' && name ? name : null)
 }
 
@@ -21,7 +33,8 @@ export function isReadOnlyGraphqlPayload(payload: unknown): boolean {
   if (typeof value === 'string') {
     value = parseJsonLoose(value)
     // A selection set never opens with a string or list token: such text is a malformed JSON envelope.
-    if (value === undefined) return !/^\s*(?:\[|\{\s*")/.test(payload as string) && docIsRead(payload as string, null)
+    if (value === undefined)
+      return !/^\s*(?:\[|\{\s*")/.test(payload as string) && docIsRead(payload as string, null)
   }
   return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
 }

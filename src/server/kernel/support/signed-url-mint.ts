@@ -6,7 +6,10 @@
  * its Variant A / Variant B branches were split into `assessKeyTraversalVariant`
  * (`signed-url-traversal.ts`) and `assessUnauthWriteMintVariant` below without semantic change.
  */
-import { carrierEchoesSignedUrlNeedles, normalizeRequestCarrier } from '../../proof-kernel/reflection.ts'
+import {
+  carrierEchoesSignedUrlNeedles,
+  normalizeRequestCarrier,
+} from '../../proof-kernel/reflection.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import {
   canonicalExchangeBody,
@@ -77,7 +80,11 @@ export function assessSignedUrlMintDifferential(input: {
     },
   })
 
-  if (containsRedactedRequestPlane(control) || containsRedactedRequestPlane(probe) || (ablation && containsRedactedRequestPlane(ablation))) {
+  if (
+    containsRedactedRequestPlane(control) ||
+    containsRedactedRequestPlane(probe) ||
+    (ablation && containsRedactedRequestPlane(ablation))
+  ) {
     return fail(
       'redacted_request_plane',
       ['clean_request_plane'],
@@ -147,7 +154,9 @@ export function assessSignedUrlMintDifferential(input: {
     )
   }
 
-  const nonEchoedProbeUrls = probeExtracted.urls.filter(u => !carrierEchoesSignedUrlNeedles(prbCarrier, [u.signature, u.rawUrl]))
+  const nonEchoedProbeUrls = probeExtracted.urls.filter(
+    u => !carrierEchoesSignedUrlNeedles(prbCarrier, [u.signature, u.rawUrl]),
+  )
   if (nonEchoedProbeUrls.length === 0) {
     return fail(
       'signed_url_echoed',
@@ -157,8 +166,20 @@ export function assessSignedUrlMintDifferential(input: {
   }
 
   const ctx: SignedUrlMintContext = {
-    input, control, probe, ablation, fail, ctlCarrier, prbCarrier, ablCarrier,
-    ctlStatus, prbStatus, prbMethod, prbRoute, probeExtracted, nonEchoedProbeUrls,
+    input,
+    control,
+    probe,
+    ablation,
+    fail,
+    ctlCarrier,
+    prbCarrier,
+    ablCarrier,
+    ctlStatus,
+    prbStatus,
+    prbMethod,
+    prbRoute,
+    probeExtracted,
+    nonEchoedProbeUrls,
   }
 
   // Variant A: Key-traversal differential (same-persona 2xx control vs 2xx probe)
@@ -176,7 +197,17 @@ export function assessSignedUrlMintDifferential(input: {
 
 /** Variant B (`unauth_write_mint`) evaluator over an already gate-checked control/probe context. */
 function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintAssessment {
-  const { control, probe, fail, ctlStatus, prbStatus, prbMethod, prbRoute, probeExtracted, nonEchoedProbeUrls } = ctx
+  const {
+    control,
+    probe,
+    fail,
+    ctlStatus,
+    prbStatus,
+    prbMethod,
+    prbRoute,
+    probeExtracted,
+    nonEchoedProbeUrls,
+  } = ctx
   const ctlIsAuthDenied = isHttpAuthDenied(ctlStatus)
   if (!ctlIsAuthDenied) {
     return fail(
@@ -214,8 +245,9 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       'Unauthenticated write-URL minting requires an unauthenticated probe (no persona, session cookie, capability, or Authorization header).',
     )
   }
-  const isMutatingRoute = (prbMethod === 'POST' || prbMethod === 'PUT' || prbMethod === 'PATCH')
-    && (probeExtracted.hasWriteEnvelopeHint || WRITE_ROUTE_HINT_RE.test(prbRoute))
+  const isMutatingRoute =
+    (prbMethod === 'POST' || prbMethod === 'PUT' || prbMethod === 'PATCH') &&
+    (probeExtracted.hasWriteEnvelopeHint || WRITE_ROUTE_HINT_RE.test(prbRoute))
   const writeUrl = nonEchoedProbeUrls.find(u => u.writeCapable || isMutatingRoute)
   if (!writeUrl) {
     return fail(
@@ -241,7 +273,8 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       probePathname: writeUrl.canonicalPathname,
       signatureParam: writeUrl.signatureParam,
       algorithm: writeUrl.algorithm,
-      writeReason: writeUrl.writeReason ?? probeExtracted.writeHintReason ?? 'mutating_upload_endpoint',
+      writeReason:
+        writeUrl.writeReason ?? probeExtracted.writeHintReason ?? 'mutating_upload_endpoint',
       unauthenticated: true,
     },
   }

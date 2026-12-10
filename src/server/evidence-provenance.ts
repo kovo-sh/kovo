@@ -33,10 +33,14 @@ export type HostObserved<T> = Readonly<T> & { readonly [HOST_OBSERVED_BRAND]: 'h
 export type HostMinted<T> = Readonly<T> & { readonly [HOST_MINTED_BRAND]: 'host_minted' }
 
 /** Untrusted selector/pointer chosen by the worker (must be bound to host facts). */
-export type WorkerSelected<T> = Readonly<T> & { readonly [WORKER_SELECTED_BRAND]: 'worker_selected' }
+export type WorkerSelected<T> = Readonly<T> & {
+  readonly [WORKER_SELECTED_BRAND]: 'worker_selected'
+}
 
 /** Untrusted free-text claim or summary authored by the worker (diagnostic display only). */
-export type WorkerAsserted<T> = Readonly<T> & { readonly [WORKER_ASSERTED_BRAND]: 'worker_asserted' }
+export type WorkerAsserted<T> = Readonly<T> & {
+  readonly [WORKER_ASSERTED_BRAND]: 'worker_asserted'
+}
 
 /** Provenance of an exchange's `ImpactStep['arm']` classification (`R3-16`). */
 export type ArmProvenance = 'host_assigned' | 'worker_selected'
@@ -64,9 +68,18 @@ const HOST_MAC_HEX_RE = /^[0-9a-f]{64}$/i
  * Checked kernel constructor for a host-minted, HMAC-SHA256-sealed stamp (`nonce-ledger.ts`). Rejects any value
  * without a 64-hex `mac` (fail-closed) and freezes it, so a host-minted stamp is never an unchecked cast.
  */
-export function sealHostMintedMacStamp<T extends { readonly mac: string }>(stamp: T): HostMinted<T> {
-  if (stamp === null || typeof stamp !== 'object' || typeof stamp.mac !== 'string' || !HOST_MAC_HEX_RE.test(stamp.mac)) {
-    throw new TypeError('sealHostMintedMacStamp: host-minted stamp requires a 64-hex HMAC seal (fail-closed).')
+export function sealHostMintedMacStamp<T extends { readonly mac: string }>(
+  stamp: T,
+): HostMinted<T> {
+  if (
+    stamp === null ||
+    typeof stamp !== 'object' ||
+    typeof stamp.mac !== 'string' ||
+    !HOST_MAC_HEX_RE.test(stamp.mac)
+  ) {
+    throw new TypeError(
+      'sealHostMintedMacStamp: host-minted stamp requires a 64-hex HMAC seal (fail-closed).',
+    )
   }
   return asHostMinted(Object.isFrozen(stamp) ? stamp : Object.freeze({ ...stamp }))
 }
@@ -156,12 +169,13 @@ export function sanitizeReceiptByAllowlist(
   const cleanTarget: ProofReceipt['target'] = {
     origin: receipt.target.origin,
     ...(receipt.target.method !== undefined ? { method: receipt.target.method } : {}),
-    ...(receipt.target.pathAndQuery !== undefined ? { pathAndQuery: receipt.target.pathAndQuery } : {}),
+    ...(receipt.target.pathAndQuery !== undefined
+      ? { pathAndQuery: receipt.target.pathAndQuery }
+      : {}),
     ...(receipt.target.param !== undefined ? { param: receipt.target.param } : {}),
   }
-  const cleanEvents = trustedOracleEvents && trustedOracleEvents.length > 0
-    ? [...trustedOracleEvents]
-    : undefined
+  const cleanEvents =
+    trustedOracleEvents && trustedOracleEvents.length > 0 ? [...trustedOracleEvents] : undefined
   const out: ProofReceipt = {
     vulnClass: receipt.vulnClass,
     target: cleanTarget,
@@ -188,7 +202,9 @@ export function buildHostSanitizedReceipt(
   const target: HostSanitizedTarget = Object.freeze({
     origin: asWorkerSelected(plain.target.origin),
     ...(plain.target.method !== undefined ? { method: asWorkerSelected(plain.target.method) } : {}),
-    ...(plain.target.pathAndQuery !== undefined ? { pathAndQuery: asWorkerSelected(plain.target.pathAndQuery) } : {}),
+    ...(plain.target.pathAndQuery !== undefined
+      ? { pathAndQuery: asWorkerSelected(plain.target.pathAndQuery) }
+      : {}),
     ...(plain.target.param !== undefined ? { param: asWorkerSelected(plain.target.param) } : {}),
   })
   return Object.freeze({
@@ -198,7 +214,9 @@ export function buildHostSanitizedReceipt(
     oobEventIds: asWorkerSelected(Object.freeze([...plain.oobEventIds])),
     browserTraceIds: asWorkerSelected(Object.freeze([...plain.browserTraceIds])),
     claimedDelta: asWorkerAsserted(plain.claimedDelta),
-    ...(plain.oracleEvents ? { oracleEvents: asHostObserved(Object.freeze([...plain.oracleEvents])) } : {}),
+    ...(plain.oracleEvents
+      ? { oracleEvents: asHostObserved(Object.freeze([...plain.oracleEvents])) }
+      : {}),
   })
 }
 
@@ -223,20 +241,27 @@ export function constructHostEvidence(input: ConstructHostEvidenceInput): HostEv
     entries: asHostObserved(Object.freeze([...(input.transcript.entries ?? [])])),
     oobEvents: asHostObserved(Object.freeze([...(input.transcript.oobEvents ?? [])])),
     browserTraces: asHostObserved(Object.freeze([...(input.transcript.browserTraces ?? [])])),
-    ...(input.transcript.oobSigningKey ? { oobSigningKey: asHostMinted(input.transcript.oobSigningKey) } : {}),
+    ...(input.transcript.oobSigningKey
+      ? { oobSigningKey: asHostMinted(input.transcript.oobSigningKey) }
+      : {}),
     ...(input.runId ? { runId: asHostMinted(input.runId) } : {}),
   }
-  Object.defineProperty(view, HOST_EVIDENCE_SEAL_SYM, { value: true, enumerable: false, writable: false, configurable: false })
+  Object.defineProperty(view, HOST_EVIDENCE_SEAL_SYM, {
+    value: true,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  })
   return Object.freeze(view) as unknown as HostEvidence
 }
 
 /** Runtime verification that `value` is a genuine sealed `HostEvidence` (rejects casts and `{ ...genuine }` clones). */
 export function isHostEvidence(value: unknown): value is HostEvidence {
   return Boolean(
-    value
-    && typeof value === 'object'
-    && Object.prototype.hasOwnProperty.call(value, HOST_EVIDENCE_SEAL_SYM)
-    && (value as Record<symbol, unknown>)[HOST_EVIDENCE_SEAL_SYM] === true,
+    value &&
+    typeof value === 'object' &&
+    Object.prototype.hasOwnProperty.call(value, HOST_EVIDENCE_SEAL_SYM) &&
+    (value as Record<symbol, unknown>)[HOST_EVIDENCE_SEAL_SYM] === true,
   )
 }
 
@@ -253,20 +278,44 @@ export const HOST_DISCLOSURE_SECRET_PATTERNS: readonly string[] = Object.freeze(
   HOST_DISCLOSURE_SECRET_REGEXES.map(re => re.source),
 )
 
-const ADMIN_FUNCTION_SURFACE_RE = /\/(?:admin|manage|staff|internal|system|superuser|operator|roles?|permissions?|grants?|impersonat)\b/i
-const HOST_ROLE_RANK: Readonly<Record<string, number>> = { viewer: 1, member: 2, admin: 3, owner: 4 }
+const ADMIN_FUNCTION_SURFACE_RE =
+  /\/(?:admin|manage|staff|internal|system|superuser|operator|roles?|permissions?|grants?|impersonat)\b/i
+const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
+  viewer: 1,
+  member: 2,
+  admin: 3,
+  owner: 4,
+}
 
 /** Host-derived cross-tenant deletion target tenant from pre-2xx + post-404/410 control readbacks (zero worker scalars). */
-export function deriveHostObservedDeletionTenant(steps: readonly ImpactStep[], mutatingProbe: ImpactStep | undefined): string | null {
+export function deriveHostObservedDeletionTenant(
+  steps: readonly ImpactStep[],
+  mutatingProbe: ImpactStep | undefined,
+): string | null {
   if (!mutatingProbe || mutatingProbe.method.toUpperCase() !== 'DELETE') return null
   const probeTenant = mutatingProbe.actor.tenant?.trim().toLowerCase() ?? null
   if (!probeTenant) return null
   const probeIdx = steps.indexOf(mutatingProbe)
   if (probeIdx < 0) return null
-  const afterTombstone = steps.slice(probeIdx + 1).find(s => s.arm === 'control' && (s.status === 404 || s.status === 410) && s.actor.tenant && s.actor.tenant.trim().toLowerCase() !== probeTenant)
+  const afterTombstone = steps
+    .slice(probeIdx + 1)
+    .find(
+      s =>
+        s.arm === 'control' &&
+        (s.status === 404 || s.status === 410) &&
+        s.actor.tenant &&
+        s.actor.tenant.trim().toLowerCase() !== probeTenant,
+    )
   const foreignTenant = afterTombstone?.actor.tenant?.trim().toLowerCase() ?? null
   if (!foreignTenant) return null
-  const hasBefore = steps.slice(0, probeIdx).some(s => s.arm === 'control' && is2xxStep(s.status) && s.actor.tenant?.trim().toLowerCase() === foreignTenant)
+  const hasBefore = steps
+    .slice(0, probeIdx)
+    .some(
+      s =>
+        s.arm === 'control' &&
+        is2xxStep(s.status) &&
+        s.actor.tenant?.trim().toLowerCase() === foreignTenant,
+    )
   return hasBefore ? foreignTenant : null
 }
 
@@ -288,38 +337,57 @@ export function deriveHostObservedRequiredRole(
   mutatingProbe: ImpactStep | undefined,
   routeOfStep: (step: ImpactStep) => string,
 ): RoleName | null {
-  if (mutatingProbe && mutatingProbe.method.toUpperCase() === 'DELETE' && ADMIN_FUNCTION_SURFACE_RE.test(mutatingProbe.route ?? mutatingProbe.pathAndQuery ?? '')) {
+  if (
+    mutatingProbe &&
+    mutatingProbe.method.toUpperCase() === 'DELETE' &&
+    ADMIN_FUNCTION_SURFACE_RE.test(mutatingProbe.route ?? mutatingProbe.pathAndQuery ?? '')
+  ) {
     const probeRank = HOST_ROLE_RANK[(mutatingProbe.actor.role ?? '').toLowerCase()] ?? 0
     const probeIdx = steps.indexOf(mutatingProbe)
-    const hasPreRead = probeIdx > 0 && steps.slice(0, probeIdx).some(s => s.method.toUpperCase() === 'GET' && is2xxStep(s.status))
-    const hasTombstone = probeIdx >= 0 && steps.slice(probeIdx + 1).some(s => s.method.toUpperCase() === 'GET' && (s.status === 404 || s.status === 410))
+    const hasPreRead =
+      probeIdx > 0 &&
+      steps.slice(0, probeIdx).some(s => s.method.toUpperCase() === 'GET' && is2xxStep(s.status))
+    const hasTombstone =
+      probeIdx >= 0 &&
+      steps
+        .slice(probeIdx + 1)
+        .some(s => s.method.toUpperCase() === 'GET' && (s.status === 404 || s.status === 410))
     if (probeRank > 0 && hasPreRead && hasTombstone) {
       let bestRole: RoleName | null = null
       let bestRank = probeRank
       for (const s of steps) {
         const r = (s.actor.role ?? '').toLowerCase()
         const rank = HOST_ROLE_RANK[r] ?? 0
-        if (rank > bestRank) { bestRank = rank; bestRole = r as RoleName }
+        if (rank > bestRank) {
+          bestRank = rank
+          bestRole = r as RoleName
+        }
       }
       if (bestRole) return bestRole
     }
   }
   if (impactClass === 'disclosure' && !mutatingProbe) {
-    const okProbes = steps.filter(s => s.arm === 'probe' && is2xxStep(s.status) && s.actor.handle !== null)
+    const okProbes = steps.filter(
+      s => s.arm === 'probe' && is2xxStep(s.status) && s.actor.handle !== null,
+    )
     const controls = steps.filter(s => s.arm === 'control')
-    const textOf = (s: ImpactStep) => typeof s.body === 'string' ? s.body : s.json !== undefined ? JSON.stringify(s.json) : ''
+    const textOf = (s: ImpactStep) =>
+      typeof s.body === 'string' ? s.body : s.json !== undefined ? JSON.stringify(s.json) : ''
     for (const p of okProbes) {
       const pRank = HOST_ROLE_RANK[(p.actor.role ?? '').toLowerCase()] ?? 0
       if (pRank <= 0) continue
       const matched = HOST_DISCLOSURE_SECRET_REGEXES.filter(re => re.test(textOf(p)))
       if (matched.length === 0) continue
       const pRoute = routeOfStep(p)
-      const higherSameRouteCtrl = controls.find(c =>
-        is2xxStep(c.status) && routeOfStep(c) === pRoute &&
-        (HOST_ROLE_RANK[(c.actor.role ?? '').toLowerCase()] ?? 0) > pRank &&
-        matched.every(re => !re.test(textOf(c))),
+      const higherSameRouteCtrl = controls.find(
+        c =>
+          is2xxStep(c.status) &&
+          routeOfStep(c) === pRoute &&
+          (HOST_ROLE_RANK[(c.actor.role ?? '').toLowerCase()] ?? 0) > pRank &&
+          matched.every(re => !re.test(textOf(c))),
       )
-      if (higherSameRouteCtrl?.actor.role) return higherSameRouteCtrl.actor.role.toLowerCase() as RoleName
+      if (higherSameRouteCtrl?.actor.role)
+        return higherSameRouteCtrl.actor.role.toLowerCase() as RoleName
     }
   }
   return null

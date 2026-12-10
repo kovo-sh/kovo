@@ -7,7 +7,8 @@
 const MAX_VALUE_DEPTH = 16
 
 const norm = (v: string): string => v.trim().toLowerCase()
-const isRec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 /** Case-folded string / number leaves of `node` (depth-bounded) added to `out`. */
 export function collectLeaves(node: unknown, out = new Set<string>(), depth = 0): Set<string> {

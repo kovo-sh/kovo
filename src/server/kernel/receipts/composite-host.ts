@@ -14,9 +14,16 @@
  *
  * Synchronous and side-effect free: value imports are limited to other confirmation-kernel modules.
  */
-import type { CompositeProofReceipt, CompositeReceiptVerification } from '../../composite-receipt.ts'
+import type {
+  CompositeProofReceipt,
+  CompositeReceiptVerification,
+} from '../../composite-receipt.ts'
 import { resolveCompositeTerminalExchange as resolveCanonicalCompositeTerminalExchange } from '../../composite-terminal.ts'
-import { evaluateProofPromotion, resolveProofChainShape, type VerifiedProofTerminal } from '../../oracle-spec.ts'
+import {
+  evaluateProofPromotion,
+  resolveProofChainShape,
+  type VerifiedProofTerminal,
+} from '../../oracle-spec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import { normalizeExchangeOrigin } from '../../v8-oracle-families.ts'
 
@@ -71,16 +78,20 @@ export function resolveCompositeTerminalExchange(
 export function inspectCompositeHostOrigin(
   receipt: CompositeProofReceipt,
   exchangeById: ReadonlyMap<string, HostRecordedExchangeView>,
-): { ok: true; origin: string; terminalExchange: HostRecordedExchangeView } | { ok: false; reason: string } {
-  const terminalHop = receipt.hops.find(h => h.hopId === receipt.terminalImpact?.terminalHopId)
-    ?? receipt.hops[receipt.hops.length - 1]
+):
+  | { ok: true; origin: string; terminalExchange: HostRecordedExchangeView }
+  | { ok: false; reason: string } {
+  const terminalHop =
+    receipt.hops.find(h => h.hopId === receipt.terminalImpact?.terminalHopId) ??
+    receipt.hops[receipt.hops.length - 1]
   const terminalExchange = resolveCompositeTerminalExchange(receipt, exchangeById)
   const signedOrigin = terminalExchange?.origin?.trim() ?? ''
   const normalizedSigned = signedOrigin ? signedOriginKey(signedOrigin) : ''
   if (!terminalExchange || !normalizedSigned) {
     return {
       ok: false,
-      reason: 'CompositeProofReceipt is missing a host-signed terminal exchange with a valid origin.',
+      reason:
+        'CompositeProofReceipt is missing a host-signed terminal exchange with a valid origin.',
     }
   }
   const declaredTerminalOrigin = terminalHop?.target?.origin?.trim() ?? ''
@@ -90,10 +101,20 @@ export function inspectCompositeHostOrigin(
       reason: `CompositeProofReceipt terminal hop "${terminalHop?.hopId ?? 'terminal'}" declared origin "${declaredTerminalOrigin}" disagrees with host-signed terminal exchange "${terminalExchange.exchangeId}" origin "${signedOrigin}".`,
     }
   }
-  if (terminalHop && receipt.terminalImpact?.terminalExchangeId && terminalHop.exchangeIds.length > 1) {
-    const citedTerm = terminalHop.exchangeIds.map(id => exchangeById.get(id)).filter((ex): ex is HostRecordedExchangeView => Boolean(ex))
+  if (
+    terminalHop &&
+    receipt.terminalImpact?.terminalExchangeId &&
+    terminalHop.exchangeIds.length > 1
+  ) {
+    const citedTerm = terminalHop.exchangeIds
+      .map(id => exchangeById.get(id))
+      .filter((ex): ex is HostRecordedExchangeView => Boolean(ex))
     const termWithOrigin = citedTerm.filter(ex => ex.origin.trim())
-    if (citedTerm.length > 0 && (termWithOrigin.length !== citedTerm.length || !termWithOrigin.every(ex => signedOriginKey(ex.origin) === normalizedSigned))) {
+    if (
+      citedTerm.length > 0 &&
+      (termWithOrigin.length !== citedTerm.length ||
+        !termWithOrigin.every(ex => signedOriginKey(ex.origin) === normalizedSigned))
+    ) {
       return {
         ok: false,
         reason: `CompositeProofReceipt terminal hop "${terminalHop.hopId}" cites mixed-origin or missing-origin exchanges against host-signed terminal exchange "${terminalExchange.exchangeId}" origin "${signedOrigin}".`,
@@ -109,7 +130,12 @@ export function inspectCompositeHostOrigin(
       .filter((ex): ex is HostRecordedExchangeView => Boolean(ex))
     const withOrigin = cited.filter(ex => ex.origin.trim())
     const normalizedDeclared = signedOriginKey(declaredHopOrigin)
-    if (cited.length > 0 && (!normalizedDeclared || withOrigin.length !== cited.length || !withOrigin.every(ex => signedOriginKey(ex.origin) === normalizedDeclared))) {
+    if (
+      cited.length > 0 &&
+      (!normalizedDeclared ||
+        withOrigin.length !== cited.length ||
+        !withOrigin.every(ex => signedOriginKey(ex.origin) === normalizedDeclared))
+    ) {
       return {
         ok: false,
         reason: `CompositeProofReceipt hop "${hop.hopId}" declared origin "${declaredHopOrigin}" disagrees with its cited host-signed exchanges.`,
@@ -120,8 +146,14 @@ export function inspectCompositeHostOrigin(
 }
 
 /** Single-hop receipt's cited host exchange naming the proven target (first cited probe, else first cited). */
-export function selectCitedReceiptExchange(receipt: Pick<ProofReceipt, 'exchangeIds'> | null, exchangeById: ReadonlyMap<string, HostRecordedExchangeView>, requireOrigin = false): HostRecordedExchangeView | undefined {
-  const matched = (receipt?.exchangeIds ?? []).map(id => exchangeById.get(id)).filter((ex): ex is HostRecordedExchangeView => Boolean(ex && (!requireOrigin || ex.origin)))
+export function selectCitedReceiptExchange(
+  receipt: Pick<ProofReceipt, 'exchangeIds'> | null,
+  exchangeById: ReadonlyMap<string, HostRecordedExchangeView>,
+  requireOrigin = false,
+): HostRecordedExchangeView | undefined {
+  const matched = (receipt?.exchangeIds ?? [])
+    .map(id => exchangeById.get(id))
+    .filter((ex): ex is HostRecordedExchangeView => Boolean(ex && (!requireOrigin || ex.origin)))
   return matched.find(ex => ex.sessionRole === 'probe') ?? matched[0]
 }
 
@@ -130,18 +162,47 @@ export function selectCitedReceiptExchange(receipt: Pick<ProofReceipt, 'exchange
  * composite terminal or the cited single-hop exchange — never worker-declared targets or uncited
  * traffic. Null when no cited host-recorded exchange carries both a method and an endpoint.
  */
-export function resolveVerifiedProofTerminal(input: { compositeReceipt: CompositeProofReceipt | null; receipt: Pick<ProofReceipt, 'exchangeIds'> | null; exchangeById: ReadonlyMap<string, HostRecordedExchangeView> }): VerifiedProofTerminal | null {
-  const ex = input.compositeReceipt ? resolveCompositeTerminalExchange(input.compositeReceipt, input.exchangeById) : selectCitedReceiptExchange(input.receipt, input.exchangeById)
-  const method = normalizeMethodToken(ex?.method), endpoint = ex?.pathAndQuery.trim()
-  return ex && method && endpoint ? { method, endpoint: endpoint.startsWith('/') ? endpoint : `/${endpoint}`, terminalExchangeId: ex.exchangeId } : null
+export function resolveVerifiedProofTerminal(input: {
+  compositeReceipt: CompositeProofReceipt | null
+  receipt: Pick<ProofReceipt, 'exchangeIds'> | null
+  exchangeById: ReadonlyMap<string, HostRecordedExchangeView>
+}): VerifiedProofTerminal | null {
+  const ex = input.compositeReceipt
+    ? resolveCompositeTerminalExchange(input.compositeReceipt, input.exchangeById)
+    : selectCitedReceiptExchange(input.receipt, input.exchangeById)
+  const method = normalizeMethodToken(ex?.method),
+    endpoint = ex?.pathAndQuery.trim()
+  return ex && method && endpoint
+    ? {
+        method,
+        endpoint: endpoint.startsWith('/') ? endpoint : `/${endpoint}`,
+        terminalExchangeId: ex.exchangeId,
+      }
+    : null
 }
 
 /** D2 + E1 + A4 persistence gate shared by first persistence and re-verification of script proofs. */
-export function resolveAgentProofPersistenceGate(composite: CompositeProofBundleView | null, receipt: Pick<ProofReceipt, 'exchangeIds'> | null, receiptClass: string, exchangeById: ReadonlyMap<string, HostRecordedExchangeView>) {
-  const confirmedCompositeReceipt = composite?.verification.confirmed === true ? composite.receipt : null
-  const verifiedTerminal = resolveVerifiedProofTerminal({ compositeReceipt: confirmedCompositeReceipt, receipt, exchangeById })
+export function resolveAgentProofPersistenceGate(
+  composite: CompositeProofBundleView | null,
+  receipt: Pick<ProofReceipt, 'exchangeIds'> | null,
+  receiptClass: string,
+  exchangeById: ReadonlyMap<string, HostRecordedExchangeView>,
+) {
+  const confirmedCompositeReceipt =
+    composite?.verification.confirmed === true ? composite.receipt : null
+  const verifiedTerminal = resolveVerifiedProofTerminal({
+    compositeReceipt: confirmedCompositeReceipt,
+    receipt,
+    exchangeById,
+  })
   const promotion = evaluateProofPromotion({ receiptClass, verifiedTerminal })
   const note = promotion.status === 'needs_review' ? promotion.note : null
   const promoted = promotion.status === 'confirmed'
-  return { verifiedTerminal, chainShape: resolveProofChainShape(composite), promotion, promoted, note }
+  return {
+    verifiedTerminal,
+    chainShape: resolveProofChainShape(composite),
+    promotion,
+    promoted,
+    note,
+  }
 }

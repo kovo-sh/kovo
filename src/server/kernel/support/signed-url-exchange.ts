@@ -37,8 +37,16 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
   }
 
   let parsedJson: unknown = exchange.responseJson
-  if (parsedJson === undefined && typeof exchange.responseBody === 'string' && exchange.responseBody.trim()) {
-    try { parsedJson = JSON.parse(exchange.responseBody) } catch { parsedJson = undefined }
+  if (
+    parsedJson === undefined &&
+    typeof exchange.responseBody === 'string' &&
+    exchange.responseBody.trim()
+  ) {
+    try {
+      parsedJson = JSON.parse(exchange.responseBody)
+    } catch {
+      parsedJson = undefined
+    }
   }
   const visitJson = (val: unknown, depth: number): void => {
     if (depth > 6 || val === null || val === undefined) return
@@ -72,10 +80,10 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
           // S3 presigned POST policy envelope
           const fObj = child as Record<string, unknown>
           if (
-            Object.hasOwn(fObj, 'Policy')
-            || Object.hasOwn(fObj, 'policy')
-            || Object.hasOwn(fObj, 'X-Amz-Signature')
-            || Object.hasOwn(fObj, 'x-amz-signature')
+            Object.hasOwn(fObj, 'Policy') ||
+            Object.hasOwn(fObj, 'policy') ||
+            Object.hasOwn(fObj, 'X-Amz-Signature') ||
+            Object.hasOwn(fObj, 'x-amz-signature')
           ) {
             hasWriteEnvelopeHint = true
             writeHintReason = 's3_presigned_post_fields'
@@ -89,7 +97,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): {
   }
   if (parsedJson !== undefined) visitJson(parsedJson, 0)
   if (typeof exchange.responseBody === 'string' && exchange.responseBody.includes('https://')) {
-    for (const match of exchange.responseBody.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+    for (const match of exchange.responseBody.matchAll(HTTPS_URL_CANDIDATE_RE))
+      pushCandidate(match[0])
   }
 
   const urls: ParsedSignedCloudUrl[] = []
@@ -108,11 +117,14 @@ export function requestCarrierText(exchange: SignedUrlMintExchange): string {
   const headerVals = Object.entries(exchange.requestHeaders ?? {})
     .map(([k, v]) => `${k}:${v}`)
     .join('\n')
-  const bodyText = typeof exchange.requestBody === 'string'
-    ? exchange.requestBody
-    : exchange.requestJson !== undefined
-      ? (typeof exchange.requestJson === 'string' ? exchange.requestJson : JSON.stringify(exchange.requestJson))
-      : ''
+  const bodyText =
+    typeof exchange.requestBody === 'string'
+      ? exchange.requestBody
+      : exchange.requestJson !== undefined
+        ? typeof exchange.requestJson === 'string'
+          ? exchange.requestJson
+          : JSON.stringify(exchange.requestJson)
+        : ''
   return `${exchange.pathAndQuery}\n${headerVals}\n${bodyText}`
 }
 
@@ -143,7 +155,8 @@ export function stableCanonicalJson(value: unknown, depth = 0): string {
   if (depth > 8) return 'null'
   if (value === undefined) return 'null'
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(v => stableCanonicalJson(v, depth + 1)).join(',')}]`
+  if (Array.isArray(value))
+    return `[${value.map(v => stableCanonicalJson(v, depth + 1)).join(',')}]`
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -155,14 +168,22 @@ export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string {
     if (typeof exchange.requestJson === 'string') {
       const trimmed = exchange.requestJson.trim()
       if (!trimmed) return ''
-      try { return stableCanonicalJson(JSON.parse(trimmed)) } catch { return trimmed }
+      try {
+        return stableCanonicalJson(JSON.parse(trimmed))
+      } catch {
+        return trimmed
+      }
     }
     return stableCanonicalJson(exchange.requestJson)
   }
   if (typeof exchange.requestBody === 'string') {
     const trimmed = exchange.requestBody.trim()
     if (!trimmed) return ''
-    try { return stableCanonicalJson(JSON.parse(trimmed)) } catch { return trimmed }
+    try {
+      return stableCanonicalJson(JSON.parse(trimmed))
+    } catch {
+      return trimmed
+    }
   }
   return ''
 }
@@ -178,20 +199,26 @@ export function isUnauthenticatedExchange(exchange: SignedUrlMintExchange): bool
   if (exchange.consumedCapabilityId) return false
   if (exchange.consumedCapabilities && exchange.consumedCapabilities.length > 0) return false
   const wp = exchange.wireCredentialProvenance
-  if (wp && (
-    wp.authenticated === true
-    || Boolean(normalizedPersonaHandle(wp.personaHandle))
-    || wp.sources.some(s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed')
-    || wp.source === 'persona_and_jar'
-    || wp.vaultHeaderNames.length > 0
-    || wp.vaultCookieNames.length > 0
-    || wp.jarCookieNames.length > 0
-  )) {
+  if (
+    wp &&
+    (wp.authenticated === true ||
+      Boolean(normalizedPersonaHandle(wp.personaHandle)) ||
+      wp.sources.some(
+        s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed',
+      ) ||
+      wp.source === 'persona_and_jar' ||
+      wp.vaultHeaderNames.length > 0 ||
+      wp.vaultCookieNames.length > 0 ||
+      wp.jarCookieNames.length > 0)
+  ) {
     return false
   }
   for (const [k, v] of Object.entries(exchange.requestHeaders ?? {})) {
     const lk = k.toLowerCase()
-    if ((lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') && v.trim().length > 0) {
+    if (
+      (lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') &&
+      v.trim().length > 0
+    ) {
       return false
     }
   }
@@ -207,9 +234,13 @@ export function hasPathInjectionIntoNestedDir(
   if (probe.normalizedParentDir === control.normalizedParentDir) return false
   const probeSegs = probe.normalizedParentDir.split('/').filter(Boolean)
   const ctlSegs = control.normalizedParentDir.split('/').filter(Boolean)
-  const extraSegs = probeSegs.slice(ctlSegs.length).filter(seg => seg !== '<dynamic>' && seg.length >= 2)
+  const extraSegs = probeSegs
+    .slice(ctlSegs.length)
+    .filter(seg => seg !== '<dynamic>' && seg.length >= 2)
   if (extraSegs.length === 0) return false
-  const decodedAll = [...prbCarrier.inputComponents, ...prbCarrier.comparables].join('\n').toLowerCase()
+  const decodedAll = [...prbCarrier.inputComponents, ...prbCarrier.comparables]
+    .join('\n')
+    .toLowerCase()
   const hasSep = decodedAll.includes('/') || decodedAll.includes('..') || decodedAll.includes('\\')
   return hasSep && extraSegs.some(seg => decodedAll.includes(seg))
 }
