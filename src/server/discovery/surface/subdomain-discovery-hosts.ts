@@ -8,9 +8,11 @@ import {
 import type { ThirdPartyCnameClassification } from './subdomain-discovery-types.ts'
 
 /**
- * Managed multi-tenant SaaS vendor CNAME suffixes (help-desk, issue-tracker, SSO, CMS, status,
- * docs, commerce). Always classified as third-party on both discovered hosts and seed hosts,
- * and never widened into first-party apex discovery (`R2-H-5`).
+ * Managed multi-tenant SaaS vendor apexes that the Public Suffix List does NOT carry in its PRIVATE
+ * section (vendors that register there, e.g. `myshopify.com` or `notion.site`, are classified by the
+ * PSL alone and deliberately absent here). Together with the PSL private section this is the single
+ * shared-tenant source: such hosts are always third-party on both discovered and seed hosts and are
+ * never widened into first-party apex discovery (`R2-H-5`).
  */
 export const THIRD_PARTY_SAAS_CNAME_SUFFIXES: readonly string[] = [
   'zendesk.com',
@@ -18,21 +20,28 @@ export const THIRD_PARTY_SAAS_CNAME_SUFFIXES: readonly string[] = [
   'helpscoutdocs.com',
   'helpscout.net',
   'intercom.help',
+  'intercom.io',
   'statuspage.io',
-  'gitbook.io',
   'readme.io',
-  'notion.site',
-  'webflow.io',
-  'myshopify.com',
   'atlassian.net',
+  'jira.com',
   'okta.com',
   'oktapreview.com',
   'auth0.com',
   'onelogin.com',
+  'duosecurity.com',
+  'clerk.services',
+  'clerk.accounts.dev',
   'ghost.io',
   'squarespace.com',
-  'wixsite.com',
+  'weebly.com',
+  'wordpress.com',
+  'tumblr.com',
+  'medium.com',
+  'substack.com',
+  'shopify.com',
   'hubspot.com',
+  'marketo.com',
   'salesforce.com',
   'force.com',
   'pagerduty.com',
@@ -45,34 +54,23 @@ export const THIRD_PARTY_SAAS_CNAME_SUFFIXES: readonly string[] = [
   'linear.app',
   'workday.com',
   'servicenow.com',
-  'clerk.services',
-]
-
-const MULTI_TENANT_SAAS_SUFFIXES: ReadonlySet<string> = new Set([
-  ...THIRD_PARTY_SAAS_CNAME_SUFFIXES,
-  'intercom.io',
-  'jira.com',
-  'duosecurity.com',
-  'clerk.accounts.dev',
-  'clerk.services',
-  'shopify.com',
-  'substack.com',
-  'marketo.com',
   'airtable.com',
   'coda.io',
   'retool.com',
   'bubble.io',
   'glideapps.io',
-  'weebly.com',
-  'wordpress.com',
-  'tumblr.com',
-  'medium.com',
-  'blogspot.com',
   'kayako.com',
   'desk.com',
   'figma.com',
   'miro.com',
-])
+]
+
+function managedVendorSuffixOf(host: string): string | null {
+  for (const suffix of THIRD_PARTY_SAAS_CNAME_SUFFIXES) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) return suffix
+  }
+  return null
+}
 
 /**
  * Pure CDN / edge proxy and first-party PaaS hosting apexes where organizations host
@@ -240,18 +238,16 @@ function extractLocalApex(hostname: string): string | null {
 }
 
 /**
- * Returns true when `hostname` is or resides under a PSL PRIVATE multi-tenant suffix
- * (e.g. `my-app.vercel.app`, `foo.netlify.app`, `bar.github.io`, `api.fly.dev`,
- * `bucket.s3.amazonaws.com`, `d111111abcdef8.cloudfront.net`, `acme-svc.a.run.app`).
- * Backed by the vendored Public Suffix List private-section classifier.
+ * The single shared-tenant predicate: true when `hostname` is or resides under a PSL PRIVATE
+ * multi-tenant suffix (e.g. `my-app.vercel.app`, `bar.github.io`, `acme.myshopify.com`,
+ * `bucket.s3.amazonaws.com`) or under a managed SaaS vendor apex the PSL does not carry
+ * (`THIRD_PARTY_SAAS_CNAME_SUFFIXES`, e.g. `acme.zendesk.com`). Sibling hosts under such a suffix
+ * are different security principals, so apex/anchor widening refuses them.
  */
 export function isMultiTenantSaasHost(hostname: string): boolean {
   const host = normalizeHostname(hostname)
   if (!host) return false
-  for (const suffix of MULTI_TENANT_SAAS_SUFFIXES) {
-    if (host === suffix || host.endsWith(`.${suffix}`)) return true
-  }
-  return false
+  return isMultiTenantPublicSuffix(host) || managedVendorSuffixOf(host) !== null
 }
 
 export function isMultiTenantSaasOrigin(origin: string): boolean {
@@ -279,17 +275,10 @@ export function isSharedPaasOrigin(origin: string): boolean {
 export function apexDomainOfHost(hostname: string): string | null {
   const host = normalizeHostname(hostname)
   if (isLocalOrNonPublicHost(host) || !VALID_HOSTNAME_RE.test(host)) return null
-  if (isMultiTenantPublicSuffix(host) || isPublicSuffixHost(host) || isMultiTenantSaasHost(host))
-    return null
+  if (isPublicSuffixHost(host) || isMultiTenantSaasHost(host)) return null
   const registrable = registrableDomain(host)
-  if (
-    !registrable ||
-    isMultiTenantPublicSuffix(registrable) ||
-    isPublicSuffixHost(registrable) ||
-    isMultiTenantSaasHost(registrable)
-  ) {
+  if (!registrable || isPublicSuffixHost(registrable) || isMultiTenantSaasHost(registrable))
     return null
-  }
   return registrable
 }
 
@@ -297,8 +286,7 @@ export function apexDomainOfHost(hostname: string): string | null {
  * Compute the strict auto-admission anchor host for an approved asset origin (`R2-H-5`):
  * - Anchors at the approved asset's hostname with only a leading `www.` stripped (never
  *   widening `tenant.vendor.io` or `app.corp.example` up to the registrable apex).
- * - Refuses local/IP hosts, bare public suffixes, PSL shared PaaS suffixes, and known
- *   multi-tenant SaaS vendor domains.
+ * - Refuses local/IP hosts, bare public suffixes, and shared tenants (`isMultiTenantSaasHost`).
  */
 export function autoAdmitAnchorForOrigin(origin: string): string | null {
   let url: URL
@@ -310,11 +298,10 @@ export function autoAdmitAnchorForOrigin(origin: string): string | null {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   const host = normalizeHostname(url.hostname)
   if (isLocalOrNonPublicHost(host) || !VALID_HOSTNAME_RE.test(host)) return null
-  if (isSharedPaasHost(host) || isPublicSuffixHost(host) || isMultiTenantSaasHost(host)) return null
+  if (isPublicSuffixHost(host) || isMultiTenantSaasHost(host)) return null
   const anchor = host.startsWith('www.') ? host.slice(4) : host
   if (!anchor || !VALID_HOSTNAME_RE.test(anchor)) return null
-  if (isSharedPaasHost(anchor) || isPublicSuffixHost(anchor) || isMultiTenantSaasHost(anchor))
-    return null
+  if (isPublicSuffixHost(anchor) || isMultiTenantSaasHost(anchor)) return null
   return anchor
 }
 
@@ -418,8 +405,9 @@ function isClerkFrontendApiHost(host: string): boolean {
  * against `targetHost`'s PSL registrable apex. Whenever a CNAME points to a different
  * apex (outside pure CDN / edge / first-party PaaS hosting proxies), it is automatically
  * classified as external/third-party (`thirdParty: true`, `externalCname: true`) with
- * `matchedVendor` and `cnameApex` set to the resolved external apex — with zero hardcoded
- * SaaS vendor blocklist required.
+ * `matchedVendor` and `cnameApex` set to the resolved external apex. Managed vendor apexes
+ * (`THIRD_PARTY_SAAS_CNAME_SUFFIXES`) are matched first so a vendor tenant stays third-party even
+ * when the checked host itself lives under that vendor.
  */
 /** Vendor label surfaced for `clerk.<apex>` Frontend API proxies (third-party auth). */
 export const CLERK_FRONTEND_API_VENDOR = 'Clerk'
@@ -431,6 +419,9 @@ export function classifyThirdPartyCname(
   const normalizedTarget = targetHost ? normalizeHostname(targetHost) : ''
   const targetPslApex = normalizedTarget ? registrableDomain(normalizedTarget) : null
   const targetIcannApex = normalizedTarget ? icannRegistrableDomain(normalizedTarget) : null
+  const targetIsSharedTenant = normalizedTarget
+    ? isMultiTenantPublicSuffix(normalizedTarget)
+    : false
 
   let firstCname: string | null = null
   let firstCnameApex: string | null = null
@@ -446,9 +437,7 @@ export function classifyThirdPartyCname(
       firstCnameApex = effectiveApex
     }
 
-    const matchedKnownSaas = [...MULTI_TENANT_SAAS_SUFFIXES].find(
-      suffix => target === suffix || target.endsWith(`.${suffix}`),
-    )
+    const matchedKnownSaas = managedVendorSuffixOf(target)
     if (matchedKnownSaas) {
       return {
         thirdParty: true,
@@ -459,12 +448,17 @@ export function classifyThirdPartyCname(
       }
     }
 
-    // Same-apex CNAME hop (e.g. `api.acme.co.uk -> lb.acme.co.uk`) stays first-party.
+    // Same-apex CNAME hop (e.g. `api.acme.co.uk -> lb.acme.co.uk`) stays first-party. On a PSL
+    // shared-tenant host the PSL registrable domain is the ownership boundary, so a sibling tenant
+    // under the same ICANN apex (`acme.github.io -> evil.github.io`) is never treated as same-owner.
     if (
       normalizedTarget &&
       (target === normalizedTarget ||
         (targetPslApex !== null && cnamePslApex !== null && cnamePslApex === targetPslApex) ||
-        (targetIcannApex !== null && cnameIcannApex !== null && cnameIcannApex === targetIcannApex))
+        (!targetIsSharedTenant &&
+          targetIcannApex !== null &&
+          cnameIcannApex !== null &&
+          cnameIcannApex === targetIcannApex))
     ) {
       continue
     }
