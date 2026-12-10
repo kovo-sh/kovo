@@ -4,7 +4,7 @@ import {
   registerBrowserSessionPersona,
   updateBrowserSessionPersonaAction,
 } from '../../actions-auth-capture.ts'
-import { canonicalPersonaLoginAdapter } from '../../domain.ts'
+import { canonicalPersonaLoginAdapter, HTTP_HEADER_NAME_PATTERN } from '../../domain.ts'
 import type { PersonaAuthKind, PersonaLoginAdapter, PersonaPrivilege, PublicPersona } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { parseCurlOrHeaderInput } from '../../shared/curl-parse.ts'
@@ -1203,7 +1203,6 @@ export function PersonaFormModal({
       })
       return
     }
-    const headerNameRaw = headerName.trim()
     const loginUrlRaw = loginUrl.trim()
     if (editingPersona) {
       void personaAction.submit(() => updatePersona({ data: {
@@ -1215,7 +1214,7 @@ export function PersonaFormModal({
         privilege: cleanPrivilege,
         originAllowlist: allowlist,
         authKind: effectiveAuthKind,
-        ...(effectiveAuthKind === 'header' && headerNameRaw ? { headerName: headerNameRaw } : {}),
+        ...(effectiveAuthKind === 'header' && headerName ? { headerName } : {}),
         ...(effectiveAuthKind === 'login' ? {
           loginConfig: {
             adapter: loginAdapter,
@@ -1240,7 +1239,7 @@ export function PersonaFormModal({
       privilege: cleanPrivilege,
       originAllowlist: allowlist,
       authKind: effectiveAuthKind,
-      ...(effectiveAuthKind === 'header' && headerNameRaw ? { headerName: headerNameRaw } : {}),
+      ...(effectiveAuthKind === 'header' && headerName ? { headerName } : {}),
       ...(effectiveAuthKind === 'login' ? {
         loginConfig: {
           adapter: loginAdapter,
@@ -1962,7 +1961,7 @@ export function PersonaFormModal({
                           className="w-full font-mono text-[12px]"
                           name="headerName"
                           required
-                          pattern="[A-Za-z0-9-]{1,64}"
+                          pattern={HTTP_HEADER_NAME_PATTERN}
                           placeholder="X-Api-Key"
                           value={headerName}
                           onChange={e => setHeaderName(e.target.value)}

@@ -156,12 +156,11 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
   const nonProbeArms = new Map<string, NonProbeArm>()
   const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
   const factLog = createHostFactLog()
-  const credentialProvenance = host.credentialProvenance
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
   const egress: V9EgressCtx = {
     host, run, assignmentId: assignment.id, grant, secrets, metrics, recordedExchanges, exchangeMeta,
-    nonProbeArms, principalTiers, deadlineMs, breaker, factLog, personaLedger, wireCatalog, hostMintLedger, credentialProvenance,
+    nonProbeArms, principalTiers, deadlineMs, breaker, factLog, personaLedger, wireCatalog, hostMintLedger,
     liveRoleDenialLedger: session.liveRoleDenialLedger,
   }
   const v9Transport = createV9BrokerTransport(egress)

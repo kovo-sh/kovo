@@ -29,6 +29,9 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { reportHighlights } from '../src/report-summary.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { leadsRpc } from '../src/server/app/rpc/leads.ts'
+import { createActionContext } from '../src/server/app/action-context.ts'
+import { FINDING_QUERY_PAGE_ROWS } from '../src/server/core/budgets/run-safety-budgets-storage.ts'
 import { FindingCodec } from '../src/server/core/dedup/finding-codec.ts'
 import { assessBooleanDifferential } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
@@ -1145,7 +1148,7 @@ describe('derived RunActivity, STEP_STATUS report metrics, and confirmed parity'
       assert.equal(tsView.counts.advisories, 1, 'static_verified = 1 advisory')
 
       // 2. SQL triage-aware twin count
-      const sqlOpConfirmed = FindingCodec.countOperatorConfirmedForRun(store.client, runId)
+      const sqlOpConfirmed = FindingCodec.rollupCountsByRunIds(store.client, [runId]).get(runId)?.confirmedCount
       assert.equal(sqlOpConfirmed, tsView.counts.confirmed, 'SQL operator-confirmed count must match projectRunFindings().counts.confirmed 1:1')
 
       // 3. Machine-confirmed count remains scorer-independent (5 non-superseded runtime-confirmed rows)
@@ -1159,6 +1162,45 @@ describe('derived RunActivity, STEP_STATUS report metrics, and confirmed parity'
 
       const pd = store.projectDetail(projectId)
       assert.equal(pd.runs.find(r => r.id === runId)?.confirmedCount, tsView.counts.confirmed, 'projectDetail.runs.confirmedCount must match TS projection')
+    })
+
+    test('BL-R2-C3: dismissLead point-looks-up a lead past the queryFindings page size (clean twin: confirmed stays refused)', t => {
+      const { store } = makeTempStore(t, 'kovo-bl-r2-c3-')
+      const { runId, run, asset, worker } = setupApprovedRun(store, 'Lead Page App')
+      const addChain = (status: 'pending' | 'confirmed', fp: string) => {
+        const id = randomUUID()
+        const spec = store.createReplaySpec(run, worker, id, sampleHttpSpec(fp), [TEST_ORIGIN], status === 'confirmed'
+          ? { verifiedInline: true, lastVerificationDiff: confirmedFeedback() }
+          : {})
+        store.upsertChainFinding(run, asset.id, {
+          id, origin: TEST_ORIGIN, title: fp, status, severity: 'high', category: 'broken-access-control', cwe: 'CWE-639',
+          reason: fp, remediation: 'Enforce ownership checks', scopeRevision: run.scopeRevision, fingerprintHash: fp,
+          evidenceIds: [store.addArtifact(run, worker, 'replay', fp, JSON.stringify({ origin: TEST_ORIGIN })).id],
+          ...(status === 'confirmed' ? { verificationTier: 'runtime_confirmed' as const } : {}),
+        }, spec.id, [TEST_ORIGIN])
+        return id
+      }
+      const seedId = addChain('pending', 'fp-lead-seed')
+      // Clone the pending lead past the default page so the target sits at rowid > FINDING_QUERY_PAGE_ROWS.
+      store.client.exec(`CREATE TEMP TABLE lead_clone AS SELECT * FROM findings WHERE id = '${seedId}'`)
+      const clone = store.client.prepare('INSERT INTO findings SELECT * FROM lead_clone')
+      const rekey = store.client.prepare('UPDATE lead_clone SET id = ?, case_id = ?, fingerprint_hash = ?')
+      let lastLeadId = seedId
+      for (let i = 0; i < FINDING_QUERY_PAGE_ROWS + 1; i++) {
+        lastLeadId = randomUUID()
+        rekey.run(lastLeadId, `clone-${i}`, `fp-lead-${i}`)
+        clone.run()
+      }
+      const confirmedId = addChain('confirmed', 'fp-lead-confirmed')
+      const pageIds = store.queryFindings(runId, { status: ['pending'], includeSuperseded: true }).map(f => f.id)
+      assert.equal(pageIds.length, FINDING_QUERY_PAGE_ROWS, 'fixture must overflow the default page')
+      assert.equal(pageIds.includes(lastLeadId), false, 'target lead sits past the default page')
+
+      const ctx = createActionContext({ store: () => store })
+      const triaged = leadsRpc.dismissLead(ctx, { runId, findingId: lastLeadId, notes: 'benign decoy' })
+      assert.ok('operatorTriage' in triaged && triaged.operatorTriage?.status === 'false_positive')
+      assert.throws(() => leadsRpc.dismissLead(ctx, { runId, findingId: confirmedId }), /Only unverified leads/)
+      assert.throws(() => leadsRpc.dismissLead(ctx, { runId, findingId: randomUUID() }), /Only unverified leads/)
     })
 
     test('Collapsible-duplicate fixture: projectRunFindings dedupes chains & collapses baseline headers identically across all surfaces', t => {

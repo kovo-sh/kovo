@@ -60,8 +60,8 @@ function rebasedScenario(jobFile = 'src/mine/a.ts') {
 describe('DAG lease audit vs a moved / rebased base', () => {
   it('rebased onto a newer main (not yet merged): audits only the job commits', () => {
     const { dir, base } = rebasedScenario()
-    const range = dag.branchLeaseRange({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
-    assert.deepEqual(range, { files: ['src/mine/a.ts'], range: 'unmerged' })
+    const files = dag.branchTouchedFiles({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
+    assert.deepEqual(files, ['src/mine/a.ts'])
     assert.deepEqual(dag.auditNodeLease(node, planOf(dir, base)), {
       ok: true,
       outOfLease: [],
@@ -73,8 +73,8 @@ describe('DAG lease audit vs a moved / rebased base', () => {
     const { dir, git, base } = rebasedScenario()
     git('checkout', '-q', 'main')
     git('merge', '-q', '--ff-only', 'agents/s')
-    const range = dag.branchLeaseRange({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
-    assert.deepEqual(range, { files: ['src/mine/a.ts'], range: 'merged' })
+    const files = dag.branchTouchedFiles({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
+    assert.deepEqual(files, ['src/mine/a.ts'])
     assert.equal(dag.auditNodeLease(node, planOf(dir, base)).ok, true)
   })
 
@@ -84,8 +84,8 @@ describe('DAG lease audit vs a moved / rebased base', () => {
     commit('src/third/c.ts', 'third stream lands')
     git('merge', '-q', '--no-ff', '-m', 'merge s', 'agents/s')
     commit('src/fourth/d.ts', 'fourth stream lands after')
-    const range = dag.branchLeaseRange({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
-    assert.deepEqual(range, { files: ['src/mine/a.ts'], range: 'merged' })
+    const files = dag.branchTouchedFiles({ repoRoot: dir, baseSha: base, branch: 'agents/s' })
+    assert.deepEqual(files, ['src/mine/a.ts'])
   })
 
   it('main merged INTO the job branch: upstream commits are not attributed to the job', () => {
@@ -97,6 +97,20 @@ describe('DAG lease audit vs a moved / rebased base', () => {
     r.git('checkout', '-q', 'agents/s')
     r.git('merge', '-q', '--no-edit', 'main')
     assert.equal(dag.auditNodeLease(node, planOf(r.dir, r.base)).ok, true)
+  })
+
+  it('a merge commit with a hand-edited resolution of an out-of-lease file fails', () => {
+    const r = repo()
+    r.git('checkout', '-q', '-b', 'agents/s')
+    r.commit('src/mine/a.ts', 'job work')
+    r.git('checkout', '-q', 'main')
+    r.commit('src/other/b.ts', 'other stream lands')
+    r.git('checkout', '-q', 'agents/s')
+    r.git('merge', '-q', '--no-commit', 'main')
+    writeFileSync(join(r.dir, 'src/other/b.ts'), 'hand-edited resolution\n')
+    r.git('add', '-A')
+    r.git('commit', '-q', '-m', 'merge main (edited)')
+    assert.deepEqual(dag.auditNodeLease(node, planOf(r.dir, r.base)).outOfLease, ['src/other/b.ts'])
   })
 
   it('honors --target-branch: the integration ref, not main, bounds the range', () => {

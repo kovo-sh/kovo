@@ -24,7 +24,6 @@ import {
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
-import type { CredentialProvenanceStore } from '../core/auth/credential-provenance.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -138,7 +137,6 @@ export interface V9EgressCtx {
   readonly personaLedger?: PersonaObjectLedger
   readonly wireCatalog?: WireTemplateCatalog
   readonly hostMintLedger?: HostCanaryMintRecord[]
-  readonly credentialProvenance?: CredentialProvenanceStore | null
   readonly nonProbeArms?: Map<string, NonProbeArm>
   /** Same-tenant live role-denial evidence store: fed every exchange (anonymous ones never pair). */
   readonly liveRoleDenialLedger?: LiveRoleDenialLedger
@@ -580,7 +578,6 @@ function recordV9Exchange(
     principalTier,
     sentRequestHeaders: sent.headers ?? {},
     capabilityId: req.capabilityId ?? null,
-    credentialProvenance: e.credentialProvenance ?? null,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
     requestBody: sentBody,

@@ -22,6 +22,7 @@ import {
   safeJsonParse,
   verificationClassForFinding,
 } from '../ports/store-primitives.ts'
+import { FINDING_QUERY_PAGE_ROWS } from '../budgets/run-safety-budgets-storage.ts'
 
 export const operatorTriageStatuses = ['open', 'confirmed_by_operator', 'accepted_risk', 'false_positive', 'fixed'] as const
 export type OperatorTriageStatus = typeof operatorTriageStatuses[number]
@@ -317,6 +318,39 @@ function isRawFindingRow(row: RawFindingRow | DrizzleFindingRow): row is RawFind
   return 'run_id' in row
 }
 
+/** The decode-relevant columns of either row shape, under one camelCase view (JSON columns may be text). */
+type FindingRowView = Omit<DrizzleFindingRow, 'runId' | 'assetId' | 'goalRevision' | 'checkId' | 'caseId' | 'sourceOrigins'
+  | 'parentFindingIds' | 'codeLocations' | 'finding'> & {
+  parentFindingIds: string | string[] | null
+  codeLocations: string | CodeLocation[] | null
+  finding: string | TriagedFinding
+}
+
+function findingRowView(row: RawFindingRow | DrizzleFindingRow): FindingRowView {
+  if (!isRawFindingRow(row)) return row
+  return {
+    id: row.id,
+    findingKind: row.finding_kind,
+    replaySpecId: row.replay_spec_id,
+    provenance: row.provenance,
+    parentFindingIds: row.parent_finding_ids,
+    verificationClass: row.verification_class,
+    verificationTier: row.verification_tier,
+    fingerprintHash: row.fingerprint_hash,
+    supersededByFindingId: row.superseded_by_finding_id,
+    counterevidence: row.counterevidence,
+    confidenceRationale: row.confidence_rationale,
+    severityChangeConditions: row.severity_change_conditions,
+    codeLocations: row.code_locations,
+    status: row.status,
+    severity: row.severity,
+    cwe: row.cwe,
+    origin: row.origin,
+    triageStatus: row.triage_status,
+    finding: row.finding,
+  }
+}
+
 function parseJsonArray<T>(raw: string | T[] | null | undefined): T[] | null {
   if (raw == null) return null
   if (Array.isArray(raw)) return raw
@@ -339,9 +373,11 @@ export const FindingCodec = {
     const origin = normalizeOrigin(finding.origin)
     const triage = (finding as TriagedFinding).operatorTriage
     const triageStatus = normalizeTriageStatus(overrides?.triageStatus ?? triage?.status ?? 'open')
+    // Repositories resolve the durable replay-spec OOB binding before encoding; it arrives as the override.
     const verificationClass = verificationClassForFinding(
       { ...finding, status },
       overrides?.verificationClass,
+      [],
     )
     assertConfirmedVerificationClass(status, verificationClass)
     return { status, severity, cwe, origin, triageStatus, verificationClass }
@@ -508,78 +544,19 @@ export const FindingCodec = {
    * Deserialize a SQLite `findings` row (raw snake_case or Drizzle camelCase) into the canonical
    * TypeScript `TriagedFinding` interface. Relational promoted columns are authoritative whenever present.
    */
-  fromRow(row: RawFindingRow | DrizzleFindingRow): TriagedFinding {
+  fromRow(input: RawFindingRow | DrizzleFindingRow): TriagedFinding {
+    const row = findingRowView(input)
     const rawFinding = typeof row.finding === 'string'
       ? safeJsonParse<TriagedFinding>(row.finding, {} as TriagedFinding)
       : row.finding
-
-    if (isRawFindingRow(row)) {
-      const parentFindingIds = parseJsonArray<string>(row.parent_finding_ids)
-      const codeLocations = parseJsonArray<CodeLocation>(row.code_locations)
-      const status = row.status && findingStatusSet.has(row.status)
-        ? (row.status as FindingStatus)
-        : normalizeStatus(rawFinding.status)
-      const severity = row.severity
-        ? normalizeSeverity(row.severity)
-        : normalizeSeverity(rawFinding.severity)
-      const origin = row.origin !== undefined && row.origin !== null && row.origin !== ''
-        ? row.origin
-        : normalizeOrigin(rawFinding.origin)
-      const cwe = row.cwe !== undefined && row.cwe !== null && row.cwe !== ''
-        ? row.cwe
-        : rawFinding.cwe
-      const colTriageStatus = row.triage_status && operatorTriageStatusSet.has(row.triage_status)
-        ? (row.triage_status as OperatorTriageStatus)
-        : undefined
-      const operatorTriage = rawFinding.operatorTriage
-        ? {
-            ...rawFinding.operatorTriage,
-            status: colTriageStatus ?? rawFinding.operatorTriage.status,
-            severityOverride: normalizeSeverityOverride(rawFinding.operatorTriage.severityOverride),
-          }
-        : colTriageStatus && colTriageStatus !== 'open'
-          ? { status: colTriageStatus, severityOverride: null, notes: '', updatedAt: 0 }
-          : rawFinding.operatorTriage
-
-      return {
-        ...rawFinding,
-        id: row.id,
-        status,
-        severity,
-        origin,
-        ...(cwe !== undefined ? { cwe } : {}),
-        findingKind: row.finding_kind,
-        replaySpecId: row.replay_spec_id ?? rawFinding.replaySpecId,
-        verificationTier: row.verification_tier ?? rawFinding.verificationTier,
-        fingerprintHash: row.fingerprint_hash ?? rawFinding.fingerprintHash,
-        supersededByFindingId: row.superseded_by_finding_id ?? rawFinding.supersededByFindingId,
-        counterevidence: row.counterevidence ?? rawFinding.counterevidence,
-        confidenceRationale: row.confidence_rationale ?? rawFinding.confidenceRationale,
-        severityChangeConditions: row.severity_change_conditions ?? rawFinding.severityChangeConditions,
-        ...(codeLocations?.length
-          ? { codeLocations }
-          : rawFinding.codeLocations?.length
-            ? { codeLocations: rawFinding.codeLocations }
-            : {}),
-        provenance: row.provenance,
-        ...(parentFindingIds?.length ? { parentFindingIds } : {}),
-        verificationStatus: row.verification_class,
-        ...(operatorTriage !== undefined ? { operatorTriage } : {}),
-      }
-    }
-
+    const parentFindingIds = parseJsonArray<string>(row.parentFindingIds)
+    const codeLocations = parseJsonArray<CodeLocation>(row.codeLocations)
     const status = row.status && findingStatusSet.has(row.status)
       ? (row.status as FindingStatus)
       : normalizeStatus(rawFinding.status)
-    const severity = row.severity
-      ? normalizeSeverity(row.severity)
-      : normalizeSeverity(rawFinding.severity)
-    const origin = row.origin !== undefined && row.origin !== null && row.origin !== ''
-      ? row.origin
-      : normalizeOrigin(rawFinding.origin)
-    const cwe = row.cwe !== undefined && row.cwe !== null && row.cwe !== ''
-      ? row.cwe
-      : rawFinding.cwe
+    const severity = normalizeSeverity(row.severity || rawFinding.severity)
+    const origin = row.origin ? row.origin : normalizeOrigin(rawFinding.origin)
+    const cwe = row.cwe ? row.cwe : rawFinding.cwe
     const colTriageStatus = row.triageStatus && operatorTriageStatusSet.has(row.triageStatus)
       ? (row.triageStatus as OperatorTriageStatus)
       : undefined
@@ -608,13 +585,13 @@ export const FindingCodec = {
       counterevidence: row.counterevidence ?? rawFinding.counterevidence,
       confidenceRationale: row.confidenceRationale ?? rawFinding.confidenceRationale,
       severityChangeConditions: row.severityChangeConditions ?? rawFinding.severityChangeConditions,
-      ...(row.codeLocations?.length
-        ? { codeLocations: row.codeLocations }
+      ...(codeLocations?.length
+        ? { codeLocations }
         : rawFinding.codeLocations?.length
           ? { codeLocations: rawFinding.codeLocations }
           : {}),
       provenance: row.provenance,
-      ...(row.parentFindingIds?.length ? { parentFindingIds: row.parentFindingIds } : {}),
+      ...(parentFindingIds?.length ? { parentFindingIds } : {}),
       verificationStatus: row.verificationClass,
       ...(operatorTriage !== undefined ? { operatorTriage } : {}),
     }
@@ -683,16 +660,6 @@ export const FindingCodec = {
     return Number(row?.c ?? 0)
   },
 
-  /** Indexed triage-aware count of operator-confirmed findings matching `projectRunFindings().counts.confirmed`. */
-  countOperatorConfirmedForRun(client: DatabaseSync, runId: string): number {
-    const row = client.prepare(`
-      SELECT count(*) AS c
-      FROM findings
-      WHERE run_id = ? AND ${OPERATOR_CONFIRMED_FINDING_PREDICATE_SQL}
-    `).get(runId) as { c?: number } | undefined
-    return Number(row?.c ?? 0)
-  },
-
   /** Indexed finding query over promoted columns returning canonical `TriagedFinding` objects. */
   queryFindings(
     client: DatabaseSync,
@@ -727,7 +694,9 @@ export const FindingCodec = {
       conditions.push('origin = ?')
       params.push(filter.origin.trim())
     }
-    const limit = resolvePageLimit(filter.limit, 500)
+    // An id lookup pages by its id count, so a point lookup is never truncated by the list page size.
+    const idCount = filter.id === undefined ? 0 : typeof filter.id === 'string' ? 1 : filter.id.length
+    const limit = resolvePageLimit(filter.limit, Math.max(idCount, FINDING_QUERY_PAGE_ROWS))
     const offset = resolvePageOffset(filter.offset)
     const rows = client.prepare(`
       SELECT * FROM findings

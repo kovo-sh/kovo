@@ -1,7 +1,5 @@
-/**
- * Layer-3 verification transcript store, claim/evidence oracle, statistical
- * differential helpers, and causal fingerprinting (leaf module).
- */
+// Layer-3 verification transcript store, claim/evidence oracle, statistical differential helpers,
+// and causal fingerprinting (leaf module).
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isSelfMintedAuthBypassProbe } from './kernel/support/conversion-guards.ts'
 import {
@@ -81,13 +79,15 @@ import {
   sealOracleClaimEvaluators,
 } from './oracle-spec.ts'
 
-export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
-export const VERIFY_RPC_SOCKET_NAME = 'verify.sock'
-export const VERIFY_RPC_TOKEN_NAME = 'token'
-export const VERIFY_RPC_CONTEXT_NAME = 'context.json'
-export const VERIFY_RPC_SOCKET_ENV = 'KOVO_RPC_SOCKET'
-export const VERIFY_RPC_TOKEN_ENV = 'KOVO_RPC_TOKEN_FILE'
-export const VERIFY_RPC_CONTEXT_ENV = 'KOVO_RPC_CONTEXT_FILE'
+export {
+  VERIFY_RPC_CONTAINER_DIR,
+  VERIFY_RPC_CONTEXT_ENV,
+  VERIFY_RPC_CONTEXT_NAME,
+  VERIFY_RPC_SOCKET_ENV,
+  VERIFY_RPC_SOCKET_NAME,
+  VERIFY_RPC_TOKEN_ENV,
+  VERIFY_RPC_TOKEN_NAME,
+} from './core/ports/kernel-host-ports.ts'
 export const VERIFY_NONCE_ENV = 'KOVO_VERIFY_NONCE'
 export const VERIFY_RESULT_ENV = 'KOVO_PROOF_RESULT_FILE'
 export const VERIFY_RPC_HEADER = 'x-kovo-rpc-token'

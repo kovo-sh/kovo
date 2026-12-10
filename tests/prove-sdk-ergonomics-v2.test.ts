@@ -23,11 +23,12 @@ import {
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { buildProveResponseHelpers } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import {
-  frameProveHttpResponse,
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
+  recordProveNote,
+  type ProveScriptNote,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -119,12 +120,10 @@ describe('uniform HTTP verb call forms', () => {
 
 describe('res.text (property) vs res.json() (method)', () => {
   const view = (body: string, contentType = 'application/json') =>
-    buildProveResponseHelpers(
-      frameProveHttpResponse(
-        { status: 200, responseHeaders: { 'content-type': contentType }, exchangeId: 'x1' },
-        body,
-        t => t,
-      ),
+    frameProveHttpResponse(
+      { status: 200, responseHeaders: { 'content-type': contentType }, exchangeId: 'x1' },
+      body,
+      t => t,
     )
 
   test('text is the raw body string; json() decodes objects, arrays and JSON strings', () => {
@@ -315,4 +314,23 @@ describe('kovo.browser.session C-8 options', () => {
     )
     assert.equal(seen.length, 0)
   })
+})
+
+test('kovo.note detail uses the same value projection as console.* (errors, cycles, bigint)', () => {
+  const notes = new Map<string, ProveScriptNote>()
+  const cyclic: Record<string, unknown> = { a: 1 }
+  cyclic['self'] = cyclic
+  recordProveNote(notes, 'err', new TypeError('boom'))
+  recordProveNote(notes, 'cyc', cyclic)
+  recordProveNote(notes, 'big', 7n)
+  recordProveNote(notes, 'bare')
+  assert.deepEqual(
+    [...notes.values()],
+    [
+      { label: 'err', detail: 'TypeError: boom' },
+      { label: 'cyc', detail: '{"a":1,"self":"[circular]"}' },
+      { label: 'big', detail: '7n' },
+      { label: 'bare' },
+    ],
+  )
 })

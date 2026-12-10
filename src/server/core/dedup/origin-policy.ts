@@ -6,17 +6,16 @@
  *      loopback hostname aliasing (`localhost` / `127.0.0.1` / `[::1]`) only when scheme AND port match, and
  *      explicitly declared topology aliases (reverse proxy <-> upstream, host+port aliases). Distinct ports or
  *      schemes never collapse unless a declared alias says so.
- *   2. `originsEquivalent` and the agent-proof dedupe predicate (`originsEquivalentForAgentProofDedupe`,
- *      demoted from `src/server/exec-verify.ts`, D5=B). Both delegate to the policy: the legacy D2=A rule
- *      (and its `isLoopbackOrigin` helper) that collapsed distinct loopback ports on non-root routes is
- *      retired (W2-P2 behavioral cutover).
+ *   2. `originsEquivalent`, a thin delegate to the policy: the legacy D2=A rule (and its `isLoopbackOrigin`
+ *      helper) that collapsed distinct loopback ports on non-root routes is retired (W2-P2 behavioral cutover).
  *
  *   3. `deriveTranscriptOriginAliases` — declared aliases witnessed by the run's own host transcript (a transparent
  *      proxy and its upstream answering one request identically, with zero contradicting pair), fed by a proof's
  *      signed transcript records and/or the run's `broker_exchanges` rows (`originPolicyFromBrokerExchanges`).
  *
- * Zero I/O, zero module-level mutable state, zero runtime dependencies.
+ * Zero I/O, zero module-level mutable state; the only runtime dependency is the shared credential-header vocabulary.
  */
+import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 
 /** A declared group of origins that the target topology serves as one application. */
 export interface OriginAliasRule {
@@ -160,30 +159,14 @@ export function createOriginPolicy(declaredAliases: OriginAliasDeclarations = []
 
 /** The D2=B policy with no declared topology aliases. */
 export const DEFAULT_ORIGIN_POLICY: OriginPolicy = createOriginPolicy([])
-/** camelCase alias of `DEFAULT_ORIGIN_POLICY` (same frozen instance). */
-export const defaultOriginPolicy: OriginPolicy = DEFAULT_ORIGIN_POLICY
 
 /** Single authoritative origin-equivalence predicate for dedup: delegates to `policy` (default: D2=B, no aliases). */
 export function originsEquivalent(
   originA: string | null | undefined,
   originB: string | null | undefined,
-  policy: OriginPolicy = defaultOriginPolicy,
-): boolean {
-  return policy.equivalent(originA, originB)
-}
-
-/**
- * Agent-proof dedupe origin predicate (D2=B). Distinct local services/twins on different ports never collapse
- * unless `policy` declares the topology alias; same-port loopback spellings still merge. The endpoint argument
- * is retained for call-site compatibility only and no longer widens equivalence.
- */
-export function originsEquivalentForAgentProofDedupe(
-  originA: string,
-  originB: string,
-  _normalizedEndpoint?: string,
   policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
 ): boolean {
-  return originsEquivalent(originA, originB, policy)
+  return policy.equivalent(originA, originB)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -206,8 +189,8 @@ export interface TranscriptOriginExchange {
   readonly mintedIds?: readonly string[] | null
 }
 
-/** Shared utility routes (root, health/status/metrics, static assets, shared auth) never witness an alias. */
-const ALIAS_UTILITY_ROUTE_RE =
+/** Shared utility routes (root, health/status/metrics, shared auth/session, well-known/static trees). */
+const SHARED_UTILITY_ROUTE_RE =
   /^(?:\/(?:api|v\d+)(?:\/v\d+)?)?\/?(?:(?:login|logout|me|token|session|oauth(?:\/[^/]*)?|auth(?:\/[^/]*)?|health[a-z]*|readyz|livez|ping|status|metrics|version|favicon\.ico|robots\.txt|sitemap\.xml|\.well-known(?:\/.*)?|static(?:\/.*)?|assets(?:\/.*)?|public(?:\/.*)?))?\/?$/i
 const STATIC_ASSET_RE = /\.(?:js|mjs|css|map|png|jpe?g|gif|svg|ico|woff2?|ttf|txt|html?)$/i
 const STRUCTURED_MEDIA_RE = /(?:^|[/+])(?:json|xml)(?:$|[;\s])/i
@@ -218,9 +201,19 @@ function exchangePath(pathAndQuery: string): string {
   return pathAndQuery.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '').split('#', 1)[0]!.trim()
 }
 
-function isAliasUtilityRoute(pathAndQuery: string): boolean {
+/**
+ * The single shared auth/utility route predicate for dedup: root, health/status/metrics, shared login/session/token
+ * /oauth/auth routes, and well-known/static trees. Such a route never witnesses a transparent-proxy alias and never
+ * makes a shared root violation by itself (`isGenericSharedAuthOrUtilityEndpoint`). Scheme/host, query, fragment,
+ * and duplicate slashes are ignored.
+ */
+export function isSharedUtilityRoute(pathAndQuery: string): boolean {
   const path = exchangePath(pathAndQuery).split('?', 1)[0]!.replace(/\/{2,}/g, '/')
-  return !path || ALIAS_UTILITY_ROUTE_RE.test(path) || STATIC_ASSET_RE.test(path)
+  return !path || SHARED_UTILITY_ROUTE_RE.test(path)
+}
+
+function isAliasUtilityRoute(pathAndQuery: string): boolean {
+  return isSharedUtilityRoute(pathAndQuery) || STATIC_ASSET_RE.test(exchangePath(pathAndQuery).split('?', 1)[0]!)
 }
 
 /** 2xx with a recorded digest and a non-trivial body: run-minted ids, or a non-trivial structured payload. */
@@ -346,9 +339,6 @@ export interface BrokerExchangeOriginLike {
   readonly bodySha256?: string | null
 }
 
-/** Request headers that carry a credential; their recorded values are redacted, so identity is unknowable. */
-const CREDENTIAL_REQUEST_HEADER_RE = /^(?:authorization|proxy-authorization|cookie|x-api-key|x-auth-token)$/i
-
 function sameStrictOrigin(a: string | null | undefined, b: string | null | undefined): boolean {
   const pa = parseStrictHttpOrigin(a), pb = parseStrictHttpOrigin(b)
   return Boolean(pa && pb && pa.origin === pb.origin)
@@ -357,7 +347,9 @@ function sameStrictOrigin(a: string | null | undefined, b: string | null | undef
 /**
  * Reduce run `broker_exchanges` rows to alias-witness exchanges. Fail-closed credential attribution: a non-empty
  * `personaHandle` is the identity; with no persona, a row carrying any credential-bearing request header is
- * SKIPPED (redacted ad-hoc bearer/cookie credentials must never lump into `anonymous`); otherwise anonymous.
+ * SKIPPED (redacted ad-hoc credentials must never lump into `anonymous`; header names are classified by the shared
+ * `isRedactionCandidateHeader` vocabulary, whose values the recorder redacts, so their identity is unknowable);
+ * otherwise anonymous.
  * Rows answered by another origin (cross-origin redirects) are skipped. Deterministic; malformed rows are dropped.
  */
 export function brokerOriginExchangesOf(rows: readonly BrokerExchangeOriginLike[] | null | undefined): TranscriptOriginExchange[] {
@@ -366,7 +358,7 @@ export function brokerOriginExchangesOf(rows: readonly BrokerExchangeOriginLike[
     if (!row || typeof row.origin !== 'string' || typeof row.method !== 'string' || typeof row.pathAndQuery !== 'string') continue
     if ([row.finalOrigin, ...(row.redirectOrigins ?? [])].some(o => o != null && !sameStrictOrigin(row.origin, o))) continue
     const persona = typeof row.personaHandle === 'string' ? row.personaHandle.trim() : ''
-    if (!persona && Object.keys(row.reqHeaders ?? {}).some(name => CREDENTIAL_REQUEST_HEADER_RE.test(name.trim()))) continue
+    if (!persona && Object.keys(row.reqHeaders ?? {}).some(isRedactionCandidateHeader)) continue
     out.push({
       origin: row.origin, method: row.method, pathAndQuery: row.pathAndQuery, credentialIdentity: persona || null,
       status: typeof row.status === 'number' ? row.status : null, bodyDigest: row.bodySha256 ?? null,
