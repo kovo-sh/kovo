@@ -287,6 +287,8 @@ function projectStaticLayers(
     advisory: true,
     filesScanned: ir.filesScanned,
     truncated: ir.truncated,
+    // spec-marked documents that did not parse (incl. over the parser byte ceiling): never a silent drop
+    diagnostics: { parseFailures: ir.diagnostics.parseFailures },
     records: ir.records.map(r => ({
       opKey: r.opKey,
       protocol: r.protocol,

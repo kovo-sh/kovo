@@ -16,7 +16,7 @@ import { validateCallerHeaders } from '../src/server/boundary/transport/request-
 import { CapabilityLedger } from '../src/server/capability-ledger.ts'
 import type { AddCapabilityInput } from '../src/server/capability-ledger.ts'
 import { collectOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
-import { scoreEndpointRisk } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
+import { NEUTRAL_ENDPOINT_RISK, PHASE0_SURFACE_CLASSIFIER } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'
@@ -139,16 +139,12 @@ describe('grey-box multi-hop chain hypotheses', () => {
 // Consolidated from tests/fix-gb-worldgraph-planner.test.ts.
 describe('World Graph planner risk scoring', () => {
   /**
-   * Class-level fast guard: `scoreEndpointRisk` orders routes structurally (method, path params, sinks), never by path words.
+   * Class-level fast guard: Phase-0 rows carry no magic rank; ordering is the reasoning layer's job.
    */
 
-  test('scoreEndpointRisk orders structurally: mutating methods, then path params, sinks and anonymous access', () => {
-    const plainRead = scoreEndpointRisk('GET', '/v1/widgets')
-    assert.equal(scoreEndpointRisk('POST', '/v1/widgets') - plainRead, 15, 'state-mutating methods add +15')
-    assert.ok(scoreEndpointRisk('GET', '/v1/widgets/:id') > plainRead, 'a path parameter outranks the plain read')
-    assert.ok(scoreEndpointRisk('GET', '/v1/widgets', ['db_query']) > plainRead, 'code-attested sinks raise the score')
-    assert.ok(scoreEndpointRisk('GET', '/v1/widgets', [], 'none') > plainRead, 'declared anonymous access raises the score')
-    assert.equal(scoreEndpointRisk('GET', '/admin/billing'), plainRead, 'path words never change the score')
+  test('Phase-0 endpoint rank is the neutral column default for every method and path shape', () => {
+    for (const [method, path] of [['GET', '/v1/widgets'], ['POST', '/v1/widgets'], ['GET', '/v1/widgets/:id'], ['GET', '/admin/billing']] as const)
+      assert.equal(PHASE0_SURFACE_CLASSIFIER.riskOf(method, path), NEUTRAL_ENDPOINT_RISK, `${method} ${path}`)
   })
 })
 

@@ -7,7 +7,7 @@ import { extname, relative, sep } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import { mintOperationKey } from '../../../protocol/operation-key.ts'
 import { readRepoRegularFile, walkRepoFiles } from './repo-files.ts'
-import { scoreEndpointRisk } from './surface-classifier.ts'
+import { NEUTRAL_ENDPOINT_RISK } from './surface-classifier.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
 const SDL_EXTS: ReadonlySet<string> = new Set(['.graphql', '.gql'])
@@ -103,7 +103,7 @@ export function extractStaticSdlRoutes(
         authRequirement: null,
         ownershipGuard: null,
         sinkKinds: [],
-        riskScore: scoreEndpointRisk('POST', pathTemplate),
+        riskScore: NEUTRAL_ENDPOINT_RISK,
         params: [],
         codeLocation,
         extraction: 'regex',

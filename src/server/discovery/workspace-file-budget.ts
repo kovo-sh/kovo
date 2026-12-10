@@ -7,10 +7,9 @@
  * the Program Graph saw zero backend routes (`astRoutes: 0`, `code_slices_attached: 0`). Selection is
  * therefore two-phase and deterministic:
  *   1. enumerate (readdir + lstat only, no content reads) up to a bounded enumeration ceiling;
- *   2. select up to `maxFiles` by tier — route/surface-bearing files, then ordinary sources, then
- *      tests/stories/docs/locales — round-robin across workspace packages (the nearest ancestor directory
- *      that holds a package manifest), lexicographic inside each package.
- * Nothing is excluded by tiering; tiers only order what a bounded budget keeps.
+ *   2. select up to `maxFiles` round-robin across workspace packages (the nearest ancestor directory that
+ *      holds a package manifest), lexicographic inside each package. No name vocabulary ranks files; what
+ *      the budget does not keep is reported as `deferred`.
  */
 import { lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -41,7 +40,7 @@ export interface EnumeratedWorkspaceFiles {
 }
 
 export interface SelectedWorkspaceFiles {
-  /** Selected entries in read-priority order (tier, then fair-share across packages). */
+  /** Selected entries in read-priority order (fair-share across packages). */
   readonly selected: WorkspaceFileEntry[]
   /** Eligible files observed by enumeration (>= `selected.length`). */
   readonly observed: number
@@ -123,61 +122,31 @@ export function enumerateWorkspaceFiles(rootReal: string, options: EnumerateWork
   return { entries, enumerationCapped: false }
 }
 
-/** Path segments whose subtree is test/story/doc/locale noise for route & dataflow discovery. */
-const NOISE_DIR_RE = /(?:^|\/)(?:__tests?__|__mocks__|__fixtures__|__snapshots__|__stories__|__generated__|tests?|e2e|cypress|playwright|fixtures?|mocks?|stories|\.?storybook|docs?|locales?|i18n|translations|examples?|benchmarks?)\//i
-/** Basename shapes of tests, stories, generated declarations/bundles, and prose. */
-const NOISE_FILE_RE = /(?:\.(?:test|spec|stories|story|e2e|snap|d|min)\.[cm]?[jt]sx?$|_test\.(?:go|py)$|^test_[^/]*\.py$|_spec\.rb$|\.(?:snap|map|md|mdx|rst|txt|po|pot|lock|svg|csv)$)/i
-/** Route/surface-bearing basenames: `*.controller.ts`, `*.resolver.ts`, `routes.py`, `urls.py`, `app.module.ts`, `main.go`. */
-const SURFACE_STEM_RE = /(?:^|[._-])(?:controllers?|resolvers?|routers?|routes?|urls|views|handlers?|endpoints?|gateway|guards?|middlewares?|module|main|app|server|schema)$/i
-/** JVM / .NET style class-per-file surface names (`UserController.java`, `OrderResource.kt`). */
-const SURFACE_CLASS_RE = /[a-z0-9](?:Controller|Resource|Resolver|Router|Handler|Endpoint|Routes)$/
-/** Directories that conventionally hold route handlers. */
-const SURFACE_DIR_RE = /(?:^|\/)(?:routes|routers|controllers|resolvers|handlers|endpoints|api)\//i
-const INFRA_NAME_RE = /^(?:dockerfile(?:\..*)?|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|[^/]*ingress[^/]*\.ya?ml|\.env\.example)$/i
-
-/** 0 = route/surface/infra, 1 = ordinary source/config, 2 = test/story/doc/locale noise. */
-export function workspaceFileTier(rel: string, name: string = rel.slice(rel.lastIndexOf('/') + 1)): 0 | 1 | 2 {
-  if (NOISE_DIR_RE.test(rel)) return 2
-  const lower = name.toLowerCase()
-  if (PACKAGE_MANIFEST_NAMES.has(lower) || INFRA_NAME_RE.test(name) || /^requirements(?:[-.][^/]*)?\.txt$/.test(lower)) return 0
-  if (NOISE_FILE_RE.test(name)) return 2
-  const extDot = name.lastIndexOf('.')
-  const stem = extDot > 0 ? name.slice(0, extDot) : ''
-  if (stem && (SURFACE_STEM_RE.test(stem) || SURFACE_CLASS_RE.test(stem))) return 0
-  if (SURFACE_DIR_RE.test(rel)) return 0
-  return 1
-}
-
 /**
- * Pick up to `maxFiles` entries: tier order first, then a fair-share round-robin across workspace
- * packages so one oversized package cannot starve its siblings. Deterministic for a given input order.
+ * Pick up to `maxFiles` entries: a fair-share round-robin across workspace packages (manifest-rooted lanes) so one
+ * oversized package cannot starve its siblings; lexicographic enumeration order inside each lane. No file-name or
+ * framework vocabulary ranks entries. Deterministic for a given input order; the remainder is reported as `deferred`.
  */
 export function selectWorkspaceFiles(entries: readonly WorkspaceFileEntry[], maxFiles: number): SelectedWorkspaceFiles {
   const budget = Math.max(0, Math.floor(maxFiles))
-  const tiers: Array<Map<string, WorkspaceFileEntry[]>> = [new Map(), new Map(), new Map()]
+  const lanes = new Map<string, WorkspaceFileEntry[]>()
   for (const entry of entries) {
-    const lanes = tiers[workspaceFileTier(entry.rel, entry.name)]!
     const bucket = lanes.get(entry.lane)
     if (bucket) bucket.push(entry)
     else lanes.set(entry.lane, [entry])
   }
+  const queues = [...lanes.values()]
   const selected: WorkspaceFileEntry[] = []
-  for (const lanes of tiers) {
-    const queues = [...lanes.values()]
-    const cursor = new Array<number>(queues.length).fill(0)
-    let live = queues.length
-    while (live > 0 && selected.length < budget) {
-      live = 0
-      for (let i = 0; i < queues.length && selected.length < budget; i += 1) {
-        const queue = queues[i]!
-        if (cursor[i]! >= queue.length) continue
-        const next = cursor[i]!
-        selected.push(queue[next]!)
-        cursor[i] = next + 1
-        if (next + 1 < queue.length) live += 1
-      }
+  for (let round = 0; selected.length < budget; round += 1) {
+    let took = false
+    for (const queue of queues) {
+      if (selected.length >= budget) break
+      const next = queue[round]
+      if (next === undefined) continue
+      selected.push(next)
+      took = true
     }
-    if (selected.length >= budget) break
+    if (!took) break
   }
   return { selected, observed: entries.length, deferred: entries.length - selected.length }
 }
