@@ -110,11 +110,11 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
   try {
     value = JSON.parse(text)
   } catch (err) {
-    return `kovo-run: --args is not valid JSON (${err instanceof Error ? err.message : String(err)})`
+    return `--args is not valid JSON (${err instanceof Error ? err.message : String(err)})`
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     const got = Array.isArray(value) ? 'an array' : value === null ? 'null' : typeof value
-    return `kovo-run: --args must be one JSON object like '{"key":"value"}' (got ${got})`
+    return `--args must be one JSON object like '{"key":"value"}' (got ${got})`
   }
   return Object.freeze(value as Record<string, unknown>)
 }
@@ -123,47 +123,83 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
 const usageError = (why: string): string => `kovo-run: ${why}. ${KOVO_RUN_HELP_HINT}`
 const KOVO_RUN_HELP_HINT = 'Run: kovo-run --help'
 
-/** `--prove --oracle x` style misuse: a value-taking flag followed by another flag token. */
-function flagShapedValueError(name: KovoRunFlag, value: string): string {
-  if (name === 'prove') {
-    return usageError(
-      `--prove takes the oracle name directly (got '${value}'): kovo-run --prove <oracle> [--mode <mode>]`,
-    )
-  }
-  return usageError(`--${name} needs a value, got the flag '${value}'`)
+/**
+ * A `--prove` CLI usage error as ONE JSON document shaped like a prove rejection (`confirmed: false`, the oracle, the
+ * reason and the help hint), so a prove command line answers in JSON on every path, `| jq` included.
+ */
+function proveUsageError(oracle: string | undefined, why: string): string {
+  const view = { confirmed: false, oracle, usageError: why, hint: KOVO_RUN_HELP_HINT }
+  return JSON.stringify(view, null, 2)
 }
 
-/** Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string). */
+/** The oracle a well-formed `--prove <oracle>` / `--prove=<oracle>` names; `undefined` = not a prove command line. */
+function proveOracleOf(argv: readonly string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a !== '--prove' && !a.startsWith('--prove=')) continue
+    const value = a === '--prove' ? argv[i + 1] : a.slice('--prove='.length)
+    return value === undefined || value.trim() === '' || value.startsWith('--') ? undefined : value
+  }
+  return undefined
+}
+
+/** `--prove --oracle x` style misuse: a value-taking flag followed by another flag token. */
+function flagShapedValueError(name: KovoRunFlag, value: string): string {
+  if (name === 'prove')
+    return `--prove takes the oracle name directly (got '${value}'): kovo-run --prove <oracle> [--mode <mode>]`
+  return `--${name} needs a value, got the flag '${value}'`
+}
+
+/**
+ * Strict `--flag value` / `--flag=value` grammar; unknown flags, positionals and repeats fail closed (a string): one
+ * JSON document (`proveUsageError`) on a `--prove <oracle>` command line, one actionable text line otherwise.
+ */
 export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string {
+  const parsed = parseKovoRunArgvOrWhy(argv)
+  if (typeof parsed !== 'string') return parsed
+  const oracle = proveOracleOf(argv)
+  return oracle === undefined ? usageError(parsed) : proveUsageError(oracle, parsed)
+}
+
+/**
+ * `kovo-run` argv an audit-mode worker may still run: registry `--help` and `--prove <oracle> --dry-run` (the host's
+ * static preflight + contract checklist). Both send zero requests, so they need no target egress.
+ */
+export function isZeroEgressKovoRun(argv: readonly string[]): boolean {
+  if (kovoRunHelpOf(argv) !== null) return true
+  const parsed = parseKovoRunArgvOrWhy(argv)
+  return typeof parsed !== 'string' && parsed.prove !== undefined && parsed.dryRun
+}
+
+/** `parseKovoRunArgv` with a bare reason string (no prefix, hint or JSON) on a usage error. */
+function parseKovoRunArgvOrWhy(argv: readonly string[]): KovoRunArgs | string {
   const out: Partial<Record<KovoRunFlag, string>> = {}
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
-    if (!a.startsWith('--')) return usageError(`unexpected argument '${a}'`)
+    if (!a.startsWith('--')) return `unexpected argument '${a}'`
     const eq = a.indexOf('=')
     const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
-    if (!isKovoRunFlag(name)) return usageError(`unknown flag '--${name}'`)
-    if (out[name] !== undefined) return usageError(`--${name} given twice`)
+    if (!isKovoRunFlag(name)) return `unknown flag '--${name}'`
+    if (out[name] !== undefined) return `--${name} given twice`
     if (KOVO_RUN_FLAG_SPEC[name].arg === null) {
-      if (eq >= 0) return usageError(`--${name} takes no value`)
+      if (eq >= 0) return `--${name} takes no value`
       out[name] = ''
       continue
     }
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
-    if (value === undefined || value.trim() === '') return usageError(`--${name} needs a value`)
+    if (value === undefined || value.trim() === '') return `--${name} needs a value`
     if (value.startsWith('--')) return flagShapedValueError(name, value)
     out[name] = value
   }
   const mode = out.prove === undefined ? 'explore' : 'prove'
   const stray = (Object.keys(out) as KovoRunFlag[]).find(f => !kovoRunFlagAllowsMode(f, mode))
   if (stray !== undefined) {
-    return usageError(
-      mode === 'explore'
-        ? `--${stray} is only valid with --prove <oracle>`
-        : `--${stray} is only valid for explore runs (a prove verdict is already JSON)`,
-    )
+    return mode === 'explore'
+      ? `--${stray} is only valid with --prove <oracle>`
+      : `--${stray} is only valid for explore runs (a prove verdict is already JSON)`
   }
   const parsedArgs = out.args === undefined ? undefined : parseArgsJson(out.args)
-  if (typeof parsedArgs === 'string') return `${parsedArgs}. ${KOVO_RUN_HELP_HINT}`
+  if (typeof parsedArgs === 'string') return parsedArgs
   const args: Partial<Record<KovoRunStringKey, string>> = {}
   for (const f of Object.keys(ARG_KEY) as KovoRunValueFlag[])
     if (out[f] !== undefined) args[ARG_KEY[f]] = out[f]
@@ -186,20 +222,18 @@ export function proveScriptSourceOf(
 ): { readonly script: string } | { readonly usage: string; readonly counter: string } {
   if (args.from === undefined) {
     if (script !== undefined) return { script }
-    const usage = "kovo-run --prove: provide the proof script (<<'EOF' or stdin) or --from r<N>"
-    return { usage, counter: 'tool.invalid_args' }
+    const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>"
+    return { usage: proveUsageError(args.prove, why), counter: 'tool.invalid_args' }
   }
   if (script !== undefined) {
-    const usage = 'kovo-run: pass either --from r<N> or a script, not both'
-    return { usage, counter: 'tool.invalid_args' }
+    const why = 'pass either --from r<N> or a script, not both'
+    return { usage: proveUsageError(args.prove, why), counter: 'tool.invalid_args' }
   }
   const remembered = exploreScripts.get(args.from)
   if (remembered !== undefined) return { script: remembered }
   const known = [...exploreScripts.keys()].join(' ') || 'none'
-  return {
-    usage: `kovo-run: unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`,
-    counter: 'kovo_run.from_missing',
-  }
+  const why = `unknown or evicted explore script '${args.from}' (available: ${known}); resubmit the script`
+  return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_missing' }
 }
 
 const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
@@ -215,12 +249,15 @@ export function proveGuardAnchorOf(
   if (anchor === undefined) {
     return scope === undefined
       ? {}
-      : usageError('--guard-scope is only valid with --guard-anchor <relPath:line>')
+      : proveUsageError(
+          args.prove,
+          '--guard-scope is only valid with --guard-anchor <relPath:line>',
+        )
   }
   if (!GUARD_ANCHOR_RE.test(anchor.trim()))
-    return usageError(`--guard-anchor must be <relPath:line> (got '${anchor}')`)
+    return proveUsageError(args.prove, `--guard-anchor must be <relPath:line> (got '${anchor}')`)
   if (scope !== undefined && scope !== 'target' && scope !== 'sibling')
-    return usageError(`--guard-scope must be target or sibling (got '${scope}')`)
+    return proveUsageError(args.prove, `--guard-scope must be target or sibling (got '${scope}')`)
   return { guardAnchor: { anchor: anchor.trim(), scope: scope ?? 'target' } }
 }
 

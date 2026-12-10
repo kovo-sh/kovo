@@ -583,7 +583,7 @@ class MinimalCodingWorker {
   private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
     const help = kovoRunHelpOf(argv) // zero-LLM registry help, audit mode too: no parse, script, round or egress
     if (help !== null) return help
-    const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter)
+    const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter, argv)
     if (refused !== null) return refused
     const args = parseKovoRunArgv(argv)
     if (typeof args === 'string') {

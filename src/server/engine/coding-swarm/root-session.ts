@@ -29,6 +29,7 @@ import {
   type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
+import { isZeroEgressKovoRun } from './kovo-run-render.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -167,10 +168,14 @@ export async function dispatchRootControl(
   }
 }
 
-/** `kovo-run` admission: an audit child is refused before any broker exchange; the Root's own runs are counted. */
+/**
+ * `kovo-run` admission: an audit child is refused before any broker exchange unless `argv` sends zero requests
+ * (`--help`, `--prove <oracle> --dry-run`); the Root's own runs are counted.
+ */
 export function kovoRunRefusal(
   role: SwarmSessionRole,
   counter: SwarmCounter,
+  argv: readonly string[],
 ): CodingSwarmToolOutput | null {
   switch (role.kind) {
     case 'root':
@@ -178,6 +183,10 @@ export function kovoRunRefusal(
       return null
     case 'child':
       if (role.mode === 'verify') return null
+      if (isZeroEgressKovoRun(argv)) {
+        counter('worker.audit_kovo_run_zero_egress')
+        return null
+      }
       counter('worker.audit_kovo_run_refused')
       return usageError(
         'kovo-run: this audit-mode worker has no target egress; read the source, post leads with kovo-board ' +
