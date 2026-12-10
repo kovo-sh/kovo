@@ -25,6 +25,7 @@ import {
   isVerifyPathModifiedByRun,
   refreshBrowserSession,
 } from './browser-session-auth.ts'
+import { resolveRefreshVerifyPath } from './browser-session-auth-refresh.ts'
 import { CAPTCHA_PATTERN } from './persona-auth-tokens.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -237,26 +238,8 @@ export async function browserSessionLoginStrategy(
   const project = storage.project(projectId)
   const effectiveTenantId = tenantId !== undefined ? tenantId : (project.tenantId ?? null)
   const allowLocalLab = project.environment === 'local-lab' && isLocalLabEnvEnabled()
-  const verifyPath = (() => {
-    if (
-      typeof config.verifyPath === 'string' &&
-      config.verifyPath.startsWith('/') &&
-      !config.verifyPath.startsWith('//')
-    ) {
-      return config.verifyPath
-    }
-    if (config.loginUrl) {
-      try {
-        const u = new URL(config.loginUrl)
-        if (u.origin === targetOrigin && u.pathname.startsWith('/')) {
-          return `${u.pathname}${u.search}`
-        }
-      } catch {
-        // Ignore malformed loginUrl.
-      }
-    }
-    return '/'
-  })()
+  // Resolved per refresh from the explicit config or the bundle's same-origin calibration URL — never `loginUrl`.
+  const explicitVerifyPath = typeof config.verifyPath === 'string' ? config.verifyPath : undefined
 
   const approvedIdpOrigins = Array.isArray(config.idpOrigins)
     ? [
@@ -292,6 +275,11 @@ export async function browserSessionLoginStrategy(
         )
         try {
           const { bundle } = readBrowserSessionCredentialFile(persona.secretPath!)
+          const verifyPath = resolveRefreshVerifyPath(
+            explicitVerifyPath,
+            bundle.livenessCalibration,
+            targetOrigin,
+          )
           const { scopePolicy, modifiedPaths } = deps.resolveBrowserRefresherHostInputs(
             storage,
             projectId,

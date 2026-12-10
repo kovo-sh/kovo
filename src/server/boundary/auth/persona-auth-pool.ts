@@ -78,6 +78,12 @@ interface PersonaSessionPoolEntry {
   consecutiveFailures: number
   nextRetryAt: number
   circuitOpenUntil: number
+  /** Generation minted by the last successful upstream refresh (`0` = none yet). */
+  refreshedGeneration: number
+  /** Latest generation with an observed authenticated success ({@link PersonaSessionPool.noteSuccess}). */
+  succeededGeneration: number
+  /** Refreshed generation that reported unauthorized before any success (charged once as a refresh failure). */
+  unauthorizedSinceRefresh: number
   policy: ResolvedSessionPoolPolicy
   clones: Set<PersonaSessionCloneImpl>
 }
@@ -327,6 +333,9 @@ export class PersonaSessionPool {
       consecutiveFailures: 0,
       nextRetryAt: 0,
       circuitOpenUntil: 0,
+      refreshedGeneration: 0,
+      succeededGeneration: 0,
+      unauthorizedSinceRefresh: 0,
       policy: this.policy,
       clones: new Set(),
     })
@@ -409,6 +418,18 @@ export class PersonaSessionPool {
     return entry.generation
   }
 
+  /**
+   * An authenticated success observed under `generation`: a refreshed credential proved itself, so its failure
+   * streak resets. A success for a superseded generation proves nothing about the current one (`false`).
+   */
+  noteSuccess(handle: string, generation: number, runId?: string): boolean {
+    const entry = this.resolveEntry(handle, runId)
+    if (!entry || generation !== entry.generation) return false
+    entry.succeededGeneration = generation
+    entry.consecutiveFailures = 0
+    return true
+  }
+
   async refresh(
     handle: string,
     observedGeneration?: number,
@@ -466,6 +487,20 @@ export class PersonaSessionPool {
       return observedGeneration === undefined ? 'already-fresh' : 'paced'
     }
 
+    // A refreshed credential that reports unauthorized (past the pacing window) before ANY success is a failed
+    // refresh, charged once per generation: repeated "successful" refreshes of a dead session accumulate toward the
+    // circuit breaker instead of relaunching the upstream renewer every pacing interval forever.
+    if (
+      !force &&
+      entry.refreshedGeneration === entry.generation &&
+      entry.succeededGeneration !== entry.generation &&
+      entry.unauthorizedSinceRefresh !== entry.generation
+    ) {
+      entry.unauthorizedSinceRefresh = entry.generation
+      PersonaSessionPool.recordRefreshFailure(entry)
+      if (entry.circuitOpenUntil > now) return 'circuit-open'
+    }
+
     const run = (async (): Promise<PersonaSessionRefreshOutcome> => {
       try {
         const next = await entry.refresh!(signal)
@@ -473,11 +508,14 @@ export class PersonaSessionPool {
           PersonaSessionPool.recordRefreshFailure(entry)
           return 'failed'
         }
+        // The streak survives a refresh that replaced a never-successful refreshed generation.
+        const priorRefreshDead = entry.unauthorizedSinceRefresh === entry.generation
         entry.session = next
         entry.generation += 1
+        entry.refreshedGeneration = entry.generation
         entry.refreshCount += 1
         entry.lastRefreshedAt = policy.now()
-        entry.consecutiveFailures = 0
+        if (!priorRefreshDead) entry.consecutiveFailures = 0
         entry.nextRetryAt = 0
         entry.circuitOpenUntil = 0
         return 'refreshed'

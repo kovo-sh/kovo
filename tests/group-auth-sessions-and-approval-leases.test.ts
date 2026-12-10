@@ -1090,7 +1090,9 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'paced')
     assert.equal(upstreamCalls, 1)
 
-    // 3. Advance clock past pacing window & inject failures -> exponential backoff -> circuit breaker opens!
+    // 3. Generation 2 serves a success (so later 401s are not dead-refresh charges); advance past the pacing
+    // window & inject failures -> exponential backoff -> circuit breaker opens!
+    assert.equal(pool.noteSuccess('alice', 2, 'run-seq'), true)
     fakeNow += 6_000
     shouldFail = true
     assert.equal(await pool.refresh('alice', 2, 'run-seq'), 'failed') // failure #1 -> backoff 1000ms
