@@ -4,33 +4,34 @@
  * N-app × M-engine matrix so wire / provider / adapter bugs die in a minute instead of 15.
  *
  * Loads every enabled, non-breaker-`open` model profile from `$KOVO_DATA_DIR/kovo.sqlite` through the production
- * resolver (`resolveEnabledProfilesFromDataDir`, priority DESC) and sends each one — in parallel — one tiny synthetic
- * multi-tool turn through the production LLM port (`createOpenRouterLlmPort` → `buildResponsesPayload` /
- * `buildChatCompletionsPayload`, egress allowlist, retry ladder, sanitized `type/code` upstream errors). The turn
- * replays two completed tool calls, so the Responses wire must carry them interleaved `[fc1, out1, fc2, out2]`;
- * it also exercises `reasoning.effort`, auth/billing, and tool-schema acceptance.
+ * resolver (`Store` + `privateModelProfiles` + `selectProfilePool`, priority DESC) and sends each one — in parallel —
+ * one tiny synthetic multi-tool turn through the production LLM provider (`runtime/llm/provider.ts` `provider()`:
+ * pi-ai protocol serializers, egress gateway, transport retry ladder, typed `classifyProviderFailure`). The turn
+ * replays two completed tool calls, so the wire must pair both calls with their outputs; it also exercises the
+ * reasoning knob, auth/billing, and tool-schema acceptance. The wire check reads the exact outbound payload the
+ * provider recorded (`ProviderOptions.record`), never a re-serialization.
  *
  * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]
  *   --data-dir     Kovo data dir (default `$KOVO_DATA_DIR`, else `~/guardian-data`).
- *   --profile-filter  Test only profiles whose name, model, or endpoint contains <substr> (the scan runtime's
- *                  `selectProfilePool` filter; a filter matching nothing fails with `no_enabled_profiles`).
+ *   --profile-filter  Test only profiles whose name, model, or endpoint contains <substr> (`selectProfilePool`
+ *                  filter; a filter matching nothing fails with `no_enabled_profiles`).
  *   --json         Print the structured report instead of the table.
  * Only the top-priority profile must pass; lower-priority rows are reported for diagnosis.
  *
  * Exit codes: 0 = PASS, 1 = canary failure (sanitized provider + status + error code printed), 2 = usage error.
  * Never prints keys, headers, request/response bodies, or free-text provider error messages.
  */
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { providerOptionsFor } from '../src/server/provider-runtime-policy.ts'
 import {
-  createOpenRouterLlmPort,
-  resolveEnabledProfilesFromDataDir,
-} from '../src/server/app/kovo-scan-runtime-adapter.ts'
-import {
-  buildChatCompletionsPayload,
-  buildResponsesPayload,
-} from '../src/server/app/kovo-scan-runtime-llm-wire.ts'
+  privateModelProfiles,
+  selectProfilePool,
+} from '../src/server/runtime/llm/model-settings.ts'
+import { classifyProviderFailure, provider } from '../src/server/runtime/llm/provider.ts'
+import { Store } from '../src/server/store.ts'
 import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mts'
 
 /** `--json` emits the typed envelope (`formatPreflightResult`), parsed only by `parsePreflightResult`. */
@@ -41,84 +42,124 @@ export const USAGE =
   'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]'
 
 const CALL_IDS = Object.freeze(['call_canary_1', 'call_canary_2'])
+const ZERO_COST = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 })
+const ZERO_USAGE = Object.freeze({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: ZERO_COST,
+})
 
 /** The synthetic two-tool-call turn: both calls already answered, so the model only has to reply. */
 export function buildCanaryRequest() {
   const tool = (name, description, properties) => ({
-    type: 'function',
-    function: {
-      name,
-      description,
-      parameters: { type: 'object', properties, required: Object.keys(properties) },
-    },
+    name,
+    description,
+    parameters: { type: 'object', properties, required: Object.keys(properties) },
   })
   return {
-    messages: [
-      { role: 'system', content: 'You are a connectivity canary. Reply with one short word.' },
-      { role: 'user', content: 'Call canary_echo and canary_sum, then reply "ok".' },
-      {
-        role: 'assistant',
-        content: null,
-        tool_calls: [
-          {
-            id: CALL_IDS[0],
-            type: 'function',
-            function: { name: 'canary_echo', arguments: '{"text":"ping"}' },
-          },
-          {
-            id: CALL_IDS[1],
-            type: 'function',
-            function: { name: 'canary_sum', arguments: '{"a":2,"b":3}' },
-          },
-        ],
-      },
-      { role: 'tool', tool_call_id: CALL_IDS[0], content: 'ping' },
-      { role: 'tool', tool_call_id: CALL_IDS[1], content: '5' },
+    systemPrompt: 'You are a connectivity canary. Reply with one short word.',
+    userPrompt: 'Call canary_echo and canary_sum, then reply "ok".',
+    calls: [
+      { id: CALL_IDS[0], name: 'canary_echo', arguments: { text: 'ping' }, output: 'ping' },
+      { id: CALL_IDS[1], name: 'canary_sum', arguments: { a: 2, b: 3 }, output: '5' },
     ],
     tools: [
       tool('canary_echo', 'Echo the given text back.', { text: { type: 'string' } }),
       tool('canary_sum', 'Add two integers.', { a: { type: 'integer' }, b: { type: 'integer' } }),
     ],
-    toolChoice: 'auto',
-    reasoningEffort: 'low',
+    thinkingLevel: 'low',
   }
+}
+
+/** The canary turn as a production pi-ai `Context` for `model` (assistant tool-call turn + both tool results). */
+export function buildCanaryContext(model, request, now = Date.now()) {
+  return {
+    systemPrompt: request.systemPrompt,
+    messages: [
+      { role: 'user', content: request.userPrompt, timestamp: now },
+      {
+        role: 'assistant',
+        content: request.calls.map(c => ({
+          type: 'toolCall',
+          id: c.id,
+          name: c.name,
+          arguments: c.arguments,
+        })),
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: ZERO_USAGE,
+        stopReason: 'toolUse',
+        timestamp: now,
+      },
+      ...request.calls.map(c => ({
+        role: 'toolResult',
+        toolCallId: c.id,
+        toolName: c.name,
+        content: [{ type: 'text', text: c.output }],
+        isError: false,
+        timestamp: now,
+      })),
+    ],
+    tools: request.tools,
+  }
+}
+
+/** `fc:<id>` / `out:<id>` sequence of the tool-call replay in a recorded outbound payload, per wire protocol. */
+function wireToolOrder(protocol, payload) {
+  const order = []
+  if (protocol === 'responses') {
+    for (const it of payload.input ?? []) {
+      if (it.type === 'function_call') order.push(`fc:${it.call_id}`)
+      else if (it.type === 'function_call_output') order.push(`out:${it.call_id}`)
+    }
+    return order
+  }
+  for (const m of payload.messages ?? []) {
+    if (protocol === 'messages') {
+      for (const part of Array.isArray(m.content) ? m.content : []) {
+        if (part.type === 'tool_use') order.push(`fc:${part.id}`)
+        else if (part.type === 'tool_result') order.push(`out:${part.tool_use_id}`)
+      }
+    } else if (m.role === 'assistant') {
+      for (const tc of m.tool_calls ?? []) order.push(`fc:${tc.id}`)
+    } else if (m.role === 'tool') order.push(`out:${m.tool_call_id}`)
+  }
+  return order
+}
+
+/** Requested reasoning level as carried by the recorded payload's protocol-specific reasoning knob. */
+function wireCarriesReasoning(protocol, payload, level) {
+  if (protocol === 'responses') return payload.reasoning?.effort === level
+  if (protocol === 'messages')
+    return payload.thinking != null && payload.thinking.type !== 'disabled'
+  return payload.reasoning_effort === level || payload.reasoning?.effort === level
 }
 
 /**
- * Serialize `request` with the production wire builder for `profile.protocol` and check the multi-tool shape:
- * Responses → `[fc1, out1, fc2, out2]`; Chat Completions → one assistant turn with both calls followed by both tool
- * results in order. Also checks `reasoning.effort` and both tool schemas survive serialization. `serialize` defaults
- * to the production builders (injectable only so tests can prove a regressed serializer is caught).
+ * Check the multi-tool shape of the outbound `payload` the production provider recorded for `protocol`: both calls
+ * serialized in order, each answered by exactly one output after it (interleaved or grouped — whichever the protocol
+ * serializer emits), the requested reasoning level carried, and both tool schemas present.
  */
-export function serializeProductionPayload(profile, request) {
-  return profile.protocol === 'responses'
-    ? buildResponsesPayload(profile, request)
-    : buildChatCompletionsPayload(profile, request)
-}
-
-export function checkMultiToolWire(profile, request, serialize = serializeProductionPayload) {
-  const responses = profile.protocol === 'responses'
-  const payload = serialize(profile, request)
-  let order
-  if (responses) {
-    order = payload.input
-      .filter(it => it.type === 'function_call' || it.type === 'function_call_output')
-      .map(it => `${it.type === 'function_call' ? 'fc' : 'out'}:${it.call_id}`)
-  } else {
-    order = []
-    for (const m of payload.messages) {
-      if (m.role === 'assistant') for (const tc of m.tool_calls ?? []) order.push(`fc:${tc.id}`)
-      if (m.role === 'tool') order.push(`out:${m.tool_call_id}`)
-    }
-  }
-  const expected = responses
-    ? CALL_IDS.flatMap(id => [`fc:${id}`, `out:${id}`])
-    : [...CALL_IDS.map(id => `fc:${id}`), ...CALL_IDS.map(id => `out:${id}`)]
-  const toolCount = (payload.tools ?? []).length
+export function checkMultiToolWire(protocol, payload, request) {
+  const order = wireToolOrder(protocol, payload)
+  const ids = request.calls.map(c => c.id)
+  const calls = order.filter(t => t.startsWith('fc:')).map(t => t.slice(3))
+  const outs = order.filter(t => t.startsWith('out:')).map(t => t.slice(4))
+  const paired =
+    calls.join(',') === ids.join(',') &&
+    outs.length === ids.length &&
+    ids.every(id => {
+      const at = order.indexOf(`out:${id}`)
+      return at > order.indexOf(`fc:${id}`) && order.lastIndexOf(`out:${id}`) === at
+    })
   const ok =
-    order.join(',') === expected.join(',') &&
-    payload.reasoning?.effort === request.reasoningEffort &&
-    toolCount === request.tools.length
+    paired &&
+    wireCarriesReasoning(protocol, payload, request.thinkingLevel) &&
+    (payload.tools ?? []).length === request.tools.length
   return { ok, order }
 }
 
@@ -134,22 +175,22 @@ export function providerOf(profile) {
 }
 
 /**
- * Sanitized `{ status, errorCode }` for a failed call. Only the HTTP status and the production port's already
- * sanitized `(type/code)` suffix survive; free-text messages never do, and any token overlapping the key is masked.
+ * Sanitized `{ status, errorCode }` for a failed call. Only the HTTP status, the shared classifier's typed failure
+ * `kind`, or a trailing `(snake_code)` egress/transport code survive; free-text messages never do, and any token
+ * overlapping the key is masked.
  */
 export function sanitizeCanaryError(err, profile) {
   const status = typeof err?.status === 'number' ? err.status : null
   const message = typeof err?.message === 'string' ? err.message : ''
-  let errorCode = null
-  const coded = /HTTP \d+ \(([^()\s]+)\)$/.exec(message)
-  if (coded) errorCode = coded[1]
-  else if (err?.name === 'CanaryDeadlineError') errorCode = 'deadline_exceeded'
-  else if (status === 0) errorCode = 'transport_failure'
+  let errorCode
+  if (err?.name === 'CanaryDeadlineError') errorCode = 'deadline_exceeded'
+  else if (typeof err?.kind === 'string' && TOKEN_RE.test(err.kind)) errorCode = err.kind
+  else if (status === 0)
+    errorCode = /\(([a-z][a-z0-9_]*)\)$/.exec(message)?.[1] ?? 'transport_failure'
   else if (status !== null) errorCode = `http_${status}`
-  else if (err?.name === 'LlmBudgetExceededError') errorCode = 'budget_exceeded'
   else
     errorCode = typeof err?.name === 'string' && TOKEN_RE.test(err.name) ? err.name : 'invoke_error'
-  const key = profile?.apiKey ?? ''
+  const key = profile?.key ?? ''
   if (key && (errorCode.includes(key) || (errorCode.length >= 8 && key.includes(errorCode))))
     errorCode = '<redacted>'
   return { status, errorCode }
@@ -162,6 +203,16 @@ class CanaryDeadlineError extends Error {
   }
 }
 
+/** A failed production stream: HTTP status from the provider's call record (0 = no response), typed failure kind. */
+class CanaryCallError extends Error {
+  constructor(status, kind, message) {
+    super(message)
+    this.name = 'CanaryCallError'
+    this.status = status
+    this.kind = kind
+  }
+}
+
 function withDeadline(promise, deadlineMs) {
   let timer
   const deadline = new Promise((_, reject) => {
@@ -171,18 +222,42 @@ function withDeadline(promise, deadlineMs) {
 }
 
 /**
- * Production invoke: one call through `createOpenRouterLlmPort` (the scan runtime's port). `portOpts` forwards
- * `fetchImpl` / `sleepMs` for hermetic tests; the live CLI passes none (egress-allowlisted fetch, real retry ladder), so the
- * canary dials exactly what real scan cells (`createKovoScanRuntime` -> `createOpenRouterLlmPort`) would dial.
+ * Production invoke: one streamed call through `runtime/llm/provider.ts` `provider()` — the same provider factory,
+ * egress gateway, retry ladder and failure classifier scan workers use. Resolves `{ payload }` (the exact outbound
+ * request the provider recorded, for the wire check); rejects with a `CanaryCallError` carrying the HTTP status and
+ * typed failure kind. `testSeams` (`ProviderTestSeams`, e.g. `{ fetch }`) and `transportRetryBaseMs` exist only for
+ * hermetic tests; the live CLI passes neither (egress-gateway transport, real backoff).
  */
-export function productionInvoke(portOpts = {}) {
-  return (profile, request) => createOpenRouterLlmPort(profile, portOpts).complete(request)
+export function productionInvoke({ testSeams, transportRetryBaseMs } = {}) {
+  return async (profile, request) => {
+    let recorded = null
+    const options = providerOptionsFor(undefined, 'any', 'worker', {
+      record: call => {
+        recorded = call
+      },
+      maxCalls: 1,
+      thinkingLevel: request.thinkingLevel,
+      ...(transportRetryBaseMs !== undefined ? { transportRetryBaseMs } : {}),
+    })
+    const { models, model } = provider(profile, 'preflight-canary', options, testSeams)
+    const stream = models.stream(model, buildCanaryContext(model, request))
+    for await (const _event of stream);
+    const result = await stream.result()
+    if (result.stopReason === 'error' || result.stopReason === 'aborted') {
+      const status = recorded?.status ?? 0
+      const raw = String(result.errorMessage ?? '')
+      const kind = status > 0 ? (classifyProviderFailure(raw, { status })?.kind ?? null) : null
+      throw new CanaryCallError(status, kind, raw)
+    }
+    if (!recorded) throw new CanaryCallError(0, null, 'provider recorded no outbound request')
+    return { payload: recorded.request }
+  }
 }
 
 /**
  * Send the canary turn to every profile in parallel (`Promise.allSettled`). Rows keep the input (priority) order;
  * `rank` 1 is the top-priority profile. A row passes when the call returns (HTTP 2xx); `multiToolOk` additionally
- * requires the production wire to have serialized the multi-tool turn correctly.
+ * requires the recorded production wire to have serialized the multi-tool turn correctly.
  */
 export async function runProviderCanary({
   profiles,
@@ -193,16 +268,18 @@ export async function runProviderCanary({
 }) {
   const settled = await Promise.allSettled(
     profiles.map(async profile => {
-      const wire = checkMultiToolWire(profile, request)
       const started = now()
       try {
-        await withDeadline(
+        const out = await withDeadline(
           Promise.resolve().then(() => invoke(profile, request)),
           deadlineMs,
         )
+        const wire = out?.payload
+          ? checkMultiToolWire(profile.protocol, out.payload, request)
+          : null
         return { wire, latencyMs: Math.round(now() - started), error: null }
       } catch (err) {
-        return { wire, latencyMs: Math.round(now() - started), error: err }
+        return { wire: null, latencyMs: Math.round(now() - started), error: err }
       }
     }),
   )
@@ -271,6 +348,20 @@ export function formatFailures(failing) {
   )
 }
 
+/**
+ * Ordered enabled, healthy, credentialed production profiles from `dataDir` (empty when there is no `kovo.sqlite`).
+ * Never runs startup run recovery (`autoRecover: false`): a preflight must not reclaim another process's runs.
+ */
+export function resolveEnabledProfiles(dataDir, profileFilter) {
+  if (!existsSync(join(dataDir, 'kovo.sqlite'))) return []
+  const store = new Store(dataDir, { autoRecover: false })
+  try {
+    return selectProfilePool(privateModelProfiles(store), profileFilter)
+  } finally {
+    store.close()
+  }
+}
+
 export function parseCanaryArgs(argv, env = process.env) {
   const opts = {
     dataDir: env.KOVO_DATA_DIR || join(homedir(), 'guardian-data'),
@@ -308,7 +399,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     console.log(USAGE)
     return 0
   }
-  const profiles = (deps.resolveProfiles ?? resolveEnabledProfilesFromDataDir)(
+  const profiles = (deps.resolveProfiles ?? resolveEnabledProfiles)(
     opts.dataDir,
     opts.profileFilter,
   )

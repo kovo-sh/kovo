@@ -1161,23 +1161,28 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
     endpoint: `https://${name}.example.test/api/v1`,
     model: `vendor/${name}-model`,
     protocol: 'responses',
-    apiKey: 'test-key',
+    key: 'test-key',
     inputCostPerMtok: 0,
     cachedInputCostPerMtok: 0,
     outputCostPerMtok: 0,
   })
-  const OK = { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] }
+  /** Minimal streamed Responses "ok" reply (the production provider is SSE-only). */
+  const OK_SSE = [
+    { type: 'response.output_text.delta', output_index: 0, delta: 'ok' },
+    { type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 1 } } },
+  ]
+    .map(f => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`)
+    .join('')
   /** Run the real producer `main --json` and capture exactly what it prints (plus log noise around it). */
   const produce = async (answers: Record<string, number>) => {
     const fetchImpl = async (url: string | URL) => {
       const status = answers[new URL(String(url)).hostname.split('.')[0]!]!
-      return new Response(
-        JSON.stringify(status === 200 ? OK : { error: { code: 'insufficient_credits' } }),
-        {
-          status,
-          headers: { 'content-type': 'application/json' },
-        },
-      )
+      return status === 200
+        ? new Response(OK_SSE, { status, headers: { 'content-type': 'text/event-stream' } })
+        : new Response(JSON.stringify({ error: { code: 'insufficient_credits' } }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          })
     }
     const out: string[] = []
     const [log, err] = [console.log, console.error]
@@ -1186,7 +1191,7 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
     try {
       const code = await pf.main(['--json', '--data-dir', tmp()], {
         resolveProfiles: () => Object.keys(answers).map(profile),
-        invoke: pf.productionInvoke({ fetchImpl, sleepMs: async () => {} }),
+        invoke: pf.productionInvoke({ testSeams: { fetch: fetchImpl }, transportRetryBaseMs: 0 }),
       })
       return { code, stdout: `[preflight] starting\n${out.join('\n')}\n[preflight] done\n` }
     } finally {
@@ -1212,7 +1217,7 @@ describe('recall-canary-collect: real preflight-provider-canary --json output', 
         ['vendor/beta-model', 2, false, 402, false],
       ],
     )
-    assert.equal(p.providers[1].errorCode, 'insufficient_credits')
+    assert.equal(p.providers[1].errorCode, 'quota')
   })
 
   it('non-zero exit: verdict FAIL + reason, and runCanary stops before the race', async () => {
