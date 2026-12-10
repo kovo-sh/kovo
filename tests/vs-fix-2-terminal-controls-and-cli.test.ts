@@ -66,6 +66,7 @@ describe('VS fix 2: terminal controls honour the declared role at any status', (
         exchange('attack', 200, 'probe'),
       ],
       () => true,
+      () => null,
     )
     for (const id of ['redirect', 'found', 'benign', 'denied'])
       assert.equal(ev.armOverrides.get(id), 'control', id)
@@ -75,7 +76,11 @@ describe('VS fix 2: terminal controls honour the declared role at any status', (
   })
 
   it('never arms an unrecorded control', () => {
-    const ev = collectTerminalEvidence([exchange('ghost', 307, 'control')], () => false)
+    const ev = collectTerminalEvidence(
+      [exchange('ghost', 307, 'control')],
+      () => false,
+      () => null,
+    )
     assert.equal(ev.armOverrides.size, 0)
     assert.deepEqual(ev.refs, [])
   })
