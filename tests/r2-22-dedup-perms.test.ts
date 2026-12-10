@@ -489,10 +489,10 @@ test(
   const strictPass = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 50, maxFileLines: 100, strict: true })
   assert.equal(strictPass.ok, true)
 
-  // 3. CLI smoke test (warn-only exit 0).
+  // 3. CLI smoke test (warn-only exit 0) over the synthetic fixture; the live src/server scan is step 1 (in-process).
   const cliOut = execFileSync(
     process.execPath,
-    [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--dir', 'src/server'],
+    [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--root', dir, '--dir', '.'],
     { cwd: REPO_ROOT, encoding: 'utf8' },
   )
   assert.match(cliOut, /check-function-growth \[WARN-ONLY\] PASS/)

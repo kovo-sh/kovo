@@ -2,16 +2,17 @@
  * Fail-closed recall evaluation: `sqlite-funnel-reader.mjs` never reads a missing / unknown `findings` table as 0,
  * `recall-death-map.mjs` ranks recall bottlenecks over pair TARGETS only (clean twins feed `fp_safety`), coding-swarm
  * tool counters are tool CALLS (never turns), per-worker first-prove turns yield exact min / max, and the grouped
- * tool-replay peek reports whether it rewrote the request. Real-process death-map over real temp SQLite (< 5s).
+ * tool-replay peek reports whether it rewrote the request. In-process death-map `main()` over real temp SQLite, plus
+ * one real-process markdown CLI run (< 5s).
  */
-import { describe, it, after } from 'node:test'
+import { describe, it, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { classifyPairMember } from '../scripts/lib/arena-pair-eligibility.mts'
 import { createTurnProgress } from '../src/server/core/budgets/turn-gate.ts'
 import { peekGroupedToolReplay } from '../src/server/runtime/llm/responses-grouped-tool-replay.ts'
@@ -20,6 +21,9 @@ type Rec = Record<string, any>
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'recall-death-map.mjs')
+const { main: recallDeathMapMain } = (await import(pathToFileURL(SCRIPT).href)) as {
+  main: (argv: string[], write: (s: string) => void) => Promise<number>
+}
 const TMP_BASE = process.env.KOVO_TMP_DIR || join(homedir(), '.cache/kovo/tmp')
 mkdirSync(TMP_BASE, { recursive: true })
 const ROOT = mkdtempSync(join(TMP_BASE, 'eval-deathmap-'))
@@ -41,6 +45,8 @@ function makeDb(cohortDir: string, name: string, spec: CellSpec): string {
       message TEXT NOT NULL, detail TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE broker_exchanges (id TEXT PRIMARY KEY, method TEXT NOT NULL, path_and_query TEXT NOT NULL,
       status INTEGER NOT NULL);`)
+  // One transaction: autocommit would fsync every fixture row on a disk-backed tmp dir.
+  db.exec('BEGIN')
   if (spec.findings === 'ok') {
     db.exec('CREATE TABLE findings (id TEXT PRIMARY KEY, status TEXT NOT NULL)')
     for (let i = 0; i < (spec.confirmed ?? 0); i++)
@@ -57,21 +63,28 @@ function makeDb(cohortDir: string, name: string, spec: CellSpec): string {
   )
   for (const e of spec.events ?? [])
     insE.run(e.runId ?? 'r1', e.kind, 'x', JSON.stringify(e.detail))
+  db.exec('COMMIT')
   db.close()
   return path
 }
 
-function deathMap(args: string[]): { code: number | null; report: Rec; stdout: string } {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' })
-  assert.equal(r.status, 0, r.stderr)
-  return { code: r.status, report: JSON.parse(r.stdout) as Rec, stdout: r.stdout }
+async function deathMap(args: string[]): Promise<{ code: number; report: Rec; stdout: string }> {
+  let stdout = ''
+  const code = await recallDeathMapMain(args, (s: string) => {
+    stdout += s
+  })
+  assert.equal(code, 0, stdout)
+  return { code, report: JSON.parse(stdout) as Rec, stdout }
 }
 
 describe('sqlite-funnel-reader: findings provenance fails closed', () => {
   makeDb('broken', 'grafana-clean', { findings: 'missing', ok: 1, total: 100 })
   makeDb('broken', 'app-twin', { findings: 'unknown_schema', ok: 1, total: 100 })
   makeDb('broken', 'app', { findings: 'missing', ok: 1, total: 100 })
-  const { report } = deathMap(['--runs-dir', join(ROOT, 'broken'), '--json'])
+  let report: Rec = {}
+  before(async () => {
+    report = (await deathMap(['--runs-dir', join(ROOT, 'broken'), '--json'])).report
+  })
   const by = (n: string) => report.targets.find((t: Rec) => t.target === n)
 
   it('a missing / unknown-schema findings table is unavailable, never 0', () => {
@@ -92,10 +105,10 @@ describe('sqlite-funnel-reader: findings provenance fails closed', () => {
 })
 
 describe('recall-death-map: pair-role eligibility', () => {
-  it('a clean-twin-only cohort reports controls and ranks 0 recall bottlenecks', () => {
+  it('a clean-twin-only cohort reports controls and ranks 0 recall bottlenecks', async () => {
     makeDb('twins', 'grafana-clean', { findings: 'ok', confirmed: 0, ok: 1, total: 200 })
     makeDb('twins', 'shop-twin', { findings: 'ok', confirmed: 0, ok: 2, total: 300 })
-    const { report, stdout } = deathMap(['--runs-dir', join(ROOT, 'twins'), '--json'])
+    const { report, stdout } = await deathMap(['--runs-dir', join(ROOT, 'twins'), '--json'])
     assert.equal(report.control_cells, 2)
     assert.equal(report.fp_safety.status, 'pass')
     assert.equal(report.rankedBottleneck, null, 'a clean twin is never RANKED_BOTTLENECK')
@@ -106,13 +119,14 @@ describe('recall-death-map: pair-role eligibility', () => {
     assert.ok(!stdout.includes('FUNNEL_CLIFF'))
   })
 
-  it('targets still rank beside twins; a confirming twin fails fp_safety', () => {
+  it('targets still rank beside twins; a confirming twin fails fp_safety', async () => {
     makeDb('mixed', 'grafana', { findings: 'ok', confirmed: 0, ok: 5, total: 100 })
     makeDb('mixed', 'grafana-clean', { findings: 'ok', confirmed: 1, ok: 1, total: 400 })
-    const { report } = deathMap(['--runs-dir', join(ROOT, 'mixed'), '--json'])
+    const { report } = await deathMap(['--runs-dir', join(ROOT, 'mixed'), '--json'])
     assert.equal(report.rankedBottleneck.target, 'grafana')
     assert.equal(report.fp_safety.status, 'fail')
     assert.deepEqual(report.fp_safety.fp_cells, ['grafana-clean'])
+    // Real-process CLI wiring (markdown mode): the one subprocess run in this file.
     const md = spawnSync(process.execPath, [SCRIPT, '--runs-dir', join(ROOT, 'mixed')], {
       encoding: 'utf8',
     })
@@ -137,7 +151,7 @@ describe('recall-death-map: pair-role eligibility', () => {
 })
 
 describe('turn-gate per-worker first-prove -> exact min / max through the reader', () => {
-  it('multi-worker counters carry _sum/_workers + histogram; the reader derives exact min and max', () => {
+  it('multi-worker counters carry _sum/_workers + histogram; the reader derives exact min and max', async () => {
     const counters = new Map<string, number>()
     const bump = (n: string, d = 1) => {
       const key = `coding_swarm_minimal.${n}`
@@ -177,7 +191,7 @@ describe('turn-gate per-worker first-prove -> exact min / max through the reader
         },
       ],
     })
-    const { report } = deathMap(['--runs-dir', join(ROOT, 'swarm'), '--json'])
+    const { report } = await deathMap(['--runs-dir', join(ROOT, 'swarm'), '--json'])
     const t = report.targets[0]
     assert.deepEqual(t.firstProve, { workers: 3, sum: 15, min: 2, max: 9 })
     assert.deepEqual(t.toolCallsByTool, [
@@ -188,13 +202,13 @@ describe('turn-gate per-worker first-prove -> exact min / max through the reader
     assert.equal(t.turnsTotal, 12, 'turns come from turn sources only')
   })
 
-  it('without any turn source, turnsTotal is null (tool calls never substitute)', () => {
+  it('without any turn source, turnsTotal is null (tool calls never substitute)', async () => {
     makeDb('noturns', 'app', {
       findings: 'ok',
       confirmed: 1,
       events: [{ kind: 'agent.tool_call', detail: { tool: 'repo_bash' } }],
     })
-    const t = deathMap(['--runs-dir', join(ROOT, 'noturns'), '--json']).report.targets[0]
+    const t = (await deathMap(['--runs-dir', join(ROOT, 'noturns'), '--json'])).report.targets[0]
     assert.equal(t.turnsTotal, null)
     assert.equal(t.toolCallsTotal, 1)
   })
