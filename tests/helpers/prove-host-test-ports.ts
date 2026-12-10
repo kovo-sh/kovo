@@ -31,6 +31,7 @@ export function proveHostTestPorts(
   | 'browserPort'
   | 'sendWebsocket'
   | 'originQuiesce'
+  | 'fsSentinels'
 > {
   return {
     evidence,
@@ -46,6 +47,7 @@ export function proveHostTestPorts(
       new OriginQuiesceBarrierRegistry().forRun('test-run'),
       'test:prove',
     ),
+    fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },
   }
 }
 

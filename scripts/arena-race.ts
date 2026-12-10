@@ -56,6 +56,8 @@ import type {
   KovoEngineResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { loadLabFsSentinelFromEnv } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   createSwarmRoleMeter,
   type SwarmRoleCost,
@@ -467,6 +469,11 @@ export async function runExperimentStep(
         budgetUsd: step.budgetUsd,
         llmPool: opts.llmPool, // playback: the cassette's replay pool below replaces it
         transcript,
+        // An external (containerized) target reaches only its lab's mounted sentinel (origin-bound descriptor hand-off).
+        fsSentinel: labFsSentinelPortOf(
+          loadLabFsSentinelFromEnv([url], { ...process.env }).mount,
+          'arena_target_no_lab_fs_sentinel_descriptor',
+        ),
         ...cassette.runtimeOptions,
         ...oob?.runtimeOptions,
       })

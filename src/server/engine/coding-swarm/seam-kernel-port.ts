@@ -339,6 +339,8 @@ export function createSeamKernelPort(
     kernel,
     endSession: rounds.endSession,
     originQuiesce: rounds.originQuiesce,
+    // The execution seam carries no lab sentinel mount yet: sentinels plant host-local (reachable by colocated targets).
+    fsSentinels: { kind: 'host_local_tmp', reason: 'seam_lab_fs_sentinel_mount_unplumbed' },
     getRoleDenialWitnesses: ledger
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },

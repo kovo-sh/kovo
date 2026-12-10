@@ -33,7 +33,7 @@ import { assertNever } from '../../run-status.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints.ts'
-import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { evidenceFactLog, FACT_LOG_UNBOUND, FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -134,6 +134,11 @@ export function settleFileBoundary(
     input.mode === 'out_of_root_write' || input.mode === 'archive_slip'
       ? input.mode
       : 'out_of_root_read'
+  // No target-reachable sentinel mount: refused even when the script swallowed the mint's own refusal (fail closed).
+  if (core.fsSentinels.kind === 'unavailable') {
+    const why = `no target-reachable FS sentinel mount backs this prove host (${core.fsSentinels.reason})`
+    return rejectRound(pathTemplate, 'file_boundary', FS_SENTINEL_UNAVAILABLE, why)
+  }
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
     return rejectRound(

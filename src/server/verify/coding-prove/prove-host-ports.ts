@@ -7,6 +7,7 @@
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
+import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
 import type { HostOobCollectorCustody } from './support/oob-custody-assembly.ts'
@@ -147,3 +148,90 @@ export type ProveOobCustodyPort =
       ) => HostOobCollectorCustody
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** A keyed host lock's hold mode: `read` holders share a key, a `write` holder excludes every other hold. */
+export type ProveRwLockMode = 'read' | 'write'
+
+/** Keyed FIFO read-write lock: `acquire` resolves to the hold's idempotent release once granted (no starvation). */
+export interface ProveRwLock {
+  acquire(key: string, mode: ProveRwLockMode): Promise<() => void>
+}
+
+/** The in-process keyed RW lock (a key's state is dropped once it holds and queues nothing: bounded by live holds). */
+export function createProveRwLock(): ProveRwLock {
+  interface KeyState {
+    readers: number
+    writer: boolean
+    readonly queue: { readonly mode: ProveRwLockMode; readonly grant: () => void }[]
+  }
+  const keys = new Map<string, KeyState>()
+  const pump = (key: string, st: KeyState): void => {
+    for (let next = st.queue[0]; next; next = st.queue[0]) {
+      if (st.writer || (next.mode === 'write' && st.readers > 0)) break
+      st.queue.shift()
+      if (next.mode === 'write') st.writer = true
+      else st.readers += 1
+      next.grant()
+    }
+    if (!st.writer && st.readers === 0 && st.queue.length === 0) keys.delete(key)
+  }
+  return {
+    acquire: (key, mode) =>
+      new Promise(resolve => {
+        let st = keys.get(key)
+        if (!st) keys.set(key, (st = { readers: 0, writer: false, queue: [] }))
+        const held = st
+        held.queue.push({
+          mode,
+          grant: () => {
+            let released = false
+            resolve(() => {
+              if (released) return
+              released = true
+              if (mode === 'write') held.writer = false
+              else held.readers -= 1
+              pump(key, held)
+            })
+          },
+        })
+        pump(key, held)
+      }),
+  }
+}
+
+/** The ONE lock key every sentinel round on a shared lab mount holds (writes exclusive, reads shared). */
+export const FS_SENTINEL_LOCK_KEY = 'fs-sentinel:write'
+
+/**
+ * Where `kovo.mint('fsSentinel')` plants its out-of-root sentinel tree (C49 Move 4). `mounted_lab`: the target runs in a
+ * lab container that bind-mounts `mount.hostDir/write` at `mount.writeDir`, so each round plants its own subtree there and
+ * the script receives container-visible paths; sentinel rounds on the shared mount hold `rwLock` (`FS_SENTINEL_LOCK_KEY`:
+ * write modes exclusive, reads shared). `host_local_tmp`: the target shares the host filesystem (an in-process / loopback
+ * fixture), so the OS temp dir is reachable. `unavailable`: no target-reachable mount exists; the mint fails closed
+ * (`fs_sentinel_unavailable`) instead of planting a host temp file the target can never touch.
+ */
+export type ProveFsSentinelPort =
+  | {
+      readonly kind: 'mounted_lab'
+      readonly mount: LabFsSentinelMount
+      readonly rwLock: ProveRwLock
+    }
+  | { readonly kind: 'host_local_tmp'; readonly reason: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** Machine code of a sentinel mint / `file_boundary` round refused for want of a target-reachable mount. */
+export const FS_SENTINEL_UNAVAILABLE = 'fs_sentinel_unavailable'
+
+/**
+ * The port over a lab's sentinel mount: `mounted_lab` (with a fresh lock) for a writable mount, else `unavailable` (no
+ * mount: `absentReason`; a read-only warm-lab mount exposes no host-writable dir the host can plant per-round trees in).
+ */
+export function labFsSentinelPortOf(
+  mount: LabFsSentinelMount | undefined,
+  absentReason: string,
+): ProveFsSentinelPort {
+  if (!mount) return { kind: 'unavailable', reason: absentReason }
+  if (mount.readOnly === true)
+    return { kind: 'unavailable', reason: 'lab_fs_sentinel_mount_read_only' }
+  return { kind: 'mounted_lab', mount, rwLock: createProveRwLock() }
+}
