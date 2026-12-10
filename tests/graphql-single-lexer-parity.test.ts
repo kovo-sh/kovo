@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import {
-  isWireConfirmedGraphqlResponse,
-  parseGraphqlExecutableDocument,
-} from '../src/server/core/graphql/lexer.ts'
+import { parseGraphqlExecutableDocument } from '../src/server/core/graphql/lexer.ts'
+import { isWireConfirmedGraphqlResponse } from '../src/server/core/graphql/wire-confirmation.ts'
 import type { GraphqlDocumentParseResult } from '../src/server/core/graphql/lexer.ts'
 
 type Parsed = Extract<GraphqlDocumentParseResult, { ok: true }>
@@ -46,7 +44,8 @@ describe('graphql single lexer: top-level tokens', () => {
     assert.equal(failure('{ a(x: 1.5e) }').reason, 'invalid_number')
     assert.equal(failure('{ a(x: 12abc) }').reason, 'invalid_number')
     assert.equal(failure('{ a ? }').reason, 'invalid_character')
-    assert.equal(failure('{ a(x: "\u0001") }').reason, 'invalid_string_character')
+    assert.equal(failure('{ a(x: "\uD800") }').reason, 'invalid_string_character')
+    assert.equal(failure('{ a(x: """\uDC00""") }').reason, 'invalid_string_character')
     assert.equal(failure('{ a { b }').reason, 'unexpected_end')
     assert.equal(failure('{ }').reason, 'unexpected_token')
     assert.equal(failure('query Q(x: Int) { a }').reason, 'unexpected_token')
@@ -178,6 +177,18 @@ describe('graphql single lexer: literal spans', () => {
     assert.equal(doc.literalSpans[0]?.value, '😀😀😀')
     const y = doc.literalSpans[1]!
     assert.equal(source.slice(y.start, y.end), '1')
+  })
+
+  it('accepts raw C0 controls inside strings (SourceCharacter = any Unicode scalar value)', () => {
+    // A server executes these documents; rejecting them would decode distinct operations as one REST opId.
+    const doc = parsedOk(
+      'query GetRecord { getRecord(note: "a\u0001b", memo: """c\u001fd""") { id } }',
+    )
+    assert.deepEqual(
+      doc.literalSpans.map(span => span.value),
+      ['a\u0001b', 'c\u001fd'],
+    )
+    assert.equal(doc.selected.kind, 'query')
   })
 })
 

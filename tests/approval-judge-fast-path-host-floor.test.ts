@@ -96,6 +96,8 @@ describe('Stage 1C benign fast path respects facts.hostFloor', () => {
       emptyBodyPost({
         pathAndQuery: '/graphql',
         bodyPreview: '{"query":"query { viewer { id } }"}',
+        // Verified GraphQL reads need a host-confirmed endpoint (a `/graphql` path alone is a cold-start write).
+        confirmedGraphqlEndpoints: ['/graphql'],
       }),
     ]
     for (const input of shapes) {
