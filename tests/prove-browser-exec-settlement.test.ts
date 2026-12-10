@@ -155,7 +155,11 @@ async function visit(
   const priorExchangeCount = state.exchanges.length
   const res = await fetch(`${origin}${path}`)
   const html = await res.text()
-  const attested = html.includes(`<script>${BINDING}("${armed}")</script>`)
+  // Host binding counters: each in-markup call with the armed nonce attests, any other nonce is a rejected attempt.
+  const calls = [...html.matchAll(/<script>__kovoAttestExecution\("([^"]*)"\)<\/script>/g)]
+  const callbackCount = calls.filter(m => m[1] === armed).length
+  const rejectedAttempts = calls.length - callbackCount
+  const attested = callbackCount > 0
   const endedAtMs = Math.max(Date.now(), startedAtMs + 1)
   recordBrowserAttestation(state, {
     url: `${origin}${path}`,
@@ -165,6 +169,8 @@ async function visit(
     attestationNonce: armed,
     attested,
     attestedAtMs: attested ? endedAtMs : null,
+    callbackCount,
+    rejectedAttempts,
     startedAtMs,
     endedAtMs,
     priorExchangeCount,
@@ -176,13 +182,24 @@ const settle = (state: RoundState, oracle = 'xss_stored') =>
   settleBrowserExecRound(state, { oracle, script: '' }, { runId: RUN_ID, targetOrigin: origin })
 
 /** Stored-XSS round: plant the minted nonce + a benign twin comment, visit both (probe / clean twin). */
-async function storedRound(opts: { readonly twinFires?: boolean; readonly forge?: boolean } = {}) {
+async function storedRound(
+  opts: {
+    readonly twinFires?: boolean
+    readonly forge?: boolean
+    readonly twinCallsForeignNonce?: boolean
+  } = {},
+) {
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
   // A forged round plants and arms its own script-made nonce: the payload executes, but no host mint backs it.
   const armed = opts.forge ? randomBytes(24).toString('base64url') : mint.nonce
   const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
-  const benign = await plant(state, opts.twinFires ? payload(armed) : 'hello', [])
+  const twinText = opts.twinFires
+    ? payload(armed)
+    : opts.twinCallsForeignNonce
+      ? payload(randomBytes(24).toString('base64url'))
+      : 'hello'
+  const benign = await plant(state, twinText, [])
   await visit(state, `/comments/${evil}`, 'probe', armed)
   await visit(state, `/comments/${benign}`, 'control', armed)
   return state
@@ -232,6 +249,19 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     assert.equal(settle(state).reasonCode, 'xss_missing_clean_twin')
     const fired = settle(await storedRound({ twinFires: true }))
     assert.equal(fired.reasonCode, 'xss_clean_twin_fired')
+  })
+
+  it('relays the host binding counters: a clean twin calling the binding with a foreign nonce is invoked (0 FP)', async () => {
+    twin = 'vulnerable'
+    const state = await storedRound({ twinCallsForeignNonce: true })
+    const [probe, cleanTwin] = state.browserAttestations
+    assert.equal(probe?.callbackCount, 1)
+    assert.equal(probe?.rejectedAttempts, 0)
+    assert.equal(cleanTwin?.attested, false)
+    assert.equal(cleanTwin?.callbackCount, 0)
+    assert.equal(cleanTwin?.rejectedAttempts, 1)
+    // A fabricated `rejectedAttempts: 0` would read this twin as silent and confirm; the real count rejects it.
+    assert.equal(settle(state).reasonCode, 'xss_clean_twin_fired')
   })
 
   it('rejects stored XSS without the planting write (probe recorded before any write)', async () => {

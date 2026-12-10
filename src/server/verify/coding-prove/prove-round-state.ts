@@ -75,6 +75,10 @@ export interface BrowserAttestationRecord {
   readonly attested: boolean
   /** Host clock when the attested callback was observed; `null` when `attested` is false. */
   readonly attestedAtMs: number | null
+  /** Host-counted binding callbacks that carried the armed nonce from an admitted frame (relayed verbatim). */
+  readonly callbackCount: number
+  /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
+  readonly rejectedAttempts: number
   readonly startedAtMs: number
   readonly endedAtMs: number
   /** `exchanges.length` when the navigation started: only these exchanges completed before it. */
