@@ -190,7 +190,8 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
     assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
     // One Root conversation, no child session: every call of the run is a Root call.
     assert.deepEqual([...new Set(calls.map(c => c.id))], [ROOT])
-    assert.equal(calls.length, 4)
+    // Turn 3's finish_scan is the universal 1-shot reflection; turn 4's finish_scan is accepted.
+    assert.equal(calls.length, 5)
     assert.equal(calls[0]!.messages[0]!.role, 'system')
     assert.equal(calls[0]!.messages[1]!.role, 'user')
     assert.equal(new Set(calls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
@@ -199,7 +200,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
     const progress = list
       .at(-1)!
       .messages.filter(m => m.role === 'user' && m.content?.startsWith('[host progress]'))
-    assert.equal(progress.length, 3, 'one appended [host progress] line per turn after the first')
+    assert.equal(progress.length, 4, 'one appended [host progress] line per turn after the first')
   })
 
   it('Root + children: one child system prompt, stable per-session prefixes, steering appended', async () => {
