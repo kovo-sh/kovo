@@ -20,7 +20,7 @@
  * history); legacy bare arrays and partial objects are normalized, corrupt files are never overwritten.
  *
  * Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>] [--timeout-sec 1800]
- *          [--model opus] [--stall-sec 300] [--queue-file <path>] [--json]
+ *          [--stall-sec 300] [--queue-file <path>] [--json]
  * Env:   KOVO_OPUS_REVIEW_CMD     hermetic stub run via `bash -c` instead of `claude` (gets
  *                                KOVO_REVIEW_PROMPT_FILE / KOVO_REVIEW_BASE / KOVO_REVIEW_HEAD /
  *                                KOVO_REVIEW_SHARD=<i>/<n>), once per shard
@@ -118,7 +118,7 @@ const QUEUE_LOCK_WAIT_MS = 2_000
 const QUEUE_LOCK_STALE_MS = 30_000
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
-         [--model opus] [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
+         [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json]
 
 8-Rule Architecture & Seam Gate over <base>..<head> (pinned to ${REVIEW_MODEL}).
 Exit 0 PASS / DEGRADED_ASYNC,
@@ -644,7 +644,7 @@ export async function runReview({
 export function parseArgs(argv) {
   const o = {
     base: '', head: 'HEAD', cwd: process.cwd(), timeoutSec: DEFAULT_TIMEOUT_SEC, stallSec: DEFAULT_STALL_SEC,
-    queueFile: '', model: 'opus', json: false, help: false,
+    queueFile: '', json: false, help: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -655,10 +655,6 @@ export function parseArgs(argv) {
     else if (flag === '--head') o.head = val()
     else if (flag === '--cwd') o.cwd = resolve(val())
     else if (flag === '--queue-file') o.queueFile = resolve(val())
-    else if (flag === '--model') {
-      o.model = val()
-      if (o.model !== 'opus') throw new Error('--model must be opus')
-    }
     else if (flag === '--timeout-sec') {
       o.timeoutSec = Number(val())
       if (!Number.isFinite(o.timeoutSec) || o.timeoutSec <= 0) throw new Error('--timeout-sec must be a positive number')
@@ -689,7 +685,7 @@ async function main(argv) {
   let r
   const { base, head, cwd, timeoutSec, stallSec } = o
   try {
-    r = await runReview({ base, head, cwd, timeoutSec, stallSec, model: o.model, queueFile: o.queueFile || defaultQueueFile() })
+    r = await runReview({ base, head, cwd, timeoutSec, stallSec, queueFile: o.queueFile || defaultQueueFile() })
   } catch (e) {
     process.stderr.write(`opus-diff-review: ${e.message}\n`)
     return 2

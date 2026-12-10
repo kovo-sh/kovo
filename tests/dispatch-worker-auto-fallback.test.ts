@@ -153,7 +153,7 @@ function runCli(args: string[], bins: Bins, extraEnv: Record<string, string> = {
   }
   Object.assign(env, GIT_ENV, {
     KOVO_DISPATCH_CLAUDE_BIN: bins.claude,
-    KOVO_OPENCODE_BIN: bins.opencode,
+    KOVO_DISPATCH_OPENCODE_BIN: bins.opencode,
     KOVO_DISPATCH_LOG_DIR: tmp('kovo-af-logs-'),
     KOVO_DISPATCH_TRANSIENT_RETRY_MS: '0',
     KOVO_WORKER_MEM_CAP: '0',
@@ -360,7 +360,7 @@ describe('dispatch-worker auto-fallback: CLI', () => {
   it('missing opencode binary: exits 42 without spawning anything', () => {
     const bins = makeBins()
     const wt = makeGitWorktree()
-    const r = runCli(implementArgs(wt, '--auto-fallback', 'opencode'), bins, { KOVO_OPENCODE_BIN: join(tmp('kovo-af-none-'), 'opencode') })
+    const r = runCli(implementArgs(wt, '--auto-fallback', 'opencode'), bins, { KOVO_DISPATCH_OPENCODE_BIN: join(tmp('kovo-af-none-'), 'opencode') })
     assert.equal(r.status, 42, r.stderr)
     assert.match(r.stdout, /fallback=opencode-failed/)
     assert.match(r.stdout, /outcome=unavailable/)
@@ -424,7 +424,7 @@ describe('dispatch-worker auto-fallback: CLI', () => {
     assert.deepEqual(on.onFailure, { exitCode: 42, status: 'handoff' })
     assert.equal(plan([], { KOVO_DISPATCH_AUTO_FALLBACK: 'opencode' }).mode, 'opencode')
     assert.match(String(plan(['--auto-fallback', 'opencode', '--fallback', 'opencode']).why), /superseded/)
-    assert.equal(plan(['--auto-fallback', 'opencode'], { KOVO_OPENCODE_BIN: '/nonexistent/opencode' }).binAvailable, false)
+    assert.equal(plan(['--auto-fallback', 'opencode'], { KOVO_DISPATCH_OPENCODE_BIN: '/nonexistent/opencode' }).binAvailable, false)
     assert.deepEqual(calls(bins), [])
     assert.equal(existsSync(join(wt, mod.HANDOFF_FILENAME)), false)
 

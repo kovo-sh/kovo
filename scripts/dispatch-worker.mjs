@@ -30,7 +30,7 @@
  *  - Auto-fallback (`--auto-fallback opencode` / `KOVO_DISPATCH_AUTO_FALLBACK=opencode`, default none):
  *    on a GENUINE exit-42 stop of the standard tier (safety_stops / refusal / downgrade / fallback
  *    credit — never a persistent transient error) the handoff is written as usual, then opencode
- *    (`KOVO_DISPATCH_OPENCODE_BIN` / `KOVO_OPENCODE_BIN`) runs ONCE on the preserved worktree, under
+ *    (`KOVO_DISPATCH_OPENCODE_BIN`) runs ONCE on the preserved worktree, under
  *    the same memory cap, with a neutral handoff note. A verified clean result (implement: new
  *    commit + clean tree; review/research: text result, tree untouched) exits 0
  *    `status=clean-fallback fallback=opencode`; anything else exits 42 as before. Per job only.
@@ -215,24 +215,19 @@ Options:
   --log <path>                         Raw worker stream log file (default:
                                        \$KOVO_DISPATCH_LOG_DIR or \${KOVO_STATE_DIR:-~/.config/kovo}/${WORKER_LOG_DIRNAME}/
                                        <branch-or-worktree>-<timestamp>-<pid>-<salt>.log; always outside the repo).
-  --stream, --verbose                  Pass the raw claude stream-json / opencode output through to
+  --stream                             Pass the raw claude stream-json / opencode output through to
                                        stdout/stderr (pre-quiet behavior). Default: quiet — raw stream
                                        goes to the log; stdout gets a <= ${SUMMARY_MAX_LINES}-line summary whose first line is
                                        [dispatch-worker] DONE status=<clean|handoff[-postcommit]|opencode|oom|auth-missing|error> ...
                                        mem_peak=<bytes|-> mem_cap=<size|off> log=<path>
-  --mem-max <size>                     Per-worker memory cap (systemd MemoryMax, e.g. 12G, 4096M; swap off).
-                                       Default \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 64 GiB RAM
-                                       (12G on smaller hosts). Beats --mem-tier.
-  --mem-tier <standard|heavy>          heavy = 32G for benchmark / VM / dogfood jobs (default: standard).
+  --mem-tier <standard|heavy>          heavy = 32G for benchmark / VM / dogfood jobs (default: standard:
+                                       \$KOVO_WORKER_MEM_MAX, else 18G on hosts with >= 64 GiB RAM, 12G on smaller hosts).
   --title <str> / --why <str>          Display-only job title + 1-line purpose (default \$KOVO_WORKER_TITLE /
                                        \$KOVO_WORKER_WHY): echoed on the start line + stored in worker-registry.json.
   --dry-run                            Print the JSON plan (incl. the systemd-run wrapper); spawn nothing.
-  --model <sol|sol-61|astra|gpt-6.*>   Optional Codex CLI backend (scripts/lib/dispatch-codex.mjs) instead of Claude:
-      [--service-tier <tier>] [--out p] sol = gpt-6.2-sol ultrafast, sol-61 = gpt-6.1-sol priority, astra = gpt-6.2-astra
-                                       priority; takes --mode --worktree --prompt[-file] --log --dry-run only.
   -h, --help                           Show this help.
 
-Env overrides: KOVO_DISPATCH_CLAUDE_BIN, KOVO_DISPATCH_OPENCODE_BIN (alias KOVO_OPENCODE_BIN),
+Env overrides: KOVO_DISPATCH_CLAUDE_BIN, KOVO_DISPATCH_OPENCODE_BIN,
 ${AUTO_FALLBACK_ENV} (opencode|none; --auto-fallback wins),
 KOVO_DISPATCH_LOG_DIR (worker log dir, default \${KOVO_STATE_DIR:-~/.config/kovo}/${WORKER_LOG_DIRNAME}),
 KOVO_DISPATCH_RESEARCH_HANDOFF_DIR (research-mode handoff dir, default $TMPDIR/${RESEARCH_HANDOFF_DIRNAME}),
@@ -270,7 +265,6 @@ export const DEFAULT_OPTIONS = Object.freeze({
   effort: undefined,
   stream: false,
   log: undefined,
-  memMax: undefined,
   memTier: undefined,
   title: undefined,
   why: undefined,
@@ -286,7 +280,6 @@ const VALUE_FLAGS = new Map([
   ['--fallback', 'fallback'],
   ['--auto-fallback', 'autoFallback'],
   ['--log', 'log'],
-  ['--mem-max', 'memMax'],
   ['--mem-tier', 'memTier'],
   ['--title', 'title'],
   ['--why', 'why'],
@@ -320,7 +313,7 @@ export function parseArgs(argv) {
       opts.preamble = false
       continue
     }
-    if (raw === '--stream' || raw === '--verbose') {
+    if (raw === '--stream') {
       opts.stream = true
       continue
     }
@@ -359,7 +352,7 @@ export function resolveDefaultWorkerMemMax(totalMemBytes) {
 }
 
 /**
- * resolveMemCapConfig + the host-sized default. Precedence is unchanged: `--mem-max` > `--mem-tier heavy`
+ * resolveMemCapConfig + the host-sized default. Precedence is unchanged: `--mem-tier heavy`
  * > `KOVO_WORKER_MEM_MAX` > host default; only the `source: 'default'` tier is resized. Under
  * `node --test` (NODE_TEST_CONTEXT) the host RAM is not probed unless `totalMemBytes` is injected, so
  * test expectations never depend on the machine running them.
@@ -403,7 +396,7 @@ export function validateOptions(input) {
   const effortError = opts.effort === undefined ? null : effortChoiceError('--effort', opts.effort)
   if (effortError) throw new DispatchUsageError(effortError)
   try {
-    resolveMemCapConfig({ memMax: opts.memMax, memTier: opts.memTier }, {}) // flag syntax only; env sizes are checked at dispatch
+    resolveMemCapConfig({ memTier: opts.memTier }, {}) // flag syntax only; env sizes are checked at dispatch
   } catch (err) {
     throw new DispatchUsageError(err.message)
   }
@@ -836,7 +829,7 @@ export function formatDispatchSummary({
       ` dur=${formatDuration(durationMs)} subagents=${subagentCount} mem_peak=${memPeak} mem_cap=${one(memCap)} log=${logPath ?? '-'}`,
   ]
   if (res.oom) {
-    lines.push(`oom: worker scope ${res.oomUnit ?? '-'} killed at MemoryMax=${one(memCap)} (${res.oomEvidence ?? 'oom'}); worktree preserved, no escalation — split the task or re-dispatch with --mem-tier heavy / --mem-max`)
+    lines.push(`oom: worker scope ${res.oomUnit ?? '-'} killed at MemoryMax=${one(memCap)} (${res.oomEvidence ?? 'oom'}); worktree preserved, no escalation — split the task or re-dispatch with --mem-tier heavy`)
   }
   if (af) lines.push(`auto-fallback: ${af.tool} outcome=${af.outcome} stop=${af.stopClass}${af.detail ? ` detail=${one(af.detail)}` : ''} (single job, not sticky)`)
   if (res.handoffPath) lines.push(`handoff: ${res.handoffPath} reason=${String(res.reason ?? '').slice(0, 300)}`)
@@ -1093,7 +1086,7 @@ export async function runDispatch(options, deps = {}) {
   const stderr = deps.stderr ?? process.stderr
   const spawnImpl = deps.spawnImpl ?? nodeSpawn
   const claudeBin = deps.claudeBin ?? env.KOVO_DISPATCH_CLAUDE_BIN ?? 'claude'
-  const opencodeBin = deps.opencodeBin ?? env.KOVO_DISPATCH_OPENCODE_BIN ?? env.KOVO_OPENCODE_BIN ?? 'opencode'
+  const opencodeBin = deps.opencodeBin ?? env.KOVO_DISPATCH_OPENCODE_BIN ?? 'opencode'
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS
 
   let opts
@@ -1114,7 +1107,7 @@ export async function runDispatch(options, deps = {}) {
     prompt = resolvePrompt(opts)
     retryDelayMs = deps.transientRetryDelayMs ?? resolveTransientRetryDelayMs(env)
     try {
-      memConfig = resolveDispatchMemCapConfig({ memMax: opts.memMax, memTier: opts.memTier }, env, { totalMemBytes: deps.totalMemBytes })
+      memConfig = resolveDispatchMemCapConfig({ memTier: opts.memTier }, env, { totalMemBytes: deps.totalMemBytes })
     } catch (err) {
       throw new DispatchUsageError(err.message) // invalid KOVO_WORKER_MEM_MAX / KOVO_WORKERS_MEM_MAX
     }
@@ -1399,11 +1392,6 @@ async function main() {
   const onSignal = () => controller.abort()
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
-  const codex = await import('./lib/dispatch-codex.mjs') // dynamic: the codex helper imports this module
-  if (codex.argvSelectsCodex(process.argv.slice(2))) {
-    process.exitCode = await codex.runCodexWorkerCli(process.argv.slice(2), { signal: controller.signal })
-    return
-  }
   let handle = null
   let exitCode = 1
   let oom = false

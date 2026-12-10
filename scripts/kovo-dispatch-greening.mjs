@@ -5,7 +5,7 @@
  * micro-repair jobs, a pre-round `main-sync` check, and a final serialized `ratchet` cmd node.
  *
  *   node scripts/kovo-dispatch-greening.mjs --gate-log <path> [--opus-json <path>] --out <dag.json>
- *       [--base-ref main] [--base-sha <sha>] [--prefix <name>] [--model opus|fable]
+ *       [--base-ref main] [--base-sha <sha>] [--prefix <name>]
  *
  * Prompts are written beside <dag.json>; the DAG is validated with the real `--dag` parser (missing refs,
  * cycles, overlapping concurrent leases) before it is written. Exit 0 ok, 1 nothing to green, 2 usage.
@@ -19,7 +19,7 @@ import { parseDagManifest } from './lib/kovo-dispatch-dag.mjs'
 import { normalizeJob } from './kovo-dispatch.mjs'
 
 export const USAGE = `Usage: node scripts/kovo-dispatch-greening.mjs --gate-log <path> [--opus-json <path>] --out <dag.json>
-    [--base-ref main] [--base-sha <sha>] [--prefix <name>] [--model opus|fable]
+    [--base-ref main] [--base-sha <sha>] [--prefix <name>]
 `
 const FLAGS = new Map([
   ['--gate-log', 'gateLog'],
@@ -28,14 +28,13 @@ const FLAGS = new Map([
   ['--base-ref', 'baseRef'],
   ['--base-sha', 'baseSha'],
   ['--prefix', 'prefix'],
-  ['--model', 'model'],
 ])
 
 class UsageError extends Error {}
 
 export function parseGreeningArgs(argv, { now = () => new Date() } = {}) {
   const stamp = now().toISOString().slice(0, 16).replace(/[-:T]/g, '')
-  const opts = { baseRef: 'main', baseSha: null, prefix: `green-${stamp}`, model: 'opus' }
+  const opts = { baseRef: 'main', baseSha: null, prefix: `green-${stamp}` }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--help' || argv[i] === '-h') return { help: true }
     const key = FLAGS.get(argv[i])
@@ -45,7 +44,6 @@ export function parseGreeningArgs(argv, { now = () => new Date() } = {}) {
     opts[key] = v
   }
   if (!opts.gateLog || !opts.out) throw new UsageError('--gate-log and --out are required')
-  if (!['opus', 'fable'].includes(opts.model)) throw new UsageError('--model must be opus or fable')
   return opts
 }
 

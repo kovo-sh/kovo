@@ -5,7 +5,7 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -375,5 +375,29 @@ describe('greening fan-out', () => {
     writeFileSync(join(dir, 'green.log'), 'worker-gate: PASS (3s)\n')
     const none = ['--gate-log', 'green.log', '--out', 'n/dag.json']
     assert.equal(greenCli.main(none, { cwd: dir, stdout: sink().w, stderr: sink().w }), 1)
+  })
+})
+
+describe('greening CLI (real process)', () => {
+  it('pins every repair job to opus and rejects the retired --model flag', () => {
+    const dir = tmp()
+    const gateLog = join(dir, 'gate.log')
+    writeFileSync(gateLog, GATE_LOG)
+    const script = join(REPO_ROOT, 'scripts', 'kovo-dispatch-greening.mjs')
+    const out = join(dir, 'dag', 'dag.json')
+    const run = (extra: string[]) =>
+      spawnSync(process.execPath, [script, '--gate-log', gateLog, '--out', out, ...extra], {
+        cwd: dir,
+        encoding: 'utf8',
+        timeout: 5_000,
+      })
+    const retired = run(['--model', 'fable'])
+    assert.equal(retired.status, 2, retired.stderr)
+    assert.match(retired.stderr, /unknown argument "--model"/)
+    const ok = run([])
+    assert.equal(ok.status, 0, ok.stderr)
+    const jobs = (JSON.parse(readFileSync(out, 'utf8')) as Rec[]).filter((n) => n.stream)
+    assert.ok(jobs.length > 0)
+    for (const j of jobs) assert.equal(j.model, 'opus')
   })
 })

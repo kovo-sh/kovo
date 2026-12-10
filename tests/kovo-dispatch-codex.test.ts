@@ -23,7 +23,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KOVO_DISPATCH = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
-const DISPATCH_WORKER = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
 const codex = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'dispatch-codex.mjs')).href
 )) as Record<string, any>
@@ -349,16 +348,24 @@ describe('runCodexWorker (fake codex binary)', () => {
     }
   })
 
-  it('local placement requires the codex capability: a missing CLI fails fast with requires_codex (no spawn)', () => {
+  it('local placement requires the codex capability: a missing CLI fails fast with requires_codex (no spawn)', async () => {
     const dir = tmp()
     const env = {
       KOVO_DISPATCH_CODEX_BIN: join(dir, 'absent', 'codex'),
       KOVO_DISPATCH_LOG_DIR: join(dir, 'logs'),
     }
-    const args = ['--model', 'sol', '--mode', 'research', '--worktree', dir, '--prompt', 'x']
-    const r = cli(DISPATCH_WORKER, args, dir, env)
-    assert.equal(r.code, 1, r.stderr)
-    assert.match(r.stdout, /^\[dispatch-codex\] DONE status=error exit=1 .* reason=requires_codex /)
+    const res = await codex.runCodexWorker({
+      model: 'sol',
+      mode: 'research',
+      worktree: dir,
+      prompt: 'x',
+      env,
+    })
+    assert.equal(res.exitCode, 1)
+    assert.match(
+      codex.formatCodexDone(res, { mode: 'research' }),
+      /^\[dispatch-codex\] DONE status=error exit=1 .* reason=requires_codex /,
+    )
     assert.equal(existsSync(join(dir, 'argv.json')), false)
   })
 
@@ -533,58 +540,6 @@ describe('CLI dry-runs', () => {
     assert.deepEqual(kd.applyQuotaGate(plan, opts, deps).rows, [])
     const claude = { jobs: [{ ...plan.jobs[0], backend: undefined }] }
     assert.equal(kd.applyQuotaGate(claude, opts, deps).rows.length, 1)
-  })
-
-  it('dispatch-worker --dry-run reports the sandbox for each mode and rejects unsupported tiers', () => {
-    const dir = tmp()
-    for (const [mode, sandbox] of [
-      ['research', 'read-only'],
-      ['implement', 'yolo'],
-      ['ops', 'yolo'],
-    ]) {
-      const r = cli(
-        DISPATCH_WORKER,
-        ['--model', 'sol', '--mode', mode, '--worktree', dir, '--prompt', 'x', '--dry-run'],
-        dir,
-      )
-      assert.equal(r.code, 0, r.stderr)
-      const plan = JSON.parse(r.stdout)
-      assert.deepEqual(
-        [plan.backend, plan.model, plan.serviceTier, plan.sandbox],
-        ['codex', 'gpt-6.2-sol', 'ultrafast', sandbox],
-      )
-      assert.equal(plan.codexArgv.includes('--yolo'), mode !== 'research')
-      assert.equal(plan.codexArgv.at(-1), '-')
-    }
-    const bad = cli(
-      DISPATCH_WORKER,
-      ['--model', 'sol-61', '--service-tier', 'ultrafast', '--prompt', 'x', '--dry-run'],
-      dir,
-    )
-    assert.equal(bad.code, 2)
-    assert.match(bad.stderr, /gpt-6\.1-sol does not support service tier ultrafast/)
-  })
-
-  it('dispatch-worker research and ops pass mode-specific flags and write the final agent_message', () => {
-    for (const mode of ['research', 'ops']) {
-      const dir = tmp()
-      const env = {
-        KOVO_DISPATCH_CODEX_BIN: fakeCodex(dir),
-        KOVO_DISPATCH_LOG_DIR: join(dir, 'logs'),
-      }
-      const args = ['--model', 'astra', '--mode', mode, '--worktree', dir, '--prompt', 'MARKER-7c1']
-      const r = cli(DISPATCH_WORKER, [...args, '--out', join(dir, 'out.md')], dir, env)
-      assert.equal(r.code, 0, r.stderr)
-      assert.equal(readFileSync(join(dir, 'out.md'), 'utf8'), 'stdin-marker=true argv-marker=false')
-      const argv: string[] = JSON.parse(readFileSync(join(dir, 'argv.json'), 'utf8'))
-      const flags =
-        mode === 'research' ? ['-c', 'approval_policy="never"', '-s', 'read-only'] : ['--yolo']
-      assert.deepEqual(argv.slice(argv.indexOf('daybreak=false') + 1, argv.indexOf('-C')), flags)
-      assert.equal(existsSync(join(dir, 'codex-edit.txt')), mode === 'ops')
-      assert.ok(
-        r.stdout.startsWith(`[dispatch-codex] DONE status=clean exit=0 backend=codex mode=${mode}`),
-      )
-    }
   })
 })
 
@@ -765,14 +720,6 @@ process.stdin.resume().on('end', () => {
     const batch = cli(KOVO_DISPATCH, ['--dag', jobs, '--dry-run'], repo, env)
     assert.equal(batch.code, 2)
     assert.match(batch.stderr, /lad-e2\): codex models cannot run --mode review/)
-    const worker = cli(
-      DISPATCH_WORKER,
-      ['--model', 'sol', '--mode', 'review', '--prompt', 'x', '--dry-run'],
-      repo,
-      env,
-    )
-    assert.equal(worker.code, 2)
-    assert.match(worker.stderr, /R3-05/)
   })
   it('f: --pool remote --model sol runs on the local machine end to end; the remote node is never contacted', () => {
     const { root, repo, env, brief, calls } = ladderRepo()

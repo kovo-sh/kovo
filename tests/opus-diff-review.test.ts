@@ -194,7 +194,7 @@ describe('opus-diff-review CLI', () => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature')
     const reviewer = installReviewerShims(env)
-    const r = env.run('crash', ['--model', 'opus'], reviewer.env)
+    const r = env.run('crash', [], reviewer.env)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
     assert.equal(r.out.reason, 'reviewer exit 3')
@@ -203,12 +203,8 @@ describe('opus-diff-review CLI', () => {
     assert.equal(reviewer.usedCodex(), false)
   })
 
-  test('--model accepts only opus', () => {
-    assert.equal(odr.parseArgs(['--base', 'sha', '--model=opus']).model, 'opus')
-    assert.equal(odr.parseArgs(['--base', 'sha']).model, 'opus')
-    for (const model of ['sol-fast', 'sol', 'codex']) {
-      assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', model]), /--model must be opus/)
-    }
+  test('--model is not a flag: the reviewer model is pinned', () => {
+    assert.throws(() => odr.parseArgs(['--base', 'sha', '--model', 'opus']), /unknown argument: --model/)
   })
   test('pure test/docs diff fast-skips without invoking the reviewer', (t) => {
     const env = setup(t)
