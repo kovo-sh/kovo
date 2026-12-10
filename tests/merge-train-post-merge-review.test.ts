@@ -9,7 +9,7 @@
  * Hermetic: temp git repos + temp state dirs, injected gate / kernel review / reviewer.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import * as pmr from '../scripts/lib/post-merge-review.mts'
 import { collectSilentFailures } from '../scripts/lib/merge-queue-silent-failures.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // P0 fix-forward dispatch has its own suite (merge-train-post-merge-review-p0-dispatch.test.ts).
@@ -540,7 +541,7 @@ describe('post-merge review child termination (real process)', () => {
       ...['--state-dir', env.stateDir, '--queue-file', join(env.stateDir, 'q.json')],
       ...['--branch', `agents/x=${head}`],
     ]
-    const child = spawn(process.execPath, args, {
+    const { child } = spawnDisposable(t, process.execPath, args, {
       cwd: env.repo,
       stdio: 'ignore',
       env: {

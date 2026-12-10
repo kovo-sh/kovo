@@ -4,13 +4,14 @@
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { spawnDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -528,11 +529,11 @@ describe('opus-diff-review shared review queue', () => {
     utimesSync(lock, 0, 0)
     const append = `m.appendQueue(${JSON.stringify(file)}, [{ type: 'P1_FINDING' }])`
     const src = `import(${JSON.stringify(pathToFileURL(SCRIPT).href)}).then((m) => { console.log('ready'); ${append} })`
-    const child = spawn(process.execPath, ['--input-type=module', '-e', src], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const { child } = spawnDisposable(t, process.execPath, ['--input-type=module', '-e', src], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stderr = ''
-    child.stderr.on('data', (c) => { stderr += c })
+    child.stderr!.on('data', (c) => { stderr += c })
     const exited = new Promise<number | null>((done) => child.on('close', done))
-    await new Promise((ready) => child.stdout.once('data', ready))
+    await new Promise((ready) => child.stdout!.once('data', ready))
     await delay(500)
     assert.equal(existsSync(file), false, 'no write while another process holds the lock')
     assert.equal(existsSync(lock), true, 'a stale-looking held lock is never removed')
