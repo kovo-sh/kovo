@@ -37,12 +37,7 @@ import {
   stageBrokerRequestBody,
 } from './broker-request-body.ts'
 import { BrokerDenied, type BrokerHttpRequest, toBrokerDenied } from './broker-types.ts'
-import {
-  BrokerOriginQuiesce,
-  PersonaAuthTally,
-  type QuiesceHopGrant,
-  quiesceWorkerId,
-} from './broker-origin-quiesce.ts'
+import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
 
 const defaultRequestTimeoutMs = 30_000
@@ -78,8 +73,6 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     ...args: Parameters<RequestBroker['probeIsolatedSiblingMint']>
   ): ReturnType<RequestBroker['probeIsolatedSiblingMint']>
 
-  /** C47: run-scoped origin quiesce barrier (one FIFO lane per origin) every H1/H2 hop enters. */
-  protected readonly originQuiesce = new BrokerOriginQuiesce()
   /** C47: per-run persona auth custody v2 outcome counters (`broker.persona_auth.*`). */
   protected readonly personaAuthTally = new PersonaAuthTally()
 

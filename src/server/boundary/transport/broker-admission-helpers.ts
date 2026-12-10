@@ -17,16 +17,12 @@ import {
 } from '../../target-load-policy.ts'
 import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
 import { BrokerJarBase } from './broker-jar.ts'
-import {
-  OriginQuiesceBarrierRegistry,
-  OriginQuiesceError,
-  type OriginQuiesceHop,
-} from './origin-quiesce-barrier.ts'
+import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
+import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
   type AggregateRateBucket,
   BrokerCircuitOpen,
   type BrokerQuiesceLease,
-  normalizeRunKey,
   type OriginHealth,
   routeCircuitKey,
   type RouteHealth,
@@ -64,20 +60,13 @@ export interface QuiesceEntry {
   readonly lockWaitMs: number
 }
 
-/** Runs a barrier call that may outlive `disposeRun` (run torn down mid-hop: the lease went with its barrier). */
-function unlessBarrierDisposed(op: () => unknown): void {
-  try {
-    op()
-  } catch (err) {
-    if (err instanceof OriginQuiesceError && err.code === 'barrier_disposed') return
-    throw err
-  }
-}
-
 /** Aggregate-bucket, origin quiesce, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerCircuitBase extends BrokerJarBase {
-  /** Per-run origin quiesce barriers shared by every broker wire lane (race, batch, WS); disposed by `disposeRun`. */
-  protected readonly originQuiesce = new OriginQuiesceBarrierRegistry()
+  /**
+   * The run's ONE origin quiesce seam shared by every broker wire lane (H1/H2 hops, race, batch, WS); `RequestBroker`
+   * disposes it in `disposeRun`.
+   */
+  protected readonly originQuiesce = new BrokerOriginQuiesce()
   /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
   private readonly exclusiveOriginHolds = new Map<string, number>()
 
@@ -207,11 +196,6 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     return (this.exclusiveOriginHolds.get(origin) ?? 0) > 0
   }
 
-  override disposeRun(runId: string): void {
-    super.disposeRun(runId)
-    this.originQuiesce.disposeRun(normalizeRunKey(runId))
-  }
-
   /**
    * C47-MWPI: enter the run's ONE origin quiesce barrier for every origin of a hop/burst (sorted, so overlapping bursts
    * never deadlock). An explicit caller `quiesceLease` is re-entered (its exclusive hold yields a reentrant grant);
@@ -241,7 +225,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       for (const entry of entered.splice(0).reverse()) {
         entry.hop.release()
         if (input.mode === 'EXCLUSIVE_PROVE') this.dropExclusiveHold(entry.origin)
-        if (entry.ownLease) unlessBarrierDisposed(() => barrier.releaseLease(entry.leaseToken))
+        if (entry.ownLease) releaseHopLease(barrier, entry.leaseToken)
       }
     }
     try {
@@ -258,7 +242,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
               : { ...base, mode: 'EXPLORE_MUTATION' },
           )
         } catch (err) {
-          if (ownLease) unlessBarrierDisposed(() => barrier.releaseLease(leaseToken))
+          if (ownLease) releaseHopLease(barrier, leaseToken)
           throw err
         }
         const { lockWaitMs } = barrier.snapshotLease(leaseToken)

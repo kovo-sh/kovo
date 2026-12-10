@@ -39,6 +39,11 @@ export interface QuiesceHopGrant {
 export class BrokerOriginQuiesce {
   readonly #registry = new OriginQuiesceBarrierRegistry()
 
+  /** The run's ONE barrier, for multi-origin burst entry (race / batch / WS) sharing these lanes. */
+  forRun(runKey: string): OriginQuiesceBarrier {
+    return this.#registry.forRun(runKey)
+  }
+
   /** Open an `EXCLUSIVE_PROVE` lease on `origin`, waiting until foreign in-flight mutations drain; returns its token. */
   async acquireLease(input: {
     readonly runKey: string
