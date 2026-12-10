@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import {
   parseXmlDocument,
   tokenizeXml,
-  xmlRefusedForEntities,
+  xmlRefusedForStrictness,
 } from '../src/server/core/http/xml-wire-codec.ts'
 import { extractWireLeafSet } from '../src/server/kernel/wire-leaves.ts'
 
@@ -63,9 +63,21 @@ describe('shared XML tokenizer: kernel leaves and record projection agree', () =
     assert.deepEqual(pairs('<ñ><!--c-->v<?pi?></ñ>'), ['xml:/ñ=v'])
   })
 
-  it('sniffed bodies refused only for entities truncate; structurally malformed markup stays leaf-less', () => {
-    for (const body of ['<r>a&nbsp;b</r>', '<r><a href="/l?x=1&y=2">v</a></r>']) {
-      assert.equal(xmlRefusedForEntities(body), true)
+  it('sniffed bodies refused only for a strictness rule truncate; structurally malformed markup stays leaf-less', () => {
+    // pmr-e2d17447c96b: every tag-balanced construct the strict tokenizer refuses (not only entities) is unreadable XML.
+    const strictOnly = [
+      '<r>a&nbsp;b</r>',
+      '<r><a href="/l?x=1&y=2">v</a></r>',
+      ...TWINS.filter(([, bad]) => !/a=1\/|<\/ r>|<s\/>$/.test(bad)).map(([, bad]) => bad),
+      '<!doctype html><html><body><p id="x">v</p></body></html>',
+      '<r><!ELEMENT x ANY>v</r><!-- t --><!X>',
+      '<r$x a$b="1">v</r$x>',
+      // r305: a quoted `>` / `[` in a prolog DOCTYPE external id ends where the strict walk ends it.
+      '<!DOCTYPE r SYSTEM "a>b"><r>a&nbsp;b</r>',
+      '<!DOCTYPE r PUBLIC \'-//K[//EN\' \'u\'><r a="1" a="2">v</r>',
+    ]
+    for (const body of strictOnly) {
+      assert.equal(xmlRefusedForStrictness(body), true, body)
       for (const contentType of [undefined, 'text/html']) {
         const set = extractWireLeafSet({ body, ...(contentType ? { contentType } : {}) })
         assert.deepEqual([set.bodyFormat, set.leaves.length, set.truncated], ['opaque', 0, true])
@@ -73,9 +85,19 @@ describe('shared XML tokenizer: kernel leaves and record projection agree', () =
     }
     const html5 =
       '<!DOCTYPE html><html><head><meta charset="utf-8"><title>a&nbsp;b</title></head></html>'
-    assert.equal(xmlRefusedForEntities(html5), false)
-    const set = extractWireLeafSet({ body: html5, contentType: 'text/html' })
-    assert.deepEqual([set.bodyFormat, set.truncated], ['opaque', false])
+    for (const leafless of [
+      html5,
+      '<p>a</p><p>b</p>',
+      'a <b>c</b>',
+      '<r a=1>v</r>',
+      '<r>v</ r>',
+      '<r>v',
+    ]) {
+      assert.equal(xmlRefusedForStrictness(leafless), false, leafless)
+      const set = extractWireLeafSet({ body: leafless, contentType: 'text/html' })
+      assert.deepEqual([set.bodyFormat, set.truncated], ['opaque', false])
+    }
+    assert.equal(xmlRefusedForStrictness('<r a="1">v</r>'), false) // accepted XML is never refused
   })
 
   it('caller budgets stop the walk: leaves truncate, the record projection fails closed', () => {
