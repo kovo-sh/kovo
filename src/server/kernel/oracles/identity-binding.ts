@@ -413,14 +413,16 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
 
   // Zero-consent: no victim / third-party consent, invite, accept, link, share, grant or device approval anywhere.
   const onBinding = bindingTargets(graph, attacker, f, mint.objectId, c)
-  for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
-    if (isRecon(ex) && !onBinding(ex)) continue
-    return reject(
+  const consent = (ex: FactExchange): IdentityBindingVerdict =>
+    reject(
       ex.canonicalActor === victim ? 'victim_consent_present' : 'third_party_consent_present',
       'non-attacker consent',
       ctx,
     )
+  for (const ex of graph.exchanges) {
+    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
+    if (isRecon(ex) && !onBinding(ex)) continue
+    return consent(ex)
   }
   // Zero hand-off: no artifact (code, token, id) issued to one side reaches the other side's request unless that side saw it.
   const named = graph.exchanges.filter(x => x.canonicalActor !== null)
@@ -439,5 +441,18 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)
     }
   }
+  // Structural pre-control consent, whatever its wording (every survivor precedes the control): a non-attacker write on
+  // F's target (bindingTargets: names an attacker / victim-object id, hits F's operation, hands F an artifact) or any
+  // act on F's operation. The victim's canary mint necessarily names c, so it is held to the attacker-only targets.
+  const onAttacker = bindingTargets(graph, attacker, f, null, attacker)
+  const onFlow = (ex: FactExchange): boolean =>
+    ex.operationKey === f.operationKey || pathOnly(ex) === pathOnly(f)
+  const granted = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      (ex === mintEx ? onAttacker(ex) : onBinding(ex)) &&
+      (!ex.isReadOperation || onFlow(ex)),
+  )
+  if (granted) return consent(granted)
   return verdict(true, null, 'attacker C bound by F self-reads victim c', ctx)
 }

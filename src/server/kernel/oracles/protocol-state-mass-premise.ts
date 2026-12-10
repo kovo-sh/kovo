@@ -132,12 +132,6 @@ export interface MassPremiseContext {
   readonly arms: readonly H.ProtocolExchange[]
 }
 
-const segOf = (t: string): string[] => {
-  const q = t.indexOf('?')
-  const segs = (q >= 0 ? t.slice(0, q) : t).split('/').slice(1)
-  if (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
-  return segs
-}
 const isParamSeg = (s: string): boolean =>
   (s.length > 2 && s.startsWith('{') && s.endsWith('}')) || (s.length > 1 && s.startsWith(':'))
 /**
@@ -156,7 +150,7 @@ const plainSeg = (s: string): boolean => {
 export function templateMatches(template: string, path: string): boolean {
   if (typeof template !== 'string' || !template.startsWith('/') || typeof path !== 'string')
     return false
-  const [ts, ps] = [segOf(template), segOf(path)]
+  const [ts, ps] = [H.pathSegments(template), H.pathSegments(path)]
   if (ts.length !== ps.length) return false
   return ts.every((t, i) => (isParamSeg(t) ? plainSeg(ps[i]!) : t === ps[i]))
 }
@@ -244,7 +238,7 @@ export function assessMassPremise(
     return 'restricted_premise_unbound'
   }
   const pt = H.targetOf(probe)
-  const method = H.cleanStr(p.target?.method).toUpperCase()
+  const method = H.normalizeMethod(p.target?.method)
   if (
     !pt ||
     method !== pt.method ||
