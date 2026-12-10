@@ -140,9 +140,15 @@ export type SeedEnvironment = 'public' | 'local-lab'
  * local-lab projects accept lab http/port/private-IP origins only when the lab env is enabled;
  * everything else must be a strict public HTTPS hostname. Returns the normalized origin or null.
  */
-export function parseSeedOrigin(input: string, environment: SeedEnvironment, labEnabled: boolean): string | null {
+export function parseSeedOrigin(
+  input: string,
+  environment: SeedEnvironment,
+  labEnabled: boolean,
+): string | null {
   const trimmed = input.trim()
-  return environment === 'local-lab' && labEnabled ? parseLabOrigin(trimmed) : parsePublicOrigin(trimmed)
+  return environment === 'local-lab' && labEnabled
+    ? parseLabOrigin(trimmed)
+    : parsePublicOrigin(trimmed)
 }
 
 export const publicAssetOrigin = z
@@ -175,8 +181,8 @@ export const labAssetOrigin = z
         code: 'custom',
         message: labEnabled
           ? 'Enter an allowed local-lab HTTP/HTTPS origin (localhost, 127.0.0.1, private Docker subnet, or hostname with optional port).'
-          // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
-          : 'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
+          : // Without KOVO_ALLOW_LOCAL_LAB=1 only strict public HTTPS hostnames are accepted.
+            'Local-lab http/port/IP origins are blocked unless KOVO_ALLOW_LOCAL_LAB=1.',
       })
       return z.NEVER
     }
@@ -193,7 +199,9 @@ export const scopedAssetOrigin = z
   .min(1)
   .max(253)
   .transform((input, ctx) => {
-    const parsed = parseSeedOrigin(input, 'public', false) ?? parseSeedOrigin(input, 'local-lab', isLocalLabEnvEnabled())
+    const parsed =
+      parseSeedOrigin(input, 'public', false) ??
+      parseSeedOrigin(input, 'local-lab', isLocalLabEnvEnabled())
     if (parsed) return parsed
     ctx.addIssue({
       code: 'custom',

@@ -26,11 +26,24 @@ import type { ProjectLoaderData } from './types.ts'
 type ProjectRun = ProjectLoaderData['runs'][number]
 
 /** Canonical lifecycle badge (label, tone and dot from `runLifecycleMeta`) shared by both project tabs. */
-export function RunLifecycleBadge({ status, className, dot = true }: { status: string; className?: string; dot?: boolean }) {
+export function RunLifecycleBadge({
+  status,
+  className,
+  dot = true,
+}: {
+  status: string
+  className?: string
+  dot?: boolean
+}) {
   const meta = runLifecycleMeta[runLifecycleOf(status)]
   return (
     <Badge variant={meta.tone} className={className} data-lifecycle={runLifecycleOf(status)}>
-      {dot && <span className={cn('inline-block size-[7px] flex-none rounded-full', meta.dot)} aria-hidden="true" />}
+      {dot && (
+        <span
+          className={cn('inline-block size-[7px] flex-none rounded-full', meta.dot)}
+          aria-hidden="true"
+        />
+      )}
       {meta.label}
     </Badge>
   )
@@ -40,7 +53,9 @@ export function RunLifecycleBadge({ status, className, dot = true }: { status: s
  * Re-run, delete-run and run-label state shared by the project Overview and Runs tabs. `overlays`
  * (quick-add model sheet + delete dialog) must be rendered once by the calling tab.
  */
-export function useProjectRunActions(data: Pick<ProjectLoaderData, 'project' | 'runs' | 'hasModel'>) {
+export function useProjectRunActions(
+  data: Pick<ProjectLoaderData, 'project' | 'runs' | 'hasModel'>,
+) {
   const { project, runs, hasModel } = data
   const navigate = useNavigate()
   const router = useRouter()
@@ -57,10 +72,17 @@ export function useProjectRunActions(data: Pick<ProjectLoaderData, 'project' | '
         if (active) setRunLabels(labels)
       },
       err => {
-        if (active) setActionError(err instanceof Error ? `Could not load run labels: ${err.message}` : 'Could not load run labels.')
+        if (active)
+          setActionError(
+            err instanceof Error
+              ? `Could not load run labels: ${err.message}`
+              : 'Could not load run labels.',
+          )
       },
     )
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [project.id, runIdsKey])
 
   const displayRunLabel = (run: ProjectRun): string => runLabel(run.goal, runLabels[run.id])
@@ -123,7 +145,12 @@ export function useProjectRunActions(data: Pick<ProjectLoaderData, 'project' | '
   }
 }
 
-function DeleteRunDialog({ run, title, onClose, onDeleted }: {
+function DeleteRunDialog({
+  run,
+  title,
+  onClose,
+  onDeleted,
+}: {
   run: ProjectRun | null
   title: string
   onClose: () => void
@@ -157,8 +184,17 @@ function DeleteRunDialog({ run, title, onClose, onDeleted }: {
 
   const actionLabel = needsStop ? 'Stop & delete run' : 'Delete run'
   return (
-    <Dialog open={run !== null} closeOnEscape={!deleting} onOpenChange={nextOpen => { if (!nextOpen) close() }}>
-      <DialogContent role="alertdialog" className="flex max-h-[calc(100vh-56px)] max-w-[460px] flex-col overflow-hidden p-0">
+    <Dialog
+      open={run !== null}
+      closeOnEscape={!deleting}
+      onOpenChange={nextOpen => {
+        if (!nextOpen) close()
+      }}
+    >
+      <DialogContent
+        role="alertdialog"
+        className="flex max-h-[calc(100vh-56px)] max-w-[460px] flex-col overflow-hidden p-0"
+      >
         {run && (
           <>
             <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
@@ -180,10 +216,13 @@ function DeleteRunDialog({ run, title, onClose, onDeleted }: {
             </DialogHeader>
             <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
               <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
-                Permanently remove this run and all of its findings, HTTP traffic, reports, and artifacts. This cannot be undone.
+                Permanently remove this run and all of its findings, HTTP traffic, reports, and
+                artifacts. This cannot be undone.
               </DialogDescription>
               <div className="flex flex-col gap-2 rounded-lg border border-line bg-sunk px-3 py-2.5">
-                <div className="line-clamp-2 text-[13px] font-medium text-fg" title={run.goal}>{title}</div>
+                <div className="line-clamp-2 text-[13px] font-medium text-fg" title={run.goal}>
+                  {title}
+                </div>
                 <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                   <RunLifecycleBadge status={run.status} />
                   <Badge variant="neutral" className="bg-panel">
@@ -205,17 +244,23 @@ function DeleteRunDialog({ run, title, onClose, onDeleted }: {
                   <Icon name="alert" size={14} className="mt-0.5 flex-none text-warn" />
                   <span>
                     {parkedOnly
-                      ? 'This paused run has parked approval requests awaiting decision. '
-                        + 'Confirming will cancel parked approvals before deleting.'
-                      : 'This run is currently running. '
-                        + 'Confirming will stop active workers and clean up containers before deleting.'}
+                      ? 'This paused run has parked approval requests awaiting decision. ' +
+                        'Confirming will cancel parked approvals before deleting.'
+                      : 'This run is currently running. ' +
+                        'Confirming will stop active workers and clean up containers before deleting.'}
                   </span>
                 </div>
               )}
-              {error && <p className="m-0 text-[12px] text-danger" role="alert">{error}</p>}
+              {error && (
+                <p className="m-0 text-[12px] text-danger" role="alert">
+                  {error}
+                </p>
+              )}
             </DialogBody>
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={deleting} onClick={close}>Cancel</Button>
+              <Button type="button" variant="ghost" disabled={deleting} onClick={close}>
+                Cancel
+              </Button>
               <Button
                 type="button"
                 variant="default"

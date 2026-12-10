@@ -32,7 +32,10 @@ test('labAssetOrigin follows parseSeedOrigin for the current lab env flag', () =
   const prev = process.env.KOVO_ALLOW_LOCAL_LAB
   try {
     process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-    assert.equal(labAssetOrigin.parse('localhost:3000'), parseSeedOrigin('localhost:3000', 'local-lab', true))
+    assert.equal(
+      labAssetOrigin.parse('localhost:3000'),
+      parseSeedOrigin('localhost:3000', 'local-lab', true),
+    )
     delete process.env.KOVO_ALLOW_LOCAL_LAB
     const blocked = labAssetOrigin.safeParse('localhost:3000')
     assert.equal(blocked.success, false)

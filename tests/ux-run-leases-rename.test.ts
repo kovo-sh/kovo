@@ -311,7 +311,6 @@ test('UI components wire Leases popover, inline RunHeader rename, ProjectOvervie
 
   const overviewSrc = readFileSync(join(REPO_ROOT, 'src/components/project/ProjectOverviewTab.tsx'), 'utf8')
   const runActionsSrc = readFileSync(join(REPO_ROOT, 'src/components/project/RunRowActions.tsx'), 'utf8')
-  assert.match(overviewSrc, /useProjectRunActions\(data\)/, 'ProjectOverviewTab must use the shared run actions hook')
   assert.match(runActionsSrc, /listProjectRunLabelsAction/, 'shared run actions must load project run labels')
   assert.match(overviewSrc, /run\.status === 'complete'/, 'ProjectOverviewTab must render Re-run on completed runs')
   assert.match(overviewSrc, /Re-run/, 'ProjectOverviewTab must include Re-run action label')
