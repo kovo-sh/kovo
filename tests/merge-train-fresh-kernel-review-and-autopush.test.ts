@@ -85,7 +85,12 @@ test('kernel review re-reads check-kernel-review from disk per call and keeps th
 
 /** Checker that splits `special` like check-kernel-review.ts: oxfmt-only files leave kernelFilesTouched. */
 function formatEquivalentChecker(formatEquivalentFiles: string[]) {
-  const out = JSON.stringify({ ok: true, kernelFilesTouched: [], formatEquivalentFiles, violations: [] })
+  const out = JSON.stringify({
+    ok: true,
+    kernelFilesTouched: [],
+    formatEquivalentFiles,
+    violations: [],
+  })
   return `import { fileURLToPath } from 'node:url'
 export function loadConfirmationKernelManifest() { return { files: [] } }
 export function checkKernelReviewRepo() { return ${out} }
