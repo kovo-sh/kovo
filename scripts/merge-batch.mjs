@@ -56,6 +56,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
+import { leaseLocalGate } from './lib/merge-gate-local-lease.mjs'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
@@ -163,6 +164,7 @@ export function pickPoolHost(repo, run = spawnSync, { node = '', excludeNode = '
   const pin = [...(node ? ['--node-name', node] : []), ...(excludeNode ? ['--exclude-node', excludeNode] : [])]
   const argv = [sched, 'pick', '--job', 'merge-gate', '--json', ...pin]
   const r = run(process.execPath, argv, { cwd: repo, env: ensureKovoTmpEnv(), encoding: 'utf8', timeout: 20_000 })
+  if (r?.stderr) process.stderr.write(r.stderr) // PLACE_SCORE / lease diagnostics stay in the merge log
   return parsePickDecision(r?.stdout)
 }
 
@@ -340,8 +342,7 @@ export function makeDefaultGate(opts, io = {}) {
     let pick = null
     // Bisect pins and `local` halves are leased picks on that node; a remote pin that cannot place re-picks unpinned.
     const target = mode === 'force' ? (pinned && pinned !== 'local' ? pinned : '') : pinned || (hint === 'local' ? 'local' : '')
-    if (mode === 'off') host = ''
-    else {
+    if (mode !== 'off') {
       if (target) pick = await place({ node: target }, target !== 'local')
       if (target !== 'local' && pick?.action !== 'place') pick = await place({})
       // Headless-first: the scheduler chose `local` / could not place -> any online headless node >= 10% headroom.
@@ -375,7 +376,10 @@ export function makeDefaultGate(opts, io = {}) {
         if (host) say(`merge-batch: remote gate on ${failed} unreachable; retrying ${label} on sibling ${host}`)
         else if (mode === 'force') return { ok: false, unavailable: true, host: failed, rc: r.rc, logPath }
       }
-      return { ...(await local({ baseSha, tipSha, logPath })), logPath }
+      // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mjs).
+      const held = pick?.action === 'place' && !pick.host && leases.has(pick.leaseId)
+      const unlease = held ? () => {} : leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
+      try { return { ...(await local({ baseSha, tipSha, logPath })), logPath } } finally { unlease() }
     } finally {
       for (const id of [...leases]) drop(id)
     }
