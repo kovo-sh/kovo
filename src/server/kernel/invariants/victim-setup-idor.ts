@@ -21,6 +21,8 @@ import type {
 import { errorObjMatchesTypedCode } from '../fact-graph/builder.ts'
 import {
   hasShareOrGrantInput,
+  hasSharePathSegment,
+  isShareOrGrantOpId,
   isHttp2xx as is2xx,
   isHttpAuthDenied,
   isHttpDeniedOrNotFound,
@@ -58,10 +60,6 @@ const CREATE_METHOD_RE = /^(?:POST|PUT)$/i
 const BASELINE_READ_METHOD_RE = /^(?:GET|HEAD)$/i
 const LOGIN_OR_CRED_PATH_RE =
   /(?:^|\/)(?:login|signin|sign-in|authenticate|oauth\/token|scim\/tokens?|auth\/(?:token|session|refresh)|sessions?|api[_-]?keys?|personal[_-]?access[_-]?tokens?|keys?|tokens?|credentials?)(?:\/|$)/i
-const SHARE_OR_GRANT_PATH_RE =
-  /(?:^|\/)(?:shares?|grants?|invites?|collaborators?|members?|permissions?|acl|access|visibility|publish)(?:\/|$)/i
-const SHARE_OR_GRANT_OP_RE =
-  /(?:^|[^A-Za-z])(?:[Ss]hares?|[Gg]rants?|[Ii]nvites?|[Cc]ollaborators?|[Pp]ermissions?|[Aa][Cc][Ll]|[Vv]isibility|[Pp]ublish)(?:[^A-Za-z]|$)|(?:^|[^A-Za-z])(?:share|grant|invite|collaborator|permission|visibility|publish)[A-Z]|(?:Share|Grant|Invite|Collaborator|Permission|Visibility|Publish)(?:[A-Z]|[^A-Za-z]|$)/
 const SCOPE_OR_META_ID_KEY_RE =
   /^(?:tenant|tenant_?id|org|org_?id|organization|organization_?id|workspace|workspace_?id|role|roles|status|status_?code|state|ok|success|error|errors|message|detail|code|kind|type|method|version)$/i
 const CREDENTIAL_KEY_RE =
@@ -1261,10 +1259,8 @@ export function findVictimSetupCandidate(
         (!isFiniteTs(o.timestampMs) ||
           (o.timestampMs >= setupEx.timestampMs! && o.timestampMs <= termEx.timestampMs!)) &&
         entryContainsTokenInNonCredTarget(o, mintedIdTokens, true, 'match') &&
-        (SHARE_OR_GRANT_PATH_RE.test(
-          (o.step.route ?? o.step.pathAndQuery ?? '').split(/[?#]/, 1)[0] ?? '',
-        ) ||
-          (oReq.transport !== 'rest' && SHARE_OR_GRANT_OP_RE.test(oReq.opId)) ||
+        (hasSharePathSegment(o.step.route ?? o.step.pathAndQuery ?? '') ||
+          isShareOrGrantOpId(oReq) ||
           setupGrantsAccessOrTargetsAttacker(o, attackerActor, attackerCanonKey))
       )
     })
