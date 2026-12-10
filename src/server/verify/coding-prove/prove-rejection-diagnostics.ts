@@ -44,6 +44,7 @@ import {
   scriptPathOf,
   type VisibilityLeaf,
   visibilityLeafOf,
+  PUBLIC_ANCHOR_PIVOT,
 } from './prove-wire-diff.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
@@ -692,9 +693,9 @@ function fixLinesOf(
 }
 
 /**
- * `fix_script` whenever the host holds a concrete script correction; else `wrong_oracle_pivot` when the kernel's
- * publicness predicates flag an anchor key (the object is public/shared, not tenant-private), else
- * `target_enforced_pivot` when the probe was denied / concealed (401 / 403 / 404); otherwise `fix_script`.
+ * `fix_script` whenever the host holds a concrete script correction; else `wrong_oracle_pivot` (rendered with
+ * `PUBLIC_ANCHOR_PIVOT`) when the kernel's publicness predicates flag an anchor key (public/shared, not tenant-
+ * private), else `target_enforced_pivot` when the probe was denied (401 / 403 / 404); otherwise `fix_script`.
  */
 function verdictCategoryOf(
   fix: readonly string[],
@@ -727,7 +728,7 @@ function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
-    `verdict: ${d.verdictCategory}`,
+    `verdict: ${d.verdictCategory === 'wrong_oracle_pivot' ? PUBLIC_ANCHOR_PIVOT : d.verdictCategory}`,
   ])
 }
 
