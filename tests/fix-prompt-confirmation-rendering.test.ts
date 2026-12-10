@@ -25,6 +25,7 @@ function briefFor(verification: Record<string, unknown>, lastVerificationDiff?: 
     category: 'broken-access-control',
     reason: 'Second tenant read the first tenant invoice.',
     replaySpecId: 'rs-1',
+    projection: { disposition: 'confirmed', effectiveSeverity: 'high', excludedReason: null },
   }
   const runData = {
     replaySpecs: [

@@ -8,10 +8,10 @@ import { getRunData, listWorkspace, resolveConnection, resolveHome, retestFindin
 import { readState } from './stack.mjs'
 import {
   SEVERITY_RANK,
-  effectiveSeverity,
-  findReplaySpec,
   findingDetail,
+  findingProjection,
   formatFixPrompt,
+  isListedFinding,
   isReportableFinding,
   redactText,
   retestHistory,
@@ -28,6 +28,7 @@ export const SEVERITY_FILTERS = Object.freeze(['critical', 'high', 'medium', 'lo
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const FINDING_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/
 const MAX_LINE_BYTES = 4 * 1024 * 1024
+// kovo-cap: render:lane=mcp-fix-brief (lookup without runId fails with "pass runId" past this window)
 const FIND_RUN_SEARCH_LIMIT = 15
 const VERIFY_DEFAULT_TIMEOUT_SEC = 180
 const VERIFY_MAX_TIMEOUT_SEC = 900
@@ -207,11 +208,12 @@ async function toolListFindings(ctx, conn, raw) {
   const data = await getRunData(ctx, conn, runId)
   const all = Array.isArray(data?.findings) ? data.findings.filter(Boolean) : []
   const threshold = minSeverity ? SEVERITY_RANK[minSeverity] : -1
+  const rank = f => SEVERITY_RANK[findingProjection(f).effectiveSeverity]
   const matching = all
-    // BH1-03: superseded duplicates never list; default mode also drops operator-suppressed rows (run headline set).
-    .filter(f => (status === 'all' ? !f.supersededByFindingId : isReportableFinding(f)))
-    .filter(f => SEVERITY_RANK[effectiveSeverity(f)] >= threshold)
-    .sort((x, y) => SEVERITY_RANK[effectiveSeverity(y)] - SEVERITY_RANK[effectiveSeverity(x)])
+    // Server projection (`runData`): report-excluded rows never list; default mode is the report/SARIF headline set.
+    .filter(f => (status === 'all' ? isListedFinding(f) : isReportableFinding(f)))
+    .filter(f => rank(f) >= threshold)
+    .sort((x, y) => rank(y) - rank(x))
   const findings = matching.slice(0, limit).map(f => summarizeFinding(f, data, runId))
   const run = data?.run ?? {}
   const result = {
@@ -253,7 +255,11 @@ async function toolVerifyFix(ctx, conn, raw) {
   const wait = optBool(a.wait, 'wait', true)
   const timeoutSec = optInt(a.timeoutSec, 'timeoutSec', 5, VERIFY_MAX_TIMEOUT_SEC, VERIFY_DEFAULT_TIMEOUT_SEC)
   const { runId, data, finding } = await loadFinding(ctx, conn, findingId, optUuid(a.runId, 'runId'))
-  if (!finding.replaySpecId && !findReplaySpec(data, finding)) {
+  // Mirrors the server's `retest_confirmed_only` invariant: only confirmed rows with a bound replay spec retest.
+  if (finding.status !== 'confirmed') {
+    throw new ToolError(`Finding ${findingId} is ${finding.status}, not confirmed, so Verify Fix cannot replay it. Re-scan the origin after deploying the fix instead.`)
+  }
+  if (!finding.replaySpecId) {
     throw new ToolError(`Finding ${findingId} has no declarative replay spec, so Verify Fix cannot replay it. Re-scan the origin after deploying the fix instead.`)
   }
   const before = new Set(retestHistory(data, findingId).map(r => r.id))

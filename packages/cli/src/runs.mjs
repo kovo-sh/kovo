@@ -3,21 +3,15 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import { effectiveSeverity, isReportableFinding } from './fix-prompt.mjs'
+import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding } from './fix-prompt.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { readState } from './stack.mjs'
 import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
 
-export const SEVERITY_ORDER = Object.freeze({ informational: 0, low: 1, medium: 2, high: 3, critical: 4 })
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const TERMINAL_STATUSES = Object.freeze(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/** Reportable = confirmed + static advisory, never superseded or operator-suppressed (`projectRunFindings` buckets). */
-export function isVerified(finding) {
-  return isReportableFinding(finding)
-}
 
 /**
  * Reportable results of an emitted Kovo SARIF log (`tierSection` confirmed / static advisory, never
@@ -42,17 +36,27 @@ export function sarifReportableFindings(sarifContent) {
   return out
 }
 
-/** 0 = complete & clean, 2 = verified findings >= threshold (effective severity), 1 = incomplete run. */
-export function determineExitCode(findings, failOn, runStatus) {
-  const threshold = SEVERITY_ORDER[failOn] ?? SEVERITY_ORDER.high
-  if ((findings ?? []).some(f => isVerified(f) && (SEVERITY_ORDER[effectiveSeverity(f)] ?? 0) >= threshold)) return 2
+/** Server `normalizeFindingSeverity`: lowercase, `info` alias, and a non-canonical value reads `medium`. */
+function canonicalSeverity(sev) {
+  const s = String(sev ?? '').trim().toLowerCase()
+  return s === 'info' ? 'informational' : s in SEVERITY_RANK ? s : 'medium'
+}
+const severityRank = sev => SEVERITY_RANK[canonicalSeverity(sev)]
+
+/**
+ * 0 = complete & clean, 2 = a reportable finding >= threshold, 1 = incomplete run. `reportable` is the
+ * SARIF headline set (`sarifReportableFindings`), whose `severity` is already the effective severity.
+ */
+export function determineExitCode(reportable, failOn, runStatus) {
+  const threshold = SEVERITY_RANK[failOn] ?? SEVERITY_RANK.high
+  if ((reportable ?? []).some(r => severityRank(r.severity) >= threshold)) return 2
   if (runStatus && runStatus !== 'complete') return 1
   return 0
 }
 
-export function severityBreakdown(findings) {
+function severityBreakdown(reportable) {
   const counts = { critical: 0, high: 0, medium: 0, low: 0, informational: 0 }
-  for (const f of findings ?? []) if (isVerified(f)) counts[effectiveSeverity(f)] += 1
+  for (const r of reportable) counts[canonicalSeverity(r.severity)] += 1
   return counts
 }
 
@@ -68,10 +72,13 @@ function connect(ctx, flags) {
   return resolveConnection(ctx, { url: flags.url, token: flags.token, home, fallback })
 }
 
-/** Compact, stable summary of `runData` (no raw HTTP exchanges or evidence bodies). */
+/**
+ * Compact, stable summary of `runData` (no raw HTTP exchanges or evidence bodies). Counts follow the
+ * server finding projection: report-excluded and operator-suppressed rows never count.
+ */
 export function summarizeRun(data, reportable) {
   const run = data?.run ?? {}
-  const findings = Array.isArray(data?.findings) ? data.findings : []
+  const findings = (Array.isArray(data?.findings) ? data.findings : []).filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
   const byId = new Map(findings.map(f => [f?.id, f]))
   // `reportable` (from SARIF) wins; its severity is already effective and its status the reportable tier.
   const verified = reportable
@@ -79,7 +86,9 @@ export function summarizeRun(data, reportable) {
       const f = byId.get(r.id)
       return { id: r.id, severity: r.severity, status: r.status, title: f?.title, origin: f?.origin, cwe: f?.cwe }
     })
-    : findings.filter(isVerified)
+    : findings.filter(isReportableFinding).map(f => ({
+      id: f.id, severity: findingProjection(f).effectiveSeverity, status: f.status, title: f.title, origin: f.origin, cwe: f.cwe,
+    }))
   return {
     id: run.id,
     projectId: run.projectId,
@@ -98,8 +107,8 @@ export function summarizeRun(data, reportable) {
       byStatus: findings.reduce((acc, f) => ({ ...acc, [f.status]: (acc[f.status] ?? 0) + 1 }), {}),
     },
     verifiedFindings: verified
-      .sort((a, b) => (SEVERITY_ORDER[effectiveSeverity(b)] ?? 0) - (SEVERITY_ORDER[effectiveSeverity(a)] ?? 0))
-      .map(f => ({ id: f.id, severity: effectiveSeverity(f), status: f.status, title: f.title, origin: f.origin, cwe: f.cwe ?? null })),
+      .sort((a, b) => severityRank(b.severity) - severityRank(a.severity))
+      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: f.title, origin: f.origin, cwe: f.cwe ?? null })),
     reports: (Array.isArray(data?.reports) ? data.reports : []).map(r => ({ id: r.id, version: r.version })),
   }
 }
