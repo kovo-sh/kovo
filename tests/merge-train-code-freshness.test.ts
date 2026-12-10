@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -186,19 +185,19 @@ describe('merge-train consumer code freshness', () => {
         ],
         { cwd: repo, env: daemonEnv },
       )
-      const daemon = spawn(
+      // The daemon exits on its own after the first settled cycle; the timeout bounds a regression.
+      const run = spawnSync(
         process.execPath,
         [join(root, 'scripts/merge-queue-daemon.mjs'), '--daemon'],
         {
           cwd: repo,
           env: daemonEnv,
-          stdio: ['ignore', 'ignore', 'pipe'],
+          encoding: 'utf8',
+          timeout: 4000,
+          killSignal: 'SIGKILL',
         },
       )
-      t.after(() => daemon.kill('SIGKILL'))
-      let stderr = ''
-      daemon.stderr.setEncoding('utf8').on('data', c => (stderr += c))
-      const [code] = await once(daemon, 'close')
+      const { status: code, stderr } = run
       assert.equal(code, CONSUMER_CODE_STALE_EXIT, stderr)
       assert.match(stderr, /CONSUMER_CODE_STALE old=[0-9a-f]{12} new=[0-9a-f]{12}/)
       const tickets = q.readQueue(join(state, 'merge-train-queue.json')).entries
