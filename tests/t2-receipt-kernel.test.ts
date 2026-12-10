@@ -20,6 +20,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Finding } from '../src/domain.ts'
@@ -962,4 +963,24 @@ test('H-13 csrf form token scan: urlencoded token rejects clean twin, multipart 
   const tokenlessMultipart = csrfFormLog(multipart, multipartBody({ email: 'new@acme.example' }))
   assert.match(csrfSendable(tokenlessMultipart).reason ?? '', /multipart\/form-data body parts are not decoded/)
   assert.ok(Date.now() - started < 5000)
+})
+
+test('H-13 csrf form token scan: bracket-nested form token (R3-05 corpus r305-csrf-bracket-nested-form-token-fp) rejects; token-less twin confirms', () => {
+  const corpusCase = JSON.parse(
+    readFileSync(new URL('./parity/corpus/r305-csrf-bracket-nested-form-token-fp.json', import.meta.url), 'utf8'),
+  ) as { side: string; expected: { confirmed: boolean }; exchanges: Array<{ arm: string; requestJson?: unknown }> }
+  assert.equal(corpusCase.side, 'fp')
+  assert.equal(corpusCase.expected.confirmed, false)
+  const probeBody = corpusCase.exchanges.find(ex => ex.arm === 'probe')?.requestJson
+  assert.equal(typeof probeBody, 'string')
+  const urlencoded = 'application/x-www-form-urlencoded'
+  const clean = csrfFormLog(urlencoded, probeBody as string)
+  assert.match(csrfSendable(clean).reason ?? '', /anti-CSRF body token "_csrf"/)
+  assert.equal(csrfReceiptConfirms(clean), false, 'bracket-nested synchronizer token clean twin must not confirm')
+  for (const body of ['email=x&_csrf%5B%5D=tok', 'user%5Bauthenticity_token%5D=tok&user%5Bemail%5D=x']) {
+    assert.equal(csrfSendable(csrfFormLog(urlencoded, body)).sendable, false, body)
+  }
+  const tokenless = csrfFormLog(urlencoded, (probeBody as string).replace(/&profile%5B_csrf%5D=[^&]*/, ''))
+  assert.equal(csrfSendable(tokenless).sendable, true)
+  assert.equal(csrfReceiptConfirms(tokenless), true, 'token-less bracket-nested form CSRF must still confirm')
 })

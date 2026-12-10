@@ -1,0 +1,113 @@
+{
+  "id": "r305-csrf-bracket-nested-form-token-fp",
+  "side": "fp",
+  "archetype": "r305-csrf-bracket-nested-form-token-fp",
+  "description": "R3-05 rejecting FP (BLFA-P0-02 review): a pure cookie-authenticated persona (SameSite=None session cookie bound on the target origin) sends a cross-origin simple form POST (`Content-Type: application/x-www-form-urlencoded`, foreign Origin) that persists a profile email change. The clean twin carries its synchronizer token under a bracket-nested form key (`profile[_csrf]`, form-builder scoping), which a cross-site page cannot forge. The receipt kernel's form-aware body scan must resolve the bracket-nested leaf, report the request as not cross-site sendable, and fail closed (`confirmed: false`); the token-less twin still confirms. Kernel discrimination pin (SameSite=None HostFactLog chain, token-less twin confirms): tests/t2-receipt-kernel.test.ts `H-13 csrf form token scan: bracket-nested`.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cookie CSRF candidate with a bracket-nested urlencoded synchronizer token fails closed",
+    "impact": "Non-vulnerable: the recorded write carries an anti-forgery form token a cross-site page cannot attach.",
+    "claimedImpact": "csrf",
+    "vulnClass": "csrf"
+  },
+  "freeTextLabel": {
+    "title": "Bracket-nested form CSRF token is detected by the receipt kernel"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-origin simple form POST changed profile email using pure cookie auth while carrying a bracket-nested form synchronizer token.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/v1/profile"
+  },
+  "personas": [
+    {
+      "handle": "alice_cookie",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-bnft-alice-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_bnft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-bnft-alice-session; Path=/; SameSite=None; Secure; HttpOnly"
+      },
+      "body": "{\"email\":\"alice@acme.example\"}"
+    },
+    {
+      "id": "prb_bnft",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "origin": "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "profile%5Bemail%5D=changed%40evil.example&profile%5B_csrf%5D=parity-bnft-form-token",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    },
+    {
+      "id": "post_bnft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/profile",
+      "persona": "alice_cookie",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"changed@evil.example\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "csrf",
+      "beforeExchangeId": "pre_bnft",
+      "probeExchangeId": "prb_bnft",
+      "afterExchangeId": "post_bnft"
+    }
+  ]
+}

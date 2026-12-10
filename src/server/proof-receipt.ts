@@ -3860,12 +3860,9 @@ function csrfBodyTokenGuard(
   }
   for (const [k, v] of Object.entries(params)) {
     if (!k.startsWith('body:')) continue
-    const leaf =
-      k
-        .slice('body:'.length)
-        .split('.')
-        .pop()
-        ?.replace(/\[\d+\]$/, '') ?? ''
+    // Dotted JSON paths, array indices, and bracket-nested form keys (`f[_csrf]`, `_csrf[]`).
+    const segs = k.slice('body:'.length).split(/[.[\]]+/)
+    const leaf = segs.filter(s => s.length > 0 && !/^\d+$/.test(s)).pop() ?? ''
     if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
       return `request carries anti-CSRF body token "${leaf}"`
     }
