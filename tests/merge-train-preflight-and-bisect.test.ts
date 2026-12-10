@@ -63,7 +63,7 @@ function fixture(t: TestContext) {
   return { root, repo, scratch, env, git, write, base, branch, run }
 }
 
-test('merge-batch gates balanced halves, lands, then reviews the landed range once (detached, post-merge)', async t => {
+test('merge-batch fans a red batch out solo, lands the passers once, then reviews the landed range (detached)', async t => {
   const fx = fixture(t)
   const lanes = ['01', '02', '03']
   for (const id of lanes) fx.branch('lane-' + id, 'src/lane-' + id + '.ts', 'export {}\n')
@@ -110,16 +110,17 @@ test('merge-batch gates balanced halves, lands, then reviews the landed range on
     groups.sort(),
     [
       [0, 3],
-      [0, 2],
-      [2, 3],
       [0, 1],
       [1, 2],
+      [2, 3],
+      [1, 3],
     ]
       .map(([start, end]) => lanes.slice(start, end).join(','))
       .sort(),
   )
   const passed = events.filter(event => event.stage === 'gate' && event.pass)
-  assert.equal(passed.length, 2)
+  assert.equal(passed.length, 3)
+  assert.match(run.stderr, /^SOLO_FANOUT batch=3 nodes=2 passed=2 failed=1 wall_ms=\d+$/m)
   assert.equal(
     events.filter(event => event.stage === 'review').length,
     0,

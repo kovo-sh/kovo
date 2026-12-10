@@ -297,7 +297,7 @@ describe('merge-batch bisect placement', () => {
     assert.equal(mb.defaultBisectHosts.length, 0)
   })
 
-  it('runMergeBatch hands the picked hosts to the two bisect halves', async () => {
+  it('runMergeBatch pins solo fan-out gates and the passers bisect halves to the picked hosts', async () => {
     const root = tmp()
     const repo = join(root, 'repo')
     mkdirSync(repo)
@@ -330,14 +330,14 @@ describe('merge-batch bisect placement', () => {
         kernelReview: () => ({ ok: true }),
         skipSync: true,
         pickBisectHosts: async () => ['kovo-worker-1', 'kovo-worker-2'],
+        pickSoloFanoutHosts: async () => ['kovo-worker-3'],
       },
     )
+    // Red batch -> both members solo on the one fan-out node; both pass, so their combination (the red batch
+    // itself) is bisected directly with the halves pinned to the top-2 bisect hosts.
     assert.deepEqual(
-      calls
-        .filter(c => c.hint !== 'any')
-        .map(c => c.host)
-        .sort(),
-      ['kovo-worker-1', 'kovo-worker-2'],
+      calls.filter(c => c.hint !== 'any').map(c => c.host),
+      ['kovo-worker-3', 'kovo-worker-3', 'kovo-worker-1', 'kovo-worker-2'],
     )
   })
 })
