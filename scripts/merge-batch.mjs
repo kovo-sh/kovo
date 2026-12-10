@@ -24,7 +24,8 @@
  *   - every landed SHA is exactly the gated SHA (stamped with a `refs/notes/merge-gate` PASS note so
  *     .githooks/reference-transaction accepts it). When <base> moved (our own earlier landing or an
  *     external push) the group is re-merged on the new base and re-gated before it lands;
- *   - with --push every landing reaches origin as it lands, BEFORE the local <base> moves (plain fast-forward push);
+ *   - with --push every landing reaches origin as it lands, after the flocked red-lock / CAS / stamp checks and
+ *     BEFORE the local <base> moves (plain fast-forward push);
  *     origin moved -> the group re-gates on origin's tip; its tickets settle `landed` at that push
  *     (scripts/lib/merge-batch-publish.mts).
  *
@@ -600,32 +601,33 @@ async function runBatch(rawOpts, deps, buildCache) {
       for (const b of res.group) set(b.name, 'WOULD_MERGE', res.tip, `dry-run tip ${short(res.tip)}${opusNote(b)}`)
       return
     }
-    // Origin first (plain fast-forward): a rejected push re-gates on origin's tip, never a local-only landing.
+    // Flocked prepare (red lock / CAS / ff-feasibility / stamp) -> push -> local follow: origin never moves on a refusal.
     const tickets = res.group.filter((b) => !b.carry)
     const landing = { group: landings + 1, sha: res.tip, branches: tickets.map((b) => b.name), passedAt: res.passedAt }
-    const pushed = publisher.push(landing)
-    if (pushed?.kind === 'rejected') {
-      const carry = { name: `origin/${opts.base}`, sha: pushed.originTip, carry: true } // origin's landings ride first
+    const out = publisher.land(landing, (stage) =>
+      fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock, stage))
+    if (out.kind === 'rejected') {
+      const carry = { name: `origin/${opts.base}`, sha: out.originTip, carry: true } // origin's landings ride first
       if (externalRetries > 0) return solve([carry, ...tickets], externalRetries - 1)
       for (const b of tickets) set(b.name, 'BASE_MOVED', b.sha, `origin/${opts.base} kept moving (${short(carry.sha)}); re-run`)
       return
     }
-    const ff = fastForward(repo, opts.base, res.baseSha, res.tip, `batch [${branches.join(',')}]`, lockFile, waivedRedLock)
-    const onOrigin = pushed?.kind === 'pushed' ? `; already pushed to origin as ${short(res.tip)}` : ''
-    if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, `main became locked red during the fast-forward${onOrigin}`); return }
-    if (ff.ok) {
+    if (out.kind === 'landed') {
       state.base = res.tip
       landings += 1
       buildCache.promote(res.tip)
-      for (const b of res.group) set(b.name, 'MERGED', res.tip, `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}${opusNote(b)}`)
-      publisher.landed(landing, pushed)
+      const note = `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}`
+      const lag = out.localLag ? `; local ${opts.base} lags origin (${out.localLag})` : ''
+      for (const b of res.group) set(b.name, 'MERGED', res.tip, `${note}${opusNote(b)}${lag}`)
       return
     }
+    const ff = out.ff
+    if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
     if (ff.status === 'BASE_MOVED' && externalRetries > 0) {
       state.base = ff.current || revParse(repo, opts.base)
       return solve(res.group, externalRetries - 1)
     }
-    for (const b of res.group) set(b.name, ff.status, b.sha, `${ff.reason || `${opts.base} moved during gate`}${onOrigin}`)
+    for (const b of res.group) set(b.name, ff.status, b.sha, ff.reason || `${opts.base} moved during gate`)
   }
   function fail(res) {
     const status = res.unavailable ? 'GATE_UNAVAILABLE' : 'GATE_FAILED'
