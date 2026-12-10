@@ -29,7 +29,10 @@ interface WsCall {
   readonly req: BrokerWebsocketRequest
 }
 
-const frame = (direction: BrokerWebsocketFrame['direction'], data: string): BrokerWebsocketFrame => ({
+const frame = (
+  direction: BrokerWebsocketFrame['direction'],
+  data: string,
+): BrokerWebsocketFrame => ({
   direction,
   opcode: 'text',
   data,
@@ -177,7 +180,10 @@ describe('kovo.ws custody parity', () => {
     // Same object: the probe's URL rides the control byte-identical (only the frames are blanked).
     assert.equal(anon.req.pathAndQuery, h.wsCalls[0]!.req.pathAndQuery)
     assert.ok(anon.req.pathAndQuery.includes(plaintext))
-    assert.equal(anon.req.sendMessages?.some(m => m.includes(plaintext)), false)
+    assert.equal(
+      anon.req.sendMessages?.some(m => m.includes(plaintext)),
+      false,
+    )
     const control = h.state.exchanges.at(-1)!
     assert.equal(control.actorPersona, 'anonymous')
     assert.equal(control.method, 'WS')

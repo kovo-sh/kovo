@@ -218,7 +218,8 @@ export async function ensureAnonControl(
   keepSecret?: string,
 ): Promise<void> {
   // A `kovo.ws` probe's control is an anonymous WebSocket upgrade of its own plan, never an HTTP request.
-  if (probe.method === WS_METHOD) return ensureWsAnonControl(core, state, probe, afterProbe, keepSecret)
+  if (probe.method === WS_METHOD)
+    return ensureWsAnonControl(core, state, probe, afterProbe, keepSecret)
   const targetMethod = (methodOverride ?? probe.method).toUpperCase()
   // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
   // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
