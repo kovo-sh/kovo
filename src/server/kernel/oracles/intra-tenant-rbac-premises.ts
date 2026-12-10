@@ -339,11 +339,15 @@ function aliveSelfIds(
   if (!anchorRecordId(alive.fact.responseJson, own.anchors, own.ids, 0)) return null
   const pk = credId(ctx.probe, ctx.pf),
     txCred = buildTxCredMap(ctx),
-    all = new Set<string>([...own.ids, ...canonicalCustodyAnchors(custody, excluded)])
+    anchorSet = new Set(canonicalCustodyAnchors(custody, excluded)),
+    all = new Set<string>([...own.ids, ...anchorSet])
   for (const f of ctx.graph.exchanges) {
     const fk = txCred.get(f.exchangeId) ?? credKey(f)
     if (!pk || fk !== pk || f.origin !== ctx.pf.origin || hasRedirHdr(f)) continue
     if (!f.isReadOperation || !outcomeIsOk(foldOutcome(f)) || !isOk2xx(f)) continue
+    // R3-05 (C50): a same-credential read's record directly holding a custody anchor is the actor's own row, even when
+    // the read names that id (`GET /users/<own id>`); request echo is irrelevant (widening self only fails closed).
+    directAnchorRowIds(f.responseJson, anchorSet, all, 0)
     if (!isIdFreeCollectionRead(f, f, ctx.tenant)) continue
     // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
     const sid = principalSelfIdentity(f, ctx.graph.exchanges, custody, excluded),
@@ -370,6 +374,21 @@ function anchorRecordId(
     if ((pid && ids.has(pid)) || [...collectSubjectIds(flat)].some(s => ids.has(s))) return true
   }
   return vals.some(v => anchorRecordId(v, anchors, ids, d + 1))
+}
+/** Primary ids of records directly holding a custody anchor (bounded walk; never a parent container). */
+function directAnchorRowIds(
+  node: unknown,
+  anchors: ReadonlySet<string>,
+  out: Set<string>,
+  d: number,
+): void {
+  if (d > 6 || anchors.size === 0 || !node || typeof node !== 'object') return
+  const vals = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)
+  if (!Array.isArray(node) && vals.some(v => anchors.has(selfIdNorm(v)))) {
+    const pid = readOwnPrimaryId(node as Record<string, unknown>)
+    if (pid) out.add(pid)
+  }
+  for (const v of vals) directAnchorRowIds(v, anchors, out, d + 1)
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
