@@ -1,8 +1,8 @@
 /**
  * Merge gates vs the coordinator host: gate-priority placement scores `local` minus its coordinator reserve (non-pool
- * cores: probed load1 less leased in-flight cores, scripts/lib/pool-coordinator-reserve.mjs); `local` is a gate's node
+ * cores: probed load1 less leased in-flight cores, scripts/lib/pool-coordinator-reserve.mts); `local` is a gate's node
  * only when no remote is admitted (`reason=no_remote_eligible`) or it truly has more free cores than every remote.
- * Every merge-batch local fallback holds a logged forced `local` lease (scripts/lib/merge-gate-local-lease.mjs), and
+ * Every merge-batch local fallback holds a logged forced `local` lease (scripts/lib/merge-gate-local-lease.mts), and
  * a `place` without a known jobKind is a hard error (scripts/lib/pool-leases.mjs).
  * Injected probes and in-memory ledgers; one real `pool-scheduler.mjs pick` process pair behind an ssh shim.
  */
@@ -28,10 +28,10 @@ const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, 'scripts', re
 const pool = await load('pool-scheduler.mjs')
 const leases = await load('lib/pool-leases.mjs')
 const { coordinatorReserveCores, formatPlaceScores } = await load(
-  'lib/pool-coordinator-reserve.mjs',
+  'lib/pool-coordinator-reserve.mts',
 )
 const { selectNodeForProfile } = await load('lib/pool-headroom.mjs')
-const { leaseLocalGate } = await load('lib/merge-gate-local-lease.mjs')
+const { leaseLocalGate } = await load('lib/merge-gate-local-lease.mts')
 const SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const GB = 1024 * 1024
 const roots: string[] = []
@@ -166,9 +166,9 @@ describe('place events require a known jobKind', () => {
     assert.equal(ok.lease.jobKind, 'merge-gate')
   })
 
-  it('the forced local gate lease logs reason=no_remote_eligible and is released once', () => {
+  it('the forced local gate lease logs reason=no_remote_eligible and is released once', async () => {
     const lines: string[] = []
-    const release = leaseLocalGate({
+    const release = await leaseLocalGate({
       reason: 'no_remote_eligible',
       label: 'agents/x',
       log: (m: string) => lines.push(m),
@@ -179,7 +179,7 @@ describe('place events require a known jobKind', () => {
     )
     release()
     release()
-    assert.throws(() => leaseLocalGate({ reason: 'No Remote', label: 'x' }), /invalid reason/)
+    await assert.rejects(leaseLocalGate({ reason: 'No Remote', label: 'x' }), /invalid reason/)
   })
 })
 

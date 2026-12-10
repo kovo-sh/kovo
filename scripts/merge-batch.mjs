@@ -56,7 +56,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
-import { leaseLocalGate } from './lib/merge-gate-local-lease.mjs'
+import { leaseLocalGate } from './lib/merge-gate-local-lease.mts'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
 import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
@@ -376,9 +376,9 @@ export function makeDefaultGate(opts, io = {}) {
         if (host) say(`merge-batch: remote gate on ${failed} unreachable; retrying ${label} on sibling ${host}`)
         else if (mode === 'force') return { ok: false, unavailable: true, host: failed, rc: r.rc, logPath }
       }
-      // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mjs).
+      // Local without a leased local pick: the one logged forced-lease path (lib/merge-gate-local-lease.mts).
       const held = pick?.action === 'place' && !pick.host && leases.has(pick.leaseId)
-      const unlease = held ? () => {} : leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
+      const unlease = held ? () => {} : await leaseLocalGate({ reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible', label })
       try { return { ...(await local({ baseSha, tipSha, logPath })), logPath } } finally { unlease() }
     } finally {
       for (const id of [...leases]) drop(id)

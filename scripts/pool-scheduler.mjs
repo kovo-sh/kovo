@@ -68,7 +68,7 @@ import {
 } from './lib/pool-leases.mjs'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
-import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mjs'
+import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
 import { remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'

@@ -11,12 +11,30 @@
  * Zero dependencies.
  */
 
-const round2 = v => Math.round(v * 100) / 100
+/** The probe fields this scoring reads (a probePool() node). */
+export type ScoredNode = {
+  readonly name: string
+  readonly local?: boolean
+  readonly load1?: number | null
+}
+type Inflight = { readonly cores?: number } | undefined
+/** A selectNode()-shaped decision: only the fields scoring reads are typed; the rest pass through untouched. */
+export type GateDecision = {
+  readonly action: 'place' | 'wait'
+  readonly node?: string
+  readonly local?: boolean
+  readonly headroom?: { readonly freeCores: number }
+  readonly reason?: string
+  readonly scores?: readonly PlaceScore[]
+}
+export type PlaceScore = { readonly node: string; readonly free: number; readonly reserve: number }
+
+const round2 = (v: number): number => Math.round(v * 100) / 100
 
 /** Cores used by non-pool processes on a `local` node (0 on remotes): probed load1 minus leased in-flight cores. */
-export function coordinatorReserveCores(node, inflight) {
+export function coordinatorReserveCores(node: ScoredNode | undefined, inflight: Inflight): number {
   if (!node?.local) return 0
-  const load1 = Number.isFinite(node.load1) ? node.load1 : 0
+  const load1 = typeof node.load1 === 'number' && Number.isFinite(node.load1) ? node.load1 : 0
   return round2(Math.max(0, load1 - (Number(inflight?.cores) || 0)))
 }
 
@@ -26,9 +44,14 @@ export function coordinatorReserveCores(node, inflight) {
  * ([{ node, free, reserve }]); a `local` pick with no admitted remote carries `reason: 'no_remote_eligible'`, and a
  * `local` pick that some admitted remote matches on scored free cores becomes that remote selection.
  */
-export function scoreGatePlacement(nodes, decision, inflightByNode, selectOn) {
+export function scoreGatePlacement<N extends ScoredNode, D extends GateDecision>(
+  nodes: readonly N[],
+  decision: D,
+  inflightByNode: Readonly<Record<string, Inflight>> | undefined,
+  selectOn: (subset: N[]) => D,
+): D {
   if (decision?.action !== 'place') return decision
-  const rows = []
+  const rows: Array<PlaceScore & { readonly local: boolean }> = []
   for (const n of nodes) {
     const d = selectOn([n])
     if (d?.action !== 'place' || !d.headroom) continue
@@ -51,7 +74,10 @@ export function scoreGatePlacement(nodes, decision, inflightByNode, selectOn) {
 }
 
 /** `PLACE_SCORE node=<n> free=<cores> reserve=<cores>` lines for one scored decision (chosen node first). */
-export function formatPlaceScores(decision, jobKind) {
+export function formatPlaceScores(
+  decision: GateDecision | null | undefined,
+  jobKind: string,
+): string[] {
   const scores = Array.isArray(decision?.scores) ? decision.scores : []
   const chosen = decision?.action === 'place' ? decision.node : ''
   const ordered = [
