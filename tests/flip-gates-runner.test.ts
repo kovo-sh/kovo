@@ -60,8 +60,14 @@ let cleanRepo: string | null = null
 /** One clean commit, zero post-reviews: the default history every spawn of the runner scans. */
 const cleanGitRepo = (): string => (cleanRepo ??= gitFixture(['chore: flip-gates fixture root']))
 
+let cleanStateDir: string | null = null
+/** Empty gate state dir: the post-merge review backstop must never read the host's live `post-merge-reviews.jsonl`. */
+const emptyGateStateDir = (): string => (cleanStateDir ??= tempDir())
+
 function baseEnv(extra: Record<string, string> = {}, gitRepo: string = cleanGitRepo()): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...hermeticGitEnv(), GIT_DIR: join(gitRepo, '.git'), GIT_WORK_TREE: gitRepo, ...extra }
+  const env: NodeJS.ProcessEnv = {
+    ...hermeticGitEnv(), GIT_DIR: join(gitRepo, '.git'), GIT_WORK_TREE: gitRepo, KOVO_GATE_STATE_DIR: emptyGateStateDir(), ...extra,
+  }
   for (const f of FLAGS) if (!(f in extra)) delete env[f]
   return env
 }
