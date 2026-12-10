@@ -5,17 +5,16 @@
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const kd = (await import(pathToFileURL(join(REPO_ROOT, 'scripts/kovo-dispatch.mjs')).href)) as Record<
-  string,
-  any
->
+const kd = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/kovo-dispatch.mjs')).href
+)) as Record<string, any>
 
 const roots: string[] = []
 after(() => {
@@ -67,7 +66,7 @@ async function waitHeld(lock: string) {
   for (let i = 0; i < 200; i++) {
     const r = spawnSync('flock', ['-n', '-E', '75', lock, 'true'])
     if (r.status === 75) return
-    await new Promise((ok) => setTimeout(ok, 10))
+    await new Promise(ok => setTimeout(ok, 10))
   }
   throw new Error('flock holder never took the claim lock')
 }
@@ -78,17 +77,23 @@ const subject = (s: ReturnType<typeof setup>, stream: string) =>
 describe('resume checkpoint respects a live repair-claim owner', () => {
   it('skips the checkpoint while another live process holds the stream claim', async () => {
     const s = setup('own1')
-    const holder = spawn('flock', ['-n', s.lock, 'sleep', '30'], { stdio: 'ignore' })
+    const sh = 'flock -n "$1" sleep 30 >/dev/null 2>&1 & echo $!'
+    const holder = {
+      pid: Number(spawnSync('sh', ['-c', sh, 'sh', s.lock], { encoding: 'utf8' }).stdout),
+    }
     writeFileSync(`${s.lock}.owner`, `pid=${holder.pid}\n`)
     await waitHeld(s.lock)
     try {
       const r = await dispatch(s, 'own1')
-      assert.match(r.err, new RegExp(`RESUME_CHECKPOINT_SKIPPED_OWNED stream=own1 owner=${holder.pid}`))
+      assert.match(
+        r.err,
+        new RegExp(`RESUME_CHECKPOINT_SKIPPED_OWNED stream=own1 owner=${holder.pid}`),
+      )
       assert.doesNotMatch(r.err, /RESUME_AUTO_CHECKPOINT/)
       assert.equal(subject(s, 'own1'), 'init', 'no commit into the owned worktree')
       assert.ok(existsSync(join(s.wt, 'edit.txt')))
     } finally {
-      holder.kill('SIGKILL')
+      process.kill(holder.pid, 'SIGKILL')
     }
   })
 

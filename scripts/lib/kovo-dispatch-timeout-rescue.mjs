@@ -202,7 +202,11 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
  * `claim(stream)` -> `{ claim }` | `{ owner }` (probeRepairClaim): a stream whose repair claim another live
  * process holds is skipped (`RESUME_CHECKPOINT_SKIPPED_OWNED`), never committed into.
  */
-export function checkpointDirtyResumes(opts, ctx, { branchPrefix, git, excludes, claim, say = () => {} }) {
+export function checkpointDirtyResumes(
+  opts,
+  ctx,
+  { branchPrefix, git, excludes, claim, say = () => {} },
+) {
   if (opts.dryRun || opts.pool === 'local') return []
   const done = []
   for (const job of opts.jobs ?? []) {
@@ -211,7 +215,9 @@ export function checkpointDirtyResumes(opts, ctx, { branchPrefix, git, excludes,
     if (wt === undefined || !ctx.worktreeDirty(wt)) continue
     const probe = claim(job.stream)
     if (!probe.claim) {
-      say(`[kovo-dispatch] RESUME_CHECKPOINT_SKIPPED_OWNED stream=${job.stream} owner=${probe.owner}`)
+      say(
+        `[kovo-dispatch] RESUME_CHECKPOINT_SKIPPED_OWNED stream=${job.stream} owner=${probe.owner}`,
+      )
       continue
     }
     let r
