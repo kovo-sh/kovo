@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) C48 W1B `kovo-run` CLI ergonomics + read-only `/kovo-sdk` mount:
+ * Rung-1 (<5s, $0) `kovo-run` CLI ergonomics + read-only `/kovo-sdk` mount:
  *   - `--args '<json>'` forwarding (explore + prove), `--dry-run` switch grammar;
  *   - `kovo-run --help` / `--oracle <id> --help` rendered from `ORACLE_SPEC_REGISTRY` in <5ms (no host call);
  *   - first-miss zero-turn recipe card (once per (oracle, mode) per session);
