@@ -10,7 +10,8 @@
  * `--socket` overrides) with `x-kovo-rpc-token` (`$KOVO_RPC_TOKEN_FILE`), `x-kovo-verify-nonce` and
  * `x-kovo-sdk-version` (both from the host-written `$KOVO_RPC_CONTEXT_FILE`). Ops: `http` (persona-scoped broker
  * exchange) and `prove.<method>` (host-run arms settled by the confirmation kernel). Replies are
- * `{ ok, result?, error? }`. Exit `0` on success, `1` on host rejection or any error. The token is never printed.
+ * `{ ok, result?, error? }`. Exit `0` on success, `1` on host rejection or any error. The token is never printed:
+ * every host reply and error is scrubbed of the token actually read from `$KOVO_RPC_TOKEN_FILE`.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
@@ -106,6 +107,9 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
   const creds = readCredentials(target)
   const payload = JSON.stringify({ op, args })
   return new Promise((resolve, reject) => {
+    // Every reject path (host envelope error, socket error text) is scrubbed of the token actually sent.
+    const fail = (error: Error): void =>
+      reject(new CliError(redactToken(error.message, creds.token)))
     const req = httpRequest(
       {
         socketPath: target.socket,
@@ -131,16 +135,15 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
           }
           chunks.push(chunk)
         })
-        res.on('error', reject)
+        res.on('error', fail)
         res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8')
+          // Scrub before parsing so neither `envelope.error` (stderr) nor `result` (stdout) can echo it.
+          const raw = redactToken(Buffer.concat(chunks).toString('utf8'), creds.token)
           let envelope: { ok?: unknown; result?: unknown; error?: unknown }
           try {
             envelope = JSON.parse(raw) as typeof envelope
           } catch {
-            reject(
-              new CliError(`verify RPC returned malformed JSON (HTTP ${res.statusCode ?? 0}).`),
-            )
+            fail(new CliError(`verify RPC returned malformed JSON (HTTP ${res.statusCode ?? 0}).`))
             return
           }
           if ((res.statusCode ?? 500) >= 400 || envelope.ok !== true) {
@@ -148,7 +151,7 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
               typeof envelope.error === 'string' && envelope.error
                 ? envelope.error
                 : `HTTP ${res.statusCode ?? 0}`
-            reject(new CliError(`verify RPC rejected "${op}": ${detail}`))
+            fail(new CliError(`verify RPC rejected "${op}": ${detail}`))
             return
           }
           resolve(envelope.result)
@@ -157,19 +160,19 @@ function callRpc(target: RpcTarget, op: string, args: Record<string, unknown>): 
     )
     req.on('timeout', () => req.destroy(new CliError(`verify RPC call "${op}" timed out.`)))
     req.on('error', error =>
-      reject(
+      fail(
         error instanceof CliError
           ? error
-          : new CliError(`verify RPC connection failed: ${error.message}`),
+          : new Error(`verify RPC connection failed: ${error.message}`),
       ),
     )
     req.end(payload)
   })
 }
 
-/** Replace every occurrence of the bearer token so no CLI error path can echo it. */
+/** Replace every occurrence of the loaded RPC token so no host reply or CLI error path can echo it. */
 function redactToken(text: string, token: string): string {
-  return token ? text.split(token).join('[REDACTED]') : text
+  return text.split(token).join('[REDACTED]')
 }
 
 type ParsedValues = Record<string, string | boolean | Array<string | boolean> | undefined>
@@ -370,10 +373,7 @@ async function main(argv: readonly string[], io: Io): Promise<number> {
     if (result !== undefined) io.stdout(JSON.stringify(result, null, 2) + '\n')
     return 0
   } catch (error) {
-    let message = error instanceof Error ? error.message : 'failed.'
-    const secret = io.env.KOVO_RPC_TOKEN?.trim()
-    if (secret) message = redactToken(message, secret)
-    io.stderr(`${label}: ${message}\n`)
+    io.stderr(`${label}: ${error instanceof Error ? error.message : 'failed.'}\n`)
     return 1
   }
 }

@@ -262,10 +262,12 @@ interface TargetHit {
 describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-shell-cli-'))
   const eofSocket = join(dir, 'eof.sock')
+  const echoSocket = join(dir, 'echo.sock')
   const runId = `run-shell-cli-${process.pid}`
   const hits: TargetHit[] = []
   let target: Server
   let eofServer: Server
+  let echoServer: Server
   let rpc: VerifyRpcServer
   let rpcEnv: Record<string, string>
 
@@ -308,17 +310,35 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
     }
     eofServer = createServer(req => req.socket.destroy())
     await new Promise<void>(resolve => eofServer.listen(eofSocket, resolve))
+    // Hostile/buggy host: echoes the presented capability token in both the error and result channels.
+    echoServer = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        const token = String(req.headers['x-kovo-rpc-token'] ?? '')
+        const { op } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { op: string }
+        const reply =
+          op === 'http'
+            ? { ok: false, error: `capability ${token} rejected (echo ${token})` }
+            : { ok: true, result: { presented: token } }
+        res.writeHead(op === 'http' ? 403 : 200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(reply))
+      })
+    })
+    await new Promise<void>(resolve => echoServer.listen(echoSocket, resolve))
   })
   after(async () => {
     await rpc.close()
     await new Promise(resolve => target.close(resolve))
     await new Promise(resolve => eofServer.close(resolve))
+    echoServer.closeAllConnections()
+    await new Promise(resolve => echoServer.close(resolve))
     await disposeRunScope(runId)
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const cli = (args: string[], env: Record<string, string> = {}) =>
-    new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+  const cli = async (args: string[], env: Record<string, string> = {}) => {
+    const res = await new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
       const child = spawn(process.execPath, [CLI, ...args], {
         env: { PATH: process.env.PATH, ...rpcEnv, KOVO_EXAMPLES: EXAMPLES, ...env },
       })
@@ -326,15 +346,16 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
       let stderr = ''
       child.stdout.on('data', c => (stdout += c))
       child.stderr.on('data', c => (stderr += c))
-      child.on('close', code => {
-        for (const secret of [rpc.token, ...Object.values(PERSONA_SECRETS)])
-          assert.ok(
-            !stdout.includes(secret) && !stderr.includes(secret),
-            'RPC token or persona credential leaked to CLI output',
-          )
-        resolve({ code: code ?? -1, stdout, stderr })
-      })
+      child.on('close', code => resolve({ code: code ?? -1, stdout, stderr }))
     })
+    // Asserted outside the child callback so a leak fails the test instead of hanging it.
+    for (const secret of [rpc.token, ...Object.values(PERSONA_SECRETS)])
+      assert.ok(
+        !res.stdout.includes(secret) && !res.stderr.includes(secret),
+        'RPC token or persona credential leaked to CLI output',
+      )
+    return res
+  }
 
   test('http mode runs a persona-scoped exchange through the host broker', async () => {
     const res = await cli([
@@ -453,6 +474,32 @@ describe('kovo-cli (http / prove) against the real host VerifyRpcServer', () => 
     assert.equal((await cli([...args, '--socket', join(dir, 'missing.sock')])).code, 1)
     assert.equal((await cli(args, { KOVO_RPC_TOKEN_FILE: join(dir, 'absent') })).code, 1)
     assert.equal((await cli(args, { KOVO_RPC_CONTEXT_FILE: join(dir, 'absent') })).code, 1)
+  })
+
+  test('the token read from KOVO_RPC_TOKEN_FILE is scrubbed from host errors and results', async () => {
+    // `cli()` asserts the loaded token never reaches stdout/stderr; pin that redaction actually ran.
+    const rejected = await cli([
+      'http',
+      '--persona',
+      'principal_a',
+      '--path',
+      '/x',
+      '--socket',
+      echoSocket,
+    ])
+    assert.equal(rejected.code, 1)
+    assert.match(rejected.stderr, /capability \[REDACTED\] rejected \(echo \[REDACTED\]\)/)
+    const echoed = await cli([
+      'prove',
+      '--op',
+      'accessBoundary',
+      '--json',
+      '{}',
+      '--socket',
+      echoSocket,
+    ])
+    assert.equal(echoed.code, 0)
+    assert.deepEqual(JSON.parse(echoed.stdout), { presented: '[REDACTED]' })
   })
 })
 
