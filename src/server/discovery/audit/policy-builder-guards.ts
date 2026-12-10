@@ -11,7 +11,7 @@
  * and marks the policy model `truncated`.
  */
 import { DISCOVERY_PARSE_CEILINGS } from '../../run-safety-budgets.ts'
-import { maskDeadCode } from './guard-body-liveness.ts'
+import { maskDeadCode } from './dead-code-mask.ts'
 import { deniesOnMatch, indentOf, statementCallees } from './policy-callee-guards.ts'
 
 const TS_EXT_RE = /^\.[cm]?[jt]sx?$/
