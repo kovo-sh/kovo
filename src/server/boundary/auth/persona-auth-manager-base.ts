@@ -45,8 +45,12 @@ import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
 import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
-import { poolRefreshToReauthOutcome, reauthErrorClass, reauthSucceeded } from './session-expiry.ts'
-import type { ReauthOutcome } from './session-expiry.ts'
+import {
+  poolRefreshToReauthOutcome,
+  reauthErrorClass,
+  reauthSucceeded,
+} from './session-liveness.ts'
+import type { ReauthOutcome } from './session-liveness.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'

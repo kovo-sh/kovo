@@ -292,7 +292,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         s.response = httpResponse(ctx)
         s.ks.assertAllowed(grant.tenantId ?? null)
         s.deadline.throwIfAborted()
-        this.observeExchangeResponse(s, ctx, req, grant)
+        this.observeExchangeResponse(s, req, grant)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh on HTTP/2: invoke rate-limited persona re-auth once, then retry.

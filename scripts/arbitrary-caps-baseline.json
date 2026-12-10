@@ -62,7 +62,6 @@
     "src/server/boundary/auth/browser-session-headers.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/boundary/auth/persona-auth.ts": { "ARBITRARY-SLICE": 4, "COUNT-CAP-CONST": 3 },
     "src/server/boundary/auth/persona-cookie-jar.ts": { "ARBITRARY-SLICE": 1 },
-    "src/server/boundary/auth/session-expiry.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/boundary/custody/derived.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/boundary/custody/persona-extra-headers.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/boundary/custody/vault-browser-session.ts": { "COUNT-CAP-CONST": 3 },
