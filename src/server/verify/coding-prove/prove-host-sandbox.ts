@@ -42,6 +42,7 @@ import {
 } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
 import { roundMintApi } from './prove-host-mints.ts'
+import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -138,6 +139,7 @@ export function openRoundSandbox(
       personas: [...core.personaMap.keys()],
       signal: state.signal,
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
+      custody: roundBrowserCustody(state, core.targetOrigin),
     }),
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
     ...roundStateApi(round, io, {

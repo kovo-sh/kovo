@@ -336,6 +336,7 @@ describe('coding swarm seam bridge: broker port', () => {
         console: [],
         steps: [],
         c8Attested: false,
+        c8Attestation: null,
       }
     }
     const h = harness({ browser: { visitPage: visit, runSession: visit } })

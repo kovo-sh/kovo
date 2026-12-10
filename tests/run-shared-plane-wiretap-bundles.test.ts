@@ -37,6 +37,7 @@ import {
   runExploreRound,
 } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 
 const APP = 'https://app.example'
 const PERSONA_NEEDLE = 'kovo-persona-canary-c44a7e'
@@ -156,6 +157,7 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
           console: [],
           steps: [],
           c8Attested: false,
+          c8Attestation: null,
           har: visit.close(),
         }
       },
@@ -171,6 +173,7 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
         origins: [APP],
         personas: ['alice'],
         emitCounter: onCounter,
+        custody: testBrowserCustody(),
       })
       const vmContext = createContext({
         kovo: { fetchPageBundles: verbs.fetchPageBundles, browser },

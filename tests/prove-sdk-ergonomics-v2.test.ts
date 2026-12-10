@@ -22,6 +22,7 @@ import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveResponseHelpers } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import {
@@ -271,6 +272,7 @@ describe('kovo.browser.session C-8 options', () => {
       console: [],
       steps: [],
       c8Attested: true,
+      c8Attestation: null,
     }
     const capture = async (_p: string, _u: string, ...rest: unknown[]) => {
       seen.push({ ...(rest.at(-1) as Record<string, unknown>) })
@@ -285,6 +287,7 @@ describe('kovo.browser.session C-8 options', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: ['alice'],
+      custody: testBrowserCustody(),
     })
   const steps: RuntimeBrowserStep[] = [{ kind: 'click', selector: '#go' }]
 

@@ -27,6 +27,7 @@ import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/ser
 import { wireTemplateIdentity } from '../src/server/protocol/operation-key.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 
 const APP = 'https://app.example'
 const NEEDLE = 'kovo-persona-needle-51c0de'
@@ -208,6 +209,7 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
       scratch: {
         dir: join(root, 'browser'),
         containerDir: '/kovo-scratch/browser',

@@ -466,6 +466,17 @@ export interface RuntimeBrowserStepOutcome {
   readonly path?: string
 }
 
+/** Host C-8 attestor snapshot of one armed visit (`BrowserExecutionAttestation` minus the nonce + sink tags). */
+export interface RuntimeBrowserAttestation {
+  readonly verified: boolean
+  readonly callbackCount: number
+  readonly rejectedAttempts: number
+  /** Origin of the frame that presented the nonce; `null` when none did. */
+  readonly frameOrigin: string | null
+  /** Host clock of the first verified callback; `null` when none arrived. */
+  readonly attestedAtMs: number | null
+}
+
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
 export interface RuntimeBrowserVisitResult {
   readonly status: number | null
@@ -483,6 +494,11 @@ export interface RuntimeBrowserVisitResult {
   readonly steps: readonly RuntimeBrowserStepOutcome[]
   /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
   readonly c8Attested: boolean
+  /**
+   * Host attestor counters of an attestation-armed visit (relayed verbatim from the binding, never synthesised from
+   * `c8Attested`); `null` when the visit armed no attestation.
+   */
+  readonly c8Attestation: RuntimeBrowserAttestation | null
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.

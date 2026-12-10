@@ -48,6 +48,7 @@ import {
   type ProveCanaryFormat,
 } from './prove-mint-formats.ts'
 import { requestRoundFsSentinelHold, type ProveHostCore } from './prove-host-core.ts'
+import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -648,6 +649,11 @@ export function roundMintApi(
       )
     }
     if (kind === 'fsSnapshot') return snapshotFsSentinel(state, latestFsSentinel(state))
+    if (kind === 'browserExecNonce') {
+      // Host-tracked sink nonce: plant the handle (kovo.http substitutes it) and arm kovo.browser with it.
+      core.onCounter?.('coding_prove.mint.browserExecNonce')
+      return mintBrowserExecNonce(state, core.runId, Date.now()).handle
+    }
     if (kind === 'timingDose') return mintTimingDose(core, state, mintOpts, inputMode)
     if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
       return mintCanaryOrigin(state, kind)

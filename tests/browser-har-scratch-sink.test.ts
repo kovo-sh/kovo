@@ -40,6 +40,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 
 const APP = 'https://app.example'
 /** Persona credential needle: echoed by the app in bodies, headers and the DOM; must never reach disk. */
@@ -292,6 +293,7 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
       scratch: {
         dir: join(root, 'browser'),
         containerDir: '/kovo-scratch/browser',
@@ -351,6 +353,7 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
     })
     await assert.rejects(
       api.session('owner', '/', [{ kind: 'domSnapshot' }]),

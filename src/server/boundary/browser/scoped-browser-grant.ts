@@ -180,6 +180,15 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         }
       }),
       c8Attested: r.attestation?.verified === true,
+      c8Attestation: r.attestation
+        ? {
+            verified: r.attestation.verified === true,
+            callbackCount: r.attestation.callbackCount,
+            rejectedAttempts: r.attestation.rejectedAttempts,
+            frameOrigin: r.attestation.frameOrigin,
+            attestedAtMs: r.attestation.attestedAt,
+          }
+        : null,
       ...(scratch ? { har: scratch.close() } : {}),
     }
   }

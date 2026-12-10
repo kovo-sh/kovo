@@ -50,6 +50,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     ['unitSeconds', 'mechanism'],
     'Dose-0 delay literal (0/u/2u replay).',
   ),
+  browserExecNonce: sdkMint('handle', false, [], 'browser_exec sink nonce: plant it, arm kovo.browser with it.'),
 } satisfies Readonly<Record<string, SdkMintSpec>>)
 
 export type SdkMintKind = keyof typeof SDK_MINT_SPECS
