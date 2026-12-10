@@ -3,7 +3,8 @@
  *
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
  * key (`kovo.bind({ fkLeafPath })`); the host only RESOLVES those bindings against the round's recorded exchanges:
- *   - victim FK id: the scalar(s) at `fkLeafPath` (suffix match, arrays included) in the bound probe's JSON body,
+ *   - victim FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
+ *     unnamed array hops match every element) in the bound probe's JSON body,
  *     narrowed to the one value the victim anchor returned — a `kovo.adopt`-ed value of that anchor first, else a
  *     scalar leaf of the anchor's response; zero or several candidates fail closed;
  *   - victim anchor: the bound `victimSetup`, else the exchange the matching value was `kovo.adopt`-ed from;
@@ -55,9 +56,15 @@ export interface SecondaryFkSettlementPlan {
 const isScalar = (v: unknown): v is string | number =>
   typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
 
+/** RFC 6901 array-index token (`0` or a non-zero-led decimal); `01`, `-1`, `1.5` never index an array. */
+const isArrayIndexToken = (seg: string): boolean => /^(?:0|[1-9][0-9]*)$/.test(seg)
+
 /**
- * Scalar values at every path of `root` whose trailing key segments equal `segs` (array elements of the leaf and
- * array hops on the way are included; array indices never count as segments). `truncated` when a budget clipped.
+ * Scalar values at every path of `root` whose trailing segments equal `segs`. An array-index segment (`/teams/0`,
+ * `/items/1/orgId`) must name exactly that element of an array hop (an out-of-bounds index or a non-array target
+ * resolves nothing, so the caller fails closed); an array hop no index segment names passes unconsumed, so leaf arrays
+ * and array hops on the way (`/items/id`) still match every element. A segment is never dropped: each one consumes
+ * exactly one equal object key or array index. `truncated` when a budget clipped.
  */
 function fkLeafValuesOf(
   root: unknown,
@@ -66,11 +73,18 @@ function fkLeafValuesOf(
   const { maxDepth, maxArrayElements } = SECONDARY_FK_SCAN_BUDGETS
   const out = new Set<string>()
   let truncated = false
-  const endsWithLeaf = (path: readonly string[]): boolean =>
-    path.length >= segs.length && segs.every((s, i) => path[path.length - segs.length + i] === s)
-  const walk = (node: unknown, path: readonly string[], depth: number): void => {
+  // States: how many leading `segs` the path so far ends with (0 keeps a match free to start deeper).
+  const step = (states: ReadonlySet<number>, next: (i: number) => number | null): Set<number> => {
+    const after = new Set<number>([0])
+    for (const i of states) {
+      const n = next(i)
+      if (n !== null) after.add(n)
+    }
+    return after
+  }
+  const walk = (node: unknown, states: ReadonlySet<number>, depth: number): void => {
     if (isScalar(node)) {
-      if (endsWithLeaf(path)) out.add(String(node))
+      if (states.has(segs.length)) out.add(String(node))
       return
     }
     if (!node || typeof node !== 'object') return
@@ -80,12 +94,24 @@ function fkLeafValuesOf(
     }
     if (Array.isArray(node)) {
       if (node.length > maxArrayElements) truncated = true
-      for (const x of node.slice(0, maxArrayElements)) walk(x, path, depth + 1)
+      node.slice(0, maxArrayElements).forEach((x, idx) => {
+        const viaIndex = (i: number): number | null => {
+          const seg = segs[i]
+          if (seg === undefined || !isArrayIndexToken(seg)) return i
+          return seg === String(idx) ? i + 1 : null
+        }
+        walk(x, step(states, viaIndex), depth + 1)
+      })
       return
     }
-    for (const [k, v] of Object.entries(node)) walk(v, [...path, k], depth + 1)
+    for (const [k, v] of Object.entries(node))
+      walk(
+        v,
+        step(states, i => (segs[i] === k ? i + 1 : null)),
+        depth + 1,
+      )
   }
-  walk(root, [], 0)
+  walk(root, new Set([0]), 0)
   return { values: [...out], truncated }
 }
 
@@ -151,7 +177,9 @@ export function planSecondaryFkSettlement(args: {
   if (scan.values.length === 0) {
     return {
       reasonCode: 'fk_leaf_path_unresolved',
-      hint: `No scalar at fkLeafPath ${fkLeafPath.join('.')} in the probe JSON body.`,
+      hint:
+        `No scalar at fkLeafPath /${fkLeafPath.join('/')} in the probe JSON body (an array-index segment must ` +
+        'name an existing element of an array).',
     }
   }
   const tagged = exchanges.find(e => e.roleTag === 'victimSetup')
