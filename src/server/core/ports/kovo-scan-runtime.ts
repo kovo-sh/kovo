@@ -232,6 +232,33 @@ export interface RuntimeSharedPlaneBinding {
   readonly containerDir: string
 }
 
+/** One body to archive: what it is, where it came from (url + persona NAME) and whether the response was clipped. */
+export interface PageBundleSaveInput {
+  readonly kind: 'html' | 'js'
+  readonly body: string
+  readonly url: string
+  readonly persona: string
+  /** The fetched response body was already clipped upstream (before the archive's own ceiling). */
+  readonly upstreamTruncated: boolean
+}
+
+/** One archived body: its container-visible path, on-disk bytes, and whether it is clipped (transport or archive). */
+export interface PageBundleFile {
+  readonly path: string
+  readonly bytes: number
+  readonly bodyTruncated: boolean
+}
+
+/**
+ * Run-shared, content-addressed bundle archive (`<shared>/bundles/<sha12>.{html,js}`, cited under
+ * `/kovo-shared/bundles/`): persists one exact-scrubbed body and appends its `{url, persona, path, bytes,
+ * bodyTruncated}` line to `bundles/index.jsonl`. One instance per explore round feeds both `kovo.fetchPageBundles`
+ * and every script chunk a `kovo.browser` visit loads, so identical bodies share one file.
+ */
+export interface PageBundleArchive {
+  save(input: PageBundleSaveInput): PageBundleFile
+}
+
 export interface ExploreScriptExchange {
   readonly exchangeId: string
   readonly persona: string
@@ -416,6 +443,8 @@ export interface RuntimeBrowserScratch {
   readonly containerDir: string
   /** Run-shared plane every captured frame's request template is appended to (`<shared>/wire-index.jsonl`). */
   readonly shared: RuntimeSharedPlaneBinding
+  /** The round's run-shared bundle archive: every in-scope script chunk the visit loads is persisted into it. */
+  readonly bundles: PageBundleArchive
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }
 

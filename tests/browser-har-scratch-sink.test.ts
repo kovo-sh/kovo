@@ -40,6 +40,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 
 const APP = 'https://app.example'
@@ -296,6 +297,11 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
         dir: join(root, 'browser'),
         containerDir: '/kovo-scratch/browser',
         shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+        bundles: openPageBundleArchive({
+          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+          scrub: t => t,
+          onCounter: undefined,
+        }),
       },
     })
 

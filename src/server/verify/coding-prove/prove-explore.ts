@@ -38,6 +38,7 @@ import type {
   ExploreScriptExchange,
   ExploreScriptInput,
   ExploreScriptOutcome,
+  PageBundleArchive,
   ProofScriptErrorClass,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
@@ -49,11 +50,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
-import {
-  kovoFetchPageBundles,
-  type KovoFetchPageBundles,
-  type PageBundleArchive,
-} from './prove-page-bundles.ts'
+import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -397,7 +394,7 @@ export interface ExploreRoundIo {
    * `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
    * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
    */
-  readonly browserScratch?: BrowserScratchTarget
+  readonly browserScratch?: BrowserScratchTarget & { readonly bundles: PageBundleArchive }
   /** Run-shared `kovo.fetchPageBundles` archive (`/kovo-shared/bundles/`); absent => nothing persisted. */
   readonly bundleArchive?: PageBundleArchive
   /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
@@ -453,14 +450,6 @@ export async function runExploreRound(
       scrub: t => opened?.scrub(t) ?? t,
       realm: () => opened?.vmContext,
     })
-  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount); the wire index is run-shared.
-  const browserScratch =
-    archive &&
-    browserScratchTargetOf(
-      archive.scratchDir,
-      posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
-      archive.shared,
-    )
   const bundleArchive =
     archive &&
     openPageBundleArchive({
@@ -468,6 +457,17 @@ export async function runExploreRound(
       scrub: t => exactRoundScrub(opened, t),
       onCounter,
     })
+  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount); the wire index and the
+  // bundle archive (every in-scope script chunk a visit loads) are run-shared.
+  const browserScratch = archive &&
+    bundleArchive && {
+      ...browserScratchTargetOf(
+        archive.scratchDir,
+        posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
+        archive.shared,
+      ),
+      bundles: bundleArchive,
+    }
   let browserExchanges = 0
   const round = open({
     ...(state ? { state } : {}),
