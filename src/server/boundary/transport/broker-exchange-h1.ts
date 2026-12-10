@@ -378,7 +378,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
           if (ct.includes('application/x-www-form-urlencoded')) {
             // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it.
             const field = this.lookupCsrfFormField(jar, url)
-            const fieldName = cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
+            const fieldName =
+              cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
             const fieldToken = field?.detectedName === fieldName ? field : csrfToken
             if (fieldToken !== csrfToken)
               this.registerSecret(

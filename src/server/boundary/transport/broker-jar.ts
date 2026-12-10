@@ -615,7 +615,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     for (const [worker, map] of csrfMapsOf(source))
       for (const [k, token] of map.entries())
         if (newerCsrf(newest.get(k)?.token, token)) newest.set(k, { worker, token })
-    const ordered = [...newest].sort(([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0))
+    const ordered = [...newest].sort(
+      ([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0),
+    )
     for (const [k, { worker, token }] of ordered) {
       into.csrfTokens.set(k, { ...token })
       copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)

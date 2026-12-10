@@ -616,8 +616,16 @@ test('per-round persona jars: read-only clone of the persona base jar + separate
   const assertBound = (s: RoundSeen, v: string, why: string): void => {
     assert.equal(s.rot, v, `${why}: session cookie`)
     assert.equal(s.csrfHeader, `meta-${v}`, `${why}: <meta> token rides the header`)
-    assert.equal(s.form.get('authenticity_token'), `field-${v}`, `${why}: <input> keeps its own name/value`)
-    assert.equal(s.form.get('csrf-token'), null, `${why}: a <meta> name never shadows the form field`)
+    assert.equal(
+      s.form.get('authenticity_token'),
+      `field-${v}`,
+      `${why}: <input> keeps its own name/value`,
+    )
+    assert.equal(
+      s.form.get('csrf-token'),
+      null,
+      `${why}: a <meta> name never shadows the form field`,
+    )
     assert.equal(s.form.get('title'), 'x')
   }
 
@@ -626,11 +634,27 @@ test('per-round persona jars: read-only clone of the persona base jar + separate
   // Round 1 is seeded from the base jar, then rotates its own cookie + tokens.
   assertBound(await send('web_user', 'r1:1', 'POST', '/submit'), 'base', 'round 1 seeded from base')
   await send('web_user', 'r1:1', 'GET', '/page?v=r1')
-  assertBound(await send('web_user', 'r1:1', 'POST', '/submit'), 'r1', 'round 1 binds its own rotation')
+  assertBound(
+    await send('web_user', 'r1:1', 'POST', '/submit'),
+    'r1',
+    'round 1 binds its own rotation',
+  )
   // Round 2 and the base jar never observe round 1's rotations.
-  assertBound(await send('web_user', 'r2:1', 'POST', '/submit'), 'base', 'round 2 seeded from untouched base')
-  assertBound(await send('web_user', 'explore:2', 'POST', '/submit'), 'base', 'explore round seeded from base')
-  assertBound(await send('web_user', undefined, 'POST', '/submit'), 'base', 'base jar is never written by a round')
+  assertBound(
+    await send('web_user', 'r2:1', 'POST', '/submit'),
+    'base',
+    'round 2 seeded from untouched base',
+  )
+  assertBound(
+    await send('web_user', 'explore:2', 'POST', '/submit'),
+    'base',
+    'explore round seeded from base',
+  )
+  assertBound(
+    await send('web_user', undefined, 'POST', '/submit'),
+    'base',
+    'base jar is never written by a round',
+  )
   // Another persona's round under the same label never sees web_user's base or round jars.
   const other = await send('other_user', 'r1:1', 'POST', '/submit')
   assert.equal(other.appsession, 'other_user')
@@ -640,7 +664,11 @@ test('per-round persona jars: read-only clone of the persona base jar + separate
 
   // Round-end disposal drops the round jars of every persona; the base jar still seeds a later round.
   assert.equal(broker.releaseRoundSessionJar(runId, brokerSessionHandle('r1:1')), 2)
-  assertBound(await send('web_user', 'r1:1', 'POST', '/submit'), 'base', 'a re-minted round re-seeds from base')
+  assertBound(
+    await send('web_user', 'r1:1', 'POST', '/submit'),
+    'base',
+    'a re-minted round re-seeds from base',
+  )
 
   // Extractor: the hidden input rides beside the meta token, never folded into it.
   const page = '<meta name="csrf-token" content="m"><input type="hidden" name="_token" value="f">'
