@@ -1,7 +1,7 @@
 /**
- * preflight-provider-canary: hermetic, $0-LLM coverage of the live all-provider canary. Fake `fetchImpl`s stand in for
- * the providers, but every call still goes through the production `createOpenRouterLlmPort` + wire builders, so the
- * captured request bodies prove the real serializer output and the real upstream-error sanitizer.
+ * preflight-provider-canary: hermetic, $0-LLM coverage of the live all-provider canary. Fake SSE `fetch` seams stand in
+ * for the providers, but every call still goes through the production `runtime/llm/provider.ts` `provider()` (pi-ai
+ * protocol serializers + typed failure classifier), so the captured request bodies prove the real serializer output.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,44 +10,100 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 type Rec = Record<string, any>
+type Protocol = 'responses' | 'chat-completions' | 'messages'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const canary = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/preflight-provider-canary.mjs')).href
 )) as Rec
 
 const SECRET = 'sk-or-v1-canarySECRET0123456789abcdef0123456789'
-const profile = (name: string, protocol: 'responses' | 'chat-completions', apiKey = SECRET) => ({
+const profile = (name: string, protocol: Protocol, key = SECRET) => ({
+  id: `profile-${name}`,
   name,
   endpoint: `https://${name}.example.test/api/v1`,
   model: `vendor/${name}-model`,
   protocol,
-  apiKey,
+  key,
   inputCostPerMtok: 0,
   cachedInputCostPerMtok: 0,
   outputCostPerMtok: 0,
 })
 
-const OK_RESPONSES = {
-  output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
-}
-const OK_CHAT = {
-  choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+/** Minimal successful SSE reply ("ok") per wire protocol. */
+const SSE_OK: Record<Protocol, Rec[]> = {
+  responses: [
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { type: 'message', id: 'm1', role: 'assistant', content: [] },
+    },
+    { type: 'response.output_text.delta', output_index: 0, delta: 'ok' },
+    {
+      type: 'response.output_item.done',
+      output_index: 0,
+      item: {
+        type: 'message',
+        id: 'm1',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'ok' }],
+      },
+    },
+    {
+      type: 'response.completed',
+      response: { status: 'completed', usage: { input_tokens: 3, output_tokens: 1 } },
+    },
+  ],
+  'chat-completions': [
+    { choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' } }] },
+    {
+      choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 3, completion_tokens: 1 },
+    },
+  ],
+  messages: [
+    {
+      type: 'message_start',
+      message: {
+        id: 'm1',
+        role: 'assistant',
+        content: [],
+        usage: { input_tokens: 3, output_tokens: 0 },
+      },
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ],
 }
 
-/** Fake provider farm keyed by endpoint host: records parsed request bodies + headers, answers per host. */
-function farm(answers: Record<string, { status: number; body: Rec }>) {
+const sse = (frames: Rec[]) =>
+  frames.map(f => `${f.type ? `event: ${f.type}\n` : ''}data: ${JSON.stringify(f)}\n\n`).join('') +
+  'data: [DONE]\n\n'
+
+type Answer = { status: number; body?: Rec; protocol?: Protocol }
+
+/** Fake provider farm keyed by endpoint host: records parsed request bodies, answers per host (SSE on 200). */
+function farm(answers: Record<string, Answer>) {
   const sent: { host: string; body: Rec }[] = []
   let inFlight = 0
   let maxInFlight = 0
-  const fetchImpl = async (url: string | URL, init: RequestInit = {}) => {
-    const host = new URL(String(url)).hostname.split('.')[0]!
+  const fetchImpl = async (url: string | URL | Request, init: RequestInit = {}) => {
+    const host = new URL(url instanceof Request ? url.url : String(url)).hostname.split('.')[0]!
     sent.push({ host, body: JSON.parse(String(init.body)) })
     inFlight += 1
     maxInFlight = Math.max(maxInFlight, inFlight)
     await new Promise(r => setTimeout(r, 20))
     inFlight -= 1
     const a = answers[host]!
-    return new Response(JSON.stringify(a.body), {
+    if (a.status === 200) {
+      return new Response(sse(SSE_OK[a.protocol ?? 'responses']), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    }
+    return new Response(JSON.stringify(a.body ?? {}), {
       status: a.status,
       headers: { 'content-type': 'application/json' },
     })
@@ -56,19 +112,19 @@ function farm(answers: Record<string, { status: number; body: Rec }>) {
 }
 
 const invokeVia = (fetchImpl: unknown) =>
-  canary.productionInvoke({ fetchImpl, sleepMs: async () => {} })
+  canary.productionInvoke({ testSeams: { fetch: fetchImpl }, transportRetryBaseMs: 0 })
 
 describe('preflight-provider-canary', () => {
   it('checks every enabled profile in parallel and passes on the top-priority profile', async () => {
     const f = farm({
-      alpha: { status: 200, body: OK_RESPONSES },
-      beta: { status: 200, body: OK_CHAT },
-      gamma: { status: 200, body: OK_RESPONSES },
+      alpha: { status: 200, protocol: 'responses' },
+      beta: { status: 200, protocol: 'chat-completions' },
+      gamma: { status: 200, protocol: 'messages' },
     })
     const profiles = [
       profile('alpha', 'responses'),
       profile('beta', 'chat-completions'),
-      profile('gamma', 'responses'),
+      profile('gamma', 'messages'),
     ]
     const rows = await canary.runProviderCanary({ profiles, invoke: invokeVia(f.fetchImpl) })
     assert.deepEqual(
@@ -87,10 +143,10 @@ describe('preflight-provider-canary', () => {
     )
   })
 
-  it('sends the interleaved [fc1, out1, fc2, out2] multi-tool turn through the production Responses wire', async () => {
+  it('sends the two-call replay + reasoning knob through the production provider wire for each protocol', async () => {
     const f = farm({
-      alpha: { status: 200, body: OK_RESPONSES },
-      beta: { status: 200, body: OK_CHAT },
+      alpha: { status: 200, protocol: 'responses' },
+      beta: { status: 200, protocol: 'chat-completions' },
     })
     const rows = await canary.runProviderCanary({
       profiles: [profile('alpha', 'responses'), profile('beta', 'chat-completions')],
@@ -100,11 +156,12 @@ describe('preflight-provider-canary', () => {
     assert.deepEqual(
       resp.input
         .filter((it: Rec) => it.type?.startsWith('function_call'))
-        .map((it: Rec) => `${it.type}:${it.call_id}`),
+        .map((it: Rec) => `${it.type}:${it.call_id}`)
+        .sort(),
       [
         'function_call:call_canary_1',
-        'function_call_output:call_canary_1',
         'function_call:call_canary_2',
+        'function_call_output:call_canary_1',
         'function_call_output:call_canary_2',
       ],
     )
@@ -113,69 +170,71 @@ describe('preflight-provider-canary', () => {
       resp.tools.map((t: Rec) => t.name),
       ['canary_echo', 'canary_sum'],
     )
-    assert.deepEqual(rows[0].wireOrder, [
-      'fc:call_canary_1',
-      'out:call_canary_1',
-      'fc:call_canary_2',
-      'out:call_canary_2',
-    ])
+    assert.equal(rows[0].multiToolOk, true)
+    assert.equal(rows[0].wireOrder.length, 4)
     const chat = f.sent.find(s => s.host === 'beta')!.body
     assert.deepEqual(
-      chat.messages.map((m: Rec) => m.role),
-      ['system', 'user', 'assistant', 'tool', 'tool'],
+      chat.messages.slice(1).map((m: Rec) => m.role),
+      ['user', 'assistant', 'tool', 'tool'],
     )
-    assert.equal(rows[1].multiToolOk, true)
-  })
-
-  it('flags a grouped [fc1, fc2, out1, out2] Responses serialization as a multi-tool wire mismatch', () => {
-    const p = profile('alpha', 'responses')
-    assert.equal(canary.checkMultiToolWire(p, canary.buildCanaryRequest()).ok, true)
-    const req = canary.buildCanaryRequest()
-    // Results answering in reverse order must still pair by call_id (never grouped).
-    const reordered = {
-      ...req,
-      messages: [...req.messages.slice(0, 3), req.messages[4], req.messages[3]],
-    }
-    assert.equal(canary.checkMultiToolWire(p, reordered).ok, true)
-    const grouped = (prof: Rec, r: Rec) => {
-      const payload = canary.serializeProductionPayload(prof, r)
-      const calls = payload.input.filter((it: Rec) => it.type === 'function_call')
-      const outs = payload.input.filter((it: Rec) => it.type === 'function_call_output')
-      const rest = payload.input.filter((it: Rec) => !it.type?.startsWith('function_call'))
-      return { ...payload, input: [...rest, ...calls, ...outs] }
-    }
-    const regressed = canary.checkMultiToolWire(p, req, grouped)
-    assert.equal(regressed.ok, false)
-    assert.deepEqual(regressed.order, [
+    assert.equal(chat.reasoning_effort, 'low')
+    assert.deepEqual(rows[1].wireOrder, [
       'fc:call_canary_1',
       'fc:call_canary_2',
       'out:call_canary_1',
       'out:call_canary_2',
     ])
-    const effortless = { ...req, reasoningEffort: undefined }
-    assert.equal(canary.checkMultiToolWire({ ...p, reasoningEffort: 'high' }, effortless).ok, false)
+    assert.equal(rows[1].multiToolOk, true)
+    assert.ok(!JSON.stringify(f.sent).includes(SECRET), 'key never in a request body')
+  })
+
+  it('flags dropped, duplicated, or call-preceding tool outputs and a missing reasoning knob as wire mismatches', () => {
+    const req = canary.buildCanaryRequest()
+    const fc = (id: string) => ({ type: 'function_call', call_id: id, name: 'n', arguments: '{}' })
+    const out = (id: string) => ({ type: 'function_call_output', call_id: id, output: 'x' })
+    const payload = (input: Rec[], effort: string | null = 'low') => ({
+      input,
+      tools: [{}, {}],
+      ...(effort ? { reasoning: { effort } } : {}),
+    })
+    const [c1, c2] = ['call_canary_1', 'call_canary_2']
+    const check = (p: Rec) => canary.checkMultiToolWire('responses', p, req).ok
+    assert.equal(check(payload([fc(c1), out(c1), fc(c2), out(c2)])), true, 'interleaved')
+    assert.equal(
+      check(payload([fc(c1), fc(c2), out(c2), out(c1)])),
+      true,
+      'grouped, any result order',
+    )
+    assert.equal(check(payload([fc(c1), fc(c2), out(c1)])), false, 'dropped output')
+    assert.equal(
+      check(payload([fc(c1), out(c1), out(c1), fc(c2), out(c2)])),
+      false,
+      'duplicate output',
+    )
+    assert.equal(
+      check(payload([out(c1), fc(c1), fc(c2), out(c2)])),
+      false,
+      'output before its call',
+    )
+    assert.equal(check(payload([fc(c2), fc(c1), out(c1), out(c2)])), false, 'reordered calls')
+    assert.equal(check(payload([fc(c1), out(c1), fc(c2), out(c2)], null)), false, 'no reasoning')
+    assert.equal(
+      canary.checkMultiToolWire('chat-completions', { ...payload([]), messages: [] }, req).ok,
+      false,
+    )
   })
 
   for (const [status, body, code] of [
-    [
-      400,
-      { error: { type: 'invalid_request_error', code: 'invalid_value' } },
-      'invalid_request_error/invalid_value',
-    ],
-    [402, { error: { code: 402, message: `Insufficient credits for key ${SECRET}` } }, '402'],
-    [
-      403,
-      { error: { type: 'permission_error', code: 'plan_ended' } },
-      'permission_error/plan_ended',
-    ],
-    [
-      429,
-      { error: { type: 'rate_limit_error', code: 'rate_limited' } },
-      'rate_limit_error/rate_limited',
-    ],
+    [400, { error: { type: 'invalid_request_error', code: 'invalid_value' } }, 'http_400'],
+    [402, { error: { code: 402, message: `Insufficient credits for key ${SECRET}` } }, 'quota'],
+    [403, { error: { type: 'permission_error', code: 'plan_ended' } }, 'auth'],
+    [429, { error: { type: 'rate_limit_error', code: 'rate_limited' } }, 'rate_limited'],
   ] as const) {
     it(`surfaces HTTP ${status} as provider + status + error.code without leaking the key`, async () => {
-      const f = farm({ alpha: { status, body }, beta: { status: 200, body: OK_CHAT } })
+      const f = farm({
+        alpha: { status, body },
+        beta: { status: 200, protocol: 'chat-completions' },
+      })
       const rows = await canary.runProviderCanary({
         profiles: [profile('alpha', 'responses'), profile('beta', 'chat-completions')],
         invoke: invokeVia(f.fetchImpl),
@@ -224,10 +283,18 @@ describe('preflight-provider-canary', () => {
       ],
     )
     assert.ok(!JSON.stringify(rows).includes(SECRET))
-    const leaky = new Error(`LLM upstream alpha rejected request with HTTP 401 (${SECRET})`)
+    const leaky = Object.assign(new Error('x'), { status: 401, kind: SECRET })
+    assert.equal(canary.sanitizeCanaryError(leaky, p).errorCode, '<redacted>')
+    const egress = new Error(
+      `Connection error.: Plaintext HTTP egress to ${SECRET} (scheme_blocked)`,
+    )
+    assert.deepEqual(canary.sanitizeCanaryError(Object.assign(egress, { status: 0 }), p), {
+      status: 0,
+      errorCode: 'scheme_blocked',
+    })
     assert.equal(
-      canary.sanitizeCanaryError(Object.assign(leaky, { status: 401 }), p).errorCode,
-      '<redacted>',
+      canary.sanitizeCanaryError(Object.assign(new Error('x'), { status: 500 }), p).errorCode,
+      'http_500',
     )
   })
 
@@ -240,7 +307,7 @@ describe('preflight-provider-canary', () => {
     try {
       const f = farm({
         alpha: { status: 402, body: { error: { code: 402 } } },
-        beta: { status: 200, body: OK_CHAT },
+        beta: { status: 200, protocol: 'chat-completions' },
       })
       const deps = {
         resolveProfiles: () => [profile('alpha', 'responses'), profile('beta', 'chat-completions')],
@@ -250,7 +317,7 @@ describe('preflight-provider-canary', () => {
       const report = JSON.parse(logs[0]!)
       assert.equal(report.schema, 'kovo.preflight-canary/v1')
       assert.equal(report.reason, 'required_profile_failed')
-      assert.equal(logs[1], 'FAIL alpha provider=alpha.example.test status=402 error.code=402')
+      assert.equal(logs[1], 'FAIL alpha provider=alpha.example.test status=402 error.code=quota')
       assert.equal(
         await canary.main(['--data-dir', '/nonexistent'], { ...deps, resolveProfiles: () => [] }),
         1,

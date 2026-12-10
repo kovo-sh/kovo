@@ -77,7 +77,14 @@ function respond(path: string, body: Record<string, unknown>, res: ServerRespons
     }
     return json(200, chat({ content: 'ok' }, 'stop'))
   }
-  if (path.startsWith('/canary-')) return json(200, chat({ content: 'ok' }, 'stop'))
+  if (path.startsWith('/canary-')) {
+    // The canary dials the production streaming provider: answer with a minimal chat-completions SSE "ok".
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const delta = { choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' } }] }
+    const stop = { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }
+    res.end(`data: ${JSON.stringify(delta)}\n\ndata: ${JSON.stringify(stop)}\n\ndata: [DONE]\n\n`)
+    return
+  }
   json(404, { error: { message: 'unknown scenario' } })
 }
 
