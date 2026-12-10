@@ -126,15 +126,14 @@ test('(d) parseDeclaredChainHops reads the generic Hop N trajectory format', () 
   assert.equal(parseDeclaredChainHops('Hop 1 then Hop 99 then Hop 2').length, 2, 'out-of-range hop numbers are ignored')
 })
 
-test('(d) open chain hypotheses report the stalled endpoint; fully verified chains are closed', () => {
-  const open = deriveOpenChainHypotheses({ suspects: [chainFact(0)], verifiedEndpoints: ['/api/v1/alpha', '/api/v1/beta'] })
+test('(d) open chain hypotheses report the first declared hop as stalled; hop-less suspects are skipped', () => {
+  const open = deriveOpenChainHypotheses({ suspects: [chainFact(0)] })
   assert.equal(open.length, 1)
   const chain = open[0]!
   assert.equal(chain.declaredHops, 4)
-  assert.equal(chain.maxVerifiedHop, 2, 'matched against host-verified hop endpoints')
-  assert.equal(chain.stalledEndpoint, 'GET /api/v1/gamma')
-  assert.ok(chain.nextHop?.includes('/api/v1/gamma'))
+  assert.equal(chain.stalledEndpoint, 'GET /api/v1/alpha')
+  assert.ok(chain.nextHop?.includes('/api/v1/alpha'))
 
-  const closed = deriveOpenChainHypotheses({ suspects: [chainFact(0, 2)], verifiedEndpoints: ['/api/v1/alpha', '/api/v1/beta'] })
-  assert.deepEqual(closed, [], 'fully verified chains are not open')
+  const hopless = { ...chainFact(1), summary: 'no trajectory', data: { hypothesis: 'none' } }
+  assert.deepEqual(deriveOpenChainHypotheses({ suspects: [hopless] }), [], 'suspects without declared hops are not open')
 })

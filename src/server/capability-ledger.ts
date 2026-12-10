@@ -1,50 +1,41 @@
 /**
- * CapabilityLedger — v8 stateful causal attack graph backed by SQLite WAL.
+ * CapabilityLedger — v8 negative-edge memo backed by SQLite WAL.
  *
  * Enforces:
- * 1. Zero raw secrets: opaque `cap:hop_<id>:<slot>` handles + SHA-256 digests.
- * 2. Strict `capability_only` quarantine: `opaque_object_ref`, `policy_asymmetry`,
- *    `write_sink_handle` are locked by app checks and a SQLite CHECK constraint.
- * 3. Causal DAG integrity: 4 typed bindings, cycle rejection, monotonic timestamps.
- * 4. Negative-edge 2-strike branch pruning & bounded `<= 2 KB` hop-checkpoint briefs.
+ * 1. Zero raw secrets in negative-edge keys / notes.
+ * 2. Negative-edge 2-strike branch pruning & bounded `<= 2 KB` hop-checkpoint briefs.
+ *
+ * The `capability_nodes` / `capability_causal_edges` tables stay in the schema only because the
+ * run-delete cascade still names them; the ledger API itself neither writes nor reads them.
  *
  * Facade over `storage/capability-ledger-*.ts` (vocabulary + types, brief helpers, row codecs, and
  * the read-side layer); this file keeps the connection, every SQLite write, and the brief finalizer.
  */
-import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { scrubProofDraftPersonaCarryover } from './core/proof-draft-sanitize.ts'; import { scanSecrets } from './redact.ts'
 import {
-  ALWAYS_QUARANTINED_KINDS, BINDING_SET, canonicalPreconditionKey, DERIVED_CAPABILITY_HANDLE_RE,
-  DERIVED_HANDLE_GLOBAL_RE, fail, KIND_SET, NEGATIVE_REASON_SET, PROMOTION_SET, PROVENANCE_SET, SURFACE_SET,
-  TEMPORAL_SET,
+  canonicalPreconditionKey, DERIVED_HANDLE_GLOBAL_RE, fail, NEGATIVE_REASON_SET,
 } from './storage/capability-ledger-types.ts'
 import type {
-  AddCapabilityInput, AddCausalEdgeInput, CapabilityKind, CapabilityLedgerOptions, CapabilityNode,
-  CapabilityProvenance, CapabilitySurface, CapabilityTemporalState, CausalActorContext, CausalEdge,
-  CausalEdgeBindingKind, HopCheckpointBrief, HopProofDraft, NegativeEdge, NegativeEdgeReason, PromotionStatus,
+  CapabilityLedgerOptions, HopCheckpointBrief, HopProofDraft, NegativeEdge, NegativeEdgeReason,
   RecordNegativeEdgeInput,
 } from './storage/capability-ledger-types.ts'
 import {
   BRIEF_TRIM_STAGES, compactBriefScalars, compactSpineHops, EXTRA_SECRET_PATTERNS, sanitizeWorkflowNotebook,
   scrubNotebookItem, truncateUtf8Bytes,
 } from './storage/capability-ledger-brief.ts'
-import { dedupeStrings, reqEnum, reqSha256, reqStr, reqTimestamp, rowToNode } from './storage/capability-ledger-rows.ts'
-import type { DbRow } from './storage/capability-ledger-rows.ts'
+import { dedupeStrings, reqEnum, reqStr, reqTimestamp } from './storage/capability-ledger-rows.ts'
 import { CapabilityLedgerReadLayer } from './storage/capability-ledger-read-layer.ts'
 
 export {
-  ALWAYS_QUARANTINED_KINDS, CAPABILITY_KINDS, CAPABILITY_PROVENANCES, CAPABILITY_SURFACES, CAPABILITY_TEMPORAL_STATES,
-  CapabilityLedgerError, canonicalPreconditionKey, CAUSAL_EDGE_BINDING_KINDS,
-  DERIVED_CAPABILITY_HANDLE_RE, NEGATIVE_EDGE_REASONS, PROMOTION_STATUSES,
+  CapabilityLedgerError, canonicalPreconditionKey, NEGATIVE_EDGE_REASONS,
 } from './storage/capability-ledger-types.ts'
 export type {
-  AddCapabilityInput, AddCausalEdgeInput, CapabilityKind, CapabilityLedgerErrorCode, CapabilityLedgerOptions,
-  CapabilityNode, CapabilityProvenance, CapabilitySurface, CapabilityTemporalState, CausalActorContext, CausalEdge,
-  CausalEdgeBindingKind, CompactCheckpointHop, HopCheckpointBrief, HopCheckpointNextGoal, HopProofDraft,
-  HopWorkflowNotebook, NegativeEdge, NegativeEdgeReason, PromotionStatus, RecordNegativeEdgeInput,
+  CapabilityKind, CapabilityLedgerErrorCode, CapabilityLedgerOptions, CapabilitySurface, CausalEdgeBindingKind,
+  CompactCheckpointHop, HopCheckpointBrief, HopCheckpointNextGoal, HopProofDraft, HopWorkflowNotebook, NegativeEdge,
+  NegativeEdgeReason, RecordNegativeEdgeInput,
 } from './storage/capability-ledger-types.ts'
 export {
   sanitizeCheckpointHandleRef, sanitizeCheckpointText, sanitizeWorkflowNotebook, truncateBriefText,
@@ -97,10 +88,6 @@ export function finalizeHopCheckpointBrief(rawBrief: HopCheckpointBrief, maxByte
   return { brief, checkpointJson: m.json, checkpointBytes: m.bytes }
 }
 
-const SENSITIVE_KEY_RE =
-  /^(?:raw[_-].*|password|passwd|secret|signing[_-]?(?:key|salt)|hmac[_-]?(?:key|secret)|private[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|bearer|jwt|cookie|set[_-]?cookie|authorization|auth[_-]?header|session[_-]?(?:id|token|cookie|value)|client[_-]?secret|token|credential)$/i
-const HANDLE_KEY_RE = /(?:^|[_-])handle$|Handle$/
-
 function assertNoRawSecretsInString(text: string, fieldPath: string): void {
   if (!text) return
   const masked = text.replace(DERIVED_HANDLE_GLOBAL_RE, '[cap_handle]')
@@ -108,27 +95,6 @@ function assertNoRawSecretsInString(text: string, fieldPath: string): void {
   if (redactHits.length > 0) fail('RAW_SECRET_REJECTED', `Raw secret (${redactHits[0]!.kind}) rejected in ${fieldPath}; use cap:hop_<id>:<slot> + SHA-256 digest.`)
   for (const { kind, pattern } of EXTRA_SECRET_PATTERNS) {
     if (pattern.test(masked)) fail('RAW_SECRET_REJECTED', `Raw secret (${kind}) rejected in ${fieldPath}; use cap:hop_<id>:<slot> + SHA-256 digest.`)
-  }
-}
-
-function assertNoRawSecretsInMetadata(value: unknown, fieldPath: string, depth = 0): void {
-  if (depth > 8) fail('INVALID_ARGUMENT', `Metadata depth limit exceeded at ${fieldPath}.`)
-  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean') return
-  if (typeof value === 'string') { assertNoRawSecretsInString(value, fieldPath); return }
-  if (Array.isArray(value)) { value.forEach((v, i) => assertNoRawSecretsInMetadata(v, `${fieldPath}[${i}]`, depth + 1)); return }
-  if (typeof value !== 'object') fail('INVALID_ARGUMENT', `Unsupported metadata value at ${fieldPath}.`)
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    const childPath = `${fieldPath}.${key}`
-    if (HANDLE_KEY_RE.test(key) && typeof entry === 'string' && entry.length > 0) {
-      if (!DERIVED_CAPABILITY_HANDLE_RE.test(entry)) fail('RAW_SECRET_REJECTED', `Handle field ${childPath} requires cap:hop_<id>:<slot>.`)
-      continue
-    }
-    if (SENSITIVE_KEY_RE.test(key)) {
-      if (typeof entry === 'string' && DERIVED_CAPABILITY_HANDLE_RE.test(entry)) continue
-      if (entry !== null && entry !== undefined && entry !== '') fail('RAW_SECRET_REJECTED', `Raw value rejected under sensitive key ${childPath}; use cap:hop_<id>:<slot>.`)
-      continue
-    }
-    assertNoRawSecretsInMetadata(entry, childPath, depth + 1)
   }
 }
 
@@ -212,163 +178,6 @@ export class CapabilityLedger extends CapabilityLedgerReadLayer {
   }
 
   close(): void { if (this.ownsClient) this.db.close() }
-
-  addCapability(input: AddCapabilityInput): CapabilityNode {
-    const capId = reqStr(input.capId, 'capId')
-    if (!DERIVED_CAPABILITY_HANDLE_RE.test(capId)) fail('INVALID_HANDLE', `Capability ID '${capId}' must match cap:hop_<id>:<slot>.`)
-    const kind = reqEnum<CapabilityKind>(input.kind, KIND_SET, 'kind')
-    const provenance = reqEnum<CapabilityProvenance>(input.provenance, PROVENANCE_SET, 'provenance')
-    const surface = reqEnum<CapabilitySurface>(input.surface, SURFACE_SET, 'surface')
-    const temporalState = reqEnum<CapabilityTemporalState>(input.temporalState ?? 'active', TEMPORAL_SET, 'temporalState')
-    const requestedStatus = reqEnum<PromotionStatus>(input.promotionStatus ?? 'capability_only', PROMOTION_SET, 'promotionStatus')
-
-    let promotionStatus: PromotionStatus = 'capability_only'
-    let oracleVerified = false
-    if (ALWAYS_QUARANTINED_KINDS.has(kind)) {
-      if (requestedStatus === 'terminal_eligible') fail('QUARANTINED_KIND', `Kind '${kind}' is permanently quarantined as 'capability_only'.`)
-    } else if (requestedStatus === 'terminal_eligible') {
-      if (input.terminalImpactOracleVerified !== true) fail('UNVERIFIED_TERMINAL_PROMOTION', `Capability '${capId}' requires terminalImpactOracleVerified=true.`)
-      promotionStatus = 'terminal_eligible'
-      oracleVerified = true
-    } else {
-      oracleVerified = input.terminalImpactOracleVerified === true
-    }
-
-    const tenantScope = reqStr(input.tenantScope, 'tenantScope')
-    const actorPersona = reqStr(input.actorPersona, 'actorPersona')
-    const serviceOrigin = reqStr(input.serviceOrigin, 'serviceOrigin')
-    const artifactDigest = reqSha256(input.artifactDigest, 'artifactDigest')
-    const artifactSummary = (input.artifactSummary ?? '').trim()
-    const metadata = input.metadata ?? {}
-    const parentHopReceiptIds = dedupeStrings(input.parentHopReceiptIds, 'parentHopReceiptIds')
-    const validityTtlMs = input.validityTtlMs ?? null
-    if (validityTtlMs !== null && (!Number.isInteger(validityTtlMs) || validityTtlMs < 0)) fail('INVALID_ARGUMENT', 'validityTtlMs must be a non-negative integer or null.')
-
-    assertNoRawSecretsInString(tenantScope, 'tenantScope')
-    assertNoRawSecretsInString(actorPersona, 'actorPersona')
-    assertNoRawSecretsInString(serviceOrigin, 'serviceOrigin')
-    assertNoRawSecretsInString(artifactSummary, 'artifactSummary')
-    assertNoRawSecretsInMetadata(metadata, 'metadata')
-
-    const createdAtMs = reqTimestamp(input.createdAtMs ?? Date.now(), 'createdAtMs')
-    if (this.getCapability(capId)) fail('DUPLICATE_CAPABILITY', `Capability '${capId}' already exists.`)
-    // Canonical dedup: a re-sealed plain object ref (same kind/artifact/tenant/actor/origin) IS the existing node — never one quarantined row per hop.
-    const canonical = kind === 'opaque_object_ref' ? this.db.prepare('SELECT * FROM capability_nodes WHERE run_id = ? AND kind = ? AND artifact_digest = ? AND tenant_scope = ? AND actor_persona = ? AND service_origin = ? ORDER BY created_at_ms ASC, cap_id ASC LIMIT 1').get(this.runId, kind, artifactDigest, tenantScope, actorPersona, serviceOrigin) as DbRow | undefined : undefined
-    if (canonical) return rowToNode(canonical)
-
-    this.db.prepare(`
-      INSERT INTO capability_nodes (
-        run_id, cap_id, kind, promotion_status, terminal_impact_oracle_verified,
-        provenance, tenant_scope, actor_persona, service_origin, surface,
-        temporal_state, validity_ttl_ms, parent_hop_receipt_ids_json,
-        artifact_digest, artifact_summary, metadata_json, created_at_ms, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      this.runId, capId, kind, promotionStatus, oracleVerified ? 1 : 0,
-      provenance, tenantScope, actorPersona, serviceOrigin, surface,
-      temporalState, validityTtlMs, JSON.stringify(parentHopReceiptIds),
-      artifactDigest, artifactSummary, JSON.stringify(metadata), createdAtMs, createdAtMs,
-    )
-    return this.getCapability(capId)!
-  }
-
-  updateTemporalState(capId: string, temporalState: CapabilityTemporalState, updatedAtMs = Date.now()): CapabilityNode {
-    const state = reqEnum<CapabilityTemporalState>(temporalState, TEMPORAL_SET, 'temporalState')
-    const ts = reqTimestamp(updatedAtMs, 'updatedAtMs')
-    if (!this.getCapability(capId)) fail('CAPABILITY_NOT_FOUND', `Capability '${capId}' not found.`)
-    this.db.prepare('UPDATE capability_nodes SET temporal_state = ?, updated_at_ms = ? WHERE run_id = ? AND cap_id = ?').run(state, ts, this.runId, capId)
-    return this.getCapability(capId)!
-  }
-
-  markTerminalEligible(capId: string, oracleVerificationRef: string, updatedAtMs = Date.now()): CapabilityNode {
-    const ref = reqStr(oracleVerificationRef, 'oracleVerificationRef')
-    assertNoRawSecretsInString(ref, 'oracleVerificationRef')
-    const ts = reqTimestamp(updatedAtMs, 'updatedAtMs')
-    const existing = this.getCapability(capId) ?? fail('CAPABILITY_NOT_FOUND', `Capability '${capId}' not found.`)
-    if (ALWAYS_QUARANTINED_KINDS.has(existing.kind)) fail('QUARANTINED_KIND', `Capability '${capId}' (${existing.kind}) is locked as 'capability_only'.`)
-    this.db.prepare(`
-      UPDATE capability_nodes
-      SET promotion_status = 'terminal_eligible', terminal_impact_oracle_verified = 1, metadata_json = ?, updated_at_ms = ?
-      WHERE run_id = ? AND cap_id = ?
-    `).run(JSON.stringify({ ...existing.metadata, terminalOracleRef: ref }), ts, this.runId, capId)
-    return this.getCapability(capId)!
-  }
-
-  addCausalEdge(input: AddCausalEdgeInput): CausalEdge {
-    const edgeId = reqStr(input.edgeId ?? `edge_${randomUUID()}`, 'edgeId')
-    const preconditionCapIds = dedupeStrings(input.preconditionCapIds, 'preconditionCapIds')
-    if (preconditionCapIds.length === 0) fail('INVALID_ARGUMENT', 'preconditionCapIds must be non-empty.')
-    const hopReceiptId = reqStr(input.hopReceiptId, 'hopReceiptId')
-    const edgeBindingKind = reqEnum<CausalEdgeBindingKind>(input.edgeBindingKind, BINDING_SET, 'edgeBindingKind')
-    const postconditionCapId = input.postconditionCapId ? reqStr(input.postconditionCapId, 'postconditionCapId') : null
-    const terminalImpact = input.terminalImpact ? reqStr(input.terminalImpact, 'terminalImpact') : null
-    if (!postconditionCapId && !terminalImpact) fail('INVALID_ARGUMENT', 'Causal edge must specify postconditionCapId or terminalImpact.')
-
-    const actorContext: CausalActorContext = {
-      persona: reqStr(input.actorContext?.persona, 'actorContext.persona'),
-      ...(input.actorContext.tenantScope ? { tenantScope: reqStr(input.actorContext.tenantScope, 'actorContext.tenantScope') } : {}),
-      ...(input.actorContext.roleLabel ? { roleLabel: reqStr(input.actorContext.roleLabel, 'actorContext.roleLabel') } : {}),
-      ...(input.actorContext.serviceOrigin ? { serviceOrigin: reqStr(input.actorContext.serviceOrigin, 'actorContext.serviceOrigin') } : {}),
-    }
-
-    const sourceTimestampMs = reqTimestamp(input.sourceTimestampMs, 'sourceTimestampMs')
-    const targetTimestampMs = reqTimestamp(input.targetTimestampMs, 'targetTimestampMs')
-    if (sourceTimestampMs > targetTimestampMs) fail('NON_MONOTONIC_TIMESTAMP', `Edge '${edgeId}' has sourceTimestampMs > targetTimestampMs.`)
-
-    const bindingDigest = input.bindingDigest ? reqSha256(input.bindingDigest, 'bindingDigest') : null
-    const metadata = input.metadata ?? {}
-    assertNoRawSecretsInString(hopReceiptId, 'hopReceiptId')
-    if (terminalImpact) assertNoRawSecretsInString(terminalImpact, 'terminalImpact')
-    assertNoRawSecretsInMetadata(actorContext, 'actorContext')
-    assertNoRawSecretsInMetadata(metadata, 'metadata')
-
-    for (const preId of preconditionCapIds) if (!this.getCapability(preId)) fail('CAPABILITY_NOT_FOUND', `Precondition '${preId}' not found.`)
-    if (postconditionCapId && !this.getCapability(postconditionCapId)) fail('CAPABILITY_NOT_FOUND', `Postcondition '${postconditionCapId}' not found.`)
-    if (this.getCausalEdge(edgeId)) fail('DUPLICATE_EDGE', `Causal edge '${edgeId}' already exists.`)
-
-    const allEdges = this.listCausalEdges()
-    // Check DAG acyclicity before cross-hop timestamps so back-edges always report CYCLE_DETECTED.
-    if (postconditionCapId) {
-      if (preconditionCapIds.includes(postconditionCapId)) fail('CYCLE_DETECTED', `Self-loop rejected on '${postconditionCapId}'.`)
-      const preSet = new Set(preconditionCapIds)
-      const adj = new Map<string, string[]>()
-      for (const e of allEdges) {
-        if (!e.postconditionCapId) continue
-        for (const pre of e.preconditionCapIds) { const list = adj.get(pre) ?? []; list.push(e.postconditionCapId); adj.set(pre, list) }
-      }
-      const visited = new Set<string>([postconditionCapId])
-      const queue = [postconditionCapId]
-      while (queue.length > 0) {
-        for (const next of adj.get(queue.shift()!) ?? []) {
-          if (preSet.has(next)) fail('CYCLE_DETECTED', `Edge '${edgeId}' would introduce a cycle via '${next}'.`)
-          if (!visited.has(next)) { visited.add(next); queue.push(next) }
-        }
-      }
-    }
-
-    for (const edge of allEdges) {
-      if (edge.postconditionCapId && preconditionCapIds.includes(edge.postconditionCapId) && edge.targetTimestampMs > sourceTimestampMs) {
-        fail('NON_MONOTONIC_TIMESTAMP', `Edge '${edgeId}' (${sourceTimestampMs}) precedes upstream '${edge.edgeId}' (${edge.targetTimestampMs}).`)
-      }
-      if (postconditionCapId && edge.preconditionCapIds.includes(postconditionCapId) && targetTimestampMs > edge.sourceTimestampMs) {
-        fail('NON_MONOTONIC_TIMESTAMP', `Edge '${edgeId}' (${targetTimestampMs}) follows downstream '${edge.edgeId}' (${edge.sourceTimestampMs}).`)
-      }
-    }
-
-    const createdAtMs = reqTimestamp(input.createdAtMs ?? Date.now(), 'createdAtMs')
-    this.db.prepare(`
-      INSERT INTO capability_causal_edges (
-        run_id, edge_id, precondition_cap_ids_json, actor_context_json,
-        hop_receipt_id, edge_binding_kind, postcondition_cap_id, terminal_impact,
-        source_timestamp_ms, target_timestamp_ms, binding_digest, metadata_json, created_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      this.runId, edgeId, JSON.stringify(preconditionCapIds), JSON.stringify(actorContext),
-      hopReceiptId, edgeBindingKind, postconditionCapId, terminalImpact,
-      sourceTimestampMs, targetTimestampMs, bindingDigest, JSON.stringify(metadata), createdAtMs,
-    )
-    return this.getCausalEdge(edgeId)!
-  }
 
   recordNegativeEdge(input: RecordNegativeEdgeInput): NegativeEdge {
     const preconditionCapIds = dedupeStrings(input.preconditionCapIds, 'preconditionCapIds').sort()
