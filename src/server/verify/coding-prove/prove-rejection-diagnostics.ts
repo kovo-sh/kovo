@@ -709,10 +709,10 @@ function proveDiagnosticV2Of(
   rejecting: RejectedRoundRecord,
   lint: readonly ProofScriptLiteralIdLint[],
   diff: ProofScriptRoundDiff | undefined,
+  roles: ProofScriptExpectedRoles,
 ): ProveDiagnosticV2 {
   const { input, result: r } = ctx
   const checklist = contractChecklistOf(input, rejecting)
-  const roles = expectedRolesOfChecklist(checklist, rejecting.exchanges)
   const wireInput = {
     rejecting,
     settledRound1: ctx.round === 2 ? ctx.round1 : null,
@@ -754,7 +754,8 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
   const lint = literalIdLintOf(input.script, rejecting.exchanges)
-  const v2 = proveDiagnosticV2Of(ctx, rejecting, lint, diff)
+  const roles = expectedRolesOf(input.oracle, rejecting.exchanges, input.mode)
+  const v2 = proveDiagnosticV2Of(ctx, rejecting, lint, diff, roles)
   const diagnostic = renderProveDiagnosticV2(v2, clip)
   const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic
   const hint = withProveNotes(withDiagnostic, ctx.notes) ?? withDiagnostic
@@ -770,7 +771,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     hint,
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     ...(diff ? { roundDiff: diff } : {}),
-    expectedRoles: expectedRolesOfChecklist(v2.contractChecklist, rejecting.exchanges),
+    expectedRoles: roles,
     ...(lint.length > 0 ? { literalIdLint: lint } : {}),
     console: {
       round1: [...ctx.round1.console],
