@@ -419,9 +419,11 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   const execution = new Execution(store)
   t.after(() => execution.stop())
 
-  execution.personaAuth.registerSession('imported_member', { session: importedV1, allowlist: [origin] })
-  execution.personaAuth.registerSession('bearer_member', { session: bearerV1, allowlist: [origin] })
-  execution.personaAuth.registerSession('cookie_member', { session: cookieV1, allowlist: [origin] })
+  // Run-scoped pool entries (production registers per run; worker clones never attach to unscoped entries).
+  execution.personaAuth.registerSession('imported_member', { session: importedV1, allowlist: [origin] }, runA.id)
+  execution.personaAuth.registerSession('bearer_member', { session: bearerV1, allowlist: [origin] }, runA.id)
+  execution.personaAuth.registerSession('cookie_member', { session: cookieV1, allowlist: [origin] }, runA.id)
+  execution.personaAuth.registerSession('cookie_member', { session: cookieV1, allowlist: [origin] }, runB.id)
 
   // Build two already-cloned worker grants on runA and one concurrent worker grant on runB
   const worker1 = buildWorkerGrant(execution, store, runA.id, origin, 'runA-w1')
@@ -461,9 +463,10 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
     value: 'app_sid=cookie_v2_bravo66666666',
     adapterUsed: 'browser_session',
   }
-  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV2), 2)
-  assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV2), 2)
-  assert.equal(execution.personaAuth.sessions.rotate('cookie_member', cookieV2), 2)
+  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV2, runA.id), 2)
+  assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV2, runA.id), 2)
+  assert.equal(execution.personaAuth.sessions.rotate('cookie_member', cookieV2, runA.id), 2)
+  assert.equal(execution.personaAuth.sessions.rotate('cookie_member', cookieV2, runB.id), 2)
 
   // Already-cloned worker1 and runB workerB immediately send fresh v2 tokens on their very next request
   await Promise.all([
@@ -495,8 +498,8 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
     value: 'bearer_jwt_v3_charlie888888',
     adapterUsed: 'json_login',
   }
-  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV3), 3)
-  assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV3), 3)
+  assert.equal(execution.personaAuth.sessions.rotate('imported_member', importedV3, runA.id), 3)
+  assert.equal(execution.personaAuth.sessions.rotate('bearer_member', bearerV3, runA.id), 3)
 
   await Promise.all([
     hit(worker1, runA.id, 'imported_member', '/w1/imported-v3'),
