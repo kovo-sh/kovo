@@ -81,7 +81,10 @@ const text = (o: { kind: string; text?: string }): string =>
 
 describe('spawn_worker defaults to verify', () => {
   it('omitted mode launches a verify worker; explicit audit stays supported', async () => {
-    assert.deepEqual(SPAWN_WORKER_PI_TOOL.parameters.required, ['area', 'brief'])
+    assert.deepEqual((SPAWN_WORKER_PI_TOOL.parameters as { required: string[] }).required, [
+      'area',
+      'brief',
+    ])
     const { root, launched } = harness(6, 1200)
     assert.match(
       text(await root.dispatch(call('spawn_worker', { area: 'src/a', brief: 'b' }))),
