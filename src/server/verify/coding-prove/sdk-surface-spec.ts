@@ -91,9 +91,8 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       '{ readonly challengeId: string; readonly base: KovoMintHandle; readonly trueArm: KovoMintHandle; ' +
       'readonly falseArm: KovoMintHandle }',
     doc:
-      'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries. ' +
-      '`sqlBreakout` host-frames the predicate after the base: `::castType`, then `closeParens` (only `)`), then ' +
-      '`commentTail` (`--`, `-- `, `#`, `/*` or empty); the frame is bound into the stamped challenge.',
+      'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries; ' +
+      '`sqlBreakout` asks the host to mint the arms inside a SQL cast/close-paren/comment frame.',
   },
   booleanOperands: {
     opts: `{ format?: ${unionOf(Object.keys(BOOLEAN_OPERAND_FORMATS))} }`,

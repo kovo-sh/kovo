@@ -17,7 +17,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
-import { buildRecordedExchangesFromFactLog } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { buildRecordedExchangesFromFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   planBaselineReadArms,
   planSecondaryFkWriteArms,

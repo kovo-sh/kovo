@@ -12,7 +12,7 @@ import { BidirectionalSlotCodec } from '../src/server/protocol/slot-codec.ts'
 import type {
   AdjudicateTranscriptInput,
   TranscriptAdjudicationOutcome,
-} from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+} from '../src/server/verify/adjudicator/transcript-adjudicator-types.ts'
 import {
   choreographMissingControls,
   runChoreographedAdjudication,

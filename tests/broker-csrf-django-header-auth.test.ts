@@ -33,7 +33,7 @@ import { brokerSessionHandle } from '../src/server/engine/live-wire-body.ts'
 import { extractCsrfFromBody } from '../src/server/core/http/csrf-extract.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostCanaryMintRecord, TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { buildRecordedExchangesFromFactLog } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { buildRecordedExchangesFromFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   evaluateLiveTenancyOrRbac,
   mintTenancyCanaryIntoLedger,

@@ -98,12 +98,13 @@ describe('kovo.mint booleanPair sqlBreakout is the live producer of the kernel b
     assert.equal(out.receiptId, undefined)
   })
 
-  // Shape misuse is a typed sandbox misuse; the kernel mint stays the one grammar authority and throws.
-  for (const [label, frame, reasonCode] of [
-    ['unknown key', "{ castType: 'text', suffix: 'x' }", 'sandbox_api_misuse'],
-    ['non-string value', '{ closeParens: 2 }', 'sandbox_api_misuse'],
-    ['non-object frame', "'::text'", 'sandbox_api_misuse'],
-    ['frame outside the kernel grammar', "{ castType: 'text; x' }", 'script_error'],
+  // Shape misuse and kernel-grammar rejections both surface as a typed sandbox misuse; the kernel
+  // mint stays the one grammar authority.
+  for (const [label, frame] of [
+    ['unknown key', "{ castType: 'text', suffix: 'x' }"],
+    ['non-string value', '{ closeParens: 2 }'],
+    ['non-object frame', "'::text'"],
+    ['frame outside the kernel grammar', "{ castType: 'text; x' }"],
   ] as const) {
     it(`a malformed frame fails closed (${label})`, async () => {
       received.length = 0
@@ -111,7 +112,7 @@ describe('kovo.mint booleanPair sqlBreakout is the live producer of the kernel b
       assert.equal(out.confirmed, false)
       assert.equal(out.receiptId, undefined)
       assert.deepEqual(received, [], 'no arm is sent on a rejected mint')
-      assert.equal(out.reasonCode, reasonCode)
+      assert.equal(out.reasonCode, 'sandbox_api_misuse')
     })
   }
 })

@@ -13,7 +13,7 @@ import {
   type IntraTenantRolePremise,
 } from '../../kernel/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
-import { buildRecordedExchangesFromFactLog } from '../adjudicator/transcript-adjudicator.ts'
+import { buildRecordedExchangesFromFactLog } from '../coding-prove/support/host-tenancy-helpers.ts'
 import {
   evaluateV11Claim,
   liveKernelKisTaps,

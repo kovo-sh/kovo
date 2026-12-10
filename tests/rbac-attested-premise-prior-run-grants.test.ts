@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { adjudicateTranscript } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
 import {
   buildHostRolePremisesFromPolicy,
   evaluateLiveTenancyOrRbac,
@@ -171,11 +170,10 @@ const inertRunWide: RecordedRequestExchange = {
   timestampMs: 400,
 }
 
-test('transcript adjudicator forwards priorRunExchanges into the kernel priorRunGrants veto', () => {
+test('live RBAC verifier forwards priorRunExchanges into the kernel priorRunGrants veto', () => {
   const run = (priorRunExchanges?: readonly RecordedRequestExchange[]) =>
-    adjudicateTranscript({
-      bugClass: 'authz_rbac',
-      oracleHint: 'intra_tenant_rbac_bfla',
+    evaluateLiveTenancyOrRbac({
+      oracle: 'intra_tenant_rbac_bfla',
       recordedExchanges: rbacTranscript(ROTATE.method, ROTATE.path, ROTATE.list),
       personas: PERSONAS,
       hostRolePremises: premisesFor(ROTATE.method, ROTATE.path),

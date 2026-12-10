@@ -8,7 +8,7 @@ import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../kernel/
 import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import type {
   AdjudicateTranscriptInput, ExperimentArm, MissingFactSlot, TranscriptAdjudicationOutcome,
-} from '../adjudicator/transcript-adjudicator.ts'
+} from '../adjudicator/transcript-adjudicator-types.ts'
 import { parseJsonSafe, type V11OracleClaim } from '../adjudicator/v11-claim-adjudicator.ts'
 import { mintHostTenancyCanary } from './live-tenancy-baseline-helpers.ts'
 import { DELETE_OP_RE, findReusablePrivilegedControl, privilegedReplayWithConflictRetry } from './priv-control-reuse.ts'

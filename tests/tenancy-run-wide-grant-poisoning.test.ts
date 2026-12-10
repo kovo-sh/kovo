@@ -26,7 +26,7 @@ import {
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { buildFactLogFromRecordedExchanges } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { buildFactLogFromRecordedExchanges } from './helpers/fact-log-from-recorded-exchanges.ts'
 import { settleKernelVerdict } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import type { WitnessReplaySuccess } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
