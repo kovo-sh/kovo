@@ -333,6 +333,10 @@ export const downloadReportMarkdown = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id }))
   .handler(({ data }) => reportsRpc.downloadReportMarkdown(actionContext(), data))
 
+export const exportReportTextAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ runId: id, reportId: id }))
+  .handler(({ data }) => reportsRpc.exportReportText(actionContext(), data))
+
 export const exportSarifAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id.optional() }))
   .handler(({ data }) => reportsRpc.exportSarif(actionContext(), data))
