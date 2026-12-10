@@ -242,8 +242,6 @@ export class Execution extends ExecutionWake {
   protected readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   protected readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   protected readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
-  protected readonly startedLabRuns = this.runState.setView('startedLabRun')
-  protected readonly startedLabHandles = this.runState.mapView('startedLabHandle')
   private readonly pendingTier3ApprovalKeys = new Set<string>()
   /** Exact, single-use Tier-3 approvals consumed by the broker fast path (see authorizeStateChange). */
   protected readonly stateChangeApprovals = new StateChangeApprovalLedger()
