@@ -44,11 +44,23 @@ function quietWarnings(t: TestContext): string[] {
 describe('lab owner liveness', () => {
   test('a missing pid-namespace label is foreign when our namespace is known', () => {
     const probes = { isPidAlive: () => false, readPidStartTime: () => null }
-    assert.equal(classifyOwnerLiveness({ pid: 7, pidNs: null }, { currentPidNs: LOCAL_NS, ...probes }), 'foreign_ns')
-    assert.equal(classifyOwnerLiveness({ pid: 7, pidNs: '' }, { currentPidNs: LOCAL_NS, ...probes }), 'foreign_ns')
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: null }, { currentPidNs: LOCAL_NS, ...probes }),
+      'foreign_ns',
+    )
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: '' }, { currentPidNs: LOCAL_NS, ...probes }),
+      'foreign_ns',
+    )
     // Both unknown (no `/proc`): the local probe is the only evidence available.
-    assert.equal(classifyOwnerLiveness({ pid: 7, pidNs: null }, { currentPidNs: null, ...probes }), 'dead')
-    assert.equal(classifyOwnerLiveness({ pid: 7, pidNs: LOCAL_NS }, { currentPidNs: LOCAL_NS, ...probes }), 'dead')
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: null }, { currentPidNs: null, ...probes }),
+      'dead',
+    )
+    assert.equal(
+      classifyOwnerLiveness({ pid: 7, pidNs: LOCAL_NS }, { currentPidNs: LOCAL_NS, ...probes }),
+      'dead',
+    )
   })
 
   test('label scan spares an unlabelled-namespace owner within the TTL and reaps it after', async t => {
@@ -63,14 +75,21 @@ describe('lab owner liveness', () => {
       calls.push(args)
       const runFilter = args.find(a => a.startsWith(`label=${LAB_LABELS.run}=`))?.split('=')[2]
       if (args[0] === 'ps') {
-        return [...containers].filter(([, c]) => !runFilter || c.runId === runFilter).map(([n]) => n).join('\n')
+        return [...containers]
+          .filter(([, c]) => !runFilter || c.runId === runFilter)
+          .map(([n]) => n)
+          .join('\n')
       }
       if (args[0] === 'inspect' && args[2] !== '{{.Id}}') {
         // Real `docker inspect` fails the whole batch on a field the JSON lacks (e.g. `.CreatedAt`).
         assert.match(args[2] ?? '', /\{\{\.Created\}\}$/)
-        return args.slice(3).map(n => `${containers.get(n)?.runId}\t999999\t\t\t${containers.get(n)?.created}`).join('\n')
+        return args
+          .slice(3)
+          .map(n => `${containers.get(n)?.runId}\t999999\t\t\t${containers.get(n)?.created}`)
+          .join('\n')
       }
-      if (args[0] === 'container' && args[1] === 'rm') for (const n of args.slice(3)) containers.delete(n)
+      if (args[0] === 'container' && args[1] === 'rm')
+        for (const n of args.slice(3)) containers.delete(n)
       return ''
     }
     const supervisor = new ContainerSupervisor({
@@ -82,7 +101,10 @@ describe('lab owner liveness', () => {
       foreignOwnerTtlMs: TTL_MS,
     })
     const results = await supervisor.recoverAll()
-    assert.deepEqual(results.map(r => r.runId), ['run-stale'])
+    assert.deepEqual(
+      results.map(r => r.runId),
+      ['run-stale'],
+    )
     assert.deepEqual([...containers.keys()], ['kovo-lab-fresh'])
   })
 })
@@ -102,8 +124,16 @@ describe('lab network/volume-only recovery', () => {
       const store = kind === 'network' ? networks : kind === 'volume' ? volumes : null
       if (!store) return ''
       const runFilter = args.find(a => a.startsWith(`label=${LAB_LABELS.run}=`))?.split('=')[2]
-      if (verb === 'ls') return [...store].filter(([, o]) => !runFilter || o.runId === runFilter).map(([n]) => n).join('\n')
-      if (verb === 'inspect') return args.slice(4).map(n => `${store.get(n)?.runId}\t${store.get(n)?.created}`).join('\n')
+      if (verb === 'ls')
+        return [...store]
+          .filter(([, o]) => !runFilter || o.runId === runFilter)
+          .map(([n]) => n)
+          .join('\n')
+      if (verb === 'inspect')
+        return args
+          .slice(4)
+          .map(n => `${store.get(n)?.runId}\t${store.get(n)?.created}`)
+          .join('\n')
       if (verb === 'rm') for (const n of args.slice(2)) store.delete(n)
       return ''
     }
@@ -155,7 +185,12 @@ describe('lab exit-time sync reap', () => {
     const forwarder = createServer()
     t.after(() => forwarder.close())
     supervisor.registerActiveRun(runId, {
-      handle: { runId, networkName: `kovo-net-${runId}`, sanitizedRepoDir: '', startedAt: Date.now() },
+      handle: {
+        runId,
+        networkName: `kovo-net-${runId}`,
+        sanitizedRepoDir: '',
+        startedAt: Date.now(),
+      },
       containerNames: [],
       containerIds: [],
       volumes: [`kovo-vol-${runId}`],
@@ -179,8 +214,14 @@ describe('lab exit-time sync reap', () => {
       supervisor.reapSyncAll()
 
       assert.match(readFileSync(log, 'utf8'), new RegExp(`network rm kovo-net-${runId}`))
-      assert.equal(readLabRunRecord(stateDir, runId)?.networkName ?? null, failNetworkRm ? `kovo-net-${runId}` : null)
-      assert.equal(warnings.some(w => w.includes('left network/volumes for recoverAll')), failNetworkRm)
+      assert.equal(
+        readLabRunRecord(stateDir, runId)?.networkName ?? null,
+        failNetworkRm ? `kovo-net-${runId}` : null,
+      )
+      assert.equal(
+        warnings.some(w => w.includes('left network/volumes for recoverAll')),
+        failNetworkRm,
+      )
       assert.equal(supervisor.hasActiveRun(runId), false)
     })
   }

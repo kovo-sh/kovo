@@ -307,7 +307,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
       if (networkGone && volumesLeft.length === 0) removeLabRunRecord(this.stateDir, runId)
-      else console.warn(`[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll`)
+      else
+        console.warn(
+          `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll`,
+        )
     }
     this.active.clear()
   }
