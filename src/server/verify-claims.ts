@@ -10,10 +10,10 @@ import {
 } from './kernel/support/missing-authentication.ts'
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import {
-  intersectStructuralDeltas,
-  normalizeStructuralTokens,
-  structuralDiffNormalized,
+  assessStructuralDifferential,
+  type StructuralRead,
 } from './kernel/support/structural-diff.ts'
+import { pairedOperandsRepeat } from './kernel/oracles/query-differential.ts'
 import {
   ACTIVE_MARKUP_RE,
   assessBoundary,
@@ -1802,38 +1802,34 @@ function evaluateStructuralDiffClaim(
   const varR = collectResponseRecords(store, ctx, claim.variantIds)
   if (varR.missingId)
     return failCheck(claim, 'structural_diff references an unknown or failed variant exchange.')
-  const controls = claim.controlIds.map(id => store.body(id) ?? ''),
-    variants = claim.variantIds.map(id => store.body(id) ?? '')
-  const normC = controls.map(normalizeStructuralTokens),
-    normV = variants.map(normalizeStructuralTokens)
-  const badC = normC.some(b => !structuralDiffNormalized(normC[0]!, b).normalizedEqual)
-  const badV = normV.some(b => !structuralDiffNormalized(normV[0]!, b).normalizedEqual)
-  if (badC || badV) {
-    return failCheck(
-      claim,
-      `structural_diff needs a stable response within each arm after token stripping; ${badC ? 'control' : 'variant'} arm drifted between rounds.`,
-      { stableControl: !badC, stableVariant: !badV },
-    )
+  const read = (arm: StructuralRead['arm']) => (r: VerifyTranscriptRecord) =>
+    ({ arm, seq: r.seq, body: store.body(r.exchangeId) ?? '' }) satisfies StructuralRead
+  const opReq = (r: VerifyTranscriptRecord) =>
+    r.request ? { ...r.request, body: store.requestBody(r.exchangeId) ?? null } : null
+  const sd = assessStructuralDifferential([
+    ...ctl.records.map(read('control')),
+    ...varR.records.map(read('variant')),
+  ])
+  if (sd.kind !== 'compared') {
+    const why = sd.kind === 'not_interleaved' ? 'reads not interleaved in send order' : sd.kind
+    return failCheck(claim, `structural_diff cannot separate drift from a delta: ${why}.`, {
+      stableControl: sd.kind !== 'insufficient_reads' || sd.control >= 2,
+      stableVariant: sd.kind !== 'insufficient_reads' || sd.variant >= 2,
+    })
   }
-  const stableDelta = intersectStructuralDeltas(
-    normC.map((b, i) => structuralDiffNormalized(b, normV[i] ?? normV[0]!).changedTokens),
-  )
-  const cross = structuralDiffNormalized(normC[0]!, normV[0]!)
   const minDelta = Math.max(1, Math.min(claim.minDeltaTokens ?? 1, 32))
   const distinct =
-    !cross.normalizedEqual &&
-    stableDelta.length >= minDelta &&
-    cross.similarity < (claim.maxSimilarity ?? 1)
+    !sd.normalizedEqual && sd.delta.length >= minDelta && sd.similarity < (claim.maxSimilarity ?? 1)
   const obs = {
-    stableDelta: stableDelta.slice(0, 16),
-    similarity: Number(cross.similarity.toFixed(4)),
-    rounds: controls.length,
-    stableControl: !badC,
-    stableVariant: !badV,
+    stableDelta: sd.delta.slice(0, 16),
+    similarity: sd.similarity,
+    rounds: sd.rounds,
+    stableControl: true,
+    stableVariant: true,
   }
   if (distinct) {
-    const vStubs = claim.variantIds.map((id, i) =>
-      detectIntermediateStub(store.get(id), variants[i]),
+    const vStubs = claim.variantIds.map(id =>
+      detectIntermediateStub(store.get(id), store.body(id) ?? ''),
     )
     const fam = inferInjectionFamily(ctx, [claim])
     const noFp = claim.variantIds.every(id => {
@@ -1850,9 +1846,12 @@ function evaluateStructuralDiffClaim(
     }
   }
   const detail = distinct
-    ? `Structural differential: ${stableDelta.length} stable token(s) changed between arms (similarity ${cross.similarity.toFixed(3)}).`
-    : `No stable structural differential: ${stableDelta.length} stable changed token(s), similarity ${cross.similarity.toFixed(3)}; ` +
-      `${cross.normalizedEqual ? 'the arms are identical after token stripping' : 'the delta is not stable across rounds'}.`
+    ? `Structural differential: ${sd.delta.length} stable token(s) changed between arms (similarity ${sd.similarity.toFixed(3)}).`
+    : `No stable structural differential: ${sd.delta.length} stable changed token(s), similarity ${sd.similarity.toFixed(3)}; ` +
+      `${sd.normalizedEqual ? 'the arms are identical after token stripping' : 'the delta is not stable across rounds'}.`
+  // R3-05 C51 round 3: a response frozen per request (operand-keyed cache) never drifts within an arm.
+  if (distinct && pairedOperandsRepeat(ctl.records.map(opReq), varR.records.map(opReq)))
+    return failCheck(claim, 'structural_diff same_request_repeats: operands not fresh.', obs)
   return mkCheck(claim, distinct, detail, obs)
 }
 

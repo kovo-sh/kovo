@@ -12,6 +12,7 @@ import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { TranscriptStore, causalFingerprints, evaluateClaims, normalizeDynamic } from '../src/server/verify-claims.ts'
 import { normalizeStructuralTokens, structuralDiff } from '../src/server/verify/script/verify-support.ts'
+import { assessStructuralDifferential } from '../src/server/kernel/support/structural-diff.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -212,7 +213,15 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   // Functional correctness preserved for normal tokens and tags
   const htmlA = '<form><input type="hidden" name="csrf_token" value="rot-alpha-111"><span>Hello</span></form>'
   const htmlB = '<form><input type="hidden" name="csrf_token" value="rot-beta-222"><span>Hello</span></form>'
-  assert.equal(structuralDiff(htmlA, htmlB).normalizedEqual, true)
+  // No key-name masking: a lone pair keeps the rotated hidden value; interleaved repeat reads explain it as drift.
+  assert.equal(structuralDiff(htmlA, htmlB).normalizedEqual, false)
+  const driftReads = [htmlA, htmlB, htmlA, htmlB].map((body, i) => ({
+    arm: i === 1 || i === 2 ? ('variant' as const) : ('control' as const),
+    seq: i,
+    body,
+  }))
+  const drift = assessStructuralDifferential(driftReads)
+  assert.equal(drift.kind === 'compared' && drift.normalizedEqual, true)
   assert.equal(
     normalizeDynamic('order mh_ord_9_5ed534 job mh_job_export_38_c4f8e5 [redacted:cap:hop_1:id]'),
     normalizeDynamic('order mh_ord_10_7ab912 job mh_job_export_39_a1b2c3 [redacted]'),

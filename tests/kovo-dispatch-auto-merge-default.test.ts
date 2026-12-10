@@ -211,7 +211,7 @@ describe('kovo-dispatch auto-merge default: kernel lane fails closed', () => {
  */
 const SPAWNERS: Record<
   string,
-  { decision: 'hold' | 'default' | 'explicit' | 'none'; reason: string }
+  { decision: 'hold' | 'default' | 'explicit' | 'auto-merge' | 'none'; reason: string }
 > = {
   'scripts/ci-auto-heal.mjs': {
     decision: 'hold',
@@ -264,12 +264,16 @@ const SPAWNERS: Record<
     decision: 'none',
     reason: "the dispatcher's own job-done module",
   },
+  'scripts/lib/merge-train-orphan-sweep.mts': {
+    decision: 'auto-merge',
+    reason: 'single-owner repairs of orphaned branches re-enter the merge train',
+  },
   'scripts/merge-stream.sh': { decision: 'none', reason: 'shares the merge lock path (comment)' },
   'scripts/mjs-legacy-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
 }
 
 describe('internal kovo-dispatch.mjs spawners are classified', () => {
-  it('every scripts/ file naming kovo-dispatch.mjs is allowlisted; hold / explicit callers carry their flags', () => {
+  it('every scripts/ file naming kovo-dispatch.mjs is allowlisted and callers honor their landing decision', () => {
     const tracked = execFileSync('git', ['-C', REPO_ROOT, 'ls-files', '-z', 'scripts'], {
       encoding: 'utf8',
     })
@@ -290,6 +294,10 @@ describe('internal kovo-dispatch.mjs spawners are classified', () => {
           body.includes("'--hold'") && body.includes("'--auto-merge'"),
           `${file}: explicit both ways`,
         )
+      }
+      if (decision === 'auto-merge') {
+        assert.ok(body.includes("'--auto-merge'"), `${file} must pass --auto-merge`)
+        assert.ok(!body.includes("'--hold'"), `${file} must not pass --hold`)
       }
       if (decision === 'default')
         assert.ok(body.includes("'research'"), `${file}: default relies on research mode`)

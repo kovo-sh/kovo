@@ -1,51 +1,50 @@
 #!/usr/bin/env node
 /**
- * Event-driven merge-train queue daemon + auto-rework classifier (VELOCITY c, stream V4).
+ * Merge-train queue consumer + legacy direct-train rework classifier (VELOCITY c, stream V4).
  *
- * `--once` drains pending queue tickets via merge-batch. With an empty queue it also supports the
- * branch-discovery and rework pass below. Both paths share the same consumer flock.
+ * Tickets enter the merge-train queue ONLY via `enqueueBranch` (workers, dispatch, merge-stream.sh,
+ * `lib/merge-train-queue.mjs enqueue`). `--drain` and `--daemon` consume exactly those tickets; they never
+ * discover or enqueue branches, so held / dropped / deferred tickets are never re-armed by a consumer.
  *
- * One pass:
- *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking by default).
+ *   --drain   one rolling train: every cycle claims all ready tickets into one merge-batch gate, until idle.
+ *   --daemon  standing queued-only consumer: wakes on a queue-file change (fs.watch on its directory, with
+ *             `--interval` polling as fallback), takes the shared consumer flock non-blocking, drains one
+ *             rolling train, repeats. `main-red.lock` -> idle. SIGINT/SIGTERM finish the current cycle and
+ *             exit 0; a second signal kills the in-flight merge-batch process group.
+ *   --once    drains queued tickets when any exist (or `--queued-only`). With an EMPTY queue it runs the
+ *             legacy direct-train pass below (no enqueue). Both paths share the same consumer flock.
+ *
+ * Legacy `--once` pass (empty queue):
+ *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking).
  *   2. `main-red.lock` present -> `BLOCKED_RED_LOCK`, exit 0, no merge attempted.
- *   3. Discover local `agents/*` branches (or `--branches`) ahead of base; skip `dirty` worktrees,
- *      `in_progress` worktrees (live `claude` / `dispatch-worker` process inside), and branches whose
- *      deterministic rework brief still matches their head SHA (`skipped_rework`; new commits re-arm them).
- *   4. Run `<merge-cmd> --train <eligible...> --remote-gate <mode>` and parse `TRAIN_MERGED=… TRAIN_FAILED=… TRAIN_CONFLICT=…
- *      TRAIN_SKIP_KERNEL=…`.
- *   5. Classify each failed / conflicted branch: `flake` (transient pattern, no deterministic check failed)
- *      -> retried ONCE in isolation via `<merge-cmd> <branch> --remote-gate <mode>`; `deterministic` -> structured rework brief
- *      `<state>/rework-briefs/<branch-slug>.{json,md}` (failing check, error lines, suggested fix commands).
- *   6. `--push` and something merged -> `git -c credential.helper='!gh auth git-credential' push origin <base>`.
- *      `--cleanup-worktrees` -> remove the worktree + local branch ONLY for branches that merged.
+ *   3. Discover local `agents/*` branches (or `--branches`) ahead of base; skip `dirty` / `in_progress`
+ *      worktrees, branches whose rework brief still matches their head SHA, branches whose head already has a
+ *      queue ticket, and branches whose ticket is parked (`failed` with DROPPED / HELD_DECISION /
+ *      CONFLICT_DEFERRED / BLOCKED_KERNEL_REVIEW) at any SHA.
+ *   4. Run `<merge-cmd> --train <eligible...> --remote-gate <mode>` and parse `TRAIN_MERGED=… TRAIN_FAILED=…`.
+ *   5. Classify each failed / conflicted branch: `flake` -> retried ONCE in isolation; `deterministic` ->
+ *      rework brief `<state>/rework-briefs/<branch-slug>.{json,md}`.
+ *   6. `--push` and something merged -> push <base>; `--cleanup-worktrees` -> remove merged worktrees.
  *
  * Usage:
+ *   node scripts/merge-queue-daemon.mjs --drain [--push|--no-push] [--json]
+ *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]
  *   node scripts/merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
- *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
  *   node scripts/merge-queue-daemon.mjs --status [--json]
- *   node scripts/merge-queue-daemon.mjs --drain [--push] [--json]   (rolling train: every
- *     cycle sweeps all ready merge-train-queue.mjs tickets in one merge-batch)
  *
  * Options:
  *   --base <ref>          Base branch (default: main)
  *   --repo <dir>          Repository to operate on (default: cwd)
- *   --merge-cmd <cmd>     Merge command prefix (default: `bash <scripts>/merge-stream.sh`).
- *                         Invoked as `<cmd> --train b1 b2 …` and `<cmd> <branch>`. A busy queue lock skips the pass.
- *   --coalesce-ms <ms>    Rolling train (--drain/--queued-only): hold a LONE claimable ticket up to <ms>
- *                         while feeder leases (coding-worker / worker-gate in the pool-leases ledger) are live,
- *                         so concurrently finishing branches share one merge-batch gate (default
- *                         KOVO_MERGE_COALESCE_MS, else 15000; 0 under `node --test` unless set; 0 disables)
- *   (branch discovery scans refs/heads/agents/)
- *   --remote-gate <mode>  Merged-tree gate placement passed EXPLICITLY to every merge-stream invocation:
- *                         auto (default; leased pool-scheduler pick of the best headless node with a bounded
- *                         wait on transient capacity, local fallback) | local | <host>. Env default:
- *                         KOVO_MERGE_REMOTE_GATE. The rolling --drain cycle always runs
- *                         `merge-batch.mjs --remote-gate auto`.
+ *   --merge-cmd <cmd>     Legacy `--once` pass merge command (default: `bash <scripts>/merge-stream.sh`).
+ *   --coalesce-ms <ms>    Queue consumers: hold a LONE claimable ticket up to <ms> while feeder leases are live
+ *                         (default KOVO_MERGE_COALESCE_MS, else 15000; 0 under `node --test` unless set)
+ *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
+ *   --remote-gate <mode>  auto (default) | local | <host>. Env default: KOVO_MERGE_REMOTE_GATE.
  *
- * Exit codes (`--once`): 0 idle / all merged / BLOCKED_RED_LOCK / LOCK_BUSY; 1 a branch failed,
- * conflicted, train aborted, or push/cleanup failed; 2 usage error.
+ * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY (`--once`); 1 a branch failed, a cycle failed,
+ * or `--drain` found the consumer lock busy; 2 usage error.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -54,13 +53,13 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
-  statSync,
-  watch,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MERGE_STATUS } from './lib/merge-status.mts'
+import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 export { acquireQueueLock }
 
@@ -70,16 +69,18 @@ const STATE_SCHEMA = 'kovo.merge-queue.state/v1'
 const MAX_ERROR_LINES = 40
 const MAX_LINE_CHARS = 300
 const MAX_TRAIN_LOGS = 30
+// Operator / merge-batch parked verdicts: a ticket that failed with one of these is never re-merged by discovery.
+const PARKED_STATUSES = new Set(['DROPPED', 'HELD_DECISION', MERGE_STATUS.CONFLICT_DEFERRED, MERGE_STATUS.BLOCKED_KERNEL_REVIEW])
 
 // --------------------------------------------------------------------------------------------
 // CLI
 // --------------------------------------------------------------------------------------------
 
 const USAGE = `usage:
+  merge-queue-daemon.mjs --drain [--push|--no-push] [--json]            (queued tickets only, until idle)
+  merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]   (standing queued-only consumer)
   merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
-  merge-queue-daemon.mjs --daemon [--interval 60] [--push] [--cleanup-worktrees] [--json]
   merge-queue-daemon.mjs --status [--json]
-  merge-queue-daemon.mjs --drain [--push|--no-push] [--json]
 options: --base <ref> --repo <dir> --merge-cmd <cmd> --coalesce-ms <ms>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
 
@@ -335,18 +336,6 @@ export function discoverBranches(opts) {
 // Merge command runner + output parsing
 // --------------------------------------------------------------------------------------------
 
-const MERGE_KILL_GRACE_MS = 1000
-
-function signalMergeGroup(pid, signal) {
-  try {
-    process.kill(-pid, signal)
-    return true
-  } catch (err) {
-    if (err?.code === 'ESRCH') return false
-    throw err
-  }
-}
-
 /**
  * BH7-14: forward a non-default `--base` to the merge command so a daemon serving another base never
  * lands onto merge-stream.sh's default `main`. Omitted for `main` (merge-stream's own default), which
@@ -363,49 +352,10 @@ export function remoteGateArgs(opts) {
 
 /** Run `<mergeCmd> <args...>` with stderr folded into stdout; resolves `{ code, output }`. */
 export function runMergeCmd(opts, args) {
-  return new Promise((resolvePromise) => {
-    const abort = opts.abortSignal
-    if (abort?.aborted) {
-      resolvePromise({ code: 128, signal: 'SIGTERM', output: '' })
-      return
-    }
-    const child = spawn('bash', ['-c', `${opts.mergeCmd} "$@" 2>&1`, 'merge-queue', ...args], {
-      cwd: opts.repo,
-      // The daemon parses full gate segments (rework briefs), so merge-stream.sh must stream verbosely. It IS
-      // the train consumer here (holding merge-queue.lock): KOVO_MERGE_STREAM_DIRECT stops a re-enqueue.
-      env: { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1', KOVO_MERGE_STREAM_DIRECT: '1' },
-      stdio: ['ignore', 'pipe', 'inherit'],
-      detached: Boolean(abort), // Keep one-shot merges in the invoking terminal's process group.
-    })
-    const chunks = []
-    let escalation
-    let result
-    const finish = () => {
-      if (!result || escalation) return
-      abort?.removeEventListener('abort', terminate)
-      resolvePromise(result)
-    }
-    const terminate = () => {
-      if (!child.pid || !signalMergeGroup(child.pid, 'SIGTERM')) return
-      escalation = setTimeout(() => {
-        signalMergeGroup(child.pid, 'SIGKILL')
-        escalation = undefined
-        finish()
-      }, MERGE_KILL_GRACE_MS)
-    }
-    abort?.addEventListener('abort', terminate, { once: true })
-    child.stdout.on('data', (c) => chunks.push(c))
-    child.on('error', (err) => chunks.push(Buffer.from(`\nmerge-queue: spawn error: ${err.message}\n`)))
-    child.on('close', (code, signal) => {
-      result = { code: code ?? (signal ? 128 : 1), signal, output: Buffer.concat(chunks).toString('utf8') }
-      // The leader can close its pipes while a descendant in the group is still alive.
-      if (escalation && !signalMergeGroup(child.pid, 0)) {
-        clearTimeout(escalation)
-        escalation = undefined
-      }
-      finish()
-    })
-  })
+  const env = { ...process.env, KOVO_MERGE_STREAM_VERBOSE: '1', KOVO_MERGE_STREAM_DIRECT: '1' }
+  // The daemon parses full gate segments (rework briefs), so merge-stream.sh must stream verbosely. It IS
+  // the train consumer here (holding merge-queue.lock): KOVO_MERGE_STREAM_DIRECT stops a re-enqueue.
+  return spawnGroup('bash', ['-c', `${opts.mergeCmd} "$@" 2>&1`, 'merge-queue', ...args], { cwd: opts.repo, env })
 }
 
 function stripAnsi(s) {
@@ -742,7 +692,6 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
     ...summary.conflict.map((b) => ({ branch: b, kind: 'conflict' })),
   ]
   for (const { branch, kind } of work) {
-    if (opts.abortSignal?.aborted) break
     const text = kind === 'conflict' ? output.split('\n').filter((l) => l.includes(branch)).join('\n') : extractBranchSegment(output, branch)
     const verdict = classifyFailure(text, kind)
     ctx.verdicts[branch] = verdict
@@ -782,8 +731,10 @@ async function runLockedPass(opts, startedAt) {
     return result
   }
   const found = discoverBranches(opts)
-  const ticketHeads = new Map(readQueue().entries.map(e => [e.branch, e.sha]))
-  found.ready = found.ready.filter(e => ticketHeads.get(e.branch) !== e.head)
+  const tickets = new Map(readQueue().entries.map((e) => [e.branch, e]))
+  // Never re-merge a head that already has a ticket, nor a branch whose ticket is parked at any SHA.
+  const eligible = (t, head) => !t || (t.sha !== head && !(t.state === 'failed' && PARKED_STATUSES.has(t.status)))
+  found.ready = found.ready.filter((e) => eligible(tickets.get(e.branch), e.head))
   const queue = {
     ready: slim(found.ready),
     skipped_dirty: slim(found.dirty),
@@ -956,72 +907,7 @@ function printPass(result, json) {
 }
 
 // --------------------------------------------------------------------------------------------
-// --daemon: interval polling + ref-change wakeups, graceful SIGINT/SIGTERM
-// --------------------------------------------------------------------------------------------
-
-function watchRefs(repo, onChange) {
-  const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { allowFail: true }).out
-  const watchers = []
-  for (const dir of [join(common, 'logs', 'refs', 'heads'), join(common, 'refs', 'heads')]) {
-    try {
-      if (existsSync(dir) && statSync(dir).isDirectory()) watchers.push(watch(dir, { recursive: true }, onChange))
-    } catch (err) {
-      log(`notice — ref watch unavailable for ${dir} (${err.message}); interval polling only`)
-    }
-  }
-  return () => watchers.forEach((w) => w.close())
-}
-
-async function runDaemon(opts) {
-  let stopping = false
-  const abort = new AbortController()
-  let wake = null
-  let timer = null
-  let debounce = null
-  const sleep = (ms) => new Promise((r) => {
-    wake = r
-    timer = setTimeout(r, ms)
-  })
-  const wakeNow = () => {
-    if (timer) clearTimeout(timer)
-    if (wake) wake()
-  }
-  const onSignal = (sig) => {
-    if (stopping) {
-      log(`${sig} again — terminating in-flight merge command`)
-      abort.abort()
-      return
-    }
-    stopping = true
-    log(`${sig} — finishing the current pass, then exiting (send again to abort it)`)
-    wakeNow()
-  }
-  process.on('SIGINT', onSignal)
-  process.on('SIGTERM', onSignal)
-  const unwatch = watchRefs(opts.repo, () => {
-    if (debounce) return
-    debounce = setTimeout(() => { debounce = null; wakeNow() }, 5000)
-  })
-  log(`daemon started (base=${opts.base}, interval=${opts.interval}s, push=${!!opts.push}, cleanup=${opts.cleanupWorktrees})`)
-  try {
-    while (!stopping) {
-      try {
-        printPass(await runPass({ ...opts, abortSignal: abort.signal }), opts.json)
-      } catch (err) {
-        log(`pass error: ${err.stack || err.message}`)
-      }
-      if (!stopping) await sleep(opts.interval * 1000)
-    }
-  } finally {
-    if (debounce) clearTimeout(debounce)
-    unwatch()
-    process.off('SIGINT', onSignal)
-    process.off('SIGTERM', onSignal)
-  }
-  log('daemon stopped')
-  return 0
-}
-
+// --daemon: lib/merge-queue-consumer.mts (standing queued-only consumer)
 // --------------------------------------------------------------------------------------------
 // main
 // --------------------------------------------------------------------------------------------
@@ -1048,11 +934,11 @@ export async function main(argv) {
     else printStatus(s)
     return 0
   }
-  if (opts.mode === 'daemon') return runDaemon(opts)
   const p = paths()
-  const discover = () => discoverBranches(opts).ready
+  if (opts.mode === 'daemon') return runQueuedDaemon(opts, { lockPath: p.queueLock, redLock: p.redLock, log })
+  // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }
-  if (opts.mode !== 'once') return runRollingTrain(opts, { ...rolling, discover })
+  if (opts.mode !== 'once') return runRollingTrain(opts, rolling)
   if (opts.queuedOnly || readQueue().entries.some(e => e.state === 'queued' || e.state === 'in_flight')) {
     return runRollingTrain(opts, rolling)
   }

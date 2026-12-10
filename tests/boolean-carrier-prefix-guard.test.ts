@@ -20,6 +20,7 @@ import {
 import { booleanCarrierRejection } from '../src/server/kernel/support/boolean-pair.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
+import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -102,6 +103,7 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
   const MISS = JSON.stringify({ rows: [] })
   const qx = (id: string, carrier: string, body: string): QueryDiffExchange => ({
     exchangeId: id,
+    seq: nestedArmSeq(id),
     method: 'GET',
     pathAndQuery: `/api/filter?q=${encodeURIComponent(carrier)}`,
     status: 200,

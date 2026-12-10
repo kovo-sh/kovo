@@ -61,6 +61,9 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   victim_mint_exchange_missing: F,
   missing_victim_setup_exchange: F,
   seq_order: F,
+  // query_differential: the host re-sends nested (ABBA) rounds with freshly minted operands itself.
+  arms_not_nested: F,
+  same_request_repeats: F,
   seed_lacks_canary: F,
   missing_privileged_control: F,
   invalid_privileged_control: F,
