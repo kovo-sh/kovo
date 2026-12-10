@@ -153,8 +153,8 @@ test('--daemon wakes on a ticket appended after start, lands only it, and exits 
   )
   let out = ''
   let err = ''
-  d.stdout.on('data', (c: Buffer) => (out += c))
-  d.stderr.on('data', (c: Buffer) => (err += c))
+  d.stdout!.on('data', (c: Buffer) => (out += c))
+  d.stderr!.on('data', (c: Buffer) => (err += c))
   const closed = new Promise<number | null>(r => d.on('close', r))
   for (let i = 0; i < 200 && !err.includes('daemon started'); i++) await delay(10)
   assert.match(err, /daemon started \(queued-only/)
