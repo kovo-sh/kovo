@@ -1,6 +1,8 @@
 /**
  * Cloned working-tree walk (split from `github-repo-sync.ts`): strips symlinks, normalizes uid-10001
  * readable permissions, and indexes manifests, lockfiles, and API schemas with redacted bounded previews.
+ * Every API schema is indexed (no count cap): the walk is bounded by the registered repo admission ceilings
+ * (`DEFAULT_MAX_REPO_FILES` / `DEFAULT_MAX_REPO_DISK_BYTES`) and each preview by `maxFileBytes`.
  */
 import { chmodSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -13,10 +15,6 @@ import {
   sanitizeGitMetadata,
 } from './github-repo-sync-git.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
-
-/** Schema previews indexed per repo; further schemas stay on the mount and are reported in `warnings`. */
-// kovo-cap: render:schema-spec-preview-window (skipped schemas remain on the mount; each skip is warned)
-const MAX_INDEXED_SCHEMA_FILES = 16
 
 export function walkClonedRepo(
   rootDir: string,
@@ -119,12 +117,6 @@ export function walkClonedRepo(
           warnings.push(`Skipped oversized lockfile ${relPath} (${lstat.size} bytes).`)
         }
       } else if (isOpenApi || isGraphql) {
-        if (schemaFiles.length >= MAX_INDEXED_SCHEMA_FILES) {
-          warnings.push(
-            `Skipped schema ${relPath}: ${MAX_INDEXED_SCHEMA_FILES}-file schema index cap reached.`,
-          )
-          continue
-        }
         if (lstat.size > maxFileBytes * 2) {
           warnings.push(`Skipped oversized schema ${relPath} (${lstat.size} bytes).`)
           continue
