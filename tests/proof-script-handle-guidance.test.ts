@@ -11,7 +11,10 @@ describe('proof-script handle guidance', () => {
     // One universal rule replaces the per-kind mint prose: handles go verbatim into the same target value slot
     // (never wrapped in delimiters or re-encoded) and every other byte stays identical across arms.
     const note = CODING_SWARM_PROOF_API_PREAMBLE
-    assert.match(note, /Send kovo\.mint values verbatim in the target slot \(never wrap or invent\s+them\)/)
+    assert.match(
+      note,
+      /Send kovo\.mint values verbatim in the target slot \(never wrap or invent\s+them\)/,
+    )
     assert.match(note, /keep other bytes identical across arms/)
   })
 

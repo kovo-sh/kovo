@@ -38,7 +38,8 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /\/kovo-shared\/kovo-sdk\/kovo\.d\.ts/)
     const dts = renderKovoSdkDts()
     for (const r of describeOracles()) {
-      if (r.note) assert.ok(dts.includes(r.note.split('\n')[0]!.slice(0, 60)), `${r.canonical} note`)
+      if (r.note)
+        assert.ok(dts.includes(r.note.split('\n')[0]!.slice(0, 60)), `${r.canonical} note`)
       for (const d of r.dialects) for (const k of d.mintKinds) assert.ok(dts.includes(k), k)
     }
   })

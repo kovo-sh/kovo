@@ -315,7 +315,8 @@ describe('BH28 sandbox ergonomics', () => {
     const members = /script notes: members=([\w,]+)/.exec(out.hint ?? '')?.[1]?.split(',') ?? []
     assert.ok(members.indexOf('note') >= 0, `runtime members: ${members.join(',')}`)
     // Every runtime member is named on the Script API member line (rendered from SDK_SURFACE_SPEC).
-    const documented = /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []
+    const documented =
+      /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []
     for (const m of members) assert.ok(documented.includes(m), `preamble documents kovo.${m}`)
   })
 })

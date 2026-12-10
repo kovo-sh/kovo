@@ -76,7 +76,10 @@ function roundState(exchanges: unknown[], canaries: unknown[] = []): RoundState 
 
 describe('worker --prove oracle menu is rendered from the host oracle manifest', () => {
   const prompt = codingSwarmProofApiPreamble('bash')
-  const menu = prompt.slice(prompt.indexOf('Oracles, name (aliases'), prompt.indexOf('Each script runs TWICE'))
+  const menu = prompt.slice(
+    prompt.indexOf('Oracles, name (aliases'),
+    prompt.indexOf('Each script runs TWICE'),
+  )
   const dts = renderKovoSdkDts()
 
   test('every routable name and dialect mode is advertised; route notes live in the generated kovo.d.ts', () => {
