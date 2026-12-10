@@ -5,13 +5,14 @@
  * real daemon processes.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url))
 const DAEMON = join(SCRIPTS, 'merge-queue-daemon.mjs')
@@ -139,12 +140,17 @@ test('--daemon wakes on a ticket appended after start, lands only it, and exits 
   const f = fixture(t)
   const heldBefore = f.held()
   // A huge interval: only the queue-file watcher can wake the consumer inside the test budget.
-  const d = spawn(process.execPath, [DAEMON, '--daemon', '--interval', '3600', '--json'], {
-    cwd: f.repo,
-    env: f.daemonEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  t.after(() => d.kill('SIGKILL'))
+  // Own process group, killed by t.after even if an assertion fails first.
+  const { child: d } = spawnDisposable(
+    t,
+    process.execPath,
+    [DAEMON, '--daemon', '--interval', '3600', '--json'],
+    {
+      cwd: f.repo,
+      env: f.daemonEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
   let out = ''
   let err = ''
   d.stdout.on('data', (c: Buffer) => (out += c))
