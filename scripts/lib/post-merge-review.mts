@@ -236,7 +236,10 @@ export async function runPostMergeReview(
       queueFile: range.queueFile,
     })
     if (!rv || !['PASS', 'BLOCK'].includes(String(rv.verdict)))
-      return fail(rv?.reason || `review verdict ${rv?.verdict ?? 'missing'}`, rv?.authMissing === true)
+      return fail(
+        rv?.reason || `review verdict ${rv?.verdict ?? 'missing'}`,
+        rv?.authMissing === true,
+      )
     const raw = (rv.findings ?? []).filter(f => SEVERITIES.includes(String(f.severity)))
     const owners = attribute(range, raw as Finding[])
     const ts = nowIso()

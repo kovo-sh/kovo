@@ -133,14 +133,21 @@ describe('post-merge review: typed auth_missing errors', () => {
       say: () => {},
     })
     await pmr.runPostMergeReview(env.range, {
-      review: async () => ({ verdict: 'DEGRADED_ASYNC', reason: 'reviewer timed out', authMissing: false }),
+      review: async () => ({
+        verdict: 'DEGRADED_ASYNC',
+        reason: 'reviewer timed out',
+        authMissing: false,
+      }),
       say: () => {},
     })
     const errs = records(env.stateDir).flatMap(r =>
       r.kind === 'review_error' ? [[r.errorClass, r.reason]] : [],
     )
     assert.deepEqual(errs, [
-      ['auth_missing', 'auth-missing: auth_missing: no authenticated reviewer (local: none; pool: 0 nodes)'],
+      [
+        'auth_missing',
+        'auth-missing: auth_missing: no authenticated reviewer (local: none; pool: 0 nodes)',
+      ],
       ['review_failed', 'reviewer timed out'],
     ])
   })
@@ -158,7 +165,11 @@ describe('post-merge review: typed auth_missing errors', () => {
       if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|KOVO_OPUS_REVIEW_CMD$)/.test(k))
         delete process.env[k]
     Object.assign(process.env, { HOME: home, KOVO_POOL_OFF: '1' })
-    assert.notEqual(pmr.reviewerAuthWarning(process.env), null, 'fixture env has no local credential')
+    assert.notEqual(
+      pmr.reviewerAuthWarning(process.env),
+      null,
+      'fixture env has no local credential',
+    )
     const spawned: string[][] = []
     const out = pmr.startPostMergeReview(env.range, {
       spawnChild: ((_c: string, args: string[]) => {
