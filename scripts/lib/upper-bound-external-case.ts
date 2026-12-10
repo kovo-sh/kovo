@@ -242,7 +242,9 @@ export const farmStateDir = (
   spec: Pick<UpperBoundCaseSpec, 'app' | 'variant'>,
 ): string => join(farmDir, 'state', spec.variant === 'clean' ? `${spec.app}-clean` : spec.app)
 
-export type ExternalOobRelayResolution = { readonly relay: FarmOobRelay | null } | { readonly skip: string }
+export type ExternalOobRelayResolution =
+  | { readonly relay: FarmOobRelay | null }
+  | { readonly skip: string }
 
 const isDir = (p: string): boolean => {
   try {

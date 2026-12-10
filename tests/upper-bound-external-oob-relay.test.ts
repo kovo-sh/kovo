@@ -186,7 +186,10 @@ function writePersonas(dir: string, twin: ResolvedUpperBoundTarget): string {
   return file
 }
 
-function runCli(t: TestContext, args: readonly string[]): Promise<{ code: number | null; stdout: string }> {
+function runCli(
+  t: TestContext,
+  args: readonly string[],
+): Promise<{ code: number | null; stdout: string }> {
   const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
   for (const k of ['KOVO_CANARY_HOST', 'KOVO_CANARY_PORT', 'KOVO_CANARY_PUBLIC_URL']) delete env[k]
   const { child } = spawnDisposable(t, process.execPath, [RUNNER, ...args], {
@@ -252,5 +255,9 @@ test('real process: --external-case + --farm-dir bridges the farm relay; a decla
       ['declared-vuln', 'skipped', 'oob_relay_unresolved'],
     ],
   )
-  assert.equal(existsSync(socketPath), false, 'the run bridged (then released) the farm relay socket')
+  assert.equal(
+    existsSync(socketPath),
+    false,
+    'the run bridged (then released) the farm relay socket',
+  )
 })
