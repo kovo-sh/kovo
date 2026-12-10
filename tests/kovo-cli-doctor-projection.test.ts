@@ -194,6 +194,33 @@ test('runData projection: merged chain duplicates never list on their own; rows 
   )
 })
 
+test('runData projection: the surviving chain row is the merged row its disposition describes', () => {
+  const chain = {
+    origin: ORIGIN,
+    title: 'Shared chain',
+    severity: 'high',
+    cwe: 'CWE-639',
+    findingKind: 'multi_step_chain',
+    reason: 'r',
+    remediation: 'r',
+  }
+  const raw = [
+    { ...chain, id: 'c-1', status: 'pending', evidenceIds: ['e-1'] },
+    { ...chain, id: 'c-2', status: 'confirmed', replaySpecId: 'rs-2', evidenceIds: ['e-2'] },
+  ] as unknown as Finding[]
+  const rows = attachFindingProjections(raw, {}, [])
+  const listed = rows.filter(fixPrompt.isListedFinding)
+  assert.equal(listed.length, 1)
+  const [row] = listed
+  assert.equal(row.projection.disposition, 'confirmed')
+  assert.equal(row.status, 'confirmed', 'a confirmed placement never ships a pending status field')
+  assert.equal(row.replaySpecId, 'rs-2')
+  assert.deepEqual([...row.evidenceIds].sort(), ['e-1', 'e-2'])
+  const runData = { replaySpecs: [{ id: 'rs-2', findingId: 'c-2', spec: { steps: [] } }] }
+  assert.equal(fixPrompt.summarizeFinding(row, runData, 'run-1').replayable, true)
+  assert.equal(rows.find(r => r.id === 'c-2')!.projection.excludedReason, 'merged_duplicate')
+})
+
 const projected = (f: Record<string, unknown>, disposition = 'confirmed') => ({
   ...f,
   projection: { disposition, effectiveSeverity: f.severity, excludedReason: null },
