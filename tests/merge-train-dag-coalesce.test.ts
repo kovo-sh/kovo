@@ -27,7 +27,8 @@ type DrainSummary = {
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-dag-train-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  // Landings start the detached post-merge review child, which can still be writing under state/ at teardown.
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }))
   const repo = join(root, 'repo')
   const state = join(root, 'state')
   mkdirSync(repo)
