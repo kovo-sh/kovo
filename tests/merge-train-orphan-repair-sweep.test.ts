@@ -176,7 +176,9 @@ describe('merge-train orphan repair sweep', () => {
   test('an unreadable live --dag manifest defers the whole sweep (fail closed)', () => {
     const s = injectedSweep({
       entries: [['maybe', 'GATE_FAILED']],
-      table: [{ pid: 13, argv: ['node', 'kovo-dispatch.mjs', '--dag', 'gone.json'], cwd: '/nonexistent' }],
+      table: [
+        { pid: 13, argv: ['node', 'kovo-dispatch.mjs', '--dag', 'gone.json'], cwd: '/nonexistent' },
+      ],
     })
     assert.equal(s.run().length, 0)
     assert.ok(s.says.some(l => l.includes('ORPHAN_REPAIR_DEFERRED')))
@@ -301,7 +303,8 @@ describe('merge-train orphan repair sweep', () => {
     assert.deepEqual(out.map((o: { stream: string }) => o.stream).sort(), ['kern', 'plain'])
     await waitFor(join(repo, '.dispatched', 'plain.json'))
     await waitFor(join(repo, '.dispatched', 'kern.json'))
-    const argsOf = (s: string) => JSON.parse(readFileSync(join(repo, '.dispatched', `${s}.json`), 'utf8'))
+    const argsOf = (s: string) =>
+      JSON.parse(readFileSync(join(repo, '.dispatched', `${s}.json`), 'utf8'))
     const kern = argsOf('kern')
     assert.ok(kern.includes('--allow-kernel') && kern.includes('--kernel-review'))
     assert.equal(kern[kern.indexOf('--model') + 1], 'opus')

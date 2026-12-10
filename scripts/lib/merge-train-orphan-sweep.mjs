@@ -14,7 +14,15 @@
  * bounds attempts to one per (branch, sha); a live dispatch is visible in the process table thereafter.
  */
 import { spawn } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readDispatchManifest } from './dispatch-title-why.mjs'
 import { acquireRepairClaim } from './kovo-dispatch-repair-claim.mts'
@@ -39,7 +47,9 @@ export function readProcessTable(procRoot = '/proc') {
   for (const name of readdirSync(procRoot)) {
     if (!/^\d+$/.test(name)) continue
     try {
-      const argv = readFileSync(join(procRoot, name, 'cmdline'), 'utf8').split('\0').filter(Boolean)
+      const argv = readFileSync(join(procRoot, name, 'cmdline'), 'utf8')
+        .split('\0')
+        .filter(Boolean)
       if (!argv.some(a => a.endsWith(DISPATCH_SCRIPT_NAME))) continue
       out.push({ pid: Number(name), argv, cwd: readlinkSync(join(procRoot, name, 'cwd')) })
     } catch (err) {
@@ -103,7 +113,10 @@ function logTail(logPath) {
 /** Repair brief for one orphaned failure record (status, reason, failing tests, conflict files, log tail). */
 export function buildOrphanRepairBrief(entry, { tail, kernelFiles }) {
   const summary = entry.failure?.summary || entry.reason || ''
-  const fp = repairFailureFingerprint({ detail: entry.status, merge: { line: summary, summary: tail } })
+  const fp = repairFailureFingerprint({
+    detail: entry.status,
+    merge: { line: summary, summary: tail },
+  })
   const list = (label, xs) => (xs.length ? [`${label}:`, ...xs.map(x => `- ${x}`), ''] : [])
   return [
     `# Orphan auto-repair: ${entry.branch} (stream ${entry.stream}) @ ${entry.sha}`,
@@ -170,7 +183,8 @@ function spawnDetachedDispatch({ repo, args, logFile }) {
 function markOrphanRepair(file, entry, at) {
   return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === entry.branch)
-    if (!e || e.sha !== entry.sha || e.state !== 'failed' || e.orphanRepairSha === e.sha) return false
+    if (!e || e.sha !== entry.sha || e.state !== 'failed' || e.orphanRepairSha === e.sha)
+      return false
     Object.assign(e, { orphanRepairAt: at, orphanRepairSha: e.sha })
     return true
   })
@@ -195,7 +209,9 @@ export function orphanCandidates(queue, { intervalMs, nowMs }) {
 export function sweepOrphanRepairs(deps) {
   const { repo, intervalMs, env = process.env, file = queuePath(env) } = deps
   if (!Number.isFinite(intervalMs) || intervalMs < 0)
-    throw new Error(`sweepOrphanRepairs: intervalMs must be a non-negative number (got ${intervalMs})`)
+    throw new Error(
+      `sweepOrphanRepairs: intervalMs must be a non-negative number (got ${intervalMs})`,
+    )
   const say = deps.say ?? (line => process.stderr.write(`${line}\n`))
   const nowMs = (deps.now ?? Date.now)()
   const queue = readQueue(file)
@@ -225,9 +241,19 @@ export function sweepOrphanRepairs(deps) {
       const stem = `${entry.stream}-${entry.sha.slice(0, 12)}`
       const promptFile = resolve(dir, `${stem}.md`)
       const tail = logTail(entry.logPath)
-      writeFileSync(promptFile, buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] }))
+      writeFileSync(
+        promptFile,
+        buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] }),
+      )
       args = orphanDispatchArgs({ stream: entry.stream, promptFile, kernel })
-      out.push({ stream: entry.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile })
+      out.push({
+        stream: entry.stream,
+        branch: entry.branch,
+        sha: entry.sha,
+        kernel,
+        args,
+        promptFile,
+      })
     } finally {
       claim.release() // before spawn: the dispatch takes the claim itself
     }
