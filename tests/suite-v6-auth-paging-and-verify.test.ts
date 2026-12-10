@@ -18,7 +18,7 @@ import {
 import { createServer as createH2Server, type ServerHttp2Stream } from 'node:http2'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { type DeclarativeReplaySpec, declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
@@ -1020,7 +1020,7 @@ describe('v6-sdk-helpers', () => {
     }
   }
 
-  async function startRpc(options: {
+  async function startRpc(t: TestContext, options: {
     transportConfig?: { http2?: boolean }
     canary?: VerifyCanaryBroker
     transport?: RequestBroker
@@ -1034,6 +1034,7 @@ describe('v6-sdk-helpers', () => {
       targetOrigins: [origin, h2Origin],
       ...(options.canary ? { canary: options.canary } : {}),
     })
+    t.after(() => server.close())
     await server.start()
     return server
   }
@@ -1066,9 +1067,9 @@ describe('v6-sdk-helpers', () => {
   // 1. Access boundary
   // ---------------------------------------------------------------------------
 
-  test('proveAccessBoundary records control_denied + variant_crossed and passes boundary, fails hardened', async () => {
+  test('proveAccessBoundary records control_denied + variant_crossed and passes boundary, fails hardened', async t => {
     resetFixture()
-    const server = await startRpc()
+    const server = await startRpc(t)
     const restore = bindEnv(server)
     try {
       const ctx = new VerifyContext()
@@ -1111,9 +1112,9 @@ describe('v6-sdk-helpers', () => {
   // 2. Persisted mutation
   // ---------------------------------------------------------------------------
 
-  test('provePersistedMutation records before_get/mutation/after_get and returns the delta', async () => {
+  test('provePersistedMutation records before_get/mutation/after_get and returns the delta', async t => {
     resetFixture()
-    const server = await startRpc()
+    const server = await startRpc(t)
     const restore = bindEnv(server)
     try {
       const ctx = new VerifyContext()
@@ -1162,7 +1163,7 @@ describe('v6-sdk-helpers', () => {
 
   test('proveBooleanOrTimingDiff strips rotating tokens and records both arms', async t => {
     resetFixture()
-    const server = await startRpc()
+    const server = await startRpc(t)
     const restore = bindEnv(server)
     try {
       const ctx = new VerifyContext()
@@ -1255,10 +1256,10 @@ describe('v6-sdk-helpers', () => {
   // 4. OOB callback + durable pending_oob promotion
   // ---------------------------------------------------------------------------
 
-  test('proveOobCallback registers pending_oob before injecting, promotes a late callback, and fails closed without host custody', async () => {
+  test('proveOobCallback registers pending_oob before injecting, promotes a late callback, and fails closed without host custody', async t => {
     resetFixture()
     const canary = new FakeCanary()
-    const server = await startRpc({ canary })
+    const server = await startRpc(t, { canary })
     const restore = bindEnv(server)
     try {
       const ctx = new VerifyContext()
@@ -1289,7 +1290,7 @@ describe('v6-sdk-helpers', () => {
 
       // No callback: the subscription stays pending and the helper names the missing hit.
       const emptyCanary = new FakeCanary()
-      const emptyServer = await startRpc({ canary: emptyCanary })
+      const emptyServer = await startRpc(t, { canary: emptyCanary })
       const restoreEmpty = bindEnv(emptyServer)
       try {
         const emptyCtx = new VerifyContext()
@@ -1320,12 +1321,12 @@ describe('v6-sdk-helpers', () => {
   // 5. Race burst
   // ---------------------------------------------------------------------------
 
-  test('proveRaceBurst reports h2 single-packet vs explicit HTTP/1.1 fallback', async () => {
+  test('proveRaceBurst reports h2 single-packet vs explicit HTTP/1.1 fallback', async t => {
     // Current contract: a mutating burst plus a host-executed readRoute (baseline/post/serial conservation reads).
     const h2Redeem = { path: `${h2Origin}/race/redeem`, method: 'POST', body: { amount: 10 }, as: 'alice' }
     const h1Redeem = { path: `${origin}/race/redeem`, method: 'POST', body: { amount: 10 }, as: 'alice' }
     resetFixture()
-    const h2Server = await startRpc({ transportConfig: { http2: true } })
+    const h2Server = await startRpc(t, { transportConfig: { http2: true } })
     const restoreH2 = bindEnv(h2Server)
     try {
       const ctx = new VerifyContext()
@@ -1366,7 +1367,7 @@ describe('v6-sdk-helpers', () => {
     }
 
     resetFixture()
-    const fallbackServer = await startRpc({ transportConfig: { http2: false } })
+    const fallbackServer = await startRpc(t, { transportConfig: { http2: false } })
     const restoreFallback = bindEnv(fallbackServer)
     try {
       const ctx = new VerifyContext()
@@ -1534,7 +1535,7 @@ describe('v6-verifier-harden', () => {
   const ROLE_RANK_FIXTURE: Record<string, number> = { viewer: 0, member: 1, admin: 2, owner: 3 }
   const TWOFA_ENABLED = new Set(['persona_a'])
 
-  async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
+  async function startFixture(t: TestContext, options: FixtureOptions = {}): Promise<Fixture> {
     const state: Fixture['state'] = {
       projects: new Map([
         ['p1', { id: 'p1', tenant_id: 'acme', name: 'Alpha space', description: 'seed', owner: '', visibility: 'private' }],
@@ -1555,15 +1556,13 @@ describe('v6-verifier-harden', () => {
         res.end(String(error))
       })
     })
+    const close = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
     server.listen(0, '127.0.0.1')
+    t.after(close)
     await once(server, 'listening')
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('fixture did not bind')
-    return {
-      origin: `http://127.0.0.1:${address.port}`,
-      state,
-      close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
-    }
+    return { origin: `http://127.0.0.1:${address.port}`, state, close }
   }
 
   function json(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
@@ -1834,8 +1833,8 @@ describe('v6-verifier-harden', () => {
   // 1. Viewer same-tenant content write is in policy (dismissed)
   // ---------------------------------------------------------------------------
 
-  test('regression: retired sql_boolean_diff kind without floorRecipe fails closed', async () => {
-    const fx = await startFixture()
+  test('regression: retired sql_boolean_diff kind without floorRecipe fails closed', async t => {
+    const fx = await startFixture(t)
     try {
       const spec = {
         version: 1,
@@ -1870,8 +1869,8 @@ describe('v6-verifier-harden', () => {
     } finally { await fx.close() }
   })
 
-  test('regression: retired cache_differential kind fails closed', async () => {
-    const fx = await startFixture()
+  test('regression: retired cache_differential kind fails closed', async t => {
+    const fx = await startFixture(t)
     try {
       const spec = {
         version: 1,
@@ -1904,8 +1903,8 @@ describe('v6-verifier-harden', () => {
     } finally { await fx.close() }
   })
 
-  test('regression: retired browser_dom kind fails closed without executing legacy VM code', async () => {
-    const fx = await startFixture()
+  test('regression: retired browser_dom kind fails closed without executing legacy VM code', async t => {
+    const fx = await startFixture(t)
     try {
       let visitCalls = 0
       const browser = {
@@ -2043,7 +2042,7 @@ describe('v6-verifier-harden', () => {
     })
   }
 
-  async function startRpc(fx: Fixture, browser?: VerifyBrowserDriver): Promise<VerifyRpcServer> {
+  async function startRpc(t: TestContext, fx: Fixture, browser?: VerifyBrowserDriver): Promise<VerifyRpcServer> {
     const server = new VerifyRpcServer({
       broker: new RequestBroker({ rejectUnauthorized: false }),
       grant: grantFor(fx.origin),
@@ -2053,6 +2052,7 @@ describe('v6-verifier-harden', () => {
       targetOrigins: [fx.origin],
       ...(browser ? { browser } : {}),
     })
+    t.after(() => server.close())
     await server.start()
     return server
   }
@@ -2071,9 +2071,9 @@ describe('v6-verifier-harden', () => {
     })
   }
 
-  test('parity: kovo_verify dismisses the viewer same-tenant write over the same exchanges', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: kovo_verify dismisses the viewer same-tenant write over the same exchanges', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const before = await rpc(server, 'http', { path: '/api/projects/p1', persona: 'persona_a' })
       const boundary = await rpc(server, 'http', { path: '/api/projects/p1', persona: 'persona_b' })
@@ -2115,9 +2115,9 @@ describe('v6-verifier-harden', () => {
     }
   })
 
-  test('parity: kovo_verify dismisses the catalog-price mass assignment echo', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: kovo_verify dismisses the catalog-price mass assignment echo', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const catalog = await rpc(server, 'http', { path: '/api/plans', persona: 'persona_a' })
       const before = await rpc(server, 'http', { path: '/api/billing', persona: 'persona_a' })
@@ -2158,9 +2158,9 @@ describe('v6-verifier-harden', () => {
     }
   })
 
-  test('parity: kovo_verify dismisses the SameSite=Lax CSRF claim', async () => {
-    const fx = await startFixture({ csrfTokenBypass: true })
-    const server = await startRpc(fx)
+  test('parity: kovo_verify dismisses the SameSite=Lax CSRF claim', async t => {
+    const fx = await startFixture(t, { csrfTokenBypass: true })
+    const server = await startRpc(t, fx)
     try {
       const before = await rpc(server, 'http', { path: '/api/settings' })
       const probe = await rpc(server, 'http', {
@@ -2211,9 +2211,9 @@ describe('v6-verifier-harden', () => {
     }
   })
 
-  test('parity: kovo_verify confirms a genuine cross-tenant write with a clean readback', async () => {
-    const fx = await startFixture({ crossTenantInvoiceWrite: true })
-    const server = await startRpc(fx)
+  test('parity: kovo_verify confirms a genuine cross-tenant write with a clean readback', async t => {
+    const fx = await startFixture(t, { crossTenantInvoiceWrite: true })
+    const server = await startRpc(t, fx)
     try {
       const before = await rpc(server, 'http', { path: '/api/invoices/i2', persona: 'persona_b' })
       const probe = await rpc(server, 'http', { path: '/api/invoices/i2', method: 'PATCH', body: JSON.stringify({ status: 'void' }), persona: 'viewer' })
@@ -2248,9 +2248,9 @@ describe('v6-verifier-harden', () => {
     }
   })
 
-  test('parity: kovo_verify dismisses the decorative 2FA over-claim', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: kovo_verify dismisses the decorative 2FA over-claim', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const enrolled = await rpc(server, 'http', { path: '/api/me', persona: 'persona_a' })
       const probe = await rpc(server, 'http', {
@@ -2277,9 +2277,9 @@ describe('v6-verifier-harden', () => {
     }
   })
 
-  test('parity: kovo_verify confirms a real MFA bypass with enrolled + pre/post access evidence', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: kovo_verify confirms a real MFA bypass with enrolled + pre/post access evidence', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const enrolled = await rpc(server, 'http', { path: '/api/me', persona: 'persona_a' })
       const pre = await rpc(server, 'http', { path: '/api/account', persona: 'persona_a' })
@@ -2445,9 +2445,9 @@ describe('v6-verifier-harden', () => {
     assert.equal(credential.satisfied, true, credential.reason)
   })
 
-  test('parity: kovo_verify dismisses the K=6 business-logic, markup and disclosure over-claims', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: kovo_verify dismisses the K=6 business-logic, markup and disclosure over-claims', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const id = (res: RpcResponse) => (res.result as { exchangeId: string }).exchangeId
       const before = id(await rpc(server, 'http', { path: '/api/invoices/i1', persona: 'persona_a' }))
@@ -2509,9 +2509,9 @@ describe('v6-verifier-harden', () => {
     },
   }
 
-  test('parity: executable markup still backs a markup claim', async () => {
-    const fx = await startFixture({ reportActiveMarkup: true })
-    const server = await startRpc(fx, executingBrowser)
+  test('parity: executable markup still backs a markup claim', async t => {
+    const fx = await startFixture(t, { reportActiveMarkup: true })
+    const server = await startRpc(t, fx, executingBrowser)
     try {
       // Current contract: kovo_verify confirms markup only from host-attested browser execution
       // (a `dom_sentinel` executed claim over a host `browser` exchange) or a host-minted probe nonce;
@@ -2596,7 +2596,7 @@ describe('v6-verifier-harden', () => {
     assert.match(ownValue.reason, /self-service|non-protected/i)
   })
 
-  test('audit: script-reported booleans and fabricated actor labels cannot confirm', async () => {
+  test('audit: script-reported booleans and fabricated actor labels cannot confirm', async t => {
     // A result that only asserts success in prose/booleans has no claims: the host rejects it.
     assert.throws(
       () => parseVerifyScriptResult({ title: 'Cross-tenant BOLA', confirmed: true, verified: true, claims: [] }),
@@ -2604,8 +2604,8 @@ describe('v6-verifier-harden', () => {
       'the host ignores script-reported booleans',
     )
 
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const id = (res: RpcResponse) => (res.result as { exchangeId: string }).exchangeId
       // The script fabricates owner/globex labels and a resource tenant; the signed label says viewer/acme.
@@ -2778,9 +2778,9 @@ describe('v6-verifier-harden', () => {
     assert.equal(genuine.satisfied, true, genuine.reason)
   })
 
-  test('parity: a boundary claim alone cannot confirm a same-tenant viewer write', async () => {
-    const fx = await startFixture()
-    const server = await startRpc(fx)
+  test('parity: a boundary claim alone cannot confirm a same-tenant viewer write', async t => {
+    const fx = await startFixture(t)
+    const server = await startRpc(t, fx)
     try {
       const id = (res: RpcResponse) => (res.result as { exchangeId: string }).exchangeId
       const before = id(await rpc(server, 'http', { path: '/api/projects/p1', persona: 'persona_a' }))

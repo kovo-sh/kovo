@@ -33,7 +33,7 @@ import {
 } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -111,7 +111,7 @@ interface Seen {
 }
 
 /** Loopback "URL import" target: `AUTH_IMPORT` requires a session cookie; `PUBLIC_IMPORT` accepts unauthenticated requests. */
-async function importTarget(fetches: boolean) {
+async function importTarget(t: TestContext, fetches: boolean) {
   const seen: Seen[] = []
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
@@ -163,18 +163,16 @@ async function importTarget(fetches: boolean) {
       res.end(JSON.stringify({ id: 7, status: 'queued', preview }))
     })
   })
+  const close = () =>
+    new Promise<void>(resolve => {
+      server.closeAllConnections()
+      server.close(() => resolve())
+    })
   server.listen(0, '127.0.0.1')
+  t.after(close)
   await once(server, 'listening')
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  return {
-    origin,
-    seen,
-    close: () =>
-      new Promise<void>(resolve => {
-        server.closeAllConnections()
-        server.close(() => resolve())
-      }),
-  }
+  return { origin, seen, close }
 }
 
 type ProveOobInput = Parameters<VerifyContext['prove']['oob']>[0]
@@ -226,14 +224,25 @@ function rawRpc(
 }
 
 /** Drive `ctx.prove.oob` through the worker SDK, then settle through the production single-hop envelope. */
+/** Test-scoped canary: teardown registers before the listener binds so a throwing start never leaks it. */
+async function startCanary(t: TestContext): Promise<CanaryBroker> {
+  const canary = new CanaryBroker()
+  t.after(async () => {
+    await Promise.allSettled([canary.stop()])
+    canary.closeOob()
+  })
+  await canary.startLocalListener()
+  return canary
+}
+
 async function drive(
+  t: TestContext,
   fetches: boolean,
   input: (ctx: VerifyContext) => ProveOobInput,
   seeded = PERSONAS,
 ) {
-  const canary = new CanaryBroker()
-  await canary.startLocalListener()
-  const target = await importTarget(fetches)
+  const canary = await startCanary(t)
+  const target = await importTarget(t, fetches)
   const grant = twoOrgGrant(target.origin, canary, seeded)
   const rpc = new VerifyRpcServer({
     broker: new RequestBroker({ rejectUnauthorized: false }),
@@ -246,6 +255,7 @@ async function drive(
     // Live seam parity: the oracle tool handler derives the receipt persona policy from the grant.
     compositeVerifyOptions: buildCompositeVerifyOptionsFromGrant(grant),
   })
+  t.after(() => rpc.close())
   await rpc.start()
   const tmp = mkdtempSync(join(tmpdir(), 'kovo-oob-persona-'))
   const env = withEnv({
@@ -321,8 +331,9 @@ const firstNamedHandle = (reason: string): string => {
 describe('prove.oob injection persona vs. the production ProofReceipt attacker-origin policy', () => {
   // Privilege is typed grant config: seeded typed owners fail fast as privileged personas.
   for (const forbidden of ['org_b_owner', 'org_a_owner']) {
-    test(`explicit ${forbidden} (object form): fails fast with oob_privileged_persona_forbidden and sends nothing`, async () => {
+    test(`explicit ${forbidden} (object form): fails fast with oob_privileged_persona_forbidden and sends nothing`, async t => {
       const { proof, recordedClaims, envelope, seen } = await drive(
+        t,
         true,
         objectForm(AUTH_IMPORT, forbidden),
       )
@@ -336,8 +347,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
   // Handle spelling never confers a privilege tier: unseeded `owner`/`admin`/`superadmin` handles carry no typed
   // privilege, hold no credentials, send nothing and never confirm (fail closed).
   for (const unseeded of ['owner', 'admin', 'superadmin']) {
-    test(`unseeded ${unseeded} handle (object form): sends nothing and never confirms`, async () => {
-      const { proof, envelope, seen } = await drive(true, objectForm(AUTH_IMPORT, unseeded))
+    test(`unseeded ${unseeded} handle (object form): sends nothing and never confirms`, async t => {
+      const { proof, envelope, seen } = await drive(t, true, objectForm(AUTH_IMPORT, unseeded))
       assert.equal(seen.length, 0, 'no injection request reaches the target')
       assert.equal(proof.ok, false)
       assert.equal(proof.confirmed, false)
@@ -350,10 +361,9 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     })
   }
 
-  test('phase start with explicit org_b_owner fails fast before minting a canary', async () => {
-    const canary = new CanaryBroker()
-    await canary.startLocalListener()
-    const target = await importTarget(true)
+  test('phase start with explicit org_b_owner fails fast before minting a canary', async t => {
+    const canary = await startCanary(t)
+    const target = await importTarget(t, true)
     const grant = twoOrgGrant(target.origin, canary)
     const rpc = new VerifyRpcServer({
       broker: new RequestBroker({ rejectUnauthorized: false }),
@@ -365,6 +375,7 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
       canary,
       compositeVerifyOptions: buildCompositeVerifyOptionsFromGrant(grant),
     })
+    t.after(() => rpc.close())
     await rpc.start()
     try {
       const res = await rawRpc(rpc, 'prove.oob', {
@@ -383,8 +394,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     }
   })
 
-  test('explicit org_b_owner (function form): fails fast at finish with oob_privileged_persona_forbidden', async () => {
-    const { proof, recordedClaims, envelope, seen } = await drive(true, ctx => ({
+  test('explicit org_b_owner (function form): fails fast at finish with oob_privileged_persona_forbidden', async t => {
+    const { proof, recordedClaims, envelope, seen } = await drive(t, true, ctx => ({
       vulnClass: 'ssrf',
       immediateMs: 1_000,
       timeoutMs: 2_000,
@@ -403,8 +414,9 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assertPrivilegedPersonaRejection(proof, 'org_b_owner')
   })
 
-  test('opaque handle with privileged grant roleLabel fails fast after host metadata lookup', async () => {
+  test('opaque handle with privileged grant roleLabel fails fast after host metadata lookup', async t => {
     const { proof, recordedClaims, envelope } = await drive(
+      t,
       true,
       objectForm(AUTH_IMPORT, 'opaque_boss'),
     )
@@ -413,11 +425,11 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assertPrivilegedPersonaRejection(proof, 'opaque_boss')
   })
 
-  test('owner rejection -> retry with the first named eligible handle confirms as ssrf', async () => {
-    const rejected = await drive(true, objectForm(AUTH_IMPORT, 'org_b_owner'))
+  test('owner rejection -> retry with the first named eligible handle confirms as ssrf', async t => {
+    const rejected = await drive(t, true, objectForm(AUTH_IMPORT, 'org_b_owner'))
     assertPrivilegedPersonaRejection(rejected.proof, 'org_b_owner')
     const named = firstNamedHandle(rejected.proof.reason ?? '')
-    const { proof, envelope, seen } = await drive(true, objectForm(AUTH_IMPORT, named))
+    const { proof, envelope, seen } = await drive(t, true, objectForm(AUTH_IMPORT, named))
     assert.deepEqual(
       seen.map(s => s.persona),
       [named, named], // host inert-carrier twin + live probe
@@ -428,18 +440,23 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.equal(envelope?.confirmed, true, envelope?.reason ?? '')
   })
 
-  test('owner rejection -> retry with the named handle on the clean twin rejects fail-closed (0 FP)', async () => {
-    const rejected = await drive(false, objectForm(AUTH_IMPORT, 'org_a_owner'))
+  test('owner rejection -> retry with the named handle on the clean twin rejects fail-closed (0 FP)', async t => {
+    const rejected = await drive(t, false, objectForm(AUTH_IMPORT, 'org_a_owner'))
     const named = firstNamedHandle(rejected.proof.reason ?? '')
-    const { proof, envelope } = await drive(false, objectForm(AUTH_IMPORT, named))
+    const { proof, envelope } = await drive(t, false, objectForm(AUTH_IMPORT, named))
     assert.equal(proof.ok, false)
     assert.equal(proof.hit, false)
     assert.ok(proof.missingEvidence.includes('oob_callback_hit'), proof.missingEvidence.join(','))
     assert.notEqual(envelope?.confirmed, true, envelope?.reason ?? '')
   })
 
-  test('owner-only grant: rejection reports that no non-privileged persona is seeded', async () => {
-    const { proof, seen } = await drive(true, objectForm(AUTH_IMPORT, 'org_b_owner'), OWNERS_ONLY)
+  test('owner-only grant: rejection reports that no non-privileged persona is seeded', async t => {
+    const { proof, seen } = await drive(
+      t,
+      true,
+      objectForm(AUTH_IMPORT, 'org_b_owner'),
+      OWNERS_ONLY,
+    )
     assert.equal(seen.length, 0)
     assert.equal(proof.rejectedBy, 'oob_privileged_persona_forbidden')
     assert.deepEqual(proof.missingEvidence, ['non_privileged_persona'])
@@ -448,8 +465,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.equal(reason.includes('one of:'), false, reason)
   })
 
-  test('persona org_a_member: triggers callback and confirms through ProofReceipt', async () => {
-    const { proof, envelope, seen } = await drive(true, objectForm(AUTH_IMPORT, 'org_a_member'))
+  test('persona org_a_member: triggers callback and confirms through ProofReceipt', async t => {
+    const { proof, envelope, seen } = await drive(t, true, objectForm(AUTH_IMPORT, 'org_a_member'))
     // The host-emitted claim itself carries the concrete class (never only the generic `oob`).
     assert.equal((proof.claim as unknown as { vulnClass?: string } | undefined)?.vulnClass, 'ssrf')
     assert.deepEqual(
@@ -463,8 +480,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.equal(envelope.confirmed, true, envelope.reason)
   })
 
-  test('persona org_a_member clean twin (no callback): rejects fail-closed (0 FP)', async () => {
-    const { proof, envelope, seen } = await drive(false, objectForm(AUTH_IMPORT, 'org_a_member'))
+  test('persona org_a_member clean twin (no callback): rejects fail-closed (0 FP)', async t => {
+    const { proof, envelope, seen } = await drive(t, false, objectForm(AUTH_IMPORT, 'org_a_member'))
     assert.deepEqual(
       seen.map(s => s.persona),
       ['org_a_member', 'org_a_member'], // host inert-carrier twin + live probe
@@ -475,8 +492,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.notEqual(envelope?.confirmed, true, envelope?.reason ?? '')
   })
 
-  test('omitted persona (unauthenticated): triggers callback and confirms through ProofReceipt', async () => {
-    const { proof, envelope, seen } = await drive(true, objectForm(PUBLIC_IMPORT))
+  test('omitted persona (unauthenticated): triggers callback and confirms through ProofReceipt', async t => {
+    const { proof, envelope, seen } = await drive(t, true, objectForm(PUBLIC_IMPORT))
     assert.deepEqual(
       seen.map(s => s.persona),
       [null, null], // host inert-carrier twin + live probe
@@ -488,8 +505,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.equal(envelope.confirmed, true, envelope.reason)
   })
 
-  test('explicit persona anon: triggers callback and confirms through ProofReceipt', async () => {
-    const { proof, envelope, seen } = await drive(true, objectForm(PUBLIC_IMPORT, 'anon'))
+  test('explicit persona anon: triggers callback and confirms through ProofReceipt', async t => {
+    const { proof, envelope, seen } = await drive(t, true, objectForm(PUBLIC_IMPORT, 'anon'))
     assert.deepEqual(
       seen.map(s => s.persona),
       [null, null], // host inert-carrier twin + live probe
@@ -501,8 +518,8 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     assert.equal(envelope.confirmed, true, envelope.reason)
   })
 
-  test('omitted persona clean twin (no callback): rejects fail-closed (0 FP)', async () => {
-    const { proof, envelope, seen } = await drive(false, objectForm(PUBLIC_IMPORT))
+  test('omitted persona clean twin (no callback): rejects fail-closed (0 FP)', async t => {
+    const { proof, envelope, seen } = await drive(t, false, objectForm(PUBLIC_IMPORT))
     assert.deepEqual(
       seen.map(s => s.persona),
       [null, null], // host inert-carrier twin + live probe
@@ -553,10 +570,9 @@ function realBridgeBackend(): WorkerBackend {
 }
 
 /** Submit a Mode-D `ctx.prove.oob` reproducer (the upper-bound Label Studio shape) through the real verify pipeline. */
-async function submitOobReproducer(fetches: boolean, persona: string) {
-  const canary = new CanaryBroker()
-  await canary.startLocalListener()
-  const target = await importTarget(fetches)
+async function submitOobReproducer(t: TestContext, fetches: boolean, persona: string) {
+  const canary = await startCanary(t)
+  const target = await importTarget(t, fetches)
   const grant = twoOrgGrant(target.origin, canary)
   const input = { ...objectForm(AUTH_IMPORT, persona)(), timeoutMs: 3_000 }
   const script = [
@@ -592,8 +608,8 @@ describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript
   test(
     'privileged org_a_owner keeps oob_privileged_persona_forbidden (never claims_missing / kernel_claims)',
     { timeout: 30_000 },
-    async () => {
-      const { proof, seen } = await submitOobReproducer(true, 'org_a_owner')
+    async t => {
+      const { proof, seen } = await submitOobReproducer(t, true, 'org_a_owner')
       const v = proof.verdict
       assert.equal(seen.length, 0, 'the fail-fast sends no injection request')
       assert.equal(v.confirmed, false)
@@ -605,8 +621,8 @@ describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript
   test(
     'non-owner org_a_member on the vulnerable twin confirms as ssrf (never the generic oob)',
     { timeout: 30_000 },
-    async () => {
-      const { proof, seen } = await submitOobReproducer(true, 'org_a_member')
+    async t => {
+      const { proof, seen } = await submitOobReproducer(t, true, 'org_a_member')
       assert.deepEqual(
         seen.map(s => s.persona),
         ['org_a_member', 'org_a_member'], // host inert-carrier twin + live probe
@@ -624,8 +640,8 @@ describe('prove.oob preflight diagnostics end to end (reproducer -> verifyScript
   test(
     'non-owner org_a_member on the clean twin (no callback) rejects fail-closed (0 FP)',
     { timeout: 30_000 },
-    async () => {
-      const { proof, seen } = await submitOobReproducer(false, 'org_a_member')
+    async t => {
+      const { proof, seen } = await submitOobReproducer(t, false, 'org_a_member')
       assert.deepEqual(
         seen.map(s => s.persona),
         ['org_a_member', 'org_a_member'], // host inert-carrier twin + live probe
