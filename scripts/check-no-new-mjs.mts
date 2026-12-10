@@ -89,10 +89,7 @@ export function buildMjsBaseline(files: readonly string[]): MjsBaseline {
   }
 }
 
-export function runCheckNoNewMjs(opts: {
-  rootDir: string
-  updateBaseline?: boolean
-}): MjsReport {
+export function runCheckNoNewMjs(opts: { rootDir: string; updateBaseline?: boolean }): MjsReport {
   const rootDir = resolve(opts.rootDir)
   const baselinePath = resolve(rootDir, DEFAULT_BASELINE)
   const current = listScriptsMjs(rootDir)

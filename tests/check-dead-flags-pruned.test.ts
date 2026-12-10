@@ -51,12 +51,19 @@ const RETIRED: ReadonlyArray<readonly [string, readonly string[]]> = [
 for (const [script, args] of RETIRED) {
   test(`${script} rejects retired ${args[0]} as a usage error`, () => {
     const res = run(script, args)
-    assert.equal(res.status, 2, `${script} ${args.join(' ')} → exit ${res.status}\n${res.stdout}\n${res.stderr}`)
+    assert.equal(
+      res.status,
+      2,
+      `${script} ${args.join(' ')} → exit ${res.status}\n${res.stdout}\n${res.stderr}`,
+    )
   })
 }
 
 test('check-test-signal.ts rejects retired --only / --concurrency before spawning any exhibit', () => {
-  for (const args of [['--only', 'x'], ['--concurrency', '2']]) {
+  for (const args of [
+    ['--only', 'x'],
+    ['--concurrency', '2'],
+  ]) {
     const res = run('check-test-signal.ts', args)
     assert.notEqual(res.status, 0, `check-test-signal ${args.join(' ')} must not pass`)
     assert.match(res.stderr, /unknown argument '--(only|concurrency)'/)
@@ -70,7 +77,12 @@ test('check-function-growth.ts warn-only CLI still reports a verdict on a scratc
     writeFileSync(join(root, 'src/server/a.ts'), 'export function a(): number {\n  return 1\n}\n')
     const res = run('check-function-growth.ts', ['--root', root, '--json'], root)
     assert.equal(res.status, 0, res.stderr)
-    const report = JSON.parse(res.stdout) as { ok: boolean; strict: boolean; filesScanned: number; tighten?: unknown }
+    const report = JSON.parse(res.stdout) as {
+      ok: boolean
+      strict: boolean
+      filesScanned: number
+      tighten?: unknown
+    }
     assert.equal(report.ok, true)
     assert.equal(report.strict, false)
     assert.equal(report.filesScanned, 1)

@@ -167,7 +167,9 @@ async function legacyViolations(root, base, o, legacy) {
     if (long.length === 0) continue
     // The text the added-line numbers refer to: working tree or HEAD blob.
     const text =
-      o.mode === 'working' ? readFileSync(join(root, f.path), 'utf8') : git(root, ['show', `HEAD:${f.path}`])
+      o.mode === 'working'
+        ? readFileSync(join(root, f.path), 'utf8')
+        : git(root, ['show', `HEAD:${f.path}`])
     // A long line is a move (exempt) only if it occurs no more often now than on base.
     const keys = new Set(long.map(l => l.text.trim()))
     const count = (src, m = new Map()) => {
