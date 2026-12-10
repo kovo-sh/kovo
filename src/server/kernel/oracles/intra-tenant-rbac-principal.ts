@@ -2,10 +2,9 @@
  * C49 intra-tenant RBAC principal-identity and guarded-`401` witness helpers for the dynamic premises: pure, sync,
  * deterministic, zero-regex, fail-closed. No I/O, clocks, randomness, or module-level mutable state.
  */
-import { AUTH_HDR_KEYS } from '../fact-graph/builder.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { nonCredHeadersMatch } from '../support/request-credentials.ts'
+import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { foldOutcome, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import { credKey } from './intra-tenant-rbac-helpers.ts'
 import { normStr } from './tenancy-visibility.ts'
@@ -99,11 +98,15 @@ export const isWire401Denial = (f: FactExchange): boolean => {
   )
 }
 
+/**
+ * Carrier kind over the exchange's own principal-credential headers (`credentialHeaderEntries`: canonical vocabulary plus
+ * that exchange's broker-attested custody names). An unattested custom header is never a carrier; no carrier => `''`.
+ */
 function authCarrierKind(f: FactExchange): string {
   const parts: string[] = []
-  for (const [k, raw] of Object.entries(f.requestHeaders)) {
-    const v = raw.trim()
-    if (!AUTH_HDR_KEYS.has(k) || !v) continue
+  for (const [rawName, rawValue] of credentialHeaderEntries(f)) {
+    const k = rawName.trim().toLowerCase(),
+      v = rawValue.trim()
     if (k === 'cookie') {
       const names = new Set<string>()
       for (const c of v.split(';')) {

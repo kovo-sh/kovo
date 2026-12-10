@@ -5,7 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { extractPrincipalSelfIds } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  extractPrincipalSelfIds,
+  sameAuthCarrierKind,
+} from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -334,4 +339,66 @@ test('@kernel principal self-ID extraction: subject keys, envelopes, and tenant-
   // Non-canonical / camelCase tenant FKs keep the existing foreign-FK veto.
   assert.deepEqual(ids({ id: 'mbr_7', email: 'a@x', orgId: TENANT }), [])
   assert.deepEqual(ids({ id: 'u1', email: 'a@x', project_id: TENANT }), [])
+})
+
+/** Two fact exchanges built by the kernel fact-graph builder with per-exchange broker attestation. */
+function carrierPair(
+  aHeaders: Record<string, string>,
+  bHeaders: Record<string, string>,
+  aAttested: readonly string[] | null,
+  bAttested: readonly string[] | null,
+): readonly [FactExchange, FactExchange] {
+  const [a, b] = buildEvidenceFactGraph({
+    exchanges: [
+      { h: aHeaders, at: aAttested, actor: 'owner' },
+      { h: bHeaders, at: bAttested, actor: 'member' },
+    ].map((x, i) => ({
+      exchangeId: `ex${i}`,
+      seq: i + 1,
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: '/api/v1/projects/p_owner_99',
+      actorPersona: `${TENANT}:${x.actor}`,
+      requestHeaders: x.h,
+      attestedAuthHeaders: x.at,
+    })),
+  }).exchanges
+  return [a!, b!]
+}
+
+test('@kernel c49_fp_401_unattested_custom_carrier: carrier kind uses the per-exchange attested credential predicate', () => {
+  // A custom token header the broker never attested is not a carrier: no carrier => never the same carrier kind.
+  const [ua, ub] = carrierPair({ apikey: 'tok-own' }, { apikey: 'tok-mem' }, null, [])
+  assert.equal(sameAuthCarrierKind(ua, ub), false, 'unattested custom header must not be a carrier')
+  // Attested on one side only: carrier kinds differ.
+  const [oa, ob] = carrierPair({ apikey: 'tok-own' }, { apikey: 'tok-mem' }, ['apikey'], null)
+  assert.equal(sameAuthCarrierKind(oa, ob), false, 'one-sided attestation must not match')
+  // Clean twin: the broker attested the custom header on both exchanges.
+  const [aa, ab] = carrierPair({ apikey: 'tok-own' }, { apikey: 'tok-mem' }, ['apikey'], ['APIKey'])
+  assert.equal(sameAuthCarrierKind(aa, ab), true, 'attested custom header is a carrier')
+  // A shaping header smuggled into an attestation never becomes a carrier.
+  const [sa, sb] = carrierPair(
+    { 'x-tenant-id': 'a' },
+    { 'x-tenant-id': 'b' },
+    ['x-tenant-id'],
+    ['x-tenant-id'],
+  )
+  assert.equal(sameAuthCarrierKind(sa, sb), false, 'shaping header must never be a carrier')
+  // Canonical vocabulary keeps the cookie-name and Authorization-scheme kind derivation.
+  const [ca, cb] = carrierPair(
+    { cookie: 'sid=a; theme=x' },
+    { cookie: 'theme=y;sid=b' },
+    null,
+    null,
+  )
+  assert.equal(sameAuthCarrierKind(ca, cb), true, 'same cookie names share a carrier kind')
+  const [na, nb] = carrierPair({ cookie: 'sid=a' }, { cookie: 'session=b' }, null, null)
+  assert.equal(sameAuthCarrierKind(na, nb), false, 'different cookie names differ')
+  const [ba, bb] = carrierPair(
+    { authorization: 'Bearer x' },
+    { authorization: 'Basic eA==' },
+    null,
+    null,
+  )
+  assert.equal(sameAuthCarrierKind(ba, bb), false, 'different Authorization schemes differ')
 })
