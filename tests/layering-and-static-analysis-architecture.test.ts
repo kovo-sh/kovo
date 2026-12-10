@@ -698,6 +698,8 @@ describe('acyclic store graph and leaf module isolation', () => {
       // policy.ts is a facade over its pure, leaf-only `policy-*.ts` sub-modules.
       'server/approval-pattern.ts': [
         'domain/approval.ts',
+        // Pure lease body walk leaf (DA R2 L01 P0-1): owns its scan ceilings, imports only policy.ts.
+        'server/core/scope/lease-body-walk.ts',
         'server/core/scope/policy.ts',
         'server/core/scope/policy-graphql.ts',
         'server/core/scope/policy-manifest.ts',

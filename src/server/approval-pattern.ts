@@ -27,10 +27,8 @@ import {
   parseStrictJsonObject,
 } from './core/scope/policy.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
-import { scanLeaseBody } from './core/scope/lease-body-walk.ts'
+import { LEASE_BODY_SCAN_MAX_CHARS, scanLeaseBody } from './core/scope/lease-body-walk.ts'
 import type { LeaseBodyScanResult } from './core/scope/lease-body-walk.ts'
-import { LEASE_BODY_SCAN_MAX_CHARS } from './run-safety-budgets.ts'
-import { assertNever } from '../shared/run-status.ts'
 
 export {
   HOST_NONDESTRUCTIVE_LEASE_METHOD,
@@ -613,8 +611,10 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
         code: 'body_unscannable',
         reason: `Ambiguous or unscannable request bodies are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
       }
-    default:
-      return assertNever(bodyScan)
+    default: {
+      const unhandled: never = bodyScan
+      throw new Error(`Unhandled lease body scan result: ${JSON.stringify(unhandled)}`)
+    }
   }
 
   return { eligible: true }

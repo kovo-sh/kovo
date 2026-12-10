@@ -438,12 +438,14 @@ export const APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS = 1200
 export const APPROVAL_JUDGE_HEADER_MAX_ENTRIES = 32
 export const APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS = 200
 /**
- * Durable approval-lease body scan ceilings (`approval-lease-body-scan.ts`). A body past any ceiling is classified
- * `unscannable` and fails closed (never lease-authorized), so the bound can never become a fail-open bypass.
+ * Durable approval-lease body scan ceilings, defined in the pure `core/scope/lease-body-walk.ts` leaf (arch-p1 closure
+ * pin). A body past any ceiling is classified `unscannable` and fails closed, so the bound can never become a bypass.
  */
-export const LEASE_BODY_SCAN_MAX_CHARS = 64 * 1024
-export const LEASE_BODY_SCAN_MAX_DEPTH = 16 // kovo-cap: physical: JSON recursion depth for the lease body walk
-export const LEASE_BODY_SCAN_MAX_STEPS = 512 // kovo-cap: physical: JSON node visits for the lease body walk
+export {
+  LEASE_BODY_SCAN_MAX_CHARS,
+  LEASE_BODY_SCAN_MAX_DEPTH,
+  LEASE_BODY_SCAN_MAX_STEPS,
+} from './core/scope/lease-body-walk.ts'
 
 /**
  * Provider-stall deadline credit ceiling: total wall clock (ms) one run may win back for provider attempts discarded on
