@@ -421,6 +421,12 @@ async function runRemoteCommand({
   const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, { ...sshIo, say, graceMs: deps.rescueGraceMs })
   const unlisten = rescue.listen(deps.signalTarget)
   let cleanRemoteTmp = true // owned locally until the exec script (and its EXIT trap) launches
+  // Every pre-stream exit goes through this gate: a caller's group SIGTERM / SIGINT also kills our scp / git children,
+  // and that failure must fail closed as `cancelled` (130 / 143), never as a `fallbackLocal` re-run of the job.
+  const preStream = res => (rescue.signal ? {
+    ok: false, fallbackLocal: false, reason: 'cancelled', error: rescue.signal,
+    exitCode: REMOTE_RESCUE_KIT.exitCode(0, rescue.signal, REMOTE_UNREACHABLE_EXIT_CODE),
+  } : res)
   const scpTo = async (localPath, remoteName) => {
     const dest = `${host}:${preflight.remoteTmp}/${remoteName}`
     const r = await execCmd(scpBin, ['-q', ...sshConnectArgs(sshTimeoutMs), '--', localPath, dest], { env })
@@ -430,31 +436,31 @@ async function runRemoteCommand({
   try {
     const shipped = await shipBundleIfNeeded({ host, repoDir, sha: headSha, preflight, runId, localTmp, connectSec, scpBin, execCmd, env })
     if (shipped.error) {
-      return {
+      return preStream({
         ok: false,
         exitCode: shipped.error === 'scp_failed' ? REMOTE_UNREACHABLE_EXIT_CODE : 1,
         fallbackLocal: shipped.error === 'scp_failed',
         reason: shipped.error,
         error: shipped.detail,
-      }
+      })
     }
 
     let hasDirtyPatch = false
     if (shipDirty) {
       const dirty = await computeDirtyPatch(repoDir, localTmp, { env, execCmd })
       if (dirty.error) {
-        return { ok: false, exitCode: 1, fallbackLocal: false, reason: 'dirty_patch_failed', error: dirty.error }
+        return preStream({ ok: false, exitCode: 1, fallbackLocal: false, reason: 'dirty_patch_failed', error: dirty.error })
       }
       if (dirty.hasPatch && dirty.patchPath) {
         const failed = await scpTo(dirty.patchPath, 'dirty.patch')
-        if (failed) return failed
+        if (failed) return preStream(failed)
         hasDirtyPatch = true
       }
     }
 
     for (const ef of extraFiles) {
       const failed = await scpTo(ef.localPath, ef.remoteName)
-      if (failed) return failed
+      if (failed) return preStream(failed)
     }
 
     const commandShell = formatCommandForShell(commandArgs)
@@ -479,10 +485,7 @@ async function runRemoteCommand({
       mirror,
       layout: target.layout,
     })
-    if (rescue.signal) {
-      const exitCode = REMOTE_RESCUE_KIT.exitCode(0, rescue.signal, REMOTE_UNREACHABLE_EXIT_CODE)
-      return { ok: false, exitCode, fallbackLocal: false, reason: 'cancelled', error: rescue.signal }
-    }
+    if (rescue.signal) return preStream(null)
     cleanRemoteTmp = false
     const runRes = await streamCmd(sshBin, [...sshConnectArgs(sshTimeoutMs), '--', host, script], {
       env,
@@ -517,6 +520,9 @@ async function runRemoteCommand({
       fallbackLocal: false,
       ...(exitCode === 0 ? {} : { error: runRes.error ?? rescue.signal }),
     }
+  } catch (err) {
+    if (cleanRemoteTmp && rescue.signal) return preStream(null) // a pre-stream throw caused by the cancel
+    throw err
   } finally {
     unlisten()
     if (cleanRemoteTmp) await removeRemoteTmp({ ...sshIo, remoteTmp: preflight.remoteTmp })
