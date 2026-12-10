@@ -563,6 +563,9 @@
     "c47-fp-tenancy-cross-worker-delete-cascade"
   ],
   "tenancy_canary/intervening_share_or_grant": [
+    "c47-fp08-fnfix-review1-cross-timeline-seq-inversion",
+    "c47-fp08-fnfix-review1-equal-seq-issuer-redemption",
+    "c47-fp08-fnfix-review1-same-run-issuer-precedes-redemption",
     "c47-fp08-principal_b-share-token",
     "c47-fp08-review-bound-cookie-handle-html-issuer",
     "c47-fp08-review2-location-header-issuer",

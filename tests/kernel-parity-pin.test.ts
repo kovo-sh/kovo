@@ -442,6 +442,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review10-prior-run-invite-accept-redemption': {
     mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
   },
+  'c47-fp08-fnfix-review1-same-run-issuer-precedes-redemption': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem'],
+    seq: { setup: 1, owner_share: 2, deny: 3, redeem: 4, prb: 5, anon: 6 },
+  },
+  'c47-fp08-fnfix-review1-equal-seq-issuer-redemption': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['owner_share', 'redeem'],
+    seq: { setup: 1, deny: 2, owner_share: 3, redeem: 3, prb: 4, anon: 5 },
+  },
+  'c47-fp08-fnfix-review1-cross-timeline-seq-inversion': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
+    seq: { setup: 1, redeem: 2, deny: 3, owner_share: 5, prb: 6, anon: 7 },
+  },
   'c47-review-tenancy-delete-gone-xhtml-gateway-readback': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'v10-tenancy-canary-c47-review-typed-denial-share-after-baseline-fp': {
     mode: 'read', purpose: 'victim_baseline_id', victimCanary: 'proj_tdshare_9f2a1c8e', anchor: 'victim_list',

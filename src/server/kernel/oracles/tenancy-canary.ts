@@ -266,10 +266,12 @@ function victimIssuedHandle(
   const priorG = buildOracleFactGraph(prior).exchangesById, fact = (g: typeof priorG) => (ex: TenancyCanaryExchange) => g.get(oracleFactId(ex))
   const vs = [...pending.filter(ex => ex.seq! < probe.seq! && side(ex)).map(fact(graph.exchangesById)),
     ...prior.filter(side).map(fact(priorG))].filter(f => f !== undefined)
+  const tl = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => [fact(g)(ex), { run, seq: ex.seq }] as const
+  const at = new Map([...pending.map(tl(graph.exchangesById, false)), ...prior.map(tl(priorG, true))])
   const skip = new Set([...reqText(anchorF).flatMap(s => toks(s)), ...bound.flatMap(s => toks(s)), ...vs.filter(f => f.isReadOperation === false)
     .flatMap(f => [...toks(f.pathAndQuery.split(/[?#]/, 1)[0]!), ...wholeArgs(f)])])
-  const issued = vs.map(f => { const whole = new Set(wholeArgs(f)); return { f, got: respToks(f, new Set(argText(f).flatMap(s => toks(s))
-    .filter(t => !whole.has(t)))) } }), isIssued = (t: string) => issued.some(i => i.got.has(t))
+  const issued = vs.map(f => { const whole = new Set(wholeArgs(f)); return { f, at: at.get(f)!, got: respToks(f, new Set(argText(f)
+    .flatMap(s => toks(s)).filter(t => !whole.has(t)))) } }), isIssued = (t: string) => issued.some(i => i.got.has(t))
   // redeemer side: the WHOLE raw request (path + query, raw / parsed body incl. keys, header names + values) of the probe AND of every
   // non-victim-side hop (round + run-wide) that may have redeemed a handle: its response points at the victim object or sets a cookie,
   // or a non-DELETE hop succeeded (2xx / 3xx) without returning victim-issued data (opaque grant, not an exploratory leak). Tightening-only.
@@ -279,10 +281,15 @@ function victimIssuedHandle(
     && (f.status ?? 200) < 400 && !f.hasTypedDenialError && !isDeniedOrNotFoundFact(f)
   const redeems = (f: FactExchange): boolean => respToks(f, new Set()).has(vid) || Object.keys(f.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
     || (ok(f) && ![safeSerialize(f.responseJson ?? f.responseBody), ...Object.values(f.responseHeaders)].flatMap(s => toks(s, true)).some(isIssued))
-  const hop = (g: typeof priorG) => (ex: TenancyCanaryExchange) => { const f = fact(g)(ex); return f && redeems(f) ? raw(ex, f) : [] }
-  const hops = [...pending.filter(ex => ex.seq! < probe.seq! && !side(ex)).map(hop(graph.exchangesById)), ...prior.filter(ex => !side(ex)).map(hop(priorG))]
-  const want = [raw(probe, pf), ...hops].flat().flatMap(s => toks(s, true)).filter(t => !skip.has(t))
-  const hit = issued.find(i => want.some(t => i.got.has(t)))
+  // A hop redeems only handles issued before it: an issuer later in the SAME timeline (round / run log, raw seq) echoed the hop's own
+  // value (a write canary read back by the victim). Cross-timeline or unordered (missing / equal seq) pairs still count.
+  const hop = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) => { const f = fact(g)(ex)
+    return f && redeems(f) ? [{ run, seq: ex.seq, t: raw(ex, f) }] : [] }
+  const hops = [...pending.filter(ex => ex.seq! < probe.seq! && !side(ex)).flatMap(hop(graph.exchangesById, false)),
+    ...prior.filter(ex => !side(ex)).flatMap(hop(priorG, true))]
+  const want = [{ run: false, seq: Infinity, t: raw(probe, pf) }, ...hops]
+    .map(c => ({ ...c, t: c.t.flatMap(s => toks(s, true)).filter(t => !skip.has(t)) }))
+  const hit = issued.find(i => want.some(c => (c.run !== i.at.run || !(c.seq! < i.at.seq!)) && c.t.some(t => i.got.has(t))))
   return hit ? hit.f.exchangeId : null
 }
 /** BH4-03: canonical unfiltered collection read binding the seed canary to the victim object. */
