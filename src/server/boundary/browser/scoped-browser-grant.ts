@@ -6,6 +6,7 @@
  */
 import { availableParallelism } from 'node:os'
 
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
   KovoScanRuntime,
@@ -41,6 +42,10 @@ export interface ScopedBrowserVisitOptions extends RuntimeBrowserVisitOptions {
   readonly attestationNonce?: string
 }
 
+/**
+ * `persona` is a configured run persona handle or an unauthenticated alias (`canonicalPersonaId` -> `anonymous`); the
+ * latter drives the visit with NO persona, so zero credentials attach. It still labels archived script chunks.
+ */
 export interface ScopedBrowserRuntime {
   visitPage(
     persona: string,
@@ -263,7 +268,14 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     const attestationNonce = visitAttestationNonce(opts)
     const signals = [opts.signal, opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined]
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => s !== undefined))
-    const scope = { allowedOrigins: [...allowed], scopePolicy: base.scopePolicy, persona }
+    // The unauthenticated persona has no vault entry: it must reach the visit as NO persona (zero credentials, `kovo.http`
+    // parity), never as a handle the WireTap would hand the broker to resolve (BrokerDenied aborts every request).
+    const credentialed = canonicalPersonaId(persona) === ANONYMOUS_PERSONA ? null : persona
+    const scope = {
+      allowedOrigins: [...allowed],
+      scopePolicy: base.scopePolicy,
+      ...(credentialed !== null ? { persona: credentialed } : {}),
+    }
     const scratch = opts.scratch
       ? openBrowserScratchVisit(opts.scratch, { scrub, onCounter: opts.scratch.onCounter })
       : null
@@ -277,7 +289,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           origin: url.origin,
           // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
           pathAndQuery: `${url.pathname}${url.search}${url.hash}`,
-          persona,
+          ...(credentialed !== null ? { persona: credentialed } : {}),
           ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),

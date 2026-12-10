@@ -317,8 +317,8 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
 
   /**
    * `kovo.http` parity (`dispatchPersonaOf`): a configured round persona passes as-is, an explicit unauthenticated
-   * alias canonicalises to {@link ANONYMOUS_PERSONA} (no vault entry => the browser grant attaches zero credentials),
-   * and any other handle fails closed before a lease opens.
+   * alias canonicalises to {@link ANONYMOUS_PERSONA} (the grant binding drives it with NO persona, so zero credentials
+   * attach and the broker never resolves it), and any other handle fails closed before a lease opens.
    */
   const drivablePersona = (persona: unknown, usage: string): string => {
     if (typeof persona === 'string') {
