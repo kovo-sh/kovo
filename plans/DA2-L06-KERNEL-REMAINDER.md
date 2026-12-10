@@ -24,3 +24,18 @@
 | -------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | DA2-L06-R305-1 | tenancy peer-isolation baseline          | The P1-7 nested walk also counted every deep array as listed rows, so an auxiliary facet array (depth 3) out-counted a root `total` and a truncated baseline confirmed (base rejected it). | A `total` is compared only against depth<=1 row arrays plus its own sibling arrays; pinned by `v10-tenancy-canary-r305-peer-baseline-nested-aux-array-masks-total-fp`. |
 | DA2-L06-R305-2 | signed-URL `unauth_write_mint` Variant B | P1-10 collapsed probe headers into a Map after case-folding, so a case-variant duplicate key could hide a probe-only credential value behind a control-matching empty value.               | Probe header pairs are iterated un-collapsed against the control map.                                                                                                  |
+
+## Independent R3-05 review (second pass)
+
+Verdict: every kernel change is tightening-only (no new accept path); pinned by
+`v10-tenancy-canary-r305b-peer-baseline-deep-totalcount-sibling-rows-fp` (a depth-2 `totalCount` above its sibling rows, with
+no has-more flag and a longer non-sibling facet array, rejects; main confirmed it; the totalCount-1 twin confirms).
+
+Open residuals (pre-existing on main, not widened by this diff):
+
+- Peer baseline `total` vs listed rows still takes the max over candidate arrays, so an auxiliary array that is a sibling of the
+  total (or at depth <= 1) and at least as long as the total masks a truncated page.
+- Root-array baselines (tRPC batch envelopes, REST lists paginated only via `X-Total-Count`-style headers) are never read for
+  truncation; only `Link: rel=next` is.
+- Signed-URL `unauth_write_mint` parity is probe-subset-of-control only: a control-only non-transport header (the pinned
+  "omission fail-open" TP shape) can also be an optional-auth decoy (an invalid key earning the 401 on a public endpoint).
