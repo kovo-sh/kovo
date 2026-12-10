@@ -227,7 +227,7 @@ function extractGuess(
 function checkFields(
   burst: readonly Fields[],
   ctrl: Fields,
-  custody: ObservedAuthCustodyFacts | null,
+  custody: ObservedAuthCustodyFacts,
 ): { varying: string[] } | ReturnType<typeof mit> {
   const names = [...new Set(burst.flatMap(f => [...f.keys()]))].sort(),
     varying: string[] = []
@@ -237,7 +237,7 @@ function checkFields(
       'valid_control_same_guess_fields',
       'Control fields differ.',
     )
-  const digests = new Set(custody?.attestedPrincipalValues)
+  const digests = new Set(custody.attestedPrincipalValues)
   let principalFixed = false
   for (const n of names) {
     const vals = burst.map(f => f.get(n)),
@@ -504,12 +504,12 @@ function controlLiveness(
   target: { origin: string; method: string; path: string },
   rows: readonly ResponseRow[],
   documents: readonly unknown[],
-  custody: ObservedAuthCustodyFacts | null,
+  custody: ObservedAuthCustodyFacts,
 ): boolean {
   const ctrl = control.ex
   const routeKey = (route: typeof target) =>
     JSON.stringify([route.origin, route.method, route.path])
-  if (!custody?.verifiedLoginTargets.some(route => routeKey(route) === routeKey(target)))
+  if (!custody.verifiedLoginTargets.some(route => routeKey(route) === routeKey(target)))
     return false
   const document = responseDocument(ctrl),
     envelope = leafPaths(documents[0])
@@ -758,17 +758,15 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       'homogeneous_burst_responses',
       'Burst response shifted.',
     )
-  const custody = input.authCustody ?? null
   const ctrlMit = detectMitigation(ctrl)
   if (ctrlMit)
     return rej('valid_control_failed', 'succeeding_post_burst_valid_control', ctrlMit.reason, {
       status: ctrl.status,
     })
-  const fieldCheck = checkFields(
-    orderedBurst.map(b => b.fields),
-    ctrlFields,
-    custody,
-  )
+  const custody = input.authCustody // unbound => missing evidence, never a refutation
+  if (!custody) return rej('custody_unbound', 'host_auth_custody_facts', 'Custody unbound.')
+  const burstFields = orderedBurst.map(b => b.fields)
+  const fieldCheck = checkFields(burstFields, ctrlFields, custody)
   if (!('varying' in fieldCheck)) return rej(fieldCheck.suffix, fieldCheck.need, fieldCheck.reason)
   const control = responseRow({ ex: ctrl, fields: ctrlFields })
   if (!control || !controlLiveness(control, target!, responses, documents, custody))

@@ -12,8 +12,10 @@
  *   - Gates (`postJobGateSpec`): `pool-scheduler.mjs remote-gate` (head + merge-base shipped, the merge-base bound
  *     to KOVO_GATE_BASE_REF remotely) as a spawn spec the caller may run beside other children.
  * Local is used only when no remote is eligible: `--pool local` / KOVO_POOL_OFF=1 / CI, a pick that places no
- * remote node, or a remote reported unreachable before anything ran (`fallbackLocal`). A remote run that ran and
- * failed is never retried locally: its exit code is the result (fail closed).
+ * remote node, or a remote reported unreachable before anything ran (`fallbackLocal`). A `pool_saturated` pick first
+ * compares the least-loaded remote with the dispatcher host's own headroom (`status --json` local row) and takes the
+ * remote (pinned lease pick) when it has at least as much: a saturated remote beats a more saturated local.
+ * A remote run that ran and failed is never retried locally: its exit code is the result (fail closed).
  * Only a repo the pool serves is ever placed remote: pool nodes hold a clone of this repo's history and
  * remote-gate / remote-exec ship bundles on top of it, so a `repoRoot` without POOL_REPO_GENESIS (any temp fixture
  * repo, whatever env the spawning test handed it) places local with `repo-not-pool-served` before any pick.
@@ -137,18 +139,60 @@ function scheduler(c: Ctx, args: readonly string[]): SpawnResult {
   return c.spawn(process.execPath, [POOL_SCHEDULER, ...args], opts)
 }
 
+/** A placement plus the reason its log line prints for a remote host (`placed` or the saturated fallback). */
+interface Placed {
+  readonly p: PostJobPlacement
+  readonly remoteReason: string
+}
+const local = (why: string): Placed => ({ p: { where: 'local', why }, remoteReason: 'placed' })
+
+/** A `pick --json` place decision on a non-local node, else null. */
+function remoteOf(d: Record<string, unknown> | null): PostJobPlacement | null {
+  if (d?.action !== 'place' || d.local === true || typeof d.node !== 'string') return null
+  const host = typeof d.host === 'string' ? d.host : d.node
+  const leaseId = typeof d.leaseId === 'string' ? d.leaseId : null
+  return { where: 'remote', node: d.node, host, leaseId }
+}
+
+/**
+ * The dispatcher host's effective free ratio as the scheduler measures it: the `local` row of
+ * `pool-scheduler.mjs status --json` (pool-headroom `computeHeadroom` over the same probe + lease view). Null when
+ * the status run or its local row is unreadable.
+ */
+function localHeadroom(c: Ctx): number | null {
+  const status = lastJsonLine(scheduler(c, ['status', '--json']).stdout)
+  const nodes = Array.isArray(status?.nodes) ? (status.nodes as Record<string, unknown>[]) : []
+  const row = nodes.find(n => n?.local === true || n?.name === 'local')
+  const ratio = (row?.headroom as Record<string, unknown> | undefined)?.effectiveFreeRatio
+  return typeof ratio === 'number' && Number.isFinite(ratio) ? ratio : null
+}
+
+const ratio2 = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(2))
+
+/**
+ * A `pool_saturated` remote-only pick: the least-loaded remote still beats a dispatcher host with less headroom.
+ * Place on `bestNode` (lease-recording pinned pick) when its headroom >= local's; else, or when local's headroom is
+ * unknown or the pinned pick declines, place local as before.
+ */
+function placeSaturated(kind: PostJobKind, c: Ctx, bestNode: string, best: number): Placed {
+  const localRatio = localHeadroom(c)
+  const ratios = `local=${ratio2(localRatio)} best=${ratio2(best)}`
+  const stayLocal = local(`pick: pool_saturated; ${ratios}`)
+  if (localRatio === null || best < localRatio) return stayLocal
+  const leasePid = String(process.pid)
+  const pinned = ['pick', '--job', kind, '--node-name', bestNode, '--lease-pid', leasePid, '--json']
+  const p = remoteOf(lastJsonLine(scheduler(c, pinned).stdout))
+  if (p === null) return local(`pick: pool_saturated; ${ratios}; pinned ${bestNode} declined`)
+  return { p, remoteReason: `saturated_least_loaded (${ratios})` }
+}
+
 /** One lease-recording pick that never selects the dispatcher host; `pin` (a reason) skips the pool entirely. */
-function placePostJob(
-  job: PostJobRef,
-  kind: PostJobKind,
-  c: Ctx,
-  pin: string | null,
-): PostJobPlacement {
-  if (pin) return { where: 'local', why: pin }
-  if (job.postJobPool === 'local') return { where: 'local', why: 'dispatch --pool local' }
-  if (poolOffByEnv(c.env)) return { where: 'local', why: 'KOVO_POOL_OFF=1 / CI' }
-  if (!poolServesRepo(c.repoRoot, c.env)) return { where: 'local', why: 'repo-not-pool-served' }
-  if (!c.injectedTransport && inTestContext(c.env)) return { where: 'local', why: 'test-context' }
+function placePostJob(job: PostJobRef, kind: PostJobKind, c: Ctx, pin: string | null): Placed {
+  if (pin) return local(pin)
+  if (job.postJobPool === 'local') return local('dispatch --pool local')
+  if (poolOffByEnv(c.env)) return local('KOVO_POOL_OFF=1 / CI')
+  if (!poolServesRepo(c.repoRoot, c.env)) return local('repo-not-pool-served')
+  if (!c.injectedTransport && inTestContext(c.env)) return local('test-context')
   const leasePid = String(process.pid)
   const r = scheduler(c, [
     'pick',
@@ -161,29 +205,23 @@ function placePostJob(
     '--json',
   ])
   const d = lastJsonLine(r.stdout)
-  if (d?.action === 'place' && d.local !== true && typeof d.node === 'string') {
-    const host = typeof d.host === 'string' ? d.host : d.node
-    return {
-      where: 'remote',
-      node: d.node,
-      host,
-      leaseId: typeof d.leaseId === 'string' ? d.leaseId : null,
-    }
+  const p = remoteOf(d)
+  if (p !== null) return { p, remoteReason: 'placed' }
+  if (d?.reason === 'pool_saturated' && typeof d.bestNode === 'string') {
+    const best = d.bestHeadroom
+    if (typeof best === 'number' && Number.isFinite(best))
+      return placeSaturated(kind, c, d.bestNode, best)
   }
   const reason =
     typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`
-  return { where: 'local', why: `pick: ${reason}` }
+  return local(`pick: ${reason}`)
 }
 
-function logPlacement(
-  job: PostJobRef,
-  kind: PostJobKind,
-  p: PostJobPlacement,
-  say: Ctx['say'],
-): void {
+function logPlacement(job: PostJobRef, kind: PostJobKind, placed: Placed, say: Ctx['say']): void {
+  const { p } = placed
   const at =
     p.where === 'remote'
-      ? `host=${p.host} reason=placed`
+      ? `host=${p.host} reason=${placed.remoteReason}`
       : `host=local reason=no_remote_eligible (${p.why})`
   say(`[kovo-dispatch] POST_JOB_PLACEMENT job=${job.stream} kind=${kind} ${at}`)
 }
@@ -197,7 +235,7 @@ export function logPostJobFallback(
   deps: PostJobDeps,
 ): void {
   const from = p.where === 'remote' ? p.host : 'local'
-  logPlacement(job, kind, { where: 'local', why: `remote ${from} ${why}` }, ctxOf(deps).say)
+  logPlacement(job, kind, local(`remote ${from} ${why}`), ctxOf(deps).say)
 }
 
 function release(p: PostJobPlacement, c: Ctx): void {
@@ -219,8 +257,9 @@ export function withPostJobPlacement<T>(
   pin: string | null = null,
 ): T {
   const c = ctxOf(deps)
-  const p = placePostJob(job, kind, c, pin)
-  logPlacement(job, kind, p, c.say)
+  const placed = placePostJob(job, kind, c, pin)
+  logPlacement(job, kind, placed, c.say)
+  const { p } = placed
   try {
     return run(p)
   } finally {

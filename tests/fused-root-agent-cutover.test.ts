@@ -336,7 +336,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         key,
         tier,
         outcome: 'open',
-        kind: 'route_ir',
+        kind: 'blackbox_frontier',
         handlerRef: null,
         attempts: 0,
       }) as unknown as CoverageObligation

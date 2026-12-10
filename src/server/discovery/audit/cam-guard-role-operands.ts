@@ -449,10 +449,17 @@ export function roleAnalyzer(
    * `import-graph.ts` binder; any other member callee never resolves and an unresolvable import confers nothing.
    */
   const resolve = (callee: ts.Expression): LocalGuard | undefined => {
+    // Only this module's own import bindings can name another file (the run's import graph stays unbuilt otherwise).
     if (ts.isIdentifier(callee))
-      return local.get(callee.text) ?? importer.importedGuard(sf.fileName, callee.text, null)
+      return (
+        local.get(callee.text) ??
+        (shape.imports.has(callee.text)
+          ? importer.importedGuard(sf.fileName, callee.text, null)
+          : undefined)
+      )
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression))
       return undefined
+    if (!shape.imports.has(callee.expression.text)) return undefined
     return importer.importedGuard(sf.fileName, callee.expression.text, callee.name.text)
   }
   /** A resolved guard's scope: its parameters bound to the call-site arguments' role constants (caller scope). */

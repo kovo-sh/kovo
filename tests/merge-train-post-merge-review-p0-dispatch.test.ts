@@ -337,6 +337,78 @@ describe('post-merge P0 auto-dispatch', () => {
   })
 })
 
+describe('closeLandedFixes parses Fixes-post-merge lines from the whole message', () => {
+  const CO = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+  async function twoOpen(t: TestContext) {
+    const env = setup(t)
+    await review(env, [P0, { ...P0, line: 2, proof: 'second defect' }], {
+      env: { [p0.AUTODISPATCH_ENV]: '0' },
+    })
+    const ids = ledger
+      .foldLedger(records(env))
+      .findings.filter(ledger.isOpenP0)
+      .map(f => f.id)
+    assert.equal(ids.length, 2)
+    return { env, ids: ids as [string, string] }
+  }
+  let landed = 0
+  function land(env: Env, msg: string) {
+    const fix = env.commit({ 'src/feature.ts': `export const f = ${++landed + 10}\n` }, msg)
+    const said: string[] = []
+    const closed = p0.closeLandedFixes(
+      { repo: env.repo, baseSha: env.head, headSha: fix, stateDir: env.stateDir },
+      m => said.push(m),
+    )
+    return { fix, closed, said }
+  }
+  const status = (env: Env, id: string) =>
+    ledger.foldLedger(records(env)).findings.find(x => x.id === id)!.status
+
+  test('a trailer in the final paragraph closes', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { fix, closed } = land(env, `fix\n\nbody\n\nFixes-post-merge: ${ids[0]}\n${CO}`)
+    assert.deepEqual(closed, [{ id: ids[0], by: fix }])
+    assert.equal(status(env, ids[1]), 'open')
+  })
+
+  test('a Fixes line in its own paragraph before a separate Co-Authored-By paragraph closes', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { fix, closed } = land(env, `fix\n\nbody\n\nFixes-post-merge: ${ids[0]}\n\n${CO}`)
+    assert.deepEqual(closed, [{ id: ids[0], by: fix }])
+  })
+
+  test('a prose line mentioning the key mid-sentence does not close', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { closed, said } = land(
+      env,
+      `fix\n\nThe brief says to add Fixes-post-merge: ${ids[0]} at the end.\n\n${CO}`,
+    )
+    assert.deepEqual(closed, [])
+    assert.deepEqual(said, [])
+    assert.equal(status(env, ids[0]), 'open')
+  })
+
+  test('two ids on one line both close (deduped)', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { fix, closed } = land(
+      env,
+      `fix\n\nFixes-post-merge: ${ids[0]}, ${ids[1]} ${ids[0]}\n\n${CO}`,
+    )
+    assert.deepEqual(closed.map(c => c.id).sort(), [...ids].sort())
+    assert.ok(closed.every(c => c.by === fix))
+  })
+
+  test('an already-closed id is skipped with the SKIPPED line', async t => {
+    const { env, ids } = await twoOpen(t)
+    const first = land(env, `fix\n\nFixes-post-merge: ${ids[0]}\n${CO}`)
+    assert.equal(first.closed.length, 1)
+    env.head = first.fix
+    const { fix, closed, said } = land(env, `again\n\nFixes-post-merge: ${ids[0]}\n\n${CO}`)
+    assert.deepEqual(closed, [])
+    assert.deepEqual(said, [`POST_MERGE_P0_CLOSE_SKIPPED id=${ids[0]} by=${fix} reason=closed`])
+  })
+})
+
 describe('P0 dispatch + status (real processes)', () => {
   test('check-post-merge-review --dispatch-open runs the repo dispatcher; daemon --status reports the owner', async t => {
     const env = setup(t)

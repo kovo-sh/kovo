@@ -26,5 +26,6 @@
   replay.
 - Golden TP transcripts (`rate-limit-missing-*`) now carry host login-capture custody facts (`authCustody`: login
   route, raw principal attested by the harness, `header:` carrier minted on the control). They bind into the harness
-  `HostFactLog`, so both TPs confirm again and their clean twins still reject on the mechanism. Live runs still
-  construct their `HostFactLog` without custody facts, so live `anti_abuse_parity` confirmation waits on that wiring.
+  `HostFactLog`, so both TPs confirm again and their clean twins still reject on the mechanism. The live run fact log
+  binds vault login custody (`deriveVaultAuthCustodyFacts`: operator login email digests, configured JSON-adapter login
+  URLs, minted session carriers); browser-captured carriers still wait on `deriveObservedAuthCustodyFacts` wiring.

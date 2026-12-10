@@ -84,8 +84,27 @@ const resultVar = (c: ts.Node): string | undefined => {
   while (p && (ts.isAwaitExpression(p) || ts.isParenthesizedExpression(p))) p = p.parent
   return p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) ? p.name.text : undefined
 }
+/** Generic stem table relocated from `data-access-obligations.ts` (C52 E6); retires with this compiler module. */
+const SECONDARY_FK_STEMS: ReadonlySet<string> = new Set([
+  'project',
+  'team',
+  'workspace',
+  'account',
+  'organization',
+  'org',
+  'folder',
+  'board',
+  'channel',
+  'document',
+  'integration',
+  'webhook',
+  'apikey',
+  'dataset',
+  'collection',
+  'space',
+])
 const secondaryFk = (k: string): boolean =>
-  dao.isFkLikeField(k) && dao.SECONDARY_FK_STEMS.has(dao.fieldStem(k))
+  dao.isFkLikeField(k) && SECONDARY_FK_STEMS.has(dao.fieldStem(k))
 
 export interface Entry {
   readonly rec: RouteGuardIRRecord
@@ -196,7 +215,7 @@ function boundFks(data: ts.Expression, s: Site, inputKeys: readonly string[]): s
     const val = propOf(data, key, s.sf)
     if (ts.isSpreadAssignment(p) && tainted(p.expression)) fks.push(...dto)
     if (val && secondaryFk(key) && tainted(val)) fks.push(key)
-    const rel = dao.SECONDARY_FK_STEMS.has(dao.fieldStem(key))
+    const rel = SECONDARY_FK_STEMS.has(dao.fieldStem(key))
     const nested = rel ? (propOf(val, 'connect', s.sf) ?? propOf(val, 'set', s.sf)) : undefined
     if (nested && tainted(nested)) fks.push(`${key}.connect`)
   }

@@ -21,7 +21,7 @@ import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
-import { isSharedUtilityRoute } from './origin-policy.ts'
+import { isSharedUtilityEndpoint } from './origin-policy.ts'
 import type { VerifyTranscriptLike } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
@@ -83,15 +83,14 @@ const IMPACT_TIER_BY_CANONICAL_CWE: ReadonlyMap<string, number> = new Map([
 ])
 
 /**
- * True for shared auth/session/utility routes that never make a shared root or a chain key by themselves. The
- * route vocabulary is the single shared `isSharedUtilityRoute` (no second dedup-local copy). A template that
- * addresses a concrete resource instance (an `:id` parameter after `normalizeEndpointTemplate`) is never generic,
- * so distinct data routes under a shared tree (`/api/public/invoices/:id` vs `/api/public/users/:id`) stay distinct.
+ * True for exact shared auth/session/utility endpoints that never make a shared root or a chain key by themselves.
+ * Reads the exact-endpoint layer of the single shared vocabulary (`isSharedUtilityEndpoint`): every segment must
+ * be a declared token, so open subtrees (`/api/public/invoices`, `/oauth/authorize`) and resource instances stay
+ * distinct, non-generic dedup keys and two findings on different data routes are never collapsed.
  */
 export function isGenericSharedAuthOrUtilityEndpoint(normalizedEndpoint: string): boolean {
   const trimmed = normalizedEndpoint.trim()
-  if (!trimmed || normalizeEndpointTemplate(trimmed).split('/').includes(':id')) return false
-  return isSharedUtilityRoute(trimmed)
+  return Boolean(trimmed) && isSharedUtilityEndpoint(trimmed)
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)

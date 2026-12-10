@@ -8,8 +8,8 @@
  *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
  *     statement-position call / router middleware / procedure-builder root that RESOLVES to a body holding such a check
  *     (role arguments bind to that body's parameters): a same-file definition, or an import binding (named, default,
- *     CommonJS `require`, namespace member) the shared `import-graph.ts` binder walks to an in-repo source file the
- *     TypeScript module resolver maps (`tsGuardImporter`, depth-bounded, cycle-safe). A guard's name never confers a role:
+ *     CommonJS `require`, namespace member) the shared `import-graph.ts` binder walks to an indexed in-repo source file
+ *     the run's shared `ImportGraph` resolves (`tsGuardImporter`, depth-bounded, cycle-safe). A guard's name never confers a role:
  *     unresolvable (external / missing) imports, comments, string literals, dead `if (false)` branches,
  *     non-dominating exits, authentication-only checks, per-owner / request entity-ID bindings (`doc.ownerId === user.id`, lookups keyed by `req.params.id`) and
  *     resolved bodies with no live deny exit never count.
@@ -19,7 +19,7 @@
  *     class, a Go middleware) resolves through exact, structurally verified linkage (`cam-guard-polyglot-linkage.ts`).
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { extname, isAbsolute, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { rankRole } from '../../core/auth/persona-rank.ts'
 import { linkedBinding, linkedExport, type ModuleLinker } from '../route-ir/import-graph.ts'
@@ -126,6 +126,10 @@ const fail = (reason: CamGuardAnchorRejectReason): CamGuardAnchorVerification =>
 const lineOf = (sf: ts.SourceFile, pos: number): number =>
   sf.getLineAndCharacterOfPosition(pos).line + 1
 const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)]
+const memo = <T>(f: () => T): (() => T) => {
+  let v: { readonly value: T } | undefined
+  return () => (v ??= { value: f() }).value
+}
 /** Least privileged admitted role first: kernel-parity declared rank (undeclared `-1` never dropped), then lexical. */
 const ascending = (roles: readonly string[]): string[] =>
   uniq(roles).sort((a, b) => rankRole(a) - rankRole(b) || a.localeCompare(b))
@@ -244,13 +248,6 @@ const insideRoot = (root: string, p: string): string | null => {
   return !rel || rel.startsWith('..') || isAbsolute(rel) ? null : rel
 }
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/i
-/** Resolution overrides: extensionless / `.js`-mapped specifiers and `paths` aliases resolve like the bundler does. */
-const MODULE_RESOLUTION_OPTIONS: ts.CompilerOptions = {
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  module: ts.ModuleKind.ESNext,
-  allowJs: true,
-  noEmit: true,
-}
 
 /** {@link GuardImportResolver} over the mounted repo plus the number of cross-file guards it has resolved. */
 interface TsGuardImporter extends GuardImportResolver {
@@ -258,76 +255,41 @@ interface TsGuardImporter extends GuardImportResolver {
 }
 
 /**
- * Cross-file TS guard resolution (C52 E9): the TypeScript compiler's own module resolution (`ts.resolveModuleName`, the
- * nearest in-repo `tsconfig.json` `paths` / `baseUrl` honored) maps a specifier to an in-repo source file, which is
- * parsed once per verification and analyzed in its own module scope; the binding itself (import table, barrel
- * re-exports, star exports) follows the shared `import-graph.ts` binder the policy model's callee guards use. External
- * packages, declaration files, files outside the repo or past the policy walk's per-file byte budget resolve nothing
- * (fail closed: no role), and a barrel walk that cycles (`a -> b -> a`) or exceeds its depth bound resolves nothing.
+ * Cross-file TS guard resolution (C52 E9): a specifier resolves through the run's SHARED `ImportGraph`
+ * (`RepoPolicyContext.importGraph`, the same resolver policy callee guards attest with: relative / `.js`-mapped
+ * specifiers, `tsconfig` / `jsconfig` `paths` + `baseUrl`, directory `index.*`, in-repo workspace packages), and the
+ * binding itself (import table, default / CommonJS / namespace bindings, barrel re-exports, star exports) follows the
+ * shared `import-graph.ts` binder, so the anchor verifier and the policy model never disagree on an import. The target
+ * is analyzed in its own module scope from the SAME bounded source index. Unresolvable / external specifiers,
+ * declaration files and files the policy walk did not index resolve nothing (fail closed: no role), and a barrel walk
+ * that cycles (`a -> b -> a`) or exceeds the binder's depth bound resolves nothing.
  */
 // Residual Heuristic (Debt): sunset after 2 consecutive warm-farm waves of 100% wire-witness RBAC settlement
-function tsGuardImporter(realRoot: string, maxFileBytes: number): TsGuardImporter {
-  const analyzers = new Map<string, RoleAnalyzer | null>(),
-    configs = new Map<string, ts.CompilerOptions>()
+function tsGuardImporter(policyContext: () => RepoPolicyContext): TsGuardImporter {
+  const analyzers = new Map<string, RoleAnalyzer | null>()
   let resolutions = 0
-  const parseHost: ts.ParseConfigHost = {
-    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
-    readDirectory: () => [],
-    fileExists: f => ts.sys.fileExists(f),
-    readFile: f => ts.sys.readFile(f),
-  }
-  /** Nearest `tsconfig.json` from `dir` up to the repo root (never above it), with resolution overrides. */
-  const optionsFor = (dir: string): ts.CompilerOptions => {
-    for (let d = dir; d === realRoot || insideRoot(realRoot, d) !== null; d = dirname(d)) {
-      const cfg = join(d, 'tsconfig.json')
-      if (!existsSync(cfg)) continue
-      let opts = configs.get(cfg)
-      if (!opts) {
-        const read = ts.readConfigFile(cfg, f => ts.sys.readFile(f))
-        const parsed = read.error ? null : ts.parseJsonConfigFileContent(read.config, parseHost, d)
-        opts = { ...(parsed?.options ?? {}), ...MODULE_RESOLUTION_OPTIONS }
-        configs.set(cfg, opts)
-      }
-      return opts
-    }
-    return MODULE_RESOLUTION_OPTIONS
-  }
   const moduleFile = (fromRel: string, spec: string): string | null => {
-    const fromAbs = join(realRoot, fromRel)
-    const hit = ts.resolveModuleName(spec, fromAbs, optionsFor(dirname(fromAbs)), ts.sys)
-    const r = hit.resolvedModule
-    if (!r || r.isExternalLibraryImport || DECLARATION_FILE_RE.test(r.resolvedFileName)) return null
-    try {
-      const rel = insideRoot(realRoot, realpathSync(r.resolvedFileName))
-      return rel && TS_EXTS.has(extname(rel).toLowerCase()) ? rel : null
-    } catch {
-      return null
-    }
+    const rel = policyContext().importGraph().resolveModule(fromRel, spec)
+    return rel !== null && !DECLARATION_FILE_RE.test(rel) && TS_EXTS.has(extname(rel).toLowerCase())
+      ? rel
+      : null
   }
   const analyzerOf = (rel: string): RoleAnalyzer | null => {
-    if (analyzers.has(rel)) return analyzers.get(rel) ?? null
-    let a: RoleAnalyzer | null = null
-    try {
-      const abs = join(realRoot, rel)
-      if (statSync(abs).size <= maxFileBytes) {
-        const kind = rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-        const sf = ts.createSourceFile(
-          rel,
-          readFileSync(abs, 'utf8'),
-          ts.ScriptTarget.Latest,
-          true,
-          kind,
+    if (analyzers.has(rel)) return analyzers.get(rel)!
+    const lines = policyContext().linesOf(rel)
+    const kind = rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+    const a = lines
+      ? roleAnalyzer(
+          ts.createSourceFile(rel, lines.join('\n'), ts.ScriptTarget.Latest, true, kind),
+          new Set(),
+          importer,
         )
-        a = roleAnalyzer(sf, new Set(), importer)
-      }
-    } catch {
-      a = null // unreadable between resolution and read: the import confers nothing
-    }
+      : null
     analyzers.set(rel, a)
     return a
   }
   // The shared `import-graph.ts` binder (one link table + barrel walk, depth-bounded and cycle-safe) over lazily parsed
-  // in-repo files; only module resolution is host-specific (the TS compiler's own, tsconfig-aware).
+  // in-repo files from the policy walk's bounded source index; module resolution is the run's shared `ImportGraph`.
   const linker: ModuleLinker = {
     shapeOf: rel => analyzerOf(rel)?.shape,
     resolveModule: moduleFile,
@@ -498,8 +460,9 @@ export function verifyCamGuardAnchor(
     )
     const handler = findHandlerAt(sf, line)
     if (!handler) return fail('no_exported_handler')
-    const maxFileBytes = resolvePolicyModelScanBudget().walk.maxFileBytes
-    const found = findRoleGuardHits(sf, handler, tsGuardImporter(realRoot, maxFileBytes))
+    // The run's whole-repo policy context is extracted lazily, only once a named import needs resolving.
+    const policy = opts.policyContext ?? memo(() => repoPolicyContextOf(realRoot))
+    const found = findRoleGuardHits(sf, handler, tsGuardImporter(policy))
     if (found.hits.length === 0)
       return fail(
         found.sawVacuous

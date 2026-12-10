@@ -17,6 +17,7 @@ import {
 import type { Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
 import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
+import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
@@ -72,6 +73,7 @@ import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { createSessionLeadTap } from './verify-reject-leads.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import { createStallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 import { swarmRunFailureSettlement, type SwarmRunFailureSettlement } from './coding-swarm/run-failure-settlement.ts'
 
 export {
@@ -159,21 +161,25 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
   const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
-  const factLog = createHostFactLog()
+  // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
+  const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
   const breaker = host.originBudgetBreaker
+  // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
+  const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
   const egress: V9EgressCtx = {
     host, run, assignmentId: assignment.id, grant, secrets, metrics, recordedExchanges, exchangeMeta,
-    nonProbeArms, principalTiers, deadlineMs, breaker, factLog, personaLedger, wireCatalog, hostMintLedger,
+    nonProbeArms, principalTiers, breaker, factLog, personaLedger, wireCatalog, hostMintLedger,
     liveRoleDenialLedger: session.liveRoleDenialLedger,
+    get deadlineMs() { return horizon.deadlineMs }, // live: broker run-limit checks honor the stall credit too
   }
   const v9Transport = createV9BrokerTransport(egress)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   const v9TurnDriver = reasoningGov.wrap((k, m, d) => onEvent(k, m, d), createV9TurnDriver({
-    storage: host.storage, signal: host.signal, run, pool, secrets, metrics, deadlineMs, maxDurationMs,
+    storage: host.storage, signal: host.signal, run, pool, secrets, metrics, horizon, maxDurationMs,
     turnTimeouts: host.config.turnTimeouts, ...reasoningGov.driverDeps,
-    checkRunLimit: () => checkRunLimit(host, run.id, metrics, deadlineMs),
-    assertRunLimit: () => assertRunLimit(host, run.id, metrics, deadlineMs),
+    checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
+    assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
   }))
   const onEvent = (kind: string, message: string, detail: Record<string, unknown>): void => {
     if (isSeamCounter(kind)) host.trace.count(kind)
