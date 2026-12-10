@@ -22,7 +22,6 @@ import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
   type AggregateRateBucket,
   BrokerCircuitOpen,
-  type BrokerQuiesceLease,
   type OriginHealth,
   routeCircuitKey,
   type RouteHealth,
@@ -198,7 +197,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
 
   /**
    * C47-MWPI: enter the run's ONE origin quiesce barrier for every origin of a hop/burst (sorted, so overlapping bursts
-   * never deadlock). An explicit caller `quiesceLease` is re-entered (its exclusive hold yields a reentrant grant);
+   * never deadlock). An explicit caller `leaseToken` is re-entered (its exclusive hold yields a reentrant grant);
    * otherwise the broker opens and releases its own lease. `EXCLUSIVE_PROVE` holds also mark the origin exclusively
    * held until `release()`. Refusals (`wait_timeout` / `aborted` / `barrier_disposed` / lease mismatch) fail closed
    * before any byte leaves and unwind every lane already entered.
@@ -208,8 +207,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     readonly origins: readonly string[]
     readonly mode: 'EXCLUSIVE_PROVE' | 'EXPLORE_MUTATION'
     readonly mutating: boolean
-    readonly lease: BrokerQuiesceLease | null
-    readonly brokerWorkerId: string
+    /** Caller lease re-entered on every origin (`BrokerHttpRequest.leaseToken`); `null` = broker-owned leases. */
+    readonly leaseToken: string | null
+    readonly workerId: string
     readonly signal: AbortSignal
     /** Load event emitted once per entered origin (`waitMs` = barrier wait; reason names the lease owner). */
     readonly event: {
@@ -230,9 +230,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     }
     try {
       for (const origin of [...new Set(input.origins)].sort()) {
-        const workerId = input.lease?.workerId ?? input.brokerWorkerId
-        const leaseToken = input.lease?.leaseToken ?? barrier.openLease({ origin, workerId })
-        const ownLease = input.lease === null
+        const { workerId } = input
+        const leaseToken = input.leaseToken ?? barrier.openLease({ origin, workerId })
+        const ownLease = input.leaseToken === null
         const base = { origin, leaseToken, workerId, signal: input.signal }
         let hop: OriginQuiesceHop
         try {

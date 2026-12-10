@@ -11,6 +11,7 @@ import { EgressGateway, isMetadataOrLinkLocalAddress } from '../egress/gateway.t
 import type { NamedSecret } from '../../redact.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { extractTlsMetadata, RaceBarrier } from './transport.ts'
 import { withAbort } from './wire-helpers.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
@@ -21,7 +22,6 @@ import {
   BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
-  type BrokerQuiesceLease,
   type PublicAddress,
   type PublicObservation,
   type RawHttpResponse,
@@ -378,7 +378,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
           preparedList.map(({ req, prepared }) =>
             this.executePreparedHttp(
               prepared,
-              { ...req, quiesceLease: hopLease(prepared.initialOrigin) },
+              { ...req, leaseToken: hopLease(prepared.initialOrigin) },
               grant,
               signal,
               { bypassConcurrency: false },
@@ -511,7 +511,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
           preparedList.map(({ req, prepared }) =>
             this.executePreparedHttp(
               prepared,
-              { ...req, quiesceLease: hopLease(prepared.initialOrigin) },
+              { ...req, leaseToken: hopLease(prepared.initialOrigin) },
               grant,
               signal,
               {
@@ -558,8 +558,9 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
   /**
    * C47-MWPI SE-07: run a synchronized burst inside an `EXCLUSIVE_PROVE` origin quiesce window on every origin it
    * touches (replaces the per-origin batch lock): sibling hops wait FIFO until the burst releases instead of
-   * failing, and every burst hop carries its origin's lease so it re-enters rather than self-deadlocking. One explicit
-   * caller `quiesceLease` (shared by the burst's requests) is honored; a burst spanning runs or leases fails closed.
+   * failing, and every burst hop carries its origin's lease as `leaseToken` so the per-hop gate
+   * (`enterOriginQuiesceHop`) re-enters rather than self-deadlocking. One explicit caller `leaseToken` (shared by the
+   * burst's requests) is honored; a burst spanning runs, workers, or leases fails closed.
    */
   private async withExclusiveBurstQuiesce<T>(
     burst: 'race' | 'batch',
@@ -567,22 +568,22 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
     origins: readonly string[],
     grant: Grant,
     signal: AbortSignal,
-    run: (hopLease: (origin: string) => BrokerQuiesceLease) => Promise<T>,
+    run: (hopLease: (origin: string) => string) => Promise<T>,
   ): Promise<T> {
     const [runKey, ...otherRuns] = new Set(requests.map(req => this.resolveScopeRunKey(req, grant)))
-    const callerLeases = new Map(
-      requests.flatMap(req =>
-        req.quiesceLease ? [[req.quiesceLease.leaseToken, req.quiesceLease]] : [],
-      ),
-    )
-    if (runKey === undefined || otherRuns.length > 0 || callerLeases.size > 1) {
-      const why =
-        callerLeases.size > 1
-          ? 'carries conflicting quiesce leases'
-          : 'does not bind exactly one run'
-      throw new BrokerDenied(`A synchronized ${burst} ${why}.`)
+    const [workerId, ...otherWorkers] = new Set(requests.map(req => quiesceWorkerId(req)))
+    const callerLeases = new Set(requests.flatMap(req => (req.leaseToken ? [req.leaseToken] : [])))
+    if (
+      runKey === undefined ||
+      workerId === undefined ||
+      otherRuns.length > 0 ||
+      otherWorkers.length > 0
+    ) {
+      throw new BrokerDenied(`A synchronized ${burst} does not bind exactly one run and worker.`)
     }
-    const lease = [...callerLeases.values()][0] ?? null
+    if (callerLeases.size > 1) {
+      throw new BrokerDenied(`A synchronized ${burst} carries conflicting quiesce leases.`)
+    }
     const targetClassOverride = this.resolveTargetClassOverride(grant)
     const targetClassOptions = targetClassOverride !== undefined ? { targetClassOverride } : {}
     const hold = await this.enterOriginQuiesce({
@@ -590,8 +591,8 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
       origins,
       mode: 'EXCLUSIVE_PROVE',
       mutating: requests.some(req => !isSafeMethod(req.method)),
-      lease,
-      brokerWorkerId: `broker:${burst}`,
+      leaseToken: [...callerLeases][0] ?? null,
+      workerId,
       signal,
       event: {
         kind: 'broker.quiesce.race_exclusive_grants',
@@ -606,7 +607,7 @@ export abstract class BrokerRaceBase extends BrokerHttpBase {
         const leaseToken = leases.get(origin)
         if (leaseToken === undefined)
           throw new BrokerDenied(`No quiesce hold for burst origin ${origin}.`)
-        return { leaseToken, workerId: lease?.workerId ?? `broker:${burst}` }
+        return leaseToken
       })
     } finally {
       hold.release()

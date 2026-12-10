@@ -21,12 +21,7 @@ import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
 import { BrokerRaceBase } from './broker-race.ts'
-import {
-  BrokerDenied,
-  type BrokerQuiesceLease,
-  normalizeHeaders,
-  type PublicAddress,
-} from './broker-types.ts'
+import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant } from './broker.ts'
 import {
   type GraphqlWsConversationSummary,
@@ -60,8 +55,6 @@ export interface BrokerWebsocketRequest {
    * caller offer; the init + subscribe frames pass the same admission as `sendMessages`.
    */
   graphqlSubscription?: GraphqlWsSubscriptionPlan
-  /** Caller-held origin quiesce lease the upgrade re-enters (see `BrokerHttpRequest.quiesceLease`). */
-  quiesceLease?: BrokerQuiesceLease
 }
 
 export interface BrokerWebsocketTurn {
@@ -725,8 +718,8 @@ export abstract class BrokerWsBase extends BrokerRaceBase {
           origins: [initialOrigin],
           mode: 'EXPLORE_MUTATION',
           mutating: true,
-          lease: req.quiesceLease ?? null,
-          brokerWorkerId: 'broker:ws',
+          leaseToken: null,
+          workerId: 'broker:ws',
           signal: deadline,
           event: {
             kind: 'broker.quiesce.ws_gated',

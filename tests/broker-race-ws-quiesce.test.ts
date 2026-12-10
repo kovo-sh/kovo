@@ -1,7 +1,8 @@
 /**
  * C47-MWPI SE-07 (Rung 1, <5s): race / batch bursts hold their origin exclusively at the run's origin quiesce barrier
- * (replacing the per-origin batch lock), sibling WebSocket hops wait FIFO until the burst releases, every burst hop
- * carries its lease so a per-hop gate re-enters without self-deadlocking, and an explicit caller lease is honored.
+ * (replacing the per-origin batch lock), sibling WebSocket hops wait FIFO until the burst releases, every mutating
+ * burst hop carries its lease as `leaseToken` so the real per-hop gate re-enters without self-deadlocking, and an
+ * explicit caller lease is honored.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -12,10 +13,7 @@ import {
   type PublicAddress,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
-import {
-  BrokerDenied,
-  type BrokerQuiesceLease,
-} from '../src/server/boundary/transport/broker-types.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { OriginQuiesceError } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 
 const ORIGIN = 'https://app.quiesce-se07.example'
@@ -24,25 +22,29 @@ const RUN = 'default'
 
 const grant = (): Grant => ({
   origin: ORIGIN,
-  tier: 2,
+  tier: 3,
   allowLocalLab: false,
+  isStateChangeApproved: () => true,
   canRead: origin => origin === ORIGIN,
   audit: () => {},
 })
 
-const raceReq = (path: string, quiesceLease?: BrokerQuiesceLease): BrokerHttpRequest => ({
+const PROVE_WORKER = 'prove-worker'
+
+/** Mutating burst hops: the per-hop gate makes a lease-less POST wait behind any foreign exclusive hold. */
+const raceReq = (path: string, leaseToken?: string): BrokerHttpRequest => ({
   origin: ORIGIN,
-  method: 'GET',
+  method: 'POST',
   pathAndQuery: path,
   timeoutMs: 2_000,
-  ...(quiesceLease ? { quiesceLease } : {}),
+  ...(leaseToken ? { leaseToken, assignmentId: PROVE_WORKER } : {}),
 })
 
 const tick = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms))
 
-/** Test seam: exposes the broker's run barrier and gates every burst hop like a per-hop quiesce check would. */
+/** Test seam: exposes the broker's run barrier and records the lease each burst hop hands the real per-hop gate. */
 class GatedBroker extends RequestBroker {
-  readonly hopLeases: Array<BrokerQuiesceLease | undefined> = []
+  readonly hopLeases: Array<string | undefined> = []
 
   barrier() {
     return this.originQuiesce.forRun(RUN)
@@ -51,20 +53,7 @@ class GatedBroker extends RequestBroker {
   protected override async executePreparedHttp(
     ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): ReturnType<RequestBroker['executePreparedHttp']> {
-    const [, req] = args
-    this.hopLeases.push(req.quiesceLease)
-    if (req.quiesceLease) {
-      // A nested hop gate under the burst's own lease must re-enter immediately, never wait on itself.
-      const hop = await this.barrier().enterHop({
-        origin: req.origin,
-        leaseToken: req.quiesceLease.leaseToken,
-        workerId: req.quiesceLease.workerId,
-        signal: AbortSignal.timeout(1_000),
-        mode: 'EXCLUSIVE_PROVE',
-        mutating: false,
-      })
-      hop.release()
-    }
+    this.hopLeases.push(args[1].leaseToken)
     return super.executePreparedHttp(...args)
   }
 }
@@ -164,7 +153,7 @@ test('SE-07: a race burst holds the origin exclusively and a sibling WS upgrade 
   assert.equal(h.broker.isOriginExclusivelyHeld(ORIGIN), false)
 
   const telemetry = h.broker.barrier().telemetry()
-  assert.equal(telemetry.workers['broker:race']?.exclusive_grants, 1)
+  assert.equal(telemetry.workers['default']?.exclusive_grants, 1)
   assert.ok((telemetry.workers['broker:ws']?.shared_grants ?? 0) > 0)
 })
 
@@ -178,8 +167,10 @@ test('SE-07: every burst hop carries its exclusive lease and re-enters without s
   )
   assert.equal(batch.length, 2)
   assert.equal(h.broker.hopLeases.length, 2)
-  for (const lease of h.broker.hopLeases) assert.equal(lease?.workerId, 'broker:batch')
-  assert.equal(h.broker.barrier().telemetry().workers['broker:batch']?.reentrant_hits, 2)
+  for (const lease of h.broker.hopLeases)
+    assert.match(lease ?? '', /./, 'every hop carries the burst lease')
+  assert.equal(new Set(h.broker.hopLeases).size, 1)
+  assert.equal(h.broker.barrier().telemetry().workers['default']?.reentrant_hits, 2)
   assert.equal(h.broker.isOriginExclusivelyHeld(ORIGIN), false)
 })
 
@@ -187,24 +178,23 @@ test('SE-07: an explicit caller lease re-enters its own exclusive hold, which ou
   const h = harness()
   t.after(() => h.broker.closeTransport())
   const barrier = h.broker.barrier()
-  const leaseToken = barrier.openLease({ origin: ORIGIN, workerId: 'prove-worker' })
-  const lease: BrokerQuiesceLease = { leaseToken, workerId: 'prove-worker' }
+  const leaseToken = barrier.openLease({ origin: ORIGIN, workerId: PROVE_WORKER })
   const held = await barrier.enterHop({
     origin: ORIGIN,
     leaseToken,
-    workerId: 'prove-worker',
+    workerId: PROVE_WORKER,
     signal: null,
     mode: 'EXCLUSIVE_PROVE',
     mutating: true,
   })
 
   const burst = await h.broker.executeRaceBurst(
-    [raceReq('/race/c', lease), raceReq('/race/d', lease)],
+    [raceReq('/race/c', leaseToken), raceReq('/race/d', leaseToken)],
     grant(),
     AbortSignal.timeout(2_000),
   )
   assert.equal(burst.results.length, 2, 'the caller-held burst never waits on its own hold')
-  for (const hopLease of h.broker.hopLeases) assert.equal(hopLease?.leaseToken, leaseToken)
+  for (const hopLease of h.broker.hopLeases) assert.equal(hopLease, leaseToken)
   assert.match(
     h.events.find(e => e.kind === 'broker.quiesce.race_exclusive_grants')?.reason ?? '',
     /caller lease/,
@@ -224,7 +214,7 @@ test('SE-07: an explicit caller lease re-enters its own exclusive hold, which ou
 test('SE-07: an unknown or conflicting caller lease fails closed before any byte leaves', async t => {
   const h = harness()
   t.after(() => h.broker.closeTransport())
-  const bogus: BrokerQuiesceLease = { leaseToken: 'oqb_forged', workerId: 'prove-worker' }
+  const bogus = 'oqb_forged'
   await assert.rejects(
     h.broker.executeRaceBurst(
       [raceReq('/race/e', bogus), raceReq('/race/f', bogus)],
@@ -233,7 +223,7 @@ test('SE-07: an unknown or conflicting caller lease fails closed before any byte
     ),
     (err: unknown) => err instanceof OriginQuiesceError && err.code === 'unknown_lease',
   )
-  const other: BrokerQuiesceLease = { leaseToken: 'oqb_other', workerId: 'prove-worker' }
+  const other = 'oqb_other'
   await assert.rejects(
     h.broker.executeBatch(
       [raceReq('/b/3', bogus), raceReq('/b/4', other)],
