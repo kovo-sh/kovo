@@ -56,7 +56,7 @@ import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
-import { isCodexModel } from './dispatch-codex.mjs'
+import { isLocalCliModel } from './dispatch-agy.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
 import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
@@ -491,7 +491,7 @@ export async function runAutoRepair(
       previous,
       current: fingerprint,
       attemptDiff,
-      isCodexModel,
+      isCodexModel: isLocalCliModel, // codex / agy repairs escalate to Opus
     })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
@@ -580,7 +580,8 @@ export async function repairMergeFailedRow(row, deps) {
         mode: 'implement',
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
-        ...(effort && !isCodexModel(model) ? { effort } : {}),
+        ...(effort && !isLocalCliModel(model) ? { effort } : {}),
+        ...(job?.allowGeminiImplement && model === row.model ? { allowGeminiImplement: true } : {}),
         ...(job?.serviceTier && model === row.model ? { serviceTier: job.serviceTier } : {}),
       },
     ]

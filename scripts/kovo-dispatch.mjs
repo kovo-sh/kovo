@@ -96,11 +96,12 @@ import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, load
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
-import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, codexLocalPin, isCodexModel } from './lib/dispatch-codex.mjs'
-import { splitLocalOnlyPlan } from './lib/dispatch-codex.mjs'
+import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } from './lib/dispatch-codex.mjs'
+import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_IMPLEMENT_FLAG, agyJobPlanFields, formatAgyDone, geminiImplementRefusal } from './lib/dispatch-agy.mts'
+import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPin, resolveAgyModel, runAgyWorker, splitLocalCliPlan } from './lib/dispatch-agy.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
-import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
+import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
@@ -140,10 +141,10 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('allowGeminiImplement')
 
 export const USAGE = `Usage:
-  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>] [--service-tier <t>]
+  node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>|<agy>] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--hold]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
@@ -161,6 +162,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
+  --model neon|neon-xhigh|carbon  AgY/Gemini backend (scripts/lib/dispatch-agy.mts; LOCAL only): gemini-4-neon high|xhigh,
+                         gemini-4-carbon high (or a gemini-* id); research/ops free, implement needs ${GEMINI_IMPLEMENT_FLAG}
+                         ("allowGeminiImplement": true) or an exit-42 .kovo-handoff.json in the worktree; never --mode review.
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
   --effort <level>       Claude only: ${CLAUDE_EFFORT_LEVELS.join('|')} reasoning effort forwarded as dispatch-worker --effort
                          (omitted: dispatch-worker's per-mode default). With --dag it is the default for Claude jobs;
@@ -278,7 +282,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   if (typeof promptFile !== 'string' || !promptFile.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): promptFile is required`)
   const model = modelChoice(`${where} (${stream}) model`, raw.model ?? DEFAULT_MODEL)
   const mode = choice(`${where} (${stream}) mode`, raw.mode ?? DEFAULT_MODE, DISPATCH_MODES)
-  if (isCodexModel(model) && codexModeError(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${codexModeError(mode)}`)
+  if (localCliModeError(model, mode)) throw new KovoDispatchUsageError(`${where} (${stream}): ${localCliModeError(model, mode)}`)
   if (raw.serviceTier !== undefined) {
     if (!isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): serviceTier only applies to codex models`)
     resolveModel(model, raw.serviceTier)
@@ -287,7 +291,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
   }
-  for (const key of ['kernelReview', 'allowKernel']) {
+  for (const key of ['kernelReview', 'allowKernel', 'allowGeminiImplement']) {
     if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
     throw new KovoDispatchUsageError(`${where} (${stream}): ${key} must be a boolean`)
   }
@@ -296,7 +300,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     throw new KovoDispatchUsageError(`${where} (${stream}): allowRawSecurityTerms must be a boolean`)
   }
   if (raw.effort !== undefined) {
-    if (isCodexModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): effort only applies to Claude models`)
+    if (isLocalCliModel(model)) throw new KovoDispatchUsageError(`${where} (${stream}): effort only applies to Claude models`)
     const bad = effortChoiceError(`${where} (${stream}) effort`, raw.effort)
     if (bad) throw new KovoDispatchUsageError(bad)
   }
@@ -316,6 +320,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.out !== undefined ? { out: resolve(baseDir, raw.out) } : {}),
     ...(raw.kernelReview !== undefined ? { kernelReview: raw.kernelReview } : {}),
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
+    ...(raw.allowGeminiImplement !== undefined ? { allowGeminiImplement: raw.allowGeminiImplement } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
@@ -324,9 +329,9 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   }
 }
 
-/** Claude alias (MODEL_MAP) or a codex alias / gpt-6.* id (scripts/lib/dispatch-codex.mjs). */
+/** Claude alias (MODEL_MAP), a codex alias / gpt-6.* id, or an agy alias / gemini-* id (scripts/lib/dispatch-agy.mts). */
 function modelChoice(flag, value) {
-  return isCodexModel(value) ? value : choice(flag, value, [...Object.keys(MODEL_MAP), ...CODEX_MODEL_ALIASES])
+  return isLocalCliModel(value) ? value : choice(flag, value, [...Object.keys(MODEL_MAP), ...CODEX_MODEL_ALIASES, ...AGY_MODEL_ALIASES])
 }
 
 /** `--target-mirror`: read-only modes only; an existing local directory (resolved against `baseDir`). */
@@ -347,6 +352,7 @@ const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kern
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble', '--json': 'jsonPlan' }, PREMERGE_FLAGS)
 BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
 BOOL_FLAGS[HOLD_FLAG] = 'hold'
+BOOL_FLAGS[GEMINI_IMPLEMENT_FLAG] = 'allowGeminiImplement'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
 function intFlag(flag, v, min, max) {
@@ -417,9 +423,11 @@ export function parseDispatchArgs(
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
     opts.jobs.push(normalizeJob(single, { baseDir: cwd, where: 'job' }))
   }
-  if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isCodexModel(j.model))) {
-    throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex)')
+  if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
+    throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')
   }
+  // --allow-gemini-implement rides each agy job (the DAG repair redispatch reads it back from the plan job).
+  for (const j of opts.allowGeminiImplement ? opts.jobs : []) if (isAgyModel(j.model)) j.allowGeminiImplement = true
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   // AUTO-MERGE-DEFAULT: implement jobs land unless --hold; ops conflicts only fire on an explicit --auto-merge.
   const explicitAutoMerge = opts.autoMerge
@@ -448,6 +456,8 @@ const repairBudget = (opts, autoMerge) => (autoMerge ? opts.autoRepair ?? DEFAUL
 export function resolveModel(model, serviceTier) {
   const codex = resolveCodexModel(model, serviceTier, { UsageError: KovoDispatchUsageError })
   if (codex) return { alias: model, expectedModel: codex.model, backend: CODEX_BACKEND, serviceTier: codex.serviceTier }
+  const agy = resolveAgyModel(model)
+  if (agy) return { alias: model, expectedModel: agy.model, backend: AGY_BACKEND }
   const m = MODEL_MAP[model]
   if (!m) throw new KovoDispatchUsageError(`unknown model ${JSON.stringify(model)} (use ${Object.keys(MODEL_MAP).join('|')})`)
   return m
@@ -625,7 +635,7 @@ function resumeFor(branch, ctx, remoteEligible) {
 export function buildJobPlan(job, ctx, opts = {}) {
   const { prompt, pool = 'auto', autoMerge = false, kernelReview = false, allowKernel = false, seamPreamble, timeoutSec = null } = opts
   // Per-job "effort" wins over the CLI --effort default; codex jobs never take a Claude effort.
-  const effort = job.effort ?? (isCodexModel(job.model) ? null : opts.effort ?? null)
+  const effort = job.effort ?? (isLocalCliModel(job.model) ? null : opts.effort ?? null)
   const mergePriority = job.mergePriority ?? opts.mergePriority // undefined -> the merge train's default lane
   const { pathPreflight = [], fileSizeWarnings = [] } = opts
   const promptBytes = Buffer.byteLength(prompt, 'utf8')
@@ -634,13 +644,15 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const { alias, expectedModel } = resolveModel(job.model, job.serviceTier)
   const implement = job.mode === 'implement'
   const branch = implement ? `${BRANCH_PREFIX}${job.stream}` : null
-  // CODEX-LOCAL-ONLY: codex jobs always run on the local machine, whatever --pool says (Claude jobs keep it).
-  const codexPin = codexLocalPin(job.model)
+  // CODEX/AGY-LOCAL-ONLY: local-CLI jobs always run on the local machine, whatever --pool says (Claude jobs keep it).
+  const codexPin = localCliPin(job.model)
   const jobPool = codexPin ? 'local' : pool
   const pin = codexPin ?? (pool === 'local' ? null : localPinReason(job, ctx, { pool }))
   if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
   const readOnlyDir = job.targetMirror ?? ctx.repoRoot
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
+  const geminiRefusal = geminiImplementRefusal(job, localWorktree)
+  if (geminiRefusal) throw new KovoDispatchUsageError(geminiRefusal)
   const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : codexPin ? 'codex-worker' : JOB_KIND)
   const remoteEligible = jobPool !== 'local' && !pin
   const resume = resumeFor(branch, ctx, remoteEligible)
@@ -708,6 +720,8 @@ export function buildJobPlan(job, ctx, opts = {}) {
       memoryMax: 'dispatch-worker default (12G scope)',
     },
     ...codexJobPlanFields(job, { cwd: implement ? localWorktree : readOnlyDir }),
+    ...agyJobPlanFields(job),
+    ...(job.allowGeminiImplement ? { allowGeminiImplement: true } : {}),
     autoMerge: implement && autoMerge ? { cmd: buildMergeCommand(branch), lock: ctx.mergeLockDir } : null,
     ...(implement && autoMerge && mergePriority ? { mergePriority } : {}),
     kernelReview: implement && Boolean(job.kernelReview ?? kernelReview),
@@ -877,7 +891,7 @@ function parseWorkerExecArgs(argv) {
   if (o.mode === 'implement' && !o.localWorktree) throw new KovoDispatchUsageError('worker-exec: implement needs --local-worktree')
   if (o.resumeTip !== undefined && !SHA_RE.test(o.resumeTip)) throw new KovoDispatchUsageError('worker-exec: --resume-tip needs a commit sha')
   const effortError = o.effort === undefined ? null : effortChoiceError('worker-exec --effort', o.effort)
-  if (effortError || (o.effort !== undefined && isCodexModel(o.model))) {
+  if (effortError || (o.effort !== undefined && isLocalCliModel(o.model))) {
     throw new KovoDispatchUsageError(effortError ?? 'worker-exec: --effort only applies to Claude models')
   }
   const mirrorAt = { baseDir: '/', where: 'worker-exec', stream: o.stream }
@@ -966,7 +980,7 @@ export async function runWorkerExec(argv, deps = {}) {
   const { alias, expectedModel, backend } = resolveModel(o.model, o.serviceTier)
 
   // Fail fast if dispatch-worker stops pinning `--model opus` (the fable seam would silently no-op).
-  if (alias !== 'opus' && backend !== CODEX_BACKEND) {
+  if (alias !== 'opus' && !backend) {
     const probe = buildClaudeInvocation({ mode: o.mode, worktree: cwd, prompt: '', baseEnv: {} }).args
     if (rewriteClaudeModelArgs(probe, alias) === probe) {
       stderr.write(`[kovo-dispatch] error: dispatch-worker claude args no longer carry --model opus; cannot pin ${alias}\n`)
@@ -1005,11 +1019,13 @@ export async function runWorkerExec(argv, deps = {}) {
   let handle = null
   let res = { exitCode: 1 }
   try {
-    if (backend === CODEX_BACKEND) {
-      const codexOpts = { ...o, worktree, prompt: readFileSync(promptFile, 'utf8'), env, signal: controller.signal }
-      res = await (deps.runCodexWorker ?? runCodexWorker)({ ...codexOpts, spawnImpl: deps.codexSpawnImpl })
-      for (const w of res.warnings ?? []) stderr.write(`[dispatch-codex] WARN ${w}\n`)
-      capture.write(`${formatCodexDone(res, { mode: o.mode })}\n`)
+    if (backend) {
+      const cliOpts = { ...o, worktree, prompt: readFileSync(promptFile, 'utf8'), env, signal: controller.signal }
+      const agy = backend === AGY_BACKEND
+      const runCodex = deps.runCodexWorker ?? runCodexWorker
+      res = agy ? await runAgyWorker(cliOpts) : await runCodex({ ...cliOpts, spawnImpl: deps.codexSpawnImpl })
+      for (const w of res.warnings ?? []) stderr.write(`[dispatch-${backend}] WARN ${w}\n`)
+      capture.write(`${agy ? formatAgyDone(res, { mode: o.mode }) : formatCodexDone(res, { mode: o.mode })}\n`)
     } else res = await (deps.runDispatch ?? runDispatch)(buildWorkerArgv({ ...o, worktree, promptFile, labels }), {
       // Labels ride explicit worker argv; the env copies are dropped so nested dispatches never inherit them.
       env: { ...withoutLabelEnv(env), [WORKER_STREAM_ENV]: o.stream }, // shared-checkout registry key + log name
@@ -1338,8 +1354,9 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
  */
 export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = readUsageQuota }) {
   const quota = readQuota({ env })
-  // Codex jobs spend no Claude quota: never gated by the Claude usage lanes.
-  const refused = plan.jobs.filter((j) => j.backend !== CODEX_BACKEND && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
+  // Codex / agy jobs spend no Claude quota: never gated by the Claude usage lanes.
+  const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend)
+  const refused = plan.jobs.filter((j) => claudeQuota(j) && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
   if (refused.length === 0) return { plan, opts, rows: [] }
   const pct = (v) => (v == null ? '-' : `${v}%`)
   const rows = refused.map((j) => {
@@ -1351,13 +1368,13 @@ export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = read
   return { plan: keep.jobs.length ? planFor(keep) : null, opts: keep, rows }
 }
 
-/** CODEX-LOCAL-ONLY: log each re-placed codex job, then run the (possibly split) plan; rows keep plan order. */
+/** CODEX/AGY-LOCAL-ONLY: log each re-placed local-CLI job, then run the (possibly split) plan; rows keep plan order. */
 async function executeLocalOnlySplit(plan, opts, deps, say) {
-  const codex = plan.jobs.filter((j) => j.backend === CODEX_BACKEND)
+  const cli = plan.jobs.filter((j) => LOCAL_CLI_BACKENDS.includes(j.backend))
   if (plan.pool !== 'local') {
-    for (const j of codex) say(`[kovo-dispatch] CODEX_LOCAL_ONLY job=${j.stream} model=${j.model} requested_pool=${plan.pool} node=local`)
+    for (const j of cli) say(`[kovo-dispatch] ${j.backend.toUpperCase()}_LOCAL_ONLY job=${j.stream} model=${j.model} requested_pool=${plan.pool} node=local`)
   }
-  const parts = splitLocalOnlyPlan(plan)
+  const parts = splitLocalCliPlan(plan)
   if (parts.length === 1) return executePlan(plan, opts, deps)
   const order = new Map(plan.jobs.map((j, i) => [j.stream, i]))
   const rows = (await Promise.all(parts.map((p) => executePlan(p, opts, deps)))).flatMap((r) => r.rows)
@@ -1435,7 +1452,7 @@ export async function runKovoDispatch(argv, deps = {}) {
       return 0
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
-    const isClaudeJob = (job) => !isCodexModel(job.model) // codex briefs skip the Claude-classifier rules
+    const isClaudeJob = (job) => !isLocalCliModel(job.model) // codex / agy briefs skip the Claude-classifier rules
     briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob })
     if (!opts.dag || (opts.dryRun && opts.jsonPlan)) plan = planFor(opts)
   } catch (err) {
