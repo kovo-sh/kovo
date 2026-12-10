@@ -51,6 +51,15 @@ const repoRootDir = new URL('..', import.meta.url).pathname
 
 const RAW_AWS = 'AKIAIOSFODNN7EXAMPLE'
 
+// LabRunner starts lab targets with `--pull=never`, so the A2 live legs need the base image pre-pulled on this
+// Docker host. Absent image => skip with the reason; KOVO_REQUIRE_DOCKER_TESTS=1 fails closed instead.
+const LAB_BASE_IMAGE = 'node:24-bookworm-slim'
+const labImageGap = await exec('docker', ['image', 'inspect', LAB_BASE_IMAGE], { timeout: 5_000 }).then(
+  () => null,
+  () => `docker image ${LAB_BASE_IMAGE} absent (pre-pull it: docker pull ${LAB_BASE_IMAGE})`,
+)
+const labImageSkip = labImageGap !== null && process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1' ? labImageGap : false
+
 async function hostFixture(host = '0.0.0.0') {
   const server = createServer((_req, res) => res.end('HOST-SERVICE-REACHED')).listen(0, host)
   await once(server, 'listening')
@@ -230,7 +239,11 @@ function labRepo(root: string): string {
   return dir
 }
 
-test('A2 LabRunner: hard-blocked on public / without env; live --internal target is cap-dropped, sanitized, egress-blocked, patchable, and leaves no orphans', async t => {
+test(
+  'A2 LabRunner: hard-blocked on public / without env; live --internal target is cap-dropped, sanitized, ' +
+    'egress-blocked, patchable, and leaves no orphans',
+  { skip: labImageSkip },
+  async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v3-lab-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repoDir = labRepo(root)
@@ -249,7 +262,7 @@ test('A2 LabRunner: hard-blocked on public / without env; live --internal target
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const handle = await runner.startLabTarget({
       runId, environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: 'node:24-bookworm-slim' },
+      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE },
       signal: AbortSignal.timeout(90_000),
     })
     assert.match(handle.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -294,7 +307,10 @@ test('A2 LabRunner: hard-blocked on public / without env; live --internal target
   })
 })
 
-test('A2 LabRunner Invariant #7: lab app container has zero access to host services (bridge gateway)', async t => {
+test(
+  'A2 LabRunner Invariant #7: lab app container has zero access to host services (bridge gateway)',
+  { skip: labImageSkip },
+  async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v3-lab-host-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repoDir = labRepo(root)
@@ -306,7 +322,7 @@ test('A2 LabRunner Invariant #7: lab app container has zero access to host servi
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const handle = await runner.startLabTarget({
       runId: randomUUID(), environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: 'node:24-bookworm-slim' },
+      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE },
       signal: AbortSignal.timeout(90_000),
     })
     const targets = new Set<string>(['host.docker.internal'])
