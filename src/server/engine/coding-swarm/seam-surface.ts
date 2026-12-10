@@ -19,7 +19,6 @@
  *
  * The plane's lifetime (allocation, run-scratch residency, cleanup) is owned by the seam sandbox, not this binding.
  */
-import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
@@ -31,16 +30,7 @@ import {
   type RepoTopologyDigest,
 } from '../../discovery/repo-topology.ts'
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
-import type {
-  RouteGuardIRRecord,
-  RouteIRResult,
-  RouteIRSourceFile,
-  RouteIRTruncation,
-} from '../../discovery/route-ir/types.ts'
-import {
-  DECLARED_SPEC_ROUTE_IR_BUDGET,
-  isDeclaredSpecPath,
-} from '../../discovery/route-ir/walker.ts'
+import type { RouteGuardIRRecord, RouteIRResult } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
 
 /** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
@@ -65,47 +55,17 @@ export interface OpenapiRouteRow {
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
 }
 
-const errCode = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'error'
-
-/**
- * Declared OpenAPI / Swagger routes over the topology walk's admitted files (JSON / YAML paths only). Files over the
- * registered declared-spec byte ceiling and files unreadable since the walk are reported as `truncated` rows in the
- * walker's own encoding (never a silent drop); the record / total-byte ceilings apply inside `extractDeclaredRouteIR`.
- */
-function declaredSpecRoutes(repoRoot: string, digest: RepoTopologyDigest): RouteIRResult {
-  const { maxFileBytes, maxFiles } = DECLARED_SPEC_ROUTE_IR_BUDGET
-  const files: RouteIRSourceFile[] = []
-  let oversize = 0
-  const unreadable = new Map<string, number>()
-  for (const rel of digest.repoFiles.split('\n')) {
-    if (rel.length === 0 || !isDeclaredSpecPath(rel)) continue
-    const abs = join(repoRoot, rel)
-    try {
-      if (statSync(abs).size > maxFileBytes) oversize += 1
-      else files.push({ path: rel, content: readFileSync(abs, 'utf8') })
-    } catch (err) {
-      unreadable.set(errCode(err), (unreadable.get(errCode(err)) ?? 0) + 1)
-    }
-  }
-  const ir = extractDeclaredRouteIR({ source: { kind: 'files', files }, signal: null })
-  const extra: RouteIRTruncation[] = [
-    ...(oversize > 0
-      ? [{ budget: 'maxFileBytes' as const, limit: maxFileBytes, dropped: oversize }]
-      : []),
-    ...[...unreadable].map(([cause, dropped]) => ({
-      budget: 'maxFiles' as const,
-      limit: maxFiles,
-      dropped,
-      reason: `unreadable:${cause}`,
-    })),
-  ]
-  return extra.length === 0 ? ir : { ...ir, truncated: [...ir.truncated, ...extra] }
-}
-
 /** The ONE white-box surface walk shared by the live seam and the app projector (unreadable root throws). */
 export function buildSurfaceTopology(repoRoot: string): SurfaceTopology {
   const digest = buildRepoTopologyDigest(repoRoot)
-  return { digest, openapiRoutes: declaredSpecRoutes(repoRoot, digest) }
+  // Declared OpenAPI / Swagger routes over the walk's own file list (never a second walk): the walker admits each file
+  // against the registered declared-spec ceilings (per-file + total bytes, OOM guard) BEFORE reading it and drops
+  // non-spec JSON / YAML content at once; every drop is a `truncated` row (never silent).
+  const openapiRoutes = extractDeclaredRouteIR({
+    source: { kind: 'listed', root: repoRoot, paths: digest.repoFiles.split('\n') },
+    signal: null,
+  })
+  return { digest, openapiRoutes }
 }
 
 const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
