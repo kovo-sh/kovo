@@ -34,6 +34,7 @@ function orchestrator(f: Facts) {
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: 3, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
+    unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
       tier0Open: [
         { method: 'GET', pathTemplate: '/api/a', oracleFamily: 'idor', handlerRef: null },

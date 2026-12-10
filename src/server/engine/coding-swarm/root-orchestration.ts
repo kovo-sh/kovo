@@ -17,7 +17,11 @@
  *     The reflection inlines raw facts: the `kovo-board lead` hand-offs no worker was spawned on since they were
  *     posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0
  *     obligations (the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
- *     either way (C49 Move 6A).
+ *     either way (C49 Move 6A). G2: a later call still gets ONE fresh non-terminal `[host facts]` delta whenever the
+ *     host state moved since the previous reflection (board head or `active_children`) AND sub-workers are in flight
+ *     or new lead hand-offs / worker reports landed; an unchanged snapshot is accepted at once (never a repeat loop).
+ *     `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused toward `inconclusive`
+ *     (a label honesty fact: `inconclusive` is always accepted, so this never holds the scan open).
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
  *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
  *     `confirmed` each split
@@ -35,7 +39,12 @@ import {
   type RealizedAgentBurn,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngineConfig,
+  ProofScriptInput,
+  ProofScriptOutcome,
+  TerminalDisposition,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -107,6 +116,8 @@ export interface RootOrchestrationHost {
   provesRun(): OracleClassSplit
   /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
   confirmed(): OracleClassSplit
+  /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
+  unresolvedTransportErrorProves(): number
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -127,6 +138,27 @@ const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 /** `N (authz=A non_authz=B)`: the raw footer rendering of one split tally. */
 const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
+
+/**
+ * Run-scoped tally of prove keys (`oracle` + protocol `opId`, else the verdict's `pathTemplate`) whose LATEST kernel
+ * verdict is a brokered-send transport failure: the typed `errorClass === 'http_error'` bucket, never a text read. Any
+ * later non-transport verdict on the same key (confirmed or a settled rejection) resolves it. One `Set` of open keys,
+ * bounded by the run's distinct prove keys and dropped with the run's agentic scope.
+ */
+export class ProveTransportErrorLedger {
+  private readonly open = new Set<string>()
+
+  /** Fold one non-dry-run prove verdict. */
+  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
+    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
+    if (outcome.errorClass === 'http_error') this.open.add(key)
+    else this.open.delete(key)
+  }
+
+  unresolved(): number {
+    return this.open.size
+  }
+}
 
 /** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
 export interface RootFrontierLead {
@@ -266,13 +298,20 @@ const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some
 const isDisposition = (v: unknown): v is TerminalDisposition =>
   ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
 
+/** Board head + in-flight sub-workers a reflection showed the Root. */
+interface ReflectionSnapshot {
+  readonly cursor: number
+  readonly active: number
+}
+
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
   private readonly topologyResolved: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
-  private reflections = 0
+  /** Host snapshot the previous reflection showed (`null`: none yet); a delta needs a moved snapshot. */
+  private reflected: ReflectionSnapshot | null = null
   private finished: TerminalDisposition | null = null
 
   constructor(o: RootOrchestratorOptions) {
@@ -340,7 +379,8 @@ export class RootOrchestrator {
     return [
       this.runwayFact(host.spendUsd(), this.secondsLeft()),
       `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
-      `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}`,
+      `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
+        this.transportFact(),
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')
@@ -441,11 +481,32 @@ export class RootOrchestrator {
       return output(
         `finish_scan: disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}) and a non-empty summary are required`,
       )
+    const refusal = this.verifiedRefusal(args.disposition)
+    if (refusal !== null) return output(refusal)
     const reflection = this.reflection()
     if (reflection !== null) return output(reflection)
     this.finished = args.disposition
     this.o.host.counter(`root.finish.${args.disposition}`)
     return { kind: 'finished', disposition: args.disposition, summary }
+  }
+
+  /** ` transport_error_unresolved=<n>` when any prove key still ends in a transport failure (else empty). */
+  private transportFact(): string {
+    const n = this.o.host.unresolvedTransportErrorProves()
+    return n === 0 ? '' : ` transport_error_unresolved=${n}`
+  }
+
+  /** `verified` with zero confirmations while transport-failed proves stay unresolved is refused (`inconclusive`). */
+  private verifiedRefusal(disposition: TerminalDisposition): string | null {
+    const { host } = this.o
+    if (disposition !== 'verified' || splitTotal(host.confirmed()) !== 0) return null
+    const unresolved = host.unresolvedTransportErrorProves()
+    if (unresolved === 0) return null
+    host.counter('root.finish.verified_refused_transport_error')
+    return (
+      `[host facts] finish_scan disposition=verified refused: confirmed=0 transport_error_unresolved=${unresolved} ` +
+      '(those proves never reached the target); disposition=inconclusive is accepted.'
+    )
   }
 
   /** Live sub-worker ceiling: the resolved topology, re-sized by the realized per-agent burn over the live runway. */
@@ -498,16 +559,18 @@ export class RootOrchestrator {
   }
 
   /**
-   * ONE non-blocking raw-fact reflection per run on the first `finish_scan` while budget and time remain (no class or
-   * budget-share threshold); `null` = accept.
+   * The first `finish_scan` while budget and time remain gets ONE raw-fact reflection (no class or budget-share
+   * threshold); a later one gets a fresh `delta` only when the host snapshot moved since; `null` = accept.
    */
   private reflection(): string | null {
     const { o } = this
-    if (this.reflections > 0) return null
     const spend = o.host.spendUsd()
     const secondsLeft = this.secondsLeft()
     if (!this.budgetLeft(spend) || secondsLeft === 0) return null
-    this.reflections += 1
+    const { cursor, events } = o.board.readDeltaSince(0)
+    const now: ReflectionSnapshot = { cursor, active: o.host.activeChildren() }
+    if (this.reflected !== null) return this.delta(this.reflected, now, events)
+    this.reflected = now
     o.host.counter('root.finish.reflection')
     o.host.counter(`root.finish.reflection.${this.reflectionLabel()}`)
     const facts = [
@@ -516,12 +579,38 @@ export class RootOrchestrator {
       this.hostFacts(),
     ]
     const frontier = o.host.openFrontier()
-    const boardLeads = unclaimedBoardLeads(o.board.readDeltaSince(0).events)
+    const boardLeads = unclaimedBoardLeads(events)
     return [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
       ...(boardLeads.length === 0 ? [] : [this.boardLeadsLine(boardLeads)]),
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
       '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+    ].join('\n')
+  }
+
+  /**
+   * Non-terminal `[host facts]` delta since the previous reflection: only when the snapshot moved (board head or
+   * `active_children`) AND sub-workers are in flight or new leads / worker reports landed, so an unchanged state is
+   * accepted at once. Worker reports are board events past the previous cursor the Root did not post itself.
+   */
+  private delta(
+    previous: ReflectionSnapshot,
+    now: ReflectionSnapshot,
+    events: readonly SwarmBoardEvent[],
+  ): string | null {
+    const { o } = this
+    if (now.cursor === previous.cursor && now.active === previous.active) return null
+    const newLeads = unclaimedBoardLeads(events).filter(l => l.seq > previous.cursor)
+    const reports = events.filter(e => e.seq > previous.cursor && e.workerId !== o.rootId).length
+    if (now.active === 0 && newLeads.length === 0 && reports === 0) return null
+    this.reflected = now
+    o.host.counter('root.finish.reflection_delta')
+    const since = reports === 0 ? '' : ` (board #${previous.cursor + 1}..#${now.cursor})`
+    return [
+      `[host facts] finish_scan not applied yet (delta since the previous reflection): ${this.hostFacts()} ` +
+        `worker_reports_since=${reports}${since}`,
+      ...(newLeads.length === 0 ? [] : [this.boardLeadsLine(newLeads)]),
+      '[host facts] the next finish_scan call with an explicit disposition is accepted unless these facts move.',
     ].join('\n')
   }
 

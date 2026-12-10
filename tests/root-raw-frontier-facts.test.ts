@@ -65,6 +65,7 @@ function orchestrator(f: Facts) {
     waitForWorkers: async () => '{}',
     provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
+    unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
     spendUsd: () => f.spendUsd ?? 0.5,

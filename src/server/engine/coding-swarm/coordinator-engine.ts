@@ -58,6 +58,7 @@ import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
 import {
+  ProveTransportErrorLedger,
   RootOrchestrator,
   type OracleClassSplit,
   type RootOrchestrationHost,
@@ -342,14 +343,17 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before),
     // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
     const { provesRun } = ctx
+    const transportErrors = new ProveTransportErrorLedger()
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
-      runProofScript: input => {
+      runProofScript: async input => {
         // a static dry run proves nothing
-        if (input.dryRun !== true)
-          if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
-          else provesRun.authz += 1
-        return srt.kernel.runProofScript(input)
+        if (input.dryRun === true) return srt.kernel.runProofScript(input)
+        if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
+        else provesRun.authz += 1
+        const outcome = await srt.kernel.runProofScript(input)
+        transportErrors.settle(input, outcome)
+        return outcome
       },
     }
     const art: MinimalSwarmRuntime = { ...srt, kernel }
@@ -389,6 +393,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         provesRun: () => ({ ...provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
+        unresolvedTransportErrorProves: () => transportErrors.unresolved(),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

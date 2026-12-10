@@ -391,6 +391,7 @@ function orchestrator(f: {
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
+    unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
       tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
         method: 'GET',
