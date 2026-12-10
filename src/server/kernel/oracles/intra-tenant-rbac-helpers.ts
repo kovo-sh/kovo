@@ -34,6 +34,13 @@ export const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({
 export const ROLE_FIELD_RE = /role/i
 const VOLATILE_KEY_RE =
   /^(?:ts|timestamp|updated_?at|created_?at|request_?id|trace_?id|etag|nonce)$/i
+// BLK-P1 R3-05: main's privilege key/value floor stays under the structural parity (parity may only add).
+const FORBIDDEN_PATCH_KEY_RE =
+  /(?:role|perm|admin|owner|priv|scope|grant|acl|access|capab|rank|level|authority|staff|super|root|entitl|policy|member_?type|group)/i
+const PRIV_WORD_RE =
+  /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
+const isPrivKey = (k: string): boolean => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k)
+const isPrivText = (v: string): boolean => intraTenantRoleRank(v) >= 3 || PRIV_WORD_RE.test(v)
 const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
   (
     'authorization cookie content-type content-length accept accept-encoding accept-language host ' +
@@ -203,7 +210,7 @@ export function fieldOnlyPatchWrites(
 /**
  * K3 structural PATCH parity: a PATCH readback is benign only when it is a field-only write disjoint from the probe's
  * write surface (no key the probe wrote or the readback field, no value token the probe carried) and sends no
- * non-protocol request header the probe did not send with the same value.
+ * non-protocol request header the probe did not send with the same value; privilege-named keys/values never pass.
  */
 export function isBenignFieldOnlyPatch(
   ex: IntraTenantRbacExchange,
@@ -215,10 +222,13 @@ export function isBenignFieldOnlyPatch(
   if (!writes) return false
   const keys = jsonKeys(probe.requestJson, new Set([foldKey(readField)])),
     toks = requestTokens(probe)
-  if (writes.some(([p, v]) => p.some(k => keys.has(foldKey(k))) || toks.has(v.toLowerCase())))
-    return false
+  const bad = (p: readonly string[], v: string) =>
+    p.some(k => isPrivKey(k) || keys.has(foldKey(k))) || isPrivText(v) || toks.has(v.toLowerCase())
+  if (writes.some(([p, v]) => bad(p, v))) return false
   return Object.entries(f.requestHeaders).every(
-    ([k, v]) => SAFE_REQ_HDRS.has(k.toLowerCase()) || probe.requestHeaders[k] === v,
+    ([k, v]) =>
+      SAFE_REQ_HDRS.has(k.toLowerCase()) ||
+      (probe.requestHeaders[k] === v && !isPrivKey(k) && !isPrivText(v)),
   )
 }
 /** K3 PATCH parity (subject-bound stage): every write edits a field already observed as a string on a witness response. */

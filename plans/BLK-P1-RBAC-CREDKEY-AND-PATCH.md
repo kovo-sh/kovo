@@ -24,6 +24,11 @@
   query-free, with string field writes echoed by its own response. Those writes must be disjoint from the probe's
   written keys, value tokens, and the readback field. They must edit fields already observed as strings on the probe
   or peer readback. Every non-protocol header it sends must also be sent by the probe with the same value.
+- `BLK-P1-R305-PRIV-FLOOR` (R3-05 review): structural parity alone accepted a readback PATCH that writes an
+  already-observed privilege-alias string field, which is neither the readback field nor a probe key or value. On a
+  clean twin that write, not the soft-200 probe, flips the role readback. Guard: main's privilege key/value floor
+  (`FORBIDDEN_PATCH_KEY_RE` / `PRIV_WORD_RE` / rank >= 3) stays under the structural checks for body writes and
+  probe-parity headers. Pin: `v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp`.
 - `BLK-P1-SEQ`: `seqOrdered` treated a missing `seq` as ordered. Guard: both numeric and strictly increasing, or fail
   closed.
 
