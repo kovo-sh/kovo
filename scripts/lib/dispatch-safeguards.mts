@@ -178,9 +178,17 @@ export function deadlineEnvShellLine(timeoutSec: number): string {
   return `${DEADLINE_ENV}=$(( $(date +%s) + ${timeoutSec} )); export ${DEADLINE_ENV}`
 }
 
+/** Timer seam; the handle only needs `unref` (node Timeout). */
+export interface TimerHandle {
+  unref?(): unknown
+}
 export interface DeadlineTimers {
-  setTimeout(fn: () => void, ms: number): unknown
-  clearTimeout(handle: unknown): void
+  setTimeout(fn: () => void, ms: number): TimerHandle
+  clearTimeout(handle: TimerHandle): void
+}
+const NODE_TIMERS: DeadlineTimers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: handle => clearTimeout(handle as NodeJS.Timeout),
 }
 
 export interface DeadlineHandle {
@@ -200,7 +208,7 @@ export function startDeadlineCheckpoint({
   say,
   checkpoint,
   now = Date.now,
-  timers = globalThis as unknown as DeadlineTimers,
+  timers = NODE_TIMERS,
   leadMs = DEADLINE_CHECKPOINT_LEAD_MS,
 }: {
   env: NodeJS.ProcessEnv
@@ -234,7 +242,7 @@ export function startDeadlineCheckpoint({
     )
   }
   const timer = timers.setTimeout(fire, Math.max(0, deadlineMs - leadMs - now()))
-  ;(timer as { unref?: () => void } | null)?.unref?.()
+  timer.unref?.()
   return { armed: true, stop: () => timers.clearTimeout(timer) }
 }
 
