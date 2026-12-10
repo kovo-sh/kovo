@@ -84,7 +84,7 @@ const leafKey = (l: WireLeaf): string => `${l.path}\u0000${l.value.trim()}`
 const acknowledgedStatus = (ex: WitnessedWireExchange): boolean =>
   ex.status !== null && ex.status >= 200 && ex.status <= 399
 
-/** Same binding read 2xx on another surface before `rev` and is refused 401 (never a resource-authz 403) there after it. */
+/** Same binding read 2xx on another related-origin surface before `rev`, refused 401 (never a resource-authz 403) after. */
 function revocationEffectWitnessed(
   e: RevocationEffectControl,
   base: WitnessedWireExchange,
@@ -103,6 +103,7 @@ function revocationEffectWitnessed(
     bound(e.after) &&
     exchangeSurface(e.before) === exchangeSurface(e.after) &&
     exchangeSurface(e.before) !== exchangeSurface(base) &&
+    wireOriginsRelated(normalizeWireOrigin(e.before.origin)!, normalizeWireOrigin(base.origin)!) &&
     exchangeSucceeded(e.before) &&
     e.after.status === 401
   )
