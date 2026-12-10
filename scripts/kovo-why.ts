@@ -4,23 +4,27 @@
  *
  *   node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>]
  *
+ * `--run <runId>` scopes every table to one run; a run id matching zero rows in BOTH `kernel_input_snapshots` and
+ * `events` fails closed (exit 2) naming the DB's available run count and latest run id, never an empty report.
+ * The report's `modeReason` says why native or legacy mode was chosen.
+ *
  * Two modes, chosen automatically:
  *   1. Native KIS mode: `kernel_input_snapshots` has rows -> each rejected Kernel-Input Snapshot is re-evaluated
  *      against the UNCHANGED kernel under single/pair counterfactual edits (`analyzeCounterfactuals`), yielding ranked,
  *      kernel-verified unlock explanations plus rejecting bypass-pin candidates. `$0`, no network, no LLM.
- *   2. Legacy fallback: no snapshots (pre-KIS DBs) -> reject tuples `{ oracle, opId, failedStage, reasonCode, count }`
- *      are reconstructed from `events` (via the recall-factory projection: enum codes only, never free text),
- *      `broker_exchanges` (method + templated path only) and `findings` (counts), with heuristic remediation buckets.
+ *   2. Legacy fallback: no snapshots -> reads findings and exchange counts alongside the events projection.
  *
- * Both modes also emit `unverifiedLeadsOracleGaps`: `verification_leads` (when the table exists) joined with the latest
- * matching `kernel_input_snapshots` row, grouped by `{ admitClass, oracle, rejectCode, missingFact }` — a secret-free
- * oracle-gap radar of which kernel facts keep would-be findings parked as unverified leads.
+ * Both modes project event rejections (including `submit_verify_script`) into counts and ranked reject tuples.
+ * `kisCoverage` divides rejected snapshots by rejected `verify_result` events, or is null when the denominator is
+ * zero or either scan is truncated. `runHealth` counts lifecycle, auth, KIS persistence, and lead settlement events
+ * and reports structured details from the latest terminal, checkpoint, and lead settlement events in scope.
+ * `unverifiedLeadsOracleGaps` joins live leads to their linked or latest matching KIS row and groups them by
+ * `{ admitClass, oracle, rejectCode, missingFact }`.
  *
- * Secret-free by construction: the DB is opened read-only; HTTP bodies, headers, messages, and free-text reasons are
- * never selected or printed. Output is codes, counts, operation templates, and edit names.
- * Exit codes: 0 ok, 1 unreadable DB, 2 usage error.
+ * The DB is opened read-only. Output is limited to codes, counts, operation templates, and edit names.
+ * Exit codes: 0 ok, 1 unreadable DB (prints the SQLite error code), 2 usage error or unknown `--run`.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -39,6 +43,20 @@ const MAX_SNAPSHOTS = 200_000
 
 export class KovoWhyUsageError extends Error {
   constructor(message: string) { super(message); this.name = 'KovoWhyUsageError' }
+}
+/** `--run <id>` matched zero rows in both `kernel_input_snapshots` and `events` (fail closed, exit 2). */
+export class KovoWhyUnknownRunError extends Error {
+  constructor(runId: string, availableRuns: number, latestRunId: string | null) {
+    super(`kovo-why: --run ${safeRunId(runId)} matches no kernel_input_snapshots or events rows `
+      + `(available runs: ${availableRuns}; latest run id: ${latestRunId === null ? 'none' : safeRunId(latestRunId)})`)
+    this.name = 'KovoWhyUnknownRunError'
+  }
+}
+/** `--help`: this file's full header doc (the one source of the CLI's documentation). */
+function helpText(): string {
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const doc = /\/\*\*\n([\s\S]*?)\n \*\//.exec(src)?.[1] ?? ''
+  return doc.split('\n').map(l => l.replace(/^ \* ?/, '').replace(/^ \*$/, '')).join('\n')
 }
 export interface KovoWhyOptions { readonly db: string; readonly json: boolean; readonly top: number; readonly runId?: string }
 
@@ -73,6 +91,8 @@ const CODE_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/
 const OPAQUE_SEGMENT_RE = /^(?:[A-Za-z0-9_-]{24,}|\d{6,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const OP_METHOD_RE = /^[A-Z]{3,10}$/
 
+/** Run ids are opaque identifiers (uuid / slug); anything else collapses to `redacted`. */
+const safeRunId = (v: string): string => (/^[A-Za-z0-9_.:-]{1,80}$/.test(v) ? v : 'redacted')
 /** Identifier-shaped enum codes only; anything else collapses to `redacted`. */
 export function safeCode(v: unknown): string {
   if (v === undefined || v === null || v === '') return 'unknown'
@@ -97,6 +117,25 @@ const hasColumn = (db: DatabaseSync, table: string, column: string): boolean =>
   hasTable(db, table) && (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(c => c.name === column)
 const countOf = (db: DatabaseSync, sql: string, ...args: Array<string | number>): number =>
   Number((db.prepare(sql).get(...args) as { c?: number } | undefined)?.c ?? 0)
+const runScope = (runId?: string) => ({
+  filters: runId === undefined ? [] : ['run_id = ?'],
+  args: runId === undefined ? [] : [runId],
+})
+const whereSql = (filters: readonly string[]): string => filters.length ? `WHERE ${filters.join(' AND ')} ` : ''
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const { COUNTED_FINDING_FILTER, LIVE_LEAD_FILTER, sanitizeCode } = await import(
+  pathToFileURL(resolve(HERE, 'lib/sqlite-funnel-reader.mjs')).href
+) as {
+  COUNTED_FINDING_FILTER: string
+  LIVE_LEAD_FILTER: string
+  sanitizeCode(value: unknown): string | null
+}
+
+const compareCodes = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
+const compareRejectTuples = (a: KisRejectTuple, b: KisRejectTuple): number =>
+  b.count - a.count || compareCodes(a.reasonCode, b.reasonCode) || compareCodes(a.oracle, b.oracle)
+  || compareCodes(a.opId, b.opId) || compareCodes(a.failedStage, b.failedStage)
 
 // ------------------------------------------------------------------------------------------------
 // Native KIS mode
@@ -135,65 +174,92 @@ export function kisModeReport(snapshots: readonly KernelInputSnapshotV1[], top: 
       ...u, sampleOpIds: u.sampleOpIds.map(safeOpId),
       byOriginalReason: Object.fromEntries(Object.entries(u.byOriginalReason).map(([k, n]) => [safeCode(k), n])),
     })),
-    topRejectTuples: rejectTuplesFromSnapshots(snapshots.map(scrub)).slice(0, top),
+    topRejectTuples: rejectTuplesFromSnapshots(snapshots.map(scrub)).sort(compareRejectTuples).slice(0, top),
   }
 }
 
 // ------------------------------------------------------------------------------------------------
-// Legacy fallback mode (pre-KIS kovo.sqlite)
+// Events projection (both modes)
 // ------------------------------------------------------------------------------------------------
 
 interface RecallFactoryApi {
-  readEventRows(path: string, dbIndex: number): Promise<{ truncated: boolean; rows: Array<{ runId: string; kind: string; detail: string }> }>
-  projectEvent(kind: string, detail: string): null | { outcome: string; reasonCode?: string; failedStage?: string; oracle?: string; rejectedBy?: string }
+  readonly VERIFY_RESULT_KIND: string
+  readonly SUBMIT_VERIFY_SCRIPT_KIND: string
+  readEventRows(path: string, dbIndex: number, maxEvents?: number, runId?: string): Promise<{
+    truncated: boolean
+    rows: Array<{ kind: string; detail: string }>
+  }>
+  projectEvent(kind: string, detail: string): null | {
+    outcome: string; reasonCode?: string; failedStage?: string; oracle?: string; rejectedBy?: string
+  }
 }
-const HERE = dirname(fileURLToPath(import.meta.url))
 async function recallFactory(): Promise<RecallFactoryApi> {
   return await import(pathToFileURL(resolve(HERE, 'recall-factory.mjs')).href) as RecallFactoryApi
 }
 
 export interface RemediationBucket { readonly edit: CounterfactualEdit; readonly count: number; readonly reasonCodes: Readonly<Record<string, number>> }
-export interface LegacyModeReport {
+interface EventProjection {
   readonly rejected: number
   readonly confirmed: number
+  readonly verifyResultRejects: number
+  readonly submitVerifyScriptRejects: number
   readonly truncated: boolean
   readonly topRejectTuples: readonly KisRejectTuple[]
   readonly remediationBuckets: readonly RemediationBucket[]
   readonly unmappedRejected: number
+}
+export interface LegacyModeReport extends EventProjection {
   readonly findings: { readonly total: number; readonly byVerificationClass: Readonly<Record<string, number>> }
   readonly exchanges: { readonly total: number; readonly withRequestBodyArtifact: number | null }
 }
 
-function opIdFromDetail(rawDetail: string, exchangeStmt: ReturnType<DatabaseSync['prepare']> | null): string {
-  let d: Record<string, unknown> | null = null
-  try { const v: unknown = JSON.parse(rawDetail); d = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null } catch (err) {
+function parseEventDetail(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const value: unknown = JSON.parse(raw)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+  } catch (err) {
     if (!(err instanceof SyntaxError)) throw err
+    return null
   }
+}
+
+function opIdFromDetail(
+  rawDetail: string, exchangeStmt: ReturnType<DatabaseSync['prepare']> | null, scopeArgs: readonly string[],
+): string {
+  const d = parseEventDetail(rawDetail)
   if (!d) return 'unknown'
   for (const k of ['opId', 'operationKey']) if (typeof d[k] === 'string' && safeOpId(d[k]) !== 'redacted') return safeOpId(d[k])
   const exId = d.terminalExchangeId ?? d.probeExchangeId ?? d.exchangeId
   if (typeof exId !== 'string' || !exchangeStmt) return 'unknown'
-  const ex = exchangeStmt.get(exId) as { method?: string; path_and_query?: string; origin?: string } | undefined
+  const ex = exchangeStmt.get(exId, ...scopeArgs) as
+    { method?: string; path_and_query?: string; origin?: string } | undefined
   if (!ex?.method || typeof ex.path_and_query !== 'string') return 'unknown'
   return safeOpId(decodeProtocolRequest({ origin: ex.origin ?? '', method: ex.method, path: ex.path_and_query }).operationKey)
 }
 
-export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: number, runId?: string): Promise<LegacyModeReport> {
+async function projectEvents(dbPath: string, db: DatabaseSync, top: number, runId?: string): Promise<EventProjection> {
   const rf = await recallFactory()
-  const ev = hasTable(db, 'events') ? await rf.readEventRows(dbPath, 1) : { truncated: false, rows: [] }
-  const exchangeStmt = hasTable(db, 'broker_exchanges')
-    ? db.prepare('SELECT method, path_and_query, origin FROM broker_exchanges WHERE id = ?') : null
+  const ev = hasTable(db, 'events') ? await rf.readEventRows(dbPath, 1, undefined, runId) : { truncated: false, rows: [] }
+  const scope = runScope(runId)
+  const exchangeCols = tableCols(db, 'broker_exchanges')
+  const exchangeStmt = ['id', 'method', 'path_and_query', 'origin', ...(scope.args.length ? ['run_id'] : [])]
+    .every(col => exchangeCols.has(col))
+    ? db.prepare(`SELECT method, path_and_query, origin FROM broker_exchanges ${whereSql(['id = ?', ...scope.filters])}`)
+    : null
   const tuples = new Map<string, KisRejectTuple>()
   const buckets = new Map<CounterfactualEdit, { count: number; reasons: Map<string, number> }>()
   let rejected = 0, confirmed = 0, unmapped = 0
+  let verifyResultRejects = 0, submitVerifyScriptRejects = 0
   for (const row of ev.rows) {
-    if (runId && row.runId !== runId) continue
     const a = rf.projectEvent(row.kind, row.detail)
     if (a?.outcome === 'confirmed') confirmed++
     if (a?.outcome !== 'rejected') continue
     rejected++
+    if (row.kind === rf.VERIFY_RESULT_KIND) verifyResultRejects++
+    if (row.kind === rf.SUBMIT_VERIFY_SCRIPT_KIND) submitVerifyScriptRejects++
     const t = {
-      oracle: safeCode(a.oracle), opId: opIdFromDetail(row.detail, exchangeStmt), failedStage: safeCode(a.failedStage),
+      oracle: safeCode(a.oracle), opId: opIdFromDetail(row.detail, exchangeStmt, scope.args), failedStage: safeCode(a.failedStage),
       reasonCode: safeCode(a.reasonCode),
     }
     const key = `${t.oracle}|${t.opId}|${t.failedStage}|${t.reasonCode}`
@@ -205,12 +271,29 @@ export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: nu
     b.count++
     b.reasons.set(t.reasonCode, (b.reasons.get(t.reasonCode) ?? 0) + 1)
   }
-  const byClass: Record<string, number> = {}
+  return {
+    rejected, confirmed, verifyResultRejects, submitVerifyScriptRejects, truncated: ev.truncated,
+    topRejectTuples: [...tuples.values()].sort(compareRejectTuples).slice(0, top),
+    remediationBuckets: [...buckets].map(([edit, b]) => ({
+      edit, count: b.count,
+      reasonCodes: Object.fromEntries([...b.reasons].sort(([a, x], [b, y]) => y - x || compareCodes(a, b))),
+    })).sort((x, y) => y.count - x.count || compareCodes(x.edit, y.edit)),
+    unmappedRejected: unmapped,
+  }
+}
+
+export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: number, runId?: string): Promise<LegacyModeReport> {
+  const events = await projectEvents(dbPath, db, top, runId)
+  const byClass = new Map<string, number>()
   let findingsTotal = 0
-  if (hasColumn(db, 'findings', 'verification_class')) {
-    const sql = `SELECT verification_class AS k, count(*) AS c FROM findings ${runId ? 'WHERE run_id = ? ' : ''}GROUP BY verification_class`
-    for (const r of (runId ? db.prepare(sql).all(runId) : db.prepare(sql).all()) as Array<{ k: unknown; c: number }>) {
-      byClass[safeCode(r.k)] = Number(r.c)
+  const findings = tableCols(db, 'findings')
+  if (findings.has('verification_class')) {
+    const { filters, args } = runScope(runId)
+    if (findings.has('superseded_by_finding_id') && findings.has('triage_status')) filters.push(COUNTED_FINDING_FILTER)
+    const sql = `SELECT verification_class AS k, count(*) AS c FROM findings ${whereSql(filters)}GROUP BY verification_class`
+    for (const r of db.prepare(sql).all(...args) as Array<{ k: unknown; c: number }>) {
+      const key = safeCode(r.k)
+      byClass.set(key, (byClass.get(key) ?? 0) + Number(r.c))
       findingsTotal += Number(r.c)
     }
   }
@@ -222,14 +305,7 @@ export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: nu
       ? countOf(db, `SELECT count(*) AS c FROM broker_exchanges WHERE req_body_artifact_id IS NOT NULL${runId ? ' AND run_id = ?' : ''}`, ...exArgs)
       : null,
   } : { total: 0, withRequestBodyArtifact: null }
-  return {
-    rejected, confirmed, truncated: ev.truncated,
-    topRejectTuples: [...tuples.values()].sort((x, y) => y.count - x.count || (x.reasonCode < y.reasonCode ? -1 : 1)).slice(0, top),
-    remediationBuckets: [...buckets].map(([edit, b]) => ({
-      edit, count: b.count, reasonCodes: Object.fromEntries([...b.reasons].sort(([, x], [, y]) => y - x)),
-    })).sort((x, y) => y.count - x.count || (x.edit < y.edit ? -1 : 1)),
-    unmappedRejected: unmapped, findings: { total: findingsTotal, byVerificationClass: byClass }, exchanges,
-  }
+  return { ...events, findings: { total: findingsTotal, byVerificationClass: Object.fromEntries(byClass) }, exchanges }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -255,15 +331,17 @@ const firstCol = (cols: ReadonlySet<string>, names: readonly string[]): string |
 const tableCols = (db: DatabaseSync, t: string): Set<string> =>
   new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name))
 
-/** Correlated subquery picking the latest KIS row for a lead `l`, or `NULL` when no join key exists. */
+/** Use the explicit snapshot link where present, otherwise find the latest KIS row for the lead. */
 function snapshotJoinSql(lead: ReadonlySet<string>, kis: ReadonlySet<string>): string {
-  const link = firstCol(lead, ['kis_id', 'snapshot_id', 'kernel_input_snapshot_id', 'kernel_snapshot_id'])
-  if (link) return `l."${link}"`
-  if (!lead.has('run_id') || !kis.has('run_id')) return 'NULL'
+  const link = firstCol(lead, ['kis_snapshot_id', 'kis_id', 'snapshot_id', 'kernel_input_snapshot_id', 'kernel_snapshot_id'])
+  const linkSql = link ? `l."${link}"` : 'NULL'
+  if (!lead.has('run_id') || !kis.has('run_id') || !kis.has('attempt_index')) return linkSql
   const opCol = firstCol(lead, ['op_id', 'operation_key'])
   const on = opCol && kis.has('op_id') ? `k.op_id = l."${opCol}"` : lead.has('attempt_index') ? 'k.attempt_index = l.attempt_index' : ''
-  if (!on) return 'NULL'
-  return `(SELECT k.id FROM kernel_input_snapshots k WHERE k.run_id = l.run_id AND ${on} ORDER BY k.attempt_index DESC LIMIT 1)`
+  if (!on) return linkSql
+  const inferred = `(SELECT k.id FROM kernel_input_snapshots k WHERE k.run_id = l.run_id AND ${on}
+    ORDER BY k.attempt_index DESC, k.id LIMIT 1)`
+  return link ? `coalesce(${linkSql}, ${inferred})` : inferred
 }
 
 function snapshotMissingFact(json: string | null | undefined): string | undefined {
@@ -279,19 +357,24 @@ export function unverifiedLeadsOracleGaps(db: DatabaseSync, top: number, runId?:
   const kisPresent = hasTable(db, 'kernel_input_snapshots')
   const kis = kisPresent ? tableCols(db, 'kernel_input_snapshots') : new Set<string>()
   const col = (names: readonly string[]): string => { const c = firstCol(lead, names); return c ? `l."${c}"` : 'NULL' }
-  const where = runId && lead.has('run_id') ? 'WHERE l.run_id = ? ' : ''
+  const { filters, args } = runScope(runId)
+  if (args.length && !lead.has('run_id')) return { ...EMPTY_GAPS, present: true }
+  if (lead.has('superseded_by_finding_id') && lead.has('operator_disposition')) filters.push(LIVE_LEAD_FILTER)
   const sql = `SELECT ${col(['admit_class', 'admission_class', 'lead_class'])} AS admitClass, ${col(['oracle'])} AS oracle, `
     + `${col(['reject_code', 'reason_code'])} AS rejectCode, ${col(['missing_fact'])} AS missingFact, `
-    + `${kisPresent ? snapshotJoinSql(lead, kis) : 'NULL'} AS kisId FROM verification_leads l ${where}LIMIT ?`
-  const rows = (where ? db.prepare(sql).all(runId!, MAX_LEADS + 1) : db.prepare(sql).all(MAX_LEADS + 1)) as Array<Record<string, unknown>>
+    + `${kisPresent ? snapshotJoinSql(lead, kis) : 'NULL'} AS kisId FROM verification_leads l ${whereSql(filters)}`
+    + `ORDER BY l.${lead.has('id') ? 'id' : 'rowid'} LIMIT ?`
+  const rows = db.prepare(sql).all(...args, MAX_LEADS + 1)
+  const kisScope = kis.has('run_id') ? runScope(runId) : runScope()
   const kisStmt = kisPresent
-    ? db.prepare('SELECT oracle, reason_code AS reasonCode, snapshot_json AS j FROM kernel_input_snapshots WHERE id = ?') : null
+    ? db.prepare(`SELECT oracle, reason_code AS reasonCode, snapshot_json AS j FROM kernel_input_snapshots
+        ${whereSql(['id = ?', ...kisScope.filters])}`) : null
   const groups = new Map<string, OracleGapRow>()
   const gapKey = (x: OracleGapRow): string => `${x.admitClass}|${x.oracle}|${x.rejectCode}|${x.missingFact}`
   let joined = 0
   for (const r of rows.slice(0, MAX_LEADS)) {
     const k = kisStmt && typeof r.kisId === 'string'
-      ? kisStmt.get(r.kisId) as { oracle?: string; reasonCode?: string | null; j?: string } | undefined : undefined
+      ? kisStmt.get(r.kisId, ...kisScope.args) as { oracle?: string; reasonCode?: string | null; j?: string } | undefined : undefined
     if (k) joined++
     const g = {
       admitClass: safeCode(r.admitClass), oracle: safeCode(r.oracle ?? k?.oracle), rejectCode: safeCode(r.rejectCode ?? k?.reasonCode),
@@ -300,7 +383,7 @@ export function unverifiedLeadsOracleGaps(db: DatabaseSync, top: number, runId?:
     const key = gapKey({ ...g, count: 0 })
     groups.set(key, { ...g, count: (groups.get(key)?.count ?? 0) + 1 })
   }
-  const sorted = [...groups.values()].sort((x, y) => y.count - x.count || gapKey(x).localeCompare(gapKey(y)))
+  const sorted = [...groups.values()].sort((x, y) => y.count - x.count || compareCodes(gapKey(x), gapKey(y)))
   return {
     present: true, leads: Math.min(rows.length, MAX_LEADS), joinedSnapshots: joined, truncated: rows.length > MAX_LEADS,
     rows: sorted.slice(0, top),
@@ -308,17 +391,119 @@ export function unverifiedLeadsOracleGaps(db: DatabaseSync, top: number, runId?:
 }
 
 // ------------------------------------------------------------------------------------------------
+// Run health (both modes)
+// ------------------------------------------------------------------------------------------------
+
+const RUN_HEALTH_KINDS = {
+  completed: 'v9.option7.completed',
+  failed: 'v9.option7.failed',
+  countersCheckpoints: 'v9.option7.counters_checkpoint',
+  personaAuthDegraded: 'broker.persona_auth.degraded',
+  personaAuthHealed: 'broker.persona_auth.healed',
+  kisPersistFailed: 'v11.kis.persist_failed',
+  leadSettled: 'v9.lead.settled',
+  leadPersistFailed: 'v9.lead.persist_failed',
+} as const
+
+const numericCounter = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+
+function readRunHealth(db: DatabaseSync, runId?: string) {
+  const kinds = Object.values(RUN_HEALTH_KINDS)
+  const scope = runScope(runId)
+  const cols = tableCols(db, 'events')
+  const hasEvents = cols.has('kind') && cols.has('id') && (!scope.args.length || cols.has('run_id'))
+  const groups = new Map<string, { count: number; latestId: number }>()
+  if (hasEvents) {
+    const where = whereSql([...scope.filters, `kind IN (${kinds.map(() => '?').join(', ')})`])
+    const sql = `SELECT kind, count(*) AS count, max(id) AS latestId FROM events ${where}GROUP BY kind`
+    for (const row of db.prepare(sql).all(...scope.args, ...kinds)) {
+      groups.set(String(row.kind), { count: Number(row.count), latestId: Number(row.latestId) })
+    }
+  }
+  const count = (kind: string): number => groups.get(kind)?.count ?? 0
+  const latest = (kind: string): number | undefined => groups.get(kind)?.latestId
+  const detailStmt = hasEvents && cols.has('detail') ? db.prepare('SELECT detail FROM events WHERE id = ?') : null
+  const detail = (id: number | undefined) => id === undefined ? null : parseEventDetail(detailStmt?.get(id)?.detail)
+  const k = RUN_HEALTH_KINDS
+  const completed = latest(k.completed)
+  const failed = latest(k.failed)
+  const terminalId = Math.max(completed ?? -Infinity, failed ?? -Infinity)
+  const terminal = detail(Number.isFinite(terminalId) ? terminalId : undefined)
+  const checkpoint = detail(latest(k.countersCheckpoints))
+  const settlement = detail(latest(k.leadSettled))
+  return {
+    completed: count(k.completed), failed: count(k.failed), countersCheckpoints: count(k.countersCheckpoints),
+    personaAuthDegraded: count(k.personaAuthDegraded), personaAuthHealed: count(k.personaAuthHealed),
+    kisPersistFailed: count(k.kisPersistFailed), leadSettled: count(k.leadSettled), leadPersistFailed: count(k.leadPersistFailed),
+    terminal: Number.isFinite(terminalId) ? {
+      outcome: terminalId === completed ? 'completed' : 'failed',
+      terminationReason: sanitizeCode(terminal?.terminationReason), errorName: sanitizeCode(terminal?.errorName),
+      probes: numericCounter(terminal?.probes), confirmedCount: numericCounter(terminal?.confirmedCount),
+    } : null,
+    lastCheckpoint: checkpoint ? {
+      probes: numericCounter(checkpoint.probes),
+      turnsExecuted: numericCounter(checkpoint.turnsExecuted) ?? numericCounter(checkpoint.engineTurnsUsed),
+    } : null,
+    lastLeadSettlement: settlement ? {
+      evaluated: numericCounter(settlement.evaluated), admitted: numericCounter(settlement.admitted),
+      persisted: numericCounter(settlement.persisted), failed: numericCounter(settlement.failed),
+      suppressedByConfirmed: numericCounter(settlement.suppressedByConfirmed),
+    } : null,
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
 // Entry
 // ------------------------------------------------------------------------------------------------
 
-export interface KovoWhyReport {
+/** Why `kovoWhy` picked its mode (emitted in the JSON report and the text header). */
+export type KovoWhyModeReason =
+  | 'kernel_input_snapshots_present'
+  | 'no_kernel_input_snapshots_table'
+  | 'no_kernel_input_snapshots_rows'
+  | 'no_kernel_input_snapshots_rows_for_run'
+
+interface KovoWhyReportBase {
   readonly schema: typeof KOVO_WHY_SCHEMA
-  readonly mode: 'kis' | 'legacy'
+  readonly modeReason: KovoWhyModeReason
   readonly db: string
   readonly elapsedMs: number
-  readonly kis?: KisModeReport
-  readonly legacy?: LegacyModeReport
+  readonly kisCoverage: number | null
+  readonly runHealth: ReturnType<typeof readRunHealth>
   readonly unverifiedLeadsOracleGaps: UnverifiedLeadsOracleGaps
+}
+
+export type KovoWhyReport = KovoWhyReportBase & (
+  | { readonly mode: 'kis'; readonly kis: KisModeReport; readonly events: EventProjection; readonly legacy?: never }
+  | { readonly mode: 'legacy'; readonly legacy: LegacyModeReport; readonly kis?: never; readonly events?: never }
+)
+
+/** Fail closed when `runId` has no `events` rows either (the KIS table already matched none). */
+function assertRunHasEvents(db: DatabaseSync, runId: string): void {
+  const runTables = ['kernel_input_snapshots', 'events'].filter(t => hasColumn(db, t, 'run_id'))
+  if (runTables.includes('events') && db.prepare('SELECT 1 FROM events WHERE run_id = ? LIMIT 1').get(runId)) return
+  const union = runTables.map(t => `SELECT run_id FROM ${t} WHERE run_id IS NOT NULL`).join(' UNION ')
+  const available = union ? countOf(db, `SELECT count(*) AS c FROM (${union})`) : 0
+  // Latest = the most recently inserted row's run (events first: every run writes events; else the newest snapshot).
+  const latestOf = (t: string): string | undefined => runTables.includes(t)
+    ? (db.prepare(`SELECT run_id AS r FROM ${t} WHERE run_id IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get() as
+      { r?: string } | undefined)?.r
+    : undefined
+  throw new KovoWhyUnknownRunError(runId, available, latestOf('events') ?? latestOf('kernel_input_snapshots') ?? null)
+}
+
+/** Safe SQLite / fs error code (`ERR_SQLITE_ERROR:26`, `sqlite_not_found`, ...), never a free-text message. */
+function dbErrorCode(err: unknown): string {
+  if (!(err instanceof Error)) return 'unknown'
+  const { code, errcode } = err as Error & { code?: unknown; errcode?: unknown }
+  if (typeof code === 'string') return `${safeCode(code)}${typeof errcode === 'number' ? `:${errcode}` : ''}`
+  return safeCode(err.message.split(':')[0])
+}
+
+function kisCoverage(events: EventProjection, kis?: KisModeReport): number | null {
+  if (!events.verifyResultRejects || events.truncated || kis?.truncated) return null
+  return (kis?.analysis.totalRejected ?? 0) / events.verifyResultRejects
 }
 
 export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
@@ -326,18 +511,27 @@ export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
   const t0 = performance.now()
   const db = new DatabaseSync(opts.db, { readOnly: true })
   try {
-    const native = hasTable(db, 'kernel_input_snapshots')
-      && countOf(db, `SELECT count(*) AS c FROM kernel_input_snapshots${opts.runId ? ' WHERE run_id = ?' : ''}`, ...(opts.runId ? [opts.runId] : [])) > 0
+    const kisTable = hasTable(db, 'kernel_input_snapshots')
+    const scope = runScope(opts.runId)
+    const hasSnapshots = kisTable && db.prepare(`SELECT 1 FROM kernel_input_snapshots ${whereSql(scope.filters)}LIMIT 1`)
+      .get(...scope.args) !== undefined
+    if (opts.runId && !hasSnapshots) assertRunHasEvents(db, opts.runId)
+    const modeReason: KovoWhyModeReason = !kisTable ? 'no_kernel_input_snapshots_table'
+      : hasSnapshots ? 'kernel_input_snapshots_present'
+        : opts.runId ? 'no_kernel_input_snapshots_rows_for_run' : 'no_kernel_input_snapshots_rows'
     const base = {
-      schema: KOVO_WHY_SCHEMA, db: basename(opts.db), unverifiedLeadsOracleGaps: unverifiedLeadsOracleGaps(db, opts.top, opts.runId),
+      schema: KOVO_WHY_SCHEMA, db: basename(opts.db), modeReason,
+      runHealth: readRunHealth(db, opts.runId),
+      unverifiedLeadsOracleGaps: unverifiedLeadsOracleGaps(db, opts.top, opts.runId),
     } as const
-    if (native) {
+    if (hasSnapshots) {
       const { snapshots, invalid, truncated } = readSnapshots(db, opts.runId)
       const kis = kisModeReport(snapshots, opts.top, { invalid, truncated })
-      return { ...base, mode: 'kis', elapsedMs: Math.round(performance.now() - t0), kis }
+      const events = await projectEvents(opts.db, db, opts.top, opts.runId)
+      return { ...base, mode: 'kis', elapsedMs: Math.round(performance.now() - t0), kis, events, kisCoverage: kisCoverage(events, kis) }
     }
     const legacy = await legacyModeReport(opts.db, db, opts.top, opts.runId)
-    return { ...base, mode: 'legacy', elapsedMs: Math.round(performance.now() - t0), legacy }
+    return { ...base, mode: 'legacy', elapsedMs: Math.round(performance.now() - t0), legacy, kisCoverage: kisCoverage(legacy) }
   } finally {
     db.close()
   }
@@ -345,7 +539,8 @@ export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
 
 const tupleLine = (t: KisRejectTuple): string => `  ${String(t.count).padStart(6)}  ${t.oracle}  ${t.opId}  ${t.failedStage}  ${t.reasonCode}`
 export function renderText(r: KovoWhyReport): string {
-  const out: string[] = [`kovo-why ${r.mode === 'kis' ? 'native KIS mode' : 'legacy mode (no kernel_input_snapshots)'} — ${r.db} (${r.elapsedMs}ms)`]
+  const modeLabel = r.mode === 'kis' ? 'native KIS mode' : 'legacy mode'
+  const out: string[] = [`kovo-why ${modeLabel} (${r.modeReason}) — ${r.db} (${r.elapsedMs}ms)`]
   if (r.kis) {
     const a = r.kis.analysis
     out.push(`snapshots ${r.kis.snapshots} (invalid ${r.kis.invalidSnapshots}${r.kis.truncated ? ', TRUNCATED' : ''}) | rejected ${a.totalRejected}`
@@ -363,13 +558,30 @@ export function renderText(r: KovoWhyReport): string {
   }
   if (r.legacy) {
     const l = r.legacy
-    out.push(`rejected ${l.rejected} | confirmed ${l.confirmed}${l.truncated ? ' | TRUNCATED' : ''} | findings ${l.findings.total}`
+    out.push(`findings ${l.findings.total}`
       + ` | exchanges ${l.exchanges.total} (with request-body artifact: ${l.exchanges.withRequestBodyArtifact ?? 'n/a'})`)
-    out.push('', 'TOP REJECT TUPLES (count oracle opId failedStage reasonCode):', ...l.topRejectTuples.map(tupleLine))
-    out.push('', 'REMEDIATION BUCKETS (heuristic reason->edit map; capture KIS for kernel-verified unlocks):')
-    for (const b of l.remediationBuckets) out.push(`  ${String(b.count).padStart(6)}  ${b.edit}  ${JSON.stringify(b.reasonCodes)}`)
-    out.push(`  ${String(l.unmappedRejected).padStart(6)}  (no lattice edit maps to these reason codes)`)
   }
+  const events = r.mode === 'kis' ? r.events : r.legacy
+  out.push('', 'EVENT REJECTIONS')
+  out.push(`  rejected ${events.rejected} | confirmed ${events.confirmed}${events.truncated ? ' | TRUNCATED' : ''}`
+    + ` | verify_result rejects ${events.verifyResultRejects} | submit_verify_script rejects ${events.submitVerifyScriptRejects}`)
+  const kisRejects = r.kis?.analysis.totalRejected ?? 0
+  const ratio = r.kisCoverage === null ? 'n/a' : `${(r.kisCoverage * 100).toFixed(1)}%`
+  out.push(`  KIS coverage ${ratio} (${kisRejects}/${events.verifyResultRejects})`)
+  out.push('  Top event reject tuples (count oracle opId failedStage reasonCode)', ...events.topRejectTuples.map(tupleLine))
+  out.push('', 'REMEDIATION BUCKETS (reason to edit hints)')
+  for (const b of events.remediationBuckets) out.push(`  ${String(b.count).padStart(6)}  ${b.edit}  ${JSON.stringify(b.reasonCodes)}`)
+  out.push(`  ${String(events.unmappedRejected).padStart(6)}  (no lattice edit maps to these reason codes)`)
+
+  const h = r.runHealth
+  out.push('', 'RUN HEALTH')
+  out.push(`  completed ${h.completed} | failed ${h.failed} | counters checkpoints ${h.countersCheckpoints}`)
+  out.push(`  persona auth degraded ${h.personaAuthDegraded} | healed ${h.personaAuthHealed} | KIS persist failed ${h.kisPersistFailed}`)
+  out.push(`  lead settled ${h.leadSettled} | lead persist failed ${h.leadPersistFailed}`)
+  if (h.terminal) out.push(`  latest terminal ${JSON.stringify(h.terminal)}`)
+  if (h.lastCheckpoint) out.push(`  latest checkpoint ${JSON.stringify(h.lastCheckpoint)}`)
+  if (h.lastLeadSettlement) out.push(`  latest lead settlement ${JSON.stringify(h.lastLeadSettlement)}`)
+
   const g = r.unverifiedLeadsOracleGaps
   if (g.present) {
     out.push('', `UNVERIFIED LEADS ORACLE GAPS (leads ${g.leads}, joined to KIS ${g.joinedSnapshots}${g.truncated ? ', TRUNCATED' : ''}):`)
@@ -387,10 +599,11 @@ export async function main(argv: readonly string[], io = { stdout: process.stdou
     io.stderr.write(`${err.message}\n${USAGE}\n`)
     return 2
   }
-  if (opts.help) { io.stdout.write(`${USAGE}\n`); return 0 }
+  if (opts.help) { io.stdout.write(`${helpText()}\n${USAGE}\n`); return 0 }
   let report: KovoWhyReport
   try { report = await kovoWhy(opts) } catch (err) {
-    io.stderr.write(`kovo-why: cannot read database (${err instanceof Error ? safeCode(err.message.split(':')[0]) : 'unknown'})\n`)
+    if (err instanceof KovoWhyUnknownRunError) { io.stderr.write(`${err.message}\n`); return 2 }
+    io.stderr.write(`kovo-why: cannot read database (${dbErrorCode(err)})\n`)
     return 1
   }
   io.stdout.write(`${opts.json ? JSON.stringify(report, null, 2) : renderText(report)}\n`)

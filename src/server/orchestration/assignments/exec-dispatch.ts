@@ -436,7 +436,7 @@ function planCodeAuditSuspectConversion(
   if (options?.sourceMounted === false) return { planned: [], normalized: [], totalSteps: storage.listChainSteps(run.id, run.goalRevision).length }
   const approvedOrigins = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
   const existingSteps = storage.listChainSteps(run.id, run.goalRevision)
-  const existingTitles = new Set(existingSteps.map(s => s.title.trim().toLowerCase()))
+  // Identity is the fact id: two distinct suspects may share a truncated display title (DA2 L02 P0-3).
   const coveredFactIds = new Set(existingSteps.flatMap(s => s.dependsOnFactIds.slice(0, 1)))
   const text = (value: unknown): string => (typeof value === 'string' && value.trim() ? value.trim() : '')
 
@@ -469,8 +469,8 @@ function planCodeAuditSuspectConversion(
   const planned: PlannedCodeAuditSuspect[] = []
   for (const item of normalized) {
     const title = `Source audit verify · ${item.routeOrAction ? item.routeOrAction.slice(0, 90) : item.fact.summary.slice(0, 80)} (${item.host})`
-    if (coveredFactIds.has(item.fact.id) || existingTitles.has(title.toLowerCase())) continue
-    existingTitles.add(title.toLowerCase())
+    if (coveredFactIds.has(item.fact.id)) continue
+    coveredFactIds.add(item.fact.id)
     const declaredHops = parseDeclaredChainHops(`${item.fact.summary} ${item.hypothesisBody}`).reduce((max, h) => Math.max(max, h.hop), 0)
     const topTier = item.recommendedTier === 3
     const priority = item.missingAuthOrOwner ? (topTier ? 96 : 92) : (topTier ? 90 : 85)

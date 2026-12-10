@@ -355,6 +355,7 @@
     "src/server/report-export.ts": "app",
     "src/server/resource-harvest.ts": "core",
     "src/server/response-checks.ts": "verify",
+    "src/server/retest-class-boundary.ts": "kernel",
     "src/server/retest-health.ts": "kernel",
     "src/server/retry-governor.ts": "kernel",
     "src/server/review-plan.ts": "core",

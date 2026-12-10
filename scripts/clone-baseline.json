@@ -16,17 +16,6 @@
       ]
     },
     {
-      "hash": "1eeeb2e21297fa4d",
-      "lines": 7,
-      "files": [
-        "src/server/receipt-export.ts",
-        "src/server/report-export.ts"
-      ],
-      "sampleNames": [
-        "<anonymous>"
-      ]
-    },
-    {
       "hash": "251958a0a1e9028e",
       "lines": 7,
       "files": [

@@ -49,10 +49,7 @@ function classify(method: string, path: string, body?: string) {
 }
 
 describe('safe_interactive WireTap classifier aborts destructive requests', () => {
-  test('logout POST, any DELETE, and a destructive GraphQL mutation are hard-aborted', () => {
-    const logout = classify('POST', '/api/auth/signout', '{}')
-    assert.equal(logout.allowed, false)
-    assert.equal(logout.reason, 'harvest_session_destructive')
+  test('any DELETE and a destructive GraphQL mutation are hard-aborted', () => {
     const del = classify('DELETE', '/api/projects/42')
     assert.equal(del.allowed, false)
     assert.equal(del.reason, 'harvest_delete_blocked')

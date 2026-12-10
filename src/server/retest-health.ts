@@ -12,6 +12,7 @@
  */
 import { decodeProtocolResponse, semanticHttpStatus, type ProtocolRequestInput, type ProtocolTransport } from './protocol/operation-ir.ts'
 import type { ScriptProofExchange } from './proof-receipt.ts'
+import { resolveRetestClassBoundary } from './retest-class-boundary.ts'
 import {
   isCompositeRejectedOracleCode,
   isPositiveRemediationOracleCode,
@@ -471,9 +472,6 @@ function entitledControlOf(
   return served ? { entitledControlPresent: true, entitledControlOutcome: 'served' } : {}
 }
 
-const ACCESS_READ_CLASS_RE = /\b(?:bola|idor|bfla|authz|authorization|access|disclosure|cross[_-]?tenant[_-]?read)\b/i
-const AUTH_BOUNDARY_CLASS_RE = /\b(?:auth[_-]?bypass|cwe-287|cwe-306)\b/i
-
 function isReadOnlyMethod(method: string | undefined): boolean {
   const m = (method ?? 'GET').toUpperCase()
   return m === 'GET' || m === 'HEAD'
@@ -535,8 +533,11 @@ export function buildAgentScriptRetestInputs(input: {
     && !typedBaselineUnhealthy
     && input.verdictReason !== 'claim_not_reproduced'
 
-  const isAuthBoundary = Boolean(input.vulnClass && AUTH_BOUNDARY_CLASS_RE.test(input.vulnClass))
-  const isAccessRead = Boolean(input.vulnClass && ACCESS_READ_CLASS_RE.test(input.vulnClass))
+  // Canonical taxonomy lookup (never regex over the raw label). An unresolved class fails closed: it still reaches
+  // the target-gone gate, so a 404/409/400 probe without a served entitled control can never certify a fix.
+  const classBoundary = resolveRetestClassBoundary(input.vulnClass)
+  const isAuthBoundary = classBoundary === 'auth_boundary'
+  const isAccessRead = classBoundary === 'access_read'
     && probeArmsList.length > 0
     && probeArmsList.every(arm => isReadOnlyMethod(arm.method))
 
@@ -546,14 +547,14 @@ export function buildAgentScriptRetestInputs(input: {
       controlArms,
       requireControlArm: true,
       missingControlReason: 'Agent-script retest executed no control arm to prove baseline health.',
-      accessBoundary: isAccessRead,
+      accessBoundary: isAccessRead || classBoundary === 'unresolved',
       ...entitledControlOf(controlArms),
     },
     probeArms: {
       arms: probeArmsList,
       requireProbeArm: true,
       missingProbeReason: 'Agent-script retest executed no probe arm.',
-      allowRedirect: Boolean(input.vulnClass && /redirect/i.test(input.vulnClass)),
+      allowRedirect: classBoundary === 'redirect',
       requireDefinitiveDenial: isAccessRead || (isAuthBoundary && probeArmsList.length > 0),
       disallowNotFoundDenial: isAuthBoundary,
     },

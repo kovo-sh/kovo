@@ -12,6 +12,7 @@ import {
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -85,6 +86,15 @@ function approveScopeForRun(
 }
 
 function buildExecutionGrant(execution: Execution, storage: Store, runId: string): Grant {
+  return buildScopedExecutionGrant(execution, storage, runId).grant
+}
+
+/** Grant plus the host-attested worker assignment that a scoped Tier-3 grant must bind (DA R2 L11 P0-1). */
+function buildScopedExecutionGrant(
+  execution: Execution,
+  storage: Store,
+  runId: string,
+): { grant: Grant; assignmentId: string } {
   const run = storage.run(runId)
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'Approvals worker', 'Verify broker gate', {
     sourceOrigins: [APP_ORIGIN],
@@ -92,7 +102,8 @@ function buildExecutionGrant(execution: Execution, storage: Store, runId: string
   const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([APP_ORIGIN]), controller: new AbortController() }
   const priv = execution as unknown as Record<string, any>
-  return (priv.buildGrant(job, run, new Set([APP_ORIGIN])) as { grant: Grant }).grant
+  const { grant } = priv.buildGrant(job, run, new Set([APP_ORIGIN])) as { grant: Grant }
+  return { grant, assignmentId: assignment.id }
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +260,11 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
   const autoCalls: Array<{ method: string; url: string }> = []
   const autoExec = new Execution(storage, { broker: makeBroker(autoCalls) })
   t.after(() => autoExec.stop())
-  const autoGrant = buildExecutionGrant(autoExec, storage, autoRun.runId)
+  const { grant: autoGrant, assignmentId: autoAssignmentId } = buildScopedExecutionGrant(
+    autoExec,
+    storage,
+    autoRun.runId,
+  )
 
   const taggedPostPath = `/api/items?tenant=${autoTag}1`
   const taggedPostHeaders = { 'Content-Type': 'application/json' }
@@ -279,6 +294,8 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
           pathAndQuery: string
           body: string
           headers: Record<string, string>
+          headersDigest: string | null
+          assignmentId: string
           scopeRevision: number
         },
         options: { expiresAt: number },
@@ -293,6 +310,9 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
       pathAndQuery: taggedPostPath,
       body: taggedPostBody,
       headers: taggedPostHeaders,
+      // Scoped grant (DA R2 L11 P0-1): bound to the consuming worker and its canonical header digest.
+      headersDigest: computeApprovalHeadersDigest(taggedPostHeaders),
+      assignmentId: autoAssignmentId,
       scopeRevision: approvedAutoRun.scopeRevision,
     },
     { expiresAt: Date.now() + 60_000 },

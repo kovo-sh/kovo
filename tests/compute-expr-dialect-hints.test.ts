@@ -342,16 +342,16 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
   it('shell-escaped primary route and wrong-dialect 500 reject with operand-free dialect/alt-route hint', async () => {
     const shell = await runInjection('vulnerable', {
       path: VIEW_ROUTE,
-      control: { fmt: 'feed', q: 'kovo' },
-      probe: { fmt: 'feed', q: '[[{{expr}}]]' },
+      control: { query: { fmt: 'feed', q: 'kovo' } },
+      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
     })
     assert.equal(shell.proof.verdict.confirmed, false)
     assertOperandFree(shell.proof.verdict.detail ?? '', shell.seen, 'shell detail')
 
     const wrongDialect = await runInjection('vulnerable', {
       path: RAW_ROUTE,
-      control: { fmt: 'feed', q: 'kovo' },
-      probe: { fmt: 'feed', q: '(({{expr}}))' },
+      control: { query: { fmt: 'feed', q: 'kovo' } },
+      probe: { query: { fmt: 'feed', q: '(({{expr}}))' } },
     })
     assert.equal(wrongDialect.proof.verdict.confirmed, false)
     assert.equal(wrongDialect.proof.verdict.reason, 'probe_unhealthy')
@@ -377,8 +377,8 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
 
     const missingGuard = await runInjection('vulnerable', {
       path: RAW_ROUTE,
-      control: { q: 'kovo' },
-      probe: { q: '[[{{expr}}]]' },
+      control: { query: { q: 'kovo' } },
+      probe: { query: { q: '[[{{expr}}]]' } },
     })
     assert.equal(missingGuard.proof.verdict.confirmed, false)
   })
@@ -386,8 +386,8 @@ describe('hermetic loopback vulnerable vs. clean-twin dialect and alternate-rout
   it('aligned dialect + dispatch guard parity on alternate route confirms vulnerable twin and rejects clean twin (0 FP)', async () => {
     const alignedArgs = {
       path: RAW_ROUTE,
-      control: { fmt: 'feed', q: 'kovo' },
-      probe: { fmt: 'feed', q: '[[{{expr}}]]' },
+      control: { query: { fmt: 'feed', q: 'kovo' } },
+      probe: { query: { fmt: 'feed', q: '[[{{expr}}]]' } },
     }
     const vuln = await runInjection('vulnerable', alignedArgs)
     assert.equal(vuln.proof.verdict.confirmed, true, vuln.proof.verdict.detail)

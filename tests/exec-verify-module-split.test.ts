@@ -92,8 +92,12 @@ describe('ExecVerifier delegation to split modules', () => {
     const verifier = verifierWith(storage)
     assert.equal(verifier.convertOobPromotions(RUN.id, []), 0)
     assert.equal(calls.length, 0, 'empty promotions never touch storage')
-    const promotions = [{}] as unknown as Parameters<ExecVerifier['convertOobPromotions']>[1]
+    const promotions = [
+      { subscription: { id: 'sub-1', canaryId: 'canary-1' } },
+    ] as unknown as Parameters<ExecVerifier['convertOobPromotions']>[1]
     assert.equal(verifier.convertOobPromotions(RUN.id, promotions), 0)
+    // DA2-L08 P0-1: a closed store defers the claimed promotion to the outbox instead of dropping it.
+    assert.equal(verifier.unackedOobPromotions(RUN.id), 1)
     const idle = fakeStorage()
     assert.equal(verifierWith(idle.storage).convertOobPromotions(RUN.id, promotions), 0)
     assert.deepEqual(

@@ -665,6 +665,8 @@ describe('scope policy and admission (formerly v6-scope)', () => {
       isRaceBurst: false,
       isRceProof: false,
       scopeRevision: 1,
+      headersDigest: null,
+      assignmentId: 'asg-1',
     }
     ledger.grant(fingerprint, { expiresAt: Date.now() + 60_000, approvalId: 'approval-1' })
     assert.equal(ledger.consume(fingerprint), true)

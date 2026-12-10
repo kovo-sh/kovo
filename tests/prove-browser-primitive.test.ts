@@ -233,7 +233,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     ])
     assert.deepEqual(
       result.steps.map(s => s.kind),
-      ['fill', 'click', 'wait_for_selector'],
+      ['fill', 'click', 'waitForSelector'],
     )
     await assert.rejects(api.session('alice', '/app', []), ProveSandboxApiMisuseError)
     await assert.rejects(
@@ -332,7 +332,8 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
       script: "await kovo.browser.session('alice', '/app', [{ kind: 'click', selector: '#go' }])",
     })
     assert.equal(prove.confirmed, false)
-    assert.equal(prove.reasonCode, 'sandbox_api_misuse')
+    assert.equal(prove.reasonCode, 'browser_unavailable')
+    assert.equal(prove.errorClass, 'script_error')
     assert.match(prove.hint ?? '', /^browser_unavailable:/)
   })
 })

@@ -7,6 +7,8 @@
  * - Principal identity: `isPrincipalCredentialHeader` = forwarding vocabulary + broker/vault-attested custody names.
  * - Session capture (browser personas): `isSessionCaptureHeader` = forwarding vocabulary + anti-forgery replay names.
  * - Redaction / scrubbing: `isRedactionCandidateHeader` = broad auth-like stems, where over-inclusion is harmless.
+ * - Never-credential deny-set: `NON_CREDENTIAL_SHAPING_HEADERS` / `isNonCredentialShapingHeader` (framing, routing,
+ *   tenant / role / mode selectors) — an attestation can never promote one of these to a credential.
  */
 
 /** RFC 7235 / RFC 6265 credential carriers (request + response side). */
@@ -46,6 +48,74 @@ export function isPrincipalCredentialHeader(
 ): boolean {
   const lower = name.trim().toLowerCase()
   return CREDENTIAL_HEADERS.has(lower) || attestedHeaderNames.has(lower)
+}
+
+/**
+ * Request-shaping headers that are NEVER principal credentials, whatever an attestation claims: HTTP framing and
+ * content negotiation, origin / routing, framework action routing, method override, anti-forgery replay, and
+ * tenant / role / mode selectors. Exact lowercase wire names. The kernel filters broker attestations against this
+ * set fail-closed (`kernel/support/request-credentials.ts`), so these names always stay request-shaping differences.
+ */
+// @syntactic-regex: wire-grammar
+export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
+  'host',
+  'origin',
+  'referer',
+  'accept',
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'transfer-encoding',
+  'connection',
+  'upgrade',
+  'te',
+  'expect',
+  'range',
+  'via',
+  'forwarded',
+  'user-agent',
+  'cache-control',
+  'pragma',
+  'x-real-ip',
+  'x-requested-with',
+  'x-http-method-override',
+  'x-http-method',
+  'x-method-override',
+  'next-action',
+  'next-url',
+  'rsc',
+  'x-csrf-token',
+  'x-xsrf-token',
+  'x-tenant',
+  'x-tenant-id',
+  'x-org-id',
+  'x-organization-id',
+  'x-workspace-id',
+  'x-account-id',
+  'x-role',
+  'x-user-role',
+  'x-mode',
+  'x-impersonate',
+  'x-impersonate-user',
+])
+
+/** Shaping header families matched by prefix (content negotiation, conditional requests, fetch metadata, proxies). */
+const NON_CREDENTIAL_SHAPING_PREFIXES: readonly string[] = [
+  'accept-',
+  'content-',
+  'if-',
+  'sec-',
+  'access-control-',
+  'x-forwarded-',
+  'next-router-',
+]
+
+/** True when `lower` (trimmed lowercase wire name) is a request-shaping header that can never carry a credential. */
+export function isNonCredentialShapingHeader(lower: string): boolean {
+  return (
+    NON_CREDENTIAL_SHAPING_HEADERS.has(lower) ||
+    NON_CREDENTIAL_SHAPING_PREFIXES.some(p => lower.startsWith(p))
+  )
 }
 
 /** Anti-forgery headers a browser session must replay; capture-only, never principal identity. */

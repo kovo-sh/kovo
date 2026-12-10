@@ -353,6 +353,7 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       throw new RunDeleteBusyError([runId])
     }
     this.lastOobDrain.delete(runId)
+    this.verifier.clearOobCarriers(runId)
     this.lastAssignmentMetrics.delete(runId)
     const deleted = this.storage.deleteRun(runId)
     return { ...deleted, drainReport }

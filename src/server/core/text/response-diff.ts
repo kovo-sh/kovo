@@ -7,7 +7,7 @@
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { RESPONSE_DIFF_MAX_TOKENS } from '../../run-safety-budgets.ts'
+import { RESPONSE_DIFF_MAX_TOKENS } from '../budgets/run-safety-budgets-nonauthz.ts'
 
 /** One side of a differential comparison (status, body text, response media type). */
 type ResponseDiffSide = {

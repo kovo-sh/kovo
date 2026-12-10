@@ -299,6 +299,7 @@ export async function executeAutorizeReplay(
       harvestDestructiveReason({
         method: frame.method,
         url: parsedUrl,
+        headers: frame.requestHeaders,
         body: frame.rawRequestBody,
       }) !== null
     ) {

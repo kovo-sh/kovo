@@ -129,9 +129,12 @@ import {
   BOOLEAN_DIFF_SCRIPT_EXAMPLE,
   INJECTION_EXAMPLE_ARGS,
   INJECTION_SCRIPT_EXAMPLE,
-  shapeDifferentialArgs,
-  shapeInjectionArgs,
 } from '../src/server/verify/inline/differential-arg-shaping.ts'
+import {
+  canonicalArmRequest,
+  validateBooleanDiffArgs,
+  validateInjectionArgs,
+} from '../src/server/verify/inline/prove-arg-schemas.ts'
 import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -1688,7 +1691,7 @@ test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plai
   }
 })
 
-test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host differential arm shaping never drift', () => {
+test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host strict prove arg schemas never drift', () => {
   const declared = new Set<string>([...UNIVERSAL_PROVE_SDK_METHODS, ...NON_AUTHZ_PROVE_SDK_METHODS])
   // The recovery hint verify_finding returns for a non-AuthZ oracle rejection (`verifyNonAuthzFinding` nextHint).
   const nonAuthzHint = (oracle: string): string => nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
@@ -1699,11 +1702,16 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
     for (const m of hint.matchAll(/ctx\.prove\.([A-Za-z_]\w*)/g)) assert.ok(declared.has(m[1]!), `${oracle}: ctx.prove.${m[1]} is a declared SDK method`)
   }
   assert.ok(nonAuthzHint('sqli_boolean').includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
-  // The documented example must be accepted verbatim by the host executor's shaping + arm identity parity.
-  const shaped = shapeDifferentialArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS })
-  assert.equal(shaped.ok, true, 'documented booleanDiff example shapes cleanly')
+  // The documented example must be accepted verbatim by the host's strict schema + arm identity parity.
+  const shaped = validateBooleanDiffArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
+  assert.equal(shaped.ok, true, `documented booleanDiff example validates: ${shaped.ok ? '' : shaped.message}`)
   if (!shaped.ok) return
-  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', shaped.args[k])
+  const canonicalArms: Record<string, Record<string, unknown>> = {
+    control: canonicalArmRequest(shaped.canonical.control),
+    variant: canonicalArmRequest(shaped.canonical.variant),
+    ...(shaped.canonical.baseline ? { baseline: canonicalArmRequest(shaped.canonical.baseline) } : {}),
+  }
+  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', canonicalArms[k])
   const parity = checkArmIdentityParity('http://127.0.0.1:9', arm('control'), arm('variant'))
   assert.equal(parity.ok, true, 'example arms share origin/method/path/persona and differ in one JSON leaf')
   for (const k of ['baseline', 'control', 'variant']) {
@@ -1715,11 +1723,11 @@ test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host diffe
   for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
     assert.ok(nonAuthzHint(oracle).includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
   }
-  const injection = shapeInjectionArgs({ ...INJECTION_EXAMPLE_ARGS })
-  assert.equal(injection.ok, true, 'documented injection example shapes cleanly')
+  const injection = validateInjectionArgs({ ...INJECTION_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
+  assert.equal(injection.ok, true, `documented injection example validates: ${injection.ok ? '' : injection.message}`)
   if (!injection.ok) return
-  const control = normalizeArmTarget('http://127.0.0.1:9', injection.args.control)
-  const probe = normalizeArmTarget('http://127.0.0.1:9', injection.args.probe)
+  const control = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.control))
+  const probe = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.probe))
   assert.equal(checkArmIdentityParity('http://127.0.0.1:9', control, probe).ok, true, 'example arms differ in one query slot')
   assert.equal(probe.persona, INJECTION_EXAMPLE_ARGS.persona)
   assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')

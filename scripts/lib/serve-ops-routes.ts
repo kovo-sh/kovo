@@ -12,6 +12,7 @@ import type { QaAnomalyKind } from '../../src/server/qa-anomalies.ts'
 import { TenantIsolationError } from '../../src/server/store.ts'
 import {
   isBodyTooLargeError,
+  parseKillSwitchTenantId,
   parseOptionalTenantId,
   readBoundedJsonBody,
   reject,
@@ -25,7 +26,7 @@ const validQaAnomalyKinds: ReadonlySet<string> = new Set(qaAnomalyKinds)
 export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<void> {
   const { req, res, path, method, origin, now, killSwitch, storeHandle } = ctx
   if (method === 'GET' || method === 'HEAD') {
-    const tenantCheck = parseOptionalTenantId(path.searchParams.get('tenantId'))
+    const tenantCheck = parseKillSwitchTenantId(path.searchParams.get('tenantId'))
     if (!tenantCheck.ok) return sendJson(res, 400, { error: tenantCheck.error })
     const state = killSwitch.status(tenantCheck.value)
     if (method === 'HEAD') {
@@ -54,7 +55,7 @@ export async function handleKillSwitchRequest(ctx: ServeRouteContext): Promise<v
   if (action !== 'trip' && action !== 'reset') {
     return sendJson(res, 400, { error: 'action must be "trip" or "reset".' })
   }
-  const tenantCheck = parseOptionalTenantId(body.tenantId)
+  const tenantCheck = parseKillSwitchTenantId(body.tenantId)
   if (!tenantCheck.ok) return sendJson(res, 400, { error: tenantCheck.error })
   const tenantId = tenantCheck.value
   const state =

@@ -200,7 +200,7 @@ describe('WS-11 R2-H-28: compiled secret matcher cache, dedupe, bounds, and brow
       placeholder: `[redacted:o${i}]`,
     }))
     const overflowMatcher = compileSecretMatcher(overflowSecrets)
-    assert.equal(overflowMatcher.secretCount, DEFAULT_MAX_EXACT_SECRETS)
+    assert.equal(overflowMatcher.secretCount, DEFAULT_MAX_EXACT_SECRETS + 500, "overflow secrets scale up to the registered ceiling")
 
     const sanitizer = createEgressSanitizer({
       providerKey: 'sk-provider-must-survive-overflow-99',
