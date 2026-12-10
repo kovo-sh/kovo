@@ -2089,6 +2089,8 @@ function hydrateEconomic(h: HCtx): void {
   if (eq) out.equation = eq
   hydrateEconomicOperands(out, raw, eq, { baseRec, finRec, actRecs, idx, fallbackSig, econCtx })
 }
+
+const SCOPED_CTL = wordSet('dual_tenant_abac temporal_revocation cryptographic_scope_replay')
 export function hydrateV8OracleInput(
   family: V8OracleFamily,
   rawInput: StrRec,
@@ -2098,14 +2100,12 @@ export function hydrateV8OracleInput(
 ): StrRec {
   const out: StrRec = {}
   if (findConflictingOracleInputKeys(rawInput).length > 0) return out
-  const h: HCtx = {
-    out,
-    raw: normalizeV8OracleInputKeys(rawInput),
-    idx,
-    fallbackSig,
-    econCtx,
-    explicit: new Set<string>(),
-  }
+  const raw = normalizeV8OracleInputKeys(rawInput),
+    explicit = new Set<string>()
+  const h: HCtx = { out, raw, idx, fallbackSig, econCtx, explicit }
+  // SE-53-09: host-declared control scope read by `extractV8KernelStageContext` (pre-chain + cited
+  // control arms); only these families route scoped controls through `assertLegitimateControl`.
+  if (SCOPED_CTL.has(family)) out.controlScope = { econCtx, exchangeIds: rawInput.exchangeIds }
   if (family === 'dual_tenant_abac') hydrateDualTenant(h)
   else if (family === 'temporal_revocation') hydrateTemporal(h)
   else if (family === 'cryptographic_scope_replay') hydrateCryptoScope(h)
