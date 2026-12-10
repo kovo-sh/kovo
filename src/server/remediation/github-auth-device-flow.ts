@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { redact } from '../redact.ts'
 import type { NamedSecret } from '../redact.ts'
+import { GITHUB_AUTH_BUDGET } from '../core/budgets/run-safety-budgets-github-auth.ts'
 import type {
   GithubAuthHost,
   PollGithubDeviceFlowOptions,
@@ -73,8 +74,8 @@ export async function startGithubDeviceFlowWith(
   const apiBase = (input.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL).replace(/\/+$/, '')
   const fetchFn = input.fetchImpl ?? host.defaultFetch()
   const reqSignal = input.signal
-    ? AbortSignal.any([input.signal, AbortSignal.timeout(20_000)])
-    : AbortSignal.timeout(20_000)
+    ? AbortSignal.any([input.signal, AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs)])
+    : AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs)
 
   const res = await fetchFn(`${githubBase}/login/device/code`, {
     method: 'POST',
@@ -104,7 +105,7 @@ export async function startGithubDeviceFlowWith(
     const detail = redact(
       String(parsed.error_description || parsed.error || rawText || `HTTP ${res.status}`),
       secrets,
-    ).slice(0, 240)
+    ).slice(0, GITHUB_AUTH_BUDGET.maxErrorDetailChars)
     throw new Error(`GitHub device authorization failed to start (${res.status}): ${detail}`)
   }
 
@@ -171,8 +172,8 @@ export async function pollGithubDeviceFlowWith(
   const apiBase = (options.apiBaseUrl ?? flow.apiBaseUrl).replace(/\/+$/, '')
   const fetchFn = options.fetchImpl ?? host.defaultFetch()
   const reqSignal = options.signal
-    ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)])
-    : AbortSignal.timeout(20_000)
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs)])
+    : AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs)
 
   const secrets: NamedSecret[] = [{ value: flow.deviceCode, placeholder: '[redacted]' }]
 
@@ -210,7 +211,7 @@ export async function pollGithubDeviceFlowWith(
     const detail = redact(
       String(parsed.error_description || parsed.error || rawText || `HTTP ${res.status}`),
       secrets,
-    ).slice(0, 240)
+    ).slice(0, GITHUB_AUTH_BUDGET.maxErrorDetailChars)
     return { status: 'error', error: `GitHub token polling failed (${res.status}): ${detail}` }
   }
 
@@ -233,7 +234,7 @@ export async function pollGithubDeviceFlowWith(
       error: redact(
         String(parsed.error_description || 'GitHub device code expired. Start sign-in again.'),
         secrets,
-      ).slice(0, 240),
+      ).slice(0, GITHUB_AUTH_BUDGET.maxErrorDetailChars),
     }
   }
   if (errCode === 'access_denied') {
@@ -243,14 +244,17 @@ export async function pollGithubDeviceFlowWith(
       error: redact(
         String(parsed.error_description || 'GitHub authorization was denied.'),
         secrets,
-      ).slice(0, 240),
+      ).slice(0, GITHUB_AUTH_BUDGET.maxErrorDetailChars),
     }
   }
   if (errCode) {
     pendingDeviceFlows.delete(flowId)
     return {
       status: 'error',
-      error: redact(String(parsed.error_description || errCode), secrets).slice(0, 240),
+      error: redact(String(parsed.error_description || errCode), secrets).slice(
+        0,
+        GITHUB_AUTH_BUDGET.maxErrorDetailChars,
+      ),
     }
   }
 
