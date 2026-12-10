@@ -26,6 +26,7 @@ import type { V9WebSocketTransport } from './live-adapters.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
+import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 import type { SwarmQuarantineView } from './swarm-wind-down.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 
@@ -113,6 +114,11 @@ export interface V9Option7ExecutionSeam {
     readonly oobCustody?: ProveOobCustodyPort | null
   }
   readonly deadlineMs?: number
+  /**
+   * The live run's ONE stall-credited horizon (`buildV9LiveSeam`): when bound it IS the run's deadline + signal (its
+   * `deadlineMs` is a live read), so the engine's stop gate and Root runway honor credited provider stalls.
+   */
+  readonly horizon?: StallCreditedRunTimeHorizon
   readonly budgetUsd?: number
   readonly signal?: AbortSignal
   readonly onTurn?: (record: Option7TurnRecord) => void

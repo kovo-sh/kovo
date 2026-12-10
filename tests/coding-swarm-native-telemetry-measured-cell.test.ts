@@ -211,7 +211,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 50,
-      deadlineMs: null,
+      deadlineMs: () => null,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir('kovo-c46-pool-'),

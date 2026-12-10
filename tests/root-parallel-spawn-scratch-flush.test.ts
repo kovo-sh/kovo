@@ -103,8 +103,8 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     floorSummary: 'floor ok',
     maxChildren: 14,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
-    repoTopology: { text: 'src/ 3', path: '/kovo-shared/repo-tree.md' },
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    repoTopology: { path: '/kovo-shared/repo-tree.md' },
   })
   assert.match(brief, /several spawn_worker calls in ONE turn launch concurrently/)
   assert.match(brief, /idle worker slots = max_children - active_children/)

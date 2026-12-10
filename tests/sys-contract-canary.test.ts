@@ -264,7 +264,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
     targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
     floorSummary: 'no confirmations',
     maxChildren: 1,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     repoTopology: null,
   })
   assert.equal(rootBrief.includes(FINISH_SCAN_PI_TOOL.name), false)

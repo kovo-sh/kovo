@@ -265,7 +265,7 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
       // Terminal file-boundary / account-takeover prove receipts persist directly (no verify_finding oracle re-settles them).
       persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink: findingSink, factLog, secrets }),
     },
-    principals, signal: host.signal, deadlineMs, onEvent,
+    principals, signal: host.signal, horizon, onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => { try { host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted }) } catch { /* ignore */ } },
