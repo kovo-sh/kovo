@@ -6,8 +6,8 @@
  *   1. declared-spec route IR (the repo's OpenAPI / Swagger documents), walked once;
  *   2. Next.js Server Actions: live Phase-0 action ids paired with their AST `'use server'` declarations (colocated
  *      `app/` page templates), plus the source-only declarations no live id paired with;
- *   3. policy model (walked ONCE per session) + ORM data-access obligations
- *      (+ disk GraphQL SDL operations);
+ *   3. policy model (walked ONCE per session) + ORM data-access obligations (counts-only telemetry)
+ *      + disk GraphQL SDL operations;
  *   4. route-bound sink hypotheses (`compileSinkHypotheses`, kernel leads, never findings) over that same IR;
  *   5. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
@@ -19,37 +19,17 @@ import { attempt, degradeTo, reportDegradedStages } from '../core/result/stage-r
 import {
   buildRepoSourceIndex,
   collectDataAccessObligations,
-  type DataAccessObligation,
   type GraphqlSdlOperation,
   type RepoSourceIndex,
 } from '../discovery/audit/data-access-obligations.ts'
 import { walkRelRoots } from '../discovery/audit/sink-callgraph-binder.ts'
 import { projectStaticSurfaceIndex } from '../discovery/audit/sink-digest.ts'
-import { collectPhpFieldAuthorityFacts } from '../discovery/audit/orm-adapters/php-laravel-eloquent.ts'
-import {
-  collectGoFieldAuthorityFacts,
-  collectJavaFieldAuthorityFacts,
-  collectRubyFieldAuthorityFacts,
-  POLYGLOT_ORM_ADAPTERS,
-} from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
-import {
-  collectDjangoFieldAuthorityFacts,
-  pythonDjangoSqlaAdapter,
-} from '../discovery/audit/orm-adapters/python-django-sqla.ts'
-import {
-  collectTsFieldAuthorityFacts,
-  tsPrismaTypeormAdapter,
-} from '../discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
-import {
-  extractRestrictedFieldPremises,
-  type FieldAuthorityCollector,
-  type StaticRestrictedFieldPremise,
-} from '../discovery/audit/restricted-field-premises.ts'
-import { buildMountPrefixResolver } from '../discovery/audit/policy-framework-prefixes.ts'
+import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
+import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
+import { tsPrismaTypeormAdapter } from '../discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import {
   extractPolicyModel,
   type MissingRoleGuardLead,
-  type PolicyModel,
 } from '../discovery/audit/policy-model-extractor.ts'
 import {
   buildPolicySourceIndex,
@@ -63,7 +43,6 @@ import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-rout
 import { extractRepoServerActionDeclarations } from '../discovery/server-action-declarations.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { pairStaticServerActions } from '../engine/app-knowledge-static-ops.ts'
-import type { CamAdvisoryLead } from '../engine/code-auditor-missions.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { RuntimeServerAction } from '../engine/probing-helpers.ts'
 import { detectRepoLayout, repoForRelPath } from '../engine/multirepo-layout.ts'
@@ -83,20 +62,10 @@ import {
   buildPolicyOperationIndex,
   type PolicyOperationIndex,
 } from '../verify/inline/role-premise-coverage.ts'
-
 const SESSION_ORM_ADAPTERS = [
   tsPrismaTypeormAdapter,
   pythonDjangoSqlaAdapter,
   ...POLYGLOT_ORM_ADAPTERS,
-]
-/** Per-adapter field-authority grammar collectors (restricted-field premises for the mass-assignment lane). */
-const SESSION_FIELD_AUTHORITY_COLLECTORS: readonly FieldAuthorityCollector[] = [
-  collectTsFieldAuthorityFacts,
-  collectDjangoFieldAuthorityFacts,
-  collectRubyFieldAuthorityFacts,
-  collectGoFieldAuthorityFacts,
-  collectJavaFieldAuthorityFacts,
-  collectPhpFieldAuthorityFacts,
 ]
 
 export interface SessionStaticSurface {
@@ -104,20 +73,12 @@ export interface SessionStaticSurface {
   readonly routeIr: readonly RouteGuardIRRecord[]
   /** Live Phase-0 actions paired with their static export, and the static exports no live id paired with. */
   readonly serverActions: ReturnType<typeof pairStaticServerActions>
-  readonly obligations: readonly DataAccessObligation[]
   readonly diskSdlOperations: readonly GraphqlSdlOperation[]
   /**
    * From the run's ONE policy model, walked once over the mounted repo(s) (never published to a process-global registry).
    */
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
-  /**
-   * Advisory weak-guard tier leads + cross-file cohort leads of the same policy model, for Code Auditor missions only
-   * (never kernel / host role premises: `hostRolePremises` is built from `rolePremises` alone).
-   */
-  readonly advisoryPolicyLeads: readonly CamAdvisoryLead[]
-  /** Static restricted-field premises (OpenAPI read-only / closed input, ORM field authority joined with binds). */
-  readonly restrictedFieldPremises: readonly StaticRestrictedFieldPremise[]
   /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
   readonly policyOperationIndex: PolicyOperationIndex
   readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
@@ -137,12 +98,9 @@ function emptySurface(): SessionStaticSurface {
   return {
     routeIr: [],
     serverActions: { live: [], sourceOnly: [] },
-    obligations: [],
     diskSdlOperations: [],
     policyLeads: [],
     hostRolePremises: [],
-    advisoryPolicyLeads: [],
-    restrictedFieldPremises: [],
     policyOperationIndex: buildPolicyOperationIndex(null),
     sinkHypotheses: [],
     release: () => {},
@@ -181,13 +139,11 @@ export function buildSessionStaticSurface(
     ),
     null,
   )
-  let mountPrefixes: readonly string[] = []
   const policyStage = degradeTo(
     attempt('session.policy_model', () => {
       const { env } = defaultRuntimeEnv() // the extractor's own budget source (operator `KOVO_POLICY_*` pins)
       const walk = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env }), env).walk
       const index = walkRelRoots({ repoDir }, walk, buildPolicySourceIndex)
-      mountPrefixes = buildMountPrefixResolver(index.files).prefixes
       return extractPolicyModel({ repoRoot: repoDir, index, ...actionInput })
     }),
     null,
@@ -212,19 +168,7 @@ export function buildSessionStaticSurface(
   )
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
   // The obligation stage's bounded index (read through a closure: TS keeps the `let` un-narrowed there).
-  const premiseIndex = ((): RepoSourceIndex | null => sourceIndex)()
-  const premiseStage = degradeTo(
-    attempt('session.restricted_field_premises', () =>
-      extractRestrictedFieldPremises({
-        repoRoot: repoDir,
-        files: premiseIndex?.files ?? [],
-        obligations: dataStage.value?.obligations ?? [],
-        collectors: SESSION_FIELD_AUTHORITY_COLLECTORS,
-        budgets,
-      }),
-    ),
-    null,
-  )
+  const staticSourceIndex = ((): RepoSourceIndex | null => sourceIndex)()
   // Route-bound 0-2 hop sink hypotheses over the SAME scoped IR, disk SDL operations and Phase-0 action bindings.
   const sinkStage = degradeTo(
     attempt('session.sink_hypotheses', () =>
@@ -238,28 +182,10 @@ export function buildSessionStaticSurface(
     null,
   )
   reportDegradedStages(
-    [routeIrStage, actionDeclStage, policyStage, dataStage, premiseStage, sinkStage],
+    [routeIrStage, actionDeclStage, policyStage, dataStage, sinkStage],
     (message, detail) => event('session.advisory_stage.degraded', message, detail),
   )
 
-  const premiseReport = premiseStage.value
-  if (premiseReport) {
-    // Counts only: premise kinds, fact / spec totals, truncation (no fields, models, routes, or files).
-    event(
-      'discovery.restricted_field_premises_extracted',
-      `${premiseReport.premises.length} restricted-field premises extracted`,
-      {
-        count: premiseReport.premises.length,
-        byKind: { ...premiseReport.byKind },
-        fieldFacts: premiseReport.fieldFacts,
-        specFiles: premiseReport.specFiles,
-        truncated: premiseReport.truncated,
-        premisesDropped: premiseReport.premisesDropped,
-        scanTruncations: { ...premiseReport.scanTruncations },
-        collectorErrors: premiseReport.collectorErrors.length,
-      },
-    )
-  }
   const sinkReport = sinkStage.value
   if (sinkReport) {
     // Structured, secret-free bind telemetry: counts by hypothesis kind only (no routes, files, or sink text).
@@ -303,17 +229,14 @@ export function buildSessionStaticSurface(
   const surface: SessionStaticSurface = {
     routeIr,
     serverActions,
-    obligations: dataStage.value?.obligations ?? [],
     diskSdlOperations,
     policyLeads: policyModel?.missingGuardLeads ?? [],
     hostRolePremises: policyModel ? buildHostRolePremisesFromPolicy(policyModel.rolePremises) : [],
-    advisoryPolicyLeads: advisoryPolicyLeadsOf(policyModel),
-    restrictedFieldPremises: premiseReport?.premises ?? [],
     policyOperationIndex: buildPolicyOperationIndex(policyModel),
     sinkHypotheses: sinkReport?.hypotheses ?? [],
     release,
   }
-  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, sinkReport, premiseIndex)
+  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, sinkReport, staticSourceIndex)
   funnel.persistStaticSurface(staticIndex, event)
   event('session.static_surface.built', 'Run session static surface built', {
     ...repoCoverage(repoDir, routeIr),
@@ -323,7 +246,7 @@ export function buildSessionStaticSurface(
     serverActionsPaired: serverActions.live.filter(a => a.source !== undefined).length,
     serverActionsSourceOnly: serverActions.sourceOnly.length,
     ...serverActionPairingFunnel(serverActions.live),
-    obligations: surface.obligations.length,
+    obligations: dataStage.value?.obligations.length ?? 0,
     // Obligation-stage truncation and adapter faults (counts + adapter stage ids only, never fault text / repo paths).
     obligationsTruncated: dataStage.value?.truncated ?? false,
     obligationsDropped: dataStage.value?.obligationsDropped ?? 0,
@@ -332,44 +255,10 @@ export function buildSessionStaticSurface(
       e.slice(0, e.indexOf(':')),
     ),
     policyLeads: surface.policyLeads.length,
-    advisoryPolicyLeads: surface.advisoryPolicyLeads.length,
-    policyMountPrefixes: mountPrefixes.length,
-    restrictedFieldPremises: surface.restrictedFieldPremises.length,
     sinkHypotheses: surface.sinkHypotheses.length,
     ...labProvisioningCounts(run.id),
   })
   return surface
-}
-
-/**
- * Advisory Code Auditor leads of the policy model: every weak-guard tier lead plus every cross-file cohort lead (each
- * keeps its cohort kind and structural evidence: cohort key, wider roles, guarded siblings, route / action binding).
- */
-function advisoryPolicyLeadsOf(model: PolicyModel | null): CamAdvisoryLead[] {
-  if (!model) return []
-  const guardLevel = model.guardLevelLeads.map(l => ({
-    id: l.id,
-    kind: 'guard_level' as const,
-    file: l.file,
-    line: l.line,
-    operationHint: l.operationHint,
-  }))
-  const cohort = (model.cohortLeads ?? []).map(l => ({
-    id: l.id,
-    kind: l.kind,
-    file: l.file,
-    line: l.line,
-    operationHint: l.routeHint ?? l.enclosingSymbol,
-    cohort: {
-      cohort: l.cohort,
-      guardedSiblings: l.guardedSiblings,
-      summary: l.summary,
-      ...(l.widerRoles ? { widerRoles: l.widerRoles } : {}),
-      ...(l.routeHint ? { routeHint: l.routeHint } : {}),
-      ...(l.nextActionId ? { nextActionId: l.nextActionId } : {}),
-    },
-  }))
-  return [...guardLevel, ...cohort]
 }
 
 /** C27-E14 counts-only lab provisioning provenance (persona topology + FS custody sentinels); `{}` off-lab. */

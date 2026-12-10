@@ -3,7 +3,7 @@
  *   - `parseYamlSubset`: a minimal YAML subset (block maps / lists, flow lists, quoted / plain / block scalars);
  *   - `jsdocOpenApiDocs`: `@openapi` / `@swagger` JSDoc YAML blocks (swagger-jsdoc);
  *   - `readOpenApiSpecFiles`: standalone spec files under a repo root, bounded by the policy walk budget.
- * Role semantics live with the callers (`policy-schema-premises.ts`, `restricted-field-premises.ts`).
+ * Role semantics live with the caller (`policy-schema-premises.ts`).
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
