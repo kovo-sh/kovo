@@ -455,4 +455,44 @@ describe('merge-batch rolling landing', () => {
       /no placement slots/,
     )
   })
+
+  test('a gate rejection surfaces only after the in-flight sibling roll settles (no orphaned landing)', async () => {
+    let releaseRoll = () => {}
+    const rollGate = new Promise<void>(r => (releaseRoll = r))
+    let rollStarted = () => {}
+    const rollStartedP = new Promise<void>(r => (rollStarted = r))
+    const order: string[] = []
+    const gated: number[] = []
+    const fanout = runRollingFanout([1, 2, 3, 4], soloFanoutSlots(['w1', 'w2']), {
+      now: () => 0,
+      say: () => {},
+      gateOne: async m => {
+        gated.push(m)
+        if (m === 2) {
+          await rollStartedP
+          order.push('gate2-throws')
+          throw new Error('gate crashed')
+        }
+        return m
+      },
+      isPass: m => m === 1,
+      roll: async () => {
+        rollStarted()
+        await rollGate
+        order.push('roll-settled')
+      },
+      isLanded: () => true,
+    })
+    const settled = fanout.then(
+      () => order.push('fanout-resolved'),
+      () => order.push('fanout-rejected'),
+    )
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(order, ['gate2-throws'], 'rejection held while the sibling roll is in flight')
+    releaseRoll()
+    await settled
+    assert.deepEqual(order, ['gate2-throws', 'roll-settled', 'fanout-rejected'])
+    assert.deepEqual(gated, [1, 2], 'no new solo gate starts after the rejection')
+    await assert.rejects(fanout, /gate crashed/)
+  })
 })

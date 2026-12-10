@@ -62,7 +62,8 @@ export interface RollingFanoutIo<M, R> {
  * passer) BEFORE pulling the next solo member. At most one rolling group is in flight: groups land by CAS on the
  * base, so a second concurrent group built on the same base could only lose the race and re-gate. Passers that
  * pass while a group is in flight form the next group. Solo results are returned in member order. A gate
- * rejection propagates (fail closed: the caller never mistakes a crashed gate for a verdict).
+ * rejection propagates only after every in-flight gate/roll settles (fail closed: the caller never mistakes a crashed
+ * gate for a verdict, and no sibling roll lands after the rejection is observed).
  */
 export async function runRollingFanout<M, R>(
   members: readonly M[],
@@ -87,25 +88,34 @@ export async function runRollingFanout<M, R>(
     const waitMs = io.now() - Math.min(...landed.map(p => p.passedAt))
     io.say(formatRollingLandLine({ group: k, passers: landed.length, waitMs }))
   }
+  // First gate/roll rejection: siblings stop pulling new work, but in-flight gates/rolls are awaited (no orphaned
+  // landing keeps mutating the base after the caller has seen the rejection); then the first error is rethrown.
+  let failure: { readonly error: unknown } | null = null
   // Exit only when no solo work remains and the waiting passers belong to the in-flight roller (it re-checks
   // `waiting` after its group settles, so nothing is stranded).
   const worker = async (slot: FanoutSlot) => {
-    for (;;) {
-      if (!rolling && waiting.length) {
-        rolling = true
-        try {
-          await rollGroup(slot)
-        } finally {
-          rolling = false
-        }
-      } else if (next < members.length) {
-        const i = next++
-        out[i] = await io.gateOne(members[i], slot)
-        if (io.isPass(out[i])) waiting.push({ result: out[i], passedAt: io.now() })
-      } else return
+    try {
+      for (;;) {
+        if (failure) return
+        if (!rolling && waiting.length) {
+          rolling = true
+          try {
+            await rollGroup(slot)
+          } finally {
+            rolling = false
+          }
+        } else if (next < members.length) {
+          const i = next++
+          out[i] = await io.gateOne(members[i], slot)
+          if (io.isPass(out[i])) waiting.push({ result: out[i], passedAt: io.now() })
+        } else return
+      }
+    } catch (error) {
+      failure ??= { error }
     }
   }
   await Promise.all(slots.map(worker))
+  if (failure) throw (failure as { readonly error: unknown }).error
   return out
 }
 
