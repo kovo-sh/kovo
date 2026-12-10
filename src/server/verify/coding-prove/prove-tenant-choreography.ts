@@ -403,10 +403,11 @@ function readAnchorOf<E extends RecordedProveExchange>(
 
 /**
  * A formatted `kovo.mint('victimCanary', { format })` secret (host-drawn, so never a guess) bound as a read-mode
- * `victim_baseline_id`. Owner: the authenticated named-tenant 2xx non-probe exchange that sent it (an explicit
- * `victimSetup` / `beforeRead` first, as {@link bindVictimCanary} does for seed mints). Anchor: that owner's explicit
- * `role: 'beforeRead'` readback returning the secret verbatim (the kernel's baseline anchor is a read), else the
- * sending exchange itself; the kernel's baseline-anchor rules still decide.
+ * `victim_baseline_id`. Owner: the mint's host-attested fresh-mint owner ({@link attributeCanaryMints}: persona +
+ * tenant of its first accepted owner send) — another persona whose exchange merely carried the secret later (a slug in
+ * a URL path) never claims it; among that owner's sends an explicit `victimSetup` / `beforeRead` comes first, as
+ * {@link bindVictimCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
+ * the secret, else the sending exchange itself. Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
  */
 export function formattedVictimBinding<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
@@ -418,7 +419,10 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   const senders = [...preferred, ...owners.filter(e => !preferred.includes(e))]
   for (const mint of canaries.filter(c => c.kind === 'victimCanary' && c.format)) {
-    const sender = senders.find(e => e.usedHandles.includes(mint.handle))
+    const attested = (e: E): boolean =>
+      mint.ownerPersona === undefined ||
+      (e.actorPersona === mint.ownerPersona && e.actorTenant === mint.ownerTenant)
+    const sender = senders.find(e => e.usedHandles.includes(mint.handle) && attested(e))
     if (!sender) continue
     const anchor =
       owners.find(
@@ -428,10 +432,23 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
           e.responseBody.includes(mint.plaintext),
       ) ?? sender
     const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
+    const canary = mintedObjectIdOf(anchor, mint.plaintext)
     if (ownerPersona !== null)
-      return { canary: mint.plaintext, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
   }
   return null
+}
+
+/**
+ * The anchor's object id carrying a formatted secret: the secret when an id leaf equals it, else the ONE id leaf that
+ * embeds it verbatim (a composite `space:Page.<secret>` id: it carries the fresh 128-bit host secret, so it is minted
+ * by this run, never a pre-existing baseline id), else the secret itself (the kernel's exact-id anchor check decides).
+ */
+function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string {
+  const ids = extractBaselineObjectIds(anchor.responseJson)
+  if (ids.includes(secret)) return secret
+  const composite = ids.filter(id => id.includes(secret))
+  return composite.length === 1 ? composite[0]! : secret
 }
 
 /** The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. */
