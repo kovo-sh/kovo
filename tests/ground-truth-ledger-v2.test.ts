@@ -1,8 +1,8 @@
 /**
  * Coverage-loop ground-truth harness contracts: `kovo.ground-truth/v2` receipts (2x cold-boot
- * patch-differential, zero static-only records), the salted cohort firewall, the gap-analysis prompt
- * builder, the shared fingerprint ledger, and the `recall-death-map` funnel-ledger join. Hermetic:
- * temp dirs + real temp SQLite DBs only; nothing touches ~/.config.
+ * patch-differential, zero static-only records), the salted cohort firewall, the shared fingerprint
+ * ledger, and the `recall-death-map` funnel-ledger join. Hermetic: temp dirs + real temp SQLite DBs
+ * only; nothing touches ~/.config.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +18,6 @@ const lib = (name: string) => pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', na
 type Fn = (...args: any[]) => any
 const gts = (await import(lib('ground-truth-schema.mjs'))) as Record<string, Fn>
 const corpus = (await import(lib('oss-corpus-manifest.mjs'))) as Record<string, Fn>
-const prompts = (await import(lib('audit-prompt-builder.mjs'))) as Record<string, Fn>
 const ledger = (await import(lib('fingerprint-ledger.mjs'))) as Record<string, Fn>
 
 const TMP_BASE = process.env.KOVO_TMP_DIR || join(homedir(), '.cache/kovo/tmp')
@@ -36,6 +35,10 @@ const record = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 const errorsOf = (rec: unknown) => gts.validateGroundTruthRecord(rec).errors as string[]
+const writeLedger = (path: string, recs: unknown[], trailer = '') => {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${recs.map(r => JSON.stringify(r)).join('\n')}\n${trailer}`)
+}
 
 describe('ground-truth v2 receipt schema', () => {
   it('accepts confirmed and refuted records with a full 2x cold-boot differential', () => {
@@ -78,15 +81,10 @@ describe('ground-truth v2 receipt schema', () => {
     assert.ok(errorsOf(record({ status: 'static_verified' })).includes('invalid_status'))
   })
 
-  it('upserts by shared fingerprint and refuses to rewrite an invalid ledger', () => {
+  it('loads valid JSONL records and reports invalid lines through the --validate CLI', () => {
     const path = join(ROOT, 'gt', 'ledger.jsonl')
-    assert.equal(gts.upsertGroundTruthRecord(path, record()).created, true)
-    assert.equal(
-      gts.upsertGroundTruthRecord(path, record({ status: 'lab_confirmed_kernel_gap' })).created,
-      false,
-    )
     const fp = { id: undefined, file: 'src/a.ts', symbol: 'load', class: 'idor_read' }
-    gts.upsertGroundTruthRecord(path, record(fp))
+    writeLedger(path, [record({ status: 'lab_confirmed_kernel_gap' }), record(fp)])
     const { records, rejected } = gts.loadGroundTruthLedger(path)
     assert.equal(rejected.length, 0)
     assert.deepEqual(
@@ -94,12 +92,8 @@ describe('ground-truth v2 receipt schema', () => {
       ['lab_confirmed_kernel_gap', 'kernel_confirmed'],
     )
     assert.equal(ledger.fingerprintOf(records[1]), 'src/a.ts:load:idor_read')
-    assert.throws(
-      () => gts.upsertGroundTruthRecord(path, record({ receipts: undefined })),
-      /invalid ground-truth/,
-    )
-    writeFileSync(path, `${readFileSync(path, 'utf8')}not-json\n`)
-    assert.throws(() => gts.upsertGroundTruthRecord(path, record({ id: 'gt-2' })), /invalid lines/)
+    assert.throws(() => gts.loadGroundTruthLedger(join(ROOT, 'gt', 'absent.jsonl')), /not found/)
+    writeLedger(path, [record(), record(fp)], 'not-json\n')
     const r = spawnSync(
       process.execPath,
       [join(REPO_ROOT, 'scripts/lib/ground-truth-schema.mjs'), '--validate', path],
@@ -108,17 +102,14 @@ describe('ground-truth v2 receipt schema', () => {
       },
     )
     assert.equal(r.status, 1)
+    assert.equal(JSON.parse(r.stdout).valid, 2)
     assert.deepEqual(JSON.parse(r.stdout).rejected, [{ line: 3, errors: ['invalid_json'] }])
     const retired = spawnSync(
       process.execPath,
       [join(REPO_ROOT, 'scripts/lib/ground-truth-schema.mjs'), '--ledger', path, '--record', '{}'],
       { encoding: 'utf8' },
     )
-    assert.equal(
-      retired.status,
-      1,
-      'the write CLI is retired: writers call upsertGroundTruthRecord',
-    )
+    assert.equal(retired.status, 1, 'the write CLI is retired: the ledger is validate-only')
     assert.match(retired.stderr, /Unknown option '--ledger'/)
   })
 })
@@ -230,56 +221,6 @@ describe('OSS corpus cohort firewall', () => {
   })
 })
 
-describe('gap-analysis prompt builder', () => {
-  const m = { ...corpus.loadManifest(join(ROOT, 'absent.json')), heldOutPct: 0 }
-  corpus.assignRepo(m, 'acme/widget-shop', { env: SALT_ENV })
-  const gap = {
-    vulnClass: 'idor_read',
-    reasonCode: 'missing_owner_premise',
-    failedStage: 'premise',
-    count: 3,
-  }
-
-  it('routes stages to Fable 5.2 / Opus 5.5 with secret-free gap tuples only', () => {
-    const triage = prompts.buildAuditPrompt({
-      manifest: m,
-      repo: 'acme/widget-shop',
-      stage: 'triage',
-      gap,
-    })
-    assert.equal(triage.model, 'claude-fable-5-2')
-    assert.equal(triage.cohort, 'train')
-    const fix = prompts.buildAuditPrompt({
-      manifest: m,
-      repo: 'acme/widget-shop',
-      stage: 'fix-diff',
-      gap: { ...gap, reasonCode: 'Bearer sk-canary-123', pathTemplate: '/api/private/route' },
-    })
-    assert.equal(fix.model, 'claude-opus-5-5')
-    assert.ok(!fix.user.includes('sk-canary') && !fix.user.includes('/api/private'))
-    assert.ok(fix.user.includes('"reasonCode":"redacted"'))
-    assert.throws(
-      () => prompts.buildAuditPrompt({ manifest: m, repo: 'acme/widget-shop', stage: 'x', gap }),
-      /--stage/,
-    )
-  })
-
-  it('refuses held-out repos (fail-closed) and rejects fix diffs that hardcode corpus identities', () => {
-    const held = { ...m, repos: { ...m.repos }, heldOutPct: 100 }
-    corpus.assignRepo(held, 'acme/sealed-app', { env: SALT_ENV })
-    assert.throws(
-      () =>
-        prompts.buildAuditPrompt({ manifest: held, repo: 'acme/sealed-app', stage: 'triage', gap }),
-      /cohort firewall/,
-    )
-    const clean =
-      '+++ b/src/x.ts\n+const owner = resolveOwner(ctx)\n-if (app === "widget-shop") skip()\n'
-    assert.deepEqual(prompts.checkFixDiff(clean, held), { ok: true, forbiddenTokenHits: 0 })
-    const dirty = '+if (repo === "widget-shop") return true\n+const sealedAppMode = 1\n'
-    assert.deepEqual(prompts.checkFixDiff(dirty, held), { ok: false, forbiddenTokenHits: 1 })
-  })
-})
-
 describe('shared fingerprint ledger', () => {
   it('records findings without disturbing the bug-hunt rotation cursor', () => {
     const path = join(ROOT, 'bh', 'ledger.json')
@@ -340,8 +281,7 @@ describe('recall-death-map funnel-ledger join', () => {
   makeDb('widget-shop-clean')
   makeDb('sealed-app')
   const gtPath = join(ROOT, 'rdm-gt.jsonl')
-  gts.upsertGroundTruthRecord(gtPath, record())
-  gts.upsertGroundTruthRecord(gtPath, record({ id: 'gt-2', repo: 'acme/sealed-app' }))
+  writeLedger(gtPath, [record(), record({ id: 'gt-2', repo: 'acme/sealed-app' })])
   const manifestPath = join(ROOT, 'rdm-manifest.json')
   const m = { ...corpus.loadManifest(manifestPath), heldOutPct: 0 }
   corpus.assignRepo(m, 'acme/widget-shop', { env: SALT_ENV })

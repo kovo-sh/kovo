@@ -14,13 +14,13 @@
  *   refuted                     both boots ran, but the differential did NOT hold
  *
  *   node scripts/lib/ground-truth-schema.mjs --validate <ledger.jsonl>
- * Exit: 0 ok | 1 invalid record / bad input | 2 unreadable ledger. Writers use `upsertGroundTruthRecord`.
+ * Exit: 0 ok | 1 invalid record / bad input | 2 unreadable ledger.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { atomicWriteFile, fail, fingerprintOf, isObj } from './fingerprint-ledger.mjs'
+import { fail, fingerprintOf, isObj } from './fingerprint-ledger.mjs'
 import { normalizeSlug, repoLabelKeys } from './oss-corpus-manifest.mjs'
 
 const GROUND_TRUTH_SCHEMA = 'kovo.ground-truth/v2'
@@ -95,24 +95,6 @@ function parseGroundTruthJsonl(text) {
 export function loadGroundTruthLedger(path) {
   if (!existsSync(path)) throw fail('ground-truth ledger not found', 2)
   return parseGroundTruthJsonl(readFileSync(path, 'utf8'))
-}
-
-/** Validated upsert by fingerprint; an invalid ledger is never rewritten (fail-closed). */
-export function upsertGroundTruthRecord(path, rec) {
-  const v = validateGroundTruthRecord(rec)
-  if (!v.ok) throw fail(`invalid ground-truth record: ${v.errors.join(',')}`)
-  const ledger = existsSync(path) ? loadGroundTruthLedger(path) : { records: [], rejected: [] }
-  if (ledger.rejected.length)
-    throw fail('ground-truth ledger has invalid lines; fix before writing', 2)
-  const id = fingerprintOf(rec, 'ground-truth')
-  const kept = ledger.records.filter(r => fingerprintOf(r, 'ground-truth') !== id)
-  const records = [...kept, { ...rec, repo: normalizeSlug(rec.repo) }]
-  atomicWriteFile(path, records.map(r => `${JSON.stringify(r)}\n`).join(''))
-  return {
-    action: 'RECORDED_GROUND_TRUTH',
-    fingerprint: id,
-    created: kept.length === ledger.records.length,
-  }
 }
 
 /**
