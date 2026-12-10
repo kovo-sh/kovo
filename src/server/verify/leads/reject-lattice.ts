@@ -191,6 +191,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   concurrent_not_sequential: F,
   redeem_replay_shape_mismatch: F,
   control_after_readback: F,
+  control_not_before_transition: F,
+  control_transition_gap: F,
   readback_shape_mismatch: F,
   control_not_paired: F,
   control_carries_flawed_parameter: F,
