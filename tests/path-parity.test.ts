@@ -41,7 +41,6 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import { RECEIPT_EXEMPT_HOST_SPEC_KINDS, isReceiptExemptHostSpec } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
@@ -1733,22 +1732,6 @@ test('proofReceiptMode: rejects off/shadow outside NODE_ENV=test and defaults st
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'shadow' } as NodeJS.ProcessEnv), 'shadow')
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'advisory' } as NodeJS.ProcessEnv), 'shadow')
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'strict' } as NodeJS.ProcessEnv), 'strict')
-})
-
-test('receipt-exempt host spec kinds: explicit allowlist only for host_persisted envelopes, never untrusted', () => {
-  assert.deepEqual(
-    [...RECEIPT_EXEMPT_HOST_SPEC_KINDS].sort(),
-    ['auth_protocol_proof', 'cache_differential'],
-  )
-  for (const kind of RECEIPT_EXEMPT_HOST_SPEC_KINDS) {
-    assert.equal(isReceiptExemptHostSpec({ kind }, 'host_persisted'), true)
-    assert.equal(isReceiptExemptHostSpec({ kind }, 'untrusted'), false)
-    assert.equal(isReceiptExemptHostSpec({ kind }, undefined), false)
-  }
-  for (const nonExempt of ['http_chain', 'static_ast_proof', 'dns_takeover', 'sql_boolean_diff', 'sql_time_diff', 'browser_chain', 'race_burst', 'rce_proof', 'upload_probe', 'ws_chain'] as const) {
-    assert.equal(isReceiptExemptHostSpec({ kind: nonExempt }, 'host_persisted'), false)
-    assert.equal(isReceiptExemptHostSpec({ kind: nonExempt }, 'untrusted'), false)
-  }
 })
 
 test('isPureJobOrHandleStubChain: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {

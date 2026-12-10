@@ -269,6 +269,12 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/causal-proof-compiler.ts',
     'src/server/kernel/support/boolean-pair.ts',
   ])
+  // BLK-P1: the prod-dead floor verdict halves were deleted outright (no move-ledger destination); historical
+  // corpus entries citing them stay valid evidence of the fail-closed cases they pinned.
+  const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
+    'src/server/kernel/floor/engine-verdicts.ts',
+    'src/server/kernel/floor/recipe-verdicts.ts',
+  ])
 
   const coveredKernelFiles = new Set<string>()
   for (const [id, meta] of cases) {
@@ -277,7 +283,7 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     assert.ok(meta.covers.classes.length > 0, `corpus case ${id} must declare non-empty covers.classes`)
     for (const f of meta.covers.files) {
       assert.ok(
-        manifestFiles.has(f) || isLiveDemotionShim(f) || C2_EJECTED_KERNEL_FILES.has(f),
+        manifestFiles.has(f) || isLiveDemotionShim(f) || C2_EJECTED_KERNEL_FILES.has(f) || DELETED_KERNEL_FILES.has(f),
         `corpus case ${id} covers.files entry "${f}" is not in scripts/kernel-manifest.json`,
       )
       coveredKernelFiles.add(f)

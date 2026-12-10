@@ -9,7 +9,6 @@
  *      `assess*`, `verify*Receipt`, `evaluate*Oracle`, `evaluateClaims`,
  *      or `evaluateV8OracleFamily` is a kernel root.
  *   2. Explicit confirmation-entry roots: the pure verdict halves of the demoted verification runners —
- *      `kernel/floor/{recipe,engine}-verdicts.ts` (W4-A1 demoted the floor/replay runners to `verify/**`),
  *      the W4-A2 cores `kernel/receipts/{composite-host,script-replay}.ts`, and the W4-A3 core
  *      `kernel/receipts/composite-script.ts` (W4-A3 demoted `verify-rpc.ts`, `verify-support.ts`,
  *      `verify-runner.ts` and `agent-script-proof.ts` to `src/server/verify/{rpc,script}/**`).
@@ -18,7 +17,8 @@
  *      `evaluateClaims`, `verifyCompositeReceipt`, `evaluateTerminalOracle`,
  *      `evaluateV8OracleFamily`, `assess*`) via `ts.TypeChecker`,
  *      following resolved callee symbols across `src/server/*.ts` (stopping at
- *      explicitly declared non-verdict infrastructure boundaries).
+ *      explicitly declared non-verdict infrastructure boundaries). Each root is walked independently
+ *      (`scripts/lib/kernel-manifest-callgraph.ts`), so `reachableFrom` lists every reaching root.
  *
  * The manifest is the SINGLE authoritative kernel-membership source: `check-kernel-review.ts`,
  * `check-contract-change.ts`, and `check-kernel-purity.ts` all load it through
@@ -41,6 +41,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { walkKernelCallGraph, type CallGraphRoot } from './lib/kernel-manifest-callgraph.ts'
 import { expandPathAliases, loadRepoMoveLedger } from './lib/path-aliases.ts'
 
 export type KernelInclusionReason =
@@ -87,10 +88,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   file: string
   symbols: readonly string[]
 }> = Object.freeze([
-  // W4-A1 (D1=A / D6=B): the live floor/replay runners were demoted to `src/server/verify/{floor,replay}/**`
-  // (I/O halves outside R3-05); their pure verdict halves are the kernel entry roots.
-  { file: 'src/server/kernel/floor/recipe-verdicts.ts', symbols: ['settleFloorRecipeVerdict', 'assessHttpChainProofStrength'] },
-  { file: 'src/server/kernel/floor/engine-verdicts.ts', symbols: ['receiptCheckForResult', 'applyReceiptGate', 'typedRunnerDecision', 'staticAstProofDecision', 'floorRecipeVerdictDecision'] },
   // W4-A2: the inline verification shell (`src/server/verify/inline/exec-verify.ts`, layer `verify`) left the
   // kernel; its host-origin / verified-terminal / persistence-gate verdict logic is this pure kernel module.
   {
@@ -242,35 +239,6 @@ function extractValueExportNames(sf: ts.SourceFile): Map<string, ts.Node> {
   return out
 }
 
-function resolveTargetSymbol(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
-  const sym = checker.getSymbolAtLocation(node)
-  if (!sym) return undefined
-  if ((sym.flags & ts.SymbolFlags.Alias) !== 0) {
-    try {
-      return checker.getAliasedSymbol(sym)
-    } catch {
-      return sym
-    }
-  }
-  return sym
-}
-
-function unwrapCallableDeclaration(decl: ts.Declaration): ts.Node | null {
-  if (
-    ts.isFunctionDeclaration(decl) ||
-    ts.isMethodDeclaration(decl) ||
-    ts.isArrowFunction(decl) ||
-    ts.isFunctionExpression(decl) ||
-    ts.isClassDeclaration(decl)
-  ) {
-    return decl
-  }
-  if (ts.isVariableDeclaration(decl) && decl.initializer) {
-    return decl.initializer
-  }
-  return null
-}
-
 /**
  * Scan all `src/server/*.ts` files with `ts.Program` and return every file exporting
  * a symbol matching `KERNEL_EXPORT_RE` (useful for export-staleness verification).
@@ -343,8 +311,7 @@ export function generateKernelManifest(rootDir: string = REPO_ROOT): KernelManif
   }
 
   // Seed 1: AST export-signature roots across all top-level src/server/*.ts files.
-  const worklist: Array<{ node: ts.Node; originLabel: string }> = []
-  const visitedDecls = new Set<ts.Node>()
+  const roots: CallGraphRoot[] = []
 
   for (const [rel, exportsMap] of [...exportsByRel.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (isInfraBoundary(rel)) continue
@@ -357,7 +324,7 @@ export function generateKernelManifest(rootDir: string = REPO_ROOT): KernelManif
       if (CALL_GRAPH_ROOT_FILES.has(rel)) {
         const decl = exportsMap.get(symName)
         if (decl) {
-          worklist.push({ node: decl, originLabel: `${rel}::${symName}` })
+          roots.push({ node: decl, originLabel: `${rel}::${symName}` })
         }
       }
     }
@@ -375,43 +342,17 @@ export function generateKernelManifest(rootDir: string = REPO_ROOT): KernelManif
       matchedExportsByFile.get(entry.file)!.add(symName)
       const decl = exportsMap.get(symName)
       if (decl) {
-        worklist.push({ node: decl, originLabel: `${entry.file}::${symName}` })
+        roots.push({ node: decl, originLabel: `${entry.file}::${symName}` })
       }
     }
   }
 
-  // Seed 3: Transitive call-graph walk from pure verdict/oracle root functions via ts.TypeChecker.
-  while (worklist.length > 0) {
-    const { node, originLabel } = worklist.pop()!
-    if (visitedDecls.has(node)) continue
-    visitedDecls.add(node)
-
-    const walk = (curr: ts.Node): void => {
-      if (ts.isCallExpression(curr) || ts.isNewExpression(curr)) {
-        const calleeExpr = curr.expression
-        const targetNode = ts.isPropertyAccessExpression(calleeExpr) ? calleeExpr.name : calleeExpr
-        const sym = resolveTargetSymbol(checker, targetNode)
-        if (sym?.declarations) {
-          for (const decl of sym.declarations) {
-            const targetSf = decl.getSourceFile()
-            const targetRel = normalizeRelPath(absRoot, targetSf.fileName)
-            if (!isServerSource(targetRel)) continue
-            if (isInfraBoundary(targetRel)) continue
-            ensureFile(targetRel)
-            reasonsByFile.get(targetRel)!.add('call_graph_reachable')
-            if (!originLabel.startsWith(`${targetRel}::`)) {
-              reachableFromByFile.get(targetRel)!.add(originLabel)
-            }
-            const callable = unwrapCallableDeclaration(decl)
-            if (callable && !visitedDecls.has(callable)) {
-              worklist.push({ node: callable, originLabel })
-            }
-          }
-        }
-      }
-      ts.forEachChild(curr, walk)
-    }
-    walk(node)
+  // Seed 3: Transitive call-graph walk from every root independently (no first-visitor-wins attribution).
+  const reached = walkKernelCallGraph({ checker, absRoot, roots, isServerSource, isInfraBoundary })
+  for (const [targetRel, origins] of [...reached].sort((x, y) => x[0].localeCompare(y[0]))) {
+    ensureFile(targetRel)
+    reasonsByFile.get(targetRel)!.add('call_graph_reachable')
+    for (const origin of origins) reachableFromByFile.get(targetRel)!.add(origin)
   }
 
   // Seed 4: Include pure star-re-export kernel barrels (`export * from './x'`) whose targets

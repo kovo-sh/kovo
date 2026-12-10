@@ -1064,8 +1064,6 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
 
   test('check-contract-change identifies all confirmation-kernel files and loads checked-in parity corpus IDs', () => {
     const kernelFiles = [
-      'src/server/kernel/floor/recipe-verdicts.ts',
-      'src/server/kernel/floor/engine-verdicts.ts',
       'src/server/verify-claims.ts',
       'src/server/proof-receipt.ts',
       'src/server/composite-receipt.ts',

@@ -27,7 +27,6 @@ import { type NamedSecret, redact, redactHeaders } from '../src/server/redact.ts
 import { type PlaywrightBrowserLike, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { floorRecipeEnvelopeSchema, summarizeVerifiedReplaySpec } from '../src/replay-spec.ts'
-import { RECEIPT_EXEMPT_HOST_SPEC_KINDS } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -733,8 +732,6 @@ describe('deterministic floor candidate enumeration', () => {
       assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
     }
     test('retired http_chain, ws_chain, and upload_probe specs fail closed on verify and NEVER return fixed on retest', async () => {
-      assert.equal(RECEIPT_EXEMPT_HOST_SPEC_KINDS.has('ws_chain'), false)
-      assert.equal(RECEIPT_EXEMPT_HOST_SPEC_KINDS.has('upload_probe'), false)
       const broker = new RequestBroker({ transport: async () => ({ status: 200, headers: {}, body: 'ok' }) })
       const backend = new LocalJqBackend()
       const grant = makeLabGrant(ORIGIN, { tier: 3, isStateChangeApproved: () => true })

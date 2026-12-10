@@ -23,8 +23,6 @@
     "src/server/kernel/fact-graph/predicates.ts",
     "src/server/kernel/fact-graph/text-codecs.ts",
     "src/server/kernel/fact-graph/types.ts",
-    "src/server/kernel/floor/engine-verdicts.ts",
-    "src/server/kernel/floor/recipe-verdicts.ts",
     "src/server/kernel/index.ts",
     "src/server/kernel/invariants/baseline-disclosure.ts",
     "src/server/kernel/invariants/credential-provenance.ts",
@@ -133,7 +131,7 @@
         "verifyCompositeReceipt"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -143,9 +141,12 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
         "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict"
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -155,8 +156,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -166,10 +193,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -179,7 +230,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -189,7 +240,11 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -199,12 +254,35 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -214,12 +292,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -239,7 +339,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -249,7 +351,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -281,7 +384,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -291,8 +421,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -302,8 +433,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -317,10 +449,11 @@
         "buildEvidenceFactGraph"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -345,16 +478,23 @@
         "evaluateFactGraphPredicate"
       ],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
         "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
@@ -366,9 +506,12 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls"
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -378,38 +521,12 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
-    },
-    {
-      "file": "src/server/kernel/floor/engine-verdicts.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "confirmation_entrypoint",
-        "export_signature"
-      ],
-      "matchedExports": [
-        "applyReceiptGate",
-        "assessBflaImpact",
-        "floorRecipeVerdictDecision",
-        "receiptCheckForResult",
-        "staticAstProofDecision",
-        "typedRunnerDecision"
-      ],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/floor/recipe-verdicts.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "confirmation_entrypoint",
-        "export_signature"
-      ],
-      "matchedExports": [
-        "assessHttpChainProofStrength",
-        "settleFloorRecipeVerdict"
-      ],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/index.ts",
@@ -441,7 +558,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -451,8 +569,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -462,8 +581,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -473,7 +593,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -483,8 +604,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -494,7 +616,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -504,7 +627,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -549,7 +672,8 @@
         "evaluateComputeExprOracle"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -579,9 +703,11 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -704,7 +830,7 @@
         "evaluateOobCustody"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -774,9 +900,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
         "src/server/kernel/oracles/browser-exec.ts::evaluateBrowserExec",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
@@ -787,7 +913,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -920,7 +1046,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -930,7 +1056,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -987,9 +1114,11 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
-        "src/server/kernel/support/boolean-pair.ts::mintHostBooleanPair"
+        "src/server/kernel/support/boolean-pair.ts::mintHostBooleanPair",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1013,8 +1142,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1037,8 +1167,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1064,8 +1195,9 @@
         "verifyMissingAuthenticationReceipt"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1075,9 +1207,11 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1087,7 +1221,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1097,7 +1231,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1110,7 +1244,7 @@
         "assessSignedUrlMintDifferential"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1120,8 +1254,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1134,7 +1269,7 @@
         "assessKeyTraversalVariant"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1144,7 +1279,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1168,7 +1304,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1178,15 +1315,33 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1196,8 +1351,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
@@ -1208,7 +1364,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1234,10 +1391,10 @@
         "evaluateV8OracleFamily"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -1251,9 +1408,12 @@
         "evaluateRegisteredOracleClaim"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
@@ -1268,8 +1428,12 @@
         "assessBooleanDifferential"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
-        "src/server/kernel/support/boolean-pair.ts::verifyBooleanArmBaseParity"
+        "src/server/kernel/support/boolean-pair.ts::verifyBooleanArmBaseParity",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1279,8 +1443,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1303,7 +1467,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1313,8 +1479,13 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1327,8 +1498,13 @@
         "assessPublicness"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1338,9 +1514,18 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -1354,8 +1539,7 @@
         "verifyReceipt"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -1366,10 +1550,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1379,7 +1587,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1389,7 +1624,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1399,10 +1661,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1412,8 +1698,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1423,7 +1735,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1433,7 +1772,18 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1443,10 +1793,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1456,11 +1830,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1470,7 +1867,34 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -1480,7 +1904,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1490,7 +1915,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1500,7 +1925,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -1513,9 +1940,7 @@
       "matchedExports": [
         "evaluateTerminalOracle"
       ],
-      "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/v8-oracle-families.ts",
@@ -1527,11 +1952,18 @@
         "evaluateV8OracleFamily"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
@@ -1542,7 +1974,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1555,9 +1988,10 @@
         "evaluateClaims"
       ],
       "reachableFrom": [
-        "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/receipts/script-replay.ts::evaluateScriptReplayVerdict",
-        "src/server/kernel/receipts/script-replay.ts::findUnhandledServerError5xx"
+        "src/server/kernel/receipts/script-replay.ts::findUnhandledServerError5xx",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     }
   ]
