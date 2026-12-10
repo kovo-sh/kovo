@@ -538,7 +538,11 @@ export function withTenantPersonaHint<
   if (result.confirmed) return result
   const probe = exchanges.find(e => e.roleTag === 'probe')
   const probeAuth =
-    probe === undefined ? 'none' : probe.credentialFingerprint === null ? 'unauthenticated' : 'authenticated'
+    probe === undefined
+      ? 'none'
+      : probe.credentialFingerprint === null
+        ? 'unauthenticated'
+        : 'authenticated'
   const authed = [...personas].filter(p => p.authenticated && p.tenant)
   const listed = authed.map(p => `${p.id} (tenant ${p.tenant})`).join(', ') || 'none'
   const tenants = new Set(authed.map(p => p.tenant)).size

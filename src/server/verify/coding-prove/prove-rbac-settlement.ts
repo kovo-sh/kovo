@@ -98,8 +98,12 @@ export interface ProveRbacSettlementResult {
 const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 
 /** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
-const probeFacts = (method: string, template: string, status: number, typedDenial: boolean): string =>
-  `probe=${method.toUpperCase()} ${template} status=${status} typedDenial=${typedDenial}`
+const probeFacts = (
+  method: string,
+  template: string,
+  status: number,
+  typedDenial: boolean,
+): string => `probe=${method.toUpperCase()} ${template} status=${status} typedDenial=${typedDenial}`
 
 /**
  * The target refused the probe itself: the kernel's own fact view of the probe is an auth denial (HTTP 401 / 403 or a

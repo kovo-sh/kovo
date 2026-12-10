@@ -145,12 +145,18 @@ test('the live driver puts Coordinator tools on the provider wire and counts und
 })
 
 test('wait_for_workers names exactly the SwarmWaitResult fields and wake reasons; spawn_worker brief carries no recipe', () => {
-  const wakeReasons: readonly SwarmWakeReason[] = ['worker_exit', 'board_post', 'confirmed', 'heartbeat']
+  const wakeReasons: readonly SwarmWakeReason[] = [
+    'worker_exit',
+    'board_post',
+    'confirmed',
+    'heartbeat',
+  ]
   const wait = WAIT_FOR_WORKERS_PI_TOOL.description
   for (const reason of wakeReasons) assert.ok(wait.includes(reason), reason)
   for (const field of ['wokeOn', 'reports', 'workers']) assert.ok(wait.includes(field), field)
   assert.doesNotMatch(wait, /slot_unlocked|board events|cursor/)
-  const brief = (SPAWN_WORKER_PI_TOOL.parameters as { properties: { brief: { description: string } } }).properties
-    .brief.description
+  const brief = (
+    SPAWN_WORKER_PI_TOOL.parameters as { properties: { brief: { description: string } } }
+  ).properties.brief.description
   assert.doesNotMatch(brief, /control_arm|variant_arm|persona|role contrast/)
 })
