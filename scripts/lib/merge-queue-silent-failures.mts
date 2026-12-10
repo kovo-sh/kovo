@@ -16,9 +16,9 @@
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import {
   liveDispatchStreams,
   readProcessTable,
@@ -111,10 +111,9 @@ export interface SilentFailures {
   silentFailureCount: number
 }
 
-/** `<state>/dispatch-rejections.jsonl` for `env` (state = KOVO_GATE_STATE_DIR, default ~/.config/kovo, as `--status`). */
+/** `<gate state>/dispatch-rejections.jsonl` for `env` (kovo-state-dir `gate` location, as `--status`). */
 export function dispatchRejectionsPath(env: NodeJS.ProcessEnv = process.env): string {
-  const dir = env.KOVO_GATE_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo')
-  return join(dir, DISPATCH_REJECTIONS_FILE)
+  return join(resolveKovoStatePath('gate', env), DISPATCH_REJECTIONS_FILE)
 }
 
 /** Append one dated rejection record (mode 600) so `merge-queue-daemon --status` surfaces it; returns the path. */

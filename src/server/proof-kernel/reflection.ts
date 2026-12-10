@@ -42,15 +42,6 @@ export class MalformedCarrierError extends Error {
   }
 }
 
-export interface ReflectionEchoStepInput {
-  pathAndQuery?: string
-  requestJson?: unknown
-  requestBody?: string
-  requestHeaders?: Record<string, string> | null
-  json?: unknown
-  body?: string
-}
-
 export interface ExpressionChallengeShape {
   readonly operandA: number
   readonly operandB: number
@@ -62,12 +53,6 @@ export interface SignedUrlResponseInput {
   responseBody?: string | null
   responseJson?: unknown
   responseHeaders?: Record<string, string> | null
-}
-
-export interface RequestReflectionIndex {
-  readonly malformedEscape: boolean
-  readonly normalizedRequestTokens: readonly string[]
-  readonly requestAlnumCores: readonly string[]
 }
 
 /** Single authoritative regex for authentication, session, bypass, and signature request headers (`R3-17`). */
@@ -114,28 +99,21 @@ const decodeCodePoint = (full: string, code: number): string => {
   }
 }
 
-/** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves, `<= 16` items); `onTruncate` fires when a cap/path collision drops input. */
+/** Shared bounded JSON flattener (`depth <= 6`, `<= 256` leaves). */
 export function flattenJson(
   value: unknown,
   prefix = '',
   depth = 0,
   out = new Map<string, string>(),
-  onTruncate: () => void = () => {},
 ): Map<string, string> {
-  if (value === null || value === undefined) return out
-  if (out.size >= 256 || depth > 6) {
-    onTruncate()
-    return out
-  }
+  if (out.size >= 256 || depth > 6 || value === null || value === undefined) return out
   if (Array.isArray(value)) {
-    if (value.length > 16) onTruncate()
     for (let i = 0; i < Math.min(value.length, 16); i += 1)
-      flattenJson(value[i], `${prefix}[${i}]`, depth + 1, out, onTruncate)
+      flattenJson(value[i], `${prefix}[${i}]`, depth + 1, out)
   } else if (typeof value === 'object') {
     for (const [k, child] of Object.entries(value as Record<string, unknown>))
-      flattenJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out, onTruncate)
+      flattenJson(child, prefix ? `${prefix}.${k}` : k, depth + 1, out)
   } else {
-    if (out.has(prefix)) onTruncate()
     out.set(prefix, String(value))
   }
   return out
@@ -636,243 +614,6 @@ export function normalizeRequestCarrier(
     },
     options,
   )
-}
-
-/** Convenience deletion-normalized alphanumeric core helper backed by `normalizeRequestCarrier`. */
-export const deletionNormalizeComparable = (value: string): string =>
-  normalizeRequestCarrier(value).alnumCore
-
-/** Canonicalize text for echo comparison while preserving HTML tag boundaries on error pages. */
-export const normalizeEchoComparable = (value: string): string =>
-  decodeAndFold(value, true, false, false).foldedClean.replace(/\s+/g, ' ').trim().toLowerCase()
-
-function tokenizeAmpPairs(
-  raw: string,
-  includeBare: boolean,
-  add: (val: string | null | undefined) => void,
-): void {
-  const vals: string[] = []
-  for (const pair of raw.split('&')) {
-    if (!pair) continue
-    const eq = pair.indexOf('=')
-    if (eq >= 0) {
-      const rk = pair.slice(0, eq),
-        rv = pair.slice(eq + 1),
-        decVal = decodePercentLenient(rv, true)
-      add(decodePercentLenient(rk, true))
-      add(rv)
-      add(rv.replace(/\+/g, ' '))
-      add(decVal)
-      if (decVal) vals.push(decVal)
-    } else if (includeBare) {
-      const dec = decodePercentLenient(pair, true)
-      add(pair)
-      add(dec)
-      if (dec) vals.push(dec)
-    }
-  }
-  if (vals.length > 1) add(vals.join(''))
-}
-
-/** Returns `true` when the 32 KiB tokenization bound dropped body bytes (callers fail closed). */
-function tokenizeNonJsonRequestBody(
-  rawBody: string,
-  add: (val: string | null | undefined) => void,
-): boolean {
-  const bounded = rawBody.slice(0, 32 * 1024)
-  add(bounded)
-  const trimmed = bounded.trim()
-  if (!trimmed) return bounded.length < rawBody.length
-  if (trimmed.startsWith('--') && /\r?\n\r?\n/.test(trimmed)) {
-    const nl = trimmed.search(/\r?\n/)
-    const boundary = nl > 2 ? trimmed.slice(0, nl).trim() : null
-    if (boundary && boundary.length <= 128) {
-      for (const part of trimmed.split(boundary)) {
-        const sep = part.search(/\r?\n\r?\n/)
-        if (sep < 0) continue
-        add(
-          part
-            .slice(sep)
-            .replace(/^\r?\n\r?\n/, '')
-            .replace(/\r?\n$/, ''),
-        )
-        for (const m of part.slice(0, sep).matchAll(/(?:name|filename)="([^"]{1,512})"/gi))
-          add(m[1])
-      }
-    }
-  }
-  if (trimmed.startsWith('<')) {
-    for (const m of trimmed.matchAll(/<!\[CDATA\[([\s\S]{1,4096}?)\]\]>/g)) add(m[1])
-    for (const m of trimmed.matchAll(/>([^<]{1,4096})</g)) {
-      const t = decodeHtmlAndNumericEntities(m[1]!.trim())
-      if (t) add(t)
-    }
-    for (const m of trimmed.matchAll(/=\s*(?:"([^"]{1,1024})"|'([^']{1,1024})')/g)) {
-      const a = decodeHtmlAndNumericEntities((m[1] ?? m[2] ?? '').trim())
-      if (a) add(a)
-    }
-  }
-  if (trimmed.includes('=')) {
-    try {
-      for (const [k, v] of new URLSearchParams(trimmed).entries()) {
-        add(k)
-        add(v)
-      }
-    } catch {
-      /* fallback below */
-    }
-    tokenizeAmpPairs(trimmed, false, add)
-  }
-  return bounded.length < rawBody.length
-}
-
-/**
- * Extract all request-side tokens across path, query, JSON, form/XML/multipart, headers, and cookies.
- * `truncated` is set when a tokenization bound dropped request input; echo stripping is then incomplete
- * and every caller must fail closed (BL-AUDIT-FINAL-A P0-1).
- */
-export function extractRequestEchoTokens(step: ReflectionEchoStepInput): {
-  tokens: string[]
-  truncated: boolean
-} {
-  const tokens = new Set<string>()
-  let truncated = false
-  const add = (value: string | null | undefined): void => {
-    if (!value) return
-    const trimmed = value.trim()
-    if (trimmed.length < 4) return
-    tokens.add(trimmed)
-    const dec = decodePercentLenient(trimmed)
-    if (dec.length >= 4) tokens.add(dec)
-  }
-  if (step.pathAndQuery) {
-    add(step.pathAndQuery)
-    const qIdx = step.pathAndQuery.indexOf('?')
-    const rawPath = qIdx >= 0 ? step.pathAndQuery.slice(0, qIdx) : step.pathAndQuery
-    for (const seg of rawPath.split('/').filter(Boolean)) {
-      add(seg)
-      add(seg.replace(/\+/g, ' '))
-    }
-    if (qIdx >= 0) tokenizeAmpPairs(step.pathAndQuery.slice(qIdx + 1), true, add)
-    try {
-      for (const [k, v] of new URL(
-        step.pathAndQuery,
-        'http://kovo.invalid',
-      ).searchParams.entries()) {
-        add(k)
-        add(v)
-      }
-    } catch {
-      /* captured above */
-    }
-  }
-  if (step.requestJson !== undefined) {
-    if (typeof step.requestJson === 'string') {
-      truncated = tokenizeNonJsonRequestBody(step.requestJson, add) || truncated
-    } else {
-      add(safeJsonText(step.requestJson))
-      const jsonValues: string[] = []
-      const flat = flattenJson(step.requestJson, '', 0, new Map(), () => {
-        truncated = true
-      })
-      for (const v of flat.values()) {
-        add(v)
-        if (v) jsonValues.push(v)
-      }
-      if (jsonValues.length > 1) add(jsonValues.join(''))
-    }
-  }
-  if (typeof step.requestBody === 'string' && step.requestBody.length > 0)
-    truncated = tokenizeNonJsonRequestBody(step.requestBody, add) || truncated
-  for (const [name, val] of Object.entries(step.requestHeaders ?? {})) {
-    add(val)
-    if (name.toLowerCase() !== 'cookie') continue
-    for (const pair of val.split(';')) {
-      const tp = pair.trim()
-      add(tp)
-      const eq = tp.indexOf('=')
-      if (eq >= 0) {
-        const cv = tp.slice(eq + 1).trim()
-        add(cv)
-        add(cv.replace(/\+/g, ' '))
-      }
-    }
-  }
-  return { tokens: [...tokens].sort((a, b) => b.length - a.length), truncated }
-}
-
-/** True when `step`'s request carrier has a malformed escape OR echo tokenization truncated (fail-closed). */
-export const hasMalformedRequestCarrier = (step: ReflectionEchoStepInput): boolean =>
-  normalizeRequestCarrier({
-    pathAndQuery: step.pathAndQuery ?? null,
-    requestBody: step.requestBody ?? null,
-    requestJson: step.requestJson,
-    requestHeaders: step.requestHeaders ?? null,
-  }).malformedEscape || extractRequestEchoTokens(step).truncated
-
-/** Strip echoed request carrier tokens from `step`'s response before fingerprint matching (`R4-C-3` / `H-16`). */
-export function stripRequestEchoes(step: ReflectionEchoStepInput): string {
-  let text = `${step.body ?? ''}\n${step.json === undefined ? '' : safeJsonText(step.json)}`.slice(
-    0,
-    32 * 1024,
-  )
-  const rawTokens = extractRequestEchoTokens(step).tokens
-  for (const token of rawTokens) {
-    const escapedJson = JSON.stringify(token).slice(1, -1)
-    const baseHtml = token
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-    for (const variant of new Set([
-      token,
-      decodePercentLenient(token),
-      encodeURIComponent(token),
-      escapedJson,
-      baseHtml.replaceAll("'", '&#39;'),
-      baseHtml.replaceAll("'", '&#039;'),
-    ]))
-      if (variant.length >= 4) text = text.split(variant).join(' ')
-  }
-  let normalized = normalizeEchoComparable(text)
-  const normTokens = new Set<string>()
-  for (const rawTok of rawTokens) {
-    const basic = normalizeEchoComparable(rawTok)
-    if (basic.length >= 4) normTokens.add(basic)
-    const deleted = normalizeRequestCarrier(rawTok).comparable
-    if (deleted.length >= 4) normTokens.add(deleted)
-  }
-  for (const nt of [...normTokens].sort((a, b) => b.length - a.length))
-    if (normalized.includes(nt)) normalized = normalized.split(nt).join(' ')
-  return normalized
-}
-
-/** Build a reusable per-step anti-reflection containment index (backed by `normalizeRequestCarrier`). */
-export function buildRequestReflectionIndex(step: ReflectionEchoStepInput): RequestReflectionIndex {
-  const malformedEscape = hasMalformedRequestCarrier(step)
-  const normalizedRequestTokens: string[] = [],
-    requestAlnumCores: string[] = []
-  for (const rawTok of extractRequestEchoTokens(step).tokens) {
-    const basic = normalizeEchoComparable(rawTok)
-    if (basic.length >= 4) normalizedRequestTokens.push(basic)
-    const norm = normalizeRequestCarrier(rawTok)
-    if (norm.comparable.length >= 4) normalizedRequestTokens.push(norm.comparable)
-    if (norm.alnumCore.length >= 4) requestAlnumCores.push(norm.alnumCore)
-  }
-  return { malformedEscape, normalizedRequestTokens, requestAlnumCores }
-}
-
-/** Containment anti-reflection predicate (returns true / fail-closed if echoed or carrier malformed). */
-export function isMatchEchoedFromRequest(
-  index: RequestReflectionIndex,
-  matchedText: string,
-): boolean {
-  if (index.malformedEscape) return true
-  const normMatch = normalizeEchoComparable(matchedText)
-  if (normMatch.length >= 4 && index.normalizedRequestTokens.some(t => t.includes(normMatch)))
-    return true
-  const coreMatch = deletionNormalizeComparable(matchedText)
-  return coreMatch.length >= 4 && index.requestAlnumCores.some(c => c.includes(coreMatch))
 }
 
 function maskExpressionOperands(text: string, challenge: ExpressionChallengeShape): string {

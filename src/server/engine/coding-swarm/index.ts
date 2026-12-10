@@ -10,8 +10,9 @@
  *     seam's worker shell pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
  *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
  *     next bridge re-owes);
- *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`) is emitted once; a failed
- *     run still reports the bridge's measured `brokerRefusals` / `engineCounters` (snapshotted before close);
+ *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`, carrying the typed
+ *     `settlement` of `run-failure-settlement.ts`) is emitted once; a failed run still reports the bridge's measured
+ *     `brokerRefusals` / `engineCounters` (snapshotted before close);
  *   - both events carry the measured per-role LLM cost (`roleCost`, `types.ts`: Root vs sub-worker spend and cached
  *     input shares; all-zero without an LLM port), and a run with no attested termination metric reports
  *     `unknown_termination`, never `completed`; `v9.option7.completed` carries the typed `terminalDisposition`
@@ -25,6 +26,7 @@ import { isPreSwarmHandle } from '../engine-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import { codingSwarmEngine } from './coordinator-engine.ts'
 import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
+import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
 import { initialToolCounts } from '../tools/index.ts'
 import {
   buildCodingSwarmRuntimeFromSeam,
@@ -285,6 +287,7 @@ export async function runCodingSwarmOnSeam(
         engineId: engine.id,
         errorName: err instanceof Error ? err.name : typeof err,
         error: message,
+        settlement: swarmRunFailureSettlement(err),
         elapsedMs: m?.elapsedMs ?? Date.now() - startedAt,
         probes: m?.probesSent ?? 0,
         confirmedCount: m?.confirmedPersisted ?? 0,

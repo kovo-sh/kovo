@@ -281,6 +281,7 @@ const SPAWNERS: Record<
   },
   'scripts/merge-stream.sh': { decision: 'none', reason: 'shares the merge lock path (comment)' },
   'scripts/mjs-legacy-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
+  'scripts/state-dir-reads-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
 }
 
 describe('internal kovo-dispatch.mjs spawners are classified', () => {

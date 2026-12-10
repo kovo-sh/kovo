@@ -36,6 +36,7 @@ import {
 import { Store } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const localRequire = createRequire(import.meta.url)
@@ -423,7 +424,7 @@ test('actions-auth-capture.ts has zero top-level ./server/* imports and PersonaF
     'auth-capture RPC delegates to the boundary/auth browser-session module',
   )
 
-  const modalSrc = readFileSync(join(REPO_ROOT, 'src/components/project/PersonaFormModal.tsx'), 'utf8')
+  const modalSrc = readPersonaFormModalSource()
   assert.match(modalSrc, /captureToken/)
   assert.doesNotMatch(modalSrc, /payload\.bundle/, 'PersonaFormModal must not expect raw payload.bundle from /complete')
   assert.match(modalSrc, /\/_kovo\/auth\/status/, 'PersonaFormModal must check /_kovo/auth/status on capture stream errors')

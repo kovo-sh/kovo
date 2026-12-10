@@ -23,6 +23,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { Store } from '../src/server/store.ts'
 import type { Assignment, Run } from '../src/server/store.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 const repoRoot = resolve(new URL('..', import.meta.url).pathname)
 
@@ -333,7 +334,7 @@ test('Contract 4: removed duplicative UI controls have not crept back into compo
   assert.ok(!newRunSheet.includes('workerMaxTurns'), 'ProjectNewRunSheet.tsx must not reintroduce workerMaxTurns')
   assert.ok(!/scan\s+depth/i.test(newRunSheet), 'ProjectNewRunSheet.tsx must not reintroduce "Scan depth"')
 
-  const personaModal = readRepoFile('src/components/project/PersonaFormModal.tsx')
+  const personaModal = readPersonaFormModalSource()
   assert.ok(!/name=["']handle["']/.test(personaModal), 'PersonaFormModal.tsx must not reintroduce a user-facing handle input')
   assert.ok(!/\bsetHandle\b/.test(personaModal), 'PersonaFormModal.tsx must not reintroduce setHandle state for user-facing Handle input')
   assert.ok(!/>\s*Handle\s*</i.test(personaModal), 'PersonaFormModal.tsx must not reintroduce a user-facing Handle label')

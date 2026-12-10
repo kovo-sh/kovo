@@ -22,10 +22,10 @@ import {
   rmSync,
   statSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { balanceShards, gateTimingsPath, readGateTimings } from './gate-shard-balance.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { listFastTests } from './test-impact.ts'
@@ -334,7 +334,7 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (cmd === 'report') {
-    const stateDir = process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo')
+    const stateDir = resolveKovoStatePath('gate')
     const r = reportCmd(one('--dir', join(stateDir, 'merge-logs')), Number(one('--last', '50')))
     if (opts.has('--json')) process.stdout.write(`${JSON.stringify(r)}\n`)
     else {

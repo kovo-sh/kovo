@@ -578,9 +578,11 @@ export function mergeRouteCoverageStatuses(input: {
 
 /**
  * Attach canonical `[route=...]`, `[route_status=...]`, `[branch=...]`, and `[exchanges=...]`
- * metadata to a coverage entry summary while clamping total length to 600 chars so metadata
- * is never silently truncated. When > 6 routes exist, higher-rank (`reported` / `needs_follow_up`)
- * routes are always retained first so open gaps are never evicted.
+ * metadata to a coverage entry summary. The metadata trailer is the durable per-route gap ledger
+ * (re-parsed by `extractCoverageEvidenceMetadata` on every merge), so every route and every route
+ * status is always emitted in full: only the free-text summary is clipped (to 600 chars minus the
+ * trailer). Statuses are emitted as explicit `ROUTE=code` pairs so a status-less route can never
+ * shift a gap onto its neighbour.
  */
 export function appendCoverageEvidenceMetadata(
   summary: string,
@@ -598,29 +600,22 @@ export function appendCoverageEvidenceMetadata(
     const nk = normalizeRouteForCoverage(k)
     if (nk) normStatuses[nk] = v
   }
-  const allRoutes = [...new Set([
+  const routes = [...new Set([
     ...(meta.routes ?? []),
     ...(meta.route ? [meta.route] : []),
     ...Object.keys(normStatuses),
   ].map(normalizeRouteForCoverage).filter(Boolean))]
-  const routes = allRoutes.length <= 6
-    ? allRoutes
-    : [...allRoutes]
-        .sort((a, b) => coverageStatusRank(normStatuses[b] ?? 'unprobed') - coverageStatusRank(normStatuses[a] ?? 'unprobed'))
-        .slice(0, 6)
   const branch = meta.branchKey ? sanitizeTagValue(meta.branchKey).slice(0, 120) : ''
   const exchanges = [...new Set((meta.exchangeIds ?? []).map(sanitizeTagValue).filter(Boolean))].slice(0, 8)
 
   const parts: string[] = []
   if (routes.length > 0) {
     parts.push(`[route=${routes.join(',')}]`)
-    const hasAnyStatus = routes.some(r => r in normStatuses)
-    if (hasAnyStatus) {
-      const codes = routes.map(r => (normStatuses[r] ? STATUS_TO_CODE[normStatuses[r]!] : '')).join(',')
-      if (codes.replace(/,/g, '').length > 0) {
-        parts.push(`[route_status=${codes}]`)
-      }
-    }
+    const pairs = routes.flatMap(r => {
+      const status = normStatuses[r]
+      return status ? [`${r}=${STATUS_TO_CODE[status]}`] : []
+    })
+    if (pairs.length > 0) parts.push(`[route_status=${pairs.join(',')}]`)
   }
   if (branch) parts.push(`[branch=${branch}]`)
   if (exchanges.length > 0) parts.push(`[exchanges=${exchanges.join(',')}]`)
@@ -629,5 +624,5 @@ export function appendCoverageEvidenceMetadata(
   const trailer = parts.join(' ')
   const maxBaseLen = Math.max(0, 600 - trailer.length - (base ? 1 : 0))
   const clippedBase = base.slice(0, maxBaseLen).trimEnd()
-  return clippedBase ? `${clippedBase} ${trailer}` : trailer.slice(0, 600)
+  return clippedBase ? `${clippedBase} ${trailer}` : trailer
 }

@@ -66,6 +66,22 @@ test('(c) a real deny exit is proven_enforced from the body alone, even under an
   assert.equal(nestGuardShape(scoped, collectVacuousGuardNames([{ content: factory }])).adminDefault, false, 'no grant predicate')
 })
 
+test('guard-class and flag-enum names never grant admin before a body verdict', () => {
+  const none = collectVacuousGuardNames([])
+  for (const index of [undefined, none]) {
+    for (const list of ['WorkspaceAdminGuard', 'SuperAdminGuard', 'OwnerRoleGuard', 'PermissionGuard(WorkspacePermission.MANAGE_BILLING)']) {
+      const shape = nestGuardShape(list, index)
+      assert.equal(shape.adminDefault, false, list)
+    }
+    assert.equal(nestGuardShape('WorkspaceAdminGuard', index).restricts, false, 'role-shaped name alone never restricts')
+  }
+  // A role-shaped `*PermissionGuard(FLAG)` factory without a proven body never defaults to admin.
+  assert.equal(nestGuardShape('AdminPermissionGuard(Flag.WORKSPACE)').adminDefault, false)
+  // Clean twin: the same name with a proven deny body still restricts and defaults to admin.
+  const real = collectVacuousGuardNames([{ content: guardClass('WorkspaceAdminGuard', REAL_ADMIN) }])
+  assert.deepEqual(nestGuardShape('WorkspaceAdminGuard', real), { restricts: true, adminDefault: true, refs: [] })
+})
+
 test('(d) an unresolved guard (no body on disk) is unknown and never suppresses a lead', () => {
   const index = collectVacuousGuardNames([{ content: guardClass('SomeOtherGuard', REAL_ADMIN) }])
   assert.equal(index.verdicts.get('WorkspaceAdminGuard'), undefined, 'unresolved = unknown')

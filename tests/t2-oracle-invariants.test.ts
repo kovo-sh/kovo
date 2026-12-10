@@ -92,7 +92,7 @@ test('C-6: host-recorded denial or entitled cross-tenant read supplies the bound
   assert.equal(entitledRead.evidence.persisted, true)
 })
 
-test('C-6: attributable persisted protected state remains positive evidence', () => {
+test('C-6: numeric persistence requires independent invariant evidence', () => {
   const persisted = assessBusinessLogicImpact({
     impactClass: 'business_logic',
     steps: [
@@ -101,7 +101,7 @@ test('C-6: attributable persisted protected state remains positive evidence', ()
       step({ id: 'after', arm: 'control', method: 'GET', actor: owner, json: { id: 1, balance: 999 } }),
     ],
   })
-  assert.equal(persisted.satisfied, true, persisted.reason)
+  assert.equal(persisted.satisfied, false, persisted.reason)
   assert.ok(persisted.evidence.protectedFields.includes('balance'))
 })
 
@@ -210,7 +210,7 @@ test('C-7: the third status arm must be the false predicate counterpart', () => 
   assert.equal(negative.satisfied, false, negative.reason)
 })
 
-test('H-16: echoed request tokens cannot manufacture an injection fingerprint', () => {
+test('H-16: echoes and parser errors cannot establish injection', () => {
   const control = step({ id: 'control', arm: 'control', method: 'GET', route: '/api/search', status: 200, json: { results: [] } })
   const echoed = step({
     id: 'echoed',
@@ -223,7 +223,7 @@ test('H-16: echoed request tokens cannot manufacture an injection fingerprint', 
   })
   const assessment = assessInjectionImpact({ impactClass: 'injection', steps: [control, echoed], injection: { family: 'sqli' } })
   assert.equal(assessment.satisfied, false, assessment.reason)
-  assert.equal(assessStatusOnlyDivergence([control, echoed]).fingerprint, null)
+  assert.equal(assessStatusOnlyDivergence([control, echoed]).statusOnly, true)
 
   const echoedJson = step({
     id: 'echoed-json',
@@ -245,9 +245,8 @@ test('H-16: echoed request tokens cannot manufacture an injection fingerprint', 
     status: 500,
     body: 'SQLITE_ERROR: near "x": syntax error',
   })
-  const positive = assessInjectionImpact({ impactClass: 'injection', steps: [control, genuine], injection: { family: 'sqli' } })
-  assert.equal(positive.satisfied, true, positive.reason)
-  assert.equal((positive.evidence?.fingerprint as { label?: string } | null)?.label, 'sqlite')
+  const result = assessInjectionImpact({ impactClass: 'injection', steps: [control, genuine], injection: { family: 'sqli' } })
+  assert.equal(result.satisfied, false, result.reason)
 })
 
 test('H-17: per-request query/body/header noise is not an access differential', () => {
