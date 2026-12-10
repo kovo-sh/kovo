@@ -19,6 +19,7 @@ import {
   type WorkerBackend,
 } from '../../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../../src/server/store.ts'
+import type { CanaryListenerOptions } from '../../../src/server/boundary/transport/canary-broker-types.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
 import { createStubWorkerBackend } from '../../../tests/sim/flight-sim.ts'
@@ -100,11 +101,22 @@ export interface SynthExecutionInput {
   /** Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image. */
   readonly verifier?: SynthVerifierKind
   /**
+   * This run's OOB canary listener, bound on the run's OWN broker before `Execution` starts (never via process-global
+   * `KOVO_CANARY_*`), so concurrent runs keep independent canary endpoints; absent = the broker's env/loopback bind.
+   */
+  readonly canaryListener?: SynthCanaryListener
+  /**
    * Read-only inspection of the run's `Store` after the run settles and before its data dir is torn down (callers
    * extract secret-free structured diagnostics; never persist or return raw rows).
    */
   readonly onBeforeTeardown?: (storage: Store, runId: string) => void
 }
+
+/** Structured-clone-safe subset of `CanaryListenerOptions` a caller may pin per run. */
+export type SynthCanaryListener = Pick<
+  CanaryListenerOptions,
+  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl'
+>
 
 export interface SynthExecutionResult {
   readonly status: string
@@ -361,6 +373,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
       })
     }
     backend = await createRunBackend(input.verifier ?? 'stub', storage)
+    if (input.canaryListener) await runtime.canaryBroker.startListener({ ...input.canaryListener })
     const started = Date.now()
     execution = new Execution(storage, {
       backend,
