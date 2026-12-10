@@ -423,7 +423,10 @@ function prepareJob(
 ): Omit<OrphanRepairJob, 'pid'> {
   const kernel = kernelFiles === null || kernelFiles.length > 0
   mkdirSync(dir, { recursive: true })
-  const promptFile = resolve(dir, `${entry.stream}-${entry.sha.slice(0, 12)}.md`)
+  // A stream may carry `/` (e.g. `agents/x` when enqueued with an explicit stream): flatten it so the brief
+  // always lands directly in `dir` instead of an unmade subdirectory (ENOENT retry loop).
+  const fileStem = entry.stream.replace(/[^A-Za-z0-9._-]/g, '-')
+  const promptFile = resolve(dir, `${fileStem}-${entry.sha.slice(0, 12)}.md`)
   const brief = buildOrphanRepairBrief(entry, {
     tail: logTail(entry.logPath),
     kernelFiles: kernelFiles ?? [],
