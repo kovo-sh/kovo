@@ -56,8 +56,6 @@ import { findings, type ReplayProofReceiptRow } from '../../storage/schema.ts'
 
 export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import { isGenericSharedAuthOrUtilityEndpoint } from '../../storage/repos/findings.ts'
-import { originsEquivalentForAgentProofDedupe } from '../../core/dedup/index.ts'
-export { originsEquivalentForAgentProofDedupe }
 export { isGenericSharedAuthOrUtilityEndpoint }
 // W4-A2: pure host-origin / terminal / persistence-gate verdict logic lives in the R3-05 kernel; re-exported for API compatibility.
 export { inspectCompositeHostOrigin, resolveAgentProofPersistenceGate, resolveCompositeTerminalExchange, resolveVerifiedProofTerminal, selectCitedReceiptExchange, type HostRecordedExchangeView }
@@ -99,7 +97,7 @@ export {
   type InlineDeferredFindingCandidate,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
-import { boundReceiptExchangeIds } from '../receipt-exchange-ids.ts'
+import { boundReceiptExchangeIds, terminalImpactExchangeIds } from '../receipt-exchange-ids.ts'
 export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
@@ -273,8 +271,7 @@ export function serializeCompositeProofReceiptRow(
   // Terminal id always retained (+ truncation telemetry); oob/trace ids are already bounded by the composite schema.
   const allExchangeIds = boundReceiptExchangeIds([
     ...comp.hops.flatMap(h => h.exchangeIds),
-    ...comp.terminalImpact.preChainControlExchangeIds,
-    ...comp.terminalImpact.postChainReadbackExchangeIds,
+    ...terminalImpactExchangeIds(comp.terminalImpact),
   ], comp.terminalImpact.terminalExchangeId ?? terminalHop.exchangeIds.at(-1) ?? null, 'exec_verify_composite_row')
   const base: ReplayProofReceiptRow = singlePair
     ? serializeProofReceiptRow(singlePair)

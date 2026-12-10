@@ -6,6 +6,7 @@
  * and persisted-query envelopes. Each defect has a vulnerable-shape pin plus a clean twin. Pure, synchronous.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   classifyNextActionResponse,
@@ -13,6 +14,7 @@ import {
 } from '../src/server/core/http/next-flight.ts'
 import {
   decodeGraphqlRequest,
+  parseGraphqlDocument,
   parseGraphqlOperationSelection,
 } from '../src/server/protocol/codecs/graphql.ts'
 import {
@@ -246,6 +248,9 @@ const diamondDoc = (levels: number, fanout: number): string => {
 }
 
 test('graphql: diamond fragment DAG expansion is visit-bounded and fails closed fast', () => {
+  // Untimed warm-up: the wall-clock bound pins expansion growth, not first-call JIT under parallel load.
+  inspectGraphqlRequestSlots(gql({ query: diamondDoc(2, 2) }))
+  parseGraphqlOperationSelection(diamondDoc(2, 2), 'Q', {})
   for (const levels of [8, 9]) {
     const query = diamondDoc(levels, 30)
     const t0 = performance.now()
@@ -430,4 +435,60 @@ test('graphql: GET + decoding, __proto__-safe variables/args, persisted-query en
   const noHash = decodeProtocolRequest(apq(undefined))
   assert.equal(noHash.transport, 'graphql')
   assert.equal(noHash.isReadOperation, false)
+})
+
+test('graphql: canonicalSignature is token-exact — string-literal whitespace never collapses, layout never splits', () => {
+  const sigOf = (query: string): string =>
+    inspectGraphqlRequestSlots(gql({ query }))![0]!.canonicalSignature
+  // Vulnerable shape: whitespace-collapsing normalization keyed `"a  b"` and `"a b"` as one operation.
+  assert.notEqual(sigOf('{ rec(id: "a  b") { id } }'), sigOf('{ rec(id: "a b") { id } }'))
+  assert.notEqual(sigOf('{ rec(id: "a\tb") { id } }'), sigOf('{ rec(id: "a b") { id } }'))
+  // A string literal never collides with an enum / name of the same text.
+  assert.notEqual(sigOf('{ rec(kind: "OPEN") { id } }'), sigOf('{ rec(kind: OPEN) { id } }'))
+  // Clean twin: ignored tokens (whitespace, commas, comments) never split one document.
+  const base = sigOf('query Q { rec(id: "a b", n: 1) { id } }')
+  assert.equal(sigOf('query Q{rec(id:"a b" n:1){id}}'), base)
+  assert.equal(sigOf('# note\nquery Q {\n  rec(id: "a b",, n: 1) { id }  # tail\n}'), base)
+  // Unparseable query text beside a persisted hash keys on its exact bytes (never collapsed).
+  const hash = 'd'.repeat(64)
+  const rawSig = (query: string): string =>
+    inspectGraphqlRequestSlots(
+      gql({ query, extensions: { persistedQuery: { version: 1, sha256Hash: hash } } }),
+    )![0]!.canonicalSignature
+  assert.notEqual(rawSig('{ rec(id: "a  b" '), rawSig('{ rec(id: "a b" '))
+})
+
+test('graphql: the selection tree reads the ONE spec parser (no second token walker)', () => {
+  // Spec-invalid documents the old lenient walker could not see past never yield a selection view.
+  for (const bad of ['query Q { me(id: ) { id } }', 'query Q { me { id }', 'reset { cache }']) {
+    assert.equal(parseGraphqlOperationSelection(bad, 'Q', {}), null, bad)
+    assert.equal(parseGraphqlDocument(bad), null, bad)
+  }
+  // Variables + const defaults substitute into path-keyed inline args; directive text joins the signature.
+  const sel = parseGraphqlOperationSelection(
+    'query Q($a: ID = "x", $b: [Int] = [1, 2]) { r: rec(id: $a, ids: $b, f: { k: [E, null] }) @include(if: true) { id } }',
+    'Q',
+    { b: [3] },
+  )!
+  assert.deepEqual(sel.inlineArgs, { 'r.id': 'x', 'r.ids': [3], 'r.f': { k: ['E', null] } })
+  assert.equal(sel.sig, 'r:rec@include(if:true){id}')
+  assert.equal(sel.hasDirectId, false)
+  // Over-deep input nesting fails closed; one level shallower resolves.
+  assert.equal(
+    parseGraphqlOperationSelection('query Q { r(x: [[[[[[1]]]]]]) { id } }', 'Q', {}),
+    null,
+  )
+  assert.ok(parseGraphqlOperationSelection('query Q { r(x: [[[[[1]]]]]) { id } }', 'Q', {}))
+  // Static guard: tree consumers never re-walk raw punctuator tokens.
+  for (const rel of [
+    'src/server/core/graphql/selection-tree.ts',
+    'src/server/protocol/codecs/graphql.ts',
+  ]) {
+    const src = readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(
+      src,
+      /kind === 'punct'|\.tokens\[|function (?:parseSelSet|skipParens|readDirs)\b/,
+      rel,
+    )
+  }
 })

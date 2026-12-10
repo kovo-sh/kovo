@@ -71,12 +71,6 @@ export const ALWAYS_QUARANTINED_KINDS: ReadonlySet<CapabilityKind> = new Set([
   'policy_asymmetry',
   'write_sink_handle',
 ])
-export const AUTHORITY_GRANTING_KINDS: ReadonlySet<CapabilityKind> = new Set([
-  'identity_session',
-  'scoped_token',
-  'signing_material',
-  'signed_artifact_or_url',
-])
 export const KIND_SET: ReadonlySet<string> = new Set(CAPABILITY_KINDS)
 export const SURFACE_SET: ReadonlySet<string> = new Set(CAPABILITY_SURFACES)
 export const TEMPORAL_SET: ReadonlySet<string> = new Set(CAPABILITY_TEMPORAL_STATES)
@@ -98,7 +92,6 @@ export type CapabilityLedgerErrorCode =
   | 'RAW_SECRET_REJECTED'
   | 'QUARANTINED_KIND'
   | 'UNVERIFIED_TERMINAL_PROMOTION'
-  | 'CAPABILITY_QUARANTINED'
   | 'DUPLICATE_CAPABILITY'
   | 'DUPLICATE_EDGE'
   | 'CAPABILITY_NOT_FOUND'
@@ -218,25 +211,6 @@ export interface RecordNegativeEdgeInput {
   timestampMs?: number
 }
 
-export interface AttackerProvenanceViolation {
-  code: 'capability_not_found' | 'preseeded_privileged_root' | 'privileged_actor_shortcut'
-  capId?: string
-  edgeId?: string
-  persona?: string
-  detail: string
-}
-
-export interface AttackerProvenanceResult {
-  valid: boolean
-  capId: string
-  hopDepth: number
-  rootCapIds: string[]
-  attackerRootPersonas: string[]
-  pathCapIds: string[]
-  pathEdgeIds: string[]
-  violations: AttackerProvenanceViolation[]
-}
-
 export interface CompactCheckpointHop {
   hop: number
   receiptId: string
@@ -302,38 +276,6 @@ export interface HopCheckpointBrief {
   truncated?: boolean
   doNotRediscover: true
 }
-export interface HopCheckpointBriefOptions {
-  branchKey?: string
-  evi?: number
-  mode?: 'pivot' | 'fuse' | 'discover' | 'sweep'
-  fuseWithBranchKey?: string
-  nextGoal?: Partial<HopCheckpointNextGoal>
-  workflowNotebook?: HopWorkflowNotebook
-  proofDraft?: HopProofDraft
-}
-
-export interface NearMissProofInput {
-  script?: string
-  rejectedBy?: string | null
-  failedStage?: string | null
-  reason?: string | null
-  missingEvidence?: readonly string[]
-  transcript?: ReadonlyArray<{
-    seq?: number
-    method?: string | null
-    pathAndQuery?: string | null
-    status?: number | null
-  }>
-}
-
-export interface CapabilityLedgerStats {
-  totalNodes: number
-  quarantinedNodes: number
-  terminalEligibleNodes: number
-  positiveEdges: number
-  negativeEdges: number
-  prunedBranches: number
-}
 export interface CapabilityLedgerOptions {
   runId?: string
   pruneStrikeThreshold?: number
@@ -344,32 +286,3 @@ export function fail(code: CapabilityLedgerErrorCode, message: string): never {
 
 export const canonicalPreconditionKey = (capIds: readonly string[]): string =>
   JSON.stringify([...new Set(capIds.map(id => id.trim()).filter(Boolean))].sort())
-
-/** One hop of the parent hypothesis's ordered hop sequence (structurally compatible with `ChainHop`). */
-export interface PredictedHopRef {
-  hopIndex: number
-  endpoint?: string
-  method?: string
-  verified: boolean
-}
-
-export interface ContinuationParentContextInput {
-  parentBriefs: readonly HopCheckpointBrief[]
-  predictedHops: readonly PredictedHopRef[]
-  /** Hop count of the largest composite actually persisted as a confirmed finding this assignment. */
-  confirmedCompositeHopCount?: number
-  /** Near-miss draft captured during this assignment (takes precedence over inherited drafts). */
-  proofDraft?: HopProofDraft
-}
-
-export interface ContinuationParentContext {
-  declaredHopCount: number
-  confirmedCompositeHopCount: number
-  /** Confirmed composite stopped short of the parent's declared hop chain (or a predicted hop remains). */
-  partialComposite: boolean
-  nextHop: PredictedHopRef | null
-  proofDraft?: HopProofDraft
-  /** `+1` extra continuation for an active near-miss repair handoff, else `0`. */
-  repairBonus: 0 | 1
-  notebooks: HopWorkflowNotebook[]
-}

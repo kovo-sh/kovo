@@ -161,7 +161,6 @@
     "src/server/safe-regex.ts": { "COUNT-CAP-CONST": 10 },
     "src/server/static-workspace-snapshot.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/storage/oob-relay.ts": { "COUNT-CAP-CONST": 7 },
-    "src/server/storage/repos/canary-outbox.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/storage/repos/findings.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 6 },
     "src/server/storage/repos/runs.ts": { "ARBITRARY-SLICE": 4, "UNPAGED-STORE-READ": 8 },
     "src/server/storage/storage-maintenance.ts": { "COUNT-CAP-CONST": 1 },

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import { branchOwnChanges } from './lib/dispatch-branch-changes.mts'
 
 const AGENT_DOC_FILES = ['AGENTS.md', 'CLAUDE.md']
 const AGENT_DOC_DIR = '.agents/'
@@ -104,58 +105,26 @@ function commitChanges(
   })
 }
 
-const TRUSTED_MAINLINE_REFS = ['refs/heads/main', 'refs/remotes/origin/main']
-
-/** Resolve the dispatch base plus every present mainline ref; their history is already trusted. */
-function trustedTips(git: ReturnType<typeof gitReader>, base: string): string[] {
-  const present = git('for-each-ref', '--format=%(refname)', ...TRUSTED_MAINLINE_REFS)
-    .split('\n')
-    .filter(ref => TRUSTED_MAINLINE_REFS.includes(ref))
-  return [base, ...present].map(ref =>
-    git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim(),
-  )
-}
-
 /** Claude and Codex implement jobs have no Neon trailer or branch exemption. */
 export function checkAgentDocsDispatch(
   job: { stream: string; branch: string; baseSha?: string },
   { repoRoot, say }: { repoRoot: string; say: (line: string) => void },
 ): { ok: false; detail: string } | undefined {
   const base = job.baseSha ?? 'main'
-  const branch = `refs/heads/${job.branch}`
-  const git = gitReader(repoRoot)
   let detail: string
   try {
-    const tips = trustedTips(git, base)
-    // A file is untrusted only if the branch differs from every trusted merge-base, so a
-    // worker that merged current main is not blamed for agent-doc commits main already landed.
-    const diffs = tips.map(
-      tip =>
-        new Set(
-          agentDocPaths(
-            git(
-              'diff',
-              '--name-only',
-              '-z',
-              '--no-renames',
-              '--ignore-submodules=none',
-              `${tip}...${branch}`,
-              '--',
-              ...AGENT_DOC_PATHS,
-            ),
-          ),
-        ),
+    // Only the branch's own commits (and hand-edited merge resolutions) count, so a worker that merged
+    // current main is not blamed for agent-doc commits main already landed.
+    const files = new Set(
+      branchOwnChanges({ repoRoot, branch: job.branch, baseSha: base }).filter(isAgentDocPath),
     )
-    const diff = [...diffs[0]].filter(path => diffs.every(set => set.has(path)))
-    const revs = [branch, ...tips.map(tip => `^${tip}`)]
-    const files = new Set([...diff, ...commitChanges(git, revs).flatMap(c => c.files)])
     if (files.size === 0) return
     detail = `files=${[...files]
       .sort()
       .map(path => JSON.stringify(path))
       .join(', ')}`
   } catch (err) {
-    detail = `cannot verify ${base}...${branch}: ${err instanceof Error ? err.message.trim() : String(err)}`
+    detail = `cannot verify ${base}..${job.branch}: ${err instanceof Error ? err.message.trim() : String(err)}`
   }
   say(`[kovo-dispatch] ${AGENT_DOCS_NEON_ONLY} job=${job.stream} branch=${job.branch} ${detail}`)
   return { ok: false, detail: `AGENT_DOCS_NEON_ONLY ${detail}` }

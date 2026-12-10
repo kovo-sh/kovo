@@ -1,8 +1,7 @@
 /**
- * BH23: the session's static restricted-field premises reach the `mass_assignment` premise gate of `verify_finding`
+ * BH23: host restricted-field premises reach the `mass_assignment` premise gate of `verify_finding`
  * (benign canary verification against a hermetic loopback REST app, vulnerable twin vs. clean twin, 0 FP):
- *   - an OpenAPI `readOnly` premise from the real static extractor (`SessionStaticSurface.restrictedFieldPremises`)
- *     flows through `executeVerifyFinding` deps and confirms on the vulnerable twin only;
+ *   - an OpenAPI `readOnly` premise threaded through `executeVerifyFinding` deps confirms on the vulnerable twin only;
  *   - model-bound white-box premises (`target: null`), undischarged conjuncts and malformed targets never throw and
  *     fail closed (no premise binds, no mutating arm is sent).
  * The untouched confirmation kernel decides every verdict.
@@ -11,55 +10,27 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import { extractRestrictedFieldPremises } from '../src/server/discovery/audit/restricted-field-premises.ts'
 import {
   executeVerifyFinding,
   type LiveVerifyFindingDeps,
 } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { SessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
-import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 import {
   bindRestrictedPremise,
   operationBoundPremises,
   type HostRestrictedFieldPremise,
 } from '../src/server/verify/compiler/non-authz-mass-assign-premise.ts'
 import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
+import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 
 const COOKIE = 'sid=writer-session-07'
-const SPEC = JSON.stringify({
-  openapi: '3.0.0',
-  servers: [{ url: '/api' }],
-  paths: {
-    '/users/me': {
-      patch: {
-        requestBody: {
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: { name: { type: 'string' }, role: { type: 'string', readOnly: true } },
-              },
-            },
-          },
-        },
-        responses: { '200': { description: 'ok' } },
-      },
-    },
-  },
-})
-
-/** Exactly what the session static surface carries (real extractor output, no hand-built kernel premise). */
-const surfacePremises: SessionStaticSurface['restrictedFieldPremises'] =
-  extractRestrictedFieldPremises({
-    repoRoot: '/nonexistent',
-    files: [],
-    obligations: [],
-    collectors: [],
-    budgets: resolveDataAccessObligationScanBudgets({}),
-    specFiles: [{ rel: 'openapi.json', ext: '.json', text: SPEC }],
-  }).premises
-// Compile-time seam pin: the live seam forwards the surface list as-is into `LiveVerifyFindingDeps`.
+/** One host-verified OpenAPI `readOnly` premise on `PATCH /api/users/me` (`role`). */
+const surfacePremises: readonly HostRestrictedFieldPremise[] = readOnlyPremises(
+  'PATCH',
+  '/api/users/me',
+  ['role'],
+)
+// Compile-time seam pin: host premises thread as-is into `LiveVerifyFindingDeps`.
 const threaded: LiveVerifyFindingDeps['restrictedFieldPremises'] = surfacePremises
 
 const state = { vulnerable: true, account: { name: 'Writer', role: 'user' }, mutations: 0 }
@@ -153,7 +124,7 @@ async function verify(vulnerable: boolean, premises?: readonly HostRestrictedFie
 
 const noPremise = (out: unknown): boolean => /no_restricted_field_premise/.test(JSON.stringify(out))
 
-/** The extractor premise rewritten as a model-bound white-box premise / with a pending or malformed target. */
+/** The host premise rewritten as a model-bound white-box premise / with a pending or malformed target. */
 const unbound = (): HostRestrictedFieldPremise[] => {
   const base = surfacePremises[0]!
   return [
@@ -165,7 +136,7 @@ const unbound = (): HostRestrictedFieldPremise[] => {
 }
 
 describe('BH23 mass_assignment premise wiring', () => {
-  test('static surface premises reach verify_finding: vulnerable twin confirms, clean twin rejects', async () => {
+  test('host premises reach verify_finding: vulnerable twin confirms, clean twin rejects', async () => {
     assert.equal(surfacePremises.length, 1)
     assert.equal(threaded, surfacePremises)
     assert.deepEqual(surfacePremises[0]!.target, { method: 'PATCH', pathTemplate: '/api/users/me' })

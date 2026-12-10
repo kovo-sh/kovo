@@ -270,6 +270,8 @@ describe('recall-feeder queue store + CLI', () => {
     assert.ok(!res.includes('--auto-merge') && !res.includes('--kernel-review'))
     const dec = rf.dispatchArgs({ ...base, mode: 'implement', mergeMode: 'decoupled' })
     assert.ok(!dec.includes('--auto-merge') && !dec.includes('--auto-repair'))
+    assert.ok(dec.includes('--hold'), 'decoupled implement items opt out of the auto-merge default')
+    assert.ok(!res.includes('--hold') && !impl.includes('--hold'))
   })
 
   test('tick flags: --hard-cap (<= 32), --decoupled-merge; retired --max-concurrent / --auto-merge are unknown', () => {

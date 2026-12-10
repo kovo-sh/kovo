@@ -700,7 +700,7 @@ describe('acyclic store graph and leaf module isolation', () => {
       'server/approval-pattern.ts': [
         'domain/approval.ts',
         'server/core/graphql/lexer.ts',
-        // Pure lease body walk leaf (DA R2 L01 P0-1): owns its scan ceilings, imports only policy.ts.
+        // Pure lease body walk leaf (DA R2 L01 P0-1): owns its scan ceilings, imports only policy-strict-json.ts.
         'server/core/scope/lease-body-walk.ts',
         'server/core/scope/policy.ts',
         'server/core/scope/policy-graphql.ts',
@@ -709,6 +709,7 @@ describe('acyclic store graph and leaf module isolation', () => {
         'server/core/scope/policy-origins.ts',
         'server/core/scope/policy-override-body-scan.ts',
         'server/core/scope/policy-request-guards.ts',
+        'server/core/scope/policy-strict-json.ts',
         'server/core/scope/policy-text-scan.ts',
       ],
     }

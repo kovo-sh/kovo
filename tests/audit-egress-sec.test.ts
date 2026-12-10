@@ -4,7 +4,7 @@
  *         `domain.ts` `providerUrl` non-public IP/metadata refusal, and `KOVO_OFFLINE=1` /
  *         `KOVO_ALLOW_LOCAL_MODEL=1` loopback gating.
  *   - C5: `createLoopbackProxy` per-instance & per-context `Proxy-Authorization` (`407`),
- *         `ScopedBrowser` per-context pooled proxy isolation (no cross-tenant unioning),
+ *         `ScopedBrowser` per-visit proxy isolation (no cross-tenant unioning),
  *         and `persona-auth.ts` authenticated loopback proxy + SSRF-validated host pinning.
  *   - H7: `model-settings.ts` M-15 `.pin` hardening (HMAC-verified ledger survives `.pin` deletion +
  *         SQLite tampering, legacy endpoint/protocol change refusal, `lstatSync` symlink refusal).
@@ -12,7 +12,7 @@
  *         expanded sensitive headers & encodings (hex, double-URL, `\uXXXX`, cookie value-only),
  *         and ReDoS + binary-search oracle hardening for `capability.seal` regexes.
  *   - H9: `createLoopbackProxy` `allowConnectPort` / `scopePolicy` / `maxResponseBytes`,
- *         `egressHttp2` gzip/deflate/br decompression, `ScopedBrowser` origin-scoped pool key,
+ *         `egressHttp2` gzip/deflate/br decompression,
  *         origin-filtered cookie hydration, isolated `visitPage` `ScopePolicy` enforcement, and
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
@@ -594,7 +594,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
 // ---------------------------------------------------------------------------
 
 describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS guard & persona-auth form proxy', () => {
-  test('C5: ScopedBrowser pooled contexts isolate per-context proxy credentials (Context A never inherits Context B allowLocalLab/origins)', async t => {
+  test('C5: concurrent ScopedBrowser visits isolate per-visit proxy credentials (Visit A never inherits Visit B allowLocalLab/origins)', async t => {
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => env[Symbol.dispose]())
 
@@ -603,6 +603,10 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     const contextBHeld = new Promise<void>(resolve => { releaseContextB = resolve })
     let contextBActive!: () => void
     const contextBReady = new Promise<void>(resolve => { contextBActive = resolve })
+    let releaseContextA!: () => void
+    const contextAHeld = new Promise<void>(resolve => { releaseContextA = resolve })
+    let contextAActive!: () => void
+    const contextAReady = new Promise<void>(resolve => { contextAActive = resolve })
 
     const fakeBrowser: PlaywrightBrowserLike = {
       newContext: async (options = {}) => {
@@ -619,6 +623,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               if (url.includes('127.0.0.1')) {
                 contextBActive()
                 await contextBHeld
+              } else {
+                contextAActive()
+                await contextAHeld
               }
               return { status: () => 200 }
             },
@@ -664,28 +671,32 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       tier: 2,
     }
 
-    // Start Context B (localLab: true) and hold it active
-    const visitB = scoped.visitPages(
-      [{ origin: 'http://127.0.0.1:49001', pathAndQuery: '/lab', runId: 'run-iso', persona: 'pB' }],
+    // Start Visit B (localLab: true) and hold it active
+    const visitB = scoped.visitPage(
+      { origin: 'http://127.0.0.1:49001', pathAndQuery: '/lab', runId: 'run-iso', persona: 'pB' },
       grantB,
       AbortSignal.timeout(10_000),
     )
     await contextBReady
 
-    // Create Context A (public target, allowLocalLab: false) while Context B is active
-    await scoped.visitPages(
-      [{ origin: 'https://public-a.example', pathAndQuery: '/home', runId: 'run-iso', persona: 'pA' }],
+    // Start Visit A (public target, allowLocalLab: false) while Visit B is active, and hold it too
+    const visitA = scoped.visitPage(
+      { origin: 'https://public-a.example', pathAndQuery: '/home', runId: 'run-iso', persona: 'pA' },
       grantA,
       AbortSignal.timeout(10_000),
     )
+    await contextAReady
 
     assert.equal(proxyConfigs.length, 2)
     const cfgB = proxyConfigs[0]!
     const cfgA = proxyConfigs[1]!
-    assert.notEqual(cfgA.username, cfgB.username, 'each pooled context must receive unique Proxy-Authorization credentials')
+    assert.ok(
+      cfgA.server !== cfgB.server || cfgA.username !== cfgB.username,
+      'each visit must receive its own proxy listener or Proxy-Authorization credentials',
+    )
     const proxyPort = Number(new URL(cfgA.server).port)
 
-    // Using Context A's credentials while Context B is active MUST NOT inherit Context B's allowLocalLab or origin!
+    // Using Visit A's proxy + credentials while Visit B is active MUST NOT inherit Visit B's allowLocalLab or origin!
     const bleedAttempt = await sendProxyConnect(
       proxyPort,
       '127.0.0.1:49001',
@@ -693,8 +704,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     )
     assert.match(bleedAttempt.statusLine, /^HTTP\/1\.1 403 /)
 
+    releaseContextA()
     releaseContextB()
-    await visitB
+    await Promise.all([visitA, visitB])
   })
 
   test('H9: filterCookiesForOrigin strictly scopes hydrated cookies to targetOrigin and secure scheme', () => {

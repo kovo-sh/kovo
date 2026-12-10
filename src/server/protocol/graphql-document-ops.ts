@@ -1,4 +1,5 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
+import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { isRecord, parseJsonLoose } from './codecs/rest.ts'
 
@@ -39,8 +40,14 @@ export function isReadOnlyGraphqlPayload(payload: unknown): boolean {
   return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
 }
 
-/** Lower-cased root fields of every `mutation` operation; `null` when the document does not parse (callers fail closed). */
+/**
+ * Root field names (aliases and inline fragments seen through, fragment spreads resolved) of every `mutation`
+ * operation; `null` when the document does not parse (callers fail closed).
+ */
 export function graphqlMutationRootFields(query: string): string[] | null {
-  const doc = parseGraphqlDocument(query)
-  return doc && doc.ops.flatMap(op => (op.kind === 'mutation' ? op.nodes.map(node => node.f) : []))
+  const doc = parseGraphqlExecutableDocument(query, null)
+  if (!doc.ok) return null
+  return doc.operations.flatMap(op =>
+    op.type === 'mutation' ? op.rootSelections.map(sel => sel.field) : [],
+  )
 }

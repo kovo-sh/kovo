@@ -34,7 +34,6 @@ export interface DedupSubject {
   readonly vulnClass?: string | null
   readonly terminalOracleFamily?: string | null
   readonly severity?: 'informational' | 'low' | 'medium' | 'high' | 'critical' | null
-  readonly impactTier?: 'exec_or_mutation' | 'secret_read' | 'data_read' | 'metadata_read' | null
   /** Raw composite proof receipt (hops + causal edges + terminal impact). */
   readonly compositeReceipt?: unknown
   /** Host-resolved persona per composite hop id (`evidence.hopActors`); the root hop's entry anchors `sourcePrincipal`. */

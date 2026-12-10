@@ -10,6 +10,7 @@
  * - producer -> consumer loopback: the real swarm workspace scratch (`createSeamSandbox`) and the engine's host-only
  *   worker scratch (`codingSwarmEngine`) write under the run root the viewer lists, and survive normal lane exit.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import {
   mkdirSync,
@@ -382,6 +383,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
       },
     }
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       runId: RUN_C,
       runScratchDir: resolveRunScratchRoot(dataDir, RUN_C, {}),
       allowedOrigins: ['http://app.test'],

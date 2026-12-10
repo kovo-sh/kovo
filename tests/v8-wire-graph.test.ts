@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { computeArtifactDigest, formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
+import { computeArtifactDigest, formatDerivedCapabilityHandle, listLedgerCapabilities } from './helpers/capability-handles.ts'
 import { makeStore } from './v4-tier-helpers.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
@@ -87,8 +87,8 @@ describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
       artifactDigest: computeArtifactDigest('seed-session-a'),
       artifactSummary: 'Attacker baseline session on app origin',
     })
-    assert.equal(ledgerA.listCapabilities().length, 1)
-    assert.equal(ledgerB.listCapabilities().length, 0, 'run-scoped ledgers must stay isolated by runId')
+    assert.equal(listLedgerCapabilities(ledgerA).length, 1)
+    assert.equal(listLedgerCapabilities(ledgerB).length, 0, 'run-scoped ledgers must stay isolated by runId')
 
     // Closing a run-scoped ledger view must NOT close Store's shared connection.
     ledgerA.close()

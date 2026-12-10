@@ -9,6 +9,7 @@ import { and, eq } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
+import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { DbContext } from './db-context.ts'
 import { RunEventSink } from './run-events.ts'
 import * as tables from './schema.ts'
@@ -21,35 +22,6 @@ import type {
   StoreSessionConfig,
   WorkspaceRow,
 } from './store-session-types.ts'
-
-/**
- * Identify SQLite foreign-key / deleted-run errors raised when a run (or its assignment) is
- * deleted concurrently while queued exchange writes are flushing. Genuine I/O or corruption
- * errors return false so they are never silently dropped.
- */
-export function isDeadRunFkError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const err = error as {
-    message?: unknown
-    code?: unknown
-    errstr?: unknown
-    errcode?: unknown
-    cause?: unknown
-  }
-  const message = typeof err.message === 'string' ? err.message : ''
-  const errstr = typeof err.errstr === 'string' ? err.errstr : ''
-  const code = typeof err.code === 'string' ? err.code : ''
-  const errcode = typeof err.errcode === 'number' ? err.errcode : undefined
-  if (code === 'SQLITE_CONSTRAINT_FOREIGNKEY' || errcode === 787) return true
-  if (
-    /FOREIGN KEY constraint failed/i.test(message) ||
-    /FOREIGN KEY constraint failed/i.test(errstr)
-  )
-    return true
-  if (/\brun not found\b/i.test(message)) return true
-  if (err.cause && err.cause !== error) return isDeadRunFkError(err.cause)
-  return false
-}
 
 export abstract class StoreSessionCore {
   readonly db: StoreDb
@@ -229,7 +201,7 @@ export abstract class StoreSessionCore {
       .from(tables.runs)
       .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.workspace.id)))
       .get()
-    if (!run) throw new Error('Run not found.')
+    if (!run) throw new RunNotFoundError()
     return run
   }
 
@@ -250,6 +222,9 @@ export abstract class StoreSessionCore {
         : undefined
     const causeMsg = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
     const message = causeMsg && !base.includes(causeMsg) ? `${base}: ${causeMsg}` : base
+    // The request already hit the wire: charge the run/assignment budget and emit a durable event
+    // so a dropped row is never silent. Accounting failures propagate (the item stays dead-lettered).
+    this.dbContext.write(() => this.applyDeadLetterAccounting(item, message))
     this.deadLetterExchanges.push({ item, error: message, at: Date.now() })
     if (this.deadLetterExchanges.length > StoreSessionCore.maxDeadLetterExchanges) {
       this.deadLetterExchanges.shift()
@@ -301,8 +276,8 @@ export abstract class StoreSessionCore {
               { busyDeadlineMs: 0 },
             )
           } catch (itemError) {
-            if (isDeadRunFkError(itemError)) {
-              // Dead run / deleted assignment: drop this stale write cleanly.
+            if (isDeletedRunRaceError(itemError)) {
+              // Dead run / deleted assignment (typed FK result code): drop this stale write cleanly.
               continue
             }
             if (isSqliteBusyResultCode(itemError)) {
@@ -317,14 +292,16 @@ export abstract class StoreSessionCore {
               firstError ??= itemError
             } else {
               // Repeated non-FK poison row: dead-letter it instead of infinite head-of-line blocking.
-              this.recordDeadLetter(item, itemError)
+              try {
+                this.recordDeadLetter(item, itemError)
+              } catch (accountingError) {
+                firstError ??= accountingError
+              }
             }
           }
         }
-        if (requeuedItems.length > 0) {
-          this.pendingExchanges.unshift(...requeuedItems)
-          throw firstError ?? error
-        }
+        if (requeuedItems.length > 0) this.pendingExchanges.unshift(...requeuedItems)
+        if (requeuedItems.length > 0 || firstError) throw firstError ?? error
       }
     } finally {
       this._flushing = false
@@ -385,4 +362,7 @@ export abstract class StoreSessionCore {
 
   /** Store-owned bulk insert of one exchange batch (implemented by the `StoreSession` facade). */
   protected abstract applyExchangeBatch(batch: readonly PendingExchangeWrite[]): void
+
+  /** Store-owned budget charge + `broker.exchange_dead_letter` event for one dead-lettered write. */
+  protected abstract applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void
 }

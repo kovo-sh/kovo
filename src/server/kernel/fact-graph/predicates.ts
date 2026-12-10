@@ -376,19 +376,23 @@ export function connModeStripped({
         ),
       )
 }
+/** Share/grant/membership/role/privacy path segment (query/fragment stripped, case-insensitive). */
+const hasSharePathSegment = (pathAndQuery: string): boolean =>
+  (pathAndQuery.split(/[?#]/, 1)[0] ?? '')
+    .toLowerCase()
+    .split('/')
+    .some(s => SHARE_PATH_SEGS.has(s))
+/** Non-REST operation id carrying share/grant/member/role/privacy intent (e.g. `addXMember`). */
+const isShareOrGrantOpId = (op: { transport: string; opId: string }): boolean =>
+  op.transport !== 'rest' && SHARE_OP_RE.test(op.opId)
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(
   exchange: FactExchange,
   includeResponse = false,
 ): string[] {
   const signals = new Set<string>()
-  const pathSegs = (exchange.pathAndQuery.split(/[?#]/, 1)[0] ?? '')
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean)
-  if (pathSegs.some(s => SHARE_PATH_SEGS.has(s))) signals.add('path_share_grant')
-  if (exchange.transport !== 'rest' && SHARE_OP_RE.test(exchange.opId))
-    signals.add('op_share_grant')
+  if (hasSharePathSegment(exchange.pathAndQuery)) signals.add('path_share_grant')
+  if (isShareOrGrantOpId(exchange)) signals.add('op_share_grant')
   scanShareOrGrantPayload({
     pathAndQuery: exchange.pathAndQuery,
     requestJson: exchange.requestJson,

@@ -285,7 +285,7 @@ export function parseMergeBatchResult(
 }
 
 /**
- * Land the green branches of a deferred --batch --auto-merge run: >= 2 -> ONE merge-batch.mjs under the
+ * Land the green branches of a deferred --batch auto-merge run: >= 2 -> ONE merge-batch.mjs under the
  * repo-wide merge lock (one gate + O(log N) bisect); 1 -> merge-stream.sh WITHOUT the outer lock (it
  * pre-gates speculatively and locks only to land). When the repo has no
  * merge-batch.mjs yet, falls back to serial merge-stream.sh calls with an explicit MERGE_BATCH_UNAVAILABLE.
@@ -667,10 +667,9 @@ export async function runJobDone(argv, deps = {}) {
       result.detail = review.detail
     } else if (job.autoMerge) {
       if (!formatFirst) preGate()
-      // Pre-enqueue fast check: a tsc / touched-test failure becomes a merge-failed row for --auto-repair.
+      // Pre-enqueue check (merged with main): a conflict / tsc / impacted-test failure becomes a merge-failed row.
       const pre = preEnqueueCheckJob(job, {
         repoRoot: ctx.repoRoot,
-        remote: node !== 'local',
         git,
         say,
         env,

@@ -32,7 +32,6 @@ import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { triageRpc } from '../src/server/app/rpc/triage.ts'
 import { compositeChainOriginsEquivalent } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
-import { originsEquivalentForAgentProofDedupe } from '../src/server/core/dedup/origin-policy.ts'
 import {
   createOriginPolicy,
   DEDUP_RULES,
@@ -60,9 +59,6 @@ import { runsRepo } from '../src/server/storage/repos/runs.ts'
 import type { RunsRepository } from '../src/server/storage/repos/runs.ts'
 import { RunEventSink } from '../src/server/storage/run-events.ts'
 import { Store, store, store as storeSingleton } from '../src/server/store.ts'
-import {
-  originsEquivalentForAgentProofDedupe as execVerifyOriginsEquivalent,
-} from '../src/server/verify/inline/exec-verify.ts'
 import { serializeRunEventFrame, toRunEventDtoV1 } from '../src/shared/run-events.ts'
 import type { RunEventDto, RunEventWireV1 } from '../src/shared/run-events.ts'
 import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
@@ -662,19 +658,20 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
     assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4300', 'http://localhost:4301'), false)
   })
 
-  test('agent-proof origin predicate is demoted, re-exported by exec-verify, and locked to D2=B (W2-P2 cutover)', () => {
-    assert.strictEqual(execVerifyOriginsEquivalent, originsEquivalentForAgentProofDedupe)
-    assert.strictEqual(dedupIndex.originsEquivalentForAgentProofDedupe, originsEquivalentForAgentProofDedupe)
-    // D2=B: distinct loopback ports never collapse without a declared alias, on any route.
-    assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4202', '/v1/orders/:id'), false)
-    assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://127.0.0.1:4202', '/'), false)
-    assert.equal(originsEquivalentForAgentProofDedupe('https://api-a.example.test', 'https://api-b.example.test', '/v1/x'), false)
+  test('agent-proof origin shim is retired; dedup origin equivalence is the single D2=B policy predicate', () => {
+    assert.equal('originsEquivalentForAgentProofDedupe' in dedupIndex, false, 'the ignored-endpoint shim is deleted')
+    assert.equal('defaultOriginPolicy' in dedupIndex, false, 'the camelCase DEFAULT_ORIGIN_POLICY alias is deleted')
+    assert.equal('originsEquivalent' in dedupIndex, false, 'the origin-equivalence wrapper is deleted')
+    // D2=B: distinct loopback ports never collapse without a declared alias.
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://localhost:4202'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://api-a.example.test', 'https://api-b.example.test'), false)
     // Same-port loopback spellings still merge.
-    assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4201', '/v1/orders/:id'), true)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://localhost:4201'), true)
     // A declared topology alias merges distinct ports.
     const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4201', 'http://127.0.0.1:4202'], reason: 'proxy -> upstream' }])
-    assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4202', '/v1/orders/:id', declared), true)
-    assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4203', '/v1/orders/:id', declared), false)
+    assert.equal(declared.equivalent('http://127.0.0.1:4201', 'http://localhost:4202'), true)
+    assert.equal(declared.equivalent('http://127.0.0.1:4201', 'http://localhost:4203'), false)
     assert.equal('isLoopbackOrigin' in dedupIndex, false, 'the D2=A loopback-collapse helper is retired')
   })
 

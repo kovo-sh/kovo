@@ -6,7 +6,7 @@ import {
   isHttpDeniedOrNotFound,
 } from './kernel/fact-graph/predicates.ts'
 import {
-  hasPreProbeBaselineDelta,
+  hasBracketingBaselineDelta,
   hasSignatureCarrier,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
@@ -1913,7 +1913,7 @@ function hydrateCryptoScope(h: HCtx): void {
             !isMaskedReadPayload(rb.step.json, rb.step.body) &&
             isReadbackBoundToTarget(rb, rE) &&
             (!replayThin ||
-              hasPreProbeBaselineDelta(rb, rE, idx.entriesById) ||
+              hasBracketingBaselineDelta(rb, rE, idx.entriesById) ||
               isReadbackOfNewlyCreatedEntity(rb, rE, idx.entriesById)),
           ),
         )
@@ -2474,8 +2474,8 @@ export function isControlDeniedAction(
     const c = entriesById.get(cid)
     return Boolean(
       c &&
-      c.exchangeId !== entry.exchangeId &&
       c.step.arm === 'control' &&
+      isChronoBeforeEntry(c, entry) &&
       isHttpAuthDenied(c.step.status) &&
       (sig || c.step.status === 403) &&
       up(c.step.method) === up(entry.step.method) &&

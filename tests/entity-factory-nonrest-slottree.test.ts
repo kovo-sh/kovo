@@ -17,8 +17,6 @@ const BOUNDARY = 'capturedBoundary42'
 const rid = (p: string): string => `${p}${randomBytes(5).toString('hex')}1`
 const CREATE_GADGET =
   'mutation CreateGadget($input: GadgetInput!) { createGadget(input: $input) { id title } }'
-const LIST_GADGETS = 'query ListGadgets { gadgets { id } }'
-const BROKEN_LIST = 'query BrokenGadgets { brokenGadgets { id } }'
 
 interface Row {
   readonly id: string
@@ -64,14 +62,6 @@ function makeApp() {
       const env = JSON.parse(req.body ?? '{}') as {
         query: string
         variables?: { input?: Record<string, string> }
-      }
-      if (env.query.includes('brokenGadgets')) {
-        // 200 error envelope that still leaks per-persona opaque ids: only the semantic (I3) check can reject it.
-        const ids = [...gadgets.values()].filter(g => g.owner === who).map(g => g.id)
-        return reply(200, {
-          errors: [{ message: 'resolver failure', path: ['brokenGadgets'], extensions: { ids } }],
-          data: null,
-        })
       }
       const own = [...gadgets.values()].filter(g => g.owner === who)
       if (env.query.includes('gadgets {'))
@@ -159,12 +149,11 @@ function setup(runId: string) {
   const registry = new RunCanaryRegistry(runId)
   const deps = {
     ledger: world.ledger,
-    catalog: world.catalog,
     transport: app.transport,
     allowedOrigins: [ORIGIN],
   }
   const factory = registry.createFactory(deps)
-  assert.equal(factory.learnFromCatalog(), 3)
+  assert.equal(factory.learnFromVault(world.catalog.vault), 3)
   return { app, ...world, registry, factory }
 }
 
@@ -173,7 +162,7 @@ test('C16 factory: GraphQL-variables create mints; foreign FK in variables rebou
   const recipe = factory.recipeFor('gadget') as
     | { bodyTemplate?: unknown; source: string }
     | undefined
-  assert.equal(recipe?.source, 'wire_exemplar')
+  assert.equal(recipe?.source, 'observed_create')
   assert.equal(
     recipe?.bodyTemplate,
     undefined,
@@ -235,56 +224,6 @@ test('C16 factory: multipart create mints via one multi-slot reflection probe (b
   const boundary = /boundary=(\S+)/.exec(send.headers['content-type'] ?? '')?.[1]
   assert.ok(boundary && (send.body ?? '').endsWith(`--${boundary}--\r\n`))
   assert.equal(factory.recipeFor('doc')?.canarySlot, 'body.caption')
-})
-
-test('C16 factory: harvestBaselinePair forwards list body + headers and rejects a 200 GraphQL errors[] list (clean twin)', async () => {
-  const { app, factory, registry } = setup('run-bl')
-  const victimMint = await factory.mintAndBind(VICTIM, 'gadget', 'victim_seed', 'plan-v')
-  assert.ok(victimMint.ok, JSON.stringify(victimMint))
-  assert.ok((await factory.mintAndBind(ATTACKER, 'gadget', 'attacker_mutation', 'plan-a')).ok)
-  const headers = { 'content-type': 'application/json', 'x-kovo-qa': 'list' }
-  const body = JSON.stringify({ query: LIST_GADGETS })
-  const listOp = {
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    body,
-    headers,
-    entityKind: 'gadget',
-  }
-  const before = app.sent.length
-  const ok = await factory.harvestBaselinePair(VICTIM, ATTACKER, listOp, 'plan-bl')
-  assert.ok(ok.ok, JSON.stringify(ok))
-  assert.equal(ok.baseline.victimBaselineId, victimMint.handle.entityId)
-  const lists = app.sent.slice(before)
-  assert.deepEqual(
-    lists.map(r => r.principalId),
-    [VICTIM, ATTACKER],
-  )
-  for (const r of lists) {
-    assert.equal(r.body, listOp.body)
-    assert.equal(r.headers['x-kovo-qa'], 'list')
-    assert.equal(r.headers['content-type'], 'application/json')
-  }
-  assert.equal(registry.scopedLedger('plan-bl').baselines.length, 1)
-  const twin = await factory.harvestBaselinePair(
-    VICTIM,
-    ATTACKER,
-    { ...listOp, body: JSON.stringify({ query: BROKEN_LIST }) },
-    'plan-twin',
-  )
-  assert.deepEqual(twin, { ok: false, reasonCode: 'list_failed', status: 200 })
-  assert.equal(registry.scopedLedger('plan-twin').baselines.length, 0)
-  // Object bodies are JSON-encoded with a JSON content-type when the op names none.
-  const objOp = {
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    body: { query: LIST_GADGETS },
-    entityKind: 'gadget',
-  }
-  assert.ok((await factory.harvestBaselinePair(VICTIM, ATTACKER, objOp)).ok)
-  assert.equal(app.sent.at(-1)?.headers['content-type'], 'application/json')
 })
 
 test('C16 factory: a 200 GraphQL errors[] create is create_failed, never a minted entity', async () => {

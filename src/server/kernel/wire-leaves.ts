@@ -1,7 +1,7 @@
 /**
  * Canonical protocol-agnostic wire-leaf codec (Council 23 Move 2; R3-05 confirmation kernel).
  *
- * `extractWireLeaves()` flattens one HTTP message into deterministic scalar leaves with canonical paths: JSON
+ * `extractWireLeafSet()` flattens one HTTP message into deterministic scalar leaves with canonical paths: JSON
  * `json:$.a[0].b` / `json:$["odd key"]`, Next.js Flight rows `flight:<row>:$.a` (length-prefixed `T` rows `flight:<row>:$`),
  * form `form:<name>`, multipart text parts `multipart:<name>`, XML/SVG `xml:/root/child[/@attr]`, SSE `sse:<n>:$...` /
  * `sse:<n>:event` / `sse:<n>:id`, headers `hdr:<lower-name>`, `Set-Cookie` `cookie:<name>`. A missing / generic / wrong
@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
+import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isHttp2xx, isHttpAuthDenied } from './fact-graph/predicates.ts'
 import {
@@ -711,7 +712,7 @@ export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
   return { leaves: sink.leaves, bodyFormat, truncated: sink.truncated }
 }
 
-/** Canonical wire leaves of one HTTP message (see {@link extractWireLeafSet} for the fail-closed `truncated` flag). */
+/** Leaves only, for presence claims; absence / uniqueness claims MUST read {@link extractWireLeafSet}'s `truncated` flag. */
 export function extractWireLeaves(input: WireLeafInput): WireLeaf[] {
   return [...extractWireLeafSet(input).leaves]
 }
@@ -797,11 +798,12 @@ export function wireOriginsRelated(a: string, b: string): boolean {
 }
 
 export const isReadMethod = (m: string): boolean => isReplaySafeReadMethod(m)
+/** No credential fingerprint, an anonymous principal, and no `CREDENTIAL_HEADERS` value (malformed headers fail closed). */
 export const isAnonymousExchange = (ex: WitnessedWireExchange): boolean =>
   !cleanText(ex.credentialFingerprint) &&
   (cleanText(ex.principal) === '' || cleanText(ex.principal) === ANONYMOUS_PRINCIPAL) &&
-  requestHeaderValues(ex, 'authorization').length === 0 &&
-  requestHeaderValues(ex, 'cookie').length === 0
+  !wireHeaderValues(ex.requestHeaders).malformed &&
+  [...CREDENTIAL_HEADERS].every(h => requestHeaderValues(ex, h).length === 0)
 const cleanText = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
 const SEALED_DIGEST: unique symbol = Symbol('kovo.kernel.sealedWireExchangeDigest')
@@ -955,12 +957,20 @@ export function anonControlInconclusive(anon: WitnessedWireExchange): boolean {
 }
 
 const isBodyLeaf = (l: WireLeaf): boolean => l.format !== 'hdr' && l.format !== 'cookie'
-function reflectedByRequest(ex: WitnessedWireExchange, value: string): boolean {
-  if (ex.path.includes(value) || safeDecodeComponent(ex.path).includes(value)) return true
-  if (typeof ex.requestBody === 'string' && ex.requestBody.includes(value)) return true
-  for (const list of wireHeaderValues(ex.requestHeaders).values.values())
-    if (list.some(v => v.includes(value))) return true
-  return false
+const ECHO_COMPONENT_RE = /[/?&=;,]/
+/** Path / header / body-leaf values raw + whole- and per-component percent / `+` decoded, plus the raw body; `null` when
+ * the request decodes truncated (an echo is then unprovable). */
+function requestEchoText(ex: WitnessedWireExchange): string | null {
+  const set = extractWireLeafSet({
+    body: ex.requestBody ?? null,
+    headers: ex.requestHeaders ?? null,
+  })
+  if (set.truncated) return null
+  const views = [typeof ex.requestBody === 'string' ? ex.requestBody : '']
+  for (const raw of [ex.path, ...set.leaves.map(l => l.value)])
+    for (const t of [raw, ...raw.split(ECHO_COMPONENT_RE)])
+      views.push(t, safeDecodeComponent(t), safeDecodeComponent(t.replaceAll('+', ' ')))
+  return views.join('\n')
 }
 
 export interface PrivateWireLeafDiff {
@@ -968,36 +978,26 @@ export interface PrivateWireLeafDiff {
   readonly leaves: readonly WireLeaf[]
 }
 
-/**
- * Victim-private body leaves of an authenticated read vs a decisive anonymous control on the same surface: path absent from
- * the control, value in no control leaf / raw body, not reflected from the request, non-boolean, >= MIN_PRIVATE_LEAF_CHARS.
- */
+/** Victim-private body leaves of an authenticated read vs a decisive anonymous control on the same surface: path absent from the
+ * control, value inside no decoded control leaf / raw body nor any request echo form, non-boolean, >= MIN_PRIVATE_LEAF_CHARS. */
 export function privateWireLeaves(
   auth: WitnessedWireExchange,
   anon: WitnessedWireExchange,
 ): PrivateWireLeafDiff {
   if (anonControlInconclusive(anon)) return { reason: 'anon_control_inconclusive', leaves: [] }
-  // Auth-side presence tolerates truncation (extracted leaves are genuine); absence claims never do.
-  const authLeaves = extractWireLeaves({
-    body: auth.responseBody ?? null,
-    headers: auth.responseHeaders ?? null,
-  })
   const c = responseWireLeaves(anon)
   if (c.truncated) return { reason: 'anonymous_control_leaves_truncated', leaves: [] }
-  const anonRaw = typeof anon.responseBody === 'string' ? anon.responseBody : ''
-  const anonPaths = new Set(c.leaves.map(l => l.path)),
-    anonValues = new Set(c.leaves.map(l => l.value.trim()))
+  const echo = requestEchoText(auth)
+  if (echo === null) return { reason: 'request_leaves_truncated', leaves: [] }
+  // Absence claims match the raw control body AND every decoded control leaf (an escaped / entity / percent form never hides
+  // a public copy); auth-side presence tolerates truncation (extracted leaves are genuine).
+  const anonText = [anon.responseBody ?? '', ...c.leaves.map(l => l.value)].join('\n')
+  const anonPaths = new Set(c.leaves.map(l => l.path))
   const out: WireLeaf[] = []
-  for (const l of authLeaves) {
+  for (const l of responseWireLeaves(auth).leaves) {
     const v = l.value.trim()
     if (!isBodyLeaf(l) || l.kind === 'boolean' || v.length < MIN_PRIVATE_LEAF_CHARS) continue
-    if (
-      anonPaths.has(l.path) ||
-      anonValues.has(v) ||
-      anonRaw.includes(v) ||
-      reflectedByRequest(auth, v)
-    )
-      continue
+    if (anonPaths.has(l.path) || anonText.includes(v) || echo.includes(v)) continue
     out.push(l)
   }
   out.sort((x, y) =>

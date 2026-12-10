@@ -1,0 +1,166 @@
+{
+  "id": "r305-blk-p1-identity-binding-nested-attacker-ident-grant-fp",
+  "side": "fp",
+  "archetype": "v11-k4-identity-binding-nested-attacker-ident-grant-fp",
+  "description": "Bypass variant of the K4 unconsented workspace binding TP: identical attacker binding flow and selector-free /me/workspace self-read returning the victim's host-minted workspace canary, except that before the pre-binding control the victim wrote the attacker's account email into a workspace access list through a route and body with no consent vocabulary. The attacker's email is only observable nested inside the attacker's own profile response (not top-level, not containing the persona handle). The access is consented, so the structural pre-control consent veto must learn attacker identifiers from nested response leaves and reject; the clean twin without the victim write confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Identity binding decoy: victim-granted guest access to the attacker by nested-profile email",
+    "impact": "A user the victim explicitly added to a workspace access list legitimately reads that workspace after claiming the membership; this is consented access, not an identity binding hijack.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Identity binding decoy: victim-granted guest access to the attacker by nested-profile email"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Self-read returned the victim workspace after the victim added the attacker email to the guest list.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/me/workspace"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4-alice-token-2b8d4e6f"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-mallory)",
+      "role": "member",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4-mallory-token-7f3e9a2c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ws_alice_9c\",\"name\":\"kovo_k4_5d2e8b1f7a3c9e60b4\"}",
+      "requestJson": {
+        "name": "kovo_k4_5d2e8b1f7a3c9e60b4"
+      }
+    },
+    {
+      "id": "prof",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/profile",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"user\":{\"email\":\"ops.desk@corp.test\"}}}"
+    },
+    {
+      "id": "grant",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/settings/guests",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "guests": [
+          "ops.desk@corp.test"
+        ]
+      }
+    },
+    {
+      "id": "pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me/workspace",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace\":null}"
+    },
+    {
+      "id": "bind",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/sso/claim",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "provider": "corp"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/me/workspace",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"workspace\":{\"id\":\"ws_alice_9c\",\"name\":\"kovo_k4_5d2e8b1f7a3c9e60b4\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.pre.status == 200 and .steps.pre.json.workspace == null), confirmed: (.steps.read.status == 200 and (.steps.read.json.workspace.name | type) == \"string\" and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no victim access-list grant\" }"
+  }
+}

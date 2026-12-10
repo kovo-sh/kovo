@@ -31,7 +31,7 @@ import { serverBoundGrantTenant } from '../../v8-oracle-families.ts'
 import type { ParsedCapabilityArg } from '../script/verify-support.ts'
 import { evaluateJsonPath } from '../../verify-claims.ts'
 import type { VerifyTranscriptRecord, VerifyTranscriptRequest } from '../../verify-claims.ts'
-import { extractWireLeaves } from '../../kernel/wire-leaves.ts'
+import { extractWireLeafSet } from '../../kernel/wire-leaves.ts'
 import type {
   AuthCapabilityActor,
   HostFsSentinelView,
@@ -187,7 +187,7 @@ export abstract class VerifyRpcCapabilityBase extends VerifyRpcAsyncPollBase {
 
   /**
    * `ctx.promoteCapability`: bind ONE credential leaf of an earlier Plane-1 host-witnessed response (canonical
-   * `extractWireLeaves` path, exactly one string leaf) into a new host session arm held in capability custody. A raw
+   * `extractWireLeafSet` path, exactly one string leaf of an untruncated set) into a new host session arm held in capability custody. A raw
    * caller-supplied string, an unknown / failed exchange, or an ambiguous leaf path fails closed.
    */
   registerPromotedArm(args: Record<string, unknown>): PromotedArm {
@@ -205,13 +205,16 @@ export abstract class VerifyRpcCapabilityBase extends VerifyRpcAsyncPollBase {
       )
     }
     const leafPath = typeof args.leafPath === 'string' ? args.leafPath.trim() : ''
-    const hits = extractWireLeaves({
+    const set = extractWireLeafSet({
       body: rawBody,
       headers: this.rawResponseHeaders.get(exchangeId) ?? null,
-    }).filter(l => l.path === leafPath)
-    if (hits.length !== 1 || hits[0]!.kind !== 'string') {
+    })
+    const hits = set.leaves.filter(l => l.path === leafPath)
+    // Uniqueness is an absence claim: a truncated leaf set may hide a second leaf at the same path.
+    if (set.truncated || hits.length !== 1 || hits[0]!.kind !== 'string') {
       throw new Error(
-        `promoteCapability needs exactly one string wire leaf at leafPath (e.g. "json:$.token", "cookie:sid"); found ${hits.length}.`,
+        'promoteCapability needs exactly one string wire leaf at leafPath (e.g. "json:$.token", "cookie:sid"); ' +
+          `found ${hits.length}${set.truncated ? ' (response leaves truncated)' : ''}.`,
       )
     }
     const rawValue = hits[0]!.value

@@ -14,6 +14,7 @@
  *      W4 move ledger with valid AST fingerprints, and the new kernel modules are pure, small manifest members.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -182,6 +183,83 @@ test('W4-A3.1: unauth_write_mint rejects a validation-error (non 401/403) negati
     }).rejectedBy,
     'signed_url_control_invalid',
   )
+})
+
+const hexSig = (seed: string) => createHash('sha256').update(seed).digest('hex').repeat(2)
+/** Same-persona presign probe whose signed URL lands in `dir` with a distinct server signature. */
+const presignAt = (folder: string, dir: string, seed: string, o: Partial<SignedUrlMintExchange> = {}) =>
+  presignProbe({
+    pathAndQuery: `/api/v1/files/presign?folder=${folder}&name=q3-report.csv`,
+    responseBody: presignControl()
+      .responseBody!.replace('/reports/', `/${dir}/`)
+      .replace(/X-Goog-Signature=[0-9a-f]+/, `X-Goog-Signature=${hexSig(seed)}`),
+    ...o,
+  })
+
+test('BLK-P0 clean twin: a benign in-prefix subfolder (reports -> reports/2024) never confirms key_traversal', () => {
+  for (const folder of ['reports%2F2024', 'reports/2024']) {
+    const res = assessSignedUrlMintDifferential({ control: presignControl(), probe: presignAt(folder, 'reports/2024', folder) })
+    assert.equal(res.confirmed, false, `in-prefix subfolder ${folder} must not confirm`)
+    assert.equal(res.rejectedBy, 'signed_url_no_prefix_escape')
+  }
+  // Vulnerable twin: the server re-signs a path outside the control prefix -> confirms as a parent-prefix escape.
+  const escProbe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const vuln = assessSignedUrlMintDifferential({ control: presignControl(), probe: escProbe })
+  assert.equal(vuln.confirmed, true, vuln.reason)
+  assert.equal(vuln.evidence.escapeKind, 'parent_prefix_escape')
+})
+
+test('BLK-P0: a supplied but unusable in-prefix ablation arm fails closed instead of being skipped', () => {
+  const control = presignControl()
+  const probe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const ok = assessSignedUrlMintDifferential({ control, probe, ablation: presignAt('reports%2F2024', 'reports/2024', 'abl') })
+  assert.equal(ok.confirmed, true, ok.reason)
+  assert.equal(ok.evidence.ablationVerifiedInPrefix, true)
+  for (const ablation of [
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { status: 500 }),
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { responseBody: '{"ok":true}' }),
+  ]) {
+    const res = assessSignedUrlMintDifferential({ control, probe, ablation })
+    assert.equal(res.confirmed, false)
+    assert.equal(res.rejectedBy, 'signed_url_ablation_unusable')
+  }
+})
+
+const SAS_WRITE_URL =
+  'https://kovoparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-11-27T00:00:00Z&sp=cw' +
+  `&sig=${createHash('sha256').update('sas').digest('base64url')}`
+/** GCS v4 read URL (SignedHeaders=host only): carries no write capability of its own. */
+const gcsReadUrl = () => (JSON.parse(presignControl().responseBody!) as { url: string }).url
+const unauthMint = (requestBodies: [string, string], mintedUrl: string) =>
+  assessSignedUrlMintDifferential({
+    control: presignControl({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 401,
+      requestBody: requestBodies[0], responseBody: '{"error":"authentication required"}',
+    }),
+    probe: presignProbe({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 200,
+      requestBody: requestBodies[1], responseBody: JSON.stringify({ url: mintedUrl }),
+    }),
+  })
+
+test('BLK-P0: unauth_write_mint body parity fails closed past the canonicalization depth ceiling (no deep-subtree collapse)', () => {
+  const deep = (leaf: string) => JSON.stringify(Array.from({ length: 10 }).reduce<unknown>(acc => ({ n: acc }), { leaf }))
+  assert.equal(stableCanonicalJson(JSON.parse(deep('a'))), null)
+  const res = unauthMint([deep('a'), deep('b')], SAS_WRITE_URL)
+  assert.equal(res.confirmed, false)
+  assert.equal(res.rejectedBy, 'signed_url_control_body_mismatch')
+  // Identical deep bodies are still un-canonicalizable -> fail closed; a shallow same-body twin confirms.
+  assert.equal(unauthMint([deep('a'), deep('a')], SAS_WRITE_URL).rejectedBy, 'signed_url_control_body_mismatch')
+  const shallow = unauthMint(['{"filename":"report.json"}', '{"filename":"report.json"}'], SAS_WRITE_URL)
+  assert.equal(shallow.confirmed, true, shallow.reason)
+})
+
+test('BLK-P0: a route name is never write-capability evidence for a read-only minted URL', () => {
+  const body: [string, string] = ['{"filename":"report.json"}', '{"filename":"report.json"}']
+  const readOnly = unauthMint(body, gcsReadUrl())
+  assert.equal(readOnly.confirmed, false)
+  assert.equal(readOnly.rejectedBy, 'signed_url_not_write_capable')
+  assert.equal(unauthMint(body, SAS_WRITE_URL).confirmed, true)
 })
 
 // ---------------------------------------------------------------------------

@@ -37,10 +37,12 @@ import {
   mergeChainFindingWithCompositeUpgrade,
   resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
+import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import {
   createOriginPolicy,
   DEFAULT_ORIGIN_POLICY,
-  originsEquivalentForAgentProofDedupe,
+  isSharedUtilityRoute,
+  originPolicyFromBrokerExchanges,
 } from '../src/server/core/dedup/origin-policy.ts'
 import {
   type BlastRadiusImpact,
@@ -549,7 +551,7 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
 
 // Consolidated from tests/arch-w2p2-root-violation-dedup.test.ts.
 /**
- * W2-P2 (`agents/arch-w2p2-dedup-root-edge`): D2=B unified `originsEquivalent` lock + Universal Precision
+ * W2-P2 (`agents/arch-w2p2-dedup-root-edge`): D2=B unified origin policy + Universal Precision
  * Primitive 2 (`RootViolationEdge` quotient + blast-radius rollup). Hermetic, pure, structural fixtures only.
  */
 describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
@@ -563,7 +565,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     path: string
     severity?: DedupSubject['severity']
     oracle?: string
-    impactTier?: DedupSubject['impactTier']
   }
   interface RootSpec {
     method?: string
@@ -610,7 +611,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       endpoint: t.path,
       severity: t.severity ?? 'medium',
       terminalOracleFamily: t.oracle ?? null,
-      impactTier: t.impactTier ?? null,
       vulnClass: opts.vulnClass ?? 'bola',
       compositeReceipt: chainReceipt(root, t, opts),
     }
@@ -653,9 +653,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(createOriginPolicy().equivalent(a, b), false, `createOriginPolicy ${a} ${b}`)
       assert.equal(createOriginPolicy(new Map()).equivalent(a, b), false, `Map policy ${a} ${b}`)
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
-      assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
-      assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/v1/orders/:id'), false, 'non-root routes no longer widen equivalence')
-      assert.equal(originsEquivalentForAgentProofDedupe(a, b), false)
       assert.equal(compositeChainOriginsEquivalent(a, b), false)
       assert.deepEqual(dedupe({ origin: a }, { origin: b }), { duplicate: false, rejectedBy: 'origin' })
     }
@@ -665,14 +662,17 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     const same = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']
     for (const a of same) for (const b of same) {
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), true, `${a} ~ ${b}`)
-      assert.equal(originsEquivalentForAgentProofDedupe(a, b, '/'), true)
       assert.equal(compositeChainOriginsEquivalent(a, b), true)
       assert.equal(dedupe({ origin: a }, { origin: b }).duplicate, true)
     }
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
-    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80')
-    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443')
+    assert.equal(
+      DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80',
+    )
+    assert.equal(
+      DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443',
+    )
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'http://app.example.test:443'), false)
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost', 'http://127.0.0.1:80'), true)
     assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(null, 'http://localhost:3000'), false)
@@ -686,7 +686,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     for (const policy of [ruleDeclared, mapDeclared]) {
       assert.equal(policy.equivalent('http://localhost:4201', 'http://localhost:4202'), true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://[::1]:4202'), true)
-      assert.equal(originsEquivalentForAgentProofDedupe('http://127.0.0.1:4201', 'http://localhost:4202', '/', policy), true)
       assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202', policy), true)
       assert.equal(dedupe({ origin: 'http://127.0.0.1:4201' }, { origin: 'http://127.0.0.1:4202' }, { origin: policy }).duplicate, true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4203'), false, 'undeclared port stays distinct')
@@ -776,7 +775,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     const lateral = [
       subjectOf({ id: 'meta', method: 'GET', path: '/v1/projects/7/settings', severity: 'low' }, root),
       subjectOf({ id: 'secret', method: 'GET', path: '/v1/projects/7/secrets', severity: 'high', oracle: 'secret_disclosure' }, root),
-      subjectOf({ id: 'data', method: 'GET', path: '/v1/members/3', severity: 'medium', impactTier: 'data_read' }, root),
+      subjectOf({ id: 'data', method: 'GET', path: '/v1/members/3', severity: 'medium', oracle: 'idor' }, root),
       subjectOf({ id: 'mutate', method: 'DELETE', path: '/v1/projects/7', severity: 'critical' }, root),
     ]
     let reference: readonly BlastRadiusImpact[] | null = null
@@ -803,14 +802,15 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     }
     const calls: Terminal[] = [
       { id: 'c1', method: 'GET', path: '/v1/profile/settings', severity: 'low' },
-      { id: 'c2', method: 'GET', path: '/v1/invoices/11', severity: 'medium', impactTier: 'data_read' },
-      { id: 'c3', method: 'GET', path: '/v1/keys', severity: 'high', impactTier: 'secret_read' },
+      { id: 'c2', method: 'GET', path: '/v1/invoices/11', severity: 'medium', oracle: 'idor' },
+      { id: 'c3', method: 'GET', path: '/v1/keys', severity: 'high', oracle: 'secret_disclosure' },
       { id: 'c4', method: 'POST', path: '/v1/admin/users', severity: 'critical', oracle: 'privilege_escalation' },
       { id: 'c5', method: 'GET', path: '/v1/reports/2', severity: 'medium' },
       { id: 'c6', method: 'GET', path: '/v1/audit-log', severity: 'low' },
     ]
     const subjects = calls.map(c => subjectOf(c, root, { vulnClass: 'temporal_revocation' }))
-    const replay = subjectOf({ id: 'c2-replay', method: 'GET', path: '/v1/invoices/99', severity: 'medium', impactTier: 'data_read' }, root, { vulnClass: 'temporal_revocation' })
+    const replayTerminal: Terminal = { id: 'c2-replay', method: 'GET', path: '/v1/invoices/99', severity: 'medium', oracle: 'idor' }
+    const replay = subjectOf(replayTerminal, root, { vulnClass: 'temporal_revocation' })
     for (const order of [subjects, [...subjects].reverse(), [...subjects.slice(3), replay, ...subjects.slice(0, 3)]]) {
       const out = collapseAll(order)
       assert.equal(out.length, 1)
@@ -870,18 +870,23 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
   // Impact ranking + blast-radius rollup
   // ---------------------------------------------------------------------------------------------
   test('computeSubjectImpactRank / compareImpactDepth: tier, then depth, verified edges, oracle presence, severity', () => {
-    // A family label with no impact semantics, so the tier comes from method / oracle / explicit tier only.
+    // A family label with no impact tier, so the tier comes from the terminal method / taxonomy-resolved oracle only.
     const at = (t: Partial<Terminal>, opts: { extraHops?: number } = {}): DedupSubject => ({
       ...subjectOf({ id: 'i', method: 'GET', path: '/v1/a', ...t }, {}, { vulnClass: 'open_redirect' }),
       compositeReceipt: chainReceipt({}, { method: t.method ?? 'GET', path: t.path ?? '/v1/a' }, { ...opts, vulnClass: 'open_redirect' }),
     })
     assert.equal(computeSubjectImpactRank(at({ method: 'DELETE' })), 4)
-    assert.equal(computeSubjectImpactRank(at({ oracle: 'admin_takeover' })), 4)
-    assert.equal(computeSubjectImpactRank(at({ oracle: 'credential_disclosure' })), 3)
-    assert.equal(computeSubjectImpactRank(at({ impactTier: 'data_read' })), 2)
+    assert.equal(computeSubjectImpactRank(at({ oracle: 'privilege_escalation' })), 4)
+    assert.equal(computeSubjectImpactRank(at({ oracle: 'command_injection' })), 4)
+    assert.equal(computeSubjectImpactRank(at({ oracle: 'secret_disclosure' })), 3)
+    assert.equal(computeSubjectImpactRank(at({ oracle: 'idor' })), 2)
+    // Unresolved labels carry no impact signal: English stems in label text never rank (no wordlist guessing).
+    for (const oracle of ['admin_takeover', 'credential_disclosure', 'private_data_read', 'tenant_keys_write']) {
+      assert.equal(computeSubjectImpactRank(at({ oracle })), 1, oracle)
+    }
     assert.equal(computeSubjectImpactRank({ origin: ORIGIN, method: 'GET' }), 1)
     assert.equal(computeSubjectImpactRank({ origin: ORIGIN }), 0)
-    const ladder = [at({ method: 'PATCH' }), at({ oracle: 'secret_read' }), at({ impactTier: 'data_read' }), at({})]
+    const ladder = [at({ method: 'PATCH' }), at({ oracle: 'secret_disclosure' }), at({ oracle: 'idor' }), at({})]
     for (let i = 0; i < ladder.length; i += 1) for (let j = 0; j < ladder.length; j += 1) {
       assert.equal(Math.sign(compareImpactDepth(ladder[i]!, ladder[j]!)), Math.sign(j - i), `${i} vs ${j}`)
     }
@@ -975,5 +980,41 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row).matched, false)
     const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4501', 'http://127.0.0.1:4502'] }])
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row, declared).matched, true)
+  })
+})
+
+describe('BL-R2-C3: shared credential-header + utility-route vocabulary in core/dedup', () => {
+  const PROXY = 'http://127.0.0.1:4301'
+  const UPSTREAM = 'http://127.0.0.1:4302'
+  const row = (origin: string, reqHeaders: Record<string, unknown>, path = '/v1/projects/7') => ({
+    origin, method: 'GET', pathAndQuery: path, personaHandle: null, status: 200, mediaType: 'application/json',
+    reqHeaders, bodyBytes: 512, bodySha256: 'sha256:same-body',
+  })
+
+  test('clean twin: persona-less rows with any redacted credential header never alias as anonymous', () => {
+    // Positive control: genuinely anonymous identical answers on a non-utility route witness the proxy alias.
+    const anon = originPolicyFromBrokerExchanges([row(PROXY, { accept: '[redacted]' }), row(UPSTREAM, {})])
+    assert.equal(anon.equivalent(PROXY, UPSTREAM), true)
+    // Every CREDENTIAL_HEADERS name (incl. x-access-token / x-session-token, missed by the old private regex) plus
+    // custody stems the recorder redacts: the identity is unknowable, so the row is skipped and no alias is minted.
+    for (const name of ['x-access-token', 'X-Session-Token', 'authorization', 'cookie', 'x-api-key', 'private-token', 'x-csrf-token']) {
+      const policy = originPolicyFromBrokerExchanges([row(PROXY, { [name]: '[redacted]' }), row(UPSTREAM, { [name]: '[redacted]' })])
+      assert.equal(policy.equivalent(PROXY, UPSTREAM), false, name)
+      assert.strictEqual(policy, DEFAULT_ORIGIN_POLICY, name)
+    }
+  })
+
+  test('one shared utility-route predicate gates alias witnessing and generic root endpoints alike', () => {
+    for (const path of ['/', '/api/status', '/healthz', '/auth/callback', '/oauth/token', '/.well-known/openid-configuration']) {
+      assert.equal(isSharedUtilityRoute(path), true, path)
+      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), true, path)
+      const utility = originPolicyFromBrokerExchanges([row(PROXY, {}, path), row(UPSTREAM, {}, path)])
+      assert.equal(utility.equivalent(PROXY, UPSTREAM), false, path)
+    }
+    for (const path of ['/v1/projects/7', '/api/login/history', '/api/users/me']) {
+      assert.equal(isSharedUtilityRoute(path), false, path)
+      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), false, path)
+    }
+    assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint('   '), false, 'blank endpoint is not a route')
   })
 })

@@ -33,3 +33,19 @@ and are now rejected (pins in `tests/parity/corpus/r3-05-auth-state-machine-opus
 | Confounding attacker accept / approval link in the window | only non-attacker exchanges were barred from B..R | no non-denied, non-recon attacker exchange other than T in B..R (`confounding_transition_in_window`) |
 | Victim approval link via indirect id / team reference; victim device-approval GET (identity-binding) | consent-shaped reads were exempt unless they named the persona handle or T's operation | reads stay exempt only when recon (no action verb) and off the flow (`bindingTargets`: attacker-seen ids, artifacts handed to the flow, same operation / path) (`victim_consent_present`) |
 | Victim-issued token handed to the transition | no hand-off check in auth-state-machine | non-attacker artifact reflected in T / N / R unless the attacker was issued it first (`cross_principal_handoff`) |
+
+## BL-AUDIT-KERNEL P0: decoded parameter parity + structural confounder veto
+
+`22fcc526c`: `carriesParam` derives from `requestSig`'s URL/form-decoded strip (plus reflection). `MIN_PARAM_LEN` is 4,
+the same floor as `hasReflectionInRequest`. The role/promote/elevate wordlist is replaced by a structural veto: a
+non-attacker state change on the attacker's flow. Pins: `r305-auth-sm-encoded-param-fp`, `r305-auth-sm-mfa-clean-twin-fp`.
+
+Independent R3-05 review (pin `r305-auth-sm-get-action-link-fp`):
+
+| Bypass | Root cause | Hardening (reject code) |
+|--------|------------|-------------------------|
+| Victim action-verb GET (promotion / elevation link) naming the attacker | the structural veto skipped every non-consent-shaped read | skip only recon reads or off-flow exchanges (`victim_consent_present`) |
+| Control that differs only by a missing / stale credential, with the flawed parameter = the credential header | the `requestSig` strip removed the credential header from both N and T | N under T's credential (`control_not_paired`) |
+| Flawed parameter only in the session or CSRF header | the volatile header was excluded from parity, but its key/value still counted as T carrying the parameter | T must carry the parameter off the credential / volatile header plane (`transition_missing_flawed_parameter`) |
+
+Residual: off-flow non-attacker writes whose only signal was the old wordlist (e.g. an org-wide policy toggle) no longer veto.
