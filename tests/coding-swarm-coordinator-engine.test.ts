@@ -533,7 +533,11 @@ describe('coding-swarm-coordinator engine', () => {
     assert.equal(counters.get('coding_swarm.root.finish.reflection'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_proves'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
-    assert.equal(counters.get('coding_swarm.worker.stop.finished'), 1, 'the active child is awaited')
+    assert.equal(
+      counters.get('coding_swarm.worker.stop.finished'),
+      1,
+      'the active child is awaited',
+    )
   })
 
   it('--no-llm runs the shared deterministic floor only, with a verified host summary', async () => {

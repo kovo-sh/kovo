@@ -257,7 +257,9 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
       .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
     assert.ok(
       toolOut.some(c =>
-        c.includes("spawn_worker refused: area 'src/api/items' overlaps lease 'src/api' held by w1"),
+        c.includes(
+          "spawn_worker refused: area 'src/api/items' overlaps lease 'src/api' held by w1",
+        ),
       ),
     )
     assert.equal(counters.get('coding_swarm.root.spawn.refused_lease'), 1)

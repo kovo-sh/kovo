@@ -689,7 +689,7 @@ describe('upstream HTTP error diagnostics (profile + sanitized error code)', () 
   })
 })
 
-describe('coding-swarm-coordinator isolates single-worker upstream LLM outages', () => {
+describe('coding-swarm Root isolates single sub-worker upstream LLM outages', () => {
   const TARGET = 'http://app.test'
   const AREAS = ['svc/api', 'svc/web', 'svc/jobs']
   const call = (name: string, args: unknown, i: number) => ({
@@ -705,31 +705,35 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
     model: 'mock',
   })
 
-  /** A scripted Coordinator spawns one worker per area, collects every report, then calls finish_scan. */
-  function swarmRuntime(failArea: (area: string) => Error | null) {
+  /**
+   * A scripted Universal Root Agent spawns one `verify` sub-worker per area, waits until every child settled, then
+   * calls finish_scan (repeated: the first call on `proves_run === 0` gets one raw-fact reflection). `fail(id, area)`
+   * picks the conversation that throws (`area` is `null` for the Root itself).
+   */
+  function swarmRuntime(fail: (area: string | null) => Error | null) {
     const counters = new Map<string, number>()
-    let reports = 0
+    let settled = 0
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => 0,
       spendUsd: () => 0,
       async complete(r) {
         if (r.conversation?.id === 'coordinator') {
-          const last = r.messages.at(-1)?.content ?? ''
-          if (last.startsWith('{') && last.includes('"wokeOn"'))
-            reports += (JSON.parse(last.split('\n[host progress]')[0]!) as { reports: [] }).reports
-              .length
+          const rootErr = fail(null)
+          if (rootErr) throw rootErr
           const tools =
             r.conversation.turn === 0
-              ? AREAS.map((area, i) => call('spawn_worker', { area, goal: 'reads' }, i))
-              : reports < AREAS.length
-                ? [call('wait_for_workers', {}, 0)]
-                : [call('finish_scan', { summary: 'done' }, 0)]
+              ? AREAS.map((area, i) =>
+                  call('spawn_worker', { mode: 'verify', area, brief: 'reads' }, i),
+                )
+              : settled < AREAS.length
+                ? [call('wait_for_workers', { waitSec: 0.05 }, 0)]
+                : [call('finish_scan', { disposition: 'inconclusive', summary: 'done' }, 0)]
           return { ...done(), text: '', toolCalls: tools, finishReason: 'tool_calls' }
         }
-        const brief =
-          r.messages.find(m => m.content?.includes('[coordinator brief for '))?.content ?? ''
-        const err = failArea(/— area (\S+)\]/.exec(brief)?.[1] ?? '?')
+        const brief = r.messages.find(m => m.content?.includes('[root brief for '))?.content ?? ''
+        const err = fail(/, area (\S+)\]/.exec(brief)?.[1] ?? '?')
+        settled += 1
         if (err) throw err
         return done()
       },
@@ -776,19 +780,18 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
     return { rt, counters }
   }
   const c = (m: Map<string, number>, k: string) => m.get(`coding_swarm.${k}`)
-  /** Three operator-pinned slots: the Coordinator boots straight away over one worker per area. */
+  /** Root + three operator-pinned sub-worker lanes (`max_children === 3`). */
   const run = (rt: MinimalSwarmRuntime) =>
-    withEnv({ KOVO_WORKER_CONCURRENCY: String(AREAS.length) }, () =>
+    withEnv({ KOVO_WORKER_CONCURRENCY: String(AREAS.length + 1) }, () =>
       codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1 }),
     )
 
   test('one worker hitting a pool-exhausted 429 is retired alone; the run degrades, not fails', async () => {
     const f = swarmRuntime(area =>
-      area.endsWith('svc/web') ? new LlmUpstreamHttpError(429, 'HTTP 429') : null,
+      area?.endsWith('svc/web') ? new LlmUpstreamHttpError(429, 'HTTP 429') : null,
     )
     await run(f.rt)
-    assert.equal(c(f.counters, 'start_mode.coordinator'), 1)
-    assert.equal(c(f.counters, 'worker.started'), 4, 'the t=0 warm lead + one worker per area')
+    assert.equal(c(f.counters, 'worker.started'), 3, 'one Root-spawned sub-worker per area')
     assert.equal(c(f.counters, 'llm.failure.isolated'), 1)
     assert.equal(c(f.counters, 'worker.failed_isolated.http_429'), 1)
     assert.equal(c(f.counters, 'worker.stop.failed_isolated'), 1)
@@ -796,18 +799,19 @@ describe('coding-swarm-coordinator isolates single-worker upstream LLM outages',
     assert.equal(c(f.counters, 'stop.worker_failed'), undefined)
   })
 
-  test('a total upstream outage and a non-failover HTTP 400 still fail the run closed', async () => {
+  test('a total upstream outage (the Root itself) and a non-failover HTTP 400 still fail the run closed', async () => {
     const outage = swarmRuntime(() => new LlmUpstreamHttpError(503, 'HTTP 503'))
     await assert.rejects(
       run(outage.rt),
       (e: unknown) =>
         e instanceof AggregateError &&
-        /all 4 worker\(s\) failed on isolated provider outages/.test(e.message),
+        e.errors.length === 1 &&
+        e.errors[0] instanceof LlmUpstreamHttpError,
     )
-    assert.equal(c(outage.counters, 'llm.failure.isolated'), 4, 'the warm lead + 3 area workers')
-    assert.equal(c(outage.counters, 'stop.worker_failed'), 1)
+    assert.equal(c(outage.counters, 'stop.root_failed'), 1)
+    assert.equal(c(outage.counters, 'worker.started'), undefined, 'no sub-worker before the Root')
     const rejected = swarmRuntime(area =>
-      area.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,
+      area?.endsWith('svc/web') ? new LlmUpstreamHttpError(400, 'HTTP 400') : null,
     )
     await assert.rejects(run(rejected.rt), AggregateError)
     assert.equal(c(rejected.counters, 'llm.failure.isolated'), undefined)

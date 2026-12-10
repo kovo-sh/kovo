@@ -185,11 +185,29 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
   return { rt, counters, sends, proofScripts, exploreScripts, proves }
 }
 
-/** One engine run with `slots` operator-pinned worker slots (1 = one warm Solo-Lead worker `w1`, no Coordinator). */
+/** One engine run with `slots` operator-pinned lanes (1 = the Universal Root Agent alone, `max_children === 0`). */
 const runEngine = (rt: MinimalSwarmRuntime, slots = 1) =>
   withEnv({ KOVO_WORKER_CONCURRENCY: String(slots) }, () =>
     codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 1 }),
   )
+
+/** The Root's only scan end: a reply without a tool call never ends the Universal Root Agent session. */
+const finishScan = (): SwarmLlmResponse => ({
+  text: '',
+  toolCalls: [
+    {
+      id: `call-${++toolSeq}`,
+      type: 'function' as const,
+      function: {
+        name: 'finish_scan',
+        arguments: JSON.stringify({ disposition: 'verified', summary: 'done' }),
+      },
+    },
+  ],
+  finishReason: 'tool_calls',
+  usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
+  model: 'mock',
+})
 
 // ---- Pure primitives ----
 
@@ -318,7 +336,7 @@ describe('coding-swarm shared primitives: board + tool surface', () => {
 
 // ---- The shared worker ----
 
-describe('runMinimalCodingWorker (shared by every Solo-Lead / Coordinator worker)', () => {
+describe('runMinimalCodingWorker (shared by the Root session and every sub-worker)', () => {
   const baseOpts = (
     llm: SwarmLlmPort,
     f: ReturnType<typeof fakeRuntime>,
@@ -544,7 +562,7 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
               { command: `kovo-run --prove idor --op "b ${c.id}"`, stdin: 'proof' },
               { command: `kovo-run --prove tenancy_canary --op "c ${c.id}"`, stdin: 'proof' },
             ])
-          : resp('done'),
+          : finishScan(),
       )
       const f = fakeRuntime(llm.port, { kernel: aliasKernel(floorConfirms) })
       const r = await runEngine(f.rt)
@@ -574,7 +592,7 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
               // A genuinely new operation proven from the same explore round scores once.
               { command: `kovo-run --prove bola --op "GET /api/${c.id}" --from r1` },
             ])
-          : resp('done'),
+          : finishScan(),
       )
       const proves: RuntimeProveInput[] = []
       const f = fakeRuntime(withLlm ? llm.port : null)
@@ -609,7 +627,9 @@ describe('codingSwarmEngine: floor + agentic scoring', () => {
     assert.equal(a.confirmedCount, 2, 'floor op + the new op; the floor re-prove is a duplicate')
     assert.equal(agentic.f.counters.get('coding_swarm_minimal.confirmed.duplicate'), 1)
     assert.equal(agentic.f.proofScripts.length, 2)
-    assert.ok(agentic.f.proofScripts.every(p => p.script === getScript(['alice', '/api/w1'])))
+    assert.ok(
+      agentic.f.proofScripts.every(p => p.script === getScript(['alice', '/api/coordinator'])),
+    )
     // The worker's opening turn shows the floor confirmation with its citable receipt + the floor summary fact.
     const opening = (JSON.parse(agentic.llm.calls[0]!.snapshot[1]!) as { content: string }).content
     const cited = 'confirmed bola on GET / by floor (receipt floor-r-1)'
