@@ -5,7 +5,7 @@ description: >-
   @foundry-warm-farm-ops, and @research-saas-recall-agent-sdk. Enforces Gate 0
   ($0 pre-sweep direct-GT proof-feasibility), Gate 1 (unassisted paired sweep
   at strict 0.0% clean-twin FP), Gate 2 ($0 automatic post-wave trajectory
-  autopsy via bench-trajectory-digest.mjs + CLOSE/PARTIAL/LOST lenses), and
+  autopsy via bench-trajectory-digest.mts + CLOSE/PARTIAL/LOST lenses), and
   Gate 3 (~/foundry-only controlled 3-arm ablation with zero ~/guardian GT
   contamination). Use before any warm-farm cohort spend, after any 0-confirmed
   PROVABLE_0FP run, or before seating a recall council.
@@ -51,7 +51,7 @@ from LLM discovery before spending live tokens or editing production code.
 - **Step 2a (digest):** extract compact, secret-free `overview.json` and
   `<app>-timeline.md`:
   ```bash
-  node scripts/bench-trajectory-digest.mjs --runs-dir <dir> --out-dir <out>
+  node scripts/bench-trajectory-digest.mts --runs-dir <dir> --out-dir <out>
   ```
 - **Step 2b (parallel lenses):** `@research-saas-recall-agent-sdk` fans out
   parallel read-only trajectory-closeness lenses scoring each failing app as
@@ -78,7 +78,7 @@ from LLM discovery before spending live tokens or editing production code.
 | Room                              | Gates Owned       | Responsibilities & Output                                                                                                                                 |
 | --------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@foundry-warm-farm-ops`          | Gate 0, Gate 1, 3 | Pre-sweep `PROVABLE_0FP` gate, canary + babysitter paired sweeps, `~/foundry`-only 3-arm ablations; returns compact scorecards only.                      |
-| `@research-saas-recall-agent-sdk` | Gate 2            | Runs `bench-trajectory-digest.mjs` + parallel read-only `CLOSE`/`PARTIAL`/`LOST` lenses; delivers derailment turn, `file:line`, and structural synthesis. |
+| `@research-saas-recall-agent-sdk` | Gate 2            | Runs `bench-trajectory-digest.mts` + parallel read-only `CLOSE`/`PARTIAL`/`LOST` lenses; delivers derailment turn, `file:line`, and structural synthesis. |
 | `@coordinator`                    | Post-Gate Fixes   | Owns resulting `~/guardian` coding DAGs, disjoint file leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits).                |
 
 ## Hard Invariants

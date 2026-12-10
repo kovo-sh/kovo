@@ -55,7 +55,7 @@ continuity; wait ONLY on a hard physical file-lease collision or `main-red.lock`
 
 **Benchmark discipline prerequisite ([`benchmark-discipline/SKILL.md`](../benchmark-discipline/SKILL.md)):**
 recall/forensics triggers require Gate 0 `PROVABLE_0FP` status and Gate 2
-`node scripts/bench-trajectory-digest.mjs` (`CLOSE`/`PARTIAL`/`LOST` + derailment turn & `file:line`)
+`node scripts/bench-trajectory-digest.mts` (`CLOSE`/`PARTIAL`/`LOST` + derailment turn & `file:line`)
 evidence before seating a recall council or re-running waves.
 
 ## Step 1 — `$0` gate (`<2s`)
