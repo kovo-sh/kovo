@@ -6,7 +6,7 @@
  *   - `merge-queue-daemon --status` (collectSilentFailures) reports POST_MERGE_REVIEW_BLIND for >= 3 consecutive
  *     errors or an auth_missing error newer than the latest review_done, and clears after a later review_done;
  *   - `check-post-merge-review.mts --replay-errors` (real process) re-runs only ranges whose latest outcome is an
- *     error, resolving branch shas from the merge-train queue, and refuses to replay without Claude auth;
+ *     error, resolving branch shas from the merge-train queue, and replays without probing local Claude auth;
  *   - a review child killed with the consumer's cgroup (started, no outcome, no live log past its backstop) is
  *     ledgered once as `review_error { errorClass: 'review_orphaned' }` by the first reader; the child is spawned in
  *     its own `systemd-run --user --scope` unit when user systemd is usable, else as a plain detached child.
@@ -27,6 +27,7 @@ import {
 } from '../scripts/lib/merge-queue-silent-failures.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import * as pmr from '../scripts/lib/post-merge-review.mts'
+import { claudeAuthWarning } from '../scripts/lib/dispatch-claude-auth.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
@@ -168,11 +169,7 @@ describe('post-merge review: typed auth_missing errors', () => {
       if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|KOVO_OPUS_REVIEW_CMD$)/.test(k))
         delete process.env[k]
     Object.assign(process.env, { HOME: home, KOVO_POOL_OFF: '1' })
-    assert.notEqual(
-      pmr.reviewerAuthWarning(process.env),
-      null,
-      'fixture env has no local credential',
-    )
+    assert.notEqual(claudeAuthWarning(process.env), null, 'fixture env has no local credential')
     const spawned: string[][] = []
     const out = pmr.startPostMergeReview(env.range, {
       spawnChild: ((_c: string, args: string[]) => {
@@ -345,12 +342,24 @@ describe('check-post-merge-review --replay-errors', () => {
     ]
     const home = mkdtempSync(join(tmpdir(), 'kovo-pmr-replay-home-'))
     t.after(() => rmSync(home, { recursive: true, force: true }))
-    const refused = spawnSync(process.execPath, args, {
+    // No local login (the coordinator by design) and no pool node: the child still spawns and the reviewer's own
+    // outcome re-ledgers auth_missing (a remote pool node would have reviewed it).
+    const before = records(env.stateDir).length
+    const noLogin = spawnSync(process.execPath, [...args, '--concurrency', '1'], {
       encoding: 'utf8',
       env: cleanEnv({ HOME: home }),
+      timeout: 20_000,
     })
-    assert.equal(refused.status, 1, refused.stderr)
-    assert.match(refused.stderr, /POST_MERGE_REVIEW_AUTH_MISSING replay refused/)
+    assert.equal(noLogin.status, 1, noLogin.stderr)
+    assert.doesNotMatch(noLogin.stderr, /replay refused/)
+    assert.match(noLogin.stdout, new RegExp(`REPLAY ${ctx.reviewId} .* -> error auth_missing`))
+    assert.deepEqual(
+      records(env.stateDir)
+        .slice(before)
+        .map(r => [r.kind, 'errorClass' in r ? r.errorClass : null]),
+      [['review_error', 'auth_missing']],
+      'the review child ran and ledgered its own outcome',
+    )
     const dry = spawnSync(process.execPath, [...args, '--dry-run'], {
       encoding: 'utf8',
       env: cleanEnv({ HOME: home }),

@@ -37,7 +37,7 @@
  *        reachable (DEGRADED_ASYNC + `authMissing`, still printed and queued).
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -123,8 +123,8 @@ export const MAX_PROMPT_DIFF_STAT_BYTES = 6 * 1024
 /** Raw (non-`stream-json`) reviewer stdout ceiling; stream frames are parsed incrementally and never buffered. */
 export const MAX_REVIEW_STDOUT_BYTES = 4 << 20
 export const MIN_OVERRIDE_REASON_CHARS = 8
-const QUEUE_LOCK_WAIT_MS = 2_000
-const QUEUE_LOCK_STALE_MS = 30_000
+/** flock(1) wait on `<queue>.lock`; past it the write is refused (never unlocked). Holders only do a short RMW. */
+const QUEUE_LOCK_WAIT_SEC = 10
 
 export const USAGE = `Usage: node scripts/opus-diff-review.mjs --base <sha> [--head HEAD] [--cwd <dir>]
          [--timeout-sec ${DEFAULT_TIMEOUT_SEC}] [--stall-sec ${DEFAULT_STALL_SEC}] [--queue-file <path>] [--json] [--local]
@@ -174,20 +174,22 @@ export function touchesKernelManifest(cwd, base, head = 'HEAD') {
 const OVERRIDE_RE = /^\s*Review-override:\s+(R[1-8])\s+(.+?)\s*$/i
 const PLACEHOLDER_REASON_RE = /^(<[^>]*>|tbd|todo|n\/a|none|placeholder|reason)\.?$/i
 
-/** `Review-override: R<n> <reason>` trailers across base..head (invalid / placeholder reasons are rejected). */
+/**
+ * `Review-override: R<n> <reason>` trailers across base..head (invalid / placeholder reasons are rejected), each scoped
+ * to the `files` its own commit changed: one branch's override never covers another branch's finding of the same rule.
+ */
 export function parseOverrides(cwd, base, head = 'HEAD') {
-  const log = git(cwd, ['log', '--format=%H%x1f%B%x1e', `${base}..${head}`])
+  const log = git(cwd, ['log', '--no-renames', '--name-only', '--format=%x1e%H%x1f%B%x1f', `${base}..${head}`])
   const overrides = []
   const rejected = []
-  for (const rec of log.split('\x1e')) {
-    const [sha, body = ''] = rec.replace(/^\n/, '').split('\x1f')
+  for (const rec of log.split('\x1e').slice(1)) {
+    const [sha, body = '', names = ''] = rec.split('\x1f')
+    const files = names.split('\n').map((f) => f.trim()).filter(Boolean)
     for (const line of body.split('\n')) {
       const m = OVERRIDE_RE.exec(line)
       if (!m) continue
-      const ruleId = m[1].toUpperCase()
-      const reason = m[2].trim()
-      if (reason.length < MIN_OVERRIDE_REASON_CHARS || PLACEHOLDER_REASON_RE.test(reason)) rejected.push({ ruleId, reason, commit: sha.trim() })
-      else overrides.push({ ruleId, reason, commit: sha.trim() })
+      const o = { ruleId: m[1].toUpperCase(), reason: m[2].trim(), commit: sha.trim(), files }
+      ;(o.reason.length < MIN_OVERRIDE_REASON_CHARS || PLACEHOLDER_REASON_RE.test(o.reason) ? rejected : overrides).push(o)
     }
   }
   return { overrides, rejected }
@@ -374,18 +376,19 @@ export function mergeShardFindings(findingLists) {
   return out
 }
 
-/** Downgrade overridden rule findings; BLOCK iff an un-overridden P0 remains. */
+/** Downgrade findings an override covers (same rule AND a file its commit changed); BLOCK iff an un-overridden P0 remains. */
 export function applyOverrides(findings, overrides) {
-  const ruled = new Map(overrides.map((o) => [o.ruleId, o]))
-  const out = findings.map((f) => (ruled.has(f.ruleId) ? { ...f, overridden: true, overrideReason: ruled.get(f.ruleId).reason } : { ...f, overridden: false }))
+  const out = findings.map((f) => {
+    const o = overrides.find((x) => x.ruleId === f.ruleId && x.files.includes(String(f.file ?? '').replace(/^\.\//, '')))
+    return o ? { ...f, overridden: true, overrideReason: o.reason, overrideCommit: o.commit } : { ...f, overridden: false }
+  })
   const blocking = out.filter((f) => f.severity === 'P0' && !f.overridden)
   return { verdict: blocking.length ? 'BLOCK' : 'PASS', findings: out, blocking }
 }
 
-function sleepMs(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
-
 /** A review queue file that is not JSON / not a queue object: callers must refuse to overwrite it. */
 export class ReviewQueueFormatError extends Error {}
+export class ReviewQueueLockError extends Error {} // lock busy past QUEUE_LOCK_WAIT_SEC / flock failed: write refused
 
 /**
  * Normalize any on-disk review-queue value to the canonical `{ version: 1, entries, waves }` shape shared by
@@ -412,22 +415,20 @@ export function readReviewQueue(queueFile) {
   return normalizeReviewQueue(value)
 }
 
+/** Exclusive flock(1) on `lock` held by the returned fd: the kernel releases it on close/death (no stale-lock steal). */
 function acquireQueueLock(lock) {
-  const deadline = Date.now() + QUEUE_LOCK_WAIT_MS
-  for (;;) {
-    try { return openSync(lock, 'wx') } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-      try { if (Date.now() - statSync(lock).mtimeMs > QUEUE_LOCK_STALE_MS) rmSync(lock, { force: true }) } catch { /* lock released concurrently; retry */ }
-      if (Date.now() > deadline) { process.stderr.write(`review-queue: lock busy (${lock}); writing unlocked\n`); return -1 }
-      sleepMs(25)
-    }
-  }
+  const fd = openSync(lock, 'a')
+  const r = spawnSync('flock', ['-w', `${QUEUE_LOCK_WAIT_SEC}`, '-E', '75', '3'], { stdio: ['ignore', 'ignore', 'pipe', fd] })
+  if (r.status === 0) return fd
+  closeSync(fd)
+  const why = r.status === 75 ? `busy for ${QUEUE_LOCK_WAIT_SEC}s` : `flock failed: ${r.error?.message ?? String(r.stderr).trim()}`
+  throw new ReviewQueueLockError(`lock ${lock} ${why}`)
 }
 
 /**
- * The ONE read-modify-write path for the shared review queue: short O_EXCL lock, read + normalize (preserving
+ * The ONE read-modify-write path for the shared review queue: short flock, read + normalize (preserving
  * BOTH `entries` and `waves`), `mutate(queue)` in place, bound history (QUEUE_MAX_ENTRIES / QUEUE_MAX_WAVES),
- * atomic rename. Throws ReviewQueueFormatError (file untouched) when the existing file is corrupt.
+ * atomic rename. Throws ReviewQueueFormatError / ReviewQueueLockError (file untouched): corrupt file / lock busy.
  */
 export function updateReviewQueue(queueFile, mutate) {
   mkdirSync(dirname(queueFile), { recursive: true, mode: 0o700 })
@@ -441,7 +442,7 @@ export function updateReviewQueue(queueFile, mutate) {
     writeFileAtomic(queueFile, `${JSON.stringify(queue, null, 2)}\n`)
     return queue
   } finally {
-    if (fd >= 0) { closeSync(fd); rmSync(lock, { force: true }) }
+    closeSync(fd) // keep the lock inode: unlinking it would let a waiter on the old inode and a new opener both hold it
   }
 }
 
@@ -454,8 +455,10 @@ export function appendQueue(queueFile, entries) {
   try {
     return updateReviewQueue(queueFile, (q) => { q.entries.push(...entries) })
   } catch (err) {
-    if (!(err instanceof ReviewQueueFormatError)) throw err
-    process.stderr.write(`opus-diff-review: review queue ${queueFile} is not a valid queue file (${err.message}); refusing to overwrite, ${entries.length} audit entr${entries.length === 1 ? 'y' : 'ies'} not recorded\n`)
+    if (!(err instanceof ReviewQueueFormatError) && !(err instanceof ReviewQueueLockError)) throw err
+    const why = err instanceof ReviewQueueLockError ? err.message : `is not a valid queue file (${err.message})`
+    const msg = `review queue ${queueFile} ${why}; refusing to overwrite`
+    process.stderr.write(`opus-diff-review: ${msg}, ${entries.length} audit entr${entries.length === 1 ? 'y' : 'ies'} not recorded\n`)
     return null
   }
 }
@@ -475,7 +478,7 @@ export function claudeReviewArgs() {
 const liveReviewerGroups = new Set()
 /** Grace between SIGTERM and SIGKILL for reviewer groups (CLI) and for merge-batch's review-driver backstop. */
 const REVIEWER_KILL_GRACE_MS = 2_000
-const DRIVER_KILL_GRACE_MS = REVIEWER_KILL_GRACE_MS + 3_000
+export const DRIVER_KILL_GRACE_MS = REVIEWER_KILL_GRACE_MS + 3_000
 
 function signalGroup(pid, signal) {
   try { process.kill(-pid, signal) } catch (err) { if (err?.code !== 'ESRCH') throw err }
@@ -483,21 +486,21 @@ function signalGroup(pid, signal) {
 
 /**
  * Spawn `node <args>` (the review driver) as its own process group. On `backstopMs` the whole group gets SIGTERM,
- * then SIGKILL after `graceMs`; resolves `{ code, out, reason? }` only once the child has CLOSED, so the caller may
- * delete the driver's worktree afterwards.
+ * then SIGKILL after `graceMs` (an aborted `signal` does the same at once); resolves `{ code, out, reason? }` only
+ * once the child has CLOSED, so the caller may delete the driver's worktree afterwards.
  */
-export function runReviewDriver(args, { cwd, env, backstopMs, graceMs = DRIVER_KILL_GRACE_MS }) {
+export function runReviewDriver(args, { cwd, env, backstopMs, signal = null, graceMs = DRIVER_KILL_GRACE_MS }) {
   return new Promise((done) => {
     let out = ''
     let reason = ''
     let killTimer = null
     const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'inherit'], detached: true })
-    const guard = setTimeout(() => {
-      reason = 'review process exceeded its timeout grace'
-      signalGroup(child.pid, 'SIGTERM')
-      killTimer = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), graceMs)
-    }, backstopMs)
-    const settle = (r) => { clearTimeout(guard); clearTimeout(killTimer); done(r) }
+    const stop = (why) => { if (reason || !child.pid) return; reason = why; signalGroup(child.pid, 'SIGTERM')
+      killTimer = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), graceMs) }
+    const guard = setTimeout(() => stop('review process exceeded its timeout grace'), backstopMs)
+    const onAbort = () => stop(String(signal.reason ?? 'review driver aborted'))
+    if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true })
+    const settle = (r) => { clearTimeout(guard); clearTimeout(killTimer); signal?.removeEventListener('abort', onAbort); done(r) }
     child.stdout.on('data', (c) => { out += c })
     child.on('error', (err) => settle({ code: null, out: '', reason: `spawn-error: ${err.code || err.message}` }))
     child.on('close', (code) => settle(reason ? { code: null, out: '', reason } : { code, out }))
@@ -694,7 +697,7 @@ export async function runReview({
       return done({ verdict: 'DEGRADED_ASYNC', reason, ...(authMissing ? { authMissing } : {}), findings: [], overrides, ...stats })
     }
     const applied = applyOverrides(mergeShardFindings(ok.map((r) => r.parsed.findings)), overrides)
-    const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overridden && f.ruleId === o.ruleId))
+    const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overrideCommit === o.commit && f.ruleId === o.ruleId))
     appendQueue(queueFile, [
       ...degradedEntries,
       ...applied.findings.filter((f) => f.severity === 'P1' && !f.overridden).map((f) => ({ type: 'P1_FINDING', base: baseSha, head: headSha, ...f, ts })),
