@@ -96,6 +96,17 @@
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
+    "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+    "src/server/runtime/lab/oss-onboarder.ts::checkLabFsSentinels",
+    "src/server/runtime/lab/oss-onboarder.ts::onboardOssTarget",
+    "src/server/runtime/lab/oss-onboarder.ts::planOssLabPhases",
+    "src/server/runtime/lab/oss-target-catalog.ts::appendOssFactoryLedgerEntry",
+    "src/server/runtime/lab/oss-target-catalog.ts::assertOssFactoryPolicy",
+    "src/server/runtime/lab/oss-target-catalog.ts::defaultOssFactoryLedgerPath",
+    "src/server/runtime/lab/oss-target-catalog.ts::loadOssCohortManifest",
+    "src/server/runtime/lab/oss-target-catalog.ts::loadOssFactoryLedger",
+    "src/server/runtime/lab/oss-target-catalog.ts::ossFactoryLedgerKey",
+    "src/server/runtime/lab/oss-target-catalog.ts::planOssCohort",
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
@@ -395,6 +406,72 @@
       "owner": "c47-mwpi-w0-s1",
       "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
       "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-onboarder.ts::checkLabFsSentinels",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-onboarder.ts::onboardOssTarget",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-onboarder.ts::planOssLabPhases",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::appendOssFactoryLedgerEntry",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::assertOssFactoryPolicy",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::defaultOssFactoryLedgerPath",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::loadOssCohortManifest",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::loadOssFactoryLedger",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::ossFactoryLedgerKey",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/lab/oss-target-catalog.ts::planOssCohort",
+      "owner": "r3s-20-del-oss-dead",
+      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
