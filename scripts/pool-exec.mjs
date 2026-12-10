@@ -24,7 +24,6 @@
  * Zero dependencies.
  */
 
-import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,8 +36,8 @@ import {
   MIN_HEADROOM,
   PRELUDE_POOL_ENV,
   PoolConfigError,
+  REMOTE_RESCUE_KIT,
   REMOTE_UNREACHABLE_EXIT_CODE,
-  SSH_KILL_GRACE_MS,
   USAGE_EXIT_CODE,
   WAIT_EXIT_CODE,
   buildRemotePreflightScript,
@@ -48,12 +47,13 @@ import {
   probePool,
   remotePathExpr,
   resolveProfile,
-  shellQuote,
   sshExec,
   validateRemoteRepoDir,
   validateSha,
 } from './pool-scheduler.mjs'
 import { remotePrelude, resolveRemoteTarget } from './lib/kovo-paths.mts'
+import { REMOTE_WORKTREE_DEPS_LINES, REMOTE_WORKTREE_TEARDOWN_LINES, execFilePromise, remoteProcessGroupRunLines } from './lib/pool-remote-run.mts'
+import { removeRemoteTmp, shellQuote, spawnStreamingPromise as spawnStreaming, sshConnectArgs, sshRemoteRescue } from './lib/pool-remote-run.mts'
 import {
   DEFAULT_LEASE_TTL_SEC,
   acquireLease,
@@ -85,38 +85,6 @@ Runs <command...> transparently on the highest-headroom compute pool node via a 
 --oss-mirror: hydrate $HOME/.cache/kovo/oss-mirrors/<slug>/<sha> on the placed node (read-only, shared) and
   export it to the command as ${MIRROR_ENV}.
 `
-
-function execFilePromise(cmd, args, { cwd, env, timeoutMs, maxBuffer = 32 * 1024 * 1024 } = {}) {
-  return new Promise((res) => {
-    execFile(cmd, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer }, (err, stdout, stderr) => {
-      if (!err) {
-        res({ code: 0, stdout: stdout ?? '', stderr: stderr ?? '' })
-        return
-      }
-      const code = typeof err.code === 'number' ? err.code : null
-      res({ code, stdout: stdout ?? '', stderr: stderr ?? '', error: err.killed ? 'timeout' : String(err.code ?? err.message) })
-    })
-  })
-}
-
-function spawnStreaming(cmd, args, { cwd, env, stdout = process.stdout, stderr = process.stderr } = {}) {
-  return new Promise((res) => {
-    let child
-    try {
-      child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
-    } catch (err) {
-      res({ code: null, error: err?.code ?? 'spawn_failed' })
-      return
-    }
-    child.stdout?.on('data', (chunk) => stdout?.write?.(chunk))
-    child.stderr?.on('data', (chunk) => stderr?.write?.(chunk))
-    child.on('error', (err) => res({ code: null, error: err?.code ?? 'spawn_failed' }))
-    child.on('close', (code, sig) => {
-      const exitCode = typeof code === 'number' ? code : 128 + (sig === 'SIGKILL' ? 9 : sig === 'SIGINT' ? 2 : 15)
-      res({ code: exitCode, error: exitCode === 0 ? undefined : `exit_${exitCode}` })
-    })
-  })
-}
 
 /** Re-throw artifact / mirror spec errors as usage errors (exit 2). */
 function specOrUsage(parse) {
@@ -290,8 +258,7 @@ export function buildRemoteExecScript({
     `SHA=${shellQuote(validSha)}`,
     'cleanup() {',
     '  rc=$?',
-    '  git -C "$REMOTE_REPO" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT" >/dev/null 2>&1 || true',
-    '  git -C "$REMOTE_REPO" worktree prune >/dev/null 2>&1 || true',
+    ...REMOTE_WORKTREE_TEARDOWN_LINES,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     // Staged artifacts outlive the worktree; pool-exec removes $REMOTE_TMP after verifying their SHA-256.
     `  ${artifacts.length ? ':' : 'rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true'}`,
@@ -306,12 +273,7 @@ export function buildRemoteExecScript({
   }
   lines.push(
     'git -C "$REMOTE_REPO" worktree add --quiet --detach "$WT" "$SHA"',
-    // Self-heal: a nested `<dep>/node_modules` symlink is always poison (a past `ln -s` into an existing link dir
-    // created it; it loops/dangles and ELOOPs recursive walkers). `-sfnT` never descends into an existing dst.
-    'for d in "$REMOTE_REPO/node_modules" "$REMOTE_REPO/worker/node_modules"; do' +
-      ' if [ -L "$d/node_modules" ]; then rm -f "$d/node_modules"; fi; done',
-    'if [ -e "$REMOTE_REPO/node_modules" ] && [ ! -e "$WT/node_modules" ] && [ ! -L "$WT/node_modules" ]; then ln -sfnT "$REMOTE_REPO/node_modules" "$WT/node_modules"; fi',
-    'if [ -e "$REMOTE_REPO/worker/node_modules" ] && [ -d "$WT/worker" ] && [ ! -e "$WT/worker/node_modules" ] && [ ! -L "$WT/worker/node_modules" ]; then ln -sfnT "$REMOTE_REPO/worker/node_modules" "$WT/worker/node_modules"; fi',
+    ...REMOTE_WORKTREE_DEPS_LINES,
   )
   if (hasDirtyPatch) {
     lines.push('git -C "$WT" apply --binary --whitespace=nowarn "$REMOTE_TMP/dirty.patch"')
@@ -326,9 +288,8 @@ export function buildRemoteExecScript({
     'export KOVO_REMOTE_TMP="$REMOTE_TMP"',
     ...envExports,
     'cd "$WT"',
-    'set +e',
-    `bash -c ${shellQuote(commandShell)}`,
-    'cmd_rc=$?',
+    // Own process group + CMD_PID file: a cancelled pool-exec SIGTERMs this group over ssh (REMOTE_RESCUE_KIT).
+    ...remoteProcessGroupRunLines(commandShell, REMOTE_RESCUE_KIT.cmdPidLine),
     ...buildArtifactStageScript(artifacts),
     'exit "$cmd_rc"',
   )
@@ -368,8 +329,6 @@ async function shipBundleIfNeeded({
   runId,
   localTmp,
   connectSec,
-  sshTimeoutMs,
-  sshBin,
   scpBin,
   execCmd,
   env,
@@ -400,14 +359,7 @@ async function shipBundleIfNeeded({
       ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', bundlePath, `${host}:${preflight.remoteTmp}/in.bundle`],
       { env },
     )
-    if (scpRes.code !== 0) {
-      await execCmd(
-        sshBin,
-        ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(preflight.remoteTmp)}`],
-        { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS },
-      )
-      return { error: 'scp_failed', detail: scpRes.stderr || scpRes.error }
-    }
+    if (scpRes.code !== 0) return { error: 'scp_failed', detail: scpRes.stderr || scpRes.error }
     return { hasBundle: true, bundleMode: prereq ? 'incremental' : 'full' }
   } finally {
     if (refCreated) {
@@ -462,21 +414,21 @@ async function runRemoteCommand({
   const runId = deps.runId ?? `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
   const localTmp = mkdtempSync(join(tmpdir(), 'kovo-pool-exec-'))
   const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
+  const sshIo = { host, sshTimeoutMs, sshBin, execCmd, env }
+  const say = (l) => stderr?.write?.(`${l}\n`)
+  // Cancelling pool-exec (SIGTERM / SIGINT on deps.signalTarget) SIGTERMs the remote command's process group, so the
+  // remote `bash -c`, its worktree and $REMOTE_TMP never outlive the released lease.
+  const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, { ...sshIo, say, graceMs: deps.rescueGraceMs })
+  const unlisten = rescue.listen(deps.signalTarget)
+  let cleanRemoteTmp = true // owned locally until the exec script (and its EXIT trap) launches
+  const scpTo = async (localPath, remoteName) => {
+    const dest = `${host}:${preflight.remoteTmp}/${remoteName}`
+    const r = await execCmd(scpBin, ['-q', ...sshConnectArgs(sshTimeoutMs), '--', localPath, dest], { env })
+    if (r.code === 0) return null
+    return { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, fallbackLocal: true, reason: 'scp_failed', error: r.stderr || r.error }
+  }
   try {
-    const shipped = await shipBundleIfNeeded({
-      host,
-      repoDir,
-      sha: headSha,
-      preflight,
-      runId,
-      localTmp,
-      connectSec,
-      sshTimeoutMs,
-      sshBin,
-      scpBin,
-      execCmd,
-      env,
-    })
+    const shipped = await shipBundleIfNeeded({ host, repoDir, sha: headSha, preflight, runId, localTmp, connectSec, scpBin, execCmd, env })
     if (shipped.error) {
       return {
         ok: false,
@@ -494,37 +446,15 @@ async function runRemoteCommand({
         return { ok: false, exitCode: 1, fallbackLocal: false, reason: 'dirty_patch_failed', error: dirty.error }
       }
       if (dirty.hasPatch && dirty.patchPath) {
-        const scpPatch = await execCmd(
-          scpBin,
-          ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', dirty.patchPath, `${host}:${preflight.remoteTmp}/dirty.patch`],
-          { env },
-        )
-        if (scpPatch.code !== 0) {
-          await execCmd(
-            sshBin,
-            ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(preflight.remoteTmp)}`],
-            { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS },
-          )
-          return { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, fallbackLocal: true, reason: 'scp_failed', error: scpPatch.stderr || scpPatch.error }
-        }
+        const failed = await scpTo(dirty.patchPath, 'dirty.patch')
+        if (failed) return failed
         hasDirtyPatch = true
       }
     }
 
     for (const ef of extraFiles) {
-      const scpExtra = await execCmd(
-        scpBin,
-        ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', ef.localPath, `${host}:${preflight.remoteTmp}/${ef.remoteName}`],
-        { env },
-      )
-      if (scpExtra.code !== 0) {
-        await execCmd(
-          sshBin,
-          ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, `rm -rf ${shellQuote(preflight.remoteTmp)}`],
-          { env, timeoutMs: sshTimeoutMs + SSH_KILL_GRACE_MS },
-        )
-        return { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, fallbackLocal: true, reason: 'scp_failed', error: scpExtra.stderr || scpExtra.error }
-      }
+      const failed = await scpTo(ef.localPath, ef.remoteName)
+      if (failed) return failed
     }
 
     const commandShell = formatCommandForShell(commandArgs)
@@ -549,20 +479,33 @@ async function runRemoteCommand({
       mirror,
       layout: target.layout,
     })
-    const runRes = await streamCmd(
-      sshBin,
-      ['-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--', host, script],
-      { env, stdout, stderr },
-    )
+    if (rescue.signal) {
+      const exitCode = REMOTE_RESCUE_KIT.exitCode(0, rescue.signal, REMOTE_UNREACHABLE_EXIT_CODE)
+      return { ok: false, exitCode, fallbackLocal: false, reason: 'cancelled', error: rescue.signal }
+    }
+    cleanRemoteTmp = false
+    const runRes = await streamCmd(sshBin, [...sshConnectArgs(sshTimeoutMs), '--', host, script], {
+      env,
+      stdout,
+      stderr,
+      // Own process group under a signal target: a caller's group SIGTERM reaches only us, never the stream.
+      detached: Boolean(deps.signalTarget),
+      onSpawn: (child) => rescue.attach(child, preflight.remoteTmp),
+    }).finally(() => rescue.settle())
     const pullDeps = { sshProbe, execCmd, scpBin, sshTimeoutMs, env }
     const pulled = artifacts.length
       ? await pullRemoteArtifacts({ host, remoteTmp: preflight.remoteTmp, artifacts, connectSec }, pullDeps)
       : null
-    const folded = artifactExit(typeof runRes.code === 'number' ? runRes.code : 1, pulled)
+    // A rescued (cancelled) run never reports success, even when the remote group exited 0 on SIGTERM.
+    const runCode = rescue.signal
+      ? REMOTE_RESCUE_KIT.exitCode(runRes.code, rescue.signal, REMOTE_UNREACHABLE_EXIT_CODE)
+      : typeof runRes.code === 'number' ? runRes.code : 1
+    const folded = artifactExit(runCode, pulled)
     const exitCode = folded.exitCode
     return {
       ...(pulled ? { artifacts: pulled } : {}),
       ...(folded.reason ? { reason: folded.reason } : {}),
+      ...(rescue.signal ? { reason: 'cancelled' } : {}),
       ok: exitCode === 0,
       exitCode,
       node: nodeName ?? host,
@@ -572,9 +515,11 @@ async function runRemoteCommand({
       bundleMode: shipped.bundleMode,
       dirtyPatch: hasDirtyPatch,
       fallbackLocal: false,
-      ...(exitCode === 0 ? {} : { error: runRes.error }),
+      ...(exitCode === 0 ? {} : { error: runRes.error ?? rescue.signal }),
     }
   } finally {
+    unlisten()
+    if (cleanRemoteTmp) await removeRemoteTmp({ ...sshIo, remoteTmp: preflight.remoteTmp })
     rmSync(localTmp, { recursive: true, force: true })
   }
 }
@@ -1049,6 +994,7 @@ async function main() {
   }
   const res = await runPoolExec(
     {
+      deps: { signalTarget: process }, // SIGTERM / SIGINT -> remote process-group rescue, then lease release
       job: opts.job,
       repoDir: opts.repoDir,
       remoteRepoDir: opts.remoteRepoDir,

@@ -1,59 +1,20 @@
-#!/usr/bin/env node
 /**
- * remote-sharded-gate: K-node parallel sharded fast gate for `scripts/worker-gate.sh`.
- *
- * Invoked by `worker-gate.sh --sharded-nodes` / `KOVO_GATE_SHARD_NODES=2` (never directly by a shard
- * child: `KOVO_GATE_SHARD_CHILD=1` stops recursion). When the resolved gate scope is FULL and >= 2
- * online pool nodes keep >= MIN_HEADROOM, it shards across ALL K such ready nodes (`1/K .. K/K`, so K
- * tracks the pool as nodes join/leave; headless first; the local node runs shard 1 whenever it is
- * picked, so trailer/contract checks see the authoritative refs). It:
- *   1. takes the authoritative fast-test inventory (`run-fast-tests.sh --check-only --json --shard k/N`)
- *      and proves the N shard lists are an exact disjoint cover of `--shard 1/1` (fail-closed);
- *   2. runs `worker-gate.sh --shard 1/N` (static checks + tsc + unwired + prod-deps + fast shard 1) on
- *      node A and `worker-gate.sh --shard k/N` (fast shard k only) on the other nodes IN PARALLEL over
- *      `pool-exec.mjs` (secret-free git bundle + dirty patch; remote build/ symlinked only when its
- *      `.kovo-build-sha` stamp has no UI/SSR build-input drift);
- *   3. aggregates fail-closed: every shard must exit 0, print `worker-gate: PASS`, carry its shard
- *      marker, and run exactly its planned file count with 0 unlisted failures / 0 stale quarantine.
- * Anything else (CI, narrow/graph scope, < 2 eligible nodes, inventory error) falls back transparently
- * to the single-node gate. Every planned test file runs exactly once; no check is skipped.
- *
- * Usage: node scripts/lib/remote-sharded-gate.mjs [worker-gate args]
+ * remote-sharded-gate: pure sharding primitives behind the merge-gate K-node sharded remote gate
+ * (`remote-sharded-gate.mts`, the one sharded-gate transport):
+ *   - `planGateShards`: the authoritative fast-test inventory (`run-fast-tests.sh --check-only --json --shard k/N`)
+ *     for 1/1 and every k/N shard, with `verifyExactCover` proving the shard lists an exact disjoint cover;
+ *   - `aggregateGateShards` / `parseGateShardOutput`: fail-closed per-shard verdict / marker / file-count merge
+ *     (every shard must exit 0, print `worker-gate: PASS`, carry its shard marker and run exactly its planned
+ *     file count with 0 unlisted failures / 0 stale quarantine).
  */
-import { spawn, spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { probeRemoteNodeModules, runPoolExec } from '../pool-exec.mjs'
-import {
-  BUILD_SHA_STAMP,
-  MIN_HEADROOM,
-  REMOTE_UNREACHABLE_EXIT_CODE,
-  computeHeadroom,
-  loadPoolConfig,
-  probePool,
-  shellQuote,
-} from '../pool-scheduler.mjs'
-import { UI_BUILD_INPUT_RE_SRC } from '../sync-remote-main.mjs'
+import { spawnSync } from 'node:child_process'
 
-/** Sharding needs >= 2 nodes; fewer falls back to the single-node gate. */
-const GATE_SHARD_MIN = 2
-export const SHARD_CHILD_ENV = 'KOVO_GATE_SHARD_CHILD'
-const SHA_RE = /^[0-9a-f]{40}$/
-const SHARD_SPEC_RE = /^([1-9][0-9]*)\/([1-9][0-9]*)$/
 const VERDICT_RE = /^worker-gate: (PASS|FAIL) \(\d+s\)\s*$/gm
 const SHARD_MARK_RE = /^worker-gate shard: ([1-9][0-9]*\/[1-9][0-9]*)\b/m
 const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/m
 const SUMMARY_RE =
   /Fast-test summary[^:\n]*: (\d+)\/(\d+) files passed, (\d+) failed \((\d+)\/(\d+) cases passed, (\d+) unlisted fail, (\d+) quarantined fail/g
 const STALE_RE = /^Stale quarantine entries \((\d+)/gm
-
-/** Parse `k/N` (1 <= k <= N); throws on anything else. */
-export function parseShardSpec(spec) {
-  const m = SHARD_SPEC_RE.exec(String(spec ?? '').trim())
-  if (!m || Number(m[1]) > Number(m[2]))
-    throw new Error(`invalid shard spec '${spec}' (expected k/N, 1<=k<=N)`)
-  return { index: Number(m[1]), total: Number(m[2]) }
-}
 
 /** Exact disjoint cover check: union(shards) == all and every file lands in exactly one shard. */
 export function verifyExactCover(allFiles, shardLists) {
@@ -70,44 +31,6 @@ export function verifyExactCover(allFiles, shardLists) {
   return { ok, total: all.size, missing, duplicated, extraneous }
 }
 
-/**
- * Pick shard nodes: online, headroom >= minHeadroom, headless before interactive, then by headroom.
- * Default (`want` unset) takes EVERY eligible ready node (K = all of them) and succeeds when K >= 2;
- * an explicit `want` takes exactly that many (fails when fewer qualify). A remote whose checkout
- * lacks node_modules is skipped (`remoteReady`). The local node,
- * when picked, is moved first so it owns shard 1 (static + trailer checks need local refs).
- */
-export async function selectShardNodes(
-  nodes,
-  { want, minHeadroom = MIN_HEADROOM, remoteReady = async () => true } = {},
-) {
-  if (want !== undefined && !(Number.isInteger(want) && want >= GATE_SHARD_MIN))
-    throw new Error(`invalid shard node count '${want}' (expected an integer >= ${GATE_SHARD_MIN})`)
-  const need = want ?? GATE_SHARD_MIN
-  const ratio = n => Number(n.headroom?.effectiveFreeRatio ?? -1)
-  const eligible = (nodes ?? [])
-    .filter(n => n?.online && n.headroom && ratio(n) >= minHeadroom)
-    .sort(
-      (a, b) =>
-        Number(Boolean(a.interactive)) - Number(Boolean(b.interactive)) ||
-        ratio(b) - ratio(a) ||
-        String(a.name).localeCompare(String(b.name)),
-    )
-  const picked = []
-  const skipped = []
-  for (const n of eligible) {
-    if (want !== undefined && picked.length >= want) break
-    if (n.local || (await remoteReady(n))) picked.push(n)
-    else skipped.push(n.name)
-  }
-  if (picked.length < need) {
-    const why = `${picked.length} eligible node(s) with >= ${minHeadroom} headroom (need ${need})`
-    return { ok: false, reason: skipped.length ? `${why}; not ready: ${skipped.join(', ')}` : why }
-  }
-  const primary = picked.find(n => n.local) ?? picked[0]
-  return { ok: true, nodes: [primary, ...picked.filter(n => n !== primary)] }
-}
-
 function runCapture(cmd, args, { cwd, env }) {
   const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   return {
@@ -118,12 +41,7 @@ function runCapture(cmd, args, { cwd, env }) {
 }
 
 /** Authoritative inventory (+ quarantine/orphan validation) for 1/1 and every k/total shard. */
-export function planGateShards({
-  root,
-  total = GATE_SHARD_MIN,
-  env = process.env,
-  exec = runCapture,
-}) {
+export function planGateShards({ root, total, env = process.env, exec = runCapture }) {
   const inventory = spec => {
     const args = ['scripts/run-fast-tests.sh', '--check-only', '--json', '--shard', spec]
     const r = exec('bash', [...args, '--quarantine', 'tests/QUARANTINE.json'], { cwd: root, env })
@@ -226,219 +144,4 @@ export function aggregateGateShards(results, { expected }) {
     if (!results.some(r => r.shard === spec)) errors.push(`shard ${spec}: no result`)
   }
   return { ok: errors.length === 0, errors, totals, shards }
-}
-
-/**
- * Remote shard command: symlink the remote checkout's build/ only when its stamp commit exists and
- * neither tracked drift nor untracked files since it touch a UI/SSR build input; else worker-gate prebuilds.
- */
-export function shardCommand(spec, { remote }) {
-  const gate = `bash scripts/worker-gate.sh --shard ${spec}`
-  if (!remote) return ['bash', 'scripts/worker-gate.sh', '--shard', spec]
-  const reuse = [
-    'R="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"',
-    `S="$(head -n1 "$R/${BUILD_SHA_STAMP}" 2>/dev/null | tr -d '[:space:]')"`,
-    'if [ ! -e build ] && [ ! -L build ] && [ -f "$R/build/server/server.js" ] && [ -d "$R/build/client" ]' +
-      ' && [ -n "$S" ] && git cat-file -e "$S^{commit}" 2>/dev/null' +
-      ` && ! { git diff --name-only "$S" --; git ls-files --others --exclude-standard; }` +
-      ` | grep -Eq ${shellQuote(UI_BUILD_INPUT_RE_SRC)}; then ln -s "$R/build" build; fi`,
-  ]
-  return [`${reuse.join('; ')}; ${gate}`]
-}
-
-function captureSink() {
-  const chunks = []
-  return { write: c => (chunks.push(String(c)), true), text: () => chunks.join('') }
-}
-
-function spawnLocalCapture(cmd, args, { cwd, env }) {
-  return new Promise(done => {
-    const sink = captureSink()
-    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
-    child.stdout.on('data', c => sink.write(c))
-    child.stderr.on('data', c => sink.write(c))
-    child.on('error', err =>
-      done({ code: 127, output: `${sink.text()}\nspawn failed: ${err?.code ?? err}` }),
-    )
-    child.on('close', code =>
-      done({ code: typeof code === 'number' ? code : 1, output: sink.text() }),
-    )
-  })
-}
-
-function gitSha(root, ref, env) {
-  const r = spawnSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-  })
-  const sha = String(r.stdout ?? '').trim()
-  return r.status === 0 && SHA_RE.test(sha) ? sha : ''
-}
-
-async function runShard({ node, spec, root, env, baseSha, contractSha, deps }) {
-  const t0 = Date.now()
-  const remote = !node.local
-  const extraEnv = { [SHARD_CHILD_ENV]: '1', KOVO_GATE_SHARD_NODES: '0', KOVO_GATE_FULL: '1' }
-  if (remote && baseSha) extraEnv.KOVO_GATE_BASE_REF = baseSha
-  if (remote && contractSha) extraEnv.KOVO_CONTRACT_BASE = contractSha
-  const sink = captureSink()
-  const exec = deps.runPoolExec ?? runPoolExec
-  const res = await exec(
-    {
-      job: 'worker-gate',
-      repoDir: root,
-      node: remote ? node.name : 'local',
-      caller: 'remote-sharded-gate',
-      waitSec: 0,
-      extraEnv,
-      env,
-      stdout: sink,
-      stderr: sink,
-      ...(deps.poolExecDeps ? { deps: deps.poolExecDeps } : {}),
-    },
-    shardCommand(spec, { remote }),
-  )
-  const unplaced =
-    res?.action === 'wait' || (res?.fallbackLocal && res.exitCode === REMOTE_UNREACHABLE_EXIT_CODE)
-  if (!unplaced) {
-    const wallSec = Number(((Date.now() - t0) / 1000).toFixed(1))
-    return {
-      shard: spec,
-      node: node.name,
-      exitCode: res?.exitCode ?? 1,
-      output: sink.text(),
-      wallSec,
-    }
-  }
-  const why =
-    res.action === 'wait'
-      ? `lease wait (${res.reason ?? 'saturated'})`
-      : (res.reason ?? 'unreachable')
-  const local = await (deps.spawnLocal ?? spawnLocalCapture)(
-    'bash',
-    shardCommand(spec, { remote: false }).slice(1),
-    {
-      cwd: root,
-      env: { ...env, ...extraEnv, KOVO_POOL_NODE: 'local', KOVO_POOL_REMOTE: '0' },
-    },
-  )
-  const output = `[sharded-gate] ${node.name} not placed: ${why}; ran shard ${spec} locally\n${local.output}`
-  const wallSec = Number(((Date.now() - t0) / 1000).toFixed(1))
-  return { shard: spec, node: 'local', exitCode: local.code, output, wallSec, fallbackLocal: true }
-}
-
-async function probeNodes(env) {
-  const state = await probePool({ nodes: loadPoolConfig({ env }) })
-  return state.nodes.map(n => (n.online ? { ...n, headroom: computeHeadroom(n) } : n))
-}
-
-function runLocalGate(args, { root, env }) {
-  const childEnv = { ...env, KOVO_GATE_SHARD_NODES: '0', [SHARD_CHILD_ENV]: '1' }
-  const r = spawnSync('bash', ['scripts/worker-gate.sh', ...args], {
-    cwd: root,
-    env: childEnv,
-    stdio: 'inherit',
-  })
-  return typeof r.status === 'number' ? r.status : 1
-}
-
-/** Orchestrate one sharded gate run; resolves to the process exit code. */
-export async function runShardedGate({
-  argv = [],
-  root = process.cwd(),
-  env = process.env,
-  deps = {},
-} = {}) {
-  const t0 = Date.now()
-  const out = deps.stdout ?? process.stdout
-  const err = deps.stderr ?? process.stderr
-  const passArgs = argv.filter(a => a !== '--sharded-nodes')
-  const single = reason => {
-    err.write(`[sharded-gate] single-node fallback: ${reason}\n`)
-    return (deps.runLocalGate ?? runLocalGate)(passArgs, { root, env })
-  }
-  if (env.CI === 'true' || env.CI === '1') return single('CI=true')
-  const planRun = (deps.exec ?? runCapture)(
-    'bash',
-    ['scripts/worker-gate.sh', '--print-plan', ...passArgs],
-    {
-      cwd: root,
-      env: { ...env, [SHARD_CHILD_ENV]: '1' },
-    },
-  )
-  let scope = null
-  try {
-    scope = JSON.parse(planRun.stdout)
-  } catch (e) {
-    return single(`gate plan unreadable (${e?.message ?? e})`)
-  }
-  if (scope?.mode !== 'full') return single(`gate scope '${scope?.mode}' is not full`)
-
-  const nodes = await (deps.probeNodes ?? probeNodes)(env)
-  const remoteReady =
-    deps.remoteReady ??
-    (async n =>
-      (await probeRemoteNodeModules(n.host ?? n.name, { env }).catch(() => ({ ready: false })))
-        .ready)
-  const sel = await selectShardNodes(nodes, { remoteReady })
-  if (!sel.ok) return single(sel.reason)
-  const total = sel.nodes.length
-
-  const plan = (deps.planShards ?? planGateShards)({ root, total, env })
-  if (!plan.ok) return single(plan.reason)
-  if (plan.shards.length !== total || !plan.cover.ok) {
-    const c = plan.cover
-    err.write(
-      `[sharded-gate] FAIL: shard plan is not an exact disjoint cover (missing=${c.missing.length}, ` +
-        `duplicated=${c.duplicated.length}, extraneous=${c.extraneous.length}, ` +
-        `shards=${plan.shards.length}/${total})\n`,
-    )
-    out.write(`\nworker-gate: FAIL (${Math.round((Date.now() - t0) / 1000)}s)\n`)
-    return 1
-  }
-  const specs = sel.nodes.map((_, i) => `${i + 1}/${total}`)
-  const expected = Object.fromEntries(specs.map((s, i) => [s, plan.shards[i].length]))
-  const mergeBase = () =>
-    spawnSync('git', ['merge-base', 'main', 'HEAD'], { cwd: root, env, encoding: 'utf8' })
-  const baseRef = env.KOVO_GATE_BASE_REF || scope.baseRef || String(mergeBase().stdout ?? '').trim()
-  const baseSha = baseRef ? gitSha(root, baseRef, env) : ''
-  const contractSha = env.KOVO_CONTRACT_BASE ? gitSha(root, env.KOVO_CONTRACT_BASE, env) : ''
-  out.write(
-    `[sharded-gate] ${plan.all.length} fast-test files -> ` +
-      `${sel.nodes.map((n, i) => `${specs[i]}@${n.name}=${plan.shards[i].length}`).join(', ')}\n`,
-  )
-  const results = await Promise.all(
-    sel.nodes.map((node, i) =>
-      runShard({ node, spec: specs[i], root, env, baseSha, contractSha, deps }),
-    ),
-  )
-  const agg = aggregateGateShards(results, { expected })
-  for (const r of results) {
-    const fb = r.fallbackLocal ? ', local fallback' : ''
-    out.write(
-      `\n==== shard ${r.shard} @ ${r.node} (${r.wallSec}s, exit ${r.exitCode}${fb})\n${r.output}\n`,
-    )
-  }
-  const t = agg.totals
-  out.write(
-    `\n== sharded gate summary\n  files ${t.files}/${t.plannedFiles} (cover ${plan.all.length}), ` +
-      `failed files ${t.failedFiles}, unlisted fail ${t.unlistedFail}, quarantined fail ${t.quarantinedFail}, ` +
-      `stale quarantine ${t.staleQuarantine}\n`,
-  )
-  for (const e of agg.errors) err.write(`  FAIL ${e}\n`)
-  const secs = Math.round((Date.now() - t0) / 1000)
-  out.write(`\nworker-gate: ${agg.ok ? 'PASS' : 'FAIL'} (${secs}s)\n`)
-  return agg.ok ? 0 : 1
-}
-
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  runShardedGate({ argv: process.argv.slice(2) })
-    .then(code => {
-      process.exitCode = code
-    })
-    .catch(e => {
-      process.stderr.write(`[sharded-gate] fatal: ${e?.stack ?? e}\n`)
-      process.exitCode = 1
-    })
 }
