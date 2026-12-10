@@ -34,7 +34,6 @@
 #   --gate-cmd <cmd>         Override gate command (default: bash scripts/worker-gate.sh)
 #   --skip-ci-check          Skip querying GitHub Actions verify.yml status via gh
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
-#   --no-ff                  Create a merge commit even if fast-forward is possible
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
 #   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
 #   --remote-gate <mode>     auto | local | <host> (default: auto for default gate outside CI, else local).
@@ -55,7 +54,6 @@
 #
 # Environment:
 #   KOVO_GATE_STATE_DIR      Directory for main-red.lock (default: $HOME/.config/kovo)
-#   KOVO_MERGE_GATE_CMD      Override default gate command
 #   KOVO_MERGE_REMOTE_GATE   Override --remote-gate default (auto | local | <host>)
 #   KOVO_GATE_LOCAL_FIRST   Prefer healthy local headroom in auto mode (default: 1)
 #   KOVO_REMOTE_REPO_DIR     Remote repo directory for remote-gate (default: ~/guardian-lab/repo)
@@ -210,7 +208,6 @@ SET_RED_REASON=""
 SKIP_CI_CHECK="${KOVO_MERGE_SKIP_CI_CHECK:-0}"
 SKIP_KERNEL_REVIEW="${KOVO_MERGE_SKIP_KERNEL_REVIEW:-0}"
 FORCE_FULL_GATE="${KOVO_GATE_FULL:-0}"
-NO_FF=0
 JSON_OUT=0
 VERBOSE="${KOVO_MERGE_STREAM_VERBOSE:-0}"
 [[ "$VERBOSE" == "1" ]] || VERBOSE=0
@@ -218,7 +215,7 @@ WARM_SLOTS_MODE="${KOVO_MERGE_WARM_SLOTS:-auto}"
 REMOTE_GATE_MODE="${KOVO_MERGE_REMOTE_GATE:-}"
 REMOTE_REPO_DIR="${KOVO_REMOTE_REPO_DIR:-}"
 POOL_SCHEDULER="${KOVO_POOL_SCHEDULER_BIN:-${SCRIPT_DIR}/pool-scheduler.mjs}"
-GATE_CMD="${KOVO_MERGE_GATE_CMD:-$DEFAULT_GATE_CMD}"
+GATE_CMD="$DEFAULT_GATE_CMD"
 GH_BIN="${KOVO_GH_BIN:-gh}"
 AUTO_PUSH="${KOVO_MERGE_AUTO_PUSH:-0}"
 [[ "$AUTO_PUSH" == "1" ]] || AUTO_PUSH=0
@@ -266,10 +263,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-kernel-review)
       SKIP_KERNEL_REVIEW=1
-      shift
-      ;;
-    --no-ff)
-      NO_FF=1
       shift
       ;;
     --no-warm-slot)
@@ -522,7 +515,7 @@ fi
 # [--remote-gate auto|local]) enqueues onto the merge train and waits for its batch verdict. Direct: the train
 # consumer (KOVO_MERGE_STREAM_DIRECT=1), red-main recovery, --train/--dry-run/non-main, and gate knobs.
 if [[ "${KOVO_MERGE_STREAM_DIRECT:-0}" != "1" && "$BASE_REF" == "main" && "$GATE_CMD" == "$DEFAULT_GATE_CMD" ]] &&
-  (( TRAIN + CLEAR_RED_LOCK + DRY_RUN + NO_FF + INTEGRATION_PROMOTION == 0 )) && [[ "$REMOTE_GATE_MODE" =~ ^(auto|local)$ ]] &&
+  (( TRAIN + CLEAR_RED_LOCK + DRY_RUN + INTEGRATION_PROMOTION == 0 )) && [[ "$REMOTE_GATE_MODE" =~ ^(auto|local)$ ]] &&
   [[ "$SKIP_KERNEL_REVIEW" != "1" && "$SKIP_CI_CHECK" != "1" && "$FORCE_FULL_GATE" != "1" ]]; then
   land_args=("$STREAM_REF" --remote-gate "$REMOTE_GATE_MODE")
   if (( AUTO_PUSH == 1 )); then land_args+=(--push); fi
@@ -1616,9 +1609,6 @@ retry_on_base_moved() {
 
 merge_args_base() {
   MERGE_ARGS=(merge --no-edit)
-  if (( NO_FF == 1 )); then
-    MERGE_ARGS+=(--no-ff)
-  fi
 }
 
 SERIALIZE_GATE="${KOVO_SERIALIZE_MAIN_GATE:-}"

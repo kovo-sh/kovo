@@ -173,7 +173,6 @@ describe('--target-branch / --promote-main planning', () => {
     assert.notEqual(intTip, head)
     assert.equal(plan.baseSha, intTip)
     assert.equal(plan.autoMerge, false, 'no per-job main merge under --target-branch')
-    assert.equal(plan.batchMerge, null, 'no merge-batch.mjs onto main')
     assert.equal(plan.autoRepair, 0)
     assert.equal(plan.targetBranch.ref, 'agents/test-int')
     assert.equal(plan.targetBranch.from, 'agents/test-int')

@@ -218,7 +218,7 @@ describe('kovo-dispatch --dry-run plans', () => {
     assert.equal(plan.jobs[0].autoMerge.lock, join(repo, '.git', 'kovo-dispatch-merge.lock'))
     const research = dryRun(['--stream', 'r', '--prompt-file', brief, '--mode', 'research', '--auto-merge'], repo)
     assert.equal(research.jobs[0].autoMerge, null)
-    assert.equal(plan.batchMerge, null, 'single-job --auto-merge stays on merge-stream.sh')
+    assert.equal('batchMerge' in plan, false, 'the dead batchMerge plan field stays pruned')
   })
 
   it('--dag --auto-merge plans a merge-stream invocation for each implement job', () => {
@@ -234,7 +234,6 @@ describe('kovo-dispatch --dry-run plans', () => {
       { stream: 'i2', promptFile: brief },
     ])
     const plan = dryRun(['--dag', two, '--auto-merge'], repo)
-    assert.equal(plan.batchMerge, null)
     assert.deepEqual(plan.jobs.map((j: any) => j.autoMerge?.cmd ?? null), [
       ['bash', 'scripts/merge-stream.sh', 'agents/i1', '--remote-gate', 'auto'],
       null,
