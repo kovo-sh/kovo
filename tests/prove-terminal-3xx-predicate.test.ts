@@ -7,9 +7,9 @@
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import { test } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import type { ControlLegitimacyExchange } from '../src/server/proof-kernel/control-legitimacy.ts'
 import { collectTerminalEvidence } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -77,7 +77,10 @@ for (const c of CASES) {
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
     const address = server.address()
     assert.ok(address && typeof address !== 'string')
-    const rt = createKovoScanRuntime({ target: `http://127.0.0.1:${address.port}`, personas: {} })
+    const rt = await createSeamScanRuntime({
+      target: `http://127.0.0.1:${address.port}`,
+      personas: {},
+    })
     t.after(() => rt.dispose())
 
     const out = await rt.kernel.runProofScript({

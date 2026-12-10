@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createArenaRaceStop, type ArenaStopRuntime } from '../scripts/lib/arena-graceful-stop.ts'
 import { atomicWriteJsonSync } from '../scripts/lib/atomic-json.mts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type {
   KovoEngineResult,
   ProofScriptInput,
@@ -46,33 +46,6 @@ function neverFinishes() {
   // Tests settle this after the stop so the abandoned-run tracker and listener can be disposed.
   return { promise, finish: () => reject(new Error('fixture ended')) }
 }
-
-test('wall-clock stop reports the hosted proof-script verdicts from one counter snapshot', async t => {
-  t.mock.method(CodingProveHost.prototype, 'runProofScriptDecisive', settleScript)
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const rt = createKovoScanRuntime({ target, llm: null })
-  t.after(() => rt.dispose())
-  const race = createArenaRaceStop(new EventEmitter())
-  t.after(() => race.dispose())
-  race.parseArgs(['--timeout-sec', '1'])
-  const cell = race.cell(rt, { target, engineId: 'minimal' })
-  t.after(() => cell.dispose())
-  const pending = neverFinishes()
-  t.after(pending.finish)
-  const stopped = cell.run(pending.promise)
-
-  assert.equal((await rt.kernel.runProofScript(proof)).confirmed, true)
-  assert.equal((await rt.kernel.runProofScript(rejectedProof)).confirmed, false)
-  t.mock.timers.tick(1000)
-  const result = await stopped
-  // A verdict settled after the deadline cannot change either metric in the partial result.
-  await rt.kernel.runProofScript(rejectedProof)
-  assert.equal(rt.counters()['kernel.rejected.negative_control'], 2)
-  const host = cell.hostStop(rt.counters(), 4)
-  assert.equal(host.stopReason, 'wall_clock')
-  assert.equal(result.confirmedCount, 1)
-  assert.deepEqual(host.topRejectedAttempts, [{ reasonCode: 'negative_control', count: 1 }])
-})
 
 /** The seam fact log: the script's confirming exchange + a forged-token admin read the direct prove settles on. */
 function seamFactLog() {

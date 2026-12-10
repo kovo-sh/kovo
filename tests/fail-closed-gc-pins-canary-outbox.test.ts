@@ -7,7 +7,7 @@
  *     once the lock clears, the same cycle prunes normally.
  *  2. A non-busy liveness query fault (corrupt reference JSON / thrown query) also deletes nothing.
  *  3. `evidence_pins` protects pinned evidence from TTL purge; active runs are auto-pinned.
- *  4. Crash-safe canary outbox: OOB + second-order sightings whose promotion faulted stay `observed`
+ *  4. Crash-safe canary outbox: OOB sightings whose promotion faulted stay `observed`
  *     and a restarted broker promotes 100% of them.
  *  5. A keyring LOAD fault throws `RedactionUnavailableError` from SARIF export and the worker session
  *     reader; an EMPTY keyring stays a legitimate export.
@@ -21,7 +21,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createPersona, newProject, newRun } from '../src/domain.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { CanaryBroker, evictSecondOrderSurfacesForRun, scanSecondOrderMarkers } from '../src/server/boundary/transport/canary-broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   attempt,
   degradeTo,
@@ -222,59 +222,41 @@ test('C8-S5 GC: evidence_pins protect pinned evidence from TTL; active runs are 
   assert.ok(third.pins.expired >= 1)
 })
 
-test('C8-S5 canary outbox: faulted OOB + second-order promotions are 100% promoted after restart', (t) => {
+test('C8-S5 canary outbox: faulted OOB promotions are 100% promoted after restart', (t) => {
   const { store } = makeTempStore(t)
   const setup = setupRun(store, 'Canary outbox run')
-  t.after(() => evictSecondOrderSurfacesForRun(setup.runId))
 
   const broker1 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   const minted = Array.from({ length: 4 }, (_, i) => broker1.mintCanary(setup.runId, `oob-${i}`, ORIGIN, { storage: store, assignmentId: setup.worker.id }))
-  const so = broker1.mintSecondOrderCanary({
-    runId: setup.runId,
-    assignmentId: setup.worker.id,
-    injectedOrigin: ORIGIN,
-    injectedEndpoint: '/profile',
-    injectedParam: 'bio',
-    injectedPersona: 'alice',
-    storage: store,
-  })
 
-  // Crash window: the OOB relay is down and second-order status writes hit SQLITE_BUSY.
+  // Crash window: the OOB relay is down.
   broker1.closeOob()
-  const busy = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
-  const realMark = store.markSecondOrderCanarySurfaced.bind(store)
-  store.markSecondOrderCanarySurfaced = (() => { throw busy }) as typeof store.markSecondOrderCanarySurfaced
   minted.forEach((m, i) => broker1.recordCallback(m.token, { remoteIp: `198.51.100.${10 + i}`, path: `/c/${m.token}`, timestamp: 1_700_000_000_000 + i }))
-  scanSecondOrderMarkers({ text: `<p>${so.marker}</p>`, runId: setup.runId, assignmentId: setup.worker.id, origin: ORIGIN, endpoint: '/admin/users', persona: 'admin', storage: store })
-  store.markSecondOrderCanarySurfaced = realMark
 
   const outbox = new SqliteCanaryOutbox(store.client)
   const before = outbox.counts()
   assert.equal(before.status, 'ok')
   if (before.status !== 'ok') return
-  assert.equal(before.value.observed, minted.length + 1, 'every faulted sighting is durably observed, none lost')
+  assert.equal(before.value.observed, minted.length, 'every faulted sighting is durably observed, none lost')
   assert.equal(before.value.promoted, 0)
-  assert.equal(store.listSecondOrderCanaries(setup.runId)[0]?.status, 'planted')
   assert.ok(broker1.canaryPersistenceTelemetry().faults > 0, 'faults are counted, never silent')
 
   // Restart: a fresh broker (fresh in-memory state) recovers the outbox on construction.
-  evictSecondOrderSurfacesForRun(setup.runId)
   const broker2 = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, storage: store, outbox: new SqliteCanaryOutbox(store.client) })
   t.after(() => { try { broker2.closeOob() } catch (error) { void error } })
   const telemetry = broker2.canaryPersistenceTelemetry()
   assert.equal(telemetry.lastRecovery?.status, 'ok')
-  assert.equal(telemetry.lastRecovery?.scanned, minted.length + 1)
-  assert.equal(telemetry.lastRecovery?.promoted, minted.length + 1, '100% promoted on restart')
+  assert.equal(telemetry.lastRecovery?.scanned, minted.length)
+  assert.equal(telemetry.lastRecovery?.promoted, minted.length, '100% promoted on restart')
   const after = outbox.counts()
   assert.equal(after.status, 'ok')
   if (after.status !== 'ok') return
-  assert.deepEqual(after.value, { observed: 0, promoted: minted.length + 1, dead_letter: 0 })
+  assert.deepEqual(after.value, { observed: 0, promoted: minted.length, dead_letter: 0 })
 
   for (const m of minted) {
     assert.equal(broker2.checkCanary(m.token, { storage: store, runId: setup.runId }).triggered, true)
     assert.equal(broker2.checkOob({ token: m.token }).callbacks.length, 1, 'callback ingested exactly once by the durable relay')
   }
-  assert.equal(store.listSecondOrderCanaries(setup.runId)[0]?.status, 'surfaced', 'second-order sighting promoted after restart')
 
   // Re-recovery is idempotent: nothing left to promote, no double promotion.
   const again = broker2.recoverOutbox()

@@ -651,8 +651,8 @@ describe('M4 operational hardening (formerly v7-m4-ops)', () => {
         origin: appOrigin,
         code: 'readonly_environment',
       })
-      // 4. oob_unreachable event
-      storage.event(gappy.runId, 'oob.relay_failed', 'OOB canary relay unreachable from target network.', {
+      // 4. oob_unreachable: canary relay stage fault
+      storage.event(gappy.runId, 'canary.stage_degraded', 'OOB canary relay unreachable from target network.', {
         origin: appOrigin,
       })
       // 5. uncovered_routes: discovered endpoint with zero exchanges

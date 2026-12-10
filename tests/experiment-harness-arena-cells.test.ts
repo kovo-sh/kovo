@@ -13,7 +13,6 @@ import {
   type ArenaOptions,
 } from '../scripts/arena-race.ts'
 import { loadArenaPersonas, type ArenaPersonaSources } from '../scripts/lib/arena-cell-runtime.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
 import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import type { ExperimentManifest, KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 
@@ -175,45 +174,6 @@ describe('arena cell telemetry', () => {
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
   after(() => new Promise<void>(done => server.close(() => done())))
-
-  it('runtime counters record llm input / cached / output tokens from provider usage', async () => {
-    const llmFetchImpl = (async () =>
-      new Response(
-        JSON.stringify({
-          output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
-          usage: {
-            input_tokens: 1200,
-            output_tokens: 40,
-            input_tokens_details: { cached_tokens: 900 },
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      )) as typeof fetch
-    const rt = createKovoScanRuntime({
-      target: base,
-      llmConfig: {
-        endpoint: 'https://llm.invalid/api/v1',
-        model: 'm',
-        protocol: 'responses',
-        apiKey: 'k',
-        inputCostPerMtok: 1,
-        cachedInputCostPerMtok: 0.1,
-        outputCostPerMtok: 2,
-      },
-      llmFetchImpl,
-    })
-    try {
-      await rt.llm!.complete({ messages: [{ role: 'user', content: 'hi' }] })
-      await rt.llm!.complete({ messages: [{ role: 'user', content: 'hi' }] })
-      const c = rt.counters()
-      assert.equal(c['llm.calls'], 2)
-      assert.equal(c['llm.input_tokens'], 2400)
-      assert.equal(c['llm.cached_input_tokens'], 1800)
-      assert.equal(c['llm.output_tokens'], 80)
-    } finally {
-      rt.dispose()
-    }
-  })
 
   it('runExperimentStep wires a durable transcript: durableTranscriptTurns > 0, secrets redacted on disk', async () => {
     const id = 'transcript-probe-arena'

@@ -101,20 +101,6 @@
       "body": "{\"status\":\"ready\",\"requestId\":\"9b2d7e41-5c3a-4f0e-8d27-6a9e1c4b2002\",\"issuedAt\":\"2026-11-29T10:00:02Z\",\"quota\":{\"used\":3,\"limit\":50}}"
     },
     {
-      "id": "w4a3_sd_ctl_2",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/files/presign/status?folder=reports",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"status\":\"ready\",\"requestId\":\"c47e0b13-8a6f-42d9-b3c1-7e5f2d9a3003\",\"issuedAt\":\"2026-11-29T10:00:03Z\",\"quota\":{\"used\":3,\"limit\":50}}"
-    },
-    {
       "id": "w4a3_sd_var_2",
       "arm": "probe",
       "role": "probe",
@@ -127,6 +113,20 @@
         "content-type": "application/json"
       },
       "body": "{\"status\":\"ready\",\"requestId\":\"e83a5f27-2d9c-4b61-a7e4-1c0b8f6d4004\",\"issuedAt\":\"2026-11-29T10:00:04Z\",\"quota\":{\"used\":3,\"limit\":50}}"
+    },
+    {
+      "id": "w4a3_sd_ctl_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/presign/status?folder=reports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ready\",\"requestId\":\"c47e0b13-8a6f-42d9-b3c1-7e5f2d9a3003\",\"issuedAt\":\"2026-11-29T10:00:03Z\",\"quota\":{\"used\":3,\"limit\":50}}"
     },
     {
       "id": "w4a3_prb_presign",

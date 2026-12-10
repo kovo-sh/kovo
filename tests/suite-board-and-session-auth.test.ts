@@ -861,14 +861,6 @@ describe('persona auth, cookie scoping, and CSRF', () => {
       rmSync(dir, { recursive: true, force: true })
     })
 
-    // Rate limiter unit check (<= 1 per 60s per persona).
-    const manager = new PersonaAuthManager()
-    let calls = 0
-    manager.registerReauth('limited', async () => { calls += 1 })
-    assert.equal(await manager.requestReauth('limited'), true)
-    assert.equal(await manager.requestReauth('limited'), false)
-    assert.equal(calls, 1)
-
     const origin = `http://127.0.0.1:${fixture.port}`
 
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {

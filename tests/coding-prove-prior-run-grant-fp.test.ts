@@ -6,13 +6,13 @@
  * `priorRunGrants`). Twin: with no prior invite, a genuine cross-tenant leak still confirms.
  *
  * Real wire seams, both composition roots: loopback `node:http` fixture <- real `CodingProveHost` (recording transport
- * via `bindRecordedEvidence`, two sibling hosts on one run fact log) and <- real `createKovoScanRuntime`.
+ * via `bindRecordedEvidence`, two sibling hosts on one run fact log) and <- real `createSeamScanRuntime`.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createCodingProveHost,
@@ -204,8 +204,8 @@ function siblingProveHosts(origin: string) {
   return { sibling: host(), prover: host(), factLog }
 }
 
-function scanRuntime(origin: string) {
-  const rt = createKovoScanRuntime({
+async function scanRuntime(origin: string) {
+  const rt = await createSeamScanRuntime({
     target: origin,
     personas: Object.fromEntries(
       (Object.keys(USERS) as Token[]).map(t => [
@@ -252,15 +252,15 @@ describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRu
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  it('createKovoScanRuntime: sibling owner invite earlier in the run vetoes the clean-twin read (0 FP)', async () => {
-    const rt = scanRuntime(await startFixture('clean'))
+  it('createSeamScanRuntime: sibling owner invite earlier in the run vetoes the clean-twin read (0 FP)', async () => {
+    const rt = await scanRuntime(await startFixture('clean'))
     const invite = await rt.kernel.runExploreScript!({ script: SIBLING_INVITE })
     assert.equal(invite.ok, true, JSON.stringify(invite))
     assertVetoed(await rt.kernel.runProofScript(proofInput))
   })
 
-  it('createKovoScanRuntime: no prior invite, genuine cross-tenant leak still confirms', async () => {
-    const rt = scanRuntime(await startFixture('vulnerable'))
+  it('createSeamScanRuntime: no prior invite, genuine cross-tenant leak still confirms', async () => {
+    const rt = await scanRuntime(await startFixture('vulnerable'))
     const out = await rt.kernel.runProofScript(proofInput)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })

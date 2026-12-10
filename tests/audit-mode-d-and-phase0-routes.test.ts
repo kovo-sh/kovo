@@ -64,7 +64,11 @@ describe('P1 #12/#13: Phase-0 route metadata survives the v9 bootstrap', () => {
       const routes = bootstrapV9Routes(storage, storage.run(runId))
       const guarded = routes.find(r => r.pathTemplate === '/api/projects/:id')
       assert.ok(guarded, 'persisted endpoint bootstrapped')
-      assert.deepEqual(guarded.authSchemes, ['bearer'])
+      assert.deepEqual(
+        guarded.authSchemes,
+        ['bearerAuth'],
+        'persisted requirement projected verbatim',
+      )
       const open = routes.find(r => r.pathTemplate === '/api/public')
       assert.ok(open)
       assert.deepEqual(open.authSchemes, [], 'no persisted requirement -> no invented scheme')

@@ -38,7 +38,6 @@ import type { BrokerPort, PipelineTrace, Protocol } from './spi.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
-import type { DnsRecordResolver, TlsInspector } from './broker-race.ts'
 import {
   type BrokerAuditMeta, BrokerCircuitOpen, BrokerDenied, type BrokerExchangeResult, type BrokerHttpRequest,
   type BrokerLoadEvent, type BrokerReauthHandler, BrokerThrottled, defaultMaxBodyBytes, hardMaxBodyBytes, maxRedirects,
@@ -62,10 +61,7 @@ export type {
 } from './broker-types.ts'
 export { resolveJarKey } from './broker-jar.ts'
 export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
-export type {
-  BrokerRaceBurstResult, DnsInspectionResult, DnsRecordResolver, RaceBurstSummary,
-  TlsInspectionResult, TlsInspector,
-} from './broker-race.ts'
+export type { BrokerRaceBurstResult, RaceBurstSummary } from './broker-race.ts'
 export type {
   BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, BrokerWebsocketTurn, WebsocketTransport,
 } from './broker-ws.ts'
@@ -158,8 +154,6 @@ export type BrokerOptions = {
   resolve?: Resolver
   transport?: Transport
   wsTransport?: WebsocketTransport
-  dnsResolver?: DnsRecordResolver
-  tlsInspector?: TlsInspector
   source?: PublicObservation['source']
   circuit5xxThreshold?: number
   circuit429Threshold?: number
@@ -642,11 +636,6 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       timeoutMs: boundedTimeoutMs,
     }
     return this.executeHttpInternal(cleanupReq, grant, cleanupSignal, options.bypassConcurrency ?? true)
-  }
-
-  /** `KOVO_OFFLINE=1` gate shared by public-root discovery and DNS inspection (read at call time). */
-  protected isOfflineMode(): boolean {
-    return process.env.KOVO_OFFLINE === '1'
   }
 
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */

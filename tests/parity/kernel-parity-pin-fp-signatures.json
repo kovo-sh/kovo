@@ -188,7 +188,9 @@
     "race-claim-tighten-bare-cwe362-divergent-opus-bypass-fp"
   ],
   "claims/impact+structural_diff": [
-    "composite-clean-replay-post-state-drift-boolean-fp"
+    "composite-clean-replay-post-state-drift-boolean-fp",
+    "r305-c51-structural-frozen-per-request-clock-fp",
+    "r305-c51-structural-path-carried-repeat-fp"
   ],
   "claims/impact+terminal_impact_unproven": [
     "mk-c4b-cross-carrier-param-smuggle-fp",
@@ -492,7 +494,10 @@
     "c10-fp-abuse-oob-missing-post-burst-control",
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
+    "c13-fp-compute-query-c51-unicode-clock-drift",
     "c13-fp-compute-query-noisy-timestamp-diff",
+    "c13-fp-compute-query-r305-c51-review-arm-constant-noise",
+    "c13-fp-compute-query-r305-c51-review-same-request-repeats",
     "c13-fp-compute-query-r305-dsl-carrier-prefix",
     "c13-fp-compute-query-r305-dsl-carrier-split",
     "c13-fp-compute-query-trivial-or-error-challenge",

@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { createArenaRaceStop } from '../scripts/lib/arena-graceful-stop.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { extractRouteFamily } from '../src/server/core/coverage/obligation-priority.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
@@ -122,8 +122,8 @@ describe('hosted coverage port accepts a model route-family ranking', () => {
 // ---- (b) arena cell deadline + signal reach engine.run ------------------------------------------------------------
 
 describe('arena cell threads its stop into the engine config', () => {
-  test('--timeout-sec 180 arms a finite absolute deadline and the live cell signal', t => {
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:1', llm: null })
+  test('--timeout-sec 180 arms a finite absolute deadline and the live cell signal', async t => {
+    const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:1' })
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(new EventEmitter())
     t.after(() => race.dispose())
@@ -140,9 +140,9 @@ describe('arena cell threads its stop into the engine config', () => {
     assert.equal(signal.aborted, false)
   })
 
-  test('the engine signal aborts on a race stop; an unarmed cell carries no deadline', t => {
+  test('the engine signal aborts on a race stop; an unarmed cell carries no deadline', async t => {
     const proc = new EventEmitter()
-    const rt = createKovoScanRuntime({ target: 'http://127.0.0.1:1', llm: null })
+    const rt = await createSeamScanRuntime({ target: 'http://127.0.0.1:1' })
     t.after(() => rt.dispose())
     const race = createArenaRaceStop(proc)
     t.after(() => race.dispose())

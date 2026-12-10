@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
-import * as custodyIndex from '../src/server/boundary/custody/index.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
 import * as browserSession from '../src/server/boundary/custody/vault-browser-session.ts'
 import * as bundle from '../src/server/boundary/custody/vault-bundle.ts'
@@ -61,13 +60,6 @@ const FACADE_VALUE_EXPORTS = [
 
 test('vault facade keeps its exact runtime export surface', () => {
   assert.deepEqual(Object.keys(vault).sort(), [...FACADE_VALUE_EXPORTS].sort())
-  for (const name of FACADE_VALUE_EXPORTS) {
-    assert.equal(
-      (custodyIndex as Record<string, unknown>)[name],
-      (vault as Record<string, unknown>)[name],
-      name,
-    )
-  }
 })
 
 test('every facade re-export is the identical binding from exactly one sub-module', () => {

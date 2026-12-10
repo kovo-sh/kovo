@@ -503,14 +503,6 @@ describe('legacy spec-kind retirement (formerly v7-cut3c-retire)', () => {
         transportHits += 1
         throw new Error('retired legacy kind must never execute transport')
       },
-      dnsResolver: async () => {
-        transportHits += 1
-        throw new Error('retired legacy kind must never execute DNS')
-      },
-      tlsInspector: async () => {
-        transportHits += 1
-        throw new Error('retired legacy kind must never execute TLS')
-      },
     })
     const browser = {
       async visitPage() {

@@ -1,7 +1,8 @@
 /**
  * C13-S1 `query-differential` oracle (pure, sync, fail-closed) for `sqli_boolean` / `sqli_error` / `nosqli`:
- * baseline plus TWO true/false pairs show `true ≈ baseline`, `true ≠ false` on non-volatile structure. Volatile
- * leaves go by value shape or repeat noise floor, never field-name word lists.
+ * baseline plus TWO true/false pairs show `true ≈ baseline`, `true ≠ false` on non-volatile structure. Volatility is
+ * drift only: JSON leaves that differ between same-polarity repeats, and text-token slots where those repeats drifted
+ * (order-preserving Unicode sequences, `core/text/unicode-tokens.ts`). Never value shape, length or field-name lists.
  */
 import {
   foldOutcome,
@@ -12,11 +13,19 @@ import {
 import { booleanCarrierRejection } from '../support/boolean-pair.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
+import {
+  deriveRepeatDrift,
+  unexplainedDrift,
+  unicodeTokens,
+  type DriftRead,
+} from '../../core/text/unicode-tokens.ts'
 
 export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
 export interface QueryDiffExchange extends OutcomeExchange {
   readonly exchangeId: string
+  /** Host transcript send order; the four arms must be nested (ABBA) so per-polarity noise drifts. */
+  readonly seq: number
   readonly method: string
   readonly pathAndQuery: string
 }
@@ -38,10 +47,14 @@ const REASONS = {
   confirmed: 'baseline ≈ true ≠ false on non-volatile structure across two independent pairs',
   malformed_input:
     'vulnClass, baseline, two pairs and exchange id/method/pathAndQuery are required',
-  input_over_cap: 'response exceeds node/depth/byte cap',
+  input_over_cap: 'response exceeds node/depth/byte cap or the token alignment ceiling',
   duplicate_exchange: 'baseline and all four arms must be distinct exchanges',
   route_mismatch: 'all arms must share method and path',
+  arms_not_nested:
+    'true/false arms must carry host send order nested ABBA (t1<f1<f2<t2 or f1<t1<t2<f2)',
   same_request_arms: 'true and false arms sent identical requests',
+  same_request_repeats:
+    'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier arg is absent or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
@@ -68,32 +81,23 @@ export interface QueryDiffVerdict {
   readonly witnessExchangeId: string | null
 }
 
-/** Non-volatile response fingerprint. `leaves`: concrete path -> typed scalar. */
+/** Response fingerprint. `leaves`: JSON concrete path -> typed scalar; `text`: token sequence of a non-JSON body. */
 interface Fingerprint {
   readonly kind: string
   readonly status: number | null
   readonly shape: string
   readonly counts: string
   readonly leaves: ReadonlyMap<string, string>
+  readonly text: readonly string[]
 }
 
 const VULN_CLASSES: ReadonlySet<string> = new Set(['sqli_boolean', 'sqli_error', 'nosqli'])
 const MAX_BODY_CHARS = 4 * 1024 * 1024
 const MAX_NODES = 20_000
 const MAX_DEPTH = 32
-const EPOCH_S: readonly [number, number] = [1_000_000_000, 9_999_999_999]
-const EPOCH_MS: readonly [number, number] = [1_000_000_000_000, 9_999_999_999_999]
-const MIN_ID_CHARS = 16
-const MIN_DIGIT_RUN = 9
-const HEX = '0123456789abcdefABCDEF'
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= '0' && ch <= '9'
-const isAlnum = (ch: string): boolean =>
-  isDigit(ch) || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-const inRange = (n: number, [lo, hi]: readonly [number, number]): boolean => n >= lo && n <= hi
-const isEpoch = (n: number): boolean =>
-  Number.isInteger(n) && (inRange(n, EPOCH_S) || inRange(n, EPOCH_MS))
 
 function verdict(
   reasonCode: QueryDiffReasonCode,
@@ -115,75 +119,6 @@ function verdict(
   })
 }
 
-/** `d` = digit, any other template char must match literally. */
-function matchesTemplate(s: string, at: number, tpl: string): boolean {
-  if (at + tpl.length > s.length) return false
-  for (let i = 0; i < tpl.length; i++) {
-    const t = tpl[i]!
-    if (t === 'd' ? !isDigit(s[at + i]) : s[at + i] !== t) return false
-  }
-  return true
-}
-
-const CLOCK_TEMPLATES: readonly string[] = ['dddd-dd-dd', 'dd:dd:dd', 'dd:dd']
-const CLOCK_TAIL = '0123456789:.-+Z'
-
-/** End of a clock span at `i` (date [sep time] + fractional / zone tail), or `-1`. */
-function clockSpanEnd(s: string, i: number): number {
-  if (!isDigit(s[i]) || isDigit(s[i - 1])) return -1
-  const tpl = CLOCK_TEMPLATES.find(t => matchesTemplate(s, i, t))
-  if (!tpl) return -1
-  let j = i + tpl.length
-  if ((s[j] === 'T' || s[j] === ' ') && matchesTemplate(s, j + 1, 'dd:dd')) j += 1
-  while (j < s.length && CLOCK_TAIL.includes(s[j]!)) j++
-  return j
-}
-
-/** Blank clock-shaped spans so they never fingerprint. */
-function blankClocks(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length;) {
-    const end = clockSpanEnd(s, i)
-    out += end < 0 ? s[i] : ' '
-    i = end < 0 ? i + 1 : end
-  }
-  return out
-}
-
-/** Id / clock-shaped token: long digit, hex, or mixed digit+letter run. */
-function volatileToken(tok: string): boolean {
-  const digits = [...tok].filter(isDigit).length
-  if (digits === tok.length) return tok.length >= MIN_DIGIT_RUN || isEpoch(Number(tok))
-  const hex = [...tok].every(ch => HEX.includes(ch))
-  return (hex && digits > 0 && tok.length >= 8) || (digits > 0 && tok.length >= MIN_ID_CHARS)
-}
-
-/** Volatile scalar by value shape. UUIDs split into hex segments, so test segment-wise. */
-function volatileScalar(v: unknown): boolean {
-  if (typeof v === 'number') return isEpoch(v)
-  if (typeof v !== 'string' || v.length === 0) return false
-  if (blankClocks(v).trim().length === 0) return true
-  const toks = tokens(v)
-  if (toks.length === 0) return false
-  // Segmented hex ids (UUIDs) are judged on their joined digits; mixed prose never joins.
-  const allHex = toks.every(t => [...t].every(ch => HEX.includes(ch)))
-  return toks.every(volatileToken) || (allHex && volatileToken(toks.join('')))
-}
-
-function tokens(s: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of s) {
-    if (isAlnum(ch)) cur += ch
-    else if (cur) {
-      out.push(cur)
-      cur = ''
-    }
-  }
-  if (cur) out.push(cur)
-  return out
-}
-
 function parseBody(ex: QueryDiffExchange): unknown {
   if (ex.responseJson !== undefined) return ex.responseJson
   const body = typeof ex.responseBody === 'string' ? ex.responseBody.trim() : ''
@@ -202,15 +137,12 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
   const shape: string[] = []
   const counts: string[] = []
   const leaves = new Map<string, string>()
+  let text: string[] = []
   const json = parseBody(ex)
   if (json === undefined) {
     const body = typeof ex.responseBody === 'string' ? ex.responseBody : ''
     if (body.length > MAX_BODY_CHARS) return null
-    const bag = new Map<string, number>()
-    for (const t of tokens(blankClocks(body)))
-      if (!volatileToken(t)) bag.set(t, (bag.get(t) ?? 0) + 1)
-    if (bag.size > MAX_NODES) return null
-    for (const [t, n] of bag) leaves.set(`#${t}`, String(n))
+    text = unicodeTokens(body)
   } else {
     let nodes = 0
     const walk = (v: unknown, path: string, shapePath: string, depth: number): boolean => {
@@ -228,7 +160,7 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
         )
       }
       shape.push(`${shapePath}:${scalarTag(v)}`)
-      if (!volatileScalar(v)) leaves.set(path, `${scalarTag(v)}:${String(v)}`)
+      leaves.set(path, `${scalarTag(v)}:${String(v)}`)
       return true
     }
     if (!walk(json, '$', '$', 0)) return null
@@ -239,6 +171,7 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
     shape: [...new Set(shape)].sort().join('\n'),
     counts: counts.sort().join('\n'),
     leaves,
+    text,
   }
 }
 
@@ -248,12 +181,42 @@ function noiseFloor(a: Fingerprint, b: Fingerprint, into: Set<string>): void {
   for (const k of b.leaves.keys()) if (!a.leaves.has(k)) into.add(k)
 }
 
-function equivalent(a: Fingerprint, b: Fingerprint, mask: ReadonlySet<string>): boolean {
+/** Noise: JSON leaf paths plus each arm's text drift slots (a lone read, e.g. the baseline, has none). */
+interface Noise {
+  readonly paths: ReadonlySet<string>
+  readonly text: (exchangeId: string) => DriftRead
+}
+
+/**
+ * `equal` modulo noise; `differs` on a structural / JSON-leaf difference or a text hunk that touches no drift slot;
+ * `ambiguous` when every remaining text hunk touches a slot (neither equal nor evidence); `over_cap` past the token
+ * alignment ceiling (fail closed by the caller).
+ */
+type Equivalence = 'equal' | 'ambiguous' | 'differs' | 'over_cap'
+
+function equivalent(
+  a: Fingerprint & { readonly id: string },
+  b: Fingerprint & { readonly id: string },
+  noise: Noise,
+): Equivalence {
   if (a.kind !== b.kind || a.status !== b.status || a.shape !== b.shape || a.counts !== b.counts)
-    return false
-  for (const [k, v] of a.leaves) if (!mask.has(k) && b.leaves.get(k) !== v) return false
-  for (const k of b.leaves.keys()) if (!mask.has(k) && !a.leaves.has(k)) return false
-  return true
+    return 'differs'
+  for (const [k, v] of a.leaves) if (!noise.paths.has(k) && b.leaves.get(k) !== v) return 'differs'
+  for (const k of b.leaves.keys()) if (!noise.paths.has(k) && !a.leaves.has(k)) return 'differs'
+  const delta = unexplainedDrift(noise.text(a.id), noise.text(b.id))
+  if (delta.kind === 'over_ceiling') return 'over_cap'
+  if (delta.unexplained.length === 0) return 'equal'
+  return delta.evidence.length > 0 ? 'differs' : 'ambiguous'
+}
+
+/**
+ * Nested (ABBA) send order: the inner same-polarity pair sits between the outer one, so a monotone value constant per
+ * polarity is constant overall, and alternating noise drifts inside the back-to-back inner pair.
+ */
+function nestedArms(p1: QueryDiffPair, p2: QueryDiffPair): boolean {
+  const [t1, f1, t2, f2] = [p1.trueStep, p1.falseStep, p2.trueStep, p2.falseStep].map(e => e.seq)
+  if (![t1, f1, t2, f2].every(n => Number.isSafeInteger(n))) return false
+  return (t1! < f1! && f1! < f2! && f2! < t2!) || (f1! < t1! && t1! < t2! && t2! < f2!)
 }
 
 /** Serialized view; unserializable -> per-arm unique sentinel. */
@@ -268,7 +231,7 @@ function safeJson(v: unknown, id: string): string {
 const rawBody = (ex: QueryDiffExchange): string =>
   typeof ex.responseBody === 'string' ? ex.responseBody : safeJson(ex.responseJson, ex.exchangeId)
 
-const headerMap = (ex: QueryDiffExchange): Map<string, string> => {
+const headerMap = (ex: Pick<QueryDiffExchange, 'requestHeaders'>): Map<string, string> => {
   const h = ex.requestHeaders && typeof ex.requestHeaders === 'object' ? ex.requestHeaders : {}
   return new Map(
     Object.entries(h).map(([k, v]) => [k.trim().toLowerCase(), String(v ?? '').trim()]),
@@ -311,8 +274,14 @@ const pushTo = (m: Map<string, string[]>, k: string, v: string): void => {
   else m.set(k, [v])
 }
 
+/** Request plane of one read (the fresh-operand precondition never looks at a response). */
+type OperandRequest = Pick<
+  QueryDiffExchange,
+  'method' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
+>
+
 /** Decoded arg groups + raw repeated query keys (decoder keeps the last), siblings space-joined; null over cap. */
-function argGroups(e: QueryDiffExchange): Map<string, string> | null {
+function argGroups(e: OperandRequest): Map<string, string> | null {
   const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
   const body = requestJson ?? requestBody ?? undefined
   const req = { method, path, headers: requestHeaders ?? undefined, body }
@@ -326,6 +295,69 @@ function argGroups(e: QueryDiffExchange): Map<string, string> | null {
   const out = new Map<string, string[]>()
   for (const l of w.leaves) pushTo(out, groupOf(l.path), l.value)
   return new Map([...out].map(([g, vs]) => [g, vs.join(' ')]))
+}
+
+/**
+ * Fresh operands. Drift sees only noise that differs between same-polarity repeats; a response frozen per distinct
+ * request (cache keyed on the operand, per-request frozen clock) replays identical bytes for an identical repeat, so no
+ * slot forms and a value frozen at each arm's first send reads as a stable true-vs-false delta. Every arg group that
+ * separates the true and false arms of a round must therefore carry pairwise-distinct values across `t1 f1 t2 f2`, and
+ * at least one such group must exist. Carrier headers are one value per polarity by definition (they repeat), so any
+ * carrier header fails too. Arms: `[t1, f1, t2, f2]`.
+ */
+function operandsRepeat(
+  arms: readonly ReadonlyMap<string, string>[],
+  carrierHeaderCount: number,
+): boolean {
+  if (carrierHeaderCount > 0) return true
+  const [t1, f1, t2, f2] = arms
+  const separating = [...new Set(arms.flatMap(a => [...a.keys()]))].filter(
+    g => t1!.get(g) !== f1!.get(g) || t2!.get(g) !== f2!.get(g),
+  )
+  if (separating.length === 0) return true
+  return separating.some(g => new Set(arms.map(a => a.get(g) ?? null)).size !== arms.length)
+}
+
+/** Request plane of one `structural_diff` read (host-recorded request + persona). */
+export interface PairedRead {
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: string | null
+  readonly personaHandle?: string | null
+}
+
+/**
+ * `same_request_repeats` for a paired N-round differential (`structural_diff`; R3-05 C51 review round 3): round `i`
+ * pairs `controls[i]` with `variants[i]`. Every arg group, request header, persona, method + path or raw body that
+ * separates a round's arms must carry pairwise-distinct values across ALL reads of both arms, else a response frozen
+ * per request (cache keyed on the operand, per-request frozen clock) never drifts within an arm and reads as a stable
+ * control-vs-variant delta. Byte-identical arm requests cannot key such a cache apart (no separating group is not a
+ * repeat); a missing request or an over-cap decode counts as a repeat (fail closed).
+ */
+export function pairedOperandsRepeat(
+  controls: readonly (PairedRead | null)[],
+  variants: readonly (PairedRead | null)[],
+): boolean {
+  const maps: Map<string, string>[] = []
+  for (const r of [...controls, ...variants]) {
+    const req = r && { ...r, requestHeaders: r.headers, requestBody: r.body }
+    const args = req && nonEmpty(req.method) && nonEmpty(req.pathAndQuery) ? argGroups(req) : null
+    if (!req || !args) return true
+    for (const [k, v] of headerMap(req)) args.set(`\u0000header:${k}`, v)
+    args.set('\u0000persona', r.personaHandle ?? '')
+    // Round 4: path segments, method and opaque bodies decode to no arg group but still key a per-request cache.
+    const q = r.pathAndQuery.indexOf('?')
+    const path = q < 0 ? r.pathAndQuery : r.pathAndQuery.slice(0, q)
+    args.set('\u0000route', `${r.method.trim().toUpperCase()} ${path}`)
+    args.set('\u0000body', r.body ?? '')
+    maps.push(args)
+  }
+  const rounds = Math.min(controls.length, variants.length)
+  const separating = [...new Set(maps.flatMap(m => [...m.keys()]))].filter(g =>
+    maps.slice(0, rounds).some((c, i) => c.get(g) !== maps[controls.length + i]!.get(g)),
+  )
+  return separating.some(g => new Set(maps.map(m => m.get(g) ?? null)).size !== maps.length)
 }
 
 function wellFormed(ex: unknown): ex is QueryDiffExchange {
@@ -346,6 +378,7 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (!all.every(wellFormed)) return verdict('malformed_input', null, vc)
   if (new Set(all.map(e => e.exchangeId)).size !== all.length)
     return no('duplicate_exchange', p2.trueStep)
+  if (!nestedArms(p1, p2)) return no('arms_not_nested', p2.trueStep)
   const off = all.find(e => routeKey(e) !== routeKey(base))
   if (off) return no('route_mismatch', off)
   const pairs = [p1, p2]
@@ -355,8 +388,8 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (sameReq) return no('same_request_arms', sameReq.falseStep)
   const replay = pairs.find(p => key(p.trueStep) === key(base))
   if (replay) return no('true_arm_replays_baseline', replay.trueStep)
-  const [bl, t1, t2] = [base, p1.trueStep, p2.trueStep].map(argGroups)
-  if (!bl || !t1 || !t2) return no('input_over_cap', base)
+  const [bl, t1, f1, t2, f2] = all.map(argGroups)
+  if (!bl || !t1 || !f1 || !t2 || !f2) return no('input_over_cap', base)
   // Every group a true arm rewrites must be a baseline data literal (absent -> reject).
   const rewritten = [...new Set([...bl.keys(), ...t1.keys(), ...t2.keys()])].filter(
     g => t1.get(g) !== bl.get(g) || t2.get(g) !== bl.get(g),
@@ -371,31 +404,62 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
     if (!f) return no('input_over_cap', e)
     fps.set(e.exchangeId, f)
   }
-  const fp = (e: QueryDiffExchange): Fingerprint => fps.get(e.exchangeId)!
+  const fp = (e: QueryDiffExchange): Fingerprint & { readonly id: string } => ({
+    ...fps.get(e.exchangeId)!,
+    id: e.exchangeId,
+  })
   const ok = (e: QueryDiffExchange): boolean => outcomeIsOk(oc(e))
+  // Noise comes only from same-polarity repeats (pair1 vs pair2); the baseline is a lone read with no slots.
+  const paths = new Set<string>()
+  noiseFloor(fp(p1.trueStep), fp(p2.trueStep), paths)
+  noiseFloor(fp(p1.falseStep), fp(p2.falseStep), paths)
+  const slots = new Map<string, DriftRead>([
+    [base.exchangeId, { tokens: fp(base).text, slots: [] }],
+  ])
+  for (const [a, b] of [
+    [p1.trueStep, p2.trueStep],
+    [p2.trueStep, p1.trueStep],
+    [p1.falseStep, p2.falseStep],
+    [p2.falseStep, p1.falseStep],
+  ] as const) {
+    const drift = deriveRepeatDrift([fp(a).text, fp(b).text])
+    if (drift.kind === 'over_ceiling') return no('input_over_cap', a)
+    slots.set(a.exchangeId, drift.reference)
+  }
+  const noise: Noise = { paths, text: id => slots.get(id)! }
+  const checks = [
+    ...pairs.flatMap(p => [[p.trueStep, p.falseStep] as const, [p.trueStep, base] as const]),
+    [p1.falseStep, p2.falseStep] as const,
+  ]
+  const results = new Map<string, Equivalence>()
+  for (const [a, b] of checks) {
+    const r = equivalent(fp(a), fp(b), noise)
+    if (r === 'over_cap') return no('input_over_cap', a)
+    results.set(`${a.exchangeId}\u0000${b.exchangeId}`, r)
+  }
+  const cmp = (a: QueryDiffExchange, b: QueryDiffExchange): Equivalence =>
+    results.get(`${a.exchangeId}\u0000${b.exchangeId}`)!
   const bothErr = pairs.find(
-    ({ trueStep: t, falseStep: f }) => !ok(t) && !ok(f) && equivalent(fp(t), fp(f), new Set()),
+    ({ trueStep: t, falseStep: f }) => !ok(t) && !ok(f) && cmp(t, f) === 'equal',
   )
   if (bothErr) return no('identical_error_envelopes', bothErr.falseStep)
   if (!ok(base)) return no('baseline_error', base)
-  const mask = new Set<string>()
-  noiseFloor(fp(p1.trueStep), fp(p2.trueStep), mask)
-  noiseFloor(fp(p1.falseStep), fp(p2.falseStep), mask)
   const diverges: boolean[] = []
   for (const { trueStep: t, falseStep: f } of pairs) {
-    if (!ok(t) || !equivalent(fp(t), fp(base), mask)) return no('true_not_baseline_equivalent', t)
+    if (!ok(t) || cmp(t, base) !== 'equal') return no('true_not_baseline_equivalent', t)
     if (rawBody(t) === rawBody(f) && oc(t).status === oc(f).status)
       return no('identical_true_false', f)
-    diverges.push(!equivalent(fp(t), fp(f), mask))
+    diverges.push(cmp(t, f) === 'differs')
   }
   if (!diverges[0] && !diverges[1]) return no('volatile_only_divergence', p1.falseStep)
   if (!diverges[0] || !diverges[1])
     return no('non_repeatable_pair', (diverges[0] ? p2 : p1).falseStep)
-  if (!equivalent(fp(p1.falseStep), fp(p2.falseStep), mask))
-    return no('false_arm_unstable', p2.falseStep)
+  if (cmp(p1.falseStep, p2.falseStep) !== 'equal') return no('false_arm_unstable', p2.falseStep)
   const falseKind = oc(p1.falseStep).kind
   if (vc === 'sqli_error' && falseKind !== 'error') return no('false_arm_not_error', p1.falseStep)
   if (vc !== 'sqli_error' && (falseKind === 'error' || falseKind === 'throttled'))
     return no('false_arm_error', p1.falseStep)
+  // Confirmation precondition, checked last so every response-plane defect keeps its own reason code.
+  if (operandsRepeat([t1, f1, t2, f2], hdrs.length)) return no('same_request_repeats', p2.trueStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

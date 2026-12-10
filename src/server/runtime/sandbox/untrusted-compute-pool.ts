@@ -81,8 +81,8 @@ export const HOST_COMPUTE_POOL_CONCURRENCY: HostComputePoolConcurrency = Object.
 let hostComputeClampReported = false
 
 /**
- * Host-compute lane limits shared by repo search, post-ProgramGraph scanners (`R4-H-15`, `R4-H-16`) and the routed
- * discovery-entry `grep_source` scan (C30: concurrent code auditors' greps run off the host event loop, 10s deadline).
+ * Host-compute lane limits shared by repo search, post-ProgramGraph scanners (`R4-H-15`, `R4-H-16`) and any routed
+ * `host-compute` worker entry (10s deadline).
  */
 const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
   isolation: 'thread',

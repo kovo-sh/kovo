@@ -95,3 +95,16 @@ test('the runtime pool serves discovery tasks from the discovery worker entry an
     )
   }
 })
+
+test('the discovery worker entry serves document parsing only: the retired grep_source scan kind is refused', async () => {
+  await import('../src/server/runtime/sandbox/untrusted-compute-pool.ts')
+  await assert.rejects(
+    runComputeTask(
+      'grep_source',
+      { canonicalRoot: REPO_ROOT, start: REPO_ROOT, query: 'x' },
+      { timeoutMs: 5_000 },
+      { lane: 'host-compute', workerEntry: DISCOVERY_ENTRY },
+    ),
+    /Unsupported discovery compute task kind: grep_source/,
+  )
+})

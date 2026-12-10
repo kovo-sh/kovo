@@ -4,7 +4,6 @@
  * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitResult}. Execution attestation is
  * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
  */
-import { scanSecondOrderMarkers } from '../transport/canary-broker.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
@@ -441,7 +440,7 @@ export interface ProbeVisitResultInput {
   origin: string
   /** Absolute URL of the visited (or current session) path, before redirects. */
   initialHref: string
-  /** Second-order marker scan: endpoint label + request identity + optional store. */
+  /** Unread since the gn2o_ scan was deleted; callers (outside this lease) still pass them — drop in follow-up. */
   endpoint: string
   identity: {
     runId?: string | undefined
@@ -494,21 +493,6 @@ export async function assembleProbeVisitResult(
     finalOrigin,
     redirectOrigins,
     blockedRedirectAttempt: blockedOrigins.size > 0,
-  }
-
-  if (input.secondOrderStorage && input.identity.runId && snapshot.domHtml) {
-    scanSecondOrderMarkers({
-      text: snapshot.domHtml,
-      runId: input.identity.runId,
-      ...(input.identity.assignmentId !== undefined
-        ? { assignmentId: input.identity.assignmentId }
-        : {}),
-      origin: finalOrigin,
-      endpoint: input.endpoint,
-      persona: input.identity.persona ?? null,
-      exchangeId: exchangeIds[0] ?? null,
-      storage: input.secondOrderStorage,
-    })
   }
 
   const safeSelectorResult: BrowserSelectorResult | null = snapshot.selectorResult

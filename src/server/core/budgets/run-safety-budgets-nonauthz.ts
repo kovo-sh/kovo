@@ -59,8 +59,7 @@ export const ANTI_ABUSE_LATENCY_ESCALATION = Object.freeze({
 } as const)
 
 /**
- * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work
- * on large HTML shells). Never silent: a side over the ceiling sets `truncated: true` on the diff summary.
+ * DoS ceiling on the unaligned middle of a token-sequence diff. Defined in the kernel member `core/text/unicode-tokens.ts`
+ * (kernel files may value-import only kernel members); re-exported here so the non-authz budget group stays complete.
  */
-// kovo-cap: physical:RESPONSE_DIFF_TOKENS — per-side Jaccard token set bound (heap + CPU on large HTML shells).
-export const RESPONSE_DIFF_MAX_TOKENS = 1_500
+export { RESPONSE_DIFF_MAX_TOKENS } from '../text/unicode-tokens.ts'

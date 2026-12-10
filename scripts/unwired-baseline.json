@@ -40,13 +40,7 @@
   "baselinedExports": [
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
-    "src/server/app/kovo-scan-runtime-adapter.ts::createKovoScanRuntime",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
-    "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
-    "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
-    "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
-    "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
-    "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
     "src/server/compose-parse.ts::isValidOciImageReference",
@@ -74,8 +68,6 @@
     "src/server/core/text/response-diff.ts::diffResponse",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
-    "src/server/discovery/surface/subdomain-discovery.ts::extractCtCandidates",
-    "src/server/discovery/surface/subdomain-discovery.ts::rankDiscoveredAssets",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/tools/verify-finding-cam-anchors.ts::projectCamGuardAnchors",
@@ -174,36 +166,6 @@
       "owner": "c51-w0-custody-facts",
       "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
       "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::correlateExternalCanaryReceipts",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::mintExternalCanaryRound",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/external-canary-broker.ts::resolveExternalCanaryBrokerConfig",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/upload-browser-exec.ts::collectUploadBrowserExecWitness",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/boundary/external/upload-browser-exec.ts::runUploadBrowserExecRound",
-      "owner": "p2-external-http",
-      "ticket": "P2-EXTERNAL-HTTP-ORACLE-WIRING",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
@@ -648,12 +610,6 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/app/kovo-scan-runtime-adapter.ts::createKovoScanRuntime",
-      "owner": "retire-arena-s2b-cutover-race",
-      "ticket": "RETIRE-ARENA-FAKE-HOST-STAGE-3",
-      "expires": "2027-01-31"
     }
   ]
 }

@@ -1,6 +1,6 @@
 /**
  * `$0` advisory SurfaceProjector: writes the secret-free `/surface/` directory for one run, identically for white-box
- * and black-box scans, and reads it back (`readCodingSurface`) for the runtime's `surface` port.
+ * and black-box scans (the live seam serves the runtime `surface` port from its own vault and role-denial ledger).
  *
  *   target.json         target origin / path (query dropped), allowed origins, mode, black-box flag;
  *   personas.json       persona name / tenant / role / authenticated flag — NEVER headers, cookies, or tokens;
@@ -27,13 +27,9 @@ import {
   wireTemplateIdentity,
 } from '../core/coverage/obligation-priority.ts'
 import { indexSourceModules } from '../core/coverage/source-map-frontier.ts'
-import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type {
-  RuntimeSurfacePriorityHints,
   RuntimeSurfaceRoleDenial,
-  RuntimeSurfaceSnapshot,
-  RuntimeSurfaceTemplate,
   RuntimeSurfaceTemplateSource,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -44,23 +40,15 @@ import {
 import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import {
   REPO_TOPOLOGY_DOCS,
-  REPO_TREE_DOC,
   writeRepoTopologyDigest,
   type RepoTopologyTelemetry,
 } from '../discovery/repo-topology.ts'
 import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
-import {
-  mkdirShared,
-  SHARED_FILE_MODE,
-  writeFileAtomic,
-} from '../core/scratch/shared-plane-files.ts'
-import { SHARED_SURFACE_SUBDIR } from '../engine/coding-swarm/shared-plane-readme.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
 const SURFACE_SCHEMA = 'kovo-coding-surface/v1'
 export type SurfaceMode = 'minimal' | 'accelerated'
-const TEMPLATE_SOURCES: ReadonlySet<string> = new Set<RuntimeSurfaceTemplateSource>(['captured'])
 
 export interface SurfacePersonaInput {
   readonly name: string
@@ -177,24 +165,6 @@ function mergeTemplates(all: readonly ProjectedTemplate[]): ProjectedTemplate[] 
   return [...byKey.values()]
 }
 
-/**
- * Copy the projection's JSON documents (`route-ir.json`, `role-denials.json`, `wire-templates.json`, ...) into the
- * run-shared plane's `surface/` dir (umask-immune shared mode, atomic per file), so every worker reads them at
- * `/kovo-shared/surface/`. Repo topology docs already live at the plane root. Returns the number of files copied.
- */
-export function publishSurfaceToSharedPlane(
-  result: ProjectCodingSurfaceResult,
-  sharedDir: string,
-): number {
-  const docs = result.filesWritten.filter(name => name.endsWith('.json'))
-  if (docs.length === 0) return 0
-  const dir = join(sharedDir, SHARED_SURFACE_SUBDIR)
-  mkdirShared(dir)
-  for (const name of docs)
-    writeFileAtomic(join(dir, name), readFileSync(join(result.dir, name)), SHARED_FILE_MODE)
-  return docs.length
-}
-
 /** Write the secret-free `/surface/` projection (see module doc); returns structured projection telemetry. */
 export async function projectCodingSurface(
   input: ProjectCodingSurfaceInput,
@@ -302,7 +272,7 @@ function projectStaticLayers(
     throw new Error(`coding surface: repository root is not readable (${code})`, { cause: err })
   }
   const ir = extractDeclaredRouteIR({
-    source: { kind: 'root', root: repoDir, allowedRelRoots: null },
+    source: { kind: 'root', root: repoDir },
     signal: null,
   })
   const routeFiles = new Set(ir.records.map(r => r.sourceFile)).size
@@ -444,44 +414,7 @@ function projectVariantLeads(
   return { leads: leads.length, unpatchedLeads }
 }
 
-// ---- static-lead JSONL rows (run-shared `/kovo-shared` plane) ----------------------------------------------------
-
-/** One static-layer doc re-published as JSONL into the run-shared plane: its plane file name and secret-free rows. */
-export interface StaticLeadJsonl {
-  readonly file: string
-  /** Telemetry suffix (`surface.shared_plane.<layer>`). */
-  readonly layer: 'sink_hypotheses' | 'source_modules'
-  readonly records: readonly Record<string, unknown>[]
-}
-
-/**
- * The already-projected (redacted) static layers as plane JSONL rows: `sink-hypotheses.jsonl` (Layer 1) and
- * `source-modules.jsonl` (Layer 2), read back from this projection's own docs (never re-walked). Empty unless the
- * projection ran its static layers; a projected doc that does not parse back throws.
- */
-export function staticLeadJsonl(
-  result: Pick<ProjectCodingSurfaceResult, 'dir' | 'routeIr' | 'sourceModules'>,
-): StaticLeadJsonl[] {
-  const out: StaticLeadJsonl[] = []
-  const add = (doc: string, key: string, layer: StaticLeadJsonl['layer']): void => {
-    const records = rows(readSurfaceDoc(result.dir, doc), key, doc)
-    out.push({ file: `${doc}l`, layer, records })
-  }
-  if (result.routeIr !== null) add('sink-hypotheses.json', 'hypotheses', 'sink_hypotheses')
-  if (result.sourceModules !== null) add('source-modules.json', 'modules', 'source_modules')
-  return out
-}
-
-// ---- read-back (runtime `surface` port) --------------------------------------------------------------------------
-
-/** Fail-closed shape errors: a projection this run wrote must parse back exactly. */
-function readSurfaceDoc(dir: string, name: string): Record<string, unknown> {
-  const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
-  if (!doc || typeof doc !== 'object' || (doc as { schema?: unknown }).schema !== SURFACE_SCHEMA) {
-    throw new Error(`coding surface: ${name} is not a ${SURFACE_SCHEMA} document`)
-  }
-  return doc as Record<string, unknown>
-}
+// ---- projected-doc row validation -------------------------------------------------------------------------------
 
 function rows(doc: Record<string, unknown>, key: string, name: string): Record<string, unknown>[] {
   const list = doc[key]
@@ -498,124 +431,10 @@ function str(row: Record<string, unknown>, key: string, name: string): string {
   return v
 }
 
-/** Optional string field: absent -> `{}`, present -> `{ [key]: value }`, any other type throws. */
-function optStr(row: Record<string, unknown>, key: string, name: string): Record<string, string> {
-  return row[key] === undefined ? {} : { [key]: str(row, key, name) }
-}
-
-function int(row: Record<string, unknown>, key: string, name: string): number {
-  const v = row[key]
-  if (typeof v !== 'number' || !Number.isInteger(v)) {
-    throw new Error(`coding surface: ${name} row '${key}' must be an integer`)
-  }
-  return v
-}
-
 function strList(row: Record<string, unknown>, key: string, name: string): string[] {
   const v = row[key]
   if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) {
     throw new Error(`coding surface: ${name} row '${key}' must be an array of strings`)
   }
   return v as string[]
-}
-
-function sourceList(row: Record<string, unknown>, name: string): RuntimeSurfaceTemplateSource[] {
-  const v = strList(row, 'sources', name)
-  if (v.length === 0 || v.some(x => !TEMPLATE_SOURCES.has(x))) {
-    throw new Error(`coding surface: ${name} row 'sources' must list known template sources`)
-  }
-  return v as RuntimeSurfaceTemplateSource[]
-}
-
-/** Parse a projected `/surface/` directory back into the runtime snapshot (throws on any malformed document). */
-export function readCodingSurface(dir: string): RuntimeSurfaceSnapshot {
-  const W = 'wire-templates.json'
-  const R = 'role-denials.json'
-  const target = readSurfaceDoc(dir, 'target.json')
-  const templates: RuntimeSurfaceTemplate[] = rows(readSurfaceDoc(dir, W), 'templates', W).map(
-    r => ({
-      method: str(r, 'method', W),
-      pathTemplate: str(r, 'pathTemplate', W),
-      ...optStr(r, 'opId', W),
-      sources: sourceList(r, W),
-    }),
-  )
-  const roleDenials: RuntimeSurfaceRoleDenial[] = rows(readSurfaceDoc(dir, R), 'pairs', R).map(
-    r => ({
-      method: str(r, 'method', R),
-      path: str(r, 'path', R),
-      allowedPersona: str(r, 'allowedPersona', R),
-      deniedPersona: str(r, 'deniedPersona', R),
-      deniedStatus: int(r, 'deniedStatus', R),
-    }),
-  )
-  if (target.mode === 'accelerated' && target.repoMounted === true)
-    templates.push(...routeIrTemplates(dir, templates))
-  return {
-    templates,
-    roleDenials,
-    priorityHints: readPriorityHints(dir, target),
-    // A mounted repo always projects the topology digest: a missing doc fails closed (ENOENT), never `null`.
-    repoTree: target.repoMounted === true ? readFileSync(join(dir, REPO_TREE_DOC), 'utf8') : null,
-  }
-}
-
-/**
- * Repo-discovered `route-ir.json` operations missing from the wire templates, one per `opId || METHOD path`: REST
- * routes plus every multiplexed op (`#action:<export>` Server Actions, `#trpc:` / `#gql:`) keyed by its full `opKey`
- * path as `opId`. Static rows carry no live provenance (`sources: []`, never a captured claim).
- */
-function routeIrTemplates(
-  dir: string,
-  wire: readonly RuntimeSurfaceTemplate[],
-): RuntimeSurfaceTemplate[] {
-  const I = 'route-ir.json'
-  const seen = new Set<string>(wire.map(wireTemplateIdentity))
-  const out: RuntimeSurfaceTemplate[] = []
-  for (const r of rows(readSurfaceDoc(dir, I), 'records', I)) {
-    const method = str(r, 'method', I).toUpperCase()
-    const pathTemplate = str(r, 'pathTemplate', I)
-    const { path } = splitLeadOperationKey(str(r, 'opKey', I))
-    if (!path.startsWith(pathTemplate))
-      throw new Error(`coding surface: ${I} row 'opKey' must name its template`)
-    const opId = path === pathTemplate ? undefined : `${method} ${path}`
-    const key = opId ?? wireTemplateIdentity({ method, pathTemplate })
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ method, pathTemplate, ...(opId ? { opId } : {}), sources: [] })
-  }
-  return out
-}
-
-/** Reads back the priority doc `target.json` `priorityHints` says was written (a recorded doc must parse). */
-function readPriorityHints(
-  dir: string,
-  target: Record<string, unknown>,
-): RuntimeSurfacePriorityHints {
-  const hints = target.priorityHints
-  if (!hints || typeof hints !== 'object' || Array.isArray(hints)) {
-    throw new Error(`coding surface: target.json 'priorityHints' must be an object`)
-  }
-  const { ghsaVariantLeads } = hints as Record<string, unknown>
-  const readLeads = (): Record<string, unknown> => {
-    const doc: unknown = JSON.parse(readFileSync(join(dir, L), 'utf8'))
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-      throw new Error(`coding surface: ${L} must be a JSON object`)
-    }
-    return doc as Record<string, unknown>
-  }
-  const leads = ghsaVariantLeads === null ? null : readLeads()
-  if (leads && leads.schema !== VARIANT_LEADS_SCHEMA) {
-    throw new Error(`coding surface: ${L} is not a ${VARIANT_LEADS_SCHEMA} document`)
-  }
-  return {
-    variantLeads: leads
-      ? rows(leads, 'leads', L).map(r => ({
-          sibling: str(r, 'sibling', L),
-          patchedFile: str(r, 'patchedFile', L),
-          status: str(r, 'status', L),
-          score: finite(r, 'score'),
-        }))
-      : [],
-  }
 }

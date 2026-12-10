@@ -258,20 +258,6 @@ export function isMultiTenantSaasOrigin(origin: string): boolean {
   }
 }
 
-export function isSharedPaasHost(hostname: string): boolean {
-  const host = normalizeHostname(hostname)
-  if (!host) return false
-  return isMultiTenantPublicSuffix(host)
-}
-
-export function isSharedPaasOrigin(origin: string): boolean {
-  try {
-    return isSharedPaasHost(new URL(origin).hostname)
-  } catch {
-    return false
-  }
-}
-
 export function apexDomainOfHost(hostname: string): string | null {
   const host = normalizeHostname(hostname)
   if (isLocalOrNonPublicHost(host) || !VALID_HOSTNAME_RE.test(host)) return null

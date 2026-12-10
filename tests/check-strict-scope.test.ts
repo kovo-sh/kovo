@@ -172,7 +172,7 @@ describe('host response-diff is the single control-vs-variant diff primitive', (
       probeStatus: 200,
       likelySpaCatchall: false,
     },
-    'partial overlap': { tokenSimilarity: 0.2857, likelySpaCatchall: false },
+    'partial overlap': { tokenSimilarity: 0.4444, likelySpaCatchall: false },
   }
   for (const [name, control, probe] of cases) {
     test(name, () => {
@@ -182,27 +182,24 @@ describe('host response-diff is the single control-vs-variant diff primitive', (
     })
   }
 
-  test('token ceiling is registered and over-ceiling sides report truncated (never silent)', () => {
+  test('alignment ceiling is registered and over-ceiling middles report truncated (never silent)', () => {
     const words = (count: number, prefix: string) =>
       Array.from({ length: count }, (_, index) => `${prefix}${index}`).join(' ')
-    const atCeiling = {
-      status: 200,
-      body: words(RESPONSE_DIFF_MAX_TOKENS, 'tok'),
-      mediaType: 'text/html',
-    }
-    const overCeiling = {
-      status: 200,
-      body: `${atCeiling.body} ${words(50, 'tail')}`,
-      mediaType: 'text/html',
-    }
+    const side = (body: string) => ({ status: 200, body, mediaType: 'text/html' })
+    const atCeiling = side(words(RESPONSE_DIFF_MAX_TOKENS, 'tok'))
+    const sharedShellTail = side(`${atCeiling.body} ${words(50, 'tail')}`)
+    const disjointAtCeiling = side(words(RESPONSE_DIFF_MAX_TOKENS, 'alt'))
+    const disjointOver = side(words(RESPONSE_DIFF_MAX_TOKENS + 1, 'alt'))
     for (const [control, probe, truncated] of [
-      [atCeiling, atCeiling, false],
-      [atCeiling, overCeiling, true],
-      [overCeiling, atCeiling, true],
+      [atCeiling, sharedShellTail, false],
+      [atCeiling, disjointAtCeiling, false],
+      [atCeiling, disjointOver, true],
+      [disjointOver, atCeiling, true],
     ] as const) {
       const host = hostDiffResponse(control, probe)
       assert.equal(host.truncated, truncated)
     }
-    assert.equal(hostDiffResponse(atCeiling, overCeiling).tokenSimilarity, 1)
+    assert.equal(hostDiffResponse(atCeiling, disjointOver).tokenSimilarity, 0)
+    assert.equal(hostDiffResponse(atCeiling, atCeiling).tokenSimilarity, 1)
   })
 })

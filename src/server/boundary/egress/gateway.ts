@@ -33,6 +33,7 @@ import { connect as http2Connect } from 'node:http2'
 import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
@@ -49,7 +50,6 @@ import {
 } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
-  CROSS_ORIGIN_STRIP_HEADERS,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
   headersToRecord,
@@ -403,7 +403,7 @@ export async function egressFetch(
         const stripped: Record<string, string> = {}
         for (const [k, v] of Object.entries(headers)) {
           const lower = k.toLowerCase()
-          if (CROSS_ORIGIN_STRIP_HEADERS.has(lower) || lower === 'host') continue
+          if (CREDENTIAL_HEADERS.has(lower) || lower === 'host') continue
           stripped[k] = v
         }
         headers = stripped

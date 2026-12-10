@@ -6,8 +6,6 @@ import {
   autoAdmitAnchorForOrigin,
   isMultiTenantSaasHost,
   isMultiTenantSaasOrigin,
-  isSharedPaasHost,
-  isSharedPaasOrigin,
   matchesAutoAdmitAnchor,
   normalizeHostname,
 } from './subdomain-discovery-hosts.ts'
@@ -74,7 +72,7 @@ export function applyDiscoveredSubdomainsToRun(
   for (const asset of approvedAnchorAssets) {
     if (!asset.includeSubdomains || asset.thirdParty) continue
     if (!approvedOrigins.has(asset.origin)) continue
-    if (isSharedPaasOrigin(asset.origin) || isMultiTenantSaasOrigin(asset.origin)) continue
+    if (isMultiTenantSaasOrigin(asset.origin)) continue
     if (asset.dnsSource?.externalAliases?.length) continue
     const anchor = autoAdmitAnchorForOrigin(asset.origin)
     if (anchor) {
@@ -99,10 +97,6 @@ export function applyDiscoveredSubdomainsToRun(
     const subHost = normalizeHostname(sub.hostname)
     const subApex = apexDomainOfHost(sub.hostname)
     const isSharedOrUnsafeTenant =
-      isSharedPaasHost(sub.hostname) ||
-      isSharedPaasOrigin(sub.origin) ||
-      isSharedPaasHost(sub.apexDomain) ||
-      isSharedPaasOrigin(sub.parentOrigin) ||
       isMultiTenantSaasHost(sub.hostname) ||
       isMultiTenantSaasOrigin(sub.origin) ||
       isMultiTenantSaasHost(sub.apexDomain) ||

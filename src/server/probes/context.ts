@@ -31,7 +31,7 @@ export const surfaceMaxRequestsCeiling = 300
 export type StopReason = 'circuit_open' | 'aborted' | 'budget' | 'approval_required' | 'denied'
 
 
-export { normalizeEphemeralNoise, responseSimilarity } from '../core/text/response-similarity.ts'
+export { responseSimilarity } from '../core/text/response-similarity.ts'
 
 
 export function clampMaxRequests(requested?: number): number {

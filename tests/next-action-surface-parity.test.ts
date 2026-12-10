@@ -1,23 +1,20 @@
 /**
  * Class-level guard: distinct multiplexed operations sharing one `(method, path)` (Next.js Server Actions, GraphQL /
  * tRPC / JSON-RPC ops) keep their own operation identity through every runtime surface every engine reads:
- *   (a) `vault.listTemplates()` on BOTH the seam bridge and the hosted adapter (never collapsed to one row);
- *   (b) the hosted `/surface/` projection (`opId` written and read back);
+ *   (a) the seam bridge's `vault.listTemplates()` (never collapsed to one row);
+ *   (b) the `/surface/` projection (`opId` written per operation in `wire-templates.json`);
  *   (c) `detectOperationProtocol` on full operation keys and bare protocol opIds;
  *   (d) obligation families / namespaces keep the multiplex marker, and the structural risk order (an RPC op never
  *       ranks below a bare page read).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import {
-  projectCodingSurface,
-  readCodingSurface,
-} from '../src/server/app/coding-surface-projector.ts'
-import { createKovoScanRuntime } from '../src/server/app/kovo-scan-runtime-adapter.ts'
+import { projectCodingSurface } from '../src/server/app/coding-surface-projector.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   computeObligationRiskScore,
   detectOperationProtocol,
@@ -97,25 +94,6 @@ describe('multiplexed operation identity survives the runtime surface', () => {
     await bridge.close()
   })
 
-  it('(a) hosted adapter listTemplates keeps every Server Action on one URL', () => {
-    const rt = createKovoScanRuntime({
-      target: ORIGIN,
-      seedTemplates: [
-        ...ACTION_TEMPLATES,
-        ACTION_TEMPLATES[0]!,
-        { method: 'get', pathTemplate: PAGE },
-      ],
-    })
-    try {
-      const rows = rt.vault.listTemplates()
-      assert.deepEqual(actionOpIds(rows), ACTION_IDS.map(opKey).sort())
-      assert.equal(rows.length, ACTION_IDS.length + 1)
-      assert.deepEqual(rows.find(t => t.method === 'GET')?.opId, `GET ${PAGE}`)
-    } finally {
-      rt.dispose()
-    }
-  })
-
   it('wireTemplateIdentity splits protocol ops and keeps REST identity suffix-free', () => {
     const ids = ACTION_TEMPLATES.map(wireTemplateIdentity)
     assert.equal(new Set(ids).size, ACTION_IDS.length)
@@ -133,7 +111,7 @@ describe('multiplexed operation identity survives the runtime surface', () => {
     )
   })
 
-  it('(b) the /surface/ projection writes and reads back opId per operation', async () => {
+  it('(b) the /surface/ projection writes opId per operation', async () => {
     const outDir = join(tmp('next-action-surface-'), 'surface')
     await projectCodingSurface({
       outDir,
@@ -149,7 +127,9 @@ describe('multiplexed operation identity survives the runtime surface', () => {
       ],
       readRoleDenials: () => [],
     })
-    const snap = readCodingSurface(outDir)
+    const snap = JSON.parse(readFileSync(join(outDir, 'wire-templates.json'), 'utf8')) as {
+      templates: { method: string; pathTemplate: string; opId?: string }[]
+    }
     const posts = snap.templates.filter(t => t.method === 'POST')
     assert.deepEqual(posts.map(t => t.opId).sort(), [...ACTION_IDS, 'suffixonly'].map(opKey).sort())
     assert.ok(posts.every(t => t.pathTemplate === PAGE))

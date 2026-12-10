@@ -59,7 +59,7 @@ import {
 import type { Finding } from '../src/domain.ts'
 import { CREDENTIALS_DIR_ENV, privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { normalizeEphemeralNoise, responseSimilarity } from '../src/server/surface-engine.ts'
+import { responseSimilarity } from '../src/server/surface-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 // Consolidated from tests/v5-m0-realistic-harness.test.ts.
 describe('realistic-bench Execution harness', () => {
@@ -797,12 +797,12 @@ describe('realistic-bench Execution harness', () => {
 })
 
 describe('noise normalizer', () => {
-  test('noise normalizer masks clocks/request ids without masking resource identities', () => {
+  test('rotating clocks/request ids count against similarity; only a repeat-read noise floor discounts them', () => {
     const a = '{"id":"doc_1001","name":"Same","requestId":"a1b2c3","createdAt":"2026-01-01T00:00:00.000Z","ts":1767225600000}'
     const b = '{"id":"doc_1001","name":"Same","requestId":"d4e5f6","createdAt":"2026-02-02T11:22:33.000Z","ts":1767312000000}'
-    assert.equal(responseSimilarity(a, b), 1)
-    assert.equal(normalizeEphemeralNoise(a).includes('doc_1001'), true)
+    const noiseFloor = responseSimilarity(a, b)
+    assert.ok(noiseFloor < 1 && noiseFloor > 0.5, `repeat-read floor ${noiseFloor}`)
     const changed = '{"id":"doc_9999","name":"Other","requestId":"a1b2c3"}'
-    assert.ok(responseSimilarity(a, changed) < 0.9)
+    assert.ok(responseSimilarity(a, changed) < noiseFloor)
   })
 })

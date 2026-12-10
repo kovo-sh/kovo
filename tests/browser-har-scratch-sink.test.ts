@@ -279,7 +279,6 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
             } as unknown as BrowserVisitResult
           },
           visitPages: async () => [],
-          runBrowserSession: async () => [],
         },
         close: async () => undefined,
       }),

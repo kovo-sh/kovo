@@ -124,6 +124,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D1",
           "status": 200,
@@ -135,6 +136,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D1-kovo-true-1",
             "status": 200,
@@ -145,6 +147,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D1-kovo-false-1",
             "status": 200,
@@ -157,6 +160,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D1-kovo-true-2",
             "status": 200,
@@ -167,6 +171,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=status%3C%3Eclosed%20and%20id%3D1-kovo-false-2",
             "status": 200,
@@ -191,6 +196,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/docs/search?q=space%3AMain%20and%20id%3A1",
           "status": 200,
@@ -202,6 +208,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=space%3AMain%20and%20id%3A1-kovo-true-1",
             "status": 200,
@@ -212,6 +219,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=space%3AMain%20and%20id%3A1-kovo-false-1",
             "status": 200,
@@ -224,6 +232,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=space%3AMain%20and%20id%3A1-kovo-true-2",
             "status": 200,
@@ -234,6 +243,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=space%3AMain%20and%20id%3A1-kovo-false-2",
             "status": 200,
@@ -258,6 +268,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/docs/search?q=hidden%21%3Dtrue%20%26%26%20id%3D1",
           "status": 200,
@@ -269,6 +280,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=hidden%21%3Dtrue%20%26%26%20id%3D1-kovo-true-1",
             "status": 200,
@@ -279,6 +291,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=hidden%21%3Dtrue%20%26%26%20id%3D1-kovo-false-1",
             "status": 200,
@@ -291,6 +304,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=hidden%21%3Dtrue%20%26%26%20id%3D1-kovo-true-2",
             "status": 200,
@@ -301,6 +315,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?q=hidden%21%3Dtrue%20%26%26%20id%3D1-kovo-false-2",
             "status": 200,
@@ -325,6 +340,7 @@
         "vulnClass": "sqli_boolean",
         "baseline": {
           "exchangeId": "base",
+          "seq": 1,
           "method": "GET",
           "pathAndQuery": "/api/v1/docs/search?id=1",
           "status": 200,
@@ -336,6 +352,7 @@
         "pair1": {
           "trueStep": {
             "exchangeId": "t1",
+            "seq": 2,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?id=1-kovo-true-1",
             "status": 200,
@@ -346,6 +363,7 @@
           },
           "falseStep": {
             "exchangeId": "f1",
+            "seq": 3,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?id=1-kovo-false-1",
             "status": 200,
@@ -358,6 +376,7 @@
         "pair2": {
           "trueStep": {
             "exchangeId": "t2",
+            "seq": 5,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?id=1-kovo-true-2",
             "status": 200,
@@ -368,6 +387,7 @@
           },
           "falseStep": {
             "exchangeId": "f2",
+            "seq": 4,
             "method": "GET",
             "pathAndQuery": "/api/v1/docs/search?id=1-kovo-false-2",
             "status": 200,

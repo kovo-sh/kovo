@@ -15,10 +15,21 @@ import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '..
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { RequestAdmissionAdmitBase } from './request-admission-admit.ts'
-import type { RequestAdmitHost } from './request-admission-admit-stages.ts'
-import { classifyRequestMutation } from './request-admission-mutation.ts'
-import type { AdmissionDecision, AdmissionRequest, AdmissionTier } from './request-admission-types.ts'
+import { admitRequest } from './request-admission-admit.ts'
+import type { AdmitInternalOptions } from './request-admission-admit-stages.ts'
+import { admitBatch, admitOrigin, admitScopeHop } from './request-admission-engine-base.ts'
+import type {
+  AdmissionEngineCore,
+  BatchAdmitOptions,
+  ScopeHopOptions,
+} from './request-admission-engine-base.ts'
+import type {
+  AdmissionDecision,
+  AdmissionRequest,
+  AdmissionTier,
+  BatchAdmissionDecision,
+  RequestAdmissionEngineOptions,
+} from './request-admission-types.ts'
 import type { StateChangeApprovalContext } from './approval-judge.ts'
 
 export type {
@@ -73,11 +84,10 @@ export {
   resolveGrantApprovalContext,
 } from './request-admission-scope.ts'
 
-// Facade-resident by design (path-keyed ratchets): `admit` (size baseline; a thin method over the staged
-// `RequestAdmissionAdmitBase.admitWith` pipeline), `AdmissionGrant` (security-optional baseline),
-// `hasDestructiveContent` (clone baseline) and its DoS bounds. Sub-modules reach them only via `RequestAdmitHost`
-// and the abstract `RequestAdmissionEngineBase.hasDestructiveContent`. The strict JSON-RPC mutation classifier lives
-// in the leaf `request-admission-mutation.ts` so the approval judge shares it without an import cycle.
+// Facade-resident by design (path-keyed ratchets): `AdmissionGrant` (security-optional baseline),
+// `hasDestructiveContent` (clone baseline) and its DoS bounds. Stage modules reach them only via
+// `AdmissionEngineCore.host`. The strict JSON-RPC mutation classifier lives in the leaf
+// `request-admission-mutation.ts` so the approval judge and the admit stages share it without an import cycle.
 export const MAX_ADMISSION_PATH_LENGTH = 8192
 
 /** Structural subset of `Grant` required for pure admission evaluation (no circular imports). */
@@ -123,21 +133,15 @@ export function hasDestructiveContent(text: string): boolean {
   return false
 }
 
+/** Sole outbound admission authority: one class over the staged admission functions (no inheritance chain). */
+export class RequestAdmissionEngine {
+  private readonly core: AdmissionEngineCore
 
-// ---------------------------------------------------------------------------
-// RequestAdmissionEngine — sole outbound admission authority
-// ---------------------------------------------------------------------------
-
-/** Facade-pinned primitives the `admit` stages (`request-admission-admit*.ts`) screen and classify through. */
-const REQUEST_ADMIT_HOST: RequestAdmitHost = Object.freeze({
-  hasDestructiveContent,
-  classifyRequestMutation,
-  MAX_ADMISSION_PATH_LENGTH,
-})
-
-export class RequestAdmissionEngine extends RequestAdmissionAdmitBase {
-  protected hasDestructiveContent(text: string): boolean {
-    return hasDestructiveContent(text)
+  constructor(options: RequestAdmissionEngineOptions = {}) {
+    this.core = Object.freeze({
+      options,
+      host: Object.freeze({ hasDestructiveContent, MAX_ADMISSION_PATH_LENGTH }),
+    })
   }
 
   /**
@@ -149,9 +153,28 @@ export class RequestAdmissionEngine extends RequestAdmissionAdmitBase {
   admit(
     request: AdmissionRequest,
     grantArg?: AdmissionGrant,
-    internalOptions: { evaluateConsumingHooks?: boolean; budgetWeight?: number } = {},
+    internalOptions: AdmitInternalOptions = {},
   ): AdmissionDecision {
-    return this.admitWith(REQUEST_ADMIT_HOST, request, grantArg, internalOptions)
+    return admitRequest(this.core, request, grantArg, internalOptions)
+  }
+
+  /** Origin-level admission (VerifyRpcServer `scopeOrigin` & capability URL injection). */
+  admitOrigin(rawOrigin: string, grantArg?: AdmissionGrant): AdmissionDecision {
+    return admitOrigin(this.core.options, rawOrigin, grantArg)
+  }
+
+  /** Non-consuming URL & scope check for redirect hops and passive root hops. */
+  admitScopeHop(url: URL, grant: AdmissionGrant, options?: ScopeHopOptions): AdmissionDecision {
+    return admitScopeHop(this.core, url, grant, options)
+  }
+
+  /** H-4 per-target batch / race-burst admission (non-consuming pre-flight, then per-target consuming pass). */
+  admitBatch(
+    requests: readonly AdmissionRequest[],
+    grantArg?: AdmissionGrant,
+    options?: BatchAdmitOptions,
+  ): BatchAdmissionDecision {
+    return admitBatch(this.core, (r, g, o) => this.admit(r, g, o), requests, grantArg, options)
   }
 }
 
