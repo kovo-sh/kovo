@@ -930,6 +930,7 @@
     "r305-bh35-bracket-form-key-fp",
     "r305-bh35-dotted-form-key-fp",
     "r305-bh35-form-action-flag-credit-fp",
+    "r305-bh35-form-declared-json-text-fp",
     "r305-bh35-form-funding-source-topup-fp",
     "r305-bh35-form-semicolon-separator-fp",
     "r305-bh35-json-string-sibling-credit-fp",

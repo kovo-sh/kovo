@@ -172,16 +172,29 @@ test('decodeRequestFields: one adapter decodes form / multipart bodies with stri
     )
   assert.deepEqual(decodeRequestFields(step('amount=50&amount=70')), { amount: [50, 70] })
   assert.deepEqual(decodeRequestFields(step(multipartBody('50'), MULTIPART)), { amount: 50 })
+  const JSON_CT = { 'content-type': 'application/json' }
   assert.deepEqual(
-    decodeRequestFields(step({ amount: '50' })),
+    decodeRequestFields(step({ amount: '50' }, JSON_CT)),
     { amount: '50' },
     'structured JSON passes through',
   )
   assert.deepEqual(
-    decodeRequestFields(step('{"amount":"50"}')),
+    decodeRequestFields(step('{"amount":"50"}', JSON_CT)),
     { amount: '50' },
     'JSON text reads as JSON',
   )
+  for (const ct of [FORM, MULTIPART]) {
+    assert.equal(
+      decodeRequestFields(step('{"amount":50,"memo":"&amount=150&"}', ct)),
+      '{"amount":50,"memo":"&amount=150&"}',
+      'R3-05: form-declared JSON text stays opaque (server splits it as form)',
+    )
+    assert.equal(
+      decodeRequestFields(step({ amount: 50 }, ct)),
+      '{"amount":50}',
+      'R3-05: form-declared structured JSON stays opaque',
+    )
+  }
   assert.equal(decodeRequestFields(step('  ')), undefined, 'blank body is no body')
   assert.equal(
     decodeRequestFields(step('amount=50', null)),

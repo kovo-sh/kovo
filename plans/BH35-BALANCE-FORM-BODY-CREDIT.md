@@ -44,7 +44,12 @@ Final fix:
   `deposit_amount` while the host read only a sibling `amount`: `bh35-form-whitespace-key-fold-fp`. The adapter now
   keeps any whitespace-keyed body opaque, in the same fail-closed class as bracket and dotted keys.
 
-All thirteen BH35 pins reject.
+- **Round 4** (independent, `claude-opus-5-5`). A form-declared deposit whose bytes also parse as a JSON object was
+  read as JSON (`amount` 50), while the server's form split credits an `amount` pair embedded in a memo string (150):
+  `r305-bh35-form-declared-json-text-fp` (confirms on main). The adapter now keeps any form- or multipart-declared body
+  that parses as a JSON object opaque, so its credit reads NaN.
+
+All fourteen BH35 pins reject.
 
 ## Residuals (outside this fix)
 
