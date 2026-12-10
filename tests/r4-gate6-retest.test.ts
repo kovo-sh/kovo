@@ -24,8 +24,15 @@ import {
   generateAndReviewPatch,
   retestCompositeChainPatch,
   createPatchAuthorSession,
+  synthesizeGate6BaselineCaller,
   verifyCompositePatchRetestProofIntegrity,
 } from '../src/server/remediation/patch-workflow.ts'
+import {
+  createRetestTranscript,
+  verdictFromReplayVerification,
+  type CompositeDag,
+} from '../src/server/remediation/patch-workflow-composite-hops.ts'
+import type { CompositeReceiptVerification } from '../src/server/composite-receipt.ts'
 import {
   exportRunReceiptBundle,
   verifyProofReceiptBundle,
@@ -997,4 +1004,60 @@ test('R4-H-8 Guard 4: author and full workflow decide Gate 1 host-locally and ne
   assert.equal(full.gates.find(g => g.gate === 1)?.passed, true)
   assert.equal(full.callerCompatibility, 'needs_operator_step')
   assert.deepEqual(observedRunIds, [], 'no repo-mounting backend.run (with or without runId) may be issued for syntax checks')
+})
+
+test('R4-H-9 Guard 5: state_transition edge failure with both hops succeeded is inconclusive by structure, not reason prose', () => {
+  const r = {
+    chainId: 'chain-st', hops: [], causalEdges: [],
+    terminalImpact: { terminalHopId: 'hop_b' },
+  } as unknown as CompositeProofReceipt
+  const verdictFor = (reason: string, toOutcome: 'succeeded' | 'blocked') => {
+    const st = createRetestTranscript()
+    st.priorHops.hop_a = { outcome: 'succeeded' } as never
+    st.priorHops.hop_b = { outcome: toOutcome } as never
+    const verification = {
+      confirmed: false, reason, failedStage: 'edge_binding',
+      verifiedEdges: [{ edgeIndex: 0, kind: 'state_transition_binding', fromHopId: 'hop_a', toHopId: 'hop_b', verified: false, reason }],
+    } as unknown as CompositeReceiptVerification
+    const out = verdictFromReplayVerification({
+      receipt: r, replayedReceipt: r, verification, st, usesBrokerRunner: false,
+      dag: { topoOrder: ['hop_a', 'hop_b'], hopsById: new Map() } as unknown as CompositeDag,
+      emitters: {
+        emit: verdict => ({ verdict }) as never,
+        emitFixedOrFailClosed: () => ({ verdict: 'fixed' }) as never,
+      },
+    })
+    return (out as unknown as { verdict: string }).verdict
+  }
+  for (const reason of ['Ablation control "ab-1" succeeded (200)', 'monotonic ordering violated', '']) {
+    assert.equal(verdictFor(reason, 'succeeded'), 'inconclusive', reason)
+    assert.equal(verdictFor(reason, 'blocked'), 'fixed', reason)
+  }
+})
+
+test('R4-H-9 Guard 6: explicit Gate-4 baseline caller never replays a probe arm or authMutation step', () => {
+  const origin = 'http://127.0.0.1:4011'
+  const step = (id: string, role: string, pathAndQuery: string, extra: Record<string, unknown> = {}) => ({
+    id, role, description: id, request: { origin, method: 'GET', pathAndQuery, persona: 'alice', ...extra },
+  })
+  const replaySpec = {
+    version: 1, kind: 'http_chain', origin, title: 'baseline custody',
+    steps: [
+      step('rotate', 'control', '/api/session/rotate', { authMutation: { kind: 'logout' } }),
+      step('ctrl', 'control', '/api/items/1'),
+      step('probe', 'probe', '/api/items/2'),
+    ],
+  } as unknown as DeclarativeReplaySpec
+  const grant = { canRead: () => true } as unknown as Grant
+  const pick = (pathAndQuery: string) =>
+    synthesizeGate6BaselineCaller({
+      explicitBaselineCaller: { origin, method: 'GET', pathAndQuery, persona: 'alice' },
+      replaySpec, grant,
+    } as Parameters<typeof synthesizeGate6BaselineCaller>[0])
+  for (const excluded of ['/api/items/2', '/api/session/rotate']) {
+    const got = pick(excluded)
+    assert.equal(got?.source, 'spec_control', excluded)
+    assert.equal(got?.caller.pathAndQuery, '/api/items/1', excluded)
+  }
+  assert.equal(pick('/api/items/1')?.source, 'explicit')
 })

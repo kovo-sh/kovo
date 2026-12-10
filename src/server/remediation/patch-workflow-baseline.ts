@@ -65,7 +65,7 @@ const requestKey = (r: { method: string; pathAndQuery: string; persona?: string 
 
 /**
  * Control-arm custody: a baseline candidate must never replay a request (method, path, persona) the spec
- * authored as a probe arm.
+ * authored as a probe arm or as an `authMutation` (session/credential-mutating) step.
  */
 function probeArmRequestKeys(spec: DeclarativeReplaySpec): Set<string> {
   const keys = new Set<string>()
@@ -75,16 +75,17 @@ function probeArmRequestKeys(spec: DeclarativeReplaySpec): Set<string> {
   if ('steps' in spec && Array.isArray(spec.steps))
     for (const st of spec.steps as readonly unknown[]) {
       const step = st as Partial<ReplayStep>
-      if (step.role === 'probe' && step.request) add(step as ReplayStep)
+      if (step.request && (step.role === 'probe' || step.request.authMutation))
+        add(step as ReplayStep)
     }
   if ('probeStep' in spec) add(spec.probeStep as ReplayStep | undefined)
   return keys
 }
 
-function controlArmOnly<T extends { method: string; pathAndQuery: string; persona?: string }>(
-  spec: DeclarativeReplaySpec,
-  caller: T | null,
-): T | null {
+/** Drops a baseline candidate that replays a probe arm or an `authMutation` step of `spec` (fail closed to `null`). */
+export function controlArmOnly<
+  T extends { method: string; pathAndQuery: string; persona?: string },
+>(spec: DeclarativeReplaySpec, caller: T | null): T | null {
   if (!caller) return null
   return probeArmRequestKeys(spec).has(requestKey(caller)) ? null : caller
 }
