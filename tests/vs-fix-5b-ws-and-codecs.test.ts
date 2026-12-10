@@ -53,7 +53,10 @@ interface WsConn {
 
 /** Minimal RFC 6455 loopback server: echoes the first offered subprotocol, decodes masked client text frames. */
 async function startWs(onConn: (conn: WsConn) => void) {
+  const sockets = new Set<Socket>()
   const server = createServer(socket => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
     let buf = Buffer.alloc(0)
     let upgraded = false
     const listeners: Array<(text: string) => void> = []
@@ -107,7 +110,12 @@ async function startWs(onConn: (conn: WsConn) => void) {
   const { port } = server.address() as AddressInfo
   return {
     url: (path = '/ws') => new URL(`http://127.0.0.1:${port}${path}`),
-    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    close: async () => {
+      // Destroy every accepted/upgraded socket first: server.close() alone waits on live keep-alive conns forever.
+      for (const s of sockets) s.destroy()
+      sockets.clear()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    },
   }
 }
 

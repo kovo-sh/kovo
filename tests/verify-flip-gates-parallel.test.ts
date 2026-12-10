@@ -9,7 +9,8 @@
  * stub kernel-review checker. No Docker, no Playwright, no network. Fakes append `<name> <start|end> <ms>` events.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -22,9 +23,53 @@ const FLAGS = ['KOVO_V10_LEAD_MARKET', 'KOVO_V10_MATRIX_SWEEP', 'KOVO_V9_BROWSER
 type Json = Record<string, any>
 
 const scratch: string[] = []
-test.after(() => {
+test.after(async () => {
+  await Promise.all([...liveChildren].map(teardownGroup))
   for (const d of scratch) rmSync(d, { recursive: true, force: true })
 })
+
+/** Real-process spawns run in their own process group (`detached`) so teardown reaps grandchildren too. */
+const liveChildren = new Set<ChildProcess>()
+const SPAWN_BOUND_MS = 60_000
+const KILL_GRACE_MS = 2_000
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  try {
+    process.kill(-child.pid, signal)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+  }
+}
+
+/** SIGTERM the child's process group, then SIGKILL whatever survives the grace window. */
+async function teardownGroup(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    signalGroup(child, 'SIGTERM')
+    let grace: NodeJS.Timeout | undefined
+    await Promise.race([
+      once(child, 'exit'),
+      new Promise(r => {
+        grace = setTimeout(r, KILL_GRACE_MS)
+      }),
+    ])
+    clearTimeout(grace)
+  }
+  signalGroup(child, 'SIGKILL')
+}
+
+/** Track a child until it closes and bound it: past `SPAWN_BOUND_MS` its whole process group is torn down. */
+function boundChild(child: ChildProcess, onTimeout: () => void): void {
+  liveChildren.add(child)
+  const bound = setTimeout(() => {
+    onTimeout()
+    void teardownGroup(child)
+  }, SPAWN_BOUND_MS)
+  child.on('close', () => {
+    clearTimeout(bound)
+    liveChildren.delete(child)
+  })
+}
 const tempDir = (): string => {
   const d = mkdtempSync(join(tmpdir(), 'kovo-flip-legs-'))
   scratch.push(d)
@@ -309,14 +354,25 @@ test('rescore: a leg subshell that exited non-zero fails its layer closed even w
 
 // ---- interrupt teardown -------------------------------------------------------------------------------------
 
-test('SIGTERM tears down both running legs (org-sim teardown trap runs, no orphaned E2E) and exits 143', async () => {
+test('SIGTERM tears down both running legs (org-sim teardown trap runs, no orphaned E2E) and exits 143', async t => {
   const f = fixture()
   const child = spawn(
     'bash',
     [join(f.dir, 'scripts', 'verify-flip-gates.sh'), '--artifacts', join(f.dir, 'art')],
-    { cwd: f.dir, env: { ...f.env, FAKE_LEG_MS: '30000' }, stdio: ['ignore', 'pipe', 'pipe'] },
+    {
+      cwd: f.dir,
+      env: { ...f.env, FAKE_LEG_MS: '30000' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    },
   )
   let stderr = ''
+  boundChild(
+    child,
+    () => (stderr += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`),
+  )
+  // Whatever the assertions below do, the leg runner's whole process group never outlives this test.
+  t.after(() => teardownGroup(child))
   child.stderr.on('data', (d: Buffer) => {
     stderr += d.toString()
   })
