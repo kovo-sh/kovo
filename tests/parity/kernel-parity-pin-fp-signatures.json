@@ -645,6 +645,7 @@
   "tenancy_canary/canary_entropy_insufficient": [
     "v10-tenancy-canary-pmr23-bare-hex-slug-victim-seed-fp",
     "v10-tenancy-canary-pmr23-formatted-uuid-victim-seed-fp",
+    "v10-tenancy-canary-pmr23-stray-format-email-victim-seed-fp",
     "v10-tenancy-canary-unminted-fp"
   ],
   "tenancy_canary/canary_owned_by_attacker_tenant": [

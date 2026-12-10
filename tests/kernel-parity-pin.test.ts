@@ -342,6 +342,8 @@ interface TenancyPin {
   seq?: Readonly<Record<string, number>>
   /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
   factLogSeq?: Readonly<Record<string, number>>
+  /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
+  strayMintFormat?: string
 }
 interface IntraRbacPin {
   /** Recorded exchange that carries the probed operation when it is not tagged `arm: "probe"`. */
@@ -416,6 +418,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-pmr23-bare-hex-slug-victim-seed-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '4e8b1d7a9c2f6035b7e1a4d9c3f8062e', seq: { setup: 1, prb: 2, anon: 3 },
+  },
+  'v10-tenancy-canary-pmr23-stray-format-email-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: 'b17e4c9a3d5f8026e1c7a94b0d3f6e58@tenant-b.example',
+    strayMintFormat: 'email', seq: { setup: 1, prb: 2, anon: 3 },
   },
   'v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'c10-fp-tenancy-review-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], seq: { setup: 1, attacker_list: 2, prb: 3, anon_same_object: 4 } },
@@ -905,7 +911,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const isWriteLike = cfg.mode === 'write' || cfg.mode === 'secondary_fk_write'
   const ledger: TenancyCanaryInput['hostMintLedger'] = [
     { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId },
+      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
+      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}) },
     ...(isWriteLike && mutationCanary
       ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
           purpose: 'attacker_mutation' as const }]
