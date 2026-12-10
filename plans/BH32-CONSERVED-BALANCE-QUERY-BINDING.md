@@ -66,6 +66,15 @@ such a pair, Rack rejects it, and Python and Node keep it literal. Fix: the valu
 (confirms on main) and `r305-bh32-case-variant-duplicate-key-reorder-readback-fp` (ASP.NET case-insensitive keys;
 confirms on main) reject.
 
+Round 5 (fresh `claude-opus-5-5` session) found two more equivalences in the allowlist. (1) A raw `+` was form-decoded
+to a space, so `account=A+1` equalled `account=A%201`. RFC 3986 decoders (plain `decodeURIComponent`, UriUtils-style
+query decoding) keep `+` literal and read two different accounts. (2) The key sort folded case only, so alias keys that
+camel/snake/kebab query-key middlewares merge (`accountId` / `account_id` / `account-id`) sorted into separate groups.
+That reordered their duplicate values into equality. Fix: the value grammar excludes raw `+` (that query compares
+verbatim), and the sort key is alias-folded (lowercase with `_` and `-` dropped), so alias keys keep their relative
+value order. Rejecting pins: `r305-bh32-camel-snake-alias-key-reorder-readback-fp` and
+`r305-bh32-plus-vs-pct20-space-value-readback-fp`. Both confirm on the round-4 leaf and reject after the fix.
+
 Open residual (pre-existing on main, outside this query-binding scope; same object-binding failure class): the
 burst-to-burst and serial-to-burst checks do not compare object identity carried in the request body. Bursts of
 `{from: A}` and `{from: B}`, with readbacks on A, still confirm under_debit on a correct server. The next fix

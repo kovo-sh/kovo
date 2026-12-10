@@ -162,6 +162,13 @@ test('conserved_balance resource identity is decoded and key-order-insensitive, 
   assert.equal(merged('account=%u0037', 'account=%25u0037'), false)
   assert.equal(merged('account=%zz&currency=usd', 'account=%zz&currency=usd'), true)
   assert.equal(merged('account=A&&currency=usd', 'account=A&currency=usd'), false)
+  // R3-05 round 5: `+` (space for form decoders, literal for RFC 3986 decoders) stays verbatim, and camel/snake/kebab
+  // alias keys share one order group so their duplicate values never reorder into equality.
+  assert.equal(merged('account=A+1', 'account=A%201'), false)
+  assert.equal(merged('account=A+1&currency=usd', 'account=A+1&currency=usd'), true)
+  assert.equal(merged('accountId=A&account_id=B', 'account_id=B&accountId=A'), false)
+  assert.equal(merged('account-id=A&account_id=B', 'account_id=B&account-id=A'), false)
+  assert.equal(merged('account_id=A&currency=usd', 'currency=usd&account_id=A'), true)
   // Path segments carrying case-sensitive object IDs are not case-folded.
   assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/aB/balance').confirmed, false)
   assert.equal(withBase('/api/accounts/Ab/balance', '/api/accounts/Ab/balance/').confirmed, false)
