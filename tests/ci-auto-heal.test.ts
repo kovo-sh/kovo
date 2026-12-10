@@ -622,3 +622,97 @@ describe('merge-stream.sh stale-SHA CI guard', () => {
     assert.equal(red.status, 'BLOCKED_RED_MAIN')
   })
 })
+
+// Relocated from the retired tests/wave-post-review.test.ts (verdict-flip classifier regression pins).
+describe('ci-auto-heal verdict-flip classifier', () => {
+  const PASS_LINE = 'ok 22ms in-proc verdict-flip & gate-repair guard'
+  const FAIL_LINES = [
+    'FAILED: verdict-flip & gate-repair guard',
+    'check-verdict-flip [HEAD~1..HEAD]: FAIL (1 violation(s) across 1 commit(s)):',
+    'check-verdict-flip: missing Verdict-flip trailer',
+  ]
+
+  it('never matches a passing in-proc step; matches real verdict-flip failures', () => {
+    assert.equal(mod.VERDICT_FLIP_RE.test(PASS_LINE), false)
+    assert.equal(
+      mod.VERDICT_FLIP_RE.test('check-verdict-flip [x]: PASS (3 commit(s) scanned, failures=0)'),
+      false,
+    )
+    for (const line of FAIL_LINES) assert.equal(mod.VERDICT_FLIP_RE.test(line), true, line)
+  })
+
+  function healOnce(mergeLog: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-heal-vf-'))
+    tmpRoots.push(dir)
+    const root = join(dir, 'repo')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    writeFileSync(
+      join(root, 'scripts', 'kernel-manifest.json'),
+      JSON.stringify({ version: 1, files: [], entries: [] }),
+    )
+    const log = join(dir, 'merge.log')
+    writeFileSync(log, mergeLog)
+    const sha = 'c'.repeat(40)
+    const run = {
+      databaseId: 900,
+      headSha: sha,
+      status: 'completed',
+      conclusion: 'failure',
+      createdAt: '2026-12-04T10:00:00Z',
+      url: '',
+    }
+    const jobs = {
+      jobs: [
+        {
+          name: 'fast-tests (1)',
+          conclusion: 'failure',
+          steps: [{ name: 'Run fast hermetic unit suites', conclusion: 'failure' }],
+        },
+      ],
+    }
+    const exec = (cmd: string, args: string[]) => {
+      const reply = (stdout = '', code = 0) => ({ code, stdout, stderr: '' })
+      if (cmd === 'gh' && args[1] === 'list') return reply(JSON.stringify([run]))
+      if (cmd === 'gh' && args.includes('--json')) return reply(JSON.stringify(jobs))
+      if (cmd === 'gh' && args.includes('--log-failed'))
+        return reply(
+          'fast-tests (1)\tRun\t2026-12-04T10:01:00.000Z   FAIL tests/widget.test.ts — exit 1',
+        )
+      if (cmd === 'bash')
+        return reply(
+          JSON.stringify({ ok: false, status: 'FAIL', reason: 'worker-gate failed', log }),
+          1,
+        )
+      return reply()
+    }
+    const out: string[] = []
+    const env = {
+      KOVO_CI_HEAL_STATE_DIR: join(dir, 'state'),
+      KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
+      KOVO_GH_BIN: 'gh',
+    }
+    const code = mod.main(['--heal', '--json', '--root', root], {
+      exec,
+      env,
+      now: () => '2026-12-04T00:00:00Z',
+      stdout: (s: string) => out.push(s),
+    })
+    return { code, json: JSON.parse(out.join('').trim().split('\n').pop()!) }
+  }
+
+  it('a downstream flake after a passing verdict-flip step is NOT merge_rejected_verdict_flip', () => {
+    const res = healOnce(
+      `ok 4ms in-proc fix-provenance guard\n${PASS_LINE}\nFAILED: fast behavioral suites / quarantine / orphan check\n`,
+    )
+    assert.equal(res.json.status, 'COORDINATOR_ESCALATE')
+    assert.notEqual(res.json.reason, 'merge_rejected_verdict_flip')
+    assert.match(res.json.reason, /^max_attempts_exhausted/)
+  })
+
+  it('an actual verdict-flip guard failure in the merge log still escalates immediately', () => {
+    const res = healOnce(
+      `${PASS_LINE.replace('verdict-flip', 'contract')}\nFAILED: verdict-flip & gate-repair guard\n`,
+    )
+    assert.equal(res.json.reason, 'merge_rejected_verdict_flip')
+  })
+})

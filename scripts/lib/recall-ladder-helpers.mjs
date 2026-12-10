@@ -4,8 +4,7 @@
  * Input: a `kovo.oracle-upper-bound` scorecard (`scripts/oracle-upper-bound.ts`, `UpperBoundCaseResult[]`)
  * plus an optional `kovo.recall-death-map` report (`scripts/recall-death-map.mjs` `buildReport` / `--json`).
  * Output: per-case stages `S1:discovered | S2:premise | S3:fixture_mint | S4:$0_confirm | clean_fp |
- * S5:flash_confirm | top_blocker` and aggregate counters. Shared by `scripts/recall-ladder.mjs` and
- * `scripts/shadow-warm-farm-sentinel.mjs` (one projection, zero duplicate logic).
+ * S5:flash_confirm | top_blocker` and aggregate counters, consumed by `scripts/shadow-warm-farm-sentinel.mjs`.
  * Every emitted string is a sanitized code (`[A-Za-z0-9_.:-]`, <= 64 chars) or `redacted`.
  */
 import { sanitizeCode } from '../recall-death-map.mjs'
@@ -233,15 +232,6 @@ export function buildLadder(ub, { deathMap = null, baseline = null } = {}) {
   }
 }
 
-/** Regression gate: clean-twin FP or `$0` ceiling drop vs baseline. */
-export function ladderRegression(aggregate) {
-  const reasons = []
-  if (aggregate.cleanTwinFp > 0) reasons.push(`clean_twin_fp=${aggregate.cleanTwinFp}`)
-  if (aggregate.baselineS4Ceiling !== null && aggregate.s4Ceiling < aggregate.baselineS4Ceiling)
-    reasons.push(`s4_ceiling_drop=${aggregate.baselineS4Ceiling}->${aggregate.s4Ceiling}`)
-  return { regression: reasons.length > 0, regressionReasons: reasons }
-}
-
 /**
  * Sentinel `ladderSummary`: the lift baseline carries forward across commits and resets only when a
  * live wave triggers, so `milestoneLiftDelta` measures accumulated `$0` lift since the last Flash wave.
@@ -260,39 +250,4 @@ export function sentinelLadderSummary(ub, deathMapReport, previousCard) {
     liftBaselineS4Ceiling:
       lift.triggerLiveWave || baseline === null ? aggregate.s4Ceiling : baseline,
   }
-}
-
-const cell = v => (v === 'pass' ? 'PASS' : v === 'fail' ? 'FAIL' : v)
-
-/** Concise markdown (<= 45 lines). */
-export function renderLadderMarkdown(ladder, maxRows = 28) {
-  const a = ladder.aggregate
-  const b = a.stageBottlenecks
-  const lines = [
-    `### Recall ladder (${a.vulnTotal} vuln + ${a.cleanTotal} clean, $0 LLM, S5=${ladder.s5Source})`,
-    `S4 ceiling ${a.s4Ceiling}/${a.vulnTotal} | cleanFp ${a.cleanTwinFp} | skipped ${a.skipped} | ` +
-      `bottlenecks S1=${b.S1} S2=${b.S2} S3=${b.S3} S4=${b.S4} | lift ${a.milestoneLiftDelta ?? 'n/a'}` +
-      `${a.triggerLiveWave ? ' TRIGGER_LIVE_WAVE' : ''}`,
-    '',
-    '| case | S1 | S2 | S3 | S4 | cleanFp | S5 | top_blocker |',
-    '|---|---|---|---|---|---|---|---|',
-  ]
-  for (const c of ladder.cases.slice(0, maxRows)) {
-    const gap = c.s4Confirm === 'pass' && c.s5FlashConfirm === 'fail' && c.variant === 'vuln'
-    lines.push(
-      `| ${c.id} | ${cell(c.s1Discovered)} | ${cell(c.s2Premise)} | ${cell(c.s3FixtureMint)} | ` +
-        `${cell(c.s4Confirm)} | ${c.variant === 'clean' ? (c.cleanFp ? 'FP' : '0') : '-'} | ` +
-        `${cell(c.s5FlashConfirm)}${gap ? ' GAP' : ''} | ${c.topBlocker ?? '-'} |`,
-    )
-  }
-  if (ladder.cases.length > maxRows)
-    lines.push(`| ... ${ladder.cases.length - maxRows} more | | | | | | | |`)
-  if (a.s4ToS5Gaps.length)
-    lines.push(
-      '',
-      `S4=PASS && S5=FAIL Flash conversion gaps: ${a.s4ToS5Gaps.slice(0, 8).join(', ')}`,
-    )
-  if (a.topBlockers.length)
-    lines.push(`Top blockers: ${a.topBlockers.map(t => `${t.blocker}x${t.count}`).join(', ')}`)
-  return lines.slice(0, 45).join('\n')
 }
