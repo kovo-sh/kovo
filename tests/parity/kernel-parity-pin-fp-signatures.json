@@ -426,6 +426,7 @@
     "r305-c32-review-membership-wrapper-forged-subject-fp",
     "r305-c32-review-pmr-deep-listing-custody-anchor-self-mutation-fp",
     "r305-c32-review-pmr-deep-own-profile-anchor-self-mutation-fp",
+    "r305-c32-review-pmr-walk-ceiling-custody-anchor-self-mutation-fp",
     "r305-c32-review-rank1-visibility-vs-rename-fp",
     "r305-c32-review-scope-b-support-ticket-create-fp",
     "r305-c32-review-ticket-create-parent-id-fp",
