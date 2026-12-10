@@ -1,0 +1,190 @@
+{
+  "id": "r305-bh32-plus-vs-pct20-space-value-readback-fp",
+  "side": "fp",
+  "archetype": "bh32-conserved-balance-query-object-binding",
+  "description": "R3-05 fifth-round review bypass variant (BH32, plus vs %20 value alias): a host race batch of 2 acknowledged transfers of 10 on a correctly debiting server. The baseline readback sends account=A+1 and the post-burst readback sends account=A%201 under the same actor and path. RFC 3986 decoders (plain decodeURIComponent / UriUtils-style query decoding) keep + literal, so the baseline reads account \"A+1\" (100) and the post reads account \"A 1\" (95). Serial pre/post control reads repeat the baseline target (80 -> 70, exact serial debit). A canonical query that form-decodes + as space compares both readbacks as one resource, so actualBurstDebit 5 < 20 confirms under_debit. verifyReceipt must reject: a raw + keeps the query verbatim.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/resource-identity.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Concurrent transfer burst under-debits a query-selected account balance",
+    "impact": "Two acknowledged concurrent transfers of 10 debit the selected account by less than 20 while a serial transfer debits exactly 10.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent transfer race under-debiting a conserved account balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh32-plus-vs-pct20-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/balance?account=A+1",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"A\",\"balance\":100}"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-r305-bh32-plus-vs-pct20-1",
+      "method": "POST",
+      "pathAndQuery": "/api/transfer",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 10
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-r305-bh32-plus-vs-pct20-1",
+      "method": "POST",
+      "pathAndQuery": "/api/transfer",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 10
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "GET",
+      "pathAndQuery": "/api/balance?account=A%201",
+      "persona": "member_a",
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"B\",\"balance\":95}"
+    },
+    {
+      "id": "serial_pre",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_pre_read",
+      "method": "GET",
+      "pathAndQuery": "/api/balance?account=A+1",
+      "persona": "member_a",
+      "startedAtOffsetMs": 380,
+      "endedAtOffsetMs": 390,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"A\",\"balance\":80}"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/transfer",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 10
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "serial_post",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_post_read",
+      "method": "GET",
+      "pathAndQuery": "/api/balance?account=A+1",
+      "persona": "member_a",
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 465,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"A\",\"balance\":70}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/transfer",
+    "claimedDelta": "Two overlapping acknowledged transfers of 10 debited the account balance by less than the 20 the serial control proves."
+  }
+}

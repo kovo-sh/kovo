@@ -83,6 +83,7 @@
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/missing-authentication.ts",
     "src/server/kernel/support/request-credentials.ts",
+    "src/server/kernel/support/resource-identity.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
     "src/server/kernel/support/signed-url-parse.ts",
@@ -1077,6 +1078,16 @@
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/resource-identity.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict"
       ]
     },
     {
