@@ -769,6 +769,7 @@ export abstract class BrokerRecordingBase {
     const path = scrub(meta.path, 512)
     const persona = scrub(meta.persona, 128)
     const cleanMeta: BrokerAuditMeta = {
+      reasonCode: meta.reasonCode,
       ...(reason !== undefined ? { reason } : {}),
       ...(method !== undefined ? { method } : {}),
       ...(path !== undefined ? { path } : {}),

@@ -36,7 +36,12 @@ import {
   decodeBrokerBodyBase64,
   stageBrokerRequestBody,
 } from './broker-request-body.ts'
-import { BrokerDenied, type BrokerHttpRequest, toBrokerDenied } from './broker-types.ts'
+import {
+  type BrokerAuditMeta,
+  BrokerDenied,
+  type BrokerHttpRequest,
+  toBrokerDenied,
+} from './broker-types.ts'
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
 
@@ -224,7 +229,12 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       return stage()
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
-      const audit = { reason, method: req.method, path: req.pathAndQuery }
+      const audit: BrokerAuditMeta = {
+        reasonCode: 'broker_denied',
+        reason,
+        method: req.method,
+        path: req.pathAndQuery,
+      }
       const detail = personaHandle ? { ...audit, persona: personaHandle } : audit
       this.auditDenied(grant, origin, detail, req.secrets)
       throw err
@@ -263,6 +273,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         grant,
         initialOrigin,
         {
+          reasonCode: 'broker_denied',
           reason,
           method: req.method,
           path: req.pathAndQuery,
@@ -302,7 +313,13 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       this.auditDenied(
         grant,
         initialOrigin,
-        { reason, method: req.method, path: req.pathAndQuery, persona: personaHandle },
+        {
+          reasonCode: 'broker_denied',
+          reason,
+          method: req.method,
+          path: req.pathAndQuery,
+          persona: personaHandle,
+        },
         req.secrets,
       )
       throw new BrokerDenied(reason)
@@ -424,6 +441,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         grant,
         prepared.initialOrigin,
         {
+          reasonCode: 'broker_denied',
           reason,
           method: req.method,
           path: req.pathAndQuery,

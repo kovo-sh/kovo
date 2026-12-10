@@ -395,6 +395,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       grant,
       s.url.origin,
       {
+        reasonCode: 'broker_denied',
         reason: message,
         method,
         path: `${s.url.pathname}${s.url.search}`,
