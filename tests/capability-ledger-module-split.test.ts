@@ -64,13 +64,15 @@ test('CapabilityLedger chain: read layer base, one definition per method', () =>
     facadeMethods.filter(m => readMethods.includes(m)),
     [],
   )
-  for (const m of [
-    'addCapability',
-    'addCausalEdge',
-    'recordNegativeEdge',
-  ])
+  for (const m of ['addCapability', 'addCausalEdge', 'recordNegativeEdge'])
     assert.ok(facadeMethods.includes(m), m)
-  for (const m of ['getCapability', 'getCausalEdge', 'listCausalEdges', 'getNegativeEdge', 'listNegativeEdges'])
+  for (const m of [
+    'getCapability',
+    'getCausalEdge',
+    'listCausalEdges',
+    'getNegativeEdge',
+    'listNegativeEdges',
+  ])
     assert.ok(readMethods.includes(m), m)
   // Zero-production-caller read/provenance/brief surface stays deleted (BL-Final-C W1).
   for (const m of [
@@ -123,7 +125,10 @@ test('in-memory ledger dispatches through facade writes and read-layer queries',
       sourceTimestampMs: 1,
       targetTimestampMs: 2,
     })
-    assert.deepEqual(ledger.listCausalEdges().map(e => e.postconditionCapId), [child])
+    assert.deepEqual(
+      ledger.listCausalEdges().map(e => e.postconditionCapId),
+      [child],
+    )
     ledger.recordNegativeEdge({
       preconditionCapIds: [child],
       targetSurfaceKey: 'api|http|/x',

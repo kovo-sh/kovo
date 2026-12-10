@@ -6,7 +6,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { rowToEdge, rowToNegativeEdge, rowToNode } from './capability-ledger-rows.ts'
 import type { DbRow } from './capability-ledger-rows.ts'
 import { canonicalPreconditionKey } from './capability-ledger-types.ts'
-import type { CapabilityNode, CausalEdge, CausalEdgeBindingKind, NegativeEdge } from './capability-ledger-types.ts'
+import type {
+  CapabilityNode,
+  CausalEdge,
+  CausalEdgeBindingKind,
+  NegativeEdge,
+} from './capability-ledger-types.ts'
 
 export abstract class CapabilityLedgerReadLayer {
   abstract readonly db: DatabaseSync

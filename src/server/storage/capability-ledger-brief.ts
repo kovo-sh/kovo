@@ -4,10 +4,7 @@
  */
 import { redact, scanSecrets } from '../redact.ts'
 import { DERIVED_HANDLE_GLOBAL_RE } from './capability-ledger-types.ts'
-import type {
-  HopCheckpointBrief,
-  HopWorkflowNotebook,
-} from './capability-ledger-types.ts'
+import type { HopCheckpointBrief, HopWorkflowNotebook } from './capability-ledger-types.ts'
 
 const OPAQUE_BRIEF_HANDLE_RE =
   /^(?:cap|state|ref|hop|handle|secret|artifact|id):[A-Za-z0-9:._/-]{1,96}$/
