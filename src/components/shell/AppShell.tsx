@@ -61,15 +61,9 @@ const healthDotVariants = cva('size-[7px] flex-none rounded-full', {
   },
 })
 
+/** What routes read from the shell: only the New-project handler hand-off (the `n` shortcut and palette action). */
 interface ShellContextApi {
-  openPalette: (prefill?: string) => void
-  closePalette: () => void
-  openHelp: () => void
-  openDevices: () => void
-  openNewProject: () => void
   registerNewProjectHandler: (fn: (() => void) | null) => void
-  toggleTheme: () => void
-  data: ShellWorkspaceData
 }
 
 const ShellContext = createContext<ShellContextApi | null>(null)
@@ -552,20 +546,10 @@ export function AppShell({ data, children }: { data: ShellWorkspaceData; childre
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [palette.open, helpOpen, devicesOpen, navigate, toggleTheme, openNewProject, drawerActive, closeDrawer])
 
-  // `theme` is deliberately not part of the context: the boot theme flips it
-  // right after hydration, and a changed provider value would force any
-  // still-dehydrated route boundary to client-render (a recoverable hydration
-  // error on errored routes in dark mode). The shell reads `theme` locally.
-  const ctx = useMemo<ShellContextApi>(() => ({
-    openPalette,
-    closePalette,
-    openHelp,
-    openDevices,
-    openNewProject,
-    registerNewProjectHandler,
-    toggleTheme,
-    data,
-  }), [openPalette, closePalette, openHelp, openDevices, openNewProject, registerNewProjectHandler, toggleTheme, data])
+  // The context value is stable for the shell's lifetime: `theme` and workspace `data` stay out of it, since
+  // a changed provider value re-renders every consumer and would force any still-dehydrated route boundary to
+  // client-render (a recoverable hydration error on errored routes in dark mode). The shell reads them locally.
+  const ctx = useMemo<ShellContextApi>(() => ({ registerNewProjectHandler }), [registerNewProjectHandler])
 
   const isDark = theme === 'dark'
 

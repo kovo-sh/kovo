@@ -5,6 +5,7 @@ import { isNonTerminalRunStatus } from '../../shared/run-status.ts'
 import { Icon } from '../run/icons.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.tsx'
+import { copyText } from '../ui/state-panel.tsx'
 
 /**
  * Client-safe mirror of `KovoUpdateStatus` (src/server/app/update-check.ts). Kept structural so the
@@ -56,28 +57,6 @@ function readDismissed(): string | null {
     return window.localStorage.getItem(DISMISSED_UPDATE_KEY)
   } catch {
     return null
-  }
-}
-
-async function copyText(text: string, fallbackEl: HTMLElement | null): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // fall through to the selection fallback
-  }
-  if (!fallbackEl) return false
-  try {
-    const range = document.createRange()
-    range.selectNodeContents(fallbackEl)
-    const sel = window.getSelection()
-    sel?.removeAllRanges()
-    sel?.addRange(range)
-    return document.execCommand('copy')
-  } catch {
-    return false
   }
 }
 
@@ -161,7 +140,6 @@ export function UpdateKovoDialog({
   const [tab, setTab] = useState<CommandId>('cli')
   const [copied, setCopied] = useState<CommandId | null>(null)
   const [copyFailed, setCopyFailed] = useState(false)
-  const codeRef = useRef<HTMLElement | null>(null)
   const timerRef = useRef<number | null>(null)
   const tabsId = useId()
 
@@ -174,7 +152,7 @@ export function UpdateKovoDialog({
   const versionLabel = [status.currentVersion ? withV(status.currentVersion) : null, latest].filter(Boolean).join(' → ')
 
   async function handleCopy() {
-    const ok = await copyText(active.command, codeRef.current)
+    const ok = await copyText(active.command)
     setCopyFailed(!ok)
     if (!ok) return
     setCopied(active.id)
@@ -299,7 +277,6 @@ export function UpdateKovoDialog({
             <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${tab}`} className="flex flex-col gap-2">
               <div className="flex items-center gap-2 rounded-[7px] border border-line bg-sunk py-1.5 pl-3 pr-1.5">
                 <code
-                  ref={codeRef}
                   data-testid="update-command"
                   className="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap font-mono text-[12px] leading-5 text-fg"
                 >
