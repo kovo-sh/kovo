@@ -101,6 +101,7 @@ import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from '
 import { codexModeError, formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, poolOffByEnv, runBatch } from './run-batch.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
+import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -1386,6 +1387,15 @@ export async function runKovoDispatch(argv, deps = {}) {
   let opts
   let plan
   let briefLint
+  // Pre-spawn rejections land in the dispatch-rejections ledger (main() injects the recorder for the real CLI);
+  // a --dry-run is a pre-check that never meant to spawn, so it only reports through its exit code.
+  const rejected = (reason, { jobs = opts?.jobs ?? [], ruleIds = [], message = null } = {}) => {
+    if (opts?.dryRun || argv.includes('--dry-run')) return USAGE_EXIT_CODE
+    const streams = jobs.length ? jobs.map((j) => j.stream) : streamsFromArgv(argv)
+    const input = { reason, streams, promptFiles: jobs.map((j) => j.promptFile), ruleIds, message, argv }
+    deps.recordRejection?.(input, { env, cwd, stderr, now: () => new Date() })
+    return USAGE_EXIT_CODE
+  }
   try {
     opts = parseDispatchArgs(argv, { env, cwd, notice: say })
     if (opts.help) {
@@ -1399,36 +1409,44 @@ export async function runKovoDispatch(argv, deps = {}) {
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
       stderr.write(`[kovo-dispatch] error: ${err.message}\n\n${USAGE}`)
-      return USAGE_EXIT_CODE
+      return rejected(opts ? 'plan_rejected' : 'usage', { message: err.message })
     }
     throw err
   }
+  const lintFailed = briefLint.jobs.filter((r) => r.status === 'fail')
   if (!briefLint.ok && !opts.dryRun) {
-    for (const j of briefLint.jobs.filter((r) => r.status === 'fail')) stderr.write(formatBriefLintFailure(j))
-    return USAGE_EXIT_CODE
+    for (const j of lintFailed) stderr.write(formatBriefLintFailure(j))
+    return rejected('brief_lint', { jobs: lintFailed, ruleIds: lintFailed.flatMap((j) => j.findings.map((f) => f.id)) })
   }
+  const dryRunExit = briefLint.ok ? 0 : USAGE_EXIT_CODE // a dry run is a faithful brief-lint pre-check
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
     stdout.write(`${JSON.stringify({ ...plan, briefLint }, null, 2)}\n`)
-    return 0
+    return dryRunExit
+  }
+  const executeRecorded = async (p, o, d) => {
+    const res = await executeDispatch(p, o, d, planFor)
+    const unplaced = res.rows.filter((r) => r.exit === POOL_UNAVAILABLE_EXIT_CODE)
+    if (unplaced.length) rejected('pool_unavailable', { jobs: o.jobs.filter((j) => unplaced.some((r) => r.stream === j.stream)) })
+    return res
   }
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
     const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
-    const executor = (p, o, nodeDeps) => executeDispatch(p, o, { ...dagDeps, ...nodeDeps }, planFor)
+    const executor = (p, o, nodeDeps) => executeRecorded(p, o, { ...dagDeps, ...nodeDeps })
     const poolOk = () => poolConfigOk(env, deps, stderr)
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists']) if (deps[k] !== undefined) host[k] = deps[k]
     if (opts.dryRun) {
       say(`[kovo-dispatch] BRIEF_LINT ${briefLint.jobs.map((j) => `${j.stream}=${j.status}`).join(' ')}`)
-      for (const j of briefLint.jobs.filter((r) => r.status === 'fail')) stderr.write(formatBriefLintFailure(j))
+      for (const j of lintFailed) stderr.write(formatBriefLintFailure(j))
       const code = await runDagDispatch(opts, host)
       if (opts.targetBranch) {
         const t = { ref: opts.targetBranch, autoMerge: opts.autoMerge, promoteMain: opts.promoteMain, jobCount: opts.dag.length }
         stdout.write(formatTargetBranchPlan(t))
       }
-      return code
+      return code || dryRunExit
     }
     let repoRoot
     try {
@@ -1436,19 +1454,19 @@ export async function runKovoDispatch(argv, deps = {}) {
     } catch (err) {
       if (!(err instanceof KovoDispatchUsageError)) throw err
       stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
-      return USAGE_EXIT_CODE
+      return rejected('repo_context', { message: err.message })
     }
-    if (!ensureTarget(opts, repoRoot, deps, say)) return USAGE_EXIT_CODE
+    if (!ensureTarget(opts, repoRoot, deps, say)) return rejected('target_branch')
     dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
     host.remerge = (branch) => dagDeps.mergeTrain?.resume(branch)
       ?? runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
   }
-  if (!poolConfigOk(env, deps, stderr)) return USAGE_EXIT_CODE
-  if (!ensureTarget(opts, plan.repoRoot, deps, say)) return USAGE_EXIT_CODE
+  if (!poolConfigOk(env, deps, stderr)) return rejected('pool_config')
+  if (!ensureTarget(opts, plan.repoRoot, deps, say)) return rejected('target_branch')
   const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
-  const { exitCode, rows } = await executeDispatch(plan, opts, { ...deps, mergeTrain }, planFor)
+  const { exitCode, rows } = await executeRecorded(plan, opts, { ...deps, mergeTrain })
   stdout.write(formatSummary(rows, exitCode))
   return promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say })
 }
@@ -1479,7 +1497,7 @@ async function main() {
   try {
     if (sub === 'worker-exec') process.exitCode = await runWorkerExec(rest)
     else if (sub === 'job-done') process.exitCode = await runJobDoneWithResume(rest)
-    else process.exitCode = await runKovoDispatch(process.argv.slice(2))
+    else process.exitCode = await runKovoDispatch(process.argv.slice(2), { recordRejection: recordDispatchRejection })
   } catch (err) {
     if (err instanceof KovoDispatchUsageError) {
       process.stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
