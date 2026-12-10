@@ -256,6 +256,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
         exchanges: [],
         browserExchanges: 0,
       }),
+      postSourceLead: () => {}, // no durable run board in this harness
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
