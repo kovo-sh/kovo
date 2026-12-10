@@ -3,7 +3,8 @@
  * `Execution` + REAL SQLite `Store` + `createMockResponsesServer` + `RequestBroker` + REAL
  * confirmation kernel against live loopback `paygrid` and `fortress-clean`:
  *
- *   1. `deterministicOnly: true` (`--no-llm`): skips Option 7 cleanly.
+ *   1. `deterministicOnly: true` (`--no-llm`): drives the SAME Option 7 coding swarm bound `disabled_no_llm`
+ *      (`v9.option7.llm_unbound` deterministic floor, never `unconfigured` / `failed`).
  *   2. Live `paygrid`: NEVER emits `v9.option7.deferred`; the promoted Coordinator (scripted by
  *      `coordinatorScriptReply`) spawns ONE `kovo-run` worker whose `kovo-run --prove` gets a structured
  *      host-prove verdict; `v9.option7.completed`, `queryFindings` and `runDetail` mirror that verdict, and the run transitions cleanly to terminal status `'complete'`.
@@ -45,7 +46,7 @@ import {
   coordinatorScriptReply,
 } from './helpers/option7-live-harness.ts'
 
-test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () => {
+test('1: deterministicOnly: true (--no-llm) drives Option 7 on the deterministic floor (no LLM port)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-det-'))
   const restoreEnv = applyEnv({
     KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -78,8 +79,11 @@ test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () =>
     await stopExecution(execution as never)
     execution = null
     const events = listEventKinds(storage, setup.runId)
-    const v9Events = events.filter(e => e.kind.startsWith('v9.option7.'))
-    assert.equal(v9Events.length, 0, `expected zero v9.option7.* events in deterministicOnly mode, got: ${v9Events.map(e => e.kind).join(', ')}`)
+    const v9Kinds = events.filter(e => e.kind.startsWith('v9.option7.')).map(e => e.kind)
+    assert.equal(v9Kinds.filter(k => k === 'v9.option7.llm_unbound').length, 1, `got: ${v9Kinds.join(', ')}`)
+    for (const kind of ['v9.option7.unconfigured', 'v9.option7.failed', 'v9.option7.deferred']) {
+      assert.equal(v9Kinds.includes(kind), false, `deterministicOnly must not emit ${kind}; got: ${v9Kinds.join(', ')}`)
+    }
   } finally {
     if (execution) await stopExecution(execution as never).catch(() => undefined)
     await runtime.dispose({ timeoutMs: 2_000 }).catch(() => undefined)
