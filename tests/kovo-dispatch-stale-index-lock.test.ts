@@ -7,7 +7,7 @@
  *   - any non-conflict rebase failure stops the auto-repair loop (no re-merge, no re-dispatch on the old tree).
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -20,9 +20,7 @@ const DAG = pathToFileURL(join(ROOT, 'scripts', 'lib', 'kovo-dispatch-dag.mjs'))
 const RESULTS = pathToFileURL(join(ROOT, 'scripts', 'lib', 'kovo-dispatch-results.mjs')).href
 
 const roots: string[] = []
-const children: ChildProcess[] = []
 after(() => {
-  for (const c of children) c.kill('SIGKILL')
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
 
@@ -57,16 +55,28 @@ function fixture(): { worktree: string; lock: string } {
   return { worktree, lock }
 }
 
-/** Run the production `rebaseStreamOntoMain` (real `defaultGit`) in a child node process. */
-function rebaseInChild(worktree: string): { verdict: Record<string, unknown>; log: string } {
+/**
+ * Run the production `rebaseStreamOntoMain` (real `defaultGit`) in a child node process. `holdGit` first starts a live
+ * `git cat-file --batch` in the worktree inside that child (killed before it exits), so no handle outlives the child.
+ */
+function rebaseInChild(
+  worktree: string,
+  holdGit = false,
+): { verdict: Record<string, unknown>; holderPid: number | null; log: string } {
   const src = `
+    const { spawn } = await import('node:child_process')
+    const holder = ${holdGit}
+      ? spawn('git', ['cat-file', '--batch'], { cwd: ${JSON.stringify(worktree)}, stdio: 'pipe' })
+      : null
+    if (holder) await new Promise((ok, no) => holder.once('spawn', ok).once('error', no))
     const dag = await import(${JSON.stringify(DAG)})
     const { defaultGit } = await import(${JSON.stringify(RESULTS)})
     const v = dag.rebaseStreamOntoMain({
       repoRoot: ${JSON.stringify(worktree)}, branch: 'agents/s', worktree: ${JSON.stringify(worktree)},
       baseSha: 'main', env: process.env, git: defaultGit, say: line => console.error(line),
     })
-    process.stdout.write(JSON.stringify(v))`
+    holder?.kill('SIGKILL')
+    process.stdout.write(JSON.stringify({ v, holderPid: holder?.pid ?? null }))`
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], {
@@ -75,7 +85,8 @@ function rebaseInChild(worktree: string): { verdict: Record<string, unknown>; lo
     encoding: 'utf8',
   })
   assert.equal(r.status, 0, r.stderr)
-  return { verdict: JSON.parse(r.stdout) as Record<string, unknown>, log: r.stderr }
+  const out = JSON.parse(r.stdout) as { v: Record<string, unknown>; holderPid: number | null }
+  return { verdict: out.v, holderPid: out.holderPid, log: r.stderr }
 }
 
 describe('auto-repair rebase vs a stale index.lock (real git, real process)', () => {
@@ -88,17 +99,14 @@ describe('auto-repair rebase vs a stale index.lock (real git, real process)', ()
     assert.equal(git(worktree, 'merge-base', '--is-ancestor', 'main', 'HEAD'), '')
   })
 
-  it('refuses loudly (no rebase, lock kept) while a live git process works in the worktree', async () => {
+  it('refuses loudly (no rebase, lock kept) while a live git process works in the worktree', () => {
     const { worktree, lock } = fixture()
-    const holder = spawn('git', ['cat-file', '--batch'], { cwd: worktree, stdio: 'pipe' })
-    children.push(holder)
-    await new Promise<void>(done => holder.once('spawn', () => done()))
     const head = git(worktree, 'rev-parse', 'HEAD')
-    const { verdict, log } = rebaseInChild(worktree)
-    holder.kill('SIGKILL')
+    const { verdict, holderPid, log } = rebaseInChild(worktree, true)
+    assert.ok(holderPid, 'holder git started')
     assert.equal(verdict.ok, false)
     assert.equal(verdict.conflict, false)
-    assert.match(String(verdict.note), new RegExp(`held by live git pid=\\S*${holder.pid}`))
+    assert.match(String(verdict.note), new RegExp(`held by live git pid=\\S*${holderPid}`))
     assert.doesNotMatch(log, /STALE_INDEX_LOCK_CLEARED/)
     assert.equal(existsSync(lock), true)
     assert.equal(git(worktree, 'rev-parse', 'HEAD'), head, 'tree untouched')
