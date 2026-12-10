@@ -647,12 +647,15 @@ export function defineShardSuite(spec: ShardSpec): void {
   let pool: SeamPool
   let baseline: ReadonlyMap<string, number>
   let report: ShardReport
-  before(async () => {
+  // The hook runs the WHOLE shard (incl. intentional OOB drain waits), so it must not inherit the per-case
+  // `--test-timeout`; 2x the CPU budget of wall clock, with the runner's per-file timeout still bounding real hangs.
+  const setup = async (): Promise<void> => {
     applyMatrixEnv()
     baseline = tcpHandleCounts()
     pool = await createSeamPool()
     report = await runShard(pool, spec)
-  })
+  }
+  before(setup, { timeout: spec.budgetMs * 2 })
   after(async () => {
     await pool?.dispose()
     assert.deepEqual(await settledTcpHandleLeaks(baseline), {}, 'no TCP handle outlives the pool')
