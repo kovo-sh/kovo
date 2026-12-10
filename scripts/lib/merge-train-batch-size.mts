@@ -148,7 +148,7 @@ export function formatBatchSizeLine(s: BatchSize, claimed: number, queued: numbe
  * `RECLAIMED n=<k> from_pid=<p>` line per dead claimant.
  */
 export function reclaimDeadClaims(
-  entries: { state?: unknown; claimedBy?: unknown; updatedAt?: unknown }[],
+  entries: { state?: unknown; claimedBy?: unknown; updatedAt?: unknown; attempts?: unknown }[],
   alive: (pid: unknown) => boolean,
   at: string,
 ): string[] {
@@ -156,7 +156,10 @@ export function reclaimDeadClaims(
   for (const e of entries) {
     if (e.state !== 'in_flight' || alive(e.claimedBy)) continue
     byPid.set(String(e.claimedBy), (byPid.get(String(e.claimedBy)) ?? 0) + 1)
-    Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at })
+    // The dead claim never produced a verdict: refund its attempt, or reclaims (operator kills, consumer crashes)
+    // drain the MAX_ATTEMPTS re-queue budget (2026-12-10: "budget exhausted after 13 attempt(s)" with a cap of 3).
+    const attempts = typeof e.attempts === 'number' ? Math.max(0, e.attempts - 1) : 0
+    Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at, attempts })
   }
   return [...byPid].map(([pid, k]) => `RECLAIMED n=${k} from_pid=${pid}`)
 }
