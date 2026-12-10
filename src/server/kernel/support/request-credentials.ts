@@ -19,6 +19,12 @@ import type { FactExchange } from '../fact-graph/types.ts'
 /** RFC 9110 `token` grammar over lowercase names; anything else is not a header name and never attests. */
 const HEADER_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 
+/**
+ * R3-05 (C49): pre-C49 kernel custody names outside the forwarding set. They stay credentials when unattested, so a
+ * producer that does not thread attestation never reads them as anonymous or request-shaping (attestation only adds).
+ */
+const KERNEL_CRED_FLOOR: ReadonlySet<string> = new Set(['api-key', 'private-token', 'x-token'])
+
 const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
   'x-request-id',
   'x-correlation-id',
@@ -52,8 +58,8 @@ export function canonicalAttestedAuthHeaders(
 }
 
 /**
- * Principal-credential predicate for one exchange: the canonical forwarding vocabulary plus that exchange's own
- * attested custody names. Shaping headers are rejected again here so a hand-built fact cannot smuggle one in.
+ * Principal-credential predicate for one exchange: the canonical forwarding vocabulary, the kernel floor, plus that
+ * exchange's own attested custody names. Shaping headers are rejected again here so a hand-built fact cannot smuggle one in.
  */
 export function exchangeAuthHeaderPredicate(
   ex: Pick<FactExchange, 'attestedAuthHeaders'>,
@@ -64,7 +70,7 @@ export function exchangeAuthHeaderPredicate(
     return (
       lower.length > 0 &&
       !isNonCredentialShapingHeader(lower) &&
-      isPrincipalCredentialHeader(lower, attested)
+      (KERNEL_CRED_FLOOR.has(lower) || isPrincipalCredentialHeader(lower, attested))
     )
   }
 }

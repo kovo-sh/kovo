@@ -5,6 +5,8 @@
  *   dropped fail-closed and keep counting as request-shaping differences.
  * - `c49_fp_one_sided_header_drop`: a one-sided `x-mode` shaping header still fails `nonCredHeadersMatch`, and an
  *   unauthenticated-looking exchange carrying an attested auth header is never anonymous.
+ * - R3-05 review `c49-fp-rbac-unattested-token-alias`: the pre-C49 kernel custody names stay credentials when no
+ *   producer attests them (attestation only ever adds), so a shared legacy token keeps collapsing aliased personas.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -180,4 +182,37 @@ test('c49_fp_one_sided_header_drop: one-sided x-mode fails parity; attested auth
   })
   assert.equal(bearer!.isAnonymous, false)
   assert.deepEqual(bearer!.attestedAuthHeaders, [])
+})
+
+test('c49-fp-rbac-unattested-token-alias: unattested legacy custody headers stay credentials (attestation only adds)', () => {
+  for (const name of ['api-key', 'private-token', 'x-token']) {
+    const [a, b] = pair(
+      { [name]: 'shared-legacy-token' },
+      { [name]: 'shared-legacy-token' },
+      null,
+      null,
+    )
+    assert.equal(exchangeAuthHeaderPredicate(a)(name), true, name)
+    assert.ok(
+      credKey(a) && credKey(a) === credKey(b),
+      `${name}: shared token must collapse the principal key`,
+    )
+    const [anon] = facts({
+      exchangeId: `anon-${name}`,
+      pathAndQuery: '/api/projects/p1',
+      actorPersona: null,
+      requestHeaders: { [name]: 'bogus-legacy-token' },
+    })
+    assert.equal(
+      anon!.isAnonymous,
+      false,
+      `${name}: a credential-carrying exchange is never anonymous`,
+    )
+    const [c, d] = pair({ [name]: 'tok-owner' }, { [name]: 'tok-member' }, null, null)
+    assert.equal(
+      nonCredHeadersMatch(c, d),
+      true,
+      `${name}: credential value is never a shaping difference`,
+    )
+  }
 })
