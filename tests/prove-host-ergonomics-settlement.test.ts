@@ -288,6 +288,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
         scriptGuardAnchor: over.scriptGuardAnchor ?? null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
+        originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges(),
       { oracle: 'intra_tenant_rbac', script: '', ...(cliAnchor ? { guardAnchor: cliAnchor } : {}) },

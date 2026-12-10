@@ -16,6 +16,7 @@ import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import { toTenancyExchange } from './prove-exchange-views.ts'
+import { originQuiesceInputOf, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   bindMutationCanary,
@@ -38,11 +39,17 @@ export interface SecondaryFkBindingRejection {
 
 export interface SecondaryFkSettlementPlan {
   readonly probe: RecordedProveExchange
+  /** The proof window the kernel judges (victim anchor, bound baselines / readbacks, probe): its origin must be quiesced. */
+  readonly window: readonly RecordedProveExchange[]
   /**
    * Built AFTER the host anon control ran, so the transcript and anon arms include it. The run-wide
-   * `priorRunGrants` are a required argument so the kernel's sibling-grant veto can never be silently dropped.
+   * `priorRunGrants` and the window's origin quiescence are required arguments so neither the kernel's sibling-grant
+   * veto nor its quiesce-proof gate can ever be silently dropped.
    */
-  readonly kernelInput: (priorRunGrants: TenancyCanaryInput['priorRunGrants']) => TenancyCanaryInput
+  readonly kernelInput: (
+    priorRunGrants: TenancyCanaryInput['priorRunGrants'],
+    quiesce: ProveQuiesceWindow,
+  ) => TenancyCanaryInput
 }
 
 const isScalar = (v: unknown): v is string | number =>
@@ -191,8 +198,10 @@ export function planSecondaryFkSettlement(args: {
     mintedSeq: anchor.seq,
   }
   const slot = (tag: string) => exchanges.find(e => e.roleTag === tag)
+  const window = [anchor, slot('attackerBaseline'), slot('beforeRead'), probe, slot('afterRead')]
   const kernelInput = (
     priorRunGrants: TenancyCanaryInput['priorRunGrants'],
+    quiesce: ProveQuiesceWindow,
   ): TenancyCanaryInput => {
     const [attackerBaseline, beforeRead, afterRead] = [
       'attackerBaseline',
@@ -216,7 +225,12 @@ export function planSecondaryFkSettlement(args: {
       anonExchanges: exchanges.filter(e => e.actorPersona === 'anonymous').map(toTenancyExchange),
       transcript: exchanges.map(toTenancyExchange),
       priorRunGrants,
+      ...originQuiesceInputOf(quiesce),
     }
   }
-  return { probe, kernelInput }
+  return {
+    probe,
+    window: window.filter((e): e is RecordedProveExchange => e !== undefined),
+    kernelInput,
+  }
 }
