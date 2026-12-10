@@ -14,8 +14,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { decodeMultipartEnvelope } from '../src/server/protocol/index.ts'
 import {
+  decodeMultipartEnvelope,
   decodeProtocolRequest,
   decodeProtocolResponse,
   decodeRequestArgsMeta,
