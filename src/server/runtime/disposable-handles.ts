@@ -1,7 +1,7 @@
 /**
  * Disposable OS handles bound to a {@link TeardownHost} (a `RunScope`, or a test context via `t.after`).
  *
- * - `listenDisposable`: loopback HTTP listener with `keepAliveTimeout = 0`; every raw socket (including ones
+ * - `listenDisposable`: loopback HTTP (or host Unix-socket) listener with `keepAliveTimeout = 0`; every raw socket (including ones
  *   detached by an `upgrade`, which `closeAllConnections()` never sees) is tracked and destroyed at teardown,
  *   and `close()` must finish inside a short unref'd deadline or teardown fails loudly.
  * - `spawnDisposable`: child spawned as its own process-group leader (`detached: true`); teardown signals the
@@ -25,6 +25,14 @@ export interface DisposableListener {
   close(): Promise<void>
 }
 
+/** A listener bound to a host Unix socket path (no TCP port/origin). */
+export interface DisposableUnixListener {
+  readonly server: Server
+  readonly socketPath: string
+  /** Idempotent: same teardown contract as {@link DisposableListener.close}. */
+  close(): Promise<void>
+}
+
 export interface ListenDisposableOptions {
   readonly host?: string
   /** Defaults to `0` (ephemeral). */
@@ -32,13 +40,27 @@ export interface ListenDisposableOptions {
   readonly closeDeadlineMs?: number
 }
 
+export interface ListenDisposableUnixOptions {
+  readonly socketPath: string
+  readonly closeDeadlineMs?: number
+}
+
+export function listenDisposable(
+  host: TeardownHost,
+  handlerOrServer: RequestListener | Server,
+  opts?: ListenDisposableOptions,
+): Promise<DisposableListener>
+export function listenDisposable(
+  host: TeardownHost,
+  handlerOrServer: RequestListener | Server,
+  opts: ListenDisposableUnixOptions,
+): Promise<DisposableUnixListener>
 export async function listenDisposable(
   host: TeardownHost,
   handlerOrServer: RequestListener | Server,
-  opts: ListenDisposableOptions = {},
-): Promise<DisposableListener> {
+  opts: ListenDisposableOptions | ListenDisposableUnixOptions = {},
+): Promise<DisposableListener | DisposableUnixListener> {
   const server = handlerOrServer instanceof Server ? handlerOrServer : createServer(handlerOrServer)
-  const bindHost = opts.host ?? '127.0.0.1'
   const deadlineMs = opts.closeDeadlineMs ?? LISTENER_CLOSE_DEADLINE_MS
   server.keepAliveTimeout = 0
   const sockets = new Set<Socket>()
@@ -46,18 +68,29 @@ export async function listenDisposable(
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(opts.port ?? 0, bindHost, () => {
-      server.off('error', reject)
-      resolve()
+  const bind = (listen: (onListening: () => void) => void): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      listen(() => {
+        server.off('error', reject)
+        resolve()
+      })
     })
-  })
   let closing: Promise<void> | null = null
-  const close = (): Promise<void> =>
-    (closing ??= closeWithin(server, sockets, deadlineMs, `${bindHost}:${portOf(server)}`))
-  host.defer(close)
+  const closeAs = (label: string) => (): Promise<void> =>
+    (closing ??= closeWithin(server, sockets, deadlineMs, label))
+  if ('socketPath' in opts) {
+    const { socketPath } = opts
+    await bind(onListening => server.listen(socketPath, onListening))
+    const close = closeAs(socketPath)
+    host.defer(close)
+    return { server, socketPath, close }
+  }
+  const bindHost = opts.host ?? '127.0.0.1'
+  await bind(onListening => server.listen(opts.port ?? 0, bindHost, onListening))
   const port = portOf(server)
+  const close = closeAs(`${bindHost}:${port}`)
+  host.defer(close)
   return { server, port, origin: `http://${bindHost}:${port}`, close }
 }
 

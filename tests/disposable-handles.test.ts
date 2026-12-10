@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { Agent, createServer, request } from 'node:http'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
@@ -56,6 +59,30 @@ describe('listenDisposable', () => {
     await rawClosed
     await handle.close() // idempotent after scope teardown
     agent.destroy()
+  })
+
+  test('Unix-socket listener tears down open raw sockets and unlinks the path', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-disposable-unix-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const socketPath = join(dir, 'listener.sock')
+    const scope = new RunScope()
+    const handle = await listenDisposable(scope, (_req, res) => res.end('ok'), { socketPath })
+    assert.equal(handle.socketPath, socketPath)
+    assert.equal(handle.server.keepAliveTimeout, 0)
+    assert.ok(existsSync(socketPath))
+
+    const raw = connect(socketPath)
+    await once(raw, 'connect')
+    raw.write('GET / HTTP/1.1\r\nhost: x\r\n\r\n')
+    const [head] = (await once(raw, 'data')) as [Buffer]
+    assert.match(String(head), /^HTTP\/1\.1 200/)
+    const rawClosed = once(raw, 'close')
+
+    await scope.dispose()
+    await rawClosed
+    assert.equal(handle.server.listening, false)
+    assert.equal(existsSync(socketPath), false)
+    await handle.close()
   })
 })
 

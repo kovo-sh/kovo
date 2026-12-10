@@ -5,10 +5,8 @@
 import { randomBytes } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
-import type { Socket as NetSocket } from 'node:net'
+import type { AddressInfo, Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { RunScope } from '../../core/fx/run-scope.ts'
-import { listenDisposable } from '../../runtime/disposable-handles.ts'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
 import { handleLoopbackConnect, handleLoopbackHttpRequest } from './gateway-loopback-handlers.ts'
 import type { LoopbackProxyRuntime } from './gateway-loopback-handlers.ts'
@@ -142,21 +140,26 @@ export async function startLoopbackProxy(
     void handleLoopbackConnect(runtime, req, clientSocket, head)
   })
 
-  // The proxy owns its listener scope: `close()` disposes it (tracked sockets destroyed, bounded close deadline).
-  const scope = new RunScope()
-  const listener = await listenDisposable(scope, server)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', reject)
+      resolve()
+    })
+  })
 
   if (defaultState.unref !== false) {
     server.unref()
   }
 
-  const url = listener.origin
+  const addr = server.address() as AddressInfo
+  const url = `http://127.0.0.1:${addr.port}`
   let closed = false
 
   return {
     url,
     host: '127.0.0.1',
-    port: listener.port,
+    port: addr.port,
     credentials: defaultAuth.credentials,
     authorizationHeader: defaultAuth.authorizationHeader,
     proxyConfig: {
@@ -201,7 +204,7 @@ export async function startLoopbackProxy(
       bindingSockets.clear()
       destroyAll(activeSockets)
       activeSockets.clear()
-      await scope.dispose()
+      await new Promise<void>(resolve => server.close(() => resolve()))
     },
   }
 }
