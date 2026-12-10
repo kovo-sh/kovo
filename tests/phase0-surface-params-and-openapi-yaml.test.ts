@@ -12,11 +12,16 @@ import {
   declaredSpecDocumentOperations,
   isOpenApiDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { PHASE0_SURFACE_CLASSIFIER } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
+import type { ParamLocation } from '../src/domain.ts'
+import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 
-const { isUseful } = PHASE0_SURFACE_CLASSIFIER
+/** Wire-safety verdict of the ONE Phase-0 param write (a recording store; `true` = the row was persisted). */
+function isUseful(name: string, location: ParamLocation): boolean {
+  const storage = { upsertEndpointParam: () => undefined as never }
+  return upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
+}
 
 describe('surface classifier: structural parameter-name check', () => {
   test('bracket and `$` parameter names survive', () => {

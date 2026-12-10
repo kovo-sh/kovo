@@ -12,14 +12,7 @@ import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { Store } from '../../store.ts'
 import type { Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 import { extractCodeRoutesDelta, repoRelativeCodeLocation } from './code-routes.ts'
-
-/** Phase-0 classifiers injected by the caller (risk score + CSRF / object-id / usefulness param predicates). */
-export interface Phase0SurfaceClassifier {
-  readonly riskOf: (method: string, pathTemplate: string) => number
-  readonly isCsrf: (name: string) => boolean
-  readonly isObjectId: (name: string) => boolean
-  readonly isUseful: (name: string, location: ParamLocation) => boolean
-}
+import { NEUTRAL_ENDPOINT_RISK, upsertSurfaceParam } from './phase0/surface-classifier.ts'
 
 type Phase0SurfaceStore = Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
 
@@ -36,7 +29,6 @@ export interface Phase0SurfaceFinalizeInput {
   readonly scopeRevision?: number
   /** Mounted repos (`owner/repo`) used to make `codeLocation.file` repo-relative. */
   readonly mountedRepos?: readonly string[]
-  readonly classify: Phase0SurfaceClassifier
 }
 
 /** Value-free counts of what the Phase-0 tail folded into `endpoints` / `endpoint_params`. */
@@ -54,18 +46,12 @@ function ledgerParamLocation(row: OperationLedgerRow, slot: OperationLedgerRow['
   return ct.includes('xml') ? 'xml' : ct.startsWith('multipart/') || ct === 'application/x-www-form-urlencoded' ? 'form' : 'json'
 }
 
-function upsertSurfaceParam(input: Phase0SurfaceFinalizeInput, endpointId: string, name: string, location: ParamLocation, source: string): boolean {
-  if (!name || !input.classify.isUseful(name, location)) return false
-  input.storage.upsertEndpointParam({ runId: input.runId, endpointId, name, location, isCsrf: input.classify.isCsrf(name), isObjectId: input.classify.isObjectId(name), source })
-  return true
-}
-
 function upsertSurfaceEndpoint(input: Phase0SurfaceFinalizeInput, origin: string, method: string, rawTemplate: string, source: EndpointSource, code?: { readonly file: string; readonly line: number }): string | null {
   const pathTemplate = normalizeRouteTemplate(rawTemplate)
   if (!input.grant.canRead(origin) || !pathTemplate.startsWith('/')) return null
   const codeLocation = code ? { ...repoRelativeCodeLocation(code.file, input.mountedRepos ?? []), startLine: Math.max(1, code.line), endLine: Math.max(1, code.line) + 3 } : null
   const upper = method.toUpperCase()
-  return input.storage.upsertEndpoint({ runId: input.runId, scopeRevision: input.scopeRevision, origin, method: upper, pathTemplate, source, riskScore: input.classify.riskOf(upper, pathTemplate), ...(codeLocation ? { codeLocation } : {}) }).id
+  return input.storage.upsertEndpoint({ runId: input.runId, scopeRevision: input.scopeRevision, origin, method: upper, pathTemplate, source, riskScore: NEUTRAL_ENDPOINT_RISK, ...(codeLocation ? { codeLocation } : {}) }).id
 }
 
 /**
@@ -89,7 +75,7 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
     if (!endpointId || row.transport !== 'rest') continue
     for (const slot of row.bodyShape) {
       const location = ledgerParamLocation(row, slot)
-      if (location && upsertSurfaceParam(input, endpointId, slot.name, location, 'operation_ledger')) params += 1
+      if (location && upsertSurfaceParam(input.storage, { runId: input.runId, endpointId, name: slot.name, location, source: 'operation_ledger' })) params += 1
     }
   }
   return { rows: snapshot.rows.length, endpoints, params, truncated: snapshot.truncation !== null }
@@ -105,7 +91,7 @@ function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDe
   let params = 0
   for (const p of delta.params) {
     const endpointId = endpointIds.get(`${p.origin} ${p.method.toUpperCase()} ${normalizeRouteTemplate(p.routeTemplate)}`)
-    if (endpointId && upsertSurfaceParam(input, endpointId, p.name, p.location, p.source)) params += 1
+    if (endpointId && upsertSurfaceParam(input.storage, { runId: input.runId, endpointId, name: p.name, location: p.location, source: p.source })) params += 1
   }
   return { endpoints: endpointIds.size, params }
 }

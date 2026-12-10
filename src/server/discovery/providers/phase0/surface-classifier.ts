@@ -1,11 +1,11 @@
 /**
- * Structural Phase-0 surface classifier shared by declared-spec ingestion and the discovery SPI tail. It stores no
- * name-derived semantics: endpoint rank is the neutral schema default (ordering is the reasoning layer's job), a bare
- * parameter name never implies an anti-forgery token or an object identifier, and only the wire-safety predicate
- * (`isUseful`) filters. Structural facts (method, path-param slots, declared security) ride on the rows themselves.
+ * The ONE Phase-0 `endpoint_params` write, shared by declared-spec ingestion, the declared RouteGuardIR tail, and the
+ * operation-ledger fold. It stores no name-derived semantics: endpoint rank is the neutral schema default (ordering is
+ * the reasoning layer's job), a bare parameter name never implies an anti-forgery token or an object identifier, and
+ * only the wire-safety check filters. The object-identifier fact is structural: a declared path-template slot.
  */
 import type { ParamLocation } from '../../../../domain.ts'
-import type { Phase0SurfaceClassifier } from '../index.ts'
+import type { Store } from '../../../store.ts'
 
 /** Neutral rank for every Phase-0 row: the `endpoints.risk_score` column default (no magic structural weights). */
 export const NEUTRAL_ENDPOINT_RISK = 50
@@ -44,14 +44,20 @@ function isUsefulParamForLocation(name: string, location: ParamLocation): boolea
   return !(location === 'query' && name.includes('.'))
 }
 
-/** A declared path-template slot is the structural object-identifier fact; a bare name (`valid`, `paid`) never is. */
-export function isDeclaredPathSlot(location: ParamLocation): boolean {
-  return location === 'path'
+export interface SurfaceParamRow {
+  readonly runId: string
+  readonly endpointId: string
+  readonly name: string
+  readonly location: ParamLocation
+  readonly source: string
 }
 
-export const PHASE0_SURFACE_CLASSIFIER: Phase0SurfaceClassifier = Object.freeze({
-  riskOf: () => NEUTRAL_ENDPOINT_RISK,
-  isCsrf: () => false,
-  isObjectId: () => false,
-  isUseful: (name: string, location: ParamLocation) => isUsefulParamForLocation(name, location),
-})
+/**
+ * Upsert one wire-safe surface parameter (returns `false` when the name is rejected). A declared path-template slot
+ * is the object-identifier fact; a bare name (`valid`, `paid`, `userId`) never is, and no name implies a CSRF token.
+ */
+export function upsertSurfaceParam(storage: Pick<Store, 'upsertEndpointParam'>, row: SurfaceParamRow): boolean {
+  if (!isUsefulParamForLocation(row.name, row.location)) return false
+  storage.upsertEndpointParam({ ...row, isCsrf: false, isObjectId: row.location === 'path' })
+  return true
+}
