@@ -234,12 +234,8 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
             status: existing.finding.status,
           })
         }
-        const existingOperatorTriage = (existing.finding as TriagedFinding).operatorTriage
         const persistedFinding = {
-          ...mergedFinding,
-          ...(existingOperatorTriage !== undefined
-            ? { operatorTriage: existingOperatorTriage }
-            : {}),
+          ...FindingCodec.withOperatorTriage(mergedFinding, existing.finding),
           provenance: existing.provenance,
           ...(parentFindingIds?.length ? { parentFindingIds } : {}),
           verificationStatus: verificationClass,
@@ -292,36 +288,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           codeLocations: nextCodeLocations,
         })
 
-        this.session.client
-          .prepare(`
-        UPDATE findings
-        SET replay_spec_id = ?, source_origins = ?, verification_tier = ?, fingerprint_hash = ?,
-            superseded_by_finding_id = ?, counterevidence = ?, confidence_rationale = ?,
-            severity_change_conditions = ?, code_locations = ?, parent_finding_ids = ?,
-            verification_class = ?, status = ?, severity = ?, cwe = ?, origin = ?,
-            triage_status = ?, finding = ?
-        WHERE id = ?
-      `)
-          .run(
-            encoded.replay_spec_id ?? null,
-            encoded.source_origins ?? JSON.stringify(cleanOrigins),
-            encoded.verification_tier ?? null,
-            encoded.fingerprint_hash ?? null,
-            encoded.superseded_by_finding_id ?? null,
-            encoded.counterevidence ?? null,
-            encoded.confidence_rationale ?? null,
-            encoded.severity_change_conditions ?? null,
-            encoded.code_locations ?? null,
-            encoded.parent_finding_ids ?? null,
-            encoded.verification_class,
-            encoded.status,
-            encoded.severity,
-            encoded.cwe,
-            encoded.origin,
-            encoded.triage_status,
-            encoded.finding,
-            existing.id,
-          )
+        FindingCodec.updateRow(this.session.client, run.id, existing.id, encoded)
 
         this.session.event(
           run.id,
@@ -496,8 +463,19 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           const priorRaw = this.session.client
             .prepare('SELECT * FROM findings WHERE run_id = ? AND id = ?')
             .get(input.runId, input.existingId) as RawFindingRow | undefined
-          const prior = priorRaw ? FindingCodec.fromRow(priorRaw) : undefined
-          if (prior && isImplicitConfirmedDowngrade(prior.status, input.finding.status)) {
+          if (!priorRaw) throw new Error('Finding not found.')
+          const prior = FindingCodec.fromRow(priorRaw)
+          // Floor-confirmed rows are immutable to non-floor writers (same guard as `updateProposedFinding`).
+          if (isConfirmedFloorFinding(prior) && provenance !== 'floor') {
+            this.session.event(
+              input.runId,
+              'finding.floor_preserved',
+              `Rejected update of floor-confirmed finding "${prior.title}" (${prior.id}); floor rows are immutable.`,
+              { findingId: prior.id, provenance: 'floor' },
+            )
+            return prior
+          }
+          if (isImplicitConfirmedDowngrade(prior.status, input.finding.status)) {
             this.session.event(
               input.runId,
               'finding.downgrade_blocked',
@@ -507,26 +485,11 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
             return prior
           }
           const encoded = FindingCodec.toUpdateColumns({
-            finding: input.finding,
+            finding: FindingCodec.withOperatorTriage(input.finding, prior),
             verificationTier: input.verificationTier,
             verificationClass,
           })
-          this.session.client
-            .prepare(
-              'UPDATE findings SET verification_tier = ?, verification_class = ?, status = ?, severity = ?, cwe = ?, origin = ?, triage_status = ?, finding = ? WHERE run_id = ? AND id = ?',
-            )
-            .run(
-              encoded.verification_tier ?? null,
-              encoded.verification_class,
-              encoded.status,
-              encoded.severity,
-              encoded.cwe,
-              encoded.origin,
-              encoded.triage_status,
-              encoded.finding,
-              input.runId,
-              input.existingId,
-            )
+          FindingCodec.updateRow(this.session.client, input.runId, prior.id, encoded)
           return encoded.canonical
         }
         const encoded = FindingCodec.toRow({
@@ -551,40 +514,7 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           codeLocations: null,
           finding: input.finding,
         })
-        this.session.client
-          .prepare(
-            'INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id, finding_kind, replay_spec_id, provenance, ' +
-              'parent_finding_ids, verification_class, source_origins, verification_tier, fingerprint_hash, superseded_by_finding_id, ' +
-              'counterevidence, confidence_rationale, severity_change_conditions, code_locations, status, severity, cwe, origin, triage_status, finding) ' +
-              'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          )
-          .run(
-            encoded.id,
-            encoded.run_id,
-            encoded.asset_id,
-            encoded.goal_revision,
-            encoded.check_id,
-            encoded.case_id,
-            encoded.finding_kind,
-            encoded.replay_spec_id,
-            encoded.provenance,
-            encoded.parent_finding_ids,
-            encoded.verification_class,
-            encoded.source_origins,
-            encoded.verification_tier,
-            encoded.fingerprint_hash,
-            encoded.superseded_by_finding_id,
-            encoded.counterevidence,
-            encoded.confidence_rationale,
-            encoded.severity_change_conditions,
-            encoded.code_locations,
-            encoded.status,
-            encoded.severity,
-            encoded.cwe,
-            encoded.origin,
-            encoded.triage_status,
-            encoded.finding,
-          )
+        FindingCodec.insertRow(this.session.client, encoded)
         return encoded.canonical
       },
       { behavior: 'immediate' },

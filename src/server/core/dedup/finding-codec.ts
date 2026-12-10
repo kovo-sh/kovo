@@ -358,6 +358,16 @@ function parseJsonArray<T>(raw: string | T[] | null | undefined): T[] | null {
   return Array.isArray(parsed) ? (parsed as T[]) : null
 }
 
+/** `SET` order of `FindingCodec.updateRow`; only the columns an encoded update defines are written. */
+const UPDATE_COLUMNS = [
+  'replay_spec_id', 'source_origins', 'verification_tier', 'fingerprint_hash', 'superseded_by_finding_id',
+  'counterevidence', 'confidence_rationale', 'severity_change_conditions', 'code_locations', 'provenance',
+  'parent_finding_ids', 'verification_class', 'status', 'severity', 'cwe', 'origin', 'triage_status', 'finding',
+] as const satisfies readonly (keyof EncodedFindingUpdate & keyof EncodedFindingRow)[]
+const INSERT_COLUMNS = [
+  'id', 'run_id', 'asset_id', 'goal_revision', 'check_id', 'case_id', 'finding_kind', ...UPDATE_COLUMNS,
+] as const satisfies readonly (keyof EncodedFindingRow)[]
+
 export const FindingCodec = {
   /**
    * Derive canonical promoted column values from a Finding payload + optional explicit overrides,
@@ -538,6 +548,28 @@ export const FindingCodec = {
       finding: JSON.stringify(canonical),
       canonical,
     }
+  },
+
+  /** The single `INSERT INTO findings` for an encoded row (every promoted column + JSON in one statement). */
+  insertRow(client: DatabaseSync, encoded: EncodedFindingRow): void {
+    client
+      .prepare(`INSERT INTO findings (${INSERT_COLUMNS.join(', ')}) VALUES (${INSERT_COLUMNS.map(() => '?').join(', ')})`)
+      .run(...INSERT_COLUMNS.map(c => encoded[c] ?? null))
+  },
+
+  /** The single run-scoped `UPDATE findings` for an encoded update; fails closed when the row is not in `runId`. */
+  updateRow(client: DatabaseSync, runId: string, id: string, encoded: EncodedFindingUpdate): void {
+    const cols = UPDATE_COLUMNS.filter(c => encoded[c] !== undefined)
+    const info = client
+      .prepare(`UPDATE findings SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE run_id = ? AND id = ?`)
+      .run(...cols.map(c => encoded[c] ?? null), runId, id)
+    if (Number(info.changes) !== 1) throw new Error(`Finding ${id} not found in run ${runId}.`)
+  },
+
+  /** Machine re-writes never own operator triage: carry the stored row's `operatorTriage` onto the next payload. */
+  withOperatorTriage<T extends Finding>(next: T, prior: Finding | TriagedFinding | undefined): T {
+    const triage = (prior as TriagedFinding | undefined)?.operatorTriage
+    return triage !== undefined ? { ...next, operatorTriage: triage } : next
   },
 
   /**

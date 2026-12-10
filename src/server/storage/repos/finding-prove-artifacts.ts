@@ -78,3 +78,30 @@ export function loadFindingProveArtifact(
   }
   return { version, artifactJson, createdAt }
 }
+
+/**
+ * Move a merged-away finding's artifact onto the canonical row it was deduplicated into. When both ids hold one,
+ * the later confirmation wins (same rule as `recordFindingProveArtifact`); the source row never survives the merge.
+ */
+export function rekeyFindingProveArtifact(
+  client: DatabaseSync,
+  runId: string,
+  fromFindingId: string,
+  toFindingId: string,
+): void {
+  if (fromFindingId === toFindingId) return
+  ensureSchema(client)
+  client
+    .prepare(
+      `INSERT INTO finding_prove_artifacts (run_id, finding_id, version, artifact_json, created_at)
+       SELECT run_id, ?, version, artifact_json, created_at FROM finding_prove_artifacts
+       WHERE run_id = ? AND finding_id = ?
+       ON CONFLICT (run_id, finding_id) DO UPDATE SET
+         version = excluded.version, artifact_json = excluded.artifact_json, created_at = excluded.created_at
+       WHERE excluded.created_at > finding_prove_artifacts.created_at`,
+    )
+    .run(toFindingId, runId, fromFindingId)
+  client
+    .prepare('DELETE FROM finding_prove_artifacts WHERE run_id = ? AND finding_id = ?')
+    .run(runId, fromFindingId)
+}
