@@ -193,7 +193,7 @@ test('R2-H-1: derived staging_isolated never auto-approves override carriers or 
         body: '{"status":"archived"}',
       },
       tag,
-      { ignoreHostInjectedHeaders: true },
+      { ignoreHostInjected: true },
     ),
     false,
   )
