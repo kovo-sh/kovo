@@ -212,20 +212,20 @@ static_checks_declare() {
   if [[ -f scripts/check-test-signal.ts && -f tests/scenarios/run-ledger.ts ]]; then
     static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
   fi
-  # Confirmation-kernel structural ratchet (<1s, hermetic): line length, file bytes, and duplicated
-  # is2xx / denied-status helper counts over scripts/kernel-manifest.json never exceed
-  # scripts/kernel-guards-baseline.json.
+  # Confirmation-kernel structural ratchet (<1s, hermetic): >160-char line debt over scripts/kernel-manifest.json
+  # never exceeds scripts/kernel-guards-baseline.json; missing manifest files fail closed.
   # Exports main() (in-process runner). Registered only when the tree ships the baseline (synthetic fixture
   # mini-repos copy worker-gate.sh without it).
   if [[ -f scripts/check-kernel-guards.ts && -f scripts/kernel-guards-baseline.json ]]; then
-    static_check "kernel structural guards ratchet (line length, bytes, helper dedup)" node scripts/check-kernel-guards.ts
+    static_check "kernel structural guards ratchet (line length)" node scripts/check-kernel-guards.ts
   fi
-  # C8-S1 raw HTTP status-literal scan over kernel-manifest files (<0.5s, TS-AST): reports remaining raw
-  # status heuristics that should fold through TypedOutcome; fails closed on an unreadable manifest.
-  # Exports main() (in-process runner). Registered only when the tree ships the kernel manifest (synthetic
-  # fixture mini-repos copy worker-gate.sh without it).
-  if [[ -f scripts/check-status-literals.ts && -f scripts/kernel-manifest.json ]]; then
-    static_check "kernel raw HTTP status-literal scan (TypedOutcome migration)" node scripts/check-status-literals.ts
+  # C8-S1 raw HTTP status-literal ratchet over kernel-manifest files (<0.5s, TS-AST): per-file counts of raw
+  # status heuristics (that should fold through TypedOutcome) never exceed scripts/status-literals-baseline.json;
+  # fails closed on an unreadable manifest. Exports main() (in-process runner). Registered only when the tree
+  # ships the manifest + baseline (synthetic fixture mini-repos copy worker-gate.sh without them).
+  if [[ -f scripts/check-status-literals.ts && -f scripts/kernel-manifest.json && -f scripts/status-literals-baseline.json ]]; then
+    static_check "kernel raw HTTP status-literal ratchet (TypedOutcome migration)" \
+      node scripts/check-status-literals.ts --baseline scripts/status-literals-baseline.json
   fi
   doc_hygiene_checks_declare
   # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
