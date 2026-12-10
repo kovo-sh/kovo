@@ -153,7 +153,7 @@ describe('valid dynamic scripts pass the lint', () => {
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const members = out.returnValue as string[]
     assert.ok(members.includes('http') && members.includes('mint'), JSON.stringify(members))
-    for (const m of members) assert.equal(lint(`kovo.${m}(1)\nkovo.${m}.x`), null, m)
+    for (const m of members) assert.equal(lint(`await kovo.${m}(1)\nkovo.${m}.x`), null, m)
   })
 
   it('drift guard: every mint kind the host accepts lints clean', async () => {
