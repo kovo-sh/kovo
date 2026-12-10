@@ -295,7 +295,7 @@ describe('dryRun: preflight + registry contract checklist, 0 sends', () => {
       },
       { dryRun: true },
     )
-    assert.equal(ready.reasonCode, 'dry_run_ready', ready.hint)
+    assert.equal(ready.reasonCode, 'dry_run_ready', ready.hint ?? '')
     const dynamic = await host.runProofScript(
       {
         oracle: 'serial_twin_race',
