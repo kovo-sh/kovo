@@ -956,7 +956,7 @@ tsc_clear_buildinfo() {
 }
 
 # Seeds are read before the fast suites (some spawn gates). Precedence: warm local -> closest base-history seed
-# (gate-tsc-tree-seed.sh tsc_seed_select: exact tree first, node store or stamped shipped) -> unranked gate cache ->
+# (gate-tsc-tree-seed.sh tsc_seed_select: exact tree first; node store, stamped main, stamped shipped) -> gate cache ->
 # main seed -> cold; a stale/corrupt seed falls through. Exactly one `typecheck: seed=` line per gate.
 tsc_seed_report() { local t="${3:--}"; echo "typecheck: seed=$1 distance=${2:--1} tree=${t:0:12}"; }
 tsc_prepare_buildinfo() {
@@ -1276,13 +1276,16 @@ else
       echo "PASS: typecheck (incremental${TSC_SEEDED:+, seeded=${TSC_SEEDED}})"
       # The fast suites have exited by this point, including any nested fixture gates.
       if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
-        tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
+        # Stamped (`<sha>` + `lock=`) so tsc_seed_select can rank the gate cache and main seed; plain publish without lib.
+        tsc_pub=tsc_publish_buildinfo; ! declare -F tsc_seed_publish_stamped >/dev/null || tsc_pub=tsc_seed_publish_stamped
+        git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
+        "$tsc_pub" "$TSC_GATE_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null)" \
+          || echo "typecheck: could not update gate cache" >&2
         ! declare -F tsc_tree_seed_publish >/dev/null || tsc_tree_seed_publish \
           || echo "typecheck: could not publish the tree seed" >&2
-        git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
         if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" && -s "${TSC_LOCAL_BUILDINFO}.sha" \
           && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
-          tsc_publish_buildinfo "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
+          "$tsc_pub" "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
             || echo "typecheck: could not update the main seed" >&2
         fi
       fi

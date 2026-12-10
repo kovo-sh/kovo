@@ -203,6 +203,7 @@ test('preflight seeds from the shared cache, retries cold, and only publishes a 
   assert.deepEqual(readdirSync(cacheDir).sort(), [
     'gate-tsc.tsbuildinfo',
     'gate-tsc.tsbuildinfo.origin.json',
+    'gate-tsc.tsbuildinfo.sha', // rankable `<sha>\nlock=` stamp (tsc_seed_publish_stamped)
   ])
 
   assert.equal(readFileSync(`${local}.sha`, 'utf8').trim(), head)
