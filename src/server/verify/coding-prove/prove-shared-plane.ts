@@ -19,7 +19,7 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
-import type { PageBundleArchive, PageBundleSaveInput } from './prove-page-bundles.ts'
+import type { PageBundleArchive, PageBundleSaveInput } from '../../core/ports/kovo-scan-runtime.ts'
 
 /** Subdirectory of the run-shared plane holding archived page / bundle bodies. */
 export const SHARED_BUNDLES_SUBDIR = 'bundles'

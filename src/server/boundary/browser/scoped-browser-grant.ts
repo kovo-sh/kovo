@@ -9,6 +9,7 @@ import { availableParallelism } from 'node:os'
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
   KovoScanRuntime,
+  RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
   RuntimeBrowserVisitResult,
@@ -21,6 +22,7 @@ import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import type {
   BrowserActionOutcome,
   BrowserInteractiveAction,
+  BrowserJsChunk,
   BrowserVisitResult,
 } from './scoped-browser-types.ts'
 import { openBrowserScratchVisit, type BrowserScratchVisit } from './har-scratch-sink.ts'
@@ -51,6 +53,57 @@ export interface ScopedBrowserRuntime {
     steps: readonly RuntimeBrowserStep[],
     opts?: ScopedBrowserVisitOptions,
   ): ReturnType<Required<KovoScanRuntime['browser']>['runSession']>
+}
+
+/** Counter emitted once per in-scope browser-loaded script chunk persisted into the run-shared bundle archive. */
+const JS_CHUNK_ARCHIVED_COUNTER = 'browser.js_chunk.archived'
+
+/** Per-visit WireTap chunk sink over the round's run-shared bundle archive (`/kovo-shared/bundles/`). */
+interface JsChunkArchiveSink {
+  readonly onChunk: (chunk: BrowserJsChunk) => void
+  /** Rethrows the first archive write failure (the WireTap never lets a sink error break the page). */
+  settle(): void
+}
+
+/**
+ * Archive every in-scope script chunk the visit loads (entry bundles AND lazy / dynamically imported ones) through the
+ * same content-addressed writer `kovo.fetchPageBundles` uses, so identical bodies share one `rg`-able file. A chunk
+ * clipped by the WireTap's chunk ceiling is archived `bodyTruncated` and counted; an off-scope chunk is counted, never
+ * archived; a write failure is held and fails the visit on {@link JsChunkArchiveSink.settle}, never swallowed.
+ */
+function openJsChunkArchiveSink(
+  scratch: RuntimeBrowserScratch,
+  persona: string,
+  allowed: ReadonlySet<string>,
+  scrub: (text: string) => string,
+): JsChunkArchiveSink {
+  let failure: { readonly error: unknown } | null = null
+  return {
+    onChunk: chunk => {
+      if (failure) return
+      if (!allowed.has(chunk.origin)) {
+        scratch.onCounter?.('browser.js_chunk.off_scope')
+        return
+      }
+      try {
+        const upstreamTruncated = chunk.truncated
+        scratch.bundles.save({
+          kind: 'js',
+          body: scrub(chunk.body),
+          url: scrub(chunk.url),
+          persona,
+          upstreamTruncated,
+        })
+        scratch.onCounter?.(JS_CHUNK_ARCHIVED_COUNTER)
+        if (upstreamTruncated) scratch.onCounter?.('browser.js_chunk.truncated')
+      } catch (error) {
+        failure = { error }
+      }
+    },
+    settle() {
+      if (failure) throw failure.error
+    },
+  }
 }
 
 /** Same floor the host attestor applies; a shorter caller nonce fails fast (never a silent host re-mint). */
@@ -209,6 +262,9 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     const scratch = opts.scratch
       ? openBrowserScratchVisit(opts.scratch, { scrub, onCounter: opts.scratch.onCounter })
       : null
+    const chunks = opts.scratch
+      ? openJsChunkArchiveSink(opts.scratch, persona, allowed, scrub)
+      : null
     try {
       await using lease = await pool.open(scope, signal)
       const result = await lease.browser.visitPage(
@@ -221,10 +277,12 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
+          ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
         },
         grant,
         lease.signal,
       )
+      chunks?.settle()
       return project(
         result,
         scratch,
