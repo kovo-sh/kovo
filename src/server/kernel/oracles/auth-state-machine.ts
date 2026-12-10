@@ -135,6 +135,13 @@ function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>):
 const carriesParam = (ex: FactExchange, param: string): boolean =>
   requestSig(ex, param, NO_SKIP) !== requestSig(ex, '\u0000', NO_SKIP) ||
   hasReflectionInRequest(ex, param)
+/** T's view off the credential / volatile header plane: a session or CSRF token is never the flawed parameter. */
+const offCredPlane = (ex: FactExchange): FactExchange => ({
+  ...ex,
+  requestHeaders: Object.fromEntries(
+    Object.entries(ex.requestHeaders).filter(([k]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k)),
+  ),
+})
 
 function verdict(
   ok: boolean,
@@ -220,14 +227,17 @@ export function evaluateAuthStateMachineOracle(
   if (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok')) {
     return reject('transition_not_successful', 'transition carries a denial or soft-200 error', ctx)
   }
-  if (!carriesParam(t, param))
+  if (!carriesParam(offCredPlane(t), param))
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (carriesParam(n, param))
     return reject('control_carries_flawed_parameter', 'control includes flawed parameter', ctx)
   if (isCleanOk(n) || !isDenied(n))
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
-  if (requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP)) {
+  if (
+    credKey(n) !== credKey(t) ||
+    requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP)
+  ) {
     return reject(
       'control_not_paired',
       'control differs from transition beyond the flawed parameter',
@@ -290,8 +300,8 @@ export function evaluateAuthStateMachineOracle(
   const onFlow = bindingTargets(graph, attacker, t, null, attacker)
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker || ex.seq >= r.seq) continue
-    // Structural, not lexical: a non-attacker state change aimed at the attacker / T's flow is a confounder.
-    if (!isConsentShaped(ex) && (ex.isReadOperation || !onFlow(ex))) continue
+    // Structural, not lexical: a non-attacker state change (write or action-verb GET) aimed at the attacker / T's flow.
+    if (!isConsentShaped(ex) && (isRecon(ex) || !onFlow(ex))) continue
     if (isRecon(ex) && !onFlow(ex) && !sameOp(ex, t)) continue
     return reject(
       ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',
