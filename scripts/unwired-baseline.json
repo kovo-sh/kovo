@@ -120,10 +120,6 @@
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
-    "src/server/surface-engine.ts::defaultTemplateLimit",
-    "src/server/surface-engine.ts::probeSurface",
-    "src/server/surface-engine.ts::runSafeTemplates",
-    "src/server/surface-engine.ts::templateLimitCeiling",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
@@ -445,30 +441,6 @@
       "owner": "kill-v8-stage2",
       "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
       "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/surface-engine.ts::defaultTemplateLimit",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::probeSurface",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::runSafeTemplates",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/surface-engine.ts::templateLimitCeiling",
-      "owner": "bl5-h2-collapse-phase0-recon",
-      "ticket": "BL-R5-DELETE-SURFACE-ENGINE",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/verify/adjudicator/transcript-adjudicator.ts::executeExperimentPlan",

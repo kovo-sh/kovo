@@ -91,7 +91,6 @@ export const PER_FILE_MAX_NON_LITERAL_REGEXP: Readonly<Record<string, number>> =
   'src/server/patch-workflow.ts': 1,
   'src/server/proof-receipt.ts': 2,
   'src/server/replay-verifier.ts': 1,
-  'src/server/surface-engine.ts': 2,
   'src/server/v8-oracle-hydrate.ts': 1,
   'src/server/verify-rpc.ts': 9,
 })
