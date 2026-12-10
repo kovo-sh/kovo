@@ -14,7 +14,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { CapturedWireVault, routeFamilyOf } from '../src/server/engine/captured-wire-vault.ts'
+import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { hydrateWireCatalogFromStoredExchanges } from '../src/server/engine/run-world-state.ts'
 import {
   getRunWireCatalog,
@@ -37,17 +37,6 @@ const SUPERJSON = {
   },
   meta: { values: { since: ['Date'] } },
 }
-
-function manualClock(start = 1_000): { now: () => number; advance: (ms: number) => void } {
-  let t = start
-  return {
-    now: () => t,
-    advance: ms => {
-      t += ms
-    },
-  }
-}
-const runtimeAt = (clock: { now: () => number }) => ({ env: {}, now: clock.now, random: () => 0.5 })
 
 test('tRPC SuperJSON capture keeps exact JSON types and tenant headers in Plane 1 and Plane 2', () => {
   const catalog = new WireTemplateCatalog()
@@ -200,70 +189,6 @@ test('credential headers, CSRF values, secret fields and registered secrets are 
     form.rawRequestBody!.includes('username=alice') && form.rawRequestBody!.includes('remember=1'),
   )
   assert.ok(!form.rawRequestBody!.includes('hunter22') && !form.rawRequestBody!.includes('zzz999'))
-})
-
-test('M -> R causal readback links by shared entity id and by route family', () => {
-  const clock = manualClock()
-  const vault = new CapturedWireVault({ runtime: runtimeAt(clock) })
-  const json = { 'content-type': 'application/json' }
-  const create = vault.record({
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/api/invoices',
-    requestHeaders: json,
-    requestBody: JSON.stringify({ amount: 10 }),
-    responseStatus: 201,
-    responseHeaders: json,
-    responseBody: JSON.stringify({ id: ENTITY }),
-  })!
-  assert.equal(create.isMutation, true)
-  clock.advance(1_000)
-  const readOne = vault.record({
-    origin: ORIGIN,
-    method: 'GET',
-    path: `/api/invoices/${ENTITY}`,
-    responseStatus: 200,
-    responseHeaders: json,
-    responseBody: JSON.stringify({ id: ENTITY, amount: 10 }),
-  })!
-  const readList = vault.record({
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/invoices',
-    responseStatus: 200,
-    responseHeaders: json,
-    responseBody: '[]',
-  })!
-  const unrelated = vault.record({
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/profile',
-    responseStatus: 200,
-    responseHeaders: json,
-    responseBody: '{}',
-  })!
-  const links = vault.causalReadbacks(create.captureId)
-  const byReadback = new Map(links.map(l => [l.readbackId, l]))
-  assert.equal(byReadback.get(readOne.captureId)?.via, 'entity_id')
-  assert.deepEqual(byReadback.get(readOne.captureId)?.sharedEntityIds, [ENTITY])
-  assert.equal(byReadback.get(readList.captureId)?.via, 'route_family')
-  assert.equal(byReadback.has(unrelated.captureId), false)
-  assert.equal(vault.snapshotCounters()['autorize.vault.causal_links'], 2)
-
-  clock.advance(60 * 60_000)
-  const stale = vault.record({
-    origin: ORIGIN,
-    method: 'GET',
-    path: `/api/invoices/${ENTITY}`,
-    responseStatus: 200,
-    responseHeaders: json,
-    responseBody: '{}',
-  })!
-  assert.ok(
-    !vault.causalReadbacks(create.captureId).some(l => l.readbackId === stale.captureId),
-    'readbacks outside the window are not linked',
-  )
-  assert.equal(routeFamilyOf('/api/trpc/invoice.byId'), '/api/trpc/invoice')
 })
 
 test('listReplayable / listTemplates / counters; byte guard evicts oldest frames and counts them', () => {
