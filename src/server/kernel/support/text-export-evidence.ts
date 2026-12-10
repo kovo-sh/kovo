@@ -362,7 +362,8 @@ const isVolatileProbe = (probe: string, respVol: readonly string[]): boolean =>
  * path, with the same format and schema. A record is corroborated when each of its non-volatile `(key, value)`
  * pairs appears byte-exact in one owner-read record, so same-schema error / placeholder rows never corroborate.
  * Like the wire credential, the attacker's query credentials (signed-URL signature, token) are never replayed by the
- * owner read: a URL-bound soft-200 denial is byte-identical for every principal replaying the attacker's URL.
+ * owner read: a URL-bound soft-200 denial is byte-identical for every principal replaying the attacker's URL. Nor may
+ * the owner read's non-path inputs name an own (attacker) tenant: that denial is request-determined, not principal-bound.
  */
 function isOwnerCorroborated(
   term: TextExportExchangeView,
@@ -394,6 +395,9 @@ function isOwnerCorroborated(
       continue
     if (!swappedForeign.has(op.tenant) || ownTenants.has(op.tenant)) continue
     if ([...queryCredentialValues(o)].some(v => termCreds.has(v))) continue
+    // Independent owner read: replaying own-tenant (attacker) request inputs reproduces a request-determined denial row.
+    const oToks = nonPathRequestHaystack(o).split(/[^a-z0-9_-]+/)
+    if (oToks.some(t => t && (ownTenants.has(t) || ownTenants.has(canon(t))))) continue
     const oExport = structuredTextExportOf(o)
     if (!oExport || oExport.format !== termExport.format || oExport.schema !== termExport.schema)
       continue

@@ -672,9 +672,10 @@ export function textExportCase(rng: Rng, kind: TextExportKind): TextExportCase {
   }
   const term = mk('term', pathFor(foreign), termBody)
   // Foreign-owner persona reads back the exact terminal bytes on the same path (principal-bound corroboration);
-  // FP kinds must still fail closed for their own reason. Draws no rng so existing seeds stay stable.
+  // FP kinds must still fail closed for their own reason. Draws no rng so existing seeds stay stable. The owner's own
+  // URL names its own tenant: replaying the attacker's tenant-binding query is a request-determined read, not corroboration.
   const owner: PersonaSpec = { handle: 'member_z', role: 'member', tenant: foreign, label: `member (${foreign})` }
-  const ownerPath = pathFor(foreign).replace(sig, `${sig}_owner`)
+  const ownerPath = pathFor(foreign).replace(sig, `${sig}_owner`).replace(`tenant=${own}&`, `tenant=${foreign}&`)
   const ownerRead = buildEntry({
     id: 'owner-readback', arm: 'setup', method: 'GET', status: 200, path: ownerPath, body: termBody, mediaType, persona: owner, ts: 15,
   })
