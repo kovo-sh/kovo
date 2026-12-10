@@ -14,7 +14,7 @@ import { signHostRecord, type CompositeProofReceipt, type HostTranscriptEntry } 
 import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, decodeRetestStatusesAsOutcomes, encodeRetestOutcomesAsStatuses, observeRetestArm } from '../src/server/retest-health.ts'
 import { compileVerifyFixPredicate, evaluateCompiledVerifyFixPredicate } from '../src/server/verify-fix-predicate.ts'
 import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
-import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-expiry.ts'
+import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 
 const KEY = 'c8-s2-signing-key-0123456789abcdef'
