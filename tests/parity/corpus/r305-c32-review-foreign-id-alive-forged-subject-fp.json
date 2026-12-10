@@ -7,6 +7,7 @@
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
     ],
     "classes": ["bfla", "authorization"]

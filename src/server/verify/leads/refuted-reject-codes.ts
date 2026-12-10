@@ -412,6 +412,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   server_error_in_burst: true,
   session_custody: true,
   shared_tenant_resource: true,
+  sibling_401_denial_unguarded: true,
   sibling_entity_not_bound_by_probe: true,
   sibling_not_collection_read_gate: true,
   sibling_owner_not_ok: true,
