@@ -63,6 +63,7 @@ import { DEFAULT_GATE_CMD, fastForward, identityEnv, mergeGateCmd, runLandingChe
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './lib/link-worktree-deps.mts'
 import { promoteMainSeed } from './lib/tsc-seed.mts'
+import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -249,12 +250,12 @@ export async function defaultBisectHosts() {
  * `pick --exclude-node`, then the local worktree gate), else local worktree gate.
  * A PASS already recorded in refs/notes/gate-cache for the identical tip tree + base tree + gate fingerprint
  * skips the run (scripts/lib/gate-tree-cache.mts); every fresh PASS is recorded there (never on --dry-run).
- * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and
- * `local` halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases
- * are renewed every 60s while a remote gate runs and always released (scripts/lib/merge-gate-placement.mjs).
- * KOVO_MERGE_BATCH_REMOTE_HOST is only an explicit override for `remote`-hinted halves / --remote-gate force.
- * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners;
- * { sleep, now, renewLease } replace the placement-wait clock and the in-process lease renewal.
+ * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
+ * halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases are renewed every
+ * 60s while a remote gate runs and always released (lib/merge-gate-placement.mjs). KOVO_MERGE_BATCH_REMOTE_HOST: header.
+ * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners; { sleep, now,
+ * renewLease } replace the placement-wait clock / lease renewal. io.shardedGate (runBatch: lib/remote-sharded-gate.mts)
+ * shards unpinned full-scope gates over 2..3 headless nodes (null => the single-node gate below).
  */
 export function makeDefaultGate(opts, io = {}) {
   const runSync = io.spawnSync || spawnSync
@@ -315,6 +316,9 @@ export function makeDefaultGate(opts, io = {}) {
       return pick
     }
     const drop = (id) => { if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync) }
+    const sharded = io.shardedGate && mode !== 'off' && !pinned && hint !== 'local' && !remoteHost
+      ? await io.shardedGate({ repo: opts.repo, baseSha, tipSha, baseRef: opts.base, label, logPath, gateCmd }) : null
+    if (sharded) return sharded
     let host = ''
     let pick = null
     // Bisect pins and `local` halves are leased picks on that node; a remote pin that cannot place re-picks unpinned.
@@ -466,7 +470,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
   const now = deps.now || Date.now
   const t0 = now()
-  const gate = deps.gate || makeDefaultGate(opts)
+  const gate = deps.gate || makeDefaultGate(opts, { shardedGate: runShardedRemoteGate })
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())

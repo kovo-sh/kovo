@@ -8,6 +8,7 @@ import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  type Dirent,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -327,11 +328,13 @@ it('every versioned harness parser has a production importer', () => {
   })
   const unimported = new Set(exportedNames.filter(name => /^parse\w+V1$/.test(name)))
   assert.ok(unimported.size > 0)
+  // Recursive readdirSync follows symlinked dirs (worker/node_modules) into ELOOP; walk real dirs only.
+  const walk = (dir: string): Dirent[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+      entry.isDirectory() && entry.name !== 'node_modules' ? walk(join(dir, entry.name)) : [entry],
+    )
   for (const dir of ['scripts', 'src', 'worker']) {
-    for (const entry of readdirSync(join(REPO_ROOT, dir), {
-      recursive: true,
-      withFileTypes: true,
-    })) {
+    for (const entry of walk(join(REPO_ROOT, dir))) {
       if (
         !entry.isFile() ||
         !/\.[cm]?[jt]sx?$/.test(entry.name) ||
