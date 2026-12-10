@@ -9,6 +9,7 @@
  *   - `/kovo-shared/README.md` documents every host-written plane file (and no file without a writer), and the
  *     unmounted read-only fallback serves `/kovo-shared/` (README included) from the host-only plane.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -101,6 +102,7 @@ async function runSteps(
     },
   }
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
     personas: [{ id: 'a', authenticated: true, tenant: null, role: null }],

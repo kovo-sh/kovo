@@ -18,6 +18,7 @@
  *   - C49 Move 6B (supersedes `SAAS-EARLY-STOP-REFLECTION (a)`): the first `finish_scan` gets ONE raw-fact
  *     reflection whenever budget and time remain (no class / share threshold); a 2nd call is always honored.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
@@ -93,6 +94,7 @@ function runtime(llm: SwarmLlmPort) {
   const exploreScripts: string[] = []
   let receipts = 0
   const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
     runId: 'run-c47-w1-s4',
     allowedOrigins: [ORIGIN],
     llm,

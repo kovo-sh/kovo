@@ -7,6 +7,7 @@
  *   (c) executed workspace shell commands (source reads) count toward `explores_since_prove` in the append-only
  *       `[host progress]` line, without rewriting any prior message.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -193,6 +194,7 @@ describe('non-prove shell turns advance explores_since_prove', () => {
     }
     const counters = new Map<string, number>()
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: [ORIGIN],
       llm,
       personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],

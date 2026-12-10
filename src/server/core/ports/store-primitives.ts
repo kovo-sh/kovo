@@ -7,8 +7,6 @@
 import type { Finding } from '../../../domain.ts'
 import type { FindingVerificationClass } from '../../../report-summary.ts'
 
-const PENDING_OOB_RE = /pending[_\s-]?oob|awaiting[_\s-]?(?:oob|callback)/i
-
 /**
  * Hard verification invariant: a persisted finding may only be `confirmed` when its
  * verification class is `runtime_confirmed`. Static-only proof belongs in the advisory bucket.
@@ -24,9 +22,12 @@ export function assertConfirmedVerificationClass(
   }
 }
 
-/** Derive the persisted verification class from a finding status + optional pending-OOB signal. */
+/**
+ * Derive the persisted verification class from a finding status + the caller's structured `requested` class
+ * (`pending_oob` only from a durable OOB-subscription fact — never inferred from prose fields).
+ */
 export function verificationClassForFinding(
-  finding: Pick<Finding, 'status'> & Pick<Partial<Finding>, 'runtimeProofGap' | 'verification' | 'reason' | 'verificationTier'>,
+  finding: Pick<Finding, 'status'> & Pick<Partial<Finding>, 'verificationTier'>,
   requested?: FindingVerificationClass,
 ): FindingVerificationClass {
   if (finding.status === 'confirmed') {
@@ -42,10 +43,7 @@ export function verificationClassForFinding(
   }
   if (finding.status === 'static_verified') return 'static_advisory'
   if (finding.status === 'dismissed') return 'dismissed'
-  if (requested === 'pending_oob') return 'pending_oob'
-  const signal = `${finding.runtimeProofGap ?? ''} ${finding.verification ?? ''} ${finding.reason ?? ''}`
-  if (PENDING_OOB_RE.test(signal)) return 'pending_oob'
-  return requested === 'open_proof_gap' || requested === undefined ? 'open_proof_gap' : requested
+  return requested ?? 'open_proof_gap'
 }
 
 /** Explicit limits are honored (never silently capped); non-finite input falls back. */
