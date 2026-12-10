@@ -623,18 +623,22 @@ test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via
     route: '/items',
     param: 'id',
   }
-  const boolPair = defaultHostMintedOracle.mintBooleanPair('10', {
-    style: 'numeric',
-    binding: { runId, ...boolBinding },
-  })
+  // The host mints a FRESH pair per round (the kernel rejects repeated operands: same_request_repeats).
+  const mintPair = () =>
+    defaultHostMintedOracle.mintBooleanPair('10', {
+      style: 'numeric',
+      binding: { runId, ...boolBinding },
+    })
+  const [boolPair, boolPair2] = [mintPair(), mintPair()]
   const rec = (
     exchangeId: string,
     pathAndQuery: string,
     body: string,
     boolArm?: 'baseline' | 'true' | 'false',
+    pair = boolPair,
   ) => {
     const stamp = boolArm
-      ? defaultHostMintedOracle.stampBooleanPairArm(boolPair, boolArm, {
+      ? defaultHostMintedOracle.stampBooleanPairArm(pair, boolArm, {
           ...boolBinding,
           exchangeId,
         })
@@ -656,8 +660,9 @@ test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via
   rec('ex_t1', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true')
   rec('ex_f1', '', '{"items":[]}', 'false')
   // Nested (ABBA) host send order: the kernel rejects true/false rounds that are not t1 f1 f2 t2.
-  rec('ex_f2', '', '{"items":[]}', 'false')
-  rec('ex_t2', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true')
+  rec('ex_b2', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'baseline', boolPair2)
+  rec('ex_f2', '', '{"items":[]}', 'false', boolPair2)
+  rec('ex_t2', '', '{"items":[{"name":"alpha"},{"name":"beta"}]}', 'true', boolPair2)
 
   const events: VerifyFindingSeamEvent[] = []
   const persisted: unknown[] = []
@@ -674,9 +679,9 @@ test('verify_finding routes all Wave 3 non-AuthZ custody oracles fail-closed via
     bodyText: '{}',
   })
 
-  // Positive query_differential confirmation via 5 host exchanges
+  // Positive query_differential confirmation via 6 host exchanges (b t f | b f t, one fresh pair per round)
   const sqli = await executeVerifyFinding(
-    { oracle: 'sqli_boolean', exchangeIds: ['ex_b', 'ex_t1', 'ex_f1', 'ex_t2', 'ex_f2'] },
+    { oracle: 'sqli_boolean', exchangeIds: ['ex_b', 'ex_t1', 'ex_f1', 'ex_b2', 'ex_t2', 'ex_f2'] },
     {
       factLog: log,
       personas: new Map(),
