@@ -14,7 +14,6 @@ import { describe, test } from 'node:test'
 import { scanStatusLiterals } from '../scripts/check-status-literals.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { isHttp2xx, isHttpAuthDenied, isHttpDeniedOrNotFound, isNotFoundOutcome } from '../src/server/kernel/fact-graph/predicates.ts'
-import { isSuccessStatus } from '../src/server/kernel/floor/recipe-verdicts.ts'
 import {
   foldOutcome, foldStatus, isUnauthenticatedDenialReason, outcomeHttpStatus, outcomeIsAblationDenial, outcomeIsAuthDenial,
   outcomeIsClientRejection, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRedirect, outcomeIsRefusalControl,
@@ -89,7 +88,6 @@ describe('legacy-equivalence: rebound kernel predicates preserve the exact retir
       const o = foldStatus(s)
       assert.equal(isHttp2xx(s), legacy.is2xx(s), 'isHttp2xx')
       assert.equal(outcomeIsOk(o), legacy.is2xx(s), 'outcomeIsOk')
-      assert.equal(isSuccessStatus(s ?? null), legacy.is2xx(s), 'recipe isSuccessStatus')
       assert.equal(isHttpAuthDenied(s), legacy.authDenied(s), 'isHttpAuthDenied')
       assert.equal(outcomeIsAuthDenial(o), legacy.authDenied(s), 'outcomeIsAuthDenial')
       assert.equal(isHttpDeniedOrNotFound(s), legacy.deniedOrNotFound(s), 'isHttpDeniedOrNotFound')

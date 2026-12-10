@@ -67,23 +67,6 @@
     "src/server/graph-coordinator.ts::extractChainHops",
     "src/server/graph-coordinator.ts::formatChainHopsBrief",
     "src/server/kernel/fact-graph/predicates.ts::evaluateFactGraphPredicate",
-    "src/server/kernel/floor/engine-verdicts.ts::CWE_NUMBER_RE",
-    "src/server/kernel/floor/engine-verdicts.ts::CWE_TO_RECEIPT_CLASS",
-    "src/server/kernel/floor/engine-verdicts.ts::RECEIPT_EXEMPT_HOST_SPEC_KINDS",
-    "src/server/kernel/floor/engine-verdicts.ts::applyReceiptGate",
-    "src/server/kernel/floor/engine-verdicts.ts::assessBflaImpact",
-    "src/server/kernel/floor/engine-verdicts.ts::floorRecipeVerdictDecision",
-    "src/server/kernel/floor/engine-verdicts.ts::impactStepsFromStepsOut",
-    "src/server/kernel/floor/engine-verdicts.ts::isReceiptExemptHostSpec",
-    "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-    "src/server/kernel/floor/engine-verdicts.ts::receiptVulnClassFor",
-    "src/server/kernel/floor/engine-verdicts.ts::staticAstProofDecision",
-    "src/server/kernel/floor/engine-verdicts.ts::typedRunnerDecision",
-    "src/server/kernel/floor/engine-verdicts.ts::vulnClassForImpactClass",
-    "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
-    "src/server/kernel/floor/recipe-verdicts.ts::classifyHttpChainAssertion",
-    "src/server/kernel/floor/recipe-verdicts.ts::isSuccessStatus",
-    "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/oracles/temporal-revocation.ts::createHostRevocationWitness",
     "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
@@ -95,6 +78,7 @@
     "src/server/oracle-spec.ts::citedProofExchangeIds",
     "src/server/probes/context.ts::injectUniversalParam",
     "src/server/probes/context.ts::surfaceParamLocations",
+    "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
     "src/server/proof-receipt.ts::safeRegexTest",
     "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
     "src/server/proof-tools.ts::proofToolNames",
@@ -163,6 +147,12 @@
     "src/server/verify/script/verify-support.ts::structuralSimilarity"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
+      "owner": "blk-p1-kill-floor-verdicts",
+      "ticket": "BLK-P1-FLOOR-VERDICTS-CASCADE-ORPHANS",
+      "expires": "2026-12-24"
+    },
     {
       "key": "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
       "owner": "c51-w0-custody-facts",
@@ -312,108 +302,6 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::applyReceiptGate",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::assessBflaImpact",
-      "owner": "d2-delete-jq-vm",
-      "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
-      "expires": "2026-12-12"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::CWE_NUMBER_RE",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::CWE_TO_RECEIPT_CLASS",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::floorRecipeVerdictDecision",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::impactStepsFromStepsOut",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::isReceiptExemptHostSpec",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::RECEIPT_EXEMPT_HOST_SPEC_KINDS",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::receiptCheckForResult",
-      "owner": "d2-delete-jq-vm",
-      "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
-      "expires": "2026-12-12"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::receiptVulnClassFor",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::staticAstProofDecision",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::typedRunnerDecision",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/engine-verdicts.ts::vulnClassForImpactClass",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/recipe-verdicts.ts::assessHttpChainProofStrength",
-      "owner": "d2-delete-jq-vm",
-      "ticket": "D2-RETAINED-DECLARATIVE-PARITY-ASSESSORS",
-      "expires": "2026-12-12"
-    },
-    {
-      "key": "src/server/kernel/floor/recipe-verdicts.ts::classifyHttpChainAssertion",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/recipe-verdicts.ts::isSuccessStatus",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/kernel/floor/recipe-verdicts.ts::settleFloorRecipeVerdict",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",

@@ -65,7 +65,6 @@ test('static guard: kernel oracles carry no private READ_METHODS / SAFE_READ_MET
   const files = [
     'src/server/oracle-invariants.ts',
     'src/server/kernel/wire-leaves.ts',
-    'src/server/kernel/floor/recipe-verdicts.ts',
     'src/server/kernel/oracles/flow-canary.ts',
     'src/server/kernel/oracles/tenancy-visibility.ts',
     'src/server/kernel/oracles/effect-typing.ts',
