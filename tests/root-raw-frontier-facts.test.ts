@@ -334,7 +334,11 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
         sourceModules: { total: 0, inspected: 0, uninspected: [], gatesCompletion: false },
       }) as unknown as CoverageSummary
     const { seen, result, counters } = await runEngine(new Set(['cross_tenant_read']), empty)
-    assert.equal(seen.length, 4, 'confirmed > 0 still reflects once (C49 6B), then the accepted finish')
+    assert.equal(
+      seen.length,
+      4,
+      'confirmed > 0 still reflects once (C49 6B), then the accepted finish',
+    )
     assert.equal(counters.get('coding_swarm.root.finish.reflection.confirmed'), 1)
     assert.match(
       appended(seen, 1),

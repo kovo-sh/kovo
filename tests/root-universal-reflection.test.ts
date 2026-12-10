@@ -35,7 +35,9 @@ function orchestrator(f: Facts) {
     provesRun: () => ({ authz: 3, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     openFrontier: () => ({
-      tier0Open: [{ method: 'GET', pathTemplate: '/api/a', oracleFamily: 'idor', handlerRef: null }],
+      tier0Open: [
+        { method: 'GET', pathTemplate: '/api/a', oracleFamily: 'idor', handlerRef: null },
+      ],
       unprobedSinkLeads: [
         { method: 'POST', pathTemplate: '/api/s', oracleFamily: 'ssrf', handlerRef: 'src/s.ts' },
       ],
@@ -82,7 +84,10 @@ describe('C49 6B (a)+(d): universal one-shot reflection', () => {
     assert.match(text, / left=\$4\.56 \(76%\) \/ 890s /)
     assert.match(text, / proves_run=5 \(authz=3 non_authz=2\) confirmed=2 \(authz=2 non_authz=0\) /)
     assert.match(text, /\n\[host facts\] tier0_open: GET \/api\/a oracle=idor\n/)
-    assert.match(text, /\n\[host facts\] unprobed_sink_leads: POST \/api\/s oracle=ssrf handler=src\/s\.ts\n/)
+    assert.match(
+      text,
+      /\n\[host facts\] unprobed_sink_leads: POST \/api\/s oracle=ssrf handler=src\/s\.ts\n/,
+    )
     assert.doesNotMatch(text, EXIT_NUDGE)
     assert.equal(root.disposition, null)
     assert.deepEqual(await finish(), { kind: 'finished', disposition: 'verified', summary: 'done' })
@@ -109,7 +114,11 @@ describe('C49 6B (b): no reflection once the runway is exhausted', () => {
   ] as const) {
     it(`accepts the first finish_scan at once: ${label}`, async () => {
       const { root, counters, finish } = orchestrator(facts)
-      assert.deepEqual(await finish(), { kind: 'finished', disposition: 'verified', summary: 'done' })
+      assert.deepEqual(await finish(), {
+        kind: 'finished',
+        disposition: 'verified',
+        summary: 'done',
+      })
       assert.equal(root.disposition, 'verified')
       assert.equal(counters.includes('root.finish.reflection'), false)
     })
@@ -128,7 +137,10 @@ describe('C49 6B (c): [host progress] reports the explicit remaining runway', ()
 
   it('clamps an overspent budget at $0.00 (0%) and renders the no-deadline / unbounded forms', () => {
     assert.match(orchestrator({ spendUsd: 7 }).root.hostFacts(), /^left=\$0\.00 \(0%\) \/ 890s /)
-    assert.match(orchestrator({ secondsLeft: null }).root.hostFacts(), /^left=\$4\.56 \(76%\) \/ none /)
+    assert.match(
+      orchestrator({ secondsLeft: null }).root.hostFacts(),
+      /^left=\$4\.56 \(76%\) \/ none /,
+    )
     assert.match(orchestrator({ budgetUsd: 0 }).root.hostFacts(), /^left=unbounded \/ 890s /)
   })
 })
