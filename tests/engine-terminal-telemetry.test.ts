@@ -122,7 +122,7 @@ describe('counters checkpoint writer', () => {
 
 describe('seam bridge: checkpoints + structured stop reason', () => {
   function seamHarness() {
-    const dir = mkdtempSync(join(tmpdir(), 'b5-seam-'))
+    const dir = mkdtempSync(join(tmpdir(), 'telemetry-seam-'))
     dirs.push(dir)
     const events: { kind: string; detail: Record<string, unknown> }[] = []
     const seam = {
@@ -153,11 +153,11 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     return { events, seam: seam as unknown as V9Option7ExecutionSeam }
   }
   const engine = (body: (rt: KovoScanRuntime) => void): KovoEngine => ({
-    id: 'b5-engine',
+    id: 'telemetry-engine',
     async run(rt, cfg) {
       body(rt)
       return {
-        engineId: 'b5-engine',
+        engineId: 'telemetry-engine',
         target: cfg.target,
         confirmedCount: 0,
         nonAuthzConfirmedCount: 0,
@@ -176,7 +176,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     const before = liveTimeouts()
     const ok = await runCodingSwarmOnSeam(
       seam,
-      { id: 'b5-run-ok' } as never,
+      { id: 'telemetry-run-ok' } as never,
       engine(rt => {
         rt.telemetry.recordCounter('coding_swarm.stop_gate.deadline')
         rt.telemetry.recordCounter('coding_swarm.stop.deadline')
@@ -198,7 +198,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     const { events, seam } = seamHarness()
     const ok = await runCodingSwarmOnSeam(
       seam,
-      { id: 'b5-run-fail' } as never,
+      { id: 'telemetry-run-fail' } as never,
       engine(rt => {
         rt.telemetry.recordCounter('coding_swarm.stop.engine_error')
         throw new Error('boom')
@@ -225,6 +225,7 @@ describe('coordinator host summary survives every exit', () => {
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       browser: { navigate: async () => ({ status: 200 }) },
+      repo: null,
       telemetry: {
         recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
         spendUsd: () => 0.5,
@@ -237,7 +238,7 @@ describe('coordinator host summary survives every exit', () => {
   }
 
   test('a transcript flush error never skips the summary or the persona-auth unbind', async () => {
-    const runId = `b5-flush-${process.pid}`
+    const runId = `telemetry-flush-${process.pid}`
     const { rt, counters } = coordinatorRuntime(async () => {
       throw new Error('flush failed')
     }, runId)
@@ -268,7 +269,10 @@ describe('coordinator host summary survives every exit', () => {
   })
 
   test('a stop-gate trip is counted once and is the run stop reason', async () => {
-    const { rt, counters } = coordinatorRuntime(async () => undefined, `b5-gate-${process.pid}`)
+    const { rt, counters } = coordinatorRuntime(
+      async () => undefined,
+      `telemetry-gate-${process.pid}`,
+    )
     await codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 0 })
     assert.equal(counters['coding_swarm.stop_gate.usd_budget'], 1)
     assert.equal(counters['coding_swarm.stop_gate.run_end'], undefined)
