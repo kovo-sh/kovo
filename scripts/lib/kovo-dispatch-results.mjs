@@ -674,6 +674,7 @@ export async function runJobDone(argv, deps = {}) {
         startPreEnqueue: () => startPre(job, preDeps),
         git,
         repoRoot: ctx.repoRoot,
+        remote: preDeps.remote,
         say,
       })
       failPre(both.pre)

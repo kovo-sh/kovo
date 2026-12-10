@@ -235,25 +235,49 @@ export function formatPreEnqueueFailure(
   ].join('\n')
 }
 
+/** Where a job's code lives for the pre-enqueue check (the ONE route selector, shared with the overlap). */
+export type PreEnqueueRoute =
+  | { kind: 'worktree'; dir: string }
+  | { kind: 'remote-tip' }
+  | { kind: 'no-worktree' }
+
+/** An attached local worktree gets the warm check; otherwise a remote job checks its pulled-back tip. */
+export function preEnqueueRoute(
+  job: Pick<PreEnqueueJob, 'localWorktree'>,
+  remote: boolean,
+): PreEnqueueRoute {
+  const wt = job.localWorktree
+  if (wt && existsSync(wt)) return { kind: 'worktree', dir: wt }
+  return remote ? { kind: 'remote-tip' } : { kind: 'no-worktree' }
+}
+
+type PreEnqueueJobDeps = {
+  repoRoot: string
+  remote: boolean
+  git: Git
+  say: (line: string) => void
+  env: Env
+  spawnSync?: SpawnText
+}
+
 /**
  * job-done entry point: check the clean local worktree or the pulled-back commit against `job.baseSha`.
  */
-export function preEnqueueCheckJob(
+export function preEnqueueCheckJob(job: PreEnqueueJob, deps: PreEnqueueJobDeps): PreEnqueueResult {
+  return preEnqueueCheckRoute(job, preEnqueueRoute(job, deps.remote), deps)
+}
+
+/** The check (+ its `PRE_ENQUEUE_*` log line) on an explicit route; `job.branch` is what the worktree must be on. */
+export function preEnqueueCheckRoute(
   job: PreEnqueueJob,
-  deps: {
-    repoRoot: string
-    remote: boolean
-    git: Git
-    say: (line: string) => void
-    env: Env
-    spawnSync?: SpawnText
-  },
+  route: PreEnqueueRoute,
+  deps: PreEnqueueJobDeps,
 ): PreEnqueueResult {
   const { git, say, env, spawnSync } = deps
-  const wt = job.localWorktree
   const check = () => {
     const skip = job.noPreEnqueueCheck === true
-    const base = { worktreeDir: wt ?? '', baseRef: job.baseSha, changedFiles: [], skip }
+    const wt = route.kind === 'worktree' ? route.dir : ''
+    const base = { worktreeDir: wt, baseRef: job.baseSha, changedFiles: [], skip }
     if (skip) return runPreEnqueueCheck(base, { env, spawnSync })
     const skipped = (why: string): PreEnqueueResult => ({
       ok: true,
@@ -262,8 +286,8 @@ export function preEnqueueCheckJob(
       tests: 0,
       truncatedTests: 0,
     })
-    if (!wt || !existsSync(wt))
-      return deps.remote ? checkRemoteTip(job, deps) : skipped('no-worktree')
+    if (route.kind === 'remote-tip') return checkRemoteTip(job, deps)
+    if (route.kind === 'no-worktree') return skipped('no-worktree')
     if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
       return skipped('not-on-branch')
     const status = git(wt, ['status', '--porcelain'])
