@@ -790,7 +790,8 @@ describe('kovo-dispatch PRE_GATE_OXFMT never skips remote / no-worktree branches
     let err = ''
     await mod.runJobDoneWithResume(['--ctx', ctxFile], {
       env: {
-        ...process.env, KOVO_TSC_CACHE_DIR: join(dir, 'none'),
+        // KOVO_POOL_OFF pins the pre-enqueue check local: auto placement would ship it to a real pool node.
+        ...process.env, KOVO_TSC_CACHE_DIR: join(dir, 'none'), KOVO_POOL_OFF: '1',
         JOB_NAME: 'pulled', JOB_EXIT: '0', JOB_LOG: log, JOB_NODE: 'kovo-worker-1',
       },
       stderr: { write: (c: string) => ((err += c), true) },
