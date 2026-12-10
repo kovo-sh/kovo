@@ -16,6 +16,7 @@ import {
   withLabExclusiveLease,
 } from '../src/server/runtime/lab/lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
+import { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
@@ -152,15 +153,58 @@ describe('per-run lab exclusivity lease', () => {
     }
   })
 
-  test('Verify-Fix retest job replays under the lab lease', () => {
-    const src = readFileSync(
-      new URL('../src/server/verify/inline/exec-verify-replay.ts', import.meta.url),
-      'utf8',
+  test('Verify-Fix retest job never replays or records while a patch trial holds the lab', async () => {
+    const runId = 'run-lease-retest-job'
+    const recorded: string[] = []
+    const events: string[] = []
+    const findingRow = {
+      id: 'f1',
+      replaySpecId: 'spec1',
+      provenance: 'agent',
+      finding: { title: 't' },
+    }
+    const storage = {
+      db: { select: () => ({ from: () => ({ where: () => ({ get: () => findingRow }) }) }) },
+      getReplaySpec: () => ({
+        id: 'spec1',
+        spec: { kind: 'http_chain', steps: [] },
+        proofReceipt: null,
+      }),
+      replaySpecProof: () => null,
+      event: (_run: string, kind: string) => void events.push(kind),
+      run: () => ({ id: runId }),
+      transaction: () => void recorded.push('transaction'),
+      recordRetestRun: () => void recorded.push('recordRetestRun'),
+    }
+    const host = {
+      storage,
+      check: () => ({ id: runId, projectId: 'p1' }),
+      approvedOriginsSet: () => new Set<string>(),
+      buildGrant: () => ({ grant: {}, secrets: [], currentSecrets: () => [] }),
+      isCanaryListenerConfigured: () => false,
+      projectReposMount: () => ({ reposDir: undefined }),
+    }
+    const verifier = new ExecVerifier(
+      host as unknown as ConstructorParameters<typeof ExecVerifier>[0],
     )
-    assert.match(
-      src,
-      /withLabExclusiveLease\(\s*run\.id,\s*'verify_fix_retest',[\s\S]{0,200}?executeCompiledVerifyFixPredicate[\s\S]{0,120}?retestReplaySpec/,
-    )
+    const controller = new AbortController()
+    const job = {
+      assignment: { id: 'a1', stepId: 'f1' },
+      origins: new Set<string>(),
+      controller,
+    } as unknown as Parameters<ExecVerifier['runRetestJob']>[0]
+
+    const trialGate = deferred()
+    const trial = patchWorkflowHost().withGate6RunLock(runId, () => trialGate.promise)
+    await tick()
+    const retest = verifier.runRetestJob(job)
+    await tick()
+    assert.deepEqual(events, ['verify_fix.retest_waiting_on_patch_trial'])
+    controller.abort(new Error('retest job cancelled'))
+    await assert.rejects(retest, /retest job cancelled/)
+    trialGate.resolve()
+    await trial
+    assert.deepEqual(recorded, [], 'no Verify-Fix verdict may be recorded against the trial patch')
   })
 })
 
