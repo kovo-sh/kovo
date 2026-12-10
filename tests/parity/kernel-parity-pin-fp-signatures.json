@@ -489,10 +489,12 @@
     "r305-k3-stepup-sibling-dominance-fp",
     "r305-k4-binding-not-persisted-fp",
     "r305-rar-artifact-not-validated-fp",
+    "r305-rar-bogus-csrf-confound-fp",
     "r305-rar-concurrent-not-sequential-fp",
     "r305-rar-minted-credential-not-live-fp",
     "r305-rar-replay-not-fresh-mint-fp",
     "r305-rar-review-ambient-live-credential-fp",
+    "r305-rar-review-nonce-only-bogus-diff-fp",
     "r305-rar-review-throttled-bogus-control-fp",
     "r305-rar-rotation-not-declared-fp"
   ],
