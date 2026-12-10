@@ -148,23 +148,60 @@ const providerUrl = z
 export const providerProtocols = ['responses', 'messages', 'chat-completions'] as const
 export type ProviderProtocol = (typeof providerProtocols)[number]
 
-export const providerSettings = z
-  .object({
-    id: id.optional(),
-    name: shortText.default(DEFAULT_PROVIDER.name),
-    endpoint: providerUrl,
-    model: z
-      .string()
-      .trim()
-      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/),
-    protocol: z.enum(providerProtocols),
-    key: z.string().trim().max(512).default(''),
-    priority: z.number().int().min(0).max(1000).default(100),
-    enabled: z.boolean().default(true),
-    contextWindow: z.number().int().min(MIN_EXPLICIT_CONTEXT_WINDOW).max(2_000_000).optional(),
-    maxTokens: z.number().int().min(512).max(393_216).default(DEFAULT_PROVIDER.maxTokens),
-    thinkingLevel: z.enum(thinkingLevels).default(DEFAULT_PROVIDER.thinkingLevel),
-    roleAffinity: z.enum(roleAffinities).default(DEFAULT_PROVIDER.roleAffinity),
+const providerSettingsFields = z.object({
+  id: id.optional(),
+  name: shortText.default(DEFAULT_PROVIDER.name),
+  endpoint: providerUrl,
+  model: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/),
+  protocol: z.enum(providerProtocols),
+  key: z.string().trim().max(512).default(''),
+  priority: z.number().int().min(0).max(1000).default(100),
+  enabled: z.boolean().default(true),
+  contextWindow: z.number().int().min(MIN_EXPLICIT_CONTEXT_WINDOW).max(2_000_000).optional(),
+  maxTokens: z.number().int().min(512).max(393_216).default(DEFAULT_PROVIDER.maxTokens),
+  thinkingLevel: z.enum(thinkingLevels).default(DEFAULT_PROVIDER.thinkingLevel),
+  roleAffinity: z.enum(roleAffinities).default(DEFAULT_PROVIDER.roleAffinity),
+  inputCostPerMtok: z.number().min(0).max(500).optional(),
+  cachedInputCostPerMtok: z.number().min(0).max(500).optional(),
+  outputCostPerMtok: z.number().min(0).max(500).optional(),
+})
+
+function requireProviderKey(
+  val: { readonly id?: string | undefined; readonly key: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (!val.key) {
+    if (!val.id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: 'API key is required when adding a new model profile.',
+      })
+    }
+    return
+  }
+  if (val.key.length < 8 || !/^[\x21-\x7e]+$/.test(val.key)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['key'],
+      message: 'API key must be 8-512 printable ASCII characters.',
+    })
+  }
+}
+
+/**
+ * Wire schema for the model save/test server functions: same validation as `providerSettings`, but the auto-limit
+ * fields (context window, prices) stay absent when the form omits them. The server derives them per model
+ * (`normalizeModelProfilePricingInput`, `discoverContextWindow`) before `providerSettings` fills any default, so
+ * an omitted price on a non-default model gets conservative fallback pricing, never the cheap default-model rates.
+ */
+export const providerSettingsInput = providerSettingsFields.superRefine(requireProviderKey)
+
+export const providerSettings = providerSettingsFields
+  .extend({
     inputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.inputCostPerMtok),
     cachedInputCostPerMtok: z
       .number()
@@ -173,25 +210,7 @@ export const providerSettings = z
       .default(DEFAULT_PROVIDER.cachedInputCostPerMtok),
     outputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.outputCostPerMtok),
   })
-  .superRefine((val, ctx) => {
-    if (!val.key) {
-      if (!val.id) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['key'],
-          message: 'API key is required when adding a new model profile.',
-        })
-      }
-      return
-    }
-    if (val.key.length < 8 || !/^[\x21-\x7e]+$/.test(val.key)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['key'],
-        message: 'API key must be 8-512 printable ASCII characters.',
-      })
-    }
-  })
+  .superRefine(requireProviderKey)
   .transform(val => ({
     ...val,
     contextWindow: val.contextWindow ?? defaultContextWindowForModel(val.model),

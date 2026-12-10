@@ -9,7 +9,7 @@ import {
   type CodeAuditorBridgeHealth,
   type CodeAuditorCliProvider,
 } from '../../../shared/code-auditor-settings.ts'
-import type { providerSettings } from '../../../domain.ts'
+import type { providerSettingsInput } from '../../../domain.ts'
 import { failoverPriorities } from '../../../model-pool-presets.ts'
 import {
   checkModelConnection,
@@ -36,7 +36,8 @@ import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/te
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 
-type ProviderSettingsInput = z.output<typeof providerSettings>
+/** Validated wire payload: auto-limit fields stay absent so the runtime derives them per model. */
+type ProviderSettingsInput = z.output<typeof providerSettingsInput>
 
 function modelData() {
   return publicModelSettings()

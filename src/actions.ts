@@ -20,7 +20,7 @@ import {
   newRun,
   personaLoginConfigSchema,
   projectAsset,
-  providerSettings,
+  providerSettingsInput,
   runCommand,
   shortText,
   updatePersona as updatePersonaSchema,
@@ -47,10 +47,10 @@ export const modelData = createServerFn({ method: 'GET' }).handler(() => modelsR
 
 export const listModels = createServerFn({ method: 'GET' }).handler(() => modelsRpc.listModels())
 
-export const testModel = createServerFn({ method: 'POST' }).validator(providerSettings)
+export const testModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
   .handler(({ data }) => modelsRpc.testModel(actionContext(), data))
 
-export const saveModel = createServerFn({ method: 'POST' }).validator(providerSettings)
+export const saveModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
   .handler(({ data }) => modelsRpc.saveModel(actionContext(), data))
 
 export const toggleModelProfile = createServerFn({ method: 'POST' })
