@@ -286,29 +286,60 @@ export function formatPersonaAuthDead(o: {
 
 export type LivenessFetch = (url: string, init: RequestInit) => Promise<{ status: number }>
 
+/** Innermost transport `code` on an error's `cause` chain (undici wraps socket faults in `TypeError: fetch failed`). */
+function transportCauseCode(err: unknown): string | null {
+  const seen = new Set<unknown>()
+  let code: string | null = null
+  let cur: unknown = err
+  while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur)
+    const rec = cur as { code?: unknown; cause?: unknown }
+    if (typeof rec.code === 'string') code = rec.code
+    cur = rec.cause
+  }
+  return code
+}
+
 /**
- * Probe `baseUrl` once: any non-5xx HTTP answer proves liveness (auth-gated roots answer 401/403 while alive).
- * Transport errors and 5xx are never alive.
+ * Probe `baseUrl`: any non-5xx HTTP answer proves liveness (auth-gated roots answer 401/403 while alive).
+ * Transport errors and 5xx are never alive. A transport fault that is neither a refusal nor the probe timeout (e.g. a
+ * pooled keep-alive socket the target closed as it was reused) gets exactly one retry on a fresh connection, so a
+ * single stale-socket reset never reads as `TARGET_LIVENESS_LOST`; a dead target fails both attempts.
  */
 export async function probeTargetLiveness(
   baseUrl: string,
   opts: { readonly fetchImpl?: LivenessFetch } = {},
 ): Promise<LivenessProbe> {
-  const url = baseUrl
   const fetchImpl = opts.fetchImpl ?? ((u, init) => fetch(u, init))
-  try {
-    const res = await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(LIVENESS_PROBE_TIMEOUT_MS),
-    })
-    const ok = res.status >= 200 && res.status < 500
-    return { ok, status: res.status, connRefused: false, error: ok ? null : `HTTP ${res.status}` }
-  } catch (err) {
-    const name = err instanceof Error ? err.name : 'Error'
-    const code = isConnRefusedError(err) ? 'ECONNREFUSED' : name
-    return { ok: false, status: null, connRefused: code === 'ECONNREFUSED', error: code }
+  const attempt = async (): Promise<{
+    readonly probe: LivenessProbe
+    readonly retryable: boolean
+  }> => {
+    try {
+      const res = await fetchImpl(baseUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(LIVENESS_PROBE_TIMEOUT_MS),
+      })
+      const ok = res.status >= 200 && res.status < 500
+      const error = ok ? null : `HTTP ${res.status}`
+      return { probe: { ok, status: res.status, connRefused: false, error }, retryable: false }
+    } catch (err) {
+      if (isConnRefusedError(err)) {
+        const probe = { ok: false, status: null, connRefused: true, error: 'ECONNREFUSED' }
+        return { probe, retryable: false }
+      }
+      const name = err instanceof Error ? err.name : 'Error'
+      const cause = transportCauseCode(err)
+      const error = cause === null ? name : `${name}:${cause}`
+      return {
+        probe: { ok: false, status: null, connRefused: false, error },
+        retryable: name === 'TypeError',
+      }
+    }
   }
+  const first = await attempt()
+  return (first.retryable ? await attempt() : first).probe
 }
 
 /** Liveness of one cell: pre/post probes (null = target has no probe-able URL) and transport refusals observed. */
