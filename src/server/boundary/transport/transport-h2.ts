@@ -323,7 +323,9 @@ export function closeAllSessions(sessions: Map<string, Http2PoolEntry>): void {
       continue
     }
     session.close()
-    if (session.destroyed) continue
+    // Only a live emitter can report `close` to cancel the escalation; a handle without `once`
+    // (already torn down, or a test double) has nothing left to drain.
+    if (session.destroyed || typeof session.once !== 'function') continue
     const escalate = setTimeout(() => {
       if (!session.destroyed) session.destroy()
       socket.destroy()
