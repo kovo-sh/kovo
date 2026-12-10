@@ -1,5 +1,5 @@
 /**
- * G2 parity: `kovo.browser.visit` / `kovo.browser.session` accept the canonical unauthenticated persona exactly like
+ * Persona parity: `kovo.browser.visit` / `kovo.browser.session` accept the canonical unauthenticated persona exactly like
  * `kovo.http` (`dispatchPersonaOf`): a configured handle passes as-is, an explicit unauthenticated alias resolves to
  * `anonymous` (the port is driven with that canonical id, so no persona vault entry / credential attaches), and any
  * other unregistered handle still fails closed with `browser_persona_denied` before the port is ever called.
@@ -98,7 +98,7 @@ describe('kovo.browser anonymous persona parity with kovo.http', () => {
     const port = recordingPort()
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
-      runId: 'g2-browser-anonymous-parity',
+      runId: 'prove-browser-anonymous-persona-parity',
       targetOrigin: ORIGIN,
       personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
