@@ -232,7 +232,7 @@ describe('coding-swarm shared primitives: board + tool surface', () => {
     assert.throws(() => b.postLead('w2', '  ', 'no target'), /target area is required/)
     const d2 = b.readDeltaSince(d1.cursor)
     assert.equal(d2.cursor, 2)
-    assert.deepEqual(d2.events.map(renderSwarmBoardEvent), ['#2 note (w2) lead -> b: follow'])
+    assert.deepEqual(d2.events.map(renderSwarmBoardEvent), ['#2 lead (w2) -> b: follow'])
     assert.deepEqual(b.readDeltaSince(0).events[0], d1.events[0])
     assert.throws(() => ((d1.events[0] as { text: string }).text = 'mutated'))
     assert.deepEqual(b.readDeltaSince(b.head).events, [], 'a cursor at the head is an empty delta')

@@ -45,7 +45,7 @@ export function boundBoardEntryText(
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
- *   - `board`       — an untargeted fact (`kovo-board fact`, floor summaries): full-board readers (the Root) only;
+ *   - `board`       — an untargeted note (`kovo-board note|fact`, floor summaries): full-board readers (the Root) only;
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for `targetArea`: delivered to every other worker;
  *   - `all_workers` — a host system alert (e.g. `[auth_degraded]`): delivered to every worker.
@@ -111,7 +111,10 @@ type EventInput = SwarmBoardEvent extends infer E
     : never
   : never
 
-/** One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). */
+/**
+ * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
+ * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N lead`; see `KOVO_BOARD_USAGE`).
+ */
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {
     case 'note':
@@ -121,7 +124,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead':
-          return `#${e.seq} note (${e.workerId}) lead -> ${e.targetArea}: ${e.text}`
+          return `#${e.seq} lead (${e.workerId}) -> ${e.targetArea}: ${e.text}`
         case 'all_workers':
           return `#${e.seq} alert (${e.workerId}) ${e.text}`
         default:

@@ -225,7 +225,15 @@ export class WorkerActivity {
   }
 }
 
-/** `kovo-board fact <text>` / `kovo-board lead <targetArea> <text>` on the run's one `SwarmBoard` (workers + Coordinator). */
+/** Every `kovo-board` usage form, 1:1 with the verbs `runKovoBoardCommand` accepts and `renderSwarmBoardEvent` prints. */
+const KOVO_BOARD_USAGE =
+  'usage: kovo-board note <text...> | kovo-board fact <text...> | kovo-board lead <targetArea> <text...>'
+
+/**
+ * `kovo-board note|fact <text>` (one untargeted board note, rendered `#N note`) / `kovo-board lead <targetArea> <text>`
+ * (a hand-off to every other worker, rendered `#N lead`) on the run's one `SwarmBoard` (workers + Coordinator).
+ * `note` and `fact` are one verb: both post through `SwarmBoard.postNote`; every word (an area included) is the text.
+ */
 export function runKovoBoardCommand(
   board: SwarmBoard,
   workerId: string,
@@ -233,10 +241,14 @@ export function runKovoBoardCommand(
   stdin: string | undefined,
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
-  if (kind === 'fact') {
+  if (kind === 'note' || kind === 'fact') {
     const text = rest.join(' ') || stdin || ''
-    if (!text.trim()) return usageError('kovo-board fact: empty text')
-    return { exitCode: 0, text: `posted fact #${board.postNote(workerId, text).seq}` }
+    if (!text.trim()) return usageError(`kovo-board ${kind}: empty text`)
+    const { seq } = board.postNote(workerId, text)
+    return {
+      exitCode: 0,
+      text: `posted note #${seq} (untargeted; kovo-board lead <targetArea> <text...> hands off to other workers)`,
+    }
   }
   if (kind === 'lead' && rest.length >= 1) {
     const [targetArea, ...words] = rest
@@ -245,5 +257,5 @@ export function runKovoBoardCommand(
     const e = board.postLead(workerId, targetArea!.trim(), text)
     return { exitCode: 0, text: `posted lead #${e.seq} for area ${targetArea!.trim()}` }
   }
-  return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
+  return usageError(KOVO_BOARD_USAGE)
 }
