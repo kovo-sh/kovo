@@ -176,7 +176,7 @@ describe('RootOrchestrator control tools', () => {
     )
   })
 
-  it('accepts the first finish_scan once any prove ran, and narration-only turns never terminate', async () => {
+  it('reflects once even after proves ran (C49 6B), and narration-only turns never terminate', async () => {
     const { root } = harness({ explicitOverride: 2 }, 3)
     const n = root.narrationOnly()
     assert.equal(n.kind, 'continue')
@@ -185,6 +185,8 @@ describe('RootOrchestrator control tools', () => {
       /^\[host notice\] No tool called .*idle_slots=1 .*call finish_scan when done/,
     )
     assert.equal(root.disposition, null)
+    const first = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
+    assert.equal(first.kind, 'output')
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
     assert.deepEqual(fin, { kind: 'finished', disposition: 'budget', summary: 's' })
   })

@@ -102,7 +102,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
       activeChildren: 2,
     })
     const expected =
-      'active_children=2 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
+      'left=$1.50 (75%) / 500s active_children=2 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
       'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4'
     assert.equal(root.hostFacts(), expected)
     assert.equal(root.hostFacts(), expected, 'same facts render byte-identically')
@@ -164,7 +164,7 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
   })
 })
 
-describe('C49 6A (c): WHEN the reflection fires is unchanged', () => {
+describe('C49 6A (c) / 6B: the reflection fires whenever budget and time remain', () => {
   const reflects = async (f: Facts): Promise<string | null> => {
     const { root, counters, finish } = orchestrator(f)
     const out = await finish()
@@ -182,23 +182,22 @@ describe('C49 6A (c): WHEN the reflection fires is unchanged', () => {
   }
   const zero = { authz: 0, nonAuthz: 0 }
 
-  it('keeps the no_proves / no_confirmed / accept matrix', async () => {
+  it('reflects once on any state with budget + time left (label = raw-state telemetry only)', async () => {
     const cases: [string, Facts, string | null][] = [
       ['no proves, budget + time left', { proves: zero }, 'no_proves'],
       ['non-authz proves count as proves', { proves: { authz: 0, nonAuthz: 1 } }, 'no_confirmed'],
       ['no proves, window over', { proves: zero, secondsLeft: 0 }, null],
       ['no proves, budget spent', { proves: zero, spendUsd: 2 }, null],
       ['zero confirmed + untouched surface', {}, 'no_confirmed'],
-      ['authz confirmed', { confirmed: { authz: 1, nonAuthz: 0 } }, null],
-      ['non-authz confirmed', { confirmed: { authz: 0, nonAuthz: 1 } }, null],
+      ['authz confirmed', { confirmed: { authz: 1, nonAuthz: 0 } }, 'confirmed'],
+      ['non-authz confirmed', { confirmed: { authz: 0, nonAuthz: 1 } }, 'confirmed'],
       [
-        'uninspected modules only',
-        { tier0Open: [], modules: { inspected: 3, total: 4 } },
+        'surface fully touched',
+        { tier0Open: [], modules: { inspected: 4, total: 4 } },
         'no_confirmed',
       ],
-      ['surface fully touched', { tier0Open: [], modules: { inspected: 4, total: 4 } }, null],
-      ['half the budget spent', { spendUsd: 1 }, null],
-      ['half the window elapsed', { elapsedSec: 500, secondsLeft: 500 }, null],
+      ['half the budget spent', { spendUsd: 1 }, 'no_confirmed'],
+      ['half the window elapsed', { elapsedSec: 500, secondsLeft: 500 }, 'no_confirmed'],
     ]
     for (const [label, facts, want] of cases) assert.equal(await reflects(facts), want, label)
   })
@@ -334,8 +333,9 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
         frontier: { pending: [], blocked: [] },
         sourceModules: { total: 0, inspected: 0, uninspected: [], gatesCompletion: false },
       }) as unknown as CoverageSummary
-    const { seen, result } = await runEngine(new Set(['cross_tenant_read']), empty)
-    assert.equal(seen.length, 3, 'confirmed > 0: the first finish_scan is accepted')
+    const { seen, result, counters } = await runEngine(new Set(['cross_tenant_read']), empty)
+    assert.equal(seen.length, 4, 'confirmed > 0 still reflects once (C49 6B), then the accepted finish')
+    assert.equal(counters.get('coding_swarm.root.finish.reflection.confirmed'), 1)
     assert.match(
       appended(seen, 1),
       / proves_run=1 \(authz=1 non_authz=0\) confirmed=1 \(authz=1 non_authz=0\) /,

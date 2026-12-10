@@ -9,14 +9,14 @@
  *     the call is refused with ONE raw `[host facts]` line, never an error.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
- *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE raw-fact reflection (never a loop or a cage)
- *     when `proves_run === 0` with budget and time left, or (`SAAS-EARLY-STOP-REFLECTION`) when `confirmed === 0`
- *     with untouched surface (`tier0_open > 0` or uninspected source modules) and more than half of both the spend
- *     budget and the run window left; any later call with an explicit `TerminalDisposition` is accepted at once.
+ *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE non-blocking raw-fact reflection (never a
+ *     loop or a cage) whenever budget and time remain, whatever `proves_run` / `confirmed` say (C49 Move 6B: zero
+ *     class or budget-share thresholds); any later call with an explicit `TerminalDisposition` is accepted at once.
  *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations and
  *     the first `ROOT_REFLECTION_SINK_LEADS` unprobed `$0` sink leads, in the ledger's frontier order) and states that
  *     the next explicit-disposition call is accepted, with no nudge either way (C49 Move 6A).
- *   - `hostFacts()`: the raw per-turn footer facts (children, proves and `confirmed` each split
+ *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s`, children,
+ *     proves and `confirmed` each split
  *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `tier0_open`,
  *     `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
@@ -141,12 +141,6 @@ export interface SourceModulesProgress {
   readonly inspected: number
   readonly total: number
 }
-
-/**
- * `SAAS-EARLY-STOP-REFLECTION (a)`: the `confirmed === 0` reflection needs MORE than this share of both the spend
- * budget and the run window still left (owner-approved policy share, not a scan ceiling).
- */
-const ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE = 0.5
 
 // kovo-cap: render:lane=root_reflection — leads inlined in the one-shot reflection; the rest render as `(+N more)`
 // and count `root.reflection.<list>_truncated` (the full frontier stays on the host ledger).
@@ -273,6 +267,7 @@ export class RootOrchestrator {
     const { maxChildren } = this.topologyResolved
     const modules = host.sourceModulesProgress()
     return [
+      this.runwayFact(host.spendUsd(), this.secondsLeft()),
       `active_children=${host.activeChildren()} max_children=${maxChildren}`,
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}`,
       `tier0_open=${host.openFrontier().tier0Open.length}`,
@@ -372,46 +367,49 @@ export class RootOrchestrator {
     return { kind: 'finished', disposition: args.disposition, summary }
   }
 
-  /** More than `minLeftShare` of the spend budget is left (always `true` on an unbounded budget). */
-  private budgetLeft(spend: number, minLeftShare: number): boolean {
+  /** Seconds to the run deadline (`null`: no deadline). */
+  private secondsLeft(): number | null {
+    const { deadlineMs } = this.o.cfg
+    return deadlineMs === undefined
+      ? null
+      : Math.max(0, Math.round((deadlineMs - this.o.now()) / 1000))
+  }
+
+  /** Any spend budget is left (always `true` on an unbounded budget). */
+  private budgetLeft(spend: number): boolean {
     const budget = this.o.cfg.budgetUsd
-    return !(budget > 0) || spend < budget * (1 - minLeftShare)
+    return !(budget > 0) || spend < budget
+  }
+
+  /** Raw remaining runway: `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
+  private runwayFact(spend: number, secondsLeft: number | null): string {
+    const budget = this.o.cfg.budgetUsd
+    const time = secondsLeft === null ? 'none' : `${secondsLeft}s`
+    if (!(budget > 0) || !Number.isFinite(budget)) return `left=unbounded / ${time}`
+    const left = Math.max(0, budget - spend)
+    return `left=$${left.toFixed(2)} (${Math.round((left / budget) * 100)}%) / ${time}`
+  }
+
+  /** Telemetry label of the reflection's raw state (a counter suffix only, never a gate). */
+  private reflectionLabel(): string {
+    const { host } = this.o
+    if (splitTotal(host.provesRun()) === 0) return 'no_proves'
+    return splitTotal(host.confirmed()) === 0 ? 'no_confirmed' : 'confirmed'
   }
 
   /**
-   * Why the first `finish_scan` reflects once, or `null` (accept): `no_proves` on `proves_run === 0` with budget and
-   * time left; `no_confirmed` on `confirmed === 0` with untouched surface (`tier0_open > 0` or uninspected source
-   * modules) and more than `ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE` of both the budget and the run window left.
+   * ONE non-blocking raw-fact reflection per run on the first `finish_scan` while budget and time remain (no class or
+   * budget-share threshold); `null` = accept.
    */
-  private reflectionReason(spend: number, secondsLeft: number | null): string | null {
-    const { host } = this.o
-    if (splitTotal(host.provesRun()) === 0 && this.budgetLeft(spend, 0) && secondsLeft !== 0)
-      return 'no_proves'
-    if (splitTotal(host.confirmed()) !== 0) return null
-    const modules = host.sourceModulesProgress()
-    if (host.openFrontier().tier0Open.length === 0 && modules.inspected >= modules.total)
-      return null
-    const share = ZERO_CONFIRMED_REFLECTION_MIN_LEFT_SHARE
-    if (!this.budgetLeft(spend, share)) return null
-    if (secondsLeft === null) return 'no_confirmed'
-    const windowSec = host.elapsedSec() + secondsLeft
-    return secondsLeft > windowSec * share ? 'no_confirmed' : null
-  }
-
-  /** ONE raw-fact reflection per run on the first `finish_scan` (`reflectionReason`); `null` = accept. */
   private reflection(): string | null {
     const { o } = this
     if (this.reflections > 0) return null
     const spend = o.host.spendUsd()
-    const secondsLeft =
-      o.cfg.deadlineMs === undefined
-        ? null
-        : Math.max(0, Math.round((o.cfg.deadlineMs - o.now()) / 1000))
-    const reason = this.reflectionReason(spend, secondsLeft)
-    if (reason === null) return null
+    const secondsLeft = this.secondsLeft()
+    if (!this.budgetLeft(spend) || secondsLeft === 0) return null
     this.reflections += 1
     o.host.counter('root.finish.reflection')
-    o.host.counter(`root.finish.reflection.${reason}`)
+    o.host.counter(`root.finish.reflection.${this.reflectionLabel()}`)
     const facts = [
       `spend=$${spend.toFixed(2)}/$${o.cfg.budgetUsd.toFixed(2)}`,
       `seconds_to_deadline=${secondsLeft ?? 'none'}`,

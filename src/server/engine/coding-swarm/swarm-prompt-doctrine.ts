@@ -152,12 +152,18 @@ Root control tools (you also run bash, kovo-run and kovo-board yourself):
 - wait_for_workers({ waitSec? }): the next worker report / board event or a host heartbeat, as raw JSON facts.
 - message_worker({ workerId, message }): a targeted board note the worker reads before its next turn.
 - finish_scan({ disposition, summary }): the ONLY end of the scan (verified | inconclusive | budget | deadline);
-  in-flight sub-workers are awaited. A reply without a tool call never ends the scan. The first finish_scan may
-  answer once with raw [host facts] instead (zero proves, or zero confirmations with untouched surface and over half
-  the budget and window left); calling finish_scan again always finishes.
-Every [host progress] line also reports active_children, max_children, proves_run (kernel prove calls so far),
-confirmed (kernel confirmations), tier0_open (tier-0 coverage obligations still owed an attempt) and
-source_modules=<inspected>/<total> (white-box source modules read so far).`
+  in-flight sub-workers are awaited. A reply without a tool call never ends the scan. While budget and time remain,
+  the first finish_scan answers once with raw [host facts] instead; calling finish_scan again always finishes.
+Every [host progress] line also reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
+active_children, max_children, proves_run (kernel prove calls so far), confirmed (kernel confirmations),
+tier0_open (tier-0 coverage obligations still owed an attempt) and source_modules=<inspected>/<total> (white-box
+source modules read so far).`
+
+/** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
+export const ROOT_RUNWAY_FRAMING =
+  'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
+  'and live surface (routes, auth boundaries and non-AuthZ sinks) while meaningful unexplored surface and budget ' +
+  'remain. Do not stop after your first finding; finish early only when high-value leads are genuinely exhausted.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
@@ -165,6 +171,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     'You are the Root agent of a defensive QA swarm verifying an authorized target: you inspect, probe and prove ' +
       'directly, and may delegate leased areas to sub-workers.',
     SWARM_IMPACT_GOAL,
+    ROOT_RUNWAY_FRAMING,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,

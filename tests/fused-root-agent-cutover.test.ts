@@ -15,8 +15,8 @@
  *   - `SAAS-EARLY-STOP-REFLECTION (c)`: every Root `[host progress]` footer carries the raw coverage counts
  *     `confirmed=<n> (authz=<n> non_authz=<n>) tier0_open=<n> source_modules=<inspected>/<total>` from the host
  *     coverage ledger (append-only);
- *   - `SAAS-EARLY-STOP-REFLECTION (a)`: the first `finish_scan` on `confirmed === 0` with untouched surface and more
- *     than half of both budget and window left gets ONE raw-fact reflection; a 2nd call is always honored.
+ *   - C49 Move 6B (supersedes `SAAS-EARLY-STOP-REFLECTION (a)`): the first `finish_scan` gets ONE raw-fact
+ *     reflection whenever budget and time remain (no class / share threshold); a 2nd call is always honored.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -413,12 +413,12 @@ function orchestrator(f: {
   return { root, counters, finish }
 }
 
-describe('SAAS-EARLY-STOP-REFLECTION (a): one confirmed=0 reflection with untouched surface', () => {
-  it('reflects once on confirmed=0 + tier0_open/uninspected modules + > 50% budget and window left', async () => {
+describe('C49 6B: one universal reflection on the first finish_scan', () => {
+  it('reflects once on confirmed=0 with budget and window left, then accepts', async () => {
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+      'left=$1.50 (75%) / 500s active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4',
     )
     const first = await finish()
@@ -426,7 +426,7 @@ describe('SAAS-EARLY-STOP-REFLECTION (a): one confirmed=0 reflection with untouc
     assert.equal(
       first.kind === 'output' ? first.text : '',
       '[host facts] finish_scan not applied yet (one reflection per run): spend=$0.50/$2.00 ' +
-        'seconds_to_deadline=500 active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+        'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
         '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
         '[host facts] the next finish_scan call with an explicit disposition is accepted.',
@@ -440,17 +440,24 @@ describe('SAAS-EARLY-STOP-REFLECTION (a): one confirmed=0 reflection with untouc
     assert.equal(root.disposition, 'inconclusive')
   })
 
-  it('uninspected source modules alone count as untouched surface', async () => {
-    const { finish } = orchestrator({ tier0Open: 0, modules: { inspected: 3, total: 4 } })
-    assert.equal((await finish()).kind, 'output')
-  })
-
-  it('accepts the first finish_scan at once when any precondition fails', async () => {
+  it('reflects regardless of confirmed / surface / budget share', async () => {
     const cases = {
       confirmed: { confirmed: 1 },
       'surface fully touched': { tier0Open: 0, modules: { inspected: 4, total: 4 } },
       'half the budget spent': { spendUsd: 1 },
       'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
+    }
+    for (const [label, facts] of Object.entries(cases)) {
+      const { finish } = orchestrator(facts)
+      assert.equal((await finish()).kind, 'output', label)
+      assert.equal((await finish()).kind, 'finished', label)
+    }
+  })
+
+  it('accepts the first finish_scan at once when the budget or the window is exhausted', async () => {
+    const cases = {
+      'budget spent': { spendUsd: 2 },
+      'window over': { secondsLeft: 0 },
     }
     for (const [label, facts] of Object.entries(cases)) {
       const { root, counters, finish } = orchestrator(facts)

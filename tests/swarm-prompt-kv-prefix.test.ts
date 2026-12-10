@@ -17,6 +17,7 @@ import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swa
 import {
   buildWorkerSystemPrompt,
   ROOT_CONTROL_TOOL_DOCS,
+  ROOT_RUNWAY_FRAMING,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 
@@ -142,8 +143,10 @@ describe('Root system prompt: the shared Script API head + run-constant Root con
     )
     assert.match(
       ROOT_CONTROL_TOOL_DOCS,
-      /confirmed .*tier0_open .*source_modules=<inspected>\/<total>/s,
+      /left=\$<usd> \(<pct>%\) \/ <sec>s.*confirmed .*tier0_open .*source_modules=<inspected>\/<total>/s,
     )
+    assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
+    assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
   })
 })
 
