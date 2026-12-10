@@ -1,5 +1,5 @@
 /**
- * G2 finish_scan gate (< 5s): delta reflection + transport-error disposition honesty, zero turn/budget minimums.
+ * Root finish_scan gate (G2-LALABASE-FIXES) (< 5s): delta reflection + transport-error disposition honesty, zero turn/budget minimums.
  *
  *   (a) after the one reflection, a later `finish_scan` gets a fresh non-terminal `[host facts]` delta when sub-workers
  *       are in flight or new lead hand-offs / worker reports landed since the previous reflection; an unchanged
