@@ -77,7 +77,6 @@
   "tests/cq-3-merge-gate.test.ts": 1600,
   "tests/crash-recovery-contract.test.ts": 800,
   "tests/d1-floor-tier1-migrate.test.ts": 500,
-  "tests/dedupe-module-split.test.ts": 300,
   "tests/dedupe-veto.test.ts": 200,
   "tests/discovery-and-module-split-architecture.test.ts": 1800,
   "tests/discovery-and-verifier-contracts.test.ts": 4600,

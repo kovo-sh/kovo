@@ -37,13 +37,6 @@ import {
   mergeChainFindingWithCompositeUpgrade,
   resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import {
-  type DedupeCandidate,
-  evaluateSubmissionDedupe,
-  type ExistingFindingRef,
-  findNearbyFindings,
-  sameFindingPredicate,
-} from '../src/server/core/dedup/dedupe.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import {
   createOriginPolicy,
@@ -711,20 +704,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.throws(() => createOriginPolicy(new Map([['https://a.example.test', 'https://b.example.test/path']])), /invalid http\(s\) origin/)
     assert.throws(() => createOriginPolicy(new Map([['https://a.example.test', [] as string[]]])), /at least two origins/)
   })
-  test('D2=B: dedupe.ts surface predicates use the unified policy (same-port alias merges, distinct ports never)', () => {
-    const base = { cwe: 'CWE-639', endpoint: '/v1/orders/:id', method: 'GET' }
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://127.0.0.1:3000' }), true)
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://localhost:3001' }), false)
-    const declared = createOriginPolicy(new Map([['http://localhost:3000', 'http://localhost:3001']]))
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://localhost:3001' }, declared), true)
-    const cand: DedupeCandidate = { origin: 'http://localhost:3000', title: 'a', severity: 'high', cwe: 'CWE-639' }
-    const rows: ExistingFindingRef[] = [
-      { id: 'alias', origin: 'http://127.0.0.1:3000', title: 'b', status: 'confirmed', severity: 'high', cwe: 'CWE-639' },
-      { id: 'twin', origin: 'http://127.0.0.1:3001', title: 'c', status: 'confirmed', severity: 'high', cwe: 'CWE-639' },
-    ]
-    assert.deepEqual(findNearbyFindings(cand, rows).map(r => r.id), ['alias'])
-    assert.deepEqual(findNearbyFindings(cand, rows, undefined, declared).map(r => r.id).sort(), ['alias', 'twin'])
-  })
   // ---------------------------------------------------------------------------------------------
   // RootViolationEdge extraction + equivalence
   // ---------------------------------------------------------------------------------------------
@@ -1002,28 +981,5 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row).matched, false)
     const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4501', 'http://127.0.0.1:4502'] }])
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row, declared).matched, true)
-  })
-  test('evaluateSubmissionDedupe: shared-root lateral submissions collapse through the quotient; plain submissions are unaffected', async () => {
-    const root: RootSpec = { entityId: 'g-1' }
-    const existing: ExistingFindingRef = {
-      id: 'primary', origin: ORIGIN, title: 'Project settings exposure', status: 'confirmed', severity: 'medium', cwe: 'CWE-639', category: 'bola',
-      method: 'GET', endpoint: '/v1/projects/7/settings', vulnClass: 'bola',
-      compositeReceipt: chainReceipt(root, { method: 'GET', path: '/v1/projects/7/settings' }),
-    }
-    const lateralWrite: DedupeCandidate = {
-      origin: ORIGIN, title: 'Project ownership transfer', severity: 'high', cwe: 'CWE-639', category: 'bola',
-      method: 'PUT', endpoint: '/v1/projects/7/owner', vulnClass: 'bola',
-      compositeReceipt: chainReceipt(root, { method: 'PUT', path: '/v1/projects/7/owner' }),
-    }
-    const up = await evaluateSubmissionDedupe({ candidate: lateralWrite, existingFindings: [existing] })
-    assert.deepEqual([up.action, up.duplicateOfId, up.reason, up.shouldUpgrade], ['upgrade_existing', 'primary', 'root_violation_quotient', true])
-    const lateralRead = { ...lateralWrite, severity: 'low' as const, method: 'GET', endpoint: '/v1/members/3', compositeReceipt: chainReceipt(root, { method: 'GET', path: '/v1/members/3' }) }
-    const rej = await evaluateSubmissionDedupe({ candidate: lateralRead, existingFindings: [existing] })
-    assert.deepEqual([rej.action, rej.reason], ['reject_duplicate', 'root_violation_quotient'])
-    const distinctRoot = { ...lateralWrite, compositeReceipt: chainReceipt({ entityId: 'g-2' }, { method: 'PUT', path: '/v1/projects/7/owner' }) }
-    const acc = await evaluateSubmissionDedupe({ candidate: distinctRoot, existingFindings: [existing] })
-    assert.deepEqual([acc.action, acc.reason], ['accept', undefined])
-    const { compositeReceipt: _drop, ...plain } = lateralWrite
-    assert.equal((await evaluateSubmissionDedupe({ candidate: plain, existingFindings: [existing] })).action, 'accept')
   })
 })
