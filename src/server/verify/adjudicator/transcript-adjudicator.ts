@@ -250,6 +250,7 @@ export function adjudicateTranscript(input: AdjudicateTranscriptInput): Transcri
       oracle: targetOracle, ...(input.mode ? { mode: input.mode } : {}), recordedExchanges: exchanges, personas,
       ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(input.ownerExchangeId ? { ownerExchangeId: input.ownerExchangeId } : {}),
       ...(input.controlExchangeId ? { controlExchangeId: input.controlExchangeId } : {}),
+      ...(input.priorRunExchanges ? { priorRunExchanges: input.priorRunExchanges } : {}), // R305-GRANT-01 kernel veto
       ...(input.onSecondaryFkScanTruncated ? { onRscFlightTruncated: input.onSecondaryFkScanTruncated } : {}),
       ...(input.hostMintLedger ? { hostMintLedger: input.hostMintLedger } : {}),
       ...(input.scopedMintLedger ? { scopedMintLedger: input.scopedMintLedger } : {}),

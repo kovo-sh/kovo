@@ -111,6 +111,8 @@ export interface AdjudicateTranscriptInput {
   readonly onSecondaryFkScanTruncated?: (counter: string) => void // scan-budget truncation sink (RSC Flight props projection)
   readonly runId?: string
   readonly recordedExchanges?: readonly RecordedRequestExchange[]
+  /** R305-GRANT-01: run-wide host-recorded exchanges outside this proof (kernel `priorRunGrants` veto candidates). */
+  readonly priorRunExchanges?: readonly RecordedRequestExchange[]
   readonly personas?: ReadonlyMap<string, ResolvedPersona>
   readonly terminalExchangeId?: string
   readonly ownerExchangeId?: string
