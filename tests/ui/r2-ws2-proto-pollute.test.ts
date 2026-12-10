@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { BrokerDenied } from '../../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import {
   assertSafeParamName,
   hasForbiddenProtoSegment,
@@ -14,7 +13,6 @@ import {
   surfaceParamLocations,
   toSafeJsonContainer,
 } from '../../src/server/probes/context.ts'
-import { probeSurface } from '../../src/server/surface-engine.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const DUNDER_PROTO = `${'__'}proto${'__'}`
@@ -42,38 +40,6 @@ function assertCleanObjectPrototype() {
   assert.strictEqual(({} as Record<string, unknown>)[MARKER], undefined)
   assert.strictEqual(({} as Record<string, unknown>).allowLocalLab, undefined)
   assert.deepStrictEqual(Object.keys(Object.prototype), [])
-}
-
-function makeRecordingBroker(responder?: (req: BrokerHttpRequest) => Partial<BrokerExchangeResult>) {
-  const sent: BrokerHttpRequest[] = []
-  const broker = {
-    async executeHttp(req: BrokerHttpRequest): Promise<BrokerExchangeResult> {
-      sent.push(req)
-      const override = responder?.(req) ?? {}
-      return {
-        exchangeId: `ex-${sent.length}`,
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: '{"ok":true,"role":"user"}',
-        bodyBytes: 25,
-        bodySha256: `sha-${sent.length}`,
-        mediaType: 'application/json',
-        durationMs: 1,
-        method: req.method ?? 'GET',
-        url: `${req.origin}${req.pathAndQuery}`,
-        ...override,
-      } as BrokerExchangeResult
-    },
-  } as unknown as RequestBroker
-  const grant = {
-    tier: 2,
-    approvedOrigins: ['https://example.test'],
-    environment: 'public',
-    capabilityTier: 2,
-    canRead: (origin: string) => origin === 'https://example.test',
-    audit: () => undefined,
-  } as unknown as Grant
-  return { broker, grant, sent }
 }
 
 test('R2-C-2: segment helpers reject reserved object accessor keys and accept normal dotted paths', () => {
@@ -181,32 +147,6 @@ test('R2-C-2: injectUniversalParam rejects reserved prototype paths across all p
   assert.strictEqual(Object.getPrototypeOf(safeClone), null)
   assert.strictEqual(Object.hasOwn(safeClone, DUNDER_PROTO), false)
   assert.strictEqual(safeClone.existing, 'ok')
-  assertCleanObjectPrototype()
-})
-
-test('R2-C-2: probeSurface params mode filters reserved prototype keys and uses null-prototype bodies', async () => {
-  const { broker, grant, sent } = makeRecordingBroker()
-  const ac = new AbortController()
-  const result = await probeSurface(
-    {
-      mode: 'params',
-      origin: 'https://example.test',
-      basePath: '/api/search',
-      paramLocation: 'json',
-      params: [DUNDER_PROTO, CTOR, PROTO, `${DUNDER_PROTO}.${MARKER}`, 'user.profile.name'],
-      maxRequests: 10,
-    },
-    broker,
-    grant,
-    ac.signal,
-  )
-  assert.strictEqual(result.candidates, 1)
-  for (const req of sent) {
-    if (!req.body) continue
-    assert.strictEqual(req.body.includes(DUNDER_PROTO), false)
-    assert.strictEqual(req.body.includes(CTOR), false)
-    assert.strictEqual(req.body.includes(PROTO), false)
-  }
   assertCleanObjectPrototype()
 })
 

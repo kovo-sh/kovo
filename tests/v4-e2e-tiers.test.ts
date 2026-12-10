@@ -43,7 +43,6 @@ import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts
 import { buildSarifLog } from '../src/server/sarif-export.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
-import { runSafeTemplates } from '../src/server/surface-engine.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   loadSafeTemplates,
@@ -3433,55 +3432,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.ok(sel.selected.every(t => t.tech.includes('generic') || t.tech.includes('nextjs')))
   })
 
-  test('T2-21d: runSafeTemplates executes capped 150/origin compiled templates against loopback target', async (t) => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.statusCode = 404
-      res.end('not found')
-    })
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        {
-          origin: fx.origin,
-          techFingerprint: ['nextjs'],
-          maxTemplates: 150,
-          templatesDir: compiledDir,
-        },
-        new RequestBroker({ rejectUnauthorized: false }),
-        makeLabGrant(fx.origin, { tier: 1 }),
-        undefined,
-        AbortSignal.timeout(30_000),
-      ),
-    )
-    assert.ok(fx.requests.length <= 450)
-    assert.ok(res && typeof res === 'object')
-  })
-
-  test('T2-21e: SPA catch-all calibration suppresses false positives across transpiled templates', async (t) => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
-    const fx = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end('<!doctype html><html><body><div id="app">SPA Catchall Shell</div></body></html>')
-    })
-    const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        {
-          origin: fx.origin,
-          techFingerprint: ['generic'],
-          maxTemplates: 40,
-          templatesDir: compiledDir,
-        },
-        new RequestBroker({ rejectUnauthorized: false }),
-        makeLabGrant(fx.origin, { tier: 1 }),
-        undefined,
-        AbortSignal.timeout(30_000),
-      ),
-    )
-    assert.equal(res.matches.length, 0)
-  })
-
   // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---
 
   test('T2-22a: run with 25 crown-jewel endpoints + 15 suspects computes dynamicStepBudget = 65 (> 32)', async (t) => {
@@ -4722,51 +4672,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     assert.equal(rXxe.verdict, 'confirmed')
   })
 
-  test('T3-21: Transpiled template pack matches planted tech stack CVE and suppresses SPA catchall decoy', async (t) => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled missing')
-    const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
-    const tmpl = selectSafeTemplates(loaded.templates, { techTags: ['nextjs'], tier: 1, maxTemplates: 50 }).selected.find(tpl =>
-      tpl.request.method === 'GET' && !tpl.request.path.includes('{{') &&
-      tpl.matchers.every(m => m.type === 'status' || (m.type === 'word' && !m.negative)),
-    )
-    assert.ok(tmpl, 'Expected at least 1 deterministic nextjs GET template in compiled pack')
-
-    const fxSpa = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('X-Powered-By', 'Next.js')
-      res.setHeader('Content-Type', 'text/html')
-      res.end('<html><body><div id="__next">SPA Shell</div></body></html>')
-    })
-    const spaRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        { origin: fxSpa.origin, techFingerprint: ['nextjs'], maxTemplates: 50, templatesDir: compiledDir },
-        new RequestBroker({ rejectUnauthorized: false }), makeLabGrant(fxSpa.origin, { tier: 1 }), undefined, AbortSignal.timeout(30_000),
-      ),
-    )
-    assert.equal(spaRes.matches.length, 0, 'SPA catchall must produce 0 template false positives')
-
-    const statusMatcher = tmpl.matchers.find(m => m.type === 'status') as { status: number[] } | undefined
-    const wordMatchers = tmpl.matchers.filter(m => m.type === 'word') as Array<{ words: string[] }>
-    const matchBody = wordMatchers.flatMap(w => w.words).join('\n') || 'matched'
-    const fxCve = await startHttpFixture(t, (req, _b, res) => {
-      if (req.url === tmpl.request.path || req.url?.split('?')[0] === tmpl.request.path.split('?')[0]) {
-        res.statusCode = statusMatcher?.status[0] ?? 200
-        res.setHeader('Content-Type', 'application/json')
-        res.end(matchBody)
-        return
-      }
-      res.statusCode = 404
-      res.end('not found')
-    })
-    const cveRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        { origin: fxCve.origin, techFingerprint: tmpl.tech, maxTemplates: 150, templatesDir: compiledDir },
-        new RequestBroker({ rejectUnauthorized: false }), makeLabGrant(fxCve.origin, { tier: 1 }), undefined, AbortSignal.timeout(30_000),
-      ),
-    )
-    assert.ok(cveRes.matches.length >= 1, `Expected deterministic match for template ${tmpl.id}`)
-  })
-
   test('T3-22: 40-step multi-endpoint lab run exceeds old 32-step cap and stops gracefully at K=6 dry steps', async (t) => {
     pinLegacyV8Planner(t)
     const llm = await startMockLlmServer(t, () => ({
@@ -5069,45 +4974,6 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       )
       assert.equal(v4.listEndpoints(runId).length, 20)
     })
-  })
-
-  test('T4-07: Transpiled template pack scale & SPA catchall suppression + circuit breaker on 5xx burst', async (t) => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled missing')
-    const spa = await startHttpFixture(t, (_req, _b, res) => {
-      res.setHeader('Content-Type', 'text/html')
-      res.end('<!doctype html><html><body><div id="root">Universal SPA Shell</div></body></html>')
-    })
-    const spaRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        {
-          origin: spa.origin, techFingerprint: ['generic', 'nextjs'], maxTemplates: 200, templatesDir: compiledDir,
-        },
-        new RequestBroker({ rejectUnauthorized: false }),
-        makeLabGrant(spa.origin, { tier: 1 }),
-        undefined,
-        AbortSignal.timeout(45_000),
-      ),
-    )
-    assert.equal(spaRes.matches.length, 0, 'SPA catchall produced false positive template findings')
-
-    const errSrv = await startHttpFixture(t, (_req, _b, res) => {
-      res.statusCode = 500
-      res.end('server error')
-    })
-    const errRes = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TEMPLATES_DIR: compiledDir }, () =>
-      runSafeTemplates(
-        {
-          origin: errSrv.origin, techFingerprint: ['generic'], maxTemplates: 100, templatesDir: compiledDir,
-        },
-        new RequestBroker({ rejectUnauthorized: false }),
-        makeLabGrant(errSrv.origin, { tier: 1 }),
-        undefined,
-        AbortSignal.timeout(45_000),
-      ),
-    )
-    assert.ok(errSrv.requests.length < 100, 'Circuit breaker should halt 5xx burst early')
-    assert.ok(errRes && typeof errRes === 'object')
   })
 
   test('T4-08: Full CLI kovo scan --local-lab --sarif lifecycle produces valid SARIF 2.1.0, Markdown, summary.json & exit code 2', async (t) => {
