@@ -19,7 +19,7 @@ import { resolveHypothesisClass } from '../../protocol/hypothesis-registry.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { TerminalOraclePolicyContext, TerminalOracleResult } from '../../terminal-oracle-registry.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   evaluateLiveTenancyOrRbac, selectSecondaryTenancyOracle, type LiveTenancyOracleId,
 } from '../inline/live-tenancy-verifier.ts'

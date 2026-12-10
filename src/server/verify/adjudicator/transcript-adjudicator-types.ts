@@ -13,7 +13,7 @@ import type {
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { TerminalOraclePolicyContext } from '../../terminal-oracle-registry.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type {
   DynamicPremiseEvalHook,
   LiveDynamicDenialWitness,

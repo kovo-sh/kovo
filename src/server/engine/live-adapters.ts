@@ -18,7 +18,7 @@ import {
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
 import type { Run, Store } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   createHostFactLog,
   createSessionLeadTap,
