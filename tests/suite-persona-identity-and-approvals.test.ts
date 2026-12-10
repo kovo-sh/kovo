@@ -67,6 +67,7 @@ import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -444,7 +445,7 @@ describe('R2-17 typed persona identity', () => {
     assert.doesNotMatch(patchSrc, /return\s*\{\s*handle:\s*personaHandle,\s*role:\s*'member'/)
 
     // PersonaFormModal exposes typed privilege & tenantRef inputs without reintroducing handle/canaryMarkers.
-    const modalSrc = readRepo('src/components/project/PersonaFormModal.tsx')
+    const modalSrc = readPersonaFormModalSource()
     assert.match(modalSrc, /name="privilege"/)
     assert.match(modalSrc, /name="tenantRef"/)
     assert.doesNotMatch(modalSrc, /name=["']handle["']/)
