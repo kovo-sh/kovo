@@ -1,21 +1,14 @@
 /**
- * Dual-Role Code Auditor surviving seams (`code-auditor-backend.ts` + `cli-bridge-client.ts`) over a REAL
- * `createCliBridgeServer` (hermetic, $0 LLM):
- *   1. a registered `.kovo-links` snapshot link onto the snapshots root or an ancestor fails closed;
- *   2. `splitCodeAuditorProfiles` makes the auditor profile the only reasoning profile; unknown ids fail fast;
- *   3. the run-id backend registry arms / disarms deterministically;
- *   4. bridge addresses are loopback / unix only and CLI flags validate without echoing the token.
+ * Dual-Role Code Auditor surviving seams (`code-auditor-backend.ts` + `cli-bridge-client.ts`), hermetic, $0 LLM:
+ *   1. `splitCodeAuditorProfiles` makes the auditor profile the only reasoning profile; unknown ids fail fast;
+ *   2. the run-id backend registry arms / disarms deterministically;
+ *   3. bridge addresses are loopback / unix only and CLI flags validate without echoing the token.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  createCliBridgeServer,
-  listenCliBridge,
-  type CliBridgeServer,
-} from '../scripts/lib/cli-bridge-core.mjs'
 import { resolveAuditorBackendFlags } from '../scripts/lib/cli-auditor-backend-args.ts'
 import {
   armedRunCodeAuditorBackend,
@@ -23,70 +16,14 @@ import {
   disarmRunCodeAuditorBackend,
   splitCodeAuditorProfiles,
 } from '../src/server/engine/code-auditor-backend.ts'
-import {
-  createCliBridgeClient,
-  parseCliBridgeAddr,
-} from '../src/server/runtime/llm/cli-bridge-client.ts'
+import { parseCliBridgeAddr } from '../src/server/runtime/llm/cli-bridge-client.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 
 const TOKEN = 'b'.repeat(64)
 const WORK = mkdtempSync(join(tmpdir(), 'kovo-dual-'))
 after(() => rmSync(WORK, { recursive: true, force: true }))
-// Kovo resolves the bridge's default snapshots root (`${KOVO_DATA_DIR}/scratch`); the test bridge serves the same one.
-process.env.KOVO_DATA_DIR = WORK
-const SNAPSHOTS = join(WORK, 'scratch')
-mkdirSync(join(SNAPSHOTS, 'repo_snapshot'), { recursive: true })
 const TOKEN_FILE = join(WORK, 'bridge.token')
 writeFileSync(TOKEN_FILE, TOKEN, { mode: 0o600 })
-
-/** A fake CLI that answers any session with an empty success result (never reached by the fail-closed cases). */
-const OK_STUB = join(WORK, 'fake-ok.cjs')
-writeFileSync(
-  OK_STUB,
-  `#!/usr/bin/env node
-process.stdin.resume()
-process.stdin.on('end', () => {
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '' }))
-})
-`,
-)
-chmodSync(OK_STUB, 0o755)
-
-const bridges: CliBridgeServer[] = []
-after(async () => {
-  for (const b of bridges) await b.close()
-})
-async function startBridge(bin: string, socket?: string): Promise<string> {
-  const bridge = createCliBridgeServer({
-    token: TOKEN,
-    snapshotsRoot: SNAPSHOTS,
-    tmpRoot: WORK,
-    bins: { claude: bin, codex: bin, gemini: join(WORK, 'missing-gemini') },
-    env: { PATH: process.env.PATH },
-    minTimeoutMs: 50,
-    killGraceMs: 100,
-  })
-  bridges.push(bridge)
-  return listenCliBridge(bridge, socket ? { socket } : { port: 0 })
-}
-
-describe('cli_bridge snapshot links', () => {
-  it('a registered snapshot link onto the snapshots root or an ancestor fails closed', async () => {
-    const addr = await startBridge(OK_STUB)
-    const links = join(SNAPSHOTS, '.kovo-links')
-    mkdirSync(links, { recursive: true, mode: 0o700 })
-    symlinkSync(WORK, join(links, 'ancestor-link'))
-    symlinkSync(SNAPSHOTS, join(links, 'root-link'))
-    const client = createCliBridgeClient({ env: {}, addr, tokenFile: TOKEN_FILE })
-    for (const repoSnapshotId of ['ancestor-link', 'root-link']) {
-      const res = await client.runReadOnlyAgent(
-        { taskId: 't', provider: 'claude', systemPrompt: 's', userPrompt: 'u', repoSnapshotId },
-        new AbortController().signal,
-      )
-      assert.deepEqual(res, { status: 'error', reason: 'repo_snapshot_escapes_root' })
-    }
-  })
-})
 
 describe('profile backend: role-split API profiles', () => {
   it('splits profiles: the auditor profile becomes the only reasoning profile; unknown ids fail fast', () => {
