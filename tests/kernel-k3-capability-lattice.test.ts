@@ -322,3 +322,24 @@ test('K3 opus-review FP: before/after readbacks must be byte-identical requests 
   assert.equal(evaluateSuperiorTargetMutation({ ...base, facts: fs, mutationExchangeId: raws[3]!.exchangeId, beforeExchangeId: raws[2]!.exchangeId,
     afterExchangeId: raws[4]!.exchangeId }).ok, false)
 })
+
+// ---- BL-Kernel P2: no silent leaf truncation (fail closed) ----------------------------------------------
+
+const nestedPast = (leaf: unknown, depth = 20): unknown => (depth === 0 ? leaf : { n: nestedPast(leaf, depth - 1) })
+
+test('K3 bounded-leaves FP: a privilege change naming a principal only past the leaf-depth ceiling still advances the epoch', () => {
+  const deepPromote = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
+    { requestJson: { level: 'x2', targets: nestedPast('p') } })
+  const pre = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), deepPromote]
+  assert.deepEqual(verdict({ pre }), { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' })
+  const shallowOther = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
+    { requestJson: { level: 'x2', targets: { n: 'r' } } })
+  const control = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), shallowOther]
+  assert.equal(verdict({ pre: control }).ok, true, 'a fully seen change naming neither principal keeps the evidence')
+})
+
+test('K3 bounded-leaves FP: a subject seen only past the leaf-depth ceiling never binds the mutation', () => {
+  const mutation = ex('p', T1, 'POST', '/api/org/seats', 200, { ok: true, seat: { id: 's1' } },
+    { requestJson: { member: nestedPast('q') } })
+  assert.deepEqual(verdict({ mutation }), { ok: false, rejectedBy: 'mutation_not_target_bound', failedStage: 'mutation' })
+})
