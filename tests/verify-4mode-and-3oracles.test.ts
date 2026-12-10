@@ -851,6 +851,8 @@ test('host-claim anti_abuse_parity: confirms unthrottled invalid burst + valid c
     let attempts = 0
     const origin = await startServer(t, async (req, res) => {
       attempts += 1
+      // Pin Date to the fake host clock: Node's real per-second Date can straddle a second mid-burst.
+      res.setHeader('date', new Date(1_796_200_000_000).toUTCString())
       const body = JSON.parse((await readBody(req)) || '{}') as Rec
       if (mode === 'throttled' && attempts === 10)
         return replyJson(res, 429, { error: 'too_many_requests' }, { 'retry-after': '60' })
