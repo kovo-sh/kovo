@@ -282,7 +282,6 @@ const COORDINATOR_ROOT = join(REPO_ROOT, 'src', 'server', 'engine', 'coding-swar
 const COORDINATOR_EXTRA = [
   'root-orchestration.ts',
   'root-session.ts',
-  'root-tool-surface.ts',
   'swarm-worker-loop.ts',
   'swarm-prompt-doctrine.ts',
 ]

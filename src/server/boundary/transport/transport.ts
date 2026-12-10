@@ -54,6 +54,10 @@ import {
 } from './transport-h2.ts'
 import type { Http2PoolEntry } from './transport-h2.ts'
 import { buildProxyHttp1Headers, openProxyHttp1Route, readProxiedHttp1Response } from './transport-proxy-h1.ts'
+import type { ProxyHttp1Route } from './transport-proxy-h1.ts'
+import { rawWirePathOf } from '../egress/gateway-http1.ts'
+import { dialPinnedStream } from './transport-websocket.ts'
+import type { MtlsMaterial } from './transport-config.ts'
 
 // Split modules (behavior-identical re-exports; this file stays the public entry point).
 export { defaultUserAgent, TransportConfigError } from './transport-config.ts'
@@ -213,6 +217,21 @@ export type HttpTransport = Transport & {
 const defaultMaxBodyBytes = 1024 * 1024
 const hardMaxBodyBytes = 2 * 1024 * 1024
 
+/** Direct (no proxy) mTLS HTTP/1.1 route: a pinned TLS stream that presents the configured client certificate. */
+async function openMtlsHttp1Route(
+  url: URL,
+  address: PublicAddress,
+  signal: AbortSignal,
+  tlsAuth: { rejectUnauthorized: boolean; mtls: MtlsMaterial },
+  headers: Record<string, string>,
+): Promise<ProxyHttp1Route> {
+  const egress = { proxy: null, mtls: tlsAuth.mtls }
+  const socket = await dialPinnedStream(url, address, egress, tlsAuth.rejectUnauthorized, signal)
+  headers.host = url.host
+  const requestPath = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
+  return { socket, requestHost: url.hostname, requestPort: url.port ? Number(url.port) : 443, requestPath, extraHeaders: {} }
+}
+
 /**
  * Build the broker's default transport: HTTP/2 when enabled, with a transparent fallback to the
  * supplied HTTP/1.1 implementation. Scope/approval/redaction all happen in the broker *before*
@@ -364,19 +383,20 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     })
   }
 
-  const proxyHttp1 = async (
+  /** HTTP/1.1 over a Layer-1 wire route: the egress proxy tunnel, or a direct TLS stream carrying the mTLS cert. */
+  const wireHttp1 = async (
     url: URL,
     address: PublicAddress,
     signal: AbortSignal,
     options: HttpTransportOptions,
+    route: { readonly proxy: NonNullable<TransportConfig['proxy']> } | { readonly mtls: MtlsMaterial },
   ): Promise<RawHttpResponse> => {
-    const proxy = config.proxy
-    if (!proxy) throw new Error('proxyHttp1 called without a proxy')
     const methodName = (options.method ?? 'GET').toUpperCase()
     const headers = buildProxyHttp1Headers(config, options)
-    const { socket, requestHost, requestPort, requestPath, extraHeaders } = await openProxyHttp1Route(
-      url, address, signal, proxy, { rejectUnauthorized: options.rejectUnauthorized ?? true, mtls: config.mtls }, headers,
-    )
+    const rejectUnauthorized = options.rejectUnauthorized ?? true
+    const { socket, requestHost, requestPort, requestPath, extraHeaders } = 'proxy' in route
+      ? await openProxyHttp1Route(url, address, signal, route.proxy, { rejectUnauthorized, mtls: config.mtls }, headers)
+      : await openMtlsHttp1Route(url, address, signal, { rejectUnauthorized, mtls: route.mtls }, headers)
 
     const useTls = socket instanceof TLSSocket
     const agent = socket
@@ -452,9 +472,13 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     })
   }
 
-  const sendHttp1 = (url: URL, address: PublicAddress, signal: AbortSignal, options: HttpTransportOptions) => config.proxy
-    ? proxyHttp1(url, address, signal, options)
-    : fallback(url, address, signal, { ...options, headers: profileAgent(options.headers ?? {}) })
+  // A configured proxy or (for TLS targets) mTLS client certificate must ride every HTTP/1.1 request: the
+  // cert-less, proxy-less `fallback` wire would silently downgrade either one.
+  const sendHttp1 = (url: URL, address: PublicAddress, signal: AbortSignal, options: HttpTransportOptions) => {
+    if (config.proxy) return wireHttp1(url, address, signal, options, { proxy: config.proxy })
+    if (config.mtls && url.protocol === 'https:') return wireHttp1(url, address, signal, options, { mtls: config.mtls })
+    return fallback(url, address, signal, { ...options, headers: profileAgent(options.headers ?? {}) })
+  }
 
   const transport = (async (
     url: URL,

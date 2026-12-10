@@ -38,10 +38,14 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
+
+// Single-healer lock: the shared single-owner pid-file claim (also used by post-merge P0 dispatch).
+export { acquirePidLock, pidAlive, releasePidLock }
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')
@@ -413,11 +417,12 @@ export function buildKernelReviewPrompt({ dossier, stream, kernelFiles, branch }
  * kovo-dispatch argv for a heal (or its R3-05 review) worker. `--allow-kernel` opts into the dispatch
  * kernel-manifest guard: a heal may legitimately touch the kernel, and this script gates such branches
  * itself (detectKernelFiles -> fresh Opus R3-05 review dispatch -> merge-stream check-kernel-review).
+ * `--hold`: this script lands the branch itself, so the dispatcher's auto-merge default must not.
  */
 function healDispatchArgv(stream, promptFile, { review = false } = {}) {
   return [
     'scripts/kovo-dispatch.mjs', '--stream', stream, '--prompt-file', promptFile,
-    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel',
+    '--model', 'opus', '--mode', 'implement', '--pool', 'auto', '--allow-kernel', '--hold',
     // Only the heal brief quotes CI output. The review brief has no log excerpts.
     ...(review ? [] : ['--allow-raw-security-terms']),
   ]
@@ -462,46 +467,6 @@ function logMentionsVerdictFlip(logPath) {
     const text = readFileSync(logPath, 'utf8')
     return VERDICT_FLIP_RE.test(text.slice(-256 * 1024))
   } catch { return false }
-}
-
-/** `kill(pid, 0)` liveness: EPERM means the process exists under another uid (alive). */
-export function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
-}
-
-/**
- * Single-healer lock: atomic `openSync(pidFile, 'wx')`. A live foreign holder -> false; a dead or
- * unreadable holder is reclaimed once (then `wx` again, so two reclaimers cannot both win).
- */
-export function acquirePidLock(paths, { pid = process.pid, isAlive = pidAlive } = {}) {
-  mkdirSync(paths.stateDir, { recursive: true })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(paths.pidFile, 'wx', 0o600)
-      try { writeFileSync(fd, `${pid}\n`) } finally { closeSync(fd) }
-      return true
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-    }
-    let holder = NaN
-    try { holder = Number(readFileSync(paths.pidFile, 'utf8').trim()) } catch (err) { if (err?.code !== 'ENOENT') throw err }
-    if (holder === pid) return true
-    if (Number.isInteger(holder) && holder > 0 && isAlive(holder)) return false
-    rmSync(paths.pidFile, { force: true }) // dead / torn holder: reclaim once
-  }
-  return false
-}
-
-/** Release the single-healer lock only when `pid` still owns it. */
-export function releasePidLock(paths, { pid = process.pid } = {}) {
-  try {
-    if (Number(readFileSync(paths.pidFile, 'utf8').trim()) === pid) rmSync(paths.pidFile, { force: true })
-  } catch {}
 }
 
 /**

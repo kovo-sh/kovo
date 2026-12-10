@@ -63,7 +63,7 @@ export { resolveJarKey } from './broker-jar.ts'
 export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
 export type { BrokerRaceBurstResult, RaceBurstSummary } from './broker-race.ts'
 export type {
-  BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, BrokerWebsocketTurn, WebsocketTransport,
+  BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, WebsocketTransport,
 } from './broker-ws.ts'
 
 export type { IsolatedPersonaSession, MintIsolatedSessionHandler, MintIsolatedSessionInput }
@@ -184,8 +184,6 @@ export type BrokerOptions = {
    * Invalid configuration fails closed at construction time.
    */
   transportConfig?: Partial<TransportConfig>
-  /** Opt-in turn-aware WebSocket sessions; unset keeps the legacy single-shot probe path. */
-  wsSessionEnabled?: boolean
   /** Diagnostics observer of every exchange's Section 3.2 stage trace (success or failure). */
   onExchangeTrace?: (protocol: Protocol, trace: Readonly<PipelineTrace>) => void
   /**

@@ -352,7 +352,6 @@ async function runPreSwarmStageBody(
           liveRoleDenialLedger: session.liveRoleDenialLedger,
           // Dynamic RBAC premise evaluations land in the authoritative session trace snapshot (not only events).
           onCounter: counter => void countSeamCounter(graph.trace, counter),
-          credentialProvenance: graph.credentialProvenance,
           // Verify windows hold their origins on the run quiesce barrier as the stage's own broker worker.
           quiesce: brokerVerifyQuiesceCustody(graph.broker, run.id, assignment.id),
           signal,

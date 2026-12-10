@@ -446,7 +446,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
         return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
       } finally {
         // `runCodingSwarmOnSeam` closes the bridge (disposing the ledger) right after this returns: read it now.
-        coverageSummary = rt.getCoverageSummary?.() ?? null
+        coverageSummary = rt.getCoverageSummary()
         coverageSnapshot = seamRt.coverage.exportSnapshot()
         settled = read('settled')
       }

@@ -7,6 +7,7 @@
  *       byte-identical across completion-order permutations;
  *   (d) tool-bearing provider payloads opt into `parallel_tool_calls`.
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -160,6 +161,7 @@ describe('codingSwarmCallScheduling', () => {
 
 function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRuntime {
   return {
+    ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },

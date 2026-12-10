@@ -7,6 +7,7 @@ import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import * as tables from '../schema.ts'
 import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
@@ -349,7 +350,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
         )
         .returning()
         .get()
-      if (!updated) throw new Error('Run not found.')
+      if (!updated) throw new RunNotFoundError()
       if (terminalStatus) {
         this.settleTerminalAssignments(runId, terminalStatus)
       }

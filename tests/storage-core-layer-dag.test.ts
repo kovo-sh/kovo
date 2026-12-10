@@ -122,7 +122,10 @@ describe('inverted modules re-export one authoritative binding', () => {
     assert.equal(storeSession.verificationClassForFinding, primitives.verificationClassForFinding)
     assert.equal(storeSession.safeJsonParse, primitives.safeJsonParse)
     assert.equal(uiCurl.normalizeCurlHttpMethod, sharedCurl.normalizeCurlHttpMethod)
-    assert.equal(primitives.verificationClassForFinding({ status: 'open', reason: 'awaiting callback' } as never), 'pending_oob')
+    // `pending_oob` comes only from the caller's structured OOB-subscription fact, never from prose fields.
+    const prose = { status: 'open', reason: 'awaiting callback', runtimeProofGap: 'pending_oob' } as never
+    assert.equal(primitives.verificationClassForFinding(prose), 'open_proof_gap')
+    assert.equal(primitives.verificationClassForFinding(prose, 'pending_oob'), 'pending_oob')
     assert.throws(() => primitives.assertConfirmedVerificationClass('confirmed', 'static_advisory'), /runtime_confirmed/)
   })
 })

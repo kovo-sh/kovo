@@ -464,6 +464,7 @@ export function analyzeCrossTenantTerminalEvidence(
   hasVerifiedMultiHopTermEdge: boolean,
   tenantAliases?: Readonly<Record<string, string>>,
   hasCleanDeniedTerminalControl = false,
+  textExportCorroborationEntries: readonly HostTranscriptEntry[] = [],
 ): CrossTenantTerminalAnalysis {
   if (!termEx) {
     return {
@@ -499,6 +500,7 @@ export function analyzeCrossTenantTerminalEvidence(
     hasOwnTenantTextBaselineDifferential(
       toTextExportView(termEx),
       upstreamEntries.map(toTextExportView),
+      textExportCorroborationEntries.map(toTextExportView),
       new Set(
         [...pathTokens].filter(
           t => allMarkers.has(t) && !attackerTenants.has(t) && !queryAndBodyTokens.has(t),
@@ -741,6 +743,8 @@ export interface BaselineDisclosureInput {
   readonly tenantAliases?: Readonly<Record<string, string>>
   /** Clean 401/403 control on the exact terminal route (admits structured-text foreign-path exports). */
   readonly hasCleanDeniedTerminalControl?: boolean
+  /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
+  readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
 }
 
 export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {
@@ -768,6 +772,7 @@ export function evaluateBaselineDisclosureInvariant(
     input.hasVerifiedMultiHopTermEdge,
     input.tenantAliases,
     input.hasCleanDeniedTerminalControl ?? false,
+    input.textExportCorroborationEntries ?? [],
   )
   const baselines = input.upstreamEntries
     .filter(e => stepReadsState(e.step))

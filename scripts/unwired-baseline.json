@@ -43,8 +43,6 @@
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/capability-ledger.ts::isDerivedCapabilityHandle",
     "src/server/capability-ledger.ts::parseHopCheckpointBriefJson",
-    "src/server/compose-parse.ts::isValidOciImageReference",
-    "src/server/compose-parse.ts::parseCompose",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingCallerDenials",
@@ -57,15 +55,12 @@
     "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-    "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
-    "src/server/core/graphql/wire-confirmation.ts::isWireConfirmedGraphqlResponse",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/scope/policy.ts::isBenignInfrastructureOrigin",
     "src/server/core/scope/policy.ts::resolveEffectiveHttpMethod",
-    "src/server/core/text/response-diff.ts::diffResponse",
     "src/server/cve-broker.ts::parseDependencyManifests",
     "src/server/cve-broker.ts::parsePomDependencies",
     "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
@@ -246,12 +241,6 @@
       "expires": "2026-12-17"
     },
     {
-      "key": "src/server/core/dedup/origin-policy.ts::originsEquivalentForAgentProofDedupe",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
@@ -264,12 +253,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/graphql/wire-confirmation.ts::isWireConfirmedGraphqlResponse",
-      "owner": "c50-w0-graphql-single-lexer",
-      "ticket": "C50-W1-GRAPHQL-LEXER-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
       "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
       "owner": "bl-r5-stream-4",
       "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
@@ -280,12 +263,6 @@
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
       "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/core/text/response-diff.ts::diffResponse",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/cve-broker.ts::parsePomDependencies",

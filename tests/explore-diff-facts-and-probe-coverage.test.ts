@@ -2,6 +2,7 @@
  * Explore-round `[differential facts]` footer, the `kovo-run --prove --from r<N>` `kovo.state` replay, and the
  * run-shared `/kovo-shared/probe-coverage.jsonl` plane (deduplicated, secret-free, mode 0644 under umask 0077).
  */
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -168,6 +169,7 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
       ],
     }
     const rt: MinimalSwarmRuntime = {
+      ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
       llm,
       personas: [

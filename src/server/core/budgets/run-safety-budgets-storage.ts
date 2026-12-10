@@ -1,4 +1,10 @@
-// Run-scoped funnel-ledger row ceilings (`static_surface_rows`, `swarm_unit_ledger`).
+// Run-scoped funnel-ledger row ceilings (`static_surface_rows`, `swarm_unit_ledger`) + store read page sizes.
+
+/**
+ * Default page size of `FindingCodec.queryFindings` when the caller passes no `limit` (callers page with
+ * `limit`/`offset`). An id lookup pages by its id count instead, so a point lookup is never truncated.
+ */
+export const FINDING_QUERY_PAGE_ROWS = 500
 
 /**
  * Funnel-ledger row ceilings, scaled to the run workload: a lane persists at most

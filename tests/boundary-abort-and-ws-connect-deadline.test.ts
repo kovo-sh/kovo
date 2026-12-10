@@ -135,6 +135,7 @@ test(
       const started = Date.now()
       await assert.rejects(
         WebSocketSession.connect(new URL(`https://127.0.0.1:${port}/socket`), LOOPBACK, {
+          egress: { proxy: null, mtls: null },
           timeoutMs: 200,
         }),
         (err: Error) => err.name === 'TimeoutError',
@@ -161,6 +162,7 @@ test(
       setTimeout(() => controller.abort(reason), 50)
       await assert.rejects(
         WebSocketSession.connect(new URL(`https://127.0.0.1:${port}/socket`), LOOPBACK, {
+          egress: { proxy: null, mtls: null },
           timeoutMs: 10_000,
           signal: controller.signal,
         }),
