@@ -7,16 +7,13 @@
  * 3. `unchecked_tenant_header`; 4. `outbound_ssrf_sink`; 5. `step_up_factor_omission`; 6. `unverified_identity_merge`;
  * 7. `missing_authentication` ({@link authFamily}); 8. `dynamic_sql_query` / `template_expression_eval` (polyglot
  * handlers); 9. `high_impact` (6-stack x 5-class + SQL grammar of `sink-high-impact-families.ts`, whose
- * repo-wide {@link compileSinkSites} pass is the single sink-site authority the Code Auditor map projects from).
+ * line grammar {@link hi.classifySinkLine} is the single sink-site authority).
  * Every suppression is PARAMETER-BOUND: a check only dominates a sink when it consumes the same caller value (or an
  * object fetched by it). Template documents are raw facts ({@link TemplateDocumentFact}: file + include directive lines)
  * the agent reads itself; no template grammar is compiled here. Hypotheses are kernel leads, never findings.
  */
 import ts from 'typescript'
-import {
-  APP_KNOWLEDGE_BRIEFING_MAX_CHARS,
-  resolveDataAccessObligationScanBudgets,
-} from '../../run-safety-budgets.ts'
+import { resolveDataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import type { RouteGuardIRRecord } from '../route-ir/types.ts'
 import * as dao from './data-access-obligations.ts'
 import { DECLARED_ROLE_LADDER } from '../../core/auth/persona-rank.ts'
@@ -29,7 +26,6 @@ import { goHelperHopTruncatedEntries } from './sink-go-helper-hops.ts'
 import * as pf from './sink-polyglot-families.ts'
 import * as ps from './sink-polyglot-scope.ts'
 import * as py from './sink-python-helper-hops.ts'
-import { allocateCodeSlices, renderHypothesisCodeSlice } from './sink-hypothesis-slices.ts'
 import * as er from './sink-entry-records.ts'
 import * as az from './sink-authz-families.ts'
 import {
@@ -91,8 +87,6 @@ export interface CompiledSinkHypothesis {
   readonly hops: number
   /** Caller-controlled names the sink consumes without a dominating, parameter-bound check. */
   readonly unboundParams: readonly string[]
-  /** <= 30 source lines around the sink. */
-  readonly codeSlice: string
   readonly suggestedOracle: string
   readonly summary: string
   /** `missing_authentication`: request framing to reproduce (content type, file / schema fields, CSRF `Origin`). */
@@ -101,7 +95,6 @@ export interface CompiledSinkHypothesis {
   readonly guardedSibling?: string
   readonly cvssPotentialTier?: hi.CvssPotentialTier // `high_impact`: critical = code / command / query execution
 }
-export { compileSinkSites } from './sink-high-impact-families.ts'
 /** Phase-0 Server Action binding: the policy extractor's shape (one authoritative binding type for both consumers). */
 export type SinkServerActionBinding = NextServerActionBinding
 export interface CompileSinkHypothesesInput {
@@ -136,8 +129,6 @@ export interface CompiledSinkReport {
   readonly templateWalkTruncated: boolean
   /** Template documents skipped for exceeding the per-file byte ceiling. */
   readonly oversizeSkipped: number
-  /** Hypotheses whose code slice did not fit the ranked briefing budget. */
-  readonly slicesDropped: number
   /** Entrypoints whose call reach hit `SINK_REACH_FANOUT_MAX` (deeper callees were not inspected). */
   readonly reachFanoutTruncated: number
   /** Go entrypoints whose helper-hop walk hit `GO_HELPER_HOP_BUDGETS.maxDepth` (deeper tainted calls not followed). */
@@ -165,8 +156,8 @@ const TEMPLATE_INCLUDE: readonly RegExp[] = [
   /#(?:parse|include)\s*\(|\{\{\s*include\b|<#(?:include|import)\b/,
   /<%@\s*include\b|<jsp:include\b|\{%-?\s*(?:include|extends|import|from)\b|<%=?\s*render\b/,
 ]
-// kovo-cap: render:per-hypothesis code slice (lines before / total lines / chars per line) and summary chars in the briefing
-const RENDER = { before: 6, lines: 30, lineChars: 200, summaryChars: 240 } as const
+// kovo-cap: render:template include-directive chars per line and hypothesis summary chars in the briefing
+const RENDER = { lineChars: 200, summaryChars: 240 } as const
 const { norm, has, hostGuardIn, STEP_UP_CALL, isTenantHeader } = pf
 const fnv = (s: string): string => {
   let h = 0x811c9dc5
@@ -333,7 +324,6 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
         kind,
         ...sink,
         ...entrypoint,
-        codeSlice: '', // allocated after every family emitted (rank-then-allocate)
         suggestedOracle,
         summary: summary.slice(0, RENDER.summaryChars),
         ...hi.tierOfKind(kind),
@@ -415,15 +405,9 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
   )
   authFamily(entries, g, (e, labels) => entryTier(e, g, labels), mk)
   const templates = templateDocuments(input, RENDER.lineChars)
-  const sliceOf = (h: CompiledSinkHypothesis): string =>
-    renderHypothesisCodeSlice(h, g.files.get(h.file) ?? '', RENDER)
-  const alloc = allocateCodeSlices([...out.values()], sliceOf, APP_KNOWLEDGE_BRIEFING_MAX_CHARS)
-  const slicesDropped = alloc.slicesDropped
   const order = (a: CompiledSinkHypothesis, b: CompiledSinkHypothesis): number =>
     a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.kind < b.kind ? -1 : 1)
-  const hypotheses = [...out.values()]
-    .map(h => ({ ...h, codeSlice: alloc.slices.get(h.id) ?? '' }))
-    .sort(order)
+  const hypotheses = [...out.values()].sort(order)
   const byKind: Partial<Record<SinkHypothesisKind, number>> = {}
   for (const h of hypotheses) byKind[h.kind] = (byKind[h.kind] ?? 0) + 1
   const reachFanoutTruncated = g.fanoutTruncatedEntries()
@@ -432,7 +416,6 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
     index.truncated ||
     templates.walkTruncated ||
     templates.oversizeSkipped > 0 ||
-    slicesDropped > 0 ||
     reachFanoutTruncated > 0 ||
     goHelperHopTruncated > 0 ||
     summariesClipped > 0
@@ -447,7 +430,6 @@ export function compileSinkHypotheses(input: CompileSinkHypothesesInput): Compil
     walkTruncated: index.truncated,
     templateWalkTruncated: templates.walkTruncated,
     oversizeSkipped: templates.oversizeSkipped,
-    slicesDropped,
     reachFanoutTruncated,
     goHelperHopTruncated,
     summariesClipped,

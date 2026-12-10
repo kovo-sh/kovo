@@ -276,7 +276,6 @@ export function buildSessionStaticSurface(
         walkTruncated: sinkReport.walkTruncated,
         templateWalkTruncated: sinkReport.templateWalkTruncated,
         oversizeSkipped: sinkReport.oversizeSkipped,
-        slicesDropped: sinkReport.slicesDropped,
         reachFanoutTruncated: sinkReport.reachFanoutTruncated,
         goHelperHopTruncated: sinkReport.goHelperHopTruncated,
         summariesClipped: sinkReport.summariesClipped,

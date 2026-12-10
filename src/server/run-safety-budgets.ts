@@ -517,10 +517,9 @@ export const DISCOVERY_PARSE_CEILINGS = {
   policyBuilderDefinitionLines: 64,
 } as const
 // C21 physical OOM ceilings: entrypoint->sink call levels (entry + 2 hops), reached functions per entrypoint (bounds
-// the per-entry AST walk), KV-cached briefing chars, declared OpenAPI operations.
+// the per-entry AST walk), declared OpenAPI operations.
 export const MAX_SINK_CALL_DEPTH = 5
 export const SINK_REACH_FANOUT_MAX = 128
-export const APP_KNOWLEDGE_BRIEFING_MAX_CHARS = 64_000
 export const BRANCH_ECONOMY_DEFAULTS = {
   /** Finite branch turn curve: `baseTurns + turnsPerWorkloadUnit * workload`, clamped to the hard ceiling. */
   baseTurns: 24,
