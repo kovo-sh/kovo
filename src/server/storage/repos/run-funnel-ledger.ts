@@ -68,8 +68,6 @@ export interface SwarmUnitLedgerRow {
   readonly workerId: string | null
   readonly turnsSpent: number
   readonly updatedAt: number
-  /** Why the unit's worker stopped (its measured stop reason); `null` while it has not stopped. */
-  readonly stopReason: string | null
 }
 
 /** Outcome of one capped ledger write (structured truncation telemetry). */
@@ -111,7 +109,6 @@ export const FUNNEL_LEDGER_TABLE_COLUMNS: Readonly<Record<string, readonly strin
     'worker_id',
     'turns_spent',
     'updated_at',
-    'stop_reason',
   ],
 }
 
@@ -146,7 +143,6 @@ function initRunFunnelLedgerSchema(client: DatabaseSync): void {
       worker_id TEXT,
       turns_spent INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL,
-      stop_reason TEXT,
       PRIMARY KEY (run_id, unit_id)
     );
     CREATE INDEX IF NOT EXISTS swarm_unit_ledger_status ON swarm_unit_ledger (run_id, status);
@@ -236,10 +232,10 @@ export class RunFunnelLedgerRepository {
     const persisted = this.inSavepoint(() => {
       const upsert = this.client.prepare(
         `INSERT INTO swarm_unit_ledger (run_id, unit_id, hyp_key, track, module, tier, operation_key, status,
-           worker_id, turns_spent, updated_at, stop_reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           worker_id, turns_spent, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (run_id, unit_id) DO UPDATE SET status = excluded.status, worker_id = excluded.worker_id,
-           turns_spent = excluded.turns_spent, updated_at = excluded.updated_at, stop_reason = excluded.stop_reason`,
+           turns_spent = excluded.turns_spent, updated_at = excluded.updated_at`,
       )
       let n = 0
       for (const r of kept) {
@@ -255,7 +251,6 @@ export class RunFunnelLedgerRepository {
           r.workerId,
           r.turnsSpent,
           r.updatedAt,
-          r.stopReason,
         )
         n += Number(info.changes ?? 0)
       }

@@ -6,7 +6,7 @@
  *   - the coordinator emits the host summary BEFORE the transcript flush, so a flush error never skips it or the
  *     persona-auth unbind, with ONE stop reason (`gate.first ?? ...`) on every exit path;
  *   - `PassiveRunFactsLedger` always emits stop reason, spend, workers stopped and the terminal facts;
- *   - the funnel ledger reports PK collisions, real SQLite `changes`, and a nullable `stop_reason`.
+ *   - the funnel ledger reports PK collisions and real SQLite `changes`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -38,7 +38,6 @@ import {
   RunFunnelLedgerRepository,
   type SwarmUnitLedgerRow,
 } from '../src/server/storage/repos/run-funnel-ledger.ts'
-import { repairKnownSchemaDrift } from '../src/server/storage/store-facade-startup.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const dirs: string[] = []
@@ -309,7 +308,7 @@ describe('host summary always emits the terminal facts', () => {
 })
 
 describe('funnel ledger write accounting', () => {
-  const row = (unitId: string, stopReason: string | null): SwarmUnitLedgerRow => ({
+  const row = (unitId: string, turnsSpent: number): SwarmUnitLedgerRow => ({
     unitId,
     hypKey: null,
     track: 't',
@@ -318,9 +317,8 @@ describe('funnel ledger write accounting', () => {
     operationKey: null,
     status: 'completed',
     workerId: 'w1',
-    turnsSpent: 1,
+    turnsSpent,
     updatedAt: 1,
-    stopReason,
   })
   function db(): DatabaseSync {
     const client = new DatabaseSync(':memory:')
@@ -349,35 +347,21 @@ describe('funnel ledger write accounting', () => {
     assert.equal(out.collisions, 1)
   })
 
-  test('unit rows: nullable stop_reason, intra-batch collisions, real changes', () => {
+  test('unit rows: last write wins, intra-batch collisions, real changes', () => {
     const client = db()
     const repo = new RunFunnelLedgerRepository(client)
-    const out = repo.upsertSwarmUnits(
-      'r1',
-      [row('u1', null), row('u1', 'budget'), row('u2', null)],
-      3,
-    )
+    const out = repo.upsertSwarmUnits('r1', [row('u1', 1), row('u1', 2), row('u2', 1)], 3)
     assert.equal(out.persisted, 3)
     assert.equal(out.collisions, 1)
     const rows = client
-      .prepare('SELECT unit_id, stop_reason FROM swarm_unit_ledger ORDER BY unit_id')
-      .all() as { unit_id: string; stop_reason: string | null }[]
+      .prepare('SELECT unit_id, turns_spent FROM swarm_unit_ledger ORDER BY unit_id')
+      .all() as { unit_id: string; turns_spent: number }[]
     assert.deepEqual(
-      rows.map(r => [r.unit_id, r.stop_reason]),
+      rows.map(r => [r.unit_id, r.turns_spent]),
       [
-        ['u1', 'budget'],
-        ['u2', null],
+        ['u1', 2],
+        ['u2', 1],
       ],
     )
-  })
-
-  test('startup repair adds stop_reason to a pre-existing unit ledger', () => {
-    const client = new DatabaseSync(':memory:')
-    client.exec('CREATE TABLE swarm_unit_ledger (run_id TEXT, unit_id TEXT)')
-    repairKnownSchemaDrift(client, false, () => undefined)
-    const cols = (
-      client.prepare('PRAGMA table_info(swarm_unit_ledger)').all() as { name: string }[]
-    ).map(c => c.name)
-    assert.ok(cols.includes('stop_reason'))
   })
 })
