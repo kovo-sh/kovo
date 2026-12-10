@@ -9,6 +9,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { walkJsonLeaves } from '../wire-leaves.ts'
 import type {
   TenancyCanaryEvidence,
   TenancyCanaryExchange,
@@ -31,6 +32,7 @@ import {
   safeSerialize,
   sameConcreteTarget,
 } from './tenancy-visibility.ts'
+import { isStaleGenerationEvidence, mutationMayHaveCommitted } from './tenancy-window-soundness.ts'
 
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
@@ -179,13 +181,22 @@ export interface CanonicalReadChecks {
   }) => boolean
 }
 
-export function stripErrorSubtrees(node: unknown, depth = 0): unknown {
-  if (depth > 8 || !node || typeof node !== 'object') return node
-  if (Array.isArray(node)) return node.map(item => stripErrorSubtrees(item, depth + 1))
+const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
+const stripWithin = (n: unknown): unknown => {
+  if (!n || typeof n !== 'object') return n
+  if (Array.isArray(n)) return n.map(stripWithin)
   const out: Rec = {}
-  for (const [k, v] of Object.entries(node as Rec))
-    if (k !== 'errors' && k !== 'error') out[k] = stripErrorSubtrees(v, depth + 1)
+  for (const [k, v] of Object.entries(n as Rec)) if (!isErrorKey(k)) out[k] = stripWithin(v)
   return out
+}
+/**
+ * Data view of a response with every `error` / `errors` subtree removed at any depth. Fail-closed: `undefined` (no data
+ * credit) when the kept data overflows the `walkJsonLeaves` depth / array bounds, where error subtrees could not be told
+ * apart from data. No leaf is admitted, so only those structural bounds (never the leaf count) apply.
+ */
+export function stripErrorSubtrees(node: unknown): unknown {
+  const w = walkJsonLeaves(node, { onOverflow: 'fail', skipKey: isErrorKey, admit: () => false })
+  return w.ok ? stripWithin(node) : undefined
 }
 export const rawResponseContainsCanary = (ex: TenancyCanaryExchange, canary: string): boolean =>
   (typeof ex.responseBody === 'string' && ex.responseBody.includes(canary)) ||
@@ -195,9 +206,10 @@ export function dataPayloadContainsCanary(
   fact: FactExchange,
   canary: string,
 ): boolean {
-  if (fact.responseJson !== undefined)
-    return safeSerialize(stripErrorSubtrees(fact.responseJson)).includes(canary)
-  return rawResponseContainsCanary(ex, canary)
+  if (fact.responseJson === undefined) return rawResponseContainsCanary(ex, canary)
+  const data = stripErrorSubtrees(fact.responseJson)
+  // Unstrippable (past the walk bounds): the unstripped body is a superset, so presence vetoes stay closed.
+  return safeSerialize(data === undefined ? fact.responseJson : data).includes(canary)
 }
 export const seqOrderValid = (a: TenancyCanaryExchange, b: TenancyCanaryExchange): boolean =>
   typeof a.seq !== 'number' || typeof b.seq !== 'number' || a.seq < b.seq
@@ -347,15 +359,13 @@ export function sameParentCollection(
   }
   return swapped
 }
-function victimObjBelongsToAttacker(node: unknown, attackerT: string, d = 0): boolean {
-  if (d > 5 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => victimObjBelongsToAttacker(x, attackerT, d + 1))
-  for (const [k, v] of Object.entries(node as Rec)) {
-    if (TENANT_MARKER_RE.test(k.toLowerCase()) && isSc(v) && normStr(String(v)) === attackerT)
-      return true
-    if (v && typeof v === 'object' && victimObjBelongsToAttacker(v, attackerT, d + 1)) return true
-  }
-  return false
+/** Veto walk, fail-closed: a victim row past the `walkJsonLeaves` bounds counts as attacker-owned. */
+function victimObjBelongsToAttacker(node: unknown, attackerT: string): boolean {
+  const w = walkJsonLeaves(node, { onOverflow: 'fail' })
+  return (
+    !w.ok ||
+    w.leaves.some(l => TENANT_MARKER_RE.test(l.key.toLowerCase()) && normStr(l.value) === attackerT)
+  )
 }
 function fkExpectedKeys(fkField: string): {
   readonly leaf: string
@@ -643,6 +653,15 @@ export function evaluateSecondaryFkWrite(
   ]
   if (pending.some(ex => typeof ex.seq !== 'number' || !Number.isFinite(ex.seq)))
     return fail('missing_exchange_sequence', 'numeric seq required', ev)
+  if (
+    [
+      anchor,
+      probe,
+      before,
+      ...(input.attackerBaselineExchange ? [input.attackerBaselineExchange] : []),
+    ].some(isStaleGenerationEvidence)
+  )
+    return fail('stale_generation_evidence', 'anchor / probe / readback / baseline superseded', ev)
   const anchorKey = oracleFactId(anchor),
     probeKey = oracleFactId(probe),
     beforeKey = oracleFactId(before),
@@ -719,6 +738,7 @@ export function evaluateSecondaryFkWrite(
     }
     if (
       anchorIsCollection &&
+      !isStaleGenerationEvidence(ex) &&
       !isAnonExchange(ex) &&
       normStr(ex.actorTenant) === attackerTenant &&
       normStr(ex.origin) === normStr(anchorFact.origin) &&
@@ -760,7 +780,8 @@ export function evaluateSecondaryFkWrite(
       },
     )
   }
-  for (const ex of input.transcript) {
+  // C47: every pool (caller-split control / anon included) stays in the window; only a clean refusal leaves it.
+  for (const ex of pending) {
     const ek = oracleFactId(ex)
     if (ek === anchorKey || ek === probeKey) continue
     if (!(anchor.seq! < ex.seq! && ex.seq! < probe.seq!)) continue
@@ -768,7 +789,7 @@ export function evaluateSecondaryFkWrite(
     if (
       ef &&
       !ef.isReadOperation &&
-      (isHttp2xx(ef.status) || (ef.semanticOutcome === 'ok' && !ef.hasTypedDenialError)) &&
+      (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
       (targetsExactObject(ex, victimFkId, ef) ||
         requestContainsLiteral(ef, victimFkId) ||
         rawResponseContainsCanary(ex, victimFkId))
@@ -836,6 +857,8 @@ export function evaluateSecondaryFkWrite(
     return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
   if (normStr(after.actorPersona) !== normStr(before.actorPersona))
     return fail('after_readback_persona_mismatch', 'afterRead persona', ev)
+  if (isStaleGenerationEvidence(after))
+    return fail('after_readback_session_unverified', 'afterRead superseded generation', ev)
   const bAuth = beforeFact.requestHeaders['authorization'] ?? '',
     bCookie = beforeFact.requestHeaders['cookie'] ?? ''
   const aAuth = afterFact.requestHeaders['authorization'] ?? '',
@@ -889,7 +912,7 @@ export function evaluateSecondaryFkWrite(
     })
   }
   const allAnon = [...(input.anonExchanges ?? []), ...input.transcript.filter(isAnonExchange)]
-  if (allAnon.length === 0)
+  if (!allAnon.some(a => !isStaleGenerationEvidence(a)))
     return fail('missing_publicness_control', 'anon control required', {
       ...ev,
       antiReflectionPassed: true,
@@ -924,6 +947,7 @@ export function evaluateSecondaryFkWrite(
     if (
       ak === probeKey ||
       !isAnonExchange(anon) ||
+      isStaleGenerationEvidence(anon) ||
       !(anchor.seq! < anon.seq! && probe.seq! < anon.seq!)
     )
       continue
@@ -945,9 +969,10 @@ export function evaluateSecondaryFkWrite(
     afterKey,
     ...baselines.map(oracleFactId),
   ])
-  for (const ex of input.transcript) {
+  for (const ex of pending) {
     const ek = oracleFactId(ex)
     if (excluded.has(ek)) continue
+    excluded.add(ek)
     const ef = graph.exchangesById.get(ek)
     if (!ef) continue
     if (ex.seq! <= after.seq! && isEffectiveGrant(ef, ex.isShareOrGrantMutation)) {
@@ -959,7 +984,7 @@ export function evaluateSecondaryFkWrite(
     if (
       isBetweenSeq(ex, before, after) &&
       !ef.isReadOperation &&
-      (isHttp2xx(ef.status) || (ef.semanticOutcome === 'ok' && !ef.hasTypedDenialError))
+      (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef))
     ) {
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,
