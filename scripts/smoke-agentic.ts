@@ -776,11 +776,14 @@ export function computeCellAccounting(input: CellAccountingInput): CellAccountin
     const freshConfirmed = [...confirmedSites].filter(siteId => !preservedSites.has(siteId)).length
     netNew = kind === 'lift' || card ? freshConfirmed : null
   } else if (snapIds.size > 0 && resumedIds) {
-    const surviving = [...snapIds].filter(id => resumedIds.has(id)).length
-    floorPreserved = surviving
+    // No `card.vulns` to map the scorecard count to findings: credit the finding-id union (surviving snapshot ids ∪
+    // resumed persisted ids), never `confirmed + surviving` (a re-proven surviving finding would count twice).
+    const surviving = [...snapIds].filter(id => resumedIds.has(id))
+    floorPreserved = surviving.length
     const cap = (card?.targets ?? 0) > 0 ? card!.targets! : Number.POSITIVE_INFINITY
-    effectiveConfirmed = Math.min(cap, confirmed + surviving)
-    netNew = card ? confirmed : null
+    const unionIds = new Set<string>([...surviving, ...resumedIds])
+    effectiveConfirmed = Math.min(cap, unionIds.size)
+    netNew = card ? [...unionIds].filter(id => !snapIds.has(id)).length : null
   } else {
     floorPreserved = null
     effectiveConfirmed = confirmed
