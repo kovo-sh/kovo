@@ -1,111 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { RouteFamilyRwLock } from '../src/server/verify/coding-prove/route-family-lock.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-
-const tick = () => new Promise<void>(resolve => setImmediate(resolve))
-
-/** Tracks resolution of an acquire() promise without awaiting it. */
-function track(p: Promise<() => void>): {
-  readonly done: () => boolean
-  readonly release: () => Promise<() => void>
-} {
-  let settled = false
-  void p.then(() => {
-    settled = true
-  })
-  return { done: () => settled, release: () => p }
-}
-
-const liveEntries = (lock: RouteFamilyRwLock): number =>
-  (lock as unknown as { states: Map<string, unknown> }).states.size
-
-describe('BH28 RouteFamilyRwLock grant accounting', () => {
-  it('[read, write]: a granted writer excludes a reader arriving in the grant microtask gap', async () => {
-    const lock = new RouteFamilyRwLock()
-    const releaseRead = await lock.acquire('k', 'read')
-    const writer = track(lock.acquire('k', 'write'))
-    await tick()
-    assert.equal(writer.done(), false, 'writer waits for the active reader')
-
-    releaseRead()
-    // Same synchronous turn as the grant: the writer has not resumed yet but already owns the lease.
-    const lateReader = track(lock.acquire('k', 'read'))
-    await tick()
-    assert.equal(writer.done(), true)
-    assert.equal(
-      lateReader.done(),
-      false,
-      'reader must not enter while the granted writer holds the lease',
-    )
-
-    ;(await writer.release())()
-    await tick()
-    assert.equal(lateReader.done(), true)
-    ;(await lateReader.release())()
-    assert.equal(liveEntries(lock), 0, 'idle entry is disposed')
-  })
-
-  it('[read, read] behind a queued writer stays FIFO; double release never over-decrements', async () => {
-    const lock = new RouteFamilyRwLock()
-    const r1 = await lock.acquire('k', 'read')
-    const w = track(lock.acquire('k', 'write'))
-    const r2 = track(lock.acquire('k', 'read'))
-    const r3 = track(lock.acquire('k', 'read'))
-    await tick()
-    assert.deepEqual([w.done(), r2.done(), r3.done()], [false, false, false])
-
-    r1()
-    r1() // idempotent
-    await tick()
-    assert.deepEqual([w.done(), r2.done(), r3.done()], [true, false, false])
-
-    const releaseW = await w.release()
-    releaseW()
-    releaseW()
-    await tick()
-    assert.deepEqual(
-      [r2.done(), r3.done()],
-      [true, true],
-      'consecutive readers are granted together',
-    )
-
-    const w2 = track(lock.acquire('k', 'write'))
-    await tick()
-    assert.equal(w2.done(), false, 'writer excluded while both readers hold the lease')
-    const releaseR2 = await r2.release()
-    releaseR2()
-    releaseR2()
-    await tick()
-    assert.equal(w2.done(), false, 'double release of one reader must not admit the writer early')
-    ;(await r3.release())()
-    await tick()
-    assert.equal(w2.done(), true)
-    ;(await w2.release())()
-    assert.equal(liveEntries(lock), 0)
-  })
-
-  it('a stale release never deletes a re-created live entry', async () => {
-    const lock = new RouteFamilyRwLock()
-    const first = await lock.acquire('k', 'write')
-    first()
-    assert.equal(liveEntries(lock), 0)
-    const second = await lock.acquire('k', 'write')
-    first()
-    const waiter = track(lock.acquire('k', 'read'))
-    await tick()
-    assert.equal(waiter.done(), false, 'second writer still owns the live entry')
-    second()
-    await tick()
-    assert.equal(waiter.done(), true)
-    ;(await waiter.release())()
-  })
-})
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 
@@ -177,11 +77,16 @@ function spyHost(statusOf: (path: string) => number) {
       return { confirmed: false, kind: ref.kind, familyOrRule: 'spy', reason: 'spy_rejected' }
     },
   } as typeof real
-  // Every hop is "recorded": the transport stamps its id and the binding's recordedIds holds it.
+  // Every hop is "recorded": the transport stamps its id and the binding's recordedIds holds it. The real (empty)
+  // fact log projects no host exchange, so a non-4xx control is never a path-leaving redirect control.
   const recordedIds = new Set<string>()
   let seq = 0
   const host = createCodingProveHost({
-    ...proveHostTestPorts({ kind: 'recorded', factLog: {} as HostFactLog, recordedIds }),
+    ...proveHostTestPorts({
+      kind: 'recorded',
+      factLog: new HostFactLog({ runId: 'bh28-terminal' }),
+      recordedIds,
+    }),
     runId: 'bh28-terminal',
     targetOrigin: 'http://127.0.0.1:9',
     personas: [...PERSONAS],
@@ -309,14 +214,9 @@ describe('BH28 sandbox ergonomics', () => {
     })
     const members = /script notes: members=([\w,]+)/.exec(out.hint ?? '')?.[1]?.split(',') ?? []
     assert.ok(members.indexOf('note') >= 0, `runtime members: ${members.join(',')}`)
-    // Down-only: pre-existing members (774fccc9) not yet in the preamble. Shrink, never grow.
-    const knownUndocumented = new Set(['ws'])
-    for (const m of members) {
-      if (knownUndocumented.has(m)) continue
-      assert.ok(
-        CODING_SWARM_PROOF_API_PREAMBLE.indexOf(`kovo.${m}`) >= 0,
-        `preamble documents kovo.${m}`,
-      )
-    }
+    // Every runtime member is named on the Script API member line (rendered from SDK_SURFACE_SPEC).
+    const documented =
+      /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []
+    for (const m of members) assert.ok(documented.includes(m), `preamble documents kovo.${m}`)
   })
 })

@@ -139,6 +139,9 @@ export async function retestProveScript(
     // A Gate-6 retest replays brokered HTTP only: `kovo.browser` / `kovo.ws` fail closed with these reasons.
     browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },
     sendWebsocket: { kind: 'unavailable', reason: 'gate6_retest_no_websocket_transport' },
+    // One sequential script per retest host and no round lease on the trial broker: its brokered send admits every hop
+    // on the broker's own per-hop origin quiesce lease (no `leaseToken`), and fact-log quiescence still gates settlement.
+    originQuiesce: { kind: 'unavailable', reason: 'gate6_retest_per_hop_broker_quiesce' },
     ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
   })
   if (!host.routesOracle(artifact.oracle)) {

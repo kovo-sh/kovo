@@ -588,7 +588,16 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
         headers: { 'content-type': 'application/json', 'content-length': '92' },
         body: `{"q":"docs' && ${hA}==${hNeq}","lim":5}`,
       },
-      handleSpans: { trueHandles: [hA, hEq], falseHandles: [hA, hNeq] },
+      handleSpans: {
+        trueHandles: [
+          { slot: 'ops.a', handle: hA },
+          { slot: 'ops.bEqual', handle: hEq },
+        ],
+        falseHandles: [
+          { slot: 'ops.a', handle: hA },
+          { slot: 'ops.bUnequal', handle: hNeq },
+        ],
+      },
       targetOrigin: 'http://127.0.0.1:8080',
       onCounter: name => {
         if (name === 'coding_prove.byte_envelope_parity_checked') checked += 1
@@ -684,7 +693,16 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       baselineReq: req('fp-1', '{"q":"x"}'),
       trueReq: req('fp-1', '{"q":"x H1 H2"}'),
       falseReq: req('fp-2', '{"q":"x H1 H3"}'),
-      handleSpans: { trueHandles: ['H1', 'H2'], falseHandles: ['H1', 'H3'] },
+      handleSpans: {
+        trueHandles: [
+          { slot: 'ops.a', handle: 'H1' },
+          { slot: 'ops.bEqual', handle: 'H2' },
+        ],
+        falseHandles: [
+          { slot: 'ops.a', handle: 'H1' },
+          { slot: 'ops.bUnequal', handle: 'H3' },
+        ],
+      },
     })
     assert.equal(res.ok, false)
     assert.equal(res.ok === false && res.reasonCode, 'arm_actor_mismatch')

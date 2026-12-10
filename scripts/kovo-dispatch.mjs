@@ -65,7 +65,7 @@ import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFail
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
-import { runPreMergeChain, validatePremergeOpts } from './lib/kovo-dispatch-preflight-review.mjs'
+import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
@@ -137,12 +137,12 @@ JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why')
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>] [--service-tier <t>]
-      [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge | --enqueue-merge]
+      [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--auto-merge]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--auto-merge] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
-      [--target-branch <ref> [--promote-main]] [--preflight-review] [--enqueue-merge] [--wave-title <str>]
+      [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -162,7 +162,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          research | review: read-only (Read,Grep,Glob), no commits;
                          ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
                          always local (even --pool auto), no worktree/bundle/commits; not with --auto-merge,
-                         --enqueue-merge, --kernel-review.
+                         --kernel-review.
   --out <path>           research/review/ops: write the worker's final result text here (local path).
   --target-mirror <dir>  research/review: run the read-only worker INSIDE this external repo mirror (e.g. a
                          $HOME/.cache/kovo/oss-mirrors/<slug>/<sha> checkout); pins the job local. Default kind code-audit.
@@ -182,8 +182,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          dependents (skipped-upstream-failed). --dry-run prints the topological wave plan.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
-  --auto-merge           land successful implement branches. Multi-job DAGs use the rolling merge train.
-                         Single-job DAGs and KOVO_MERGE_TRAIN=0 use merge-stream.sh --remote-gate ${MERGE_REMOTE_GATE}.
+  --auto-merge           land successful implement branches on main through the ONE coalescing merge train
+                         (scripts/lib/merge-train-queue.mjs), single jobs and DAGs alike.
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
                          PRE_ENQUEUE_CHECK (incremental tsc + touched tests in the warm worktree; a failure
@@ -404,7 +404,6 @@ export function parseDispatchArgs(
   validateTargetOpts(opts)
   const opsConflict = opsFlagConflict(opts)
   if (opsConflict) throw new KovoDispatchUsageError(opsConflict)
-  validatePremergeOpts(opts, KovoDispatchUsageError)
   return opts
 }
 
@@ -1118,7 +1117,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         autoMerge: Boolean(j.autoMerge),
-        deferMerge: Boolean(j.autoMerge && deps.dagMergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
+        deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
@@ -1166,7 +1165,7 @@ async function executePlan(plan, opts, deps) {
       if (!hook?.mergePending || (existsSync(job.localWorktree) && worktreeIsDirty(job.localWorktree, git))) {
         return { ...row, exit: 1, detail: hook?.mergePending ? 'dirty-worktree' : 'merge-not-deferred' }
       }
-      const merge = await deps.dagMergeTrain.enqueue(row.branch, { stream: row.stream, preflightVerified: job.preflightReview })
+      const merge = await deps.mergeTrain.enqueue(row.branch, { stream: row.stream, preflightVerified: job.preflightReview })
       if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
       return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
     }))
@@ -1412,23 +1411,29 @@ export async function runKovoDispatch(argv, deps = {}) {
       return USAGE_EXIT_CODE
     }
     if (!ensureTarget(opts, repoRoot, deps, say)) return USAGE_EXIT_CODE
-    const implementNodes = opts.dag.filter(n => n.job?.mode === 'implement')
-    if (!opts.targetBranch && env.KOVO_MERGE_TRAIN !== '0' && implementNodes.length >= 2
-      && implementNodes.some(n => n.autoMerge ?? opts.autoMerge)) {
-      dagDeps.dagMergeTrain = createDagMergeTrain({
-        repo: repoRoot, env, say, lockTimeoutMs: MERGE_LOCK_TIMEOUT_MS, lockPollMs: MERGE_LOCK_POLL_MS,
-      })
-    }
-    host.remerge = (branch) => dagDeps.dagMergeTrain?.resume(branch)
+    dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
+    host.remerge = (branch) => dagDeps.mergeTrain?.resume(branch)
       ?? runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
     const exitCode = await runDagDispatch(opts, host)
     return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
   }
   if (!poolConfigOk(env, deps, stderr)) return USAGE_EXIT_CODE
   if (!ensureTarget(opts, plan.repoRoot, deps, say)) return USAGE_EXIT_CODE
-  const { exitCode, rows } = await executeDispatch(plan, opts, deps, planFor)
+  const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
+  const { exitCode, rows } = await executeDispatch(plan, opts, { ...deps, mergeTrain }, planFor)
   stdout.write(formatSummary(rows, exitCode))
   return promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say })
+}
+
+/**
+ * The ONE main-landing path for --auto-merge (single job and DAG alike): the coalescing merge train. Lone tickets
+ * gate at once unless other feeder leases are live (coalesceSingleTicket). --target-branch lands elsewhere.
+ */
+function mainMergeTrain(opts, repo, deps, say) {
+  if (opts.targetBranch) return undefined
+  return deps.mergeTrain ?? createDagMergeTrain({
+    repo, env: deps.env ?? process.env, say, lockTimeoutMs: MERGE_LOCK_TIMEOUT_MS, lockPollMs: MERGE_LOCK_POLL_MS,
+  })
 }
 
 /** Plan builder at the CURRENT repo state (re-based on the integration branch tip under --target-branch). */

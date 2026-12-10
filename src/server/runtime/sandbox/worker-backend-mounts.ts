@@ -1,7 +1,8 @@
 /**
  * Worker container bind-mount argument builders, split from the `worker-backend.ts` host-policy facade: the
  * read-only `/repos` mount, the per-session verification RPC mount at `/kovo-rpc`, the sticky private
- * `/kovo-scratch` (RW) mount, the run-shared host-written `/kovo-shared` (RO) plane, and their DooD scratch translation. Callers pass the resolved
+ * `/kovo-scratch` (RW) mount, the run-shared host-written `/kovo-shared` (RO) plane with its generated SDK also at
+ * `/kovo-sdk` (RO), and their DooD scratch translation. Callers pass the resolved
  * host env explicitly; the facade remains the single `process.env` root.
  */
 import { randomUUID } from 'node:crypto'
@@ -15,6 +16,7 @@ import {
   fchmodSync,
   fchownSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -34,6 +36,7 @@ import {
   VERIFY_RPC_TOKEN_NAME,
 } from '../../core/ports/runtime-and-boundary.ts'
 import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scratch-dirs.ts'
+import { mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import {
   ensureRunScratchRoot,
   RUN_SCRATCH_DIRNAME,
@@ -54,6 +57,10 @@ const scratchMounted = channel('sandbox.dood_scratch_mounted')
 export const WORKER_SCRATCH_MOUNT_TARGET = MOUNTS.scratch.target
 /** Container path of the run-shared, host-written plane (`KOVO_SHARED`): wire index + archived page bundles. */
 export const WORKER_SHARED_MOUNT_TARGET = MOUNTS.shared.target
+/** Container path of the generated proof-script SDK (`KOVO_SDK`): the shared plane's `kovo-sdk/`, read-only. */
+export const WORKER_SDK_MOUNT_TARGET = MOUNTS.sdk.target
+/** Subdirectory of the run-shared plane holding the generated SDK docs (also mounted at `/kovo-sdk`). */
+export const RUN_SHARED_SDK_DIRNAME = 'kovo-sdk'
 /** Directory name of the run-shared plane under the run scratch root (sibling of every `ws-*`, never nested). */
 const RUN_SHARED_DIRNAME = 'shared'
 /** Directory of run-keyed scratch roots under `KOVO_CONTAINER_SCRATCH_DIR` in DooD (Compose) mode. */
@@ -213,6 +220,8 @@ export function prepareRunSharedDir(env: NodeJS.ProcessEnv, runScratchDir?: stri
       chownSync(root, -1, sharedGid)
       chmodSync(root, 0o2750)
     } else chmodSync(root, 0o750)
+    // Every plane carries its SDK dir, so every workspace mounting the plane also mounts `/kovo-sdk`.
+    mkdirShared(join(root, RUN_SHARED_SDK_DIRNAME))
     liveScratchDirs.add(root)
     return { sharedDir: root, cleanup, persistent }
   } catch (error) {
@@ -329,9 +338,26 @@ export function resolveScratchMountArgs(
           `KOVO_SHARED=${WORKER_SHARED_MOUNT_TARGET}`,
         ]
       : []),
+    ...(shared ? resolveSdkMountArgs(shared, env) : []),
   ]
   if (scratch && dood) scratchMounted.publish(1)
   return args
+}
+
+/**
+ * The read-only `/kovo-sdk` mount of a validated shared plane's `kovo-sdk/` (`prepareRunSharedDir` creates it in
+ * every plane), or `[]` for a plane without one. The SDK dir must be a real directory (no symlink) resolving inside
+ * the plane; the plane's private root mode already gates who can reach it.
+ */
+function resolveSdkMountArgs(shared: string, env: NodeJS.ProcessEnv): string[] {
+  const path = join(shared, RUN_SHARED_SDK_DIRNAME)
+  if (!existsSync(path)) return []
+  const st = lstatSync(path)
+  const resolved = realpathSync(path)
+  if (!st.isDirectory() || !isWithinDir(shared, resolved) || resolved === shared) {
+    throw new Error('Worker SDK mount must be a real directory inside the shared plane.')
+  }
+  return [...toMountArg(MOUNTS.sdk, resolved, env), '--env', `KOVO_SDK=${WORKER_SDK_MOUNT_TARGET}`]
 }
 
 /**

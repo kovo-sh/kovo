@@ -1,14 +1,14 @@
 /**
- * KV-cache prefix invariant of the production coding swarm (`codingSwarmEngine`, `coordinator-engine.ts`): every
- * worker session is append-only, so the provider can reuse its cached prefix on every turn.
+ * KV-cache prefix invariant of the production coding swarm (`codingSwarmEngine`, `coordinator-engine.ts`): the ONE
+ * Universal Root Agent session and every child session are append-only, so the provider reuses its cached prefix.
  *
- *   - Solo-Lead run (1 slot, one worker, no Coordinator session): across EVERY LLM call of the run,
- *     `sha256(messages.slice(0, 2))` (system prompt + opening brief) is one value, and each successive call strictly
- *     extends the previous one byte-identically (host progress lines and tool results are appended, never spliced).
- *   - Coordinator run (2 slots, two workers): the Coordinator session carries its own system prompt, so worker calls
- *     are filtered by conversation id. All worker sessions share ONE system prompt (`messages[0]`); each worker session
- *     keeps one `messages.slice(0, 2)` hash, and a sibling's board post and Coordinator `message_worker` steering are
- *     appended at the next turn boundary — never prepended or rewritten into the cached prefix.
+ *   - solo Root (`max_children === 0`): across EVERY LLM call of the run, `sha256(messages.slice(0, 2))` (system
+ *     prompt + opening brief) is one value, and each successive call strictly extends the previous one
+ *     byte-identically (host progress lines and tool results are appended, never spliced).
+ *   - Root + children: the Root carries its own system prompt, so child calls are filtered by conversation id. All
+ *     child sessions share ONE system prompt (`messages[0]`); each child keeps one `messages.slice(0, 2)` hash, and a
+ *     Root `message_worker` note reaches its child through the scoped board view at the next turn boundary — never
+ *     prepended or rewritten into the cached prefix.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -22,7 +22,6 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const TARGET = 'http://app.test'
 
@@ -148,13 +147,15 @@ function fakeRuntime(llm: SwarmLlmPort) {
   return { rt, counters }
 }
 
-const runEngine = (rt: MinimalSwarmRuntime, slots: number) =>
-  withEnv({ KOVO_WORKER_CONCURRENCY: String(slots) }, () =>
-    codingSwarmEngine.run(rt, { target: `${TARGET}/`, budgetUsd: 50 }),
-  )
+const runEngine = (rt: MinimalSwarmRuntime, maxLanes: number) =>
+  codingSwarmEngine.run(rt, {
+    target: `${TARGET}/`,
+    budgetUsd: 50,
+    concurrencyTopology: { explicitOverride: maxLanes },
+  })
 
 const sha256 = (v: unknown): string => createHash('sha256').update(JSON.stringify(v)).digest('hex')
-const isCoordinator = (id: string): boolean => id === 'coordinator' || id.startsWith('coordinator.')
+const ROOT = 'coordinator'
 
 /** Each successive call of conversation `id` strictly extends the previous one, byte-identically. */
 function assertAppendOnly(calls: readonly Call[], id: string): readonly Call[] {
@@ -175,25 +176,25 @@ function assertAppendOnly(calls: readonly Call[], id: string): readonly Call[] {
   return list
 }
 
-describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
-  it('Solo-Lead run: one sha256(messages.slice(0, 2)) across every LLM call; each call extends the last', async () => {
+describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal Root Agent)', () => {
+  it('solo Root: one sha256(messages.slice(0, 2)) across every LLM call; each call extends the last', async () => {
     const { port, calls } = scriptedLlm(async (_id, turn) => {
-      if (turn === 0) return reply('explore', [explore()])
-      if (turn === 1) return reply('post', [bash('kovo-board fact owner check missing on items')])
-      if (turn === 2) return reply('prove', [prove()])
-      return reply('lead: confirmed GET /api/items/2')
+      if (turn === 0) return reply('', [explore()])
+      if (turn === 1) return reply('', [bash('kovo-board fact owner check missing on items')])
+      if (turn === 2) return reply('', [prove()])
+      return reply('', [['finish_scan', { disposition: 'verified', summary: 'GET /api/items/2' }]])
     })
     const { rt, counters } = fakeRuntime(port)
     const result = await runEngine(rt, 1)
-    assert.equal(counters.get('coding_swarm.start_mode.solo_lead'), 1)
     assert.equal(result.confirmedCount, 1)
-    // One worker conversation, no Coordinator session: every call of the run is a worker call.
-    assert.deepEqual([...new Set(calls.map(c => c.id))], ['w1'])
+    assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
+    // One Root conversation, no child session: every call of the run is a Root call.
+    assert.deepEqual([...new Set(calls.map(c => c.id))], [ROOT])
     assert.equal(calls.length, 4)
     assert.equal(calls[0]!.messages[0]!.role, 'system')
     assert.equal(calls[0]!.messages[1]!.role, 'user')
     assert.equal(new Set(calls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
-    const list = assertAppendOnly(calls, 'w1')
+    const list = assertAppendOnly(calls, ROOT)
     // Host progress lines are appended per turn, never spliced into the cached prefix.
     const progress = list
       .at(-1)!
@@ -201,89 +202,72 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine)', () => {
     assert.equal(progress.length, 3, 'one appended [host progress] line per turn after the first')
   })
 
-  it('Coordinator run: one worker system prompt, a stable per-session prefix, appended board deltas + steering', async () => {
-    const w1Posted = deferred()
+  it('Root + children: one child system prompt, stable per-session prefixes, steering appended', async () => {
     const w2Serving = deferred()
     const steered = deferred()
-    let reports = 0
-    const { port, calls } = scriptedLlm(async (id, turn, req) => {
-      if (isCoordinator(id)) {
+    const done = new Set<string>()
+    const { port, calls } = scriptedLlm(async (id, turn) => {
+      if (id === ROOT) {
         if (turn === 0)
-          return reply('dispatch', [
-            ['spawn_worker', { area: 'items-api', goal: 'cross-tenant item reads' }],
-            ['spawn_worker', { area: 'billing-api', goal: 'cross-tenant invoice reads' }],
+          return reply('', [
+            [
+              'spawn_worker',
+              { mode: 'verify', area: 'src/items', brief: 'cross-tenant item reads' },
+            ],
+            ['spawn_worker', { mode: 'verify', area: 'src/billing', brief: 'invoice reads' }],
           ])
         if (turn === 1) {
           // Steer only once w2's first turn is in flight, so the note lands at its NEXT turn boundary.
           await w2Serving.promise
-          return reply('steer', [
-            ['message_worker', { workerId: 'w3', message: 'steer: compare bob against alice' }],
+          return reply('', [
+            ['message_worker', { workerId: 'w2', message: 'steer: compare bob against alice' }],
           ])
         }
-        if (turn === 2) steered.resolve() // the steering note is queued on w2's inbox by now
-        const last = req.messages.at(-1)?.content ?? ''
-        if (last.startsWith('{') && last.includes('"wokeOn"')) {
-          const body = JSON.parse(last.split('\n[host progress]')[0]!) as { reports: unknown[] }
-          reports += body.reports.length
-        }
-        if (reports < 3) return reply('collect', [['wait_for_workers', {}]])
-        return reply('finish', [['finish_scan', { summary: 'done' }]])
+        if (turn === 2) steered.resolve()
+        if (done.size < 2) return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
+        return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
       }
-      // F1: the warm whole-target lead (w1) holds slot 1 from t=0; it settles at once here.
-      if (req.messages.some(m => m.content?.includes('[solo-lead brief]')))
-        return reply('lead done')
-      if (id === 'w2') {
-        if (turn === 0) {
-          await w2Serving.promise // w3's opening is frozen before w2 posts
-          return reply('post', [bash('kovo-board fact w2 saw an owner check gap')])
-        }
-        if (turn === 1) {
-          w1Posted.resolve() // the fact is on the board before w2's second turn
-          return reply('explore', [explore()])
-        }
-        return reply('w2 done')
+      if (id === 'w1') {
+        if (turn === 0) return reply('', [bash('kovo-board fact w1 saw an owner check gap')])
+        done.add(id)
+        return reply('w1 done')
       }
       if (turn === 0) {
         w2Serving.resolve()
-        await Promise.all([w1Posted.promise, steered.promise])
-        return reply('explore', [explore()])
+        await steered.promise
+        return reply('', [explore()])
       }
-      if (turn === 1) return reply('prove', [prove()])
-      return reply('w3 done')
+      if (turn === 1) return reply('', [prove()])
+      done.add(id)
+      return reply('w2 done')
     })
     const { rt, counters } = fakeRuntime(port)
-    const result = await runEngine(rt, 2)
-    assert.equal(counters.get('coding_swarm.start_mode.coordinator'), 1)
-    assert.equal(counters.get('coding_swarm.coordinator.finish.accepted'), 1)
+    const result = await runEngine(rt, 3)
     assert.equal(result.confirmedCount, 1)
+    assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
 
-    // The Coordinator session has its own system prompt: worker calls are filtered by conversation id.
-    const workerCalls = calls.filter(c => !isCoordinator(c.id))
-    assert.deepEqual([...new Set(workerCalls.map(c => c.id))].sort(), ['w1', 'w2', 'w3'])
-    const coordinatorSystem = calls.find(c => isCoordinator(c.id))!.messages[0]!
-    assert.equal(new Set(workerCalls.map(c => sha256(c.messages.slice(0, 1)))).size, 1)
-    assert.notEqual(sha256(coordinatorSystem), sha256(workerCalls[0]!.messages[0]))
-    for (const id of ['w2', 'w3']) {
-      const session = workerCalls.filter(c => c.id === id)
+    // The Root session has its own system prompt: child calls are filtered by conversation id.
+    const childCalls = calls.filter(c => c.id !== ROOT)
+    assert.deepEqual([...new Set(childCalls.map(c => c.id))].sort(), ['w1', 'w2'])
+    const rootSystem = calls.find(c => c.id === ROOT)!.messages[0]!
+    assert.equal(new Set(childCalls.map(c => sha256(c.messages.slice(0, 1)))).size, 1)
+    assert.notEqual(sha256(rootSystem), sha256(childCalls[0]!.messages[0]))
+    for (const id of ['w1', 'w2']) {
+      const session = childCalls.filter(c => c.id === id)
       assert.equal(new Set(session.map(c => sha256(c.messages.slice(0, 2)))).size, 1, id)
       assertAppendOnly(calls, id)
     }
-    assertAppendOnly(calls, 'coordinator')
+    assertAppendOnly(calls, ROOT)
 
-    // w2's sibling board delta and Coordinator steering land AFTER its first served turn (appended, not prepended).
-    const w3 = workerCalls.filter(c => c.id === 'w3')
-    const firstLen = w3[0]!.messages.length
-    const tail = w3[1]!.messages.slice(firstLen)
-    const boardAt = tail.findIndex(
-      m => m.role === 'user' && m.content?.includes('w2 saw an owner check gap'),
+    // The Root's steering note lands AFTER w2's first served turn (appended, never prepended).
+    const w2 = childCalls.filter(c => c.id === 'w2')
+    const tail = w2[1]!.messages.slice(w2[0]!.messages.length)
+    assert.ok(
+      tail.some(m => m.content?.includes('steer: compare bob against alice')),
+      'steering appended after turn 0',
     )
-    const steerAt = tail.findIndex(
-      m => m.role === 'user' && m.content?.includes('steer: compare bob against alice'),
-    )
-    assert.ok(boardAt >= 0, 'board delta appended after turn 0')
-    assert.ok(tail[boardAt]!.content!.startsWith('Board update (#'))
-    assert.ok(steerAt >= 0, 'steering appended after turn 0')
-    for (const m of w3[0]!.messages)
+    for (const m of w2[0]!.messages)
       assert.ok(!m.content?.includes('steer: compare'), 'steering never enters the cached prefix')
+    assert.ok((counters.get('coding_swarm.board.scoped_delivery') ?? 0) > 0)
   })
 })

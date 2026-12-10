@@ -203,6 +203,21 @@ export const outcomeIsNotFound = (o: TypedOutcome): boolean => o.kind === 'not_f
 export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean => outcomeIsAuthDenial(o) || (o.kind === 'not_found' && !o.gone)
 /** Redirect of any kind (login bounce, canonicalization, other). */
 export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redirect'
+
+/**
+ * Post-Redirect-Get bounce of a write: a method-rewriting `302` / `303` that is NOT a login/SSO sink and whose
+ * `Location` resolves on the exchange's own bare http(s) origin. `301` / `307` / `308`, a missing/unparseable
+ * `Location`, a missing origin, or a cross-origin hop are never a PRG. Never proves the write persisted by itself.
+ */
+export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
+  const o = foldOutcome(ex)
+  if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303)) return false
+  const location = headerValue(ex.responseHeaders, 'location')
+  if (!location || typeof ex.origin !== 'string') return false
+  let origin: URL, target: URL
+  try { origin = new URL(ex.origin.trim()); target = new URL(location, origin) } catch { return false }
+  return (origin.protocol === 'http:' || origin.protocol === 'https:') && target.origin === origin.origin
+}
 /** Any client-side rejection (the whole `4xx` band, typed or not). */
 export const outcomeIsClientRejection = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' || o.kind === 'forbidden' || o.kind === 'not_found' || o.kind === 'refused' || o.kind === 'throttled'

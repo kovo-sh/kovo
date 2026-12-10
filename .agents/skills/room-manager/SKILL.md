@@ -30,7 +30,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 
 ## 2. Routing, authorship & reviews
 
-- **5-tier routing ladder + rush fast-lane:** Opus first via `scripts/kovo-dispatch.mjs` → Codex `sol-fast` → `sol-6` → Neon (with proof) → OpenCode; rush starts on `sol` (canary/race/`--prove` ops stay on Opus); OOM `137` splits or uses `--mem-tier heavy` → [`rules/routing-ladder.md`](rules/routing-ladder.md)
+- **5-tier routing ladder + rush fast-lane:** Opus first via `scripts/kovo-dispatch.mjs` → Codex `sol-fast` → `sol-6` → Neon (with proof) → OpenCode; rush starts on `sol` (canary/race/`--prove` ops stay on Opus); OOM `137` splits or uses `KOVO_WORKER_MEM_MAX=32G` (`dispatch-worker.mjs --mem-tier heavy`) → [`rules/routing-ladder.md`](rules/routing-ladder.md)
 - **Gemini worker ban:** never spawn `gemini-*` implementation workers without `exit=42` + `.kovo-handoff.json` proof (exempt: read-only council seats and agent-docs workers) → [`rules/gemini-workers.md`](rules/gemini-workers.md)
 - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** Gemini Neon ONLY (`workspace="share"`, `Agent-docs-author: gemini-4-neon`) → [`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)
 - **Code & R3-05 kernel reviews:** never Codex; fresh independent `claude-opus-5-5` (`--mode review` or optimistic `Post-review: pending`) → [`rules/review-models.md`](rules/review-models.md)
@@ -62,7 +62,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 
 1. Start/rename → `swarm(action="title", ...)`.
 2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → Neon only ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
-3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → split / `--mem-tier heavy`.
+3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → split / `KOVO_WORKER_MEM_MAX=32G` (`dispatch-worker.mjs --mem-tier heavy`).
 4. Hard call → one-shot `consult-neon`, then kill.
 5. Verified branch → `scripts/merge-stream.sh --push` / merge train (always `git push origin main` after verified merges to `main`); cutover → flip gate + 4-lens seam audit.
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.

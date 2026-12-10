@@ -5,12 +5,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import {
-  buildCoordinatorSystemPrompt,
-  renderWorkerBrief,
-} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
+  buildWorkerSystemPrompt,
+  ROOT_CONTROL_TOOL_DOCS,
   SWARM_IMPACT_GOAL,
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -24,20 +23,32 @@ import type {
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import type { AdaptiveWorkerConcurrency } from '../src/server/run-safety-budgets.ts'
 
-test('production coordinator prompt and worker brief carry the updated research facts', () => {
-  const prompt = buildCoordinatorSystemPrompt()
-  assert.equal(buildCoordinatorSystemPrompt(), prompt)
+test('the Root prompt carries its control tools and research facts; a sub-worker brief only its assignment', () => {
+  const rt = {
+    allowedOrigins: ['http://127.0.0.1:9'],
+    personas: [],
+    repo: null,
+    kernel: { listOracles: () => ['cross_tenant_read'] },
+    telemetry: { recordCounter: () => {} },
+  }
+  const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root')
+  assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root'), prompt)
   assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
-  assert.ok(prompt.includes('readsSinceLiveProbe'))
-  assert.ok(prompt.includes('browserExchanges, live2xx, live3xx, live4xx'))
-  assert.ok(prompt.includes('wait_for_workers also wakes on a physical host heartbeat'))
-  const brief = renderWorkerBrief('worker-1', {
+  assert.ok(prompt.includes(ROOT_CONTROL_TOOL_DOCS))
+  assert.ok(prompt.includes(WORKER_WORKFLOW_LINE))
+  assert.ok(prompt.includes('active_children, max_children, proves_run'))
+  assert.ok(prompt.includes('source_modules=<inspected>/<total>'))
+  const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child')
+  assert.equal(
+    child.includes(ROOT_CONTROL_TOOL_DOCS),
+    false,
+    'children never see Root control docs',
+  )
+  const brief = renderRootWorkerBrief('worker-1', {
+    mode: 'verify',
     area: 'area',
-    goal: 'verify a concrete boundary',
-    startingHints: [],
-    personaHint: null,
+    brief: 'verify a concrete boundary',
   })
   assert.match(WORKER_WORKFLOW_LINE, /before reading transitive helpers/)
   assert.equal(
@@ -118,12 +129,6 @@ test(
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
-    const concurrency = {
-      target: 1,
-      maxConcurrency: 1,
-      tryRamp: () => false,
-      noteActive: () => {},
-    } as unknown as AdaptiveWorkerConcurrency
     const pool = new SwarmWorkerPool({
       rt,
       llm,
@@ -133,7 +138,6 @@ test(
       sessionPrefix: 'c44-test',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
-      concurrency,
       budgetUsd: 1,
       deadlineMs: Date.now() + 180,
       contextWindow: 200_000,
@@ -146,16 +150,20 @@ test(
       now: Date.now,
     })
     try {
-      assert.equal(pool.spawn('area', () => 'verify').kind, 'started')
+      // The Root's orchestrator admits a launch: lease claimed + `spawned` recorded before the pool starts it.
+      assert.equal(board.claimArea('w1', 'area'), true)
+      board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'area' })
+      pool.launch({ workerId: 'w1', mode: 'verify', area: 'area', brief: 'verify' })
       const result = await pool.wait(controller.signal)
       assert.deepEqual(result.wokeOn, ['heartbeat'])
       assert.equal(result.workers[0]?.status, 'running')
       assert.equal(result.workers[0]?.readsSinceLiveProbe, 0)
       const early = await pool.wait(controller.signal, 0.01)
       assert.deepEqual(early.wokeOn, ['heartbeat'])
-      const alias = await pool.wait(controller.signal, undefined, 0.01)
-      assert.deepEqual(alias.wokeOn, ['heartbeat'])
-      await assert.rejects(pool.wait(controller.signal, 0.01, 0.01), /not both/)
+      const raw = JSON.parse(await pool.waitForWorkers(0.01)) as { wokeOn: string[] }
+      assert.deepEqual(raw.wokeOn, ['heartbeat'])
+      await assert.rejects(pool.wait(controller.signal, 0), /positive finite/)
+      assert.match(await pool.waitForWorkers(-1), /waitSec must be a positive finite number/)
     } finally {
       controller.abort()
       release({

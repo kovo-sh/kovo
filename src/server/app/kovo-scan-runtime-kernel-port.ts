@@ -25,6 +25,8 @@ export function createRuntimeKernelPort(deps: {
   return {
     listOracles: () => proveHost.listOracles(),
     runProofScript: async input => {
+      // Static dry run: no round, no verdict, no coverage tap.
+      if (input.dryRun === true) return proveHost.runProofScript(input, { dryRun: true })
       bump('kernel.prove_calls')
       // The host settles directly, bypassing the public prove() counter path.
       const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)

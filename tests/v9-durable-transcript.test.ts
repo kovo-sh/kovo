@@ -92,14 +92,22 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
           `kovo-run --prove tenancy_canary --hypothesis "cross-tenant order read" <<'EOF'\n${PROVE_SCRIPT}\nEOF`,
         )
       }
-      return reply('Nothing further on this area.')
+      // The Universal Root Agent ends only via finish_scan (repeated past any one raw-fact reflection).
+      return {
+        ...reply('Nothing further on this area.'),
+        toolCalls: [{
+          id: `call_${requests.length}`, type: 'function',
+          function: { name: 'finish_scan', arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'orders covered' }) },
+        }],
+        finishReason: 'tool_calls',
+      }
     },
   }
 }
 
 test('1+2: coding swarm turns persist to the worker session sqlite and round-trip through readWorkerSession', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-transcript-'))
-  // One slot: the Solo-Lead ends on a text-only reply (multi-slot Coordinators never treat narration as finish).
+  // One slot: the Universal Root Agent alone (`max_children === 0`); it ends only via finish_scan.
   const env = { KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_MAX_DURATION_MS: undefined, KOVO_WORKER_CONCURRENCY: '1' }
   await withEnv(env, async () => {
     const storage = new Store(dataDir)
@@ -194,7 +202,8 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         `heredoc prove rows summarize the script (got ${prove.tools[0]!.argsPreview.slice(0, 100)})`)
       assert.match(prove.tools[0]!.resultPreview ?? '', /^exit=1\b/, 'a kernel-refused kovo-run --prove exits 1')
       assert.equal(prove.tools[0]!.status, 'error', 'a kernel-rejected prove never renders as a finding')
-      assert.ok(session.turns.some(t => t.text === 'Nothing further on this area.' && t.tools.length === 0), 'finishing turn persisted')
+      const finishing = session.turns.find(t => t.text === 'Nothing further on this area.')
+      assert.equal(finishing?.tools[0]?.name, 'finish_scan', 'finishing turn persisted')
     } finally {
       try { storage.close() } catch { /* ignore */ }
       rmSync(dataDir, { recursive: true, force: true })

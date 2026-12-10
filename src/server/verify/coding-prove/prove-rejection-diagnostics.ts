@@ -29,10 +29,12 @@ import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import {
   ORACLE_SPEC_REGISTRY,
+  premiseMintAlternatives,
   type OracleModeSpec,
   type RouteOracleSpec,
 } from './oracle-spec-registry.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import type { ProveMintKind as HostMintKind, RoundLedgerMintKind } from './prove-round-state.ts'
 import { withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
 import {
   headerOf,
@@ -328,7 +330,12 @@ interface ChronologyInversion {
 interface ContractChecklist {
   readonly contract: ResolvedContract
   readonly roles: readonly RoleCheck[]
-  readonly mints: readonly { readonly kind: string; readonly minted: boolean }[]
+  /** `kind`: the alternative actually minted (else the canonical premise); `alts`: every satisfying kind. */
+  readonly mints: readonly {
+    readonly kind: string
+    readonly alts: readonly string[]
+    readonly minted: boolean
+  }[]
   readonly handleSteps: readonly number[]
   readonly params: readonly { readonly name: string; readonly supplied: boolean }[]
   /** `null` when the mode needs no anonymous control; else whether an unauthenticated step was recorded. */
@@ -370,6 +377,7 @@ function contractChecklistOf(
   }
   const { mode } = contract
   const args = input.args ?? {}
+  const minted = scriptMintKindsOf(record.mintKinds)
   return {
     contract,
     roles: mode.requiredRoles.map(role => {
@@ -379,7 +387,11 @@ function contractChecklistOf(
       )
       return { role, alts, steps }
     }),
-    mints: mode.requiredMints.map(kind => ({ kind, minted: record.mintKinds.includes(kind) })),
+    mints: mode.requiredMints.map(premise => {
+      const alts = premiseMintAlternatives(premise)
+      const hit = alts.find(k => minted.includes(k))
+      return { kind: hit ?? premise, alts, minted: hit !== undefined }
+    }),
     handleSteps,
     params: mode.requiredParams.map(p => ({ name: p.name, supplied: Object.hasOwn(args, p.name) })),
     anonControlRecorded: mode.requiresAnonControl
@@ -416,6 +428,32 @@ export function expectedRolesOf(
   return expectedRolesOfChecklist(checklist, exchanges)
 }
 
+/**
+ * The `kovo.mint(kind)` each ledger-only kind is a component of (`null`: host-minted, never a script mint).
+ * Exhaustive over `RoundLedgerMintKind`, so a new composite ledger kind cannot silently read as "not minted".
+ */
+const LEDGER_MINT_SOURCE: Readonly<Record<RoundLedgerMintKind, HostMintKind | null>> =
+  Object.freeze({
+    mathBenign: 'mathChallenge',
+    booleanBase: 'booleanPair',
+    booleanTrue: 'booleanPair',
+    booleanFalse: 'booleanPair',
+    booleanOperandA: 'booleanOperands',
+    booleanOperandEqual: 'booleanOperands',
+    booleanOperandUnequal: 'booleanOperands',
+    browserExecNonce: null,
+  })
+
+/** The script-level `kovo.mint` kinds behind a round's ledger kinds (composite components fold to their mint). */
+function scriptMintKindsOf(ledgerKinds: readonly string[]): readonly string[] {
+  const kinds = ledgerKinds.flatMap(k => {
+    if (!Object.hasOwn(LEDGER_MINT_SOURCE, k)) return [k]
+    const source = LEDGER_MINT_SOURCE[k as RoundLedgerMintKind]
+    return source === null ? [] : [source]
+  })
+  return [...new Set(kinds)]
+}
+
 /** One-line rendering of the contract checklist (`contract <route>/<mode>: roles[..] mints[..] ...`). */
 function renderContractChecklist(c: ContractChecklist): string {
   const ct = c.contract
@@ -430,7 +468,7 @@ function renderContractChecklist(c: ContractChecklist): string {
       ? `${r.alts.join('|')}:#${r.steps.join('+#')}`
       : `${r.alts.join('|')}:missing`,
   )
-  const mints = c.mints.map(m => `${m.kind}:${m.minted ? 'minted' : 'missing'}`)
+  const mints = c.mints.map(m => (m.minted ? `${m.kind}:minted` : `${m.alts.join('|')}:missing`))
   const params = c.params.map(p => `${p.name}:${p.supplied ? 'supplied' : 'missing'}`)
   const anon =
     c.anonControlRecorded === null ? 'n/a' : c.anonControlRecorded ? 'recorded' : 'not_recorded'
@@ -579,7 +617,7 @@ function roundObservationOf(record: RejectedRoundRecord): string {
     `personas=${histogramOf(ex.map(e => e.actorPersona))}`,
     `roleTags=${histogramOf(ex.map(e => e.roleTag ?? 'untagged'))}`,
     `statuses=${histogramOf(ex.map(e => String(e.status)))}`,
-    `mints=[${record.mintKinds.join(',')}]`,
+    `mints=[${scriptMintKindsOf(record.mintKinds).join(',')}]`,
     `actorRoles=[${actorRoles.join(',')}]`,
   ].join(', ')
 }
@@ -618,7 +656,8 @@ function fixLinesOf(
     )
   }
   for (const m of checklist.mints.filter(x => !x.minted)) {
-    lines.push(`mint the premise: kovo.mint('${m.kind}') and send its handle in this round`)
+    const mintCalls = m.alts.map(k => `kovo.mint('${k}')`).join(' or ')
+    lines.push(`mint the premise: ${mintCalls} and send its handle(s) in this round`)
   }
   for (const p of checklist.params.filter(x => !x.supplied)) {
     lines.push(`supply args.${p.name} (read as kovo.args.${p.name})`)

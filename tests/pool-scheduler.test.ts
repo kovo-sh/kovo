@@ -248,7 +248,7 @@ describe('pool-scheduler: probes and config', () => {
     assert.deepEqual([s.online, s.load1, s.load5, s.nproc, s.memTotalKb, s.memAvailKb, s.hasClaude, s.hasKvm], [true, 3.5, 2.5, 16, 33554432, 16777216, false, true])
     assert.deepEqual(s.heavyProcs, {
       tsc: 1, nodeTest: 1, docker: 1, chromium: 1, claude: 1, tooling: 0, gate: 0, total: 5,
-      kindCores: { tsc: 2, nodeTest: 2, docker: 1, chromium: 1, claude: 0.5, tooling: 0, gate: 0 },
+      kindCores: { tsc: 2, nodeTest: 0.5, docker: 1, chromium: 1, claude: 0.1, tooling: 0, gate: 0 },
     })
   })
 

@@ -56,6 +56,7 @@ import {
 } from './lab-proxy.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
 import { parseComposeInWorker } from './runtime/sandbox/untrusted-compute-pool.ts'
+import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
@@ -650,7 +651,7 @@ export class LabRunner extends LabRunnerBase {
       }
       const proxy = await createLoopbackSocketForwarder(socketPath)
       forwarder = proxy.server
-
+      trackForwarderSockets(proxy.server)
       const origin = `http://127.0.0.1:${proxy.port}`
       baseUrls[primaryService.name] = origin
       baseUrls.primary = origin
@@ -725,9 +726,7 @@ export class LabRunner extends LabRunnerBase {
       return handle
     } catch (err) {
       if (!stackStarted) throw err
-      if (forwarder) {
-        await new Promise<void>(res => forwarder!.close(() => res())).catch(() => undefined)
-      }
+      if (forwarder) await closeForwarderBounded(forwarder)
       if (proxyStarted) {
         this.supervisor.markContainerOrphaned(params.storage, params.runId, proxyContainerName)
         await this.supervisor.removeContainerAndRow(params.storage, params.runId, proxyContainerName)

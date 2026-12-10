@@ -104,14 +104,21 @@ describe('closed RejectReasonCode union', () => {
 })
 
 describe('single-source KOVO_RUN_FLAG_SPEC', () => {
-  const flags = Object.keys(KOVO_RUN_FLAG_SPEC)
+  const flags = Object.keys(KOVO_RUN_FLAG_SPEC) as (keyof typeof KOVO_RUN_FLAG_SPEC)[]
+  // A switch (`arg: null`) takes no value; `--args` takes one JSON object.
+  const sampleOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string[] =>
+    KOVO_RUN_FLAG_SPEC[f].arg === null ? [] : [f === 'args' ? '{}' : 'v']
+  const tokenOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string => {
+    const { arg } = KOVO_RUN_FLAG_SPEC[f]
+    return arg === null ? `--${f}` : `--${f} ${arg}`
+  }
   const bashDescription = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function
     .description
 
   test('every spec flag is a flag the parser accepts (and includes --hypothesis)', () => {
     assert.ok(flags.includes('hypothesis'))
     for (const f of flags) {
-      const argv = f === 'prove' ? ['--prove', 'x'] : ['--prove', 'x', `--${f}`, 'v']
+      const argv = f === 'prove' ? ['--prove', 'x'] : ['--prove', 'x', `--${f}`, ...sampleOf(f)]
       const parsed = parseKovoRunArgv(argv)
       assert.equal(typeof parsed, 'object', `--${f} rejected: ${String(parsed)}`)
     }
@@ -121,7 +128,7 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   test('every flag appears in renderKovoRunUsage() and the offered bash tool description', () => {
     const usage = renderKovoRunUsage()
     for (const f of flags) {
-      const token = `--${f} ${KOVO_RUN_FLAG_SPEC[f as keyof typeof KOVO_RUN_FLAG_SPEC].arg}`
+      const token = tokenOf(f)
       assert.ok(usage.includes(token), `usage misses ${token}`)
       assert.ok(bashDescription.includes(token), `bash description misses ${token}`)
       assert.ok(CODING_SWARM_BASH_PI_TOOL.description.includes(token), `pi tool misses ${token}`)

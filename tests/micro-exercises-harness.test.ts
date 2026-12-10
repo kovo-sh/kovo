@@ -5,8 +5,9 @@
  * runs end to end in a real child process over the `--no-llm` engine floor.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
@@ -23,9 +24,53 @@ import {
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
 
 const dirs: string[] = []
-after(() => {
+after(async () => {
+  await Promise.all([...liveChildren].map(teardownGroup))
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
+
+/** Real-process spawns run in their own process group (`detached`) so teardown reaps grandchildren too. */
+const liveChildren = new Set<ChildProcess>()
+const SPAWN_BOUND_MS = 120_000
+const KILL_GRACE_MS = 2_000
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  try {
+    process.kill(-child.pid, signal)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+  }
+}
+
+/** SIGTERM the child's process group, then SIGKILL whatever survives the grace window. */
+async function teardownGroup(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    signalGroup(child, 'SIGTERM')
+    let grace: NodeJS.Timeout | undefined
+    await Promise.race([
+      once(child, 'exit'),
+      new Promise(r => {
+        grace = setTimeout(r, KILL_GRACE_MS)
+      }),
+    ])
+    clearTimeout(grace)
+  }
+  signalGroup(child, 'SIGKILL')
+}
+
+/** Track a child until it closes and bound it: past `SPAWN_BOUND_MS` its whole process group is torn down. */
+function boundChild(child: ChildProcess, onTimeout: () => void): void {
+  liveChildren.add(child)
+  const bound = setTimeout(() => {
+    onTimeout()
+    void teardownGroup(child)
+  }, SPAWN_BOUND_MS)
+  child.on('close', () => {
+    clearTimeout(bound)
+    liveChildren.delete(child)
+  })
+}
 
 function readTree(root: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -126,9 +171,11 @@ function runScript(
   const child = spawn(process.execPath, ['scripts/run-micro-exercises.ts', ...args], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
   })
   let out = ''
   let err = ''
+  boundChild(child, () => (err += `\n[test] exceeded ${SPAWN_BOUND_MS}ms: process group torn down`))
   child.stdout.on('data', (c: Buffer) => (out += c.toString()))
   child.stderr.on('data', (c: Buffer) => (err += c.toString()))
   return new Promise(r => child.on('close', code => r({ code, out, err })))

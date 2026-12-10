@@ -41,6 +41,17 @@ import { loadPoolConfig } from './pool-registry.mts'
 export const WORKERS_SLICE = 'kovo-workers.slice'
 export const DEFAULT_WORKER_MEM_MAX = '12G'
 export const HEAVY_WORKER_MEM_MAX = '32G'
+/**
+ * Host RAM at/above which the default per-worker cap rises to HIGH_RAM_WORKER_MEM_MAX. 56 GiB (not 64) so a
+ * 60 GiB pool node gets the 18G cap like the 91 GiB nodes: 12G OOM-killed gate tsc/sim-gate runs there.
+ */
+export const HIGH_RAM_HOST_BYTES = 56 * 1024 ** 3
+export const HIGH_RAM_WORKER_MEM_MAX = '18G'
+
+/** Host-sized default per-worker MemoryMax: 18G on >= 56 GiB hosts, else 12G (also for unknown / non-finite RAM). */
+export function resolveDefaultWorkerMemMax(totalMemBytes) {
+  return Number.isFinite(totalMemBytes) && totalMemBytes >= HIGH_RAM_HOST_BYTES ? HIGH_RAM_WORKER_MEM_MAX : DEFAULT_WORKER_MEM_MAX
+}
 export const GATES_SLICE = 'kovo-gates.slice'
 /** Per node-role slice totals (systemd property syntax). `local` = interactive desktop (tighter). */
 export const SLICE_CAPS = Object.freeze({

@@ -1,0 +1,4 @@
+{
+  "description": "Known handle leaks tolerated by KOVO_LEAK_DETECT=enforce (scripts/lib/leak-detector-preload.ts). Entries are \"<kind> @ <repo-relative file>\".",
+  "entries": []
+}

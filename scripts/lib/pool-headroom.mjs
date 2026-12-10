@@ -36,7 +36,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { HEAVY_KINDS } from './pool-heavy-procs.mjs'
+import { HEAVY_KINDS, HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
 
@@ -57,8 +57,11 @@ export const HEALTHY_HEADROOM_RATIO = HEADLESS_FIRST_MIN_RATIO
 export const NEAR_TIE_RATIO = 0.05
 /** Memory PSI multiplier: 10% `some avg60` memory stall caps RAM headroom at 60%. */
 export const MEM_PSI_WEIGHT = 4
-/** A fresh lease's predicted CPU decays linearly from 100% to 0% over this window (load1 absorbs it). */
-export const LAUNCH_CPU_DECAY_MS = 45_000
+/**
+ * A fresh lease's predicted CPU decays linearly from 100% to 0% over this window (load1 absorbs it). One window with
+ * the untracked heavy-census ramp (HEAVY_RAMP_MS), so tracked and untracked launches leave the load1 lag together.
+ */
+export const LAUNCH_CPU_DECAY_MS = HEAVY_RAMP_MS
 /** Merged-tree / worker gates and KVM certs: admitted on headless nodes down to HEADLESS_GATE_FLOOR. */
 export const GATE_JOB_KINDS = Object.freeze(['merge-gate', 'worker-gate', 'kvm-cert'])
 /**

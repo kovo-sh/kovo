@@ -1,0 +1,188 @@
+/**
+ * Role binding of one coding-swarm session (C47-MWPI W1-S4, fused Universal Root Agent cutover). The production engine
+ * boots ONE Root session from Turn 0 through the shared worker loop (`worker-loop.ts`); every sub-worker the Root
+ * launches with `spawn_worker` runs the same loop as a `child`. This module holds the few role-dependent decisions so
+ * the loop itself stays one code path:
+ *
+ *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
+ *     `max_children === 0`: KV-prefix invariance); a child gets exactly `[bash]`;
+ *   - board delivery: the Root reads every foreign board event; a child reads its O(N) scoped view
+ *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-lease lifecycle), counted as
+ *     `coding_swarm.board.scoped_delivery`;
+ *   - control dispatch: Root control calls go to the run's `RootOrchestrator` as ordered barriers; an accepted
+ *     `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
+ *   - egress: an `audit` child never reaches the target (`kovo-run` is refused before any broker exchange); the Root's
+ *     own `kovo-run` rounds are counted as `coding_swarm.root.direct_kovo_run`;
+ *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
+ *     text-only reply ends its session as before;
+ *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
+ *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
+ */
+import type { Tool } from '@earendil-works/pi-ai'
+import type { RootWorkerMode } from './coordinator-tool-surface.ts'
+import type { RootOrchestrator } from './root-orchestration.ts'
+import { ROOT_SWARM_TOOLS } from './root-tool-surface.ts'
+import { assertNever } from './seam-contracts.ts'
+import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
+import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
+import {
+  CODING_SWARM_TOOLS,
+  codingSwarmCallScheduling,
+  usageError,
+  type CodingSwarmToolOutput,
+  type ToolCallScheduling,
+} from './tool-surface.ts'
+
+/** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
+export type SwarmSessionRole =
+  | {
+      readonly kind: 'root'
+      readonly orchestrator: RootOrchestrator
+      /** The Root's assignment (`renderRootBrief`), closing its opening facts in every (checkpoint-reset) session. */
+      readonly brief: string
+    }
+  | {
+      readonly kind: 'child'
+      readonly mode: RootWorkerMode
+      /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
+      readonly brief: string
+    }
+
+/** Run counter sink recording `coding_swarm.<name>`. */
+export type SwarmCounter = (name: string, delta?: number) => void
+
+const toToolDef = (t: Tool): SwarmLlmToolDef => ({
+  type: 'function',
+  function: {
+    name: t.name,
+    description: t.description,
+    parameters: Object.fromEntries(Object.entries(t.parameters)),
+  },
+})
+
+/** Run-constant Root tool list: `bash` + every Root control schema (all registered in `OPTION7_PI_TOOLS`). */
+export const ROOT_SESSION_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
+  ...CODING_SWARM_TOOLS,
+  ...ROOT_SWARM_TOOLS.map(toToolDef),
+])
+
+const ROOT_CONTROL_NAMES: ReadonlySet<string> = new Set(ROOT_SWARM_TOOLS.map(t => t.name))
+
+const isRootControl = (role: SwarmSessionRole, call: SwarmLlmToolCall): boolean =>
+  role.kind === 'root' && ROOT_CONTROL_NAMES.has(call.function.name)
+
+/** The run-constant tool list of a session (byte-identical on every turn of the role). */
+export function sessionTools(role: SwarmSessionRole): readonly SwarmLlmToolDef[] {
+  switch (role.kind) {
+    case 'root':
+      return ROOT_SESSION_TOOLS
+    case 'child':
+      return CODING_SWARM_TOOLS
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/**
+ * Board events after `cursor` the session has not seen: the Root reads every event another session posted; a child
+ * reads its scoped view (each delivered event counted). The returned cursor is always the board head.
+ */
+export function unseenBoardEvents(
+  s: { readonly board: SwarmBoard; readonly role: SwarmSessionRole; readonly workerId: string },
+  cursor: number,
+  counter: SwarmCounter,
+): SwarmBoardDelta {
+  const { board, role, workerId } = s
+  switch (role.kind) {
+    case 'root': {
+      const delta = board.readDeltaSince(cursor)
+      return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
+    }
+    case 'child': {
+      const delta = board.readScopedDeltaFor(workerId, cursor)
+      if (delta.events.length > 0) counter('board.scoped_delivery', delta.events.length)
+      return delta
+    }
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/** Root control calls are ordered barriers (one at its index); every other call keeps the bash scheduling. */
+export function sessionCallScheduling(
+  role: SwarmSessionRole,
+  call: SwarmLlmToolCall,
+): ToolCallScheduling {
+  return isRootControl(role, call) ? 'ordered' : codingSwarmCallScheduling(call)
+}
+
+/** One Root control call's tool output; `finished` once `finish_scan` was accepted. */
+export interface RootControlResult {
+  readonly output: CodingSwarmToolOutput
+  readonly finished: boolean
+}
+
+/** Dispatch a Root control call to the run's orchestrator; `null` = not a control call (the bash surface serves it). */
+export async function dispatchRootControl(
+  role: SwarmSessionRole,
+  call: SwarmLlmToolCall,
+): Promise<RootControlResult | null> {
+  if (role.kind !== 'root' || !isRootControl(role, call)) return null
+  const out = await role.orchestrator.dispatch(call)
+  switch (out.kind) {
+    case 'output':
+      return { output: { exitCode: 0, text: out.text }, finished: false }
+    case 'finished': {
+      const text = `finish_scan accepted: disposition=${out.disposition}\n${out.summary}`
+      return { output: { exitCode: 0, text }, finished: true }
+    }
+    default:
+      return assertNever(out, 'RootToolOutcome')
+  }
+}
+
+/** `kovo-run` admission: an audit child is refused before any broker exchange; the Root's own runs are counted. */
+export function kovoRunRefusal(
+  role: SwarmSessionRole,
+  counter: SwarmCounter,
+): CodingSwarmToolOutput | null {
+  switch (role.kind) {
+    case 'root':
+      counter('root.direct_kovo_run')
+      return null
+    case 'child':
+      if (role.mode === 'verify') return null
+      counter('worker.audit_kovo_run_refused')
+      return usageError(
+        'kovo-run: this audit-mode worker has no target egress; read the source, post leads with kovo-board ' +
+          'lead <area> <text>, and report them in your final reply',
+      )
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/** Role facts appended to the `[host progress]` line (`''` for a child: its own activity facts already ride it). */
+export function roleProgressFacts(role: SwarmSessionRole, counter: SwarmCounter): string {
+  switch (role.kind) {
+    case 'root':
+      counter('root.host_facts_injected')
+      return ` · ${role.orchestrator.hostFacts()}`
+    case 'child':
+      return ''
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/** The fact line a tool-less reply appends: the Root keeps looping (`null` = a child's reply ends its session). */
+export function narrationNotice(role: SwarmSessionRole): string | null {
+  switch (role.kind) {
+    case 'root':
+      return role.orchestrator.narrationOnly().notice
+    case 'child':
+      return null
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}

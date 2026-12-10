@@ -53,7 +53,10 @@ interface WsConn {
 
 /** Minimal RFC 6455 loopback server: echoes the first offered subprotocol, decodes masked client text frames. */
 async function startWs(onConn: (conn: WsConn) => void) {
+  const sockets = new Set<Socket>()
   const server = createServer(socket => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
     let buf = Buffer.alloc(0)
     let upgraded = false
     const listeners: Array<(text: string) => void> = []
@@ -107,7 +110,12 @@ async function startWs(onConn: (conn: WsConn) => void) {
   const { port } = server.address() as AddressInfo
   return {
     url: (path = '/ws') => new URL(`http://127.0.0.1:${port}${path}`),
-    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    close: async () => {
+      // Destroy every accepted/upgraded socket first: server.close() alone waits on live keep-alive conns forever.
+      for (const s of sockets) s.destroy()
+      sockets.clear()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    },
   }
 }
 
@@ -326,10 +334,14 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
   })
   assert.equal(out.confirmed, false)
   assert.deepEqual(rejections[0]?.exchangeIds, ['vs5b:r1:ws1'])
-  // Each received frame parses on its own (no newline-joined document): both frames' leaves are visible.
+  // Each received frame parses on its own (no newline-joined document): a multi-frame conversation projects to
+  // `{ frames: [...] }`, so both frames' leaves are visible under `frames.N`.
   const trace = out.trace?.[0] ?? ''
   assert.match(trace, /sent:\[op\]/)
-  assert.match(trace, /seen:\[2\] body:\{0\.seq=1, 0\.owner="a", 1\.seq=2, 1\.owner="b"\}/)
+  assert.match(
+    trace,
+    /seen:\[frames\] body:\{frames\.0\.seq=1, frames\.0\.owner="a", frames\.1\.seq=2, frames\.1\.owner="b"\}/,
+  )
   assert.doesNotMatch(trace, /forged-by-target/)
 })
 
