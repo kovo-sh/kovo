@@ -6,8 +6,10 @@
  *   - Heredocs (`<<'EOF'`, `<<"EOF"`, `<<EOF`, `<<-EOF`) are extracted BEFORE argv splitting, so apostrophes and
  *     quotes inside a heredoc body (e.g. JS comments in a verification script) never surface as `unbalanced quotes`.
  *     The body is taken literally (no `$var` expansion: there is no shell on the host side).
- *   - A single `|` may send builtin output to a read-only sandbox filter. Chaining, redirections and shell
- *     substitutions are refused with `exit=2`.
+ *   - A single `|` may send builtin output to one stdin-only sandbox filter (`jq`, `rg`, `head`, `tail`, `sed -n`
+ *     line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert forms
+ *     a host builtin never needs a shell for: a `2>&1` word, leading `cd <dir> &&` segments, and markdown backticks
+ *     inside double-quoted `kovo-board` text (literal: no shell ever expands them).
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
@@ -46,6 +48,8 @@ interface Segment {
   start: number
   end: number
   unsafeSyntax: boolean
+  /** A backtick inside double quotes: literal for `kovo-board` text, refused for every other builtin. */
+  quotedBacktick: boolean
 }
 
 interface PendingHeredoc {
@@ -58,12 +62,15 @@ const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', e
 
 const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
-    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq or rg filter. ` +
+    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, head, tail or ` +
+      "sed -n '<N>,<M>p' filter. " +
       'Chaining, redirection and shell substitution are unsupported. Emit each command as a separate bash call.',
   )
 
 const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';' || ch === '\n'
 const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r'
+const isWordEnd = (s: string, at: number): boolean =>
+  at >= s.length || isBlank(s[at]!) || isOpChar(s[at]!)
 
 /**
  * Lex `command` into command segments separated by shell list/pipeline operators, collecting heredoc bodies per
@@ -81,6 +88,7 @@ function lex(
     start,
     end: command.length,
     unsafeSyntax: false,
+    quotedBacktick: false,
   })
   const segments = [segment(0)]
   const operators: Operator[] = []
@@ -177,7 +185,9 @@ function lex(
       const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i + 1)
       if (end < 0) return { error: 'bash: unbalanced quotes' }
       const inner = command.slice(i + 1, end)
-      if (ch === '"' && /[`]|\$\(/.test(inner.replace(/\\[\s\S]/g, ''))) markUnsafe()
+      const unescaped = ch === '"' ? inner.replace(/\\[\s\S]/g, '') : ''
+      if (unescaped.includes('$(')) markUnsafe()
+      if (unescaped.includes('`')) seg().quotedBacktick = true
       cur += ch === "'" ? inner : inner.replace(/\\(["\\$`])/g, '$1')
       has = true
       i = end + 1
@@ -197,6 +207,16 @@ function lex(
       if (delimiter === null)
         return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
       pending.push({ delimiter, stripTabs, segment: seg() })
+    } else if (
+      cur === '2' &&
+      command[i - 1] === '2' &&
+      command.startsWith('>&1', i) &&
+      isWordEnd(command, i + 3)
+    ) {
+      // `2>&1` merges stderr into stdout: a host builtin has one output stream, so the word is inert.
+      cur = ''
+      has = false
+      i += 3
     } else if (ch === '<' || ch === '>' || command.startsWith('&>', i)) {
       markUnsafe()
       const next = command[i + 1]
@@ -313,8 +333,49 @@ const PIPE_FILTER_OPTIONS = {
   },
 } as const
 
+/** `head` / `tail` count operands: `N` (tail also `+N`, counting from the start). */
+const LINE_COUNT = /^\d+$/
+const TAIL_COUNT = /^\+?\d+$/
+const COUNT_FLAGS: ReadonlyMap<string, '-n' | '-c'> = new Map([
+  ['-n', '-n'],
+  ['--lines', '-n'],
+  ['-c', '-c'],
+  ['--bytes', '-c'],
+])
+
+/** `head` / `tail` with at most one count option and no file operand, normalized to `[head, -n|-c, N]`. */
+function lineWindowPipeArgv(
+  head: 'head' | 'tail',
+  options: readonly string[],
+): readonly [string, ...string[]] | undefined {
+  const count = head === 'tail' ? TAIL_COUNT : LINE_COUNT
+  if (options.length === 0) return [head]
+  const [flag, value, ...rest] = options as [string, ...string[]]
+  if (/^-\d+$/.test(flag) && options.length === 1) return [head, '-n', flag.slice(1)]
+  const inline = /^(-[nc])(\+?\d+)$/.exec(flag) ?? /^(--lines|--bytes)=(\+?\d+)$/.exec(flag)
+  const [name, n] = inline ? [inline[1]!, inline[2]!] : [flag, value]
+  if (inline ? options.length !== 1 : rest.length !== 0) return undefined
+  const canonical = COUNT_FLAGS.get(name)
+  if (canonical === undefined || n === undefined || !count.test(n)) return undefined
+  return [head, canonical, n]
+}
+
+/** One `sed -n` print script: `;`-joined `N[,M|$]p` line-range prints and `Nq` quits (never `w`, `e`, `r`, ...). */
+const SED_PRINT_COMMAND = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?p|\d+q)$/
+
+function sedPrintPipeArgv(options: readonly string[]): readonly [string, ...string[]] | undefined {
+  if (options.length !== 2 || options[0] !== '-n') return undefined
+  const script = options[1]!.trim()
+  const commands = script.split(';').map(c => c.trim())
+  return commands.every(c => SED_PRINT_COMMAND.test(c))
+    ? ['sed', '-n', commands.join(';')]
+    : undefined
+}
+
 function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string[]] | undefined {
   const [head, ...options] = words
+  if (head === 'head' || head === 'tail') return lineWindowPipeArgv(head, options)
+  if (head === 'sed') return sedPrintPipeArgv(options)
   if (head !== 'jq' && head !== 'rg') return undefined
   const filter = options.pop()
   const hasSeparator = options.at(-1) === '--'
@@ -379,6 +440,26 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
   }
 }
 
+/**
+ * Drop leading `cd <dir> &&` segments: a host builtin runs host-side, never in the sandbox cwd, so the `cd` is inert.
+ * Only a plain two-word `cd` (no substitution, redirection or heredoc) chained with `&&` is peeled.
+ */
+function peelLeadingCd(
+  segments: readonly Segment[],
+  operators: readonly Operator[],
+): { segments: readonly Segment[]; operators: readonly Operator[] } {
+  let n = 0
+  while (n < operators.length && operators[n] === '&&' && isPlainCd(segments[n]!)) n += 1
+  return { segments: segments.slice(n), operators: operators.slice(n) }
+}
+
+const isPlainCd = (s: Segment): boolean =>
+  s.words.length === 2 &&
+  s.words[0] === 'cd' &&
+  !s.unsafeSyntax &&
+  !s.quotedBacktick &&
+  s.heredocs.length === 0
+
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
   for (let j = from; j < s.length; j++) {
@@ -410,13 +491,14 @@ export function parseCodingSwarmCommand(
     const head = unwrapCommandPrefix(trimmed.split(/[\s|&;<>]+/))[0] ?? ''
     return builtins.has(head) ? usage(lexed.error) : { kind: 'shell', command }
   }
-  const { segments, operators } = lexed
-  const builtin = builtinHeads(segments)
+  const builtin = builtinHeads(lexed.segments)
   if (builtin === undefined) return { kind: 'shell', command }
+  const { segments, operators } = peelLeadingCd(lexed.segments, lexed.operators)
   const only = segments[0]!
   const onlyWords = unwrapCommandPrefix(only.words)
   const tail = segments[1]
   if (onlyWords[0] !== builtin || only.unsafeSyntax) return chainRefusal(builtin)
+  if (only.quotedBacktick && builtin !== 'kovo-board') return chainRefusal(builtin)
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
     if (
@@ -424,6 +506,7 @@ export function parseCodingSwarmCommand(
       operators.length !== 1 ||
       operators[0] !== '|' ||
       tail.unsafeSyntax ||
+      tail.quotedBacktick ||
       tail.heredocs.length > 0
     ) {
       return chainRefusal(builtin)

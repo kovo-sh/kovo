@@ -399,8 +399,8 @@ describe('runMinimalCodingWorker (shared by the Root session and every sub-worke
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const expected = [
-      'exit=2\nkovo-run --prove: provide the proof script',
-      "exit=2\nkovo-run: unknown or evicted explore script 'r9'",
+      'exit=2\n{\n  "confirmed": false,\n  "oracle": "bola",\n  "usageError": "provide the proof script',
+      'exit=2\n{\n  "confirmed": false,\n  "oracle": "bola",\n  "usageError": "unknown or evicted explore script \'r9\'',
       'exit=2\nkovo-run: --mode is only valid with --prove',
       'exit=2\nbash: invalid_args: "stdin" must be a string',
     ]
