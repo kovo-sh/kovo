@@ -1,10 +1,11 @@
 /**
- * Proof-script API preamble contract (Shift-Left Audit L5 #4, `LLM-FIRST-LIVE-DISCOVERY: a`).
+ * Proof-script API preamble contract (Shift-Left Audit L5 #4, `LLM-FIRST-LIVE-DISCOVERY: a`; C48 prompt diet).
  *
- * The engine-neutral Script API core (`CODING_SWARM_PROOF_API_PREAMBLE`) must never drift from the host sandbox:
- * every skeleton block compiles through the real sandbox compiler (`compileProveScript`), the advertised mint kinds
- * and boolean styles equal the host catalog sets, the core names no verdict tool, and it carries the no-module-syntax
- * and source-to-live discovery guidance. Hermetic, `$0`, well under 5s.
+ * The engine-neutral Script API core (`CODING_SWARM_PROOF_API_PREAMBLE`) stays a small static pointer into the host
+ * catalogs, never a hand-copied SDK: it fits the ~500-token budget, carries no hand-written skeleton scripts, lists
+ * exactly the `SDK_SURFACE_SPEC` members, points at the generated `kovo.d.ts` (which carries every route note the
+ * prompt no longer repeats), names no verdict tool, and keeps the no-module-syntax and source-to-live guidance.
+ * Hermetic, `$0`, well under 5s.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,63 +14,32 @@ import {
   CODING_SWARM_PROOF_API_PREAMBLE as CORE,
   codingSwarmProofApiPreamble,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
-import {
-  ALLOWED_BOOLEAN_STYLES,
-  ALLOWED_MINT_KINDS,
-} from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
+import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
-/** Skeleton code blocks: the 2-space-indented code lines under each `Skeleton <X> - ...:` header. */
-function skeletonBlocks(text: string): Map<string, string> {
-  const out = new Map<string, string>()
-  let current: string[] | null = null
-  for (const line of text.split('\n')) {
-    const header = /^Skeleton (\w+) - /.exec(line)
-    if (header) {
-      current = []
-      out.set(header[1]!, '')
-      continue
-    }
-    if (current === null) continue
-    if (!line.startsWith('  ')) {
-      current = null
-      continue
-    }
-    const code = line.trim()
-    if (code.startsWith('(')) continue // prose variant note, not code
-    current.push(code)
-    out.set([...out.keys()].at(-1)!, current.join('\n'))
-  }
-  return out
-}
+/** ~500 tokens at 4 bytes / token: the static Script API core never regrows into a hand-written SDK copy. */
+const CORE_BYTE_BUDGET = 2000
 
-/** Upper-case placeholders (`OWNER`, `ITEM_PATH`, ...) bound as string constants ahead of the skeleton body. */
-function withPlaceholders(body: string): string {
-  const placeholders = new Set(body.match(/\b[A-Z][A-Z_]*\b/g) ?? [])
-  const decls = [...placeholders].map(p => `const ${p} = '${p.toLowerCase()}'`)
-  return [...decls, body].join('\n')
-}
+describe('proof API preamble contract: a static pointer into the host catalogs', () => {
+  test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {
+    assert.ok(Buffer.byteLength(CORE) <= CORE_BYTE_BUDGET, `core ${Buffer.byteLength(CORE)} B`)
+    assert.doesNotMatch(CORE, /Skeleton|Template -|const c = kovo\.mint/)
+  })
 
-/** The `- kovo.mint(kind, opts?)` API paragraph (up to the next `- ` bullet). */
-function mintParagraph(text: string): string {
-  const start = text.indexOf('- kovo.mint(kind, opts?)')
-  assert.ok(start >= 0, 'mint API line present')
-  const end = text.indexOf('\n- ', start + 1)
-  return text.slice(start, end === -1 ? undefined : end)
-}
+  test('the member line lists exactly the SDK_SURFACE_SPEC kovo.* members', () => {
+    const line = /^- kovo members: (.+)$/m.exec(CORE)
+    assert.ok(line, 'member line present')
+    assert.deepEqual(line[1]!.split(' '), Object.keys(SDK_SURFACE_SPEC.members))
+  })
 
-const quoted = (s: string): string[] => [...s.matchAll(/'([A-Za-z_]+)'/g)].map(m => m[1]!)
-
-describe('proof API preamble contract: Script API core matches the host sandbox', () => {
-  test('every skeleton block compiles through the real sandbox compiler', () => {
-    const blocks = skeletonBlocks(CORE)
-    assert.deepEqual([...blocks.keys()], ['A', 'B', 'C', 'D'])
-    for (const [id, body] of blocks) {
-      assert.ok(body.includes('kovo.'), `skeleton ${id} calls the kovo API`)
-      assert.doesNotThrow(
-        () => compileProveScript(withPlaceholders(body), `skeleton-${id}.js`, false),
-        id,
-      )
+  test('the core points at the generated kovo.d.ts, which carries every route note and mint kind', () => {
+    assert.match(CORE, /\/kovo-shared\/kovo-sdk\/kovo\.d\.ts/)
+    const dts = renderKovoSdkDts()
+    for (const r of describeOracles()) {
+      if (r.note) assert.ok(dts.includes(r.note.split('\n')[0]!.slice(0, 60)), `${r.canonical} note`)
+      for (const d of r.dialects) for (const k of d.mintKinds) assert.ok(dts.includes(k), k)
     }
   })
 
@@ -81,23 +51,13 @@ describe('proof API preamble contract: Script API core matches the host sandbox'
     assert.throws(() => compileProveScript('export const x = 1', 'exp.js', false), SyntaxError)
   })
 
-  test('advertised mint kinds and boolean styles equal the host catalog sets', () => {
-    const para = mintParagraph(CORE)
-    const styleMatch = /style: ((?:'[a-z_]+'\|?)+)/.exec(para)
-    assert.ok(styleMatch, 'boolean style list present')
-    const styles = quoted(styleMatch[1]!)
-    assert.deepEqual(new Set(styles), new Set(ALLOWED_BOOLEAN_STYLES))
-    const kinds = quoted(para.replace(styleMatch[0], ''))
-    assert.deepEqual(new Set(kinds), new Set(ALLOWED_MINT_KINDS))
-  })
-
-  test('core carries the no-import/require and source-to-live discovery guidance (no Next.js nouns)', () => {
+  test('core carries the no-import/require, minted-value and source-to-live guidance (no Next.js nouns)', () => {
     assert.match(CORE, /BODY of an async function with kovo as a global/)
-    assert.match(CORE, /NEVER write\s+top-level import \/ export statements or require\(\)/)
-    assert.match(CORE, /every live HTTP request goes through kovo\.http \/ kovo\.get/)
+    assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
+    assert.match(CORE, /Every live HTTP request goes through kovo\.http \/ kovo\.get/)
+    assert.match(CORE, /kovo\.mint values verbatim in the target slot/)
     assert.match(CORE, /Source-to-live discovery/)
     assert.match(CORE, /advisory surface index/)
-    assert.match(CORE, /read a live API collection as a\s+credentialed persona/)
     assert.match(CORE, /<script src> bundles/)
     assert.doesNotMatch(CORE, /Server Action|lazy chunks/)
     // The no-curl rule lives once, in the bash tool schema (tool-surface.ts), never repeated in the Script API.
@@ -105,8 +65,7 @@ describe('proof API preamble contract: Script API core matches the host sandbox'
   })
 
   test('live-read discovery: the core points at explore rounds, the bash channel at kovo.get explore reads', () => {
-    assert.equal(/resolve them yourself in a script/.test(CORE), false)
-    assert.match(CORE, /resolve them with live reads in an explore round/)
+    assert.match(CORE, /in an explore round/)
     assert.match(
       codingSwarmProofApiPreamble('bash'),
       /Resolve missing live ids with kovo\.get reads in an explore/,
