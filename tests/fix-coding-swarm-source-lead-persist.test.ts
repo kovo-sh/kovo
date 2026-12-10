@@ -7,6 +7,8 @@
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
  *   - Live-adapter binding: `bindSwarmLeadPersistence` writes ONE `board_messages` row with run secrets scrubbed.
+ *   - Markup excerpts: leads quoting `<form>` / `<a>` / `<script>` are encoded as inert text at emission and persist
+ *     through the real `Store` (no `persist_failed`), while a raw-HTML `postBoardMessage` still rejects.
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
@@ -14,10 +16,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import type { RuntimeSourceLead } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -50,6 +54,33 @@ const bash = (command: string, stdin?: string): [string, unknown] => [
   'bash',
   stdin === undefined ? { command } : { command, stdin },
 ]
+
+/** A real on-disk `Store` with one run (closed + removed after the test). */
+function storeWithRun(t: TestContext): { store: Store; runId: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-source-lead-persist-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new Store(dir)
+  t.after(() => store.close())
+  const { id: projectId } = store.createProject({
+    requestId: randomUUID(),
+    name: 'Source lead persistence',
+    seeds: [STORE_ORIGIN],
+    environment: 'public',
+  })
+  const { id: runId } = store.createRun({
+    requestId: randomUUID(),
+    projectId,
+    goal: 'Persist worker source leads.',
+    sourceMode: 'public',
+    capabilityTier: 2,
+    budgetUsd: 5,
+    budgetRequests: 200,
+    maxRpsPerOrigin: 30,
+    workerConcurrency: 2,
+    workerMaxTurns: 20,
+  })
+  return { store, runId }
+}
 
 describe('coding-swarm source leads persist at emission time', () => {
   it('audit board lead + final reply reach postSourceLead before finish_scan; both survive disposal', async () => {
@@ -194,29 +225,69 @@ describe('coding-swarm source leads persist at emission time', () => {
     assert.deepEqual(refused.events, ['coding_swarm.source_lead.persist_failed'])
   })
 
+  it('leads quoting <form>/<a>/<script> excerpts persist through the real Store; raw-HTML board posts still reject', t => {
+    const { store, runId } = storeWithRun(t)
+    const bumps: string[] = []
+    const seam = {
+      storage: { event: () => {}, run: () => assert.fail('no run read') },
+      browser: null,
+      swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
+    } as unknown as V9Option7ExecutionSeam
+    const kernel = createSeamKernelPort(
+      { runId, seam, bump: name => void bumps.push(name) },
+      async () => assert.fail('no send expected'),
+      [ORIGIN],
+      [],
+    )
+    const board = new SwarmBoard(() => {})
+    const emitter = new SourceLeadEmitter({
+      rt: { kernel } as unknown as MinimalSwarmRuntime,
+      board,
+      workerId: 'w1',
+      area: 'src/views',
+      role: { kind: 'child', mode: 'audit', brief: 'read templates' },
+    })
+    const leadText =
+      'settings view renders <form action="/settings"> with no CSRF field & <a href="/x">'
+    const finalText = 'audit summary: template echoes <script>render(user)</script> unescaped'
+    assert.equal(emitter.runBoardCommand(['lead', 'src/<form>', leadText], undefined).exitCode, 0)
+    emitter.finalReply(finalText)
+    const persistFailed = bumps.filter(b => b === 'coding_swarm.source_lead.persist_failed')
+    assert.equal(persistFailed.length, 0)
+    assert.equal(bumps.filter(b => b === 'coding_swarm.source_lead.persisted').length, 2)
+    const bodies = store
+      .listBoardMessages(runId, {})
+      .filter(r => r.kind === 'lead')
+      .map(r => r.body)
+    assert.equal(bodies.length, 2)
+    const [lead, final] = bodies as [string, string]
+    assert.ok(lead.includes('-> src/&lt;form&gt;]'))
+    assert.ok(
+      lead.includes(
+        '&lt;form action=&quot;/settings&quot;&gt; with no CSRF field &amp; &lt;a href=',
+      ),
+    )
+    assert.ok(final.includes('&lt;script&gt;render(user)&lt;/script&gt;'))
+    for (const body of bodies) assert.ok(!/<\s*\/?\s*(?:form|a|script)\b/i.test(body), body)
+    assert.throws(
+      () =>
+        store.postBoardMessage(
+          store.run(runId),
+          {
+            authorHandle: 'system',
+            authorRole: 'system',
+            kind: 'lead',
+            mentions: [],
+            body: leadText,
+          },
+          [],
+        ),
+      /Board messages cannot contain raw HTML or markup/,
+    )
+  })
+
   it('the live-adapter binding persists one board_messages row with run secrets scrubbed', t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-source-lead-persist-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const store = new Store(dir)
-    t.after(() => store.close())
-    const { id: projectId } = store.createProject({
-      requestId: randomUUID(),
-      name: 'Source lead persistence',
-      seeds: [STORE_ORIGIN],
-      environment: 'public',
-    })
-    const { id: runId } = store.createRun({
-      requestId: randomUUID(),
-      projectId,
-      goal: 'Persist worker source leads.',
-      sourceMode: 'public',
-      capabilityTier: 2,
-      budgetUsd: 5,
-      budgetRequests: 200,
-      maxRpsPerOrigin: 30,
-      workerConcurrency: 2,
-      workerMaxTurns: 20,
-    })
+    const { store, runId } = storeWithRun(t)
     const synthetic = 'synthetic-canary-value-7f3a'
     const persist = bindSwarmLeadPersistence(store, store.run(runId), [
       { value: synthetic, placeholder: '[persona:a:token]' },
