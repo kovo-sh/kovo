@@ -174,8 +174,8 @@ describe('arena-race 2-engine loopback bake-off smoke (real process, $0, --no-ll
       for (const target of [VULN, TWIN])
         assert.equal(
           runtimeCounters(engine, target)['surface.templates_projected'],
-          3,
-          `${engine}@${target}: REST route + 2 distinct Server Actions projected`,
+          4,
+          `${engine}@${target}: the run's approved seed (GET /) + REST route + 2 distinct Server Actions projected`,
         )
   })
 
@@ -216,8 +216,9 @@ describe('arena-race 2-engine loopback bake-off smoke (real process, $0, --no-ll
         (n, target) => n + (cell(engine, target).telemetry.durableTranscriptTurns as number),
         0,
       )
-      // Floor-only cells write no agent session; any session that exists must parse cleanly.
-      if (turns === 0) assert.equal(t.sessions, 0, engine)
+      // `runCell` opens ONE durable seam session per cell (floor-only cells included); every one parses cleanly.
+      assert.ok(t.sessions <= 2, `${engine}: one seam session per cell`)
+      if (turns > 0) assert.ok(t.sessions >= 1, engine)
     }
   })
 

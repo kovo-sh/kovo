@@ -187,7 +187,7 @@ function scopedPersonaEntries(
  * `<personasDir>/<target>/personas.json`, then a `<target>` slice of `--personas-json`, then
  * `KOVO_WARM_FARM_META_DIR/<target>.json`, then (apps only) a shared flat `--personas-json`.
  */
-function resolveArenaPersonaEntries(
+export function resolveArenaPersonaEntries(
   target: string,
   src: ArenaPersonaSources,
 ): { readonly label: string; readonly entries: Record<string, unknown> } | null {

@@ -685,7 +685,7 @@ export function smokeCellTelemetry(
  * `--data-dir` declares this inert, unreachable loopback profile (discard port): every LLM call it serves fails closed,
  * so `llm_multi_turn_roundtrip` still fails unless `--no-llm` (which binds `disabled_no_llm`) is passed.
  */
-const NO_MODEL_PROFILE = {
+export const NO_MODEL_PROFILE = {
   name: 'experiment-smoke-no-model',
   endpoint: 'http://127.0.0.1:9/v1',
   model: 'experiment-smoke-no-model',
