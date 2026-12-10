@@ -136,6 +136,20 @@ test('5xx exemption: body_contains claims resolve injection classes through the 
     'registered class twin exempts',
   )
   assert.equal(findUnhandledServerError5xx(transcript, cite('mysql_banner'))?.exchangeId, 'ex_err')
+  // R3-05: taxonomy resolution must stay a subset of main — injection-input classes without error-based
+  // evidence (parser/smuggling, xxe, deserialization, prototype pollution) or alias-only labels never exempt.
+  for (const label of [
+    'request_smuggling',
+    'cache_poisoning',
+    'xxe',
+    'deserialization',
+    'prototype_pollution',
+    'rce',
+    'timing',
+  ]) {
+    assert.equal(collectInjectionCitedExchangeIds(cite(label)).size, 0, label)
+    assert.equal(findUnhandledServerError5xx(transcript, cite(label))?.exchangeId, 'ex_err', label)
+  }
 })
 
 function bundle(chainId: string, terminalEndpoint: string | null): V8CompositeProofBundle {

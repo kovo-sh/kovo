@@ -183,7 +183,9 @@ export function collectInjectionCitedExchangeIds(
     const isInjection =
       (c.kind === 'impact' && c.impactClass === 'injection') ||
       (c.kind === 'body_contains' &&
-        lookupVulnTaxonomy(c.vulnClass)?.owaspCategory === 'injection-input')
+        lookupVulnTaxonomy(c.vulnClass)?.owaspCategory === 'injection-input' &&
+        // Error-based families only: xxe/smuggling/deserialization/prototype-pollution 5xx are never exempt.
+        /sql|inject/i.test(c.vulnClass ?? ''))
     if (!isInjection) continue
     const rec = c as unknown as Record<string, unknown>
     for (const key of CITED_EXCHANGE_KEYS) {
