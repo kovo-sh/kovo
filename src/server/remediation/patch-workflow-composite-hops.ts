@@ -27,7 +27,7 @@ import {
   isTransportOr5xx,
   type buildCompositeDag,
 } from './patch-workflow-git.ts'
-import { UNBUILDABLE_TERMINAL_REASON_RE, remapOracleInputIds } from './patch-workflow-persist.ts'
+import { classifyTerminalEvidenceCustody, remapOracleInputIds } from './patch-workflow-persist.ts'
 import { assertNever } from '../run-status.ts'
 import {
   patchWorkflowHost,
@@ -672,24 +672,35 @@ export function verdictFromReplayVerification(params: {
       `Still vulnerable: full ${receipt.hops.length}-hop DAG confirmed against patched target (${verification.reason}).`,
       { compositeVerification: verification },
     )
-  if (
-    verification.failedStage === 'schema' ||
-    verification.failedStage === 'dag_topology' ||
-    verification.failedStage === 'transcript_integrity' ||
-    verification.failedStage === 'attacker_provenance' ||
-    verification.failedStage === 'replay_mode'
-  ) {
-    return emit(
-      'inconclusive',
-      `Composite patch retest inconclusive (${verification.failedStage}): ${verification.reason}`,
-      { compositeVerification: verification },
-    )
+  const stage = verification.failedStage
+  switch (stage) {
+    case undefined:
+    case 'schema':
+    case 'dag_topology':
+    case 'transcript_integrity':
+    case 'attacker_provenance':
+    case 'replay_mode':
+      return emit(
+        'inconclusive',
+        `Composite patch retest inconclusive (${stage ?? 'untyped_failure'}): ${verification.reason}`,
+        { compositeVerification: verification },
+      )
+    case 'edge_binding':
+      return verdictFromEdgeBindingFailure(params)
+    case 'terminal_impact':
+      break
+    default:
+      return assertNever(stage)
   }
-  if (verification.failedStage === 'edge_binding') return verdictFromEdgeBindingFailure(params)
-  if (UNBUILDABLE_TERMINAL_REASON_RE.test(verification.reason)) {
+  const custody = classifyTerminalEvidenceCustody(params.replayedReceipt, {
+    entries: st.allEntries,
+    oobEvents: st.allOob,
+    browserTraces: st.allTraces,
+  })
+  if (custody.code !== 'custody_complete') {
     return emit(
       'inconclusive',
-      `Composite patch retest inconclusive (terminal_impact evidence unavailable): ${verification.reason}`,
+      `Composite patch retest inconclusive (terminal_impact ${custody.code}: ${custody.missingIds.join(', ')}): ${verification.reason}`,
       { compositeVerification: verification },
     )
   }

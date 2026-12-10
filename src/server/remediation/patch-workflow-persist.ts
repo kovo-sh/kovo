@@ -5,7 +5,12 @@
  * Split from `patch-workflow.ts` (Council 15).
  */
 import type { Finding } from '../../domain.ts'
-import type { CompositeProofReceipt, HostTranscriptEntry } from '../composite-receipt.ts'
+import type {
+  CompositeProofReceipt,
+  HostBrowserTrace,
+  HostOobEvent,
+  HostTranscriptEntry,
+} from '../composite-receipt.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { RetestArmObservation } from '../retest-health.ts'
 import { toPortablePatchRetestProof } from './patch-workflow-git.ts'
@@ -217,8 +222,59 @@ export function persistCompositeRetestMetadata(
   }
 }
 
-export const UNBUILDABLE_TERMINAL_REASON_RE =
-  /\b(?:absent from host transcript|missing|missing_denied_control\w*|missing_pivot_control\w*|missing_v8_oracle_input|clean_denied_control\w*|no terminal exchange|browser trace|oob event|unbuildable|cannot be rebuilt|requires .* evidence)\b/i
+/**
+ * Typed custody classification of a replayed receipt's terminal evidence. The verdict branches on this code
+ * (computed from the ids the fresh host transcript actually holds), never on the verifier's English `reason`.
+ */
+export type TerminalEvidenceCustody =
+  | { code: 'custody_complete' }
+  | { code: 'terminal_exchange_absent'; missingIds: string[] }
+  | { code: 'cited_exchange_absent'; missingIds: string[] }
+  | { code: 'cited_oob_event_absent'; missingIds: string[] }
+  | { code: 'cited_browser_trace_absent'; missingIds: string[] }
+  | { code: 'terminal_probe_unanswered'; missingIds: string[] }
+
+export interface TerminalCustodyTranscript {
+  entries: readonly HostTranscriptEntry[]
+  oobEvents: readonly HostOobEvent[]
+  browserTraces: readonly HostBrowserTrace[]
+}
+
+export function classifyTerminalEvidenceCustody(
+  receipt: CompositeProofReceipt,
+  tx: TerminalCustodyTranscript,
+): TerminalEvidenceCustody {
+  const ti = receipt.terminalImpact
+  const termHop = receipt.hops.find(h => h.hopId === ti.terminalHopId)
+  if (!termHop) return { code: 'terminal_exchange_absent', missingIds: [ti.terminalHopId] }
+  const byId = new Map(tx.entries.map(e => [e.exchangeId, e]))
+  const absent = (ids: readonly string[], have: (id: string) => boolean) =>
+    [...new Set(ids)].filter(id => !have(id))
+  if (ti.terminalExchangeId && !byId.has(ti.terminalExchangeId))
+    return { code: 'terminal_exchange_absent', missingIds: [ti.terminalExchangeId] }
+  const citedEx = [
+    ...termHop.exchangeIds,
+    ...ti.preChainControlExchangeIds,
+    ...ti.postChainReadbackExchangeIds,
+  ]
+  const missingEx = absent(citedEx, id => byId.has(id))
+  if (missingEx.length) return { code: 'cited_exchange_absent', missingIds: missingEx }
+  const oobIds = new Set(tx.oobEvents.map(o => o.id))
+  const missingOob = absent(termHop.oobEventIds, id => oobIds.has(id))
+  if (missingOob.length) return { code: 'cited_oob_event_absent', missingIds: missingOob }
+  const traceIds = new Set(tx.browserTraces.map(t => t.id))
+  const missingTr = absent(termHop.browserTraceIds, id => traceIds.has(id))
+  if (missingTr.length) return { code: 'cited_browser_trace_absent', missingIds: missingTr }
+  const answered = termHop.exchangeIds.some(id => {
+    const e = byId.get(id)
+    return e !== undefined && e.step.arm !== 'control' && typeof e.step.status === 'number'
+  })
+  const hasNonExchangeTerminal =
+    termHop.oobEventIds.length > 0 || termHop.browserTraceIds.length > 0
+  if (!answered && !hasNonExchangeTerminal)
+    return { code: 'terminal_probe_unanswered', missingIds: [...termHop.exchangeIds] }
+  return { code: 'custody_complete' }
+}
 
 export function checkCompositeRetestHealth(entries: readonly HostTranscriptEntry[]): {
   healthy: boolean
