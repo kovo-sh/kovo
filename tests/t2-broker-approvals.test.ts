@@ -434,13 +434,19 @@ test('H-4: batch [benign POST /search, destructive DELETE /api/users/1] evaluate
   assert.equal(plan.targets[1]!.method, 'DELETE')
   assert.equal(plan.targets[1]!.pathAndQuery, '/api/users/1')
 
-  // 2. Execute batch under auto_review:
-  //    - POST /search takes benign_fast_path (auto-approved),
-  //    - DELETE /api/users/1 MUST still be individually evaluated and escalate to human!
+  // 2. Execute batch under auto_review. The monotone Stage 1C fast path only auto-approves safe methods
+  //    and verified read-only GraphQL, so POST /search escalates first; approving it must NOT authorize
+  //    DELETE /api/users/1 — the DELETE must still be individually evaluated and escalate to human!
   const pendingDenied = h.priv.tier3Approvals.executeApprovedBatch(h.job, batchRequests, h.grant, h.signal(), {
     stepTitle: 'H-4 mixed batch deny check',
     secrets: [],
   })
+
+  const searchCard = await waitForPendingCard(h.storage, h.runId)
+  assert.equal(searchCard.method, 'POST')
+  assert.equal(searchCard.pathAndQuery, '/search')
+  // `once` scope: no durable route lease, so the dangling-grant check below isolates the aborted batch.
+  h.storage.decideApproval(h.storage.run(h.runId), searchCard.id, 'approved', 'once')
 
   const deleteCard = await waitForPendingCard(h.storage, h.runId)
   assert.equal(deleteCard.method, 'DELETE', 'HITL card must explicitly identify the DELETE target')
@@ -537,6 +543,11 @@ test('H-4: approving DELETE in a mixed batch authorizes both items once; identic
     stepTitle: 'H-4 mixed batch approve check',
     secrets: [],
   })
+  // Monotone fast path: POST /search escalates first; approving it must not authorize the DELETE sibling.
+  const mixedSearchCard = await waitForPendingCard(mixed.storage, mixed.runId)
+  assert.equal(mixedSearchCard.method, 'POST')
+  assert.equal(mixedSearchCard.pathAndQuery, '/search')
+  mixed.storage.decideApproval(mixed.storage.run(mixed.runId), mixedSearchCard.id, 'approved')
   const mixedDeleteCard = await waitForPendingCard(mixed.storage, mixed.runId)
   assert.equal(mixedDeleteCard.method, 'DELETE')
   assert.equal(mixedDeleteCard.pathAndQuery, '/api/users/1')
