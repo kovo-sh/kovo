@@ -6,9 +6,14 @@
  *   A missing ledger is empty; an unparseable one fails fast (exit 2) and is never silently overwritten.
  * - `atomicWriteFile`: temp file in the same dir + `renameSync` (mode 600), shared by both ledgers.
  * - `fingerprintOf`: deterministic finding key (explicit `id`, else `file:symbol:class`).
- * - `recordFinding`: upsert one finding by fingerprint, preserving every other ledger field.
+ * - `recordFinding`: upsert one finding by fingerprint (explicit `fingerprint`/`id`, else `file:symbol:class`),
+ *   preserving every other ledger field; status / fixBranch transitions append to its `history`, so a reopened
+ *   P0/P1 re-enters the class-flush window.
+ * - `markAudited`: append one audited run (retention-capped) and advance `lastAuditedSha`.
+ * - `git` / `isReachable` / `jsonObject` / `intFlag`: the gate CLIs' shared git + flag primitives.
  * - `detectClassFlushAlerts`: `$0` class-flush trigger shared by bug-hunt + shift-left gate output.
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -70,24 +75,97 @@ export function fingerprintOf(f, flag = '--record-finding') {
   throw fail(`${flag}: needs a non-empty \`id\` or \`file\` + \`symbol\` + \`class\``)
 }
 
+const FINDING_FIELDS = Object.freeze([
+  'file',
+  'symbol',
+  'class',
+  'line',
+  'severity',
+  'lens',
+  'summary',
+  'fixBranch',
+])
+
+/** Upsert one finding by fingerprint; status / fixBranch transitions append to its `history`. */
 export function recordFinding({ ledgerPath, finding }) {
-  const id = fingerprintOf(finding)
+  const explicit = typeof finding.fingerprint === 'string' ? finding.fingerprint : undefined
+  const id = fingerprintOf(explicit ? { ...finding, id: explicit } : finding)
   const status = finding.status ?? 'open'
   const statuses = [...OPEN_STATUSES, ...CLOSED_STATUSES]
-  if (!statuses.includes(status)) throw fail(`status must be ${statuses.join('|')}`)
+  if (!statuses.includes(status))
+    throw fail(`--record-finding: status must be ${statuses.join('|')}`)
   const ledger = loadLedger(ledgerPath)
-  const prev = ledger.findings[id] ?? {}
-  const pick = k => finding[k] ?? prev[k] ?? null
-  const entry = { id, severity: pick('severity'), status, file: pick('file'), line: pick('line') }
-  entry.class = pick('class')
-  entry.summary = pick('summary')
-  if (pick('fixBranch')) entry.fixBranch = pick('fixBranch')
+  const prev = isObj(ledger.findings[id]) ? ledger.findings[id] : null
   const at = new Date().toISOString()
-  entry.firstSeenAt = prev.firstSeenAt ?? at
+  const entry = { id, status, history: Array.isArray(prev?.history) ? [...prev.history] : [] }
+  for (const k of FINDING_FIELDS) entry[k] = finding[k] ?? prev?.[k] ?? null
+  entry.firstSeenAt = prev?.firstSeenAt ?? at
   entry.updatedAt = at
+  const transitioned =
+    !prev || prev.status !== status || (prev.fixBranch ?? null) !== entry.fixBranch
+  if (transitioned) entry.history.push({ at, status, fixBranch: entry.fixBranch })
   ledger.findings[id] = entry
   saveLedger(ledgerPath, ledger)
-  return { action: 'RECORDED_FINDING', fingerprint: id, created: !prev.id, finding: entry }
+  return {
+    action: 'RECORDED_FINDING',
+    fingerprint: id,
+    created: !prev,
+    transitioned,
+    finding: entry,
+  }
+}
+
+/** Runs git; returns stdout, or `null` on failure when `soft` (else throws an exit-2 error). */
+export function git(repo, args, soft = false) {
+  try {
+    const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 }
+    return execFileSync('git', ['-C', repo, ...args], opts)
+  } catch (err) {
+    if (soft) return null
+    const why = String(err.stderr || err.message)
+      .split('\n')
+      .find(Boolean)
+    throw fail(`git ${args[0]} failed in ${repo}: ${why}`, 2)
+  }
+}
+
+/** `sha` names a commit that is an ancestor of `HEAD` in `repo`. */
+export function isReachable(repo, sha) {
+  if (!sha || !/^[0-9a-f]{4,64}$/i.test(sha)) return false
+  if (git(repo, ['cat-file', '-e', `${sha}^{commit}`], true) === null) return false
+  return git(repo, ['merge-base', '--is-ancestor', sha, 'HEAD'], true) !== null
+}
+
+/** Append one audited run (keeping the last `retention`) and advance `lastAuditedSha` to `sha`. */
+export function markAudited({ repo, ledgerPath, sha, summary = null, retention }) {
+  const resolved = git(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], true)?.trim()
+  if (!resolved) throw fail(`--mark-audited: cannot resolve commit ${sha}`)
+  const ledger = loadLedger(ledgerPath)
+  const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
+  if (summary) run.summary = summary
+  ledger.runs = [...ledger.runs, run].slice(-retention)
+  ledger.lastAuditedSha = resolved
+  saveLedger(ledgerPath, ledger)
+  return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, runs: ledger.runs.length }
+}
+
+/** Parse a CLI flag value that must be a JSON object (exit 1 otherwise). */
+export function jsonObject(raw, flag) {
+  let v
+  try {
+    v = JSON.parse(raw)
+  } catch (err) {
+    throw fail(`${flag}: invalid JSON (${err.message})`)
+  }
+  if (!isObj(v)) throw fail(`${flag}: expected a JSON object`)
+  return v
+}
+
+/** Parse an integer CLI flag `>= min` (exit 1 otherwise). */
+export function intFlag(raw, flag, min) {
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < min) throw fail(`${flag} must be an integer >= ${min}`)
+  return n
 }
 
 const FLUSH_SEVERITIES = Object.freeze(['P0', 'P1'])
