@@ -10,8 +10,13 @@ import { test } from 'node:test'
 import {
   isInteractiveConnectPortAllowed,
   isInteractiveTargetOrigin,
+  withInteractiveOperatorGrant,
 } from '../src/server/boundary/auth/browser-session-auth-origins.ts'
-import { evaluateInteractiveCaptureOrigin } from '../src/server/boundary/auth/browser-session-auth.ts'
+import type { InteractiveCaptureOriginPolicy } from '../src/server/boundary/auth/browser-session-auth-origins.ts'
+import {
+  classifyInteractiveCapturedOrigins,
+  evaluateInteractiveCaptureOrigin,
+} from '../src/server/boundary/auth/browser-session-auth.ts'
 import { isAssetOriginAllowed } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { EgressDeniedError, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -144,6 +149,33 @@ test('P1-5 interactive capture: local addresses + plaintext only on target origi
     scopePolicy: undefined,
   }
   assert.equal(isInteractiveConnectPortAllowed(publicPolicy, 3000, 'app.example.test'), false)
+})
+
+test('interactive capture: an operator-typed IdP hop (same host, other port) is granted and stays an IdP origin', () => {
+  const app = 'http://127.0.0.1:3000'
+  const idp = 'http://127.0.0.1:4100'
+  const policy: InteractiveCaptureOriginPolicy = { allowLocalLab: true, targetOrigins: [app], scopePolicy: undefined }
+  const verdict = (p: InteractiveCaptureOriginPolicy, raw: string) => {
+    const url = new URL(raw)
+    return evaluateInteractiveCaptureOrigin(p, url.origin, 'GET', url).allowed
+  }
+  assert.equal(verdict(policy, `${idp}/authorize`), false, 'ungranted local IdP origin is refused')
+  const granted = withInteractiveOperatorGrant(policy, idp)
+  assert.equal(verdict(granted, `${idp}/authorize`), true, 'operator navigation grants the IdP origin')
+  assert.equal(verdict(granted, 'http://127.0.0.1:6379/'), false, 'other local ports stay refused')
+  assert.deepEqual(policy.targetOrigins, [app], 'grant never mutates the base policy')
+  assert.equal(withInteractiveOperatorGrant(granted, idp), granted, 'repeat grant is idempotent')
+
+  const meta = classifyInteractiveCapturedOrigins({
+    targetOrigin: app,
+    initialAllowedOrigins: [app],
+    finalUrl: `${app}/dashboard`,
+    visitedDocOrigins: new Set([app, idp]),
+    observedRequestOrigins: new Set([idp]),
+    allowLocalLab: true,
+  })
+  assert.deepEqual(meta.capturedAppOrigins, [app])
+  assert.deepEqual(meta.capturedIdpOrigins, [idp])
 })
 
 /** First request line a loopback HTTP proxy receives (it answers every CONNECT with 403). */
