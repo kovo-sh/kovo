@@ -1,6 +1,6 @@
 /**
  * scripts/opus-diff-review.mjs reviewer routing onto remote headless pool nodes
- * (scripts/lib/opus-diff-review-remote.mjs). Real process: the actual CLI against a temp git repo, a
+ * (scripts/lib/opus-diff-review-remote.mts). Real process: the actual CLI against a temp git repo, a
  * KOVO_COMPUTE_POOL registry, and a KOVO_SSH_BIN shim that answers the pool probe and plays the remote `claude`.
  * Zero network, zero credentials: HOME is a temp dir and the env carries no ANTHROPIC_* key.
  */
@@ -16,7 +16,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'opus-diff-review.mjs')
 const odr = await import(pathToFileURL(SCRIPT).href)
 const remote = await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'opus-diff-review-remote.mjs')).href
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'opus-diff-review-remote.mts')).href
 )
 
 type Behavior = 'pass' | 'login' | 'down'

@@ -21,7 +21,7 @@
  * updateReviewQueue (lock + atomic rename + bounded history); legacy bare arrays and partial objects are
  * normalized, corrupt files are never overwritten.
  *
- * Reviewer placement (scripts/lib/opus-diff-review-remote.mjs): online remote headless `claude` pool nodes in
+ * Reviewer placement (scripts/lib/opus-diff-review-remote.mts): online remote headless `claude` pool nodes in
  * pool-scheduler headroom order over BatchMode ssh (prompt on stdin, node's own login), then local `claude` only when
  * this host shows a credential; `--local` / KOVO_OPUS_REVIEW_LOCAL=1 forces local.
  *
@@ -47,7 +47,7 @@ import {
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
-import { AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason } from './lib/opus-diff-review-remote.mjs'
+import { AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason } from './lib/opus-diff-review-remote.mts'
 import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS, renderSeamReviewerRules } from './lib/seam-rules-contract.mts'
 import { writeFileAtomic } from './sync-priorities.mjs'
 
@@ -552,7 +552,7 @@ function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
 
 /**
  * Run the reviewer: the KOVO_OPUS_REVIEW_CMD stub (`bash -c`), else each route of the run's reviewer router in order
- * (remote headless `claude` nodes, then an authenticated local `claude`; scripts/lib/opus-diff-review-remote.mjs).
+ * (remote headless `claude` nodes, then an authenticated local `claude`; scripts/lib/opus-diff-review-remote.mts).
  * A login failure (any route) or a remote transport failure fails over to the next route; when none is left the
  * shard fails closed `authMissing`. A local crash stays a plain reviewer failure.
  */
