@@ -27,7 +27,8 @@ import {
   parseStrictJsonObject,
 } from './core/scope/policy.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
-import { scanLeaseBodyForDestructiveMutation } from './approval-lease-body-scan.ts'
+import { scanLeaseBody } from './core/scope/lease-body-walk.ts'
+import type { LeaseBodyScanResult } from './core/scope/lease-body-walk.ts'
 import { LEASE_BODY_SCAN_MAX_CHARS } from './run-safety-budgets.ts'
 import { assertNever } from '../shared/run-status.ts'
 
@@ -235,6 +236,48 @@ const LEASE_JSONRPC_READ_METHOD_RE =
   /^(?:[a-z][a-z0-9_-]*[./:])?(?:get|list|read|find|fetch|query|search|describe|inspect|show|view|check|ping|health|status|version|info|echo)(?:[A-Z_].*)?$/
 const LEASE_JSONRPC_DESTRUCTIVE_METHOD_RE =
   /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
+
+const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
+  'action', 'op', 'operation', 'command', 'cmd', 'method', 'type', 'intent', 'event', 'task', 'mutation',
+])
+
+const LEASE_HIGH_RISK_BODY_KEYS = new Set([
+  'isadmin', 'is_admin', 'superadmin', 'role', 'roles', 'permission', 'permissions', 'privilege', 'privileges',
+  'grantrole', 'grant_role', 'setrole', 'set_role', 'refundamount', 'refund_amount', 'payoutamount', 'payout_amount',
+  'wiretransfer', 'wire_transfer', 'deleteaccount', 'delete_account', 'closeaccount', 'close_account',
+  'cancelsubscription', 'cancel_subscription', 'revoketoken', 'revoke_token', 'rotatekey', 'rotate_key',
+  'webhookurl', 'webhook_url',
+])
+
+const LEASE_DESTRUCTIVE_ACTION_TOKENS = new Set([
+  'delete', 'destroy', 'drop', 'purge', 'wipe', 'truncate', 'terminate', 'deactivate', 'unregister',
+  'unsubscribe', 'remove', 'cancel', 'close', 'reset', 'revoke', 'rotate', 'reissue', 'regenerate',
+  'refund', 'charge', 'payout', 'transfer', 'withdraw', 'wire', 'impersonate', 'escalate',
+  'broadcast', 'exec', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
+])
+
+function splitIdentifierTokens(value: string): string[] {
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+}
+
+function leaseBodyKeyVisitor(rawKey: string, rawVal: unknown): string | null {
+  const keyNorm = rawKey.trim().toLowerCase()
+  if (LEASE_HIGH_RISK_BODY_KEYS.has(keyNorm)) return `high-risk body key "${keyNorm}"`
+  if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(keyNorm) && typeof rawVal === 'string') {
+    if (splitIdentifierTokens(rawVal).some(t => LEASE_DESTRUCTIVE_ACTION_TOKENS.has(t))) {
+      return `destructive action value under "${keyNorm}"`
+    }
+  }
+  return null
+}
+
+/** Durable-lease body classification (R2 L01 P0-1): only `safe` is lease-eligible. */
+function scanLeaseBodyForDestructiveMutation(
+  body: string | null | undefined,
+  headers?: Record<string, string>,
+): LeaseBodyScanResult {
+  return scanLeaseBody(body, leaseHeaderLookup(headers, 'content-type'), leaseBodyKeyVisitor)
+}
 
 export type LeaseEligibilityScope = ApprovalLeaseScope | 'any'
 
@@ -553,7 +596,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
   }
   // Fail closed (R2 L01 P0-1): only a fully scanned `safe` body is lease-eligible; strict-JSON
   // rejections (`ambiguous`) and budget-exhausted walks (`unscannable`) escalate like destructive ones.
-  const bodyScan = scanLeaseBodyForDestructiveMutation(input.body ?? null, leaseHeaderLookup(input.headers, 'content-type'))
+  const bodyScan = scanLeaseBodyForDestructiveMutation(input.body ?? null, input.headers)
   switch (bodyScan.kind) {
     case 'safe':
       break

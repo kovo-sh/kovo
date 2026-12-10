@@ -5,12 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { scanLeaseBodyForDestructiveMutation } from '../src/server/approval-lease-body-scan.ts'
 import {
   computeApprovalHeadersDigest,
   evaluateLeaseEligibility,
 } from '../src/server/approval-pattern.ts'
 import { StateChangeApprovalLedger } from '../src/server/boundary/transport/approval-judge.ts'
+import { scanLeaseBody } from '../src/server/core/scope/lease-body-walk.ts'
 import { toTier3GroupGrant } from '../src/server/orchestration/run-actor-approvals.ts'
 import {
   LEASE_BODY_SCAN_MAX_DEPTH,
@@ -25,7 +25,10 @@ import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_CT = { 'content-type': 'application/json' }
-const RUN = { id: 'run-da2', scopeRevision: 3 }
+const RUN = { id: 'run-scoped-grants', scopeRevision: 3 }
+/** Test visitor: flags only the structural marker key `flagged` so the walk contract is tested in isolation. */
+const scan = (body: string, contentType = 'application/json') =>
+  scanLeaseBody(body, contentType, key => (key === 'flagged' ? 'flagged key' : null))
 
 function hostLease(body: string) {
   return evaluateLeaseEligibility({
@@ -40,50 +43,26 @@ function hostLease(body: string) {
 
 describe('R2 L01 P0-1: lease body scan fails closed', () => {
   test('safe and destructive bodies classify as before', () => {
-    assert.deepEqual(scanLeaseBodyForDestructiveMutation('{"title":"hello"}', 'application/json'), {
-      kind: 'safe',
-    })
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation('{"op":"deleteAll"}', 'application/json').kind,
-      'destructive',
-    )
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation('role=admin', 'application/x-www-form-urlencoded').kind,
-      'destructive',
-    )
-    assert.deepEqual(scanLeaseBodyForDestructiveMutation('', 'application/json'), { kind: 'safe' })
+    assert.deepEqual(scan('{"title":"hello"}'), { kind: 'safe' })
+    assert.deepEqual(scan(''), { kind: 'safe' })
+    assert.equal(scan('{"a":{"flagged":1}}').kind, 'destructive')
+    assert.equal(scan('flagged=1', 'application/x-www-form-urlencoded').kind, 'destructive')
   })
 
   test('strict-JSON rejections (duplicate / unicode-escaped keys) are ambiguous, never safe', () => {
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation('{"title":"a","title":"b"}', 'application/json').kind,
-      'ambiguous',
-    )
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation('{"\\u0072ole":"admin"}', 'application/json').kind,
-      'ambiguous',
-    )
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation('[{"a":1}', 'application/json').kind,
-      'ambiguous',
-    )
+    assert.equal(scan('{"title":"a","title":"b"}').kind, 'ambiguous')
+    assert.equal(scan('{"\\u0066lagged":1}').kind, 'ambiguous')
+    assert.equal(scan('[{"a":1}').kind, 'ambiguous')
   })
 
   test('walk-budget and depth exhaustion are unscannable, never safe', () => {
-    const wide = JSON.stringify(Array.from({ length: LEASE_BODY_SCAN_MAX_STEPS + 8 }, () => ({})))
-    assert.equal(scanLeaseBodyForDestructiveMutation(wide, 'application/json').kind, 'unscannable')
-    // A destructive key hidden past the walk budget must not be silently skipped as safe.
-    const hidden = JSON.stringify([
-      ...Array.from({ length: LEASE_BODY_SCAN_MAX_STEPS + 8 }, () => ({})),
-      { role: 'admin' },
-    ])
-    assert.notEqual(scanLeaseBodyForDestructiveMutation(hidden, 'application/json').kind, 'safe')
+    const filler = Array.from({ length: LEASE_BODY_SCAN_MAX_STEPS + 8 }, () => ({}))
+    assert.equal(scan(JSON.stringify(filler)).kind, 'unscannable')
+    // A flagged key hidden past the walk budget must not be silently skipped as safe.
+    assert.notEqual(scan(JSON.stringify([...filler, { flagged: 1 }])).kind, 'safe')
     let deep: unknown = { leaf: 1 }
     for (let i = 0; i < LEASE_BODY_SCAN_MAX_DEPTH + 4; i += 1) deep = { child: deep }
-    assert.equal(
-      scanLeaseBodyForDestructiveMutation(JSON.stringify(deep), 'application/json').kind,
-      'unscannable',
-    )
+    assert.equal(scan(JSON.stringify(deep)).kind, 'unscannable')
   })
 
   test('durable host lease refuses ambiguous/unscannable bodies and accepts a clean twin', () => {

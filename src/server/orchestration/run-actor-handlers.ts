@@ -251,7 +251,9 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           if (!human.approved) {
             throw new BrokerDenied(tier3HumanDenialMessage(options.denyLabel, human.deniedReason))
           }
-          approvedGrants.push(toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id, human.approvalId))
+          approvedGrants.push(
+            toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id, human.approvalId),
+          )
         }
       }
 
