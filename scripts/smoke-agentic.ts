@@ -12,11 +12,10 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { DatabaseSync } from 'node:sqlite'
 
 import {
   assessBusinessLogicImpact,
@@ -28,6 +27,22 @@ import {
 } from '../src/server/oracle-invariants.ts'
 import type { ActorIdentity, ImpactInput, ImpactStep } from '../src/server/oracle-invariants.ts'
 import { start as startZeroVulnTrap } from '../tests/fixtures/fp-traps/zero-vuln.ts'
+import {
+  assignmentP50Ms,
+  confirmedVulnerabilityCounts,
+  latestRunState,
+  runtimeConfirmedFindingIds,
+  spentUsd,
+  type VulnerabilityCounts,
+} from './lib/smoke-agentic-sqlite.ts'
+
+export {
+  assignmentP50Ms,
+  confirmedVulnerabilityCounts,
+  latestRunState,
+  runtimeConfirmedFindingIds,
+  spentUsd,
+} from './lib/smoke-agentic-sqlite.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -666,28 +681,6 @@ export function preservedSiteIds(card: ScorecardLike | null, baselineIds: string
   return baselineIds.filter(id => confirmed.has(id)).length
 }
 
-/**
- * Read active `runtime_confirmed` finding IDs from a `kovo.sqlite` DB (snapshot or resumed).
- * Used to attribute `claimed_without_impact` rows on `--resume-snapshot` scorecards strictly to
- * findings that were already `runtime_confirmed` at snapshot capture — never to unverified
- * post-resume claims.
- */
-export function runtimeConfirmedFindingIds(dbPath: string): Set<string> {
-  if (!existsSync(dbPath)) return new Set()
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    const rows = db.prepare(
-      "select id from findings where verification_class = 'runtime_confirmed' and superseded_by_finding_id is null",
-    ).all() as Array<{ id?: string }>
-    return new Set(rows.map(row => String(row.id ?? '')).filter(Boolean))
-  } catch {
-    return new Set()
-  } finally {
-    try { db?.close() } catch { /* best-effort */ }
-  }
-}
-
 export interface CellAccountingInput {
   kind: CellMetrics['kind']
   source: CellMetrics['source']
@@ -861,58 +854,6 @@ export function conversionOf(card: ScorecardLike | null): number | null {
   const submitted = card.funnel.specSubmitted ?? 0
   const confirmed = card.funnel.zeroLlmConfirmed ?? 0
   return submitted > 0 ? confirmed / submitted : (confirmed > 0 ? 1 : 0)
-}
-
-/** p50 of assignment wall time from worker.started/complete/failed/canceled events. */
-export function assignmentP50Ms(dbPath: string): number | null {
-  if (!existsSync(dbPath)) return null
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    const rows = db.prepare(
-      "select kind, detail, created_at from events where kind in ('worker.started','worker.complete','worker.failed','worker.canceled') order by id asc",
-    ).all() as Array<{ kind: string; detail: string; created_at: number }>
-    const started = new Map<string, number>()
-    const durations: number[] = []
-    for (const row of rows) {
-      let detail: Record<string, unknown> = {}
-      try { detail = JSON.parse(row.detail) as Record<string, unknown> } catch { detail = {} }
-      const id = typeof detail.assignmentId === 'string' ? detail.assignmentId : null
-      if (!id) continue
-      if (row.kind === 'worker.started') started.set(id, Number(row.created_at))
-      else {
-        const at = started.get(id)
-        if (at !== undefined) {
-          durations.push(Math.max(0, Number(row.created_at) - at))
-          started.delete(id)
-        }
-      }
-    }
-    if (durations.length === 0) return null
-    durations.sort((a, b) => a - b)
-    const mid = Math.floor(durations.length / 2)
-    return durations.length % 2 === 0
-      ? Math.round((durations[mid - 1]! + durations[mid]!) / 2)
-      : durations[mid]!
-  } catch {
-    return null
-  } finally {
-    try { db?.close() } catch { /* best-effort */ }
-  }
-}
-
-export function spentUsd(dbPath: string): number {
-  if (!existsSync(dbPath)) return 0
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    const row = db.prepare('select spent_usd from runs order by rowid desc limit 1').get() as { spent_usd?: number } | undefined
-    return Number(row?.spent_usd ?? 0)
-  } catch {
-    return 0
-  } finally {
-    try { db?.close() } catch { /* best-effort */ }
-  }
 }
 
 export function countCrashes(text: string): number {
@@ -1157,6 +1098,10 @@ async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMe
     return emptyCell(plan, { error: `data dir preflight failed: ${prepared.reason}` })
   }
   const logPath = join(plan.outDir, 'run.log')
+  // The out dir is fixed per cell: a previous run's card must never be scored for a run that crashed or hard-stopped.
+  for (const stale of [scorecardPath(plan.outDir, plan.app, opts.seed), metaPath(plan.outDir, plan.app, opts.seed)]) {
+    rmSync(stale, { force: true })
+  }
   const result = await spawnLogged({
     command: 'node',
     args: ['scripts/benchmark-realistic.ts', ...realisticArgs(plan, opts)],
@@ -1226,6 +1171,8 @@ async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMe
     resumedFindingIds,
   })
   const log = readLog(logPath)
+  const costUsd = card?.totalCostUsd ?? spentUsd(dbPath)
+  const error = realisticCellError(result) ?? (costUsd === null ? 'cell DB unreadable (cost not measurable)' : undefined)
   return {
     id: plan.id,
     kind: plan.kind,
@@ -1240,13 +1187,64 @@ async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMe
     floorConfirmed: accounting.floorConfirmed,
     floorPreserved: accounting.floorPreserved,
     conversion: accounting.conversion,
-    costUsd: card?.totalCostUsd ?? spentUsd(dbPath),
+    costUsd: costUsd ?? 0,
     p50AssignmentMs: assignmentP50Ms(dbPath),
     completedAssignments: meta?.assignments?.completed ?? 0,
     wallMs: meta?.durationMs ?? result.wallMs,
     crashes: countCrashes(`${log}\n${(meta?.notes ?? []).join('\n')}`),
-    ...(result.code !== 0 && !card ? { error: `harness exit ${result.code}` } : {}),
+    ...(error ? { error } : {}),
   }
+}
+
+/** A non-zero harness exit or the battery's hard stop is a cell error even when a (fresh) scorecard was written. */
+export function realisticCellError(result: { code: number | null; timedOut: boolean }): string | undefined {
+  if (result.timedOut) return `battery hard stop: harness exceeded its wall budget (exit ${result.code})`
+  return result.code !== 0 ? `harness exit ${result.code}` : undefined
+}
+
+/** Run statuses a deliberate CLI budget / deadline stop persists alongside exit 1 (any other exit 1 is a crash). */
+const BUDGET_STOP_RUN_STATUSES: ReadonlySet<string> = new Set(['budget_paused', 'stopped'])
+
+export interface TrapCellOutcome {
+  code: number | null
+  timedOut: boolean
+  dbPresent: boolean
+  /** `{ error }` when the findings DB exists but cannot be read. */
+  counts: VulnerabilityCounts | { error: string }
+  spentUsd: number | null
+  state: { status: string; phase: string } | null
+}
+
+function trapCounts(dbPath: string): TrapCellOutcome['counts'] {
+  try {
+    return confirmedVulnerabilityCounts(dbPath)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export function isTrapBudgetStop(outcome: TrapCellOutcome): boolean {
+  return outcome.timedOut || outcome.code === 143
+    || (outcome.code === 1 && outcome.state !== null && BUDGET_STOP_RUN_STATUSES.has(outcome.state.status))
+}
+
+/**
+ * Fail-closed trap-cell error: a missing or unreadable DB, a crash (including a bare exit 1 without a persisted
+ * budget-stop status), or a budget stop before investigation started. A budget stop that reached investigation
+ * is not an error: the precision claim is still measured.
+ */
+export function trapCellError(outcome: TrapCellOutcome): string | undefined {
+  if (!outcome.dbPresent) return 'trap run persisted no findings DB'
+  if ('error' in outcome.counts) return `trap ${outcome.counts.error}`
+  if (outcome.spentUsd === null) return 'trap DB unreadable (cost not measurable)'
+  const { counts, state } = outcome
+  if (isTrapBudgetStop(outcome)) {
+    const reached = counts.completedAssignments > 0 || counts.confirmed > 0
+      || (state !== null && state.phase !== 'threat_model' && state.phase !== 'phase0')
+    return reached ? undefined : `trap never reached investigation (exit ${outcome.code})`
+  }
+  if (outcome.code !== 0 && outcome.code !== 2) return `cli exit ${outcome.code} (run ${state?.status ?? 'unknown'})`
+  return undefined
 }
 
 function emptyCell(plan: CellPlan, extra: Partial<CellMetrics> = {}): CellMetrics {
@@ -1323,14 +1321,18 @@ async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMetrics
       killAfterMs: opts.trapDurationSec * 1000 + 60_000,
     })
     const dbPath = join(dataDir, 'kovo.sqlite')
-    const counts = confirmedVulnerabilityCounts(dbPath)
-    const state = latestRunState(dbPath)
+    const outcome: TrapCellOutcome = {
+      code: result.code,
+      timedOut: result.timedOut,
+      dbPresent: existsSync(dbPath),
+      counts: trapCounts(dbPath),
+      spentUsd: spentUsd(dbPath),
+      state: latestRunState(dbPath),
+    }
+    const counts = 'error' in outcome.counts ? { confirmed: 0, advisory: 0, completedAssignments: 0 } : outcome.counts
+    const state = outcome.state
+    const error = trapCellError(outcome)
     const log = readLog(logPath)
-    // A deliberate budget stop is not a crash. It is acceptable only when the run actually
-    // reached investigation; a run that never left threat_model proves nothing about precision.
-    const budgetStop = result.timedOut || result.code === 143 || result.code === 1
-    const reachedInvestigation = counts.completedAssignments > 0 || counts.confirmed > 0
-      || (state !== null && state.phase !== 'threat_model' && state.phase !== 'phase0')
     return {
       id: plan.id,
       kind: 'trap',
@@ -1345,69 +1347,17 @@ async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<CellMetrics
       floorConfirmed: 0,
       floorPreserved: null,
       conversion: null,
-      costUsd: spentUsd(dbPath),
+      costUsd: outcome.spentUsd ?? 0,
       p50AssignmentMs: assignmentP50Ms(dbPath),
       completedAssignments: counts.completedAssignments,
       wallMs: result.wallMs,
       crashes: countCrashes(log),
-      detail: `${counts.confirmed} confirmed, ${counts.advisory} advisory; run ${state?.status ?? 'unknown'}/${state?.phase ?? 'unknown'}${budgetStop ? ' (budget stop)' : ''}`,
-      ...(!existsSync(dbPath)
-        ? { error: 'trap run persisted no findings DB' }
-        : budgetStop
-          ? (reachedInvestigation ? {} : { error: `trap never reached investigation (exit ${result.code})` })
-          : result.code !== 0 && result.code !== 2
-            ? { error: `cli exit ${result.code}` }
-            : {}),
+      detail: `${counts.confirmed} confirmed, ${counts.advisory} advisory; `
+        + `run ${state?.status ?? 'unknown'}/${state?.phase ?? 'unknown'}${isTrapBudgetStop(outcome) ? ' (budget stop)' : ''}`,
+      ...(error ? { error } : {}),
     }
   } finally {
     await trap.stop()
-  }
-}
-
-export function latestRunState(dbPath: string): { status: string; phase: string } | null {
-  if (!existsSync(dbPath)) return null
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    const row = db.prepare('select status, phase from runs order by rowid desc limit 1')
-      .get() as { status?: string; phase?: string } | undefined
-    return row ? { status: String(row.status ?? 'unknown'), phase: String(row.phase ?? 'unknown') } : null
-  } catch {
-    return null
-  } finally {
-    try { db?.close() } catch { /* best-effort */ }
-  }
-}
-
-export function confirmedVulnerabilityCounts(dbPath: string): {
-  confirmed: number
-  advisory: number
-  completedAssignments: number
-} {
-  if (!existsSync(dbPath)) return { confirmed: 0, advisory: 0, completedAssignments: 0 }
-  let db: DatabaseSync | undefined
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    const confirmed = db.prepare(
-      "select count(*) as n from findings where verification_class = 'runtime_confirmed' "
-      + "and finding_kind != 'baseline_check' and superseded_by_finding_id is null",
-    ).get() as { n?: number } | undefined
-    const advisory = db.prepare(
-      "select count(*) as n from findings where verification_class != 'runtime_confirmed' "
-      + "and finding_kind != 'baseline_check' and superseded_by_finding_id is null",
-    ).get() as { n?: number } | undefined
-    const completed = db.prepare(
-      "select count(*) as n from assignments where status = 'complete'",
-    ).get() as { n?: number } | undefined
-    return {
-      confirmed: Number(confirmed?.n ?? 0),
-      advisory: Number(advisory?.n ?? 0),
-      completedAssignments: Number(completed?.n ?? 0),
-    }
-  } catch {
-    return { confirmed: 0, advisory: 0, completedAssignments: 0 }
-  } finally {
-    try { db?.close() } catch { /* best-effort */ }
   }
 }
 
@@ -1623,15 +1573,15 @@ async function runCalibration(opts: SmokeArgs): Promise<void> {
   for (const variant of variantsRaw) {
     if (!variant.label) fail('every variant needs a label')
     let cwd = variant.dir ? resolve(variant.dir) : ''
+    let worktree = ''
     if (!cwd && variant.commit) {
       cwd = join(scratch, `worktree-${variant.label.replace(/[^a-z0-9_.-]+/gi, '-')}`)
-      const add = spawnSync('git', ['worktree', 'add', '--detach', cwd, variant.commit], {
-        cwd: ROOT, encoding: 'utf8',
-      })
-      if (add.status !== 0) {
-        rows.push({ variant: variant.label, cell: 'all', error: add.stderr.trim().slice(0, 200) })
+      const addError = addCalibrationWorktree(ROOT, cwd, variant.commit)
+      if (addError) {
+        rows.push({ variant: variant.label, cell: 'all', error: addError })
         continue
       }
+      worktree = cwd
     }
     if (!cwd) cwd = ROOT
     const variantOut = join(opts.outDir, 'calibration', variant.label)
@@ -1651,6 +1601,9 @@ async function runCalibration(opts: SmokeArgs): Promise<void> {
       await runTierOne(variantOpts, report)
     } catch (error) {
       report.notes.push(error instanceof Error ? error.message : String(error))
+    } finally {
+      const removeError = worktree ? removeCalibrationWorktree(ROOT, worktree) : null
+      if (removeError) process.stderr.write(`calibration: ${removeError}\n`)
     }
     for (const cell of report.cells) {
       rows.push({
@@ -1672,6 +1625,33 @@ async function runCalibration(opts: SmokeArgs): Promise<void> {
   const csvPath = join(opts.outDir, 'calibration.csv')
   writeFileSync(csvPath, `${toCsv(rows)}\n`, { mode: 0o600 })
   process.stdout.write(`calibration CSV: ${csvPath}\n`)
+}
+
+const gitOutputError = (r: ReturnType<typeof spawnSync>): string =>
+  String(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 200)
+
+/**
+ * Check out `commit` as a detached calibration worktree at `path`, first dropping a leftover worktree from an
+ * earlier (crashed) calibration with the same label. Returns an error string, or null on success.
+ */
+export function addCalibrationWorktree(repo: string, path: string, commit: string): string | null {
+  if (existsSync(path)) {
+    const stale = removeCalibrationWorktree(repo, path)
+    if (stale) return stale
+  }
+  const add = spawnSync('git', ['worktree', 'add', '--detach', path, commit], { cwd: repo, encoding: 'utf8' })
+  return add.status === 0 ? null : gitOutputError(add)
+}
+
+/** Remove a calibration worktree and its git admin entry; returns an error string, or null once it is gone. */
+export function removeCalibrationWorktree(repo: string, path: string): string | null {
+  const remove = spawnSync('git', ['worktree', 'remove', '--force', path], { cwd: repo, encoding: 'utf8' })
+  if (remove.status !== 0) {
+    // Not (or no longer) a registered worktree: drop the directory, then prune the dangling admin entry.
+    rmSync(path, { recursive: true, force: true })
+    spawnSync('git', ['worktree', 'prune'], { cwd: repo, encoding: 'utf8' })
+  }
+  return existsSync(path) ? `calibration worktree ${path} could not be removed: ${gitOutputError(remove)}` : null
 }
 
 function emptyReport(opts: SmokeArgs, mode: 'run' | 'dry-run'): SmokeReport {
