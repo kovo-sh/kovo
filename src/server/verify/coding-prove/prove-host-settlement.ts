@@ -12,7 +12,6 @@ import {
 import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
-import type { BrowserExecVulnClass } from '../../kernel/oracles/browser-exec.ts'
 import {
   dispatchNonAuthzCustody,
   dispatchStoredComputeExprCustody,
@@ -58,7 +57,7 @@ import {
   isOobReceiptClass,
   NO_OOB_ATTESTATION,
 } from './prove-oob-custody.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { resolveOracleRoute, settledKernelClass } from './prove-oracle-routing.ts'
 import { swapHandleMap } from './prove-byte-parity.ts'
 import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
 import {
@@ -92,16 +91,28 @@ import { mintBooleanOperandsRecord, mintMathChallenge, roundMintApi } from './pr
 import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 
-/** The kernel `browser_exec` vulnClasses (exhaustive over `BrowserExecVulnClass`): no route row, own settlement. */
-const BROWSER_EXEC_ORACLES = {
-  xss_stored: true,
-  xss_reflected: true,
-  xss_dom: true,
-} as const satisfies Record<BrowserExecVulnClass, true>
+/** The kernel class domains of the compute-expr / query-differential settlements (exhaustive over the kernel types). */
+const COMPUTE_EXPR_CLASSES = { ssti: true, cmdi: true, code_eval: true } as const satisfies Record<
+  ComputeExprVulnClass,
+  true
+>
+const QUERY_DIFF_CLASSES = {
+  sqli_boolean: true,
+  sqli_error: true,
+  nosqli: true,
+} as const satisfies Record<QueryDiffVulnClass, true>
 
-/** True when `oracle` names a kernel `browser_exec` vulnClass (settled by `settleBrowserExecRound`). */
-export const isBrowserExecOracle = (oracle: string): boolean =>
-  Object.hasOwn(BROWSER_EXEC_ORACLES, oracle.trim().toLowerCase())
+/** Fail closed when neither the mode, the oracle name nor a registry mode of the route is a kernel class here. */
+const kernelClassUnresolved = (
+  input: ProofScriptInput,
+  pathTemplate: string | undefined,
+): RoundExecutionResult => ({
+  confirmed: false,
+  pathTemplate,
+  failedStage: 'kernel_class_unresolved',
+  reasonCode: 'kernel_class_unresolved',
+  hint: `oracle ${input.oracle} (mode ${input.mode ?? 'unset'}) names no kernel class this settlement evaluates`,
+})
 
 export async function settleRound(
   core: ProveHostCore,
@@ -111,15 +122,6 @@ export async function settleRound(
 ): Promise<RoundExecutionResult> {
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   const route = resolveOracleRoute(input.oracle)
-  // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
-  if (route === null && isBrowserExecOracle(input.oracle)) {
-    const host = { runId: core.runId, targetOrigin: core.targetOrigin }
-    return settleBrowserExecRound(
-      state,
-      { ...input, oracle: input.oracle.trim().toLowerCase() },
-      host,
-    )
-  }
   // Settle strictly through the untouched confirmation kernel (script return value is ignored).
   switch (route?.settlement) {
     case 'tenancy':
@@ -150,6 +152,12 @@ export async function settleRound(
       return settleProtocolState(core, state, input)
     case 'timing_dose':
       return settleTimingDose(state, input, (src, swaps) => replayExchange(core, state, src, swaps))
+    // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
+    case 'browser_exec': {
+      const host = { runId: core.runId, targetOrigin: core.targetOrigin }
+      const oracle = input.oracle.trim().toLowerCase()
+      return settleBrowserExecRound(state, { ...input, oracle }, host)
+    }
     default:
       return settleTerminalFallback(core, state, input)
   }
@@ -357,12 +365,8 @@ async function settleComputeExpr(
   usedPlaintexts: Set<string>,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const vulnClass: ComputeExprVulnClass =
-    input.mode === 'cmdi' || input.mode === 'code_eval' || input.mode === 'ssti'
-      ? input.mode
-      : input.oracle === 'cmdi' || input.oracle === 'code_eval' || input.oracle === 'ssti'
-        ? input.oracle
-        : 'ssti'
+  const vulnClass = settledKernelClass(input.oracle, input.mode, COMPUTE_EXPR_CLASSES)
+  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate)
   // `mode: 'stored'` or any `afterRead` readback: 2-step store -> render custody; otherwise same-exchange (default).
   if (input.mode === 'stored' || state.exchanges.some(e => e.roleTag === 'afterRead'))
     return settleStoredComputeExpr(core, state, pathTemplate, vulnClass, usedPlaintexts)
@@ -614,14 +618,8 @@ async function settleQueryDifferential(
   usedPlaintexts: Set<string>,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const vulnClass: QueryDiffVulnClass =
-    input.mode === 'sqli_error' || input.mode === 'nosqli' || input.mode === 'sqli_boolean'
-      ? input.mode
-      : input.oracle === 'sqli_error' ||
-          input.oracle === 'nosqli' ||
-          input.oracle === 'sqli_boolean'
-        ? input.oracle
-        : 'sqli_boolean'
+  const vulnClass = settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
+  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate)
 
   const resolved = resolveQueryDifferentialArms(
     state.booleanPairs,

@@ -172,8 +172,12 @@ async function visit(
 }
 
 const payload = (nonce: string): string => `<script>${BINDING}("${nonce}")</script>`
-const settle = (state: RoundState, oracle = 'xss_stored') =>
-  settleBrowserExecRound(state, { oracle, script: '' }, { runId: RUN_ID, targetOrigin: origin })
+const settle = (state: RoundState) =>
+  settleBrowserExecRound(
+    state,
+    { oracle: 'xss_stored', script: '' },
+    { runId: RUN_ID, targetOrigin: origin },
+  )
 
 /** Stored-XSS round: plant the minted nonce + a benign twin comment, visit both (probe / clean twin). */
 async function storedRound(opts: { readonly twinFires?: boolean; readonly forge?: boolean } = {}) {

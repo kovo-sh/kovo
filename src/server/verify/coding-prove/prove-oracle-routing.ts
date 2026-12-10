@@ -23,8 +23,6 @@ export interface ProveOracleRoute {
   readonly aliases: readonly string[]
   /** Script-mode default when the caller omits `mode` (e.g. `cross_tenant_write` -> tenancy `write`). */
   readonly defaultMode?: string
-  /** Read-only proofs share the per-route-family lease; everything else takes the write lease. */
-  readonly readOnly: boolean
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
   readonly kernelVulnClass: string
   /** One sentence on how the settlement establishes its premise, rendered beside the route in oracle catalogs. */
@@ -39,7 +37,6 @@ const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(
     settlement: spec.settlement,
     aliases: spec.aliases,
     ...(spec.defaultMode !== undefined ? { defaultMode: spec.defaultMode } : {}),
-    readOnly: spec.readOnly,
     kernelVulnClass: spec.kernelVulnClass,
     ...(spec.note !== undefined ? { note: spec.note } : {}),
     spec,
@@ -119,6 +116,21 @@ export function resolveKernelVulnClass(
   if (kernelResolves(oracle)) return oracle
   const fallback = resolveOracleRoute(oracle)?.kernelVulnClass
   return fallback !== undefined && kernelResolves(fallback) ? fallback : null
+}
+
+/**
+ * The kernel class a route settlement evaluates: the first of the script `mode`, the oracle name, then the route's
+ * registry modes (declaration order) that the settlement's kernel class `domain` admits; `null` (fail closed) when
+ * none does.
+ */
+export function settledKernelClass<C extends string>(
+  oracle: string,
+  mode: string | undefined,
+  domain: Readonly<Record<C, true>>,
+): C | null {
+  const registryModes = resolveOracleRoute(oracle)?.spec.modes.map(m => m.mode) ?? []
+  const keys = [mode, normalizeOracleName(oracle), ...registryModes]
+  return keys.find((k): k is C => k !== undefined && Object.hasOwn(domain, k)) ?? null
 }
 
 function editDistance(a: string, b: string): number {

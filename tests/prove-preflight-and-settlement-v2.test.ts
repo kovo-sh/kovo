@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createKovoScanRuntime` ->
  * `CodingProveHost` -> untouched confirmation kernel, against one 127.0.0.1 app with a vulnerable and a clean twin:
- *   - semantic preflight: `kovo.args` writes, unawaited `kovo.*` request calls and near-miss role tags reject with
- *     0 sends; dynamic scripts (computed roles, kept promises, extra labels) always pass;
+ *   - semantic preflight: `kovo.args` writes and unawaited `kovo.*` request calls reject with 0 sends; role tags are
+ *     never rejected, and dynamic scripts (computed roles, kept promises, extra labels) always pass;
  *   - `runProofScript(input, { dryRun: true })`: preflight + registry contract checklist, 0 sends;
  *   - `xss_*` oracles route to the attested `browser_exec` settlement (never a weaker single-hop one);
  *   - protocol-state settlement reads `--args` merged with `kovo.bind({ params })` through `parseProveJsonPath`
@@ -194,7 +194,7 @@ function countingHost() {
 const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
 
 describe('semantic preflight (static, 0 sends)', () => {
-  it('rejects kovo.args writes, unawaited kovo.* request calls and near-miss role tags', () => {
+  it('rejects kovo.args writes and unawaited kovo.* request calls', () => {
     for (const script of [
       `kovo.args.statePath = '/coupon/balance'`,
       `kovo.args['effect'] = 'payout'`,
@@ -215,15 +215,6 @@ describe('semantic preflight (static, 0 sends)', () => {
       assert.equal(out?.diagnostic.code, 'preflight_unawaited_call', script)
       assert.equal(out?.diagnostic.errorLine, 1, script)
     }
-    const typo = lint(
-      `await kovo.get('alice', '/p', { role: 'beforeRead' })\nawait kovo.get('alice', '/p', { role: 'afterread' })`,
-    )
-    assert.equal(typo?.diagnostic.code, 'preflight_unknown_role')
-    assert.equal(typo?.diagnostic.errorLine, 2)
-    assert.match(typo!.diagnostic.fix.join('\n'), /did you mean role: 'afterRead'\?/)
-    // Registry contract of the default mode: `file_boundary` reads `benignControl`, not `benignControll`.
-    const fb = lint(`await kovo.get('a', '/f', { role: 'benignControll' })`, 'file_boundary')
-    assert.equal(fb?.diagnostic.code, 'preflight_unknown_role')
   })
 
   it('never blocks dynamic or legitimately extra shapes (Law #3)', () => {
@@ -237,9 +228,14 @@ describe('semantic preflight (static, 0 sends)', () => {
       `const x = kovo.args.statePath\nconst copy = { ...kovo.args }\ncopy.k = 1`,
       `const kovo = { get: async () => 1, args: {} }\nkovo.args.k = 1\nkovo.get()`,
       `const opts = { role: 'afterread' }\nawait kovo.get('a', '/p', opts)`,
+      // Role tags are reasoned about by the agent + settlement, never hard-rejected by a typo heuristic.
+      `await kovo.get('alice', '/p', { role: 'beforeRead' })\nawait kovo.get('alice', '/p', { role: 'afterread' })`,
     ])
       assert.equal(lint(script), null, script)
-    // An unrouted oracle (kernel family) has no registry role contract to typo against.
+    assert.equal(
+      lint(`await kovo.get('a', '/f', { role: 'benignControll' })`, 'file_boundary'),
+      null,
+    )
     assert.equal(lint(`await kovo.get('a', '/p', { role: 'afterread' })`, 'xss_dom'), null)
   })
 
