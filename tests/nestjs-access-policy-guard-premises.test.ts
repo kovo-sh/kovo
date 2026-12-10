@@ -11,9 +11,8 @@
  * `ADMIN_*_POLICY`), a vacuous policy guard, reads, `< 2` admin siblings and explicit non-RBAC oracles.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   classifyGuardBody,
@@ -31,9 +30,6 @@ import {
   attestSiblingRolePremise,
   resolveVerifiedRolePremise,
 } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { resolveHostRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { WitnessReplayRound } from '../src/server/verify/compiler/trace-witness-plan.ts'
 
 type Files = Readonly<Record<string, string>>
 const indexOf = (files: Files): RepoSourceIndex => ({
@@ -543,70 +539,4 @@ test('attestSiblingRolePremise: qualified refs, #gql: refs, exact multi-word res
 const tmpRepos: string[] = []
 test.after(() => {
   for (const dir of tmpRepos) rmSync(dir, { recursive: true, force: true })
-})
-const repoOf = (files: Files): string => {
-  const root = mkdtempSync(join(tmpdir(), 'nest-access-policy-'))
-  tmpRepos.push(root)
-  for (const [rel, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), text)
-  }
-  return root
-}
-function roundWith(query: string): WitnessReplayRound {
-  const factLog = new HostFactLog()
-  factLog.recordExchange({
-    exchangeId: 'probe_0',
-    origin: 'http://app.test',
-    method: 'POST',
-    pathAndQuery: '/metadata',
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json' },
-    rawRequestBody: JSON.stringify({ query, variables: {} }),
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: '{"data":{}}',
-    actor: 'member',
-  })
-  return {
-    round: 0,
-    factLog,
-    mintLedger: [],
-    victimCanary: 'canary',
-    mutationCanary: null,
-    arms: { attacker_probe: 'probe_0' },
-    hops: [],
-    capabilities: [],
-    reboundEntityIds: 0,
-  }
-}
-const replayOf = (query: string) => ({ operationKey: 'POST /metadata', rounds: [roundWith(query)] })
-
-test('resolveHostRolePremises: a failed cited ref with an omitted oracle falls back to the verified premise; clean twins bind 0', () => {
-  const root = repoOf(sibFiles)
-  const refs = { handlerRef: 'WorkspaceResolver.updateWorkspace', siblingRef: 'NoSuchSibling' }
-  const UPDATE = 'mutation UpdateWorkspace { updateWorkspace(data: {}) { id } }'
-  const bound = resolveHostRolePremises(refs, { repoRoot: root }, replayOf(UPDATE), undefined)
-  assert.ok(bound.premises.length > 0, 'omitted oracle is an RBAC verdict: fallback binds')
-  assert.ok(bound.premises.every(p => p.operationKey === METADATA('updateWorkspace')))
-  // Qualified cited refs attest directly (memoized model, no per-verdict repo walk).
-  const cited = resolveHostRolePremises(
-    {
-      handlerRef: 'WorkspaceResolver.updateWorkspace',
-      siblingRef: 'WorkspaceResolver.deleteWorkspace',
-    },
-    { repoRoot: root },
-    replayOf(UPDATE),
-    'intra_tenant_rbac_bfla',
-  )
-  assert.ok(cited.premises.some(p => p.kind === 'whitebox_guard' && p.scope === 'target'))
-  // Explicit non-RBAC oracle and a read query never fall back.
-  assert.deepEqual(
-    resolveHostRolePremises(refs, { repoRoot: root }, replayOf(UPDATE), 'idor').premises,
-    [],
-  )
-  const READ = 'query GetWorkspace { getWorkspace { id } }'
-  assert.deepEqual(
-    resolveHostRolePremises(refs, { repoRoot: root }, replayOf(READ), undefined).premises,
-    [],
-  )
 })

@@ -7,46 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  ALL_VERIFY_FINDING_ORACLES,
-  executeVerifyFinding,
-} from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { renderFileReadSpec } from '../src/server/verify/rpc/prove-high-impact-handlers.ts'
-
-const ALIASES = [
-  'path_traversal',
-  'file_boundary',
-  'lfi',
-  'directory_traversal',
-  'zip_slip',
-  'archive_slip',
-]
-
-describe('verify_finding file-boundary aliases', () => {
-  for (const oracle of ALIASES) {
-    it(`${oracle} with cited exchanges rejects unknown_oracle without dialing`, async () => {
-      assert.equal(ALL_VERIFY_FINDING_ORACLES.includes(oracle), false)
-      let dials = 0
-      const out = await executeVerifyFinding(
-        { oracle, exchangeIds: ['ex-1'] },
-        {
-          factLog: new HostFactLog({ runId: 'run-file-boundary-alias' }),
-          personas: new Map(),
-          transport: async () => {
-            dials += 1
-            throw new Error('unknown oracles never dial')
-          },
-        },
-      )
-      assert.equal(dials, 0)
-      assert.equal(out.verified, false, 'an unregistered alias never verifies (0 FP)')
-      if (out.verified) return
-      assert.equal(out.failureCode, 'unknown_oracle')
-      assert.equal(out.mode, null)
-    })
-  }
-})
 
 describe('fileBoundary {{sentinelPath}} join', () => {
   const READ = '/var/lib/kovo-sentinel-ab12/secret'

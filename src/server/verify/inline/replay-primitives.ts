@@ -1,7 +1,7 @@
 /**
  * Pure, zero-heuristic live transport / recorded-exchange primitives shared by the host replay & witness choreography.
- * Leaf module: no imports, so type-only consumers (`verify/compiler/trace-witness-*`, `non-authz-*`,
- * `engine/tools/verify-finding-host-claim.ts`) can depend on the wire seam without pulling in
+ * Leaf module: no imports, so type-only consumers (`verify/compiler/trace-witness-*`, `non-authz-*`) can depend on
+ * the wire seam without pulling in
  * `verify-auto-choreograph.ts`.
  */
 

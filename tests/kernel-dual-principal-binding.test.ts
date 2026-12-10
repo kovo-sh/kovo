@@ -24,8 +24,6 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   VERIFY_NONCE_HEADER,
   VERIFY_RPC_HEADER,
@@ -619,26 +617,6 @@ test('existing K4 consented-invite & tenancy pre-anchor membership-grant corpus 
   })
   assert.equal(tcRes.confirmed, false)
   assert.equal(tcRes.rejectedBy, 'intervening_share_or_grant')
-})
-
-test('dual-binding aliases are not verify_finding oracles: cited exchanges reject unknown_oracle', async () => {
-  for (const oracle of ['dual_principal_binding', 'invite-hijack', 'oauth_state_swap']) {
-    let dials = 0
-    const out = await executeVerifyFinding(
-      { oracle, exchangeIds: ['ex-1'] },
-      {
-        factLog: new HostFactLog({ runId: 'run-dual-binding-alias' }),
-        personas: new Map(),
-        transport: async () => {
-          dials += 1
-          throw new Error('unknown oracles never dial')
-        },
-      },
-    )
-    assert.equal(dials, 0, oracle)
-    assert.equal(out.verified, false, oracle)
-    if (!out.verified) assert.equal(out.failureCode, 'unknown_oracle', oracle)
-  }
 })
 
 function rpcCall(

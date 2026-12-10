@@ -27,13 +27,8 @@ import {
   routerSiblingPremiseEligible,
   slotResolvedRouteKey,
 } from '../src/server/discovery/audit/sibling-premise-eligibility.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { resolveHostRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { WitnessReplayRound } from '../src/server/verify/compiler/trace-witness-plan.ts'
 import { replayTraceWithHostCanaries } from '../src/server/verify/compiler/trace-witness-replayer.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import {
@@ -190,109 +185,6 @@ test('Go struct-field premise binds a non-digit concrete probe key end to end', 
     ),
     undefined,
   )
-})
-
-// ---- 3. Ineligible sibling premise never shadows the operation's own premise ---------------------------------------
-
-const TEAM_FILES: Files = {
-  'pkg/api/api.go': [
-    'package api',
-    'func (hs *HTTPServer) registerRoutes(r Router) {',
-    '\treqManager := mw.ReqOrgManager',
-    '\treqOwner := mw.ReqOrgOwner',
-    '\tr.Group("/api/teams", func(t RouteRegister) {',
-    '\t\tt.Post("/:teamId/members", reqManager, wrap(hs.AddTeamMember))',
-    '\t\tt.Delete("/:teamId", reqOwner, wrap(hs.DeleteTeam))',
-    '\t})',
-    '}',
-  ].join('\n'),
-  'pkg/api/team.go': [
-    'package api',
-    'func (hs *HTTPServer) AddTeamMember(c *Ctx) Response {',
-    '\ths.store.AddMember(c.ParamsInt(":teamId"))',
-    '\treturn JSON(200, nil)',
-    '}',
-    'func (hs *HTTPServer) DeleteTeam(c *Ctx) Response {',
-    '\ths.store.DeleteTeam(c.ParamsInt(":teamId"))',
-    '\treturn JSON(200, nil)',
-    '}',
-  ].join('\n'),
-}
-
-function probeRound(method: string, path: string): WitnessReplayRound {
-  const factLog = new HostFactLog()
-  factLog.recordExchange({
-    exchangeId: 'probe_0',
-    origin: 'http://app.test',
-    method,
-    pathAndQuery: path,
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json' },
-    rawRequestBody: method === 'GET' ? null : '{"userId":"u_member_5521"}',
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: '{}',
-    actor: 'org_member',
-  })
-  return {
-    round: 0,
-    factLog,
-    mintLedger: [],
-    victimCanary: 'canary',
-    mutationCanary: null,
-    arms: { attacker_probe: 'probe_0' },
-    hops: [],
-    capabilities: [],
-    reboundEntityIds: 0,
-  }
-}
-const teamReplay = (path: string) => ({
-  operationKey: 'POST /api/teams/:teamId/members',
-  attackerPersona: 'org_member',
-  rounds: [probeRound('POST', path)],
-})
-const TEAM_REFS = { handlerRef: 'AddTeamMember', siblingRef: 'DeleteTeam' }
-
-test('ineligible router sibling guard (short subject) falls back to the operation-own premise', () => {
-  const root = repoOf(TEAM_FILES)
-  try {
-    const att = attestSiblingRolePremise(root, TEAM_REFS.handlerRef, TEAM_REFS.siblingRef, {
-      operationKey: 'POST /api/teams/:id/members',
-    })
-    assert.ok(
-      att.attested && att.premise.kind === 'whitebox_guard' && att.premise.scope === 'sibling',
-      JSON.stringify(att),
-    )
-    const short = resolveHostRolePremises(
-      TEAM_REFS,
-      { repoRoot: root },
-      teamReplay('/api/teams/7/members'),
-      'intra_tenant_rbac_bfla',
-    )
-    assert.equal(short.routerSiblingGuard, undefined)
-    const own = short.premises.find(p => p.kind === 'whitebox_guard')
-    assert.ok(own, JSON.stringify(short.premises))
-    assert.equal(own.requiredRole, 'manager')
-    assert.equal(own.operationKey, 'POST /api/teams/:id/members')
-    // Eligible twin: a non-self subject with entropy keeps the router sibling guard (the kernel re-validates it).
-    const ok = resolveHostRolePremises(
-      TEAM_REFS,
-      { repoRoot: root },
-      teamReplay('/api/teams/48213/members'),
-      'intra_tenant_rbac_bfla',
-    )
-    assert.equal(ok.routerSiblingGuard?.requiredRole, 'owner')
-    assert.deepEqual(ok.premises, [])
-    // Non-RBAC oracle never falls back (0 FP).
-    const idor = resolveHostRolePremises(
-      TEAM_REFS,
-      { repoRoot: root },
-      teamReplay('/api/teams/7/members'),
-      'idor',
-    )
-    assert.deepEqual(idor.premises, [])
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
 })
 
 test('router sibling eligibility mirrors the kernel structural rules (read, role tier, subject entropy, self)', () => {

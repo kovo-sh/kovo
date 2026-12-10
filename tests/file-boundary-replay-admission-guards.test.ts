@@ -18,74 +18,11 @@ import {
   toBrokerDenied,
 } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { CompileVariantResult } from '../src/server/protocol/request-compiler.ts'
 import { transmit, type RoundCtx } from '../src/server/verify/compiler/trace-witness-round-io.ts'
-import type { LiveChoreographTransport } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'
 const RAW_PATH = '/static/../../var/secret'
-
-function countingTransport(): { transport: LiveChoreographTransport; calls: () => number } {
-  let n = 0
-  return {
-    transport: async () => {
-      n += 1
-      return { exchangeId: `x${n}`, status: 200, headers: {}, bodyText: '{}' }
-    },
-    calls: () => n,
-  }
-}
-
-function logWith(paths: readonly string[]): { log: HostFactLog; ids: string[] } {
-  const log = new HostFactLog()
-  const ids = paths.map((pathAndQuery, i) => {
-    const exchangeId = `fx-${i}`
-    log.recordExchange({
-      exchangeId,
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery,
-      status: 200,
-      requestHeaders: {},
-      rawRequestBody: null,
-      responseHeaders: {},
-      rawResponseBody: '{}',
-      actor: 'org_a_owner',
-    })
-    return exchangeId
-  })
-  return { log, ids }
-}
-
-test('Mode A citing a raw-wire exchange fails closed with raw_wire_replay_unsupported (zero dials)', async () => {
-  for (const raw of [RAW_PATH, '/static/..%2f..%2fvar/secret']) {
-    const { log, ids } = logWith(['/api/tasks/1', raw])
-    const { transport, calls } = countingTransport()
-    const out = await executeVerifyFinding(
-      { exchangeIds: ids },
-      { factLog: log, personas: new Map(), transport },
-    )
-    assert.equal(calls(), 0, raw)
-    assert.ok(
-      !out.verified && out.failureCode === 'raw_wire_replay_unsupported',
-      JSON.stringify(out),
-    )
-    assert.equal(out.mode, 'A')
-    assert.match(out.verified ? '' : (out.nextHint ?? ''), /fileBoundary/)
-  }
-  // Clean twin: an ordinary canonical path is never misclassified as raw wire.
-  const { log, ids } = logWith(['/api/tasks/1'])
-  const clean = await executeVerifyFinding(
-    { exchangeIds: ids },
-    { factLog: log, personas: new Map(), transport: countingTransport().transport },
-  )
-  assert.ok(
-    clean.verified || clean.failureCode !== 'raw_wire_replay_unsupported',
-    JSON.stringify(clean),
-  )
-})
 
 test('admissionDenialCode separates admission/policy denials from network failures', () => {
   assert.equal(admissionDenialCode(new BrokerDenied('nope', 'malformed_path')), 'malformed_path')

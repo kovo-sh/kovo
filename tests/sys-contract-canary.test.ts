@@ -148,26 +148,8 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
-import {
-  ALL_VERIFY_FINDING_ORACLES,
-  type LiveVerifyFindingDeps,
-} from '../src/server/engine/tools/verify-finding.ts'
 import { PROMOTE_CAPABILITY_RPC_OP, UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { NON_AUTHZ_PROVE_SDK_METHODS, UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
-import { NON_AUTHZ_ORACLE_FAMILY, NON_AUTHZ_ORACLE_IDS } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
-import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import {
-  BOOLEAN_DIFF_EXAMPLE_ARGS,
-  BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-  INJECTION_EXAMPLE_ARGS,
-  INJECTION_SCRIPT_EXAMPLE,
-} from '../src/server/verify/inline/differential-arg-shaping.ts'
-import {
-  canonicalArmRequest,
-  validateBooleanDiffArgs,
-  validateInjectionArgs,
-} from '../src/server/verify/inline/prove-arg-schemas.ts'
-import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
+import { UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -1841,14 +1823,6 @@ test('Check 9: armOnlyPrincipalIdsOf partitions arm-only principals', () => {
   assert.deepEqual(armOnlyPrincipalIdsOf(principals, allowedPrincipalIds), ['org_a_owner'])
 })
 
-test('Check 10: C17 — verify_finding dispatches every core oracle family', () => {
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('tenancy_canary'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('intra_tenant_rbac_bfla'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssti'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('sqli_boolean'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssrf'))
-})
-
 test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {
   const declared = OPTION7_PI_TOOLS.map(t => t.name)
   const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
@@ -1891,48 +1865,6 @@ test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plai
   }
 })
 
-test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host strict prove arg schemas never drift', () => {
-  const declared = new Set<string>([...UNIVERSAL_PROVE_SDK_METHODS, ...NON_AUTHZ_PROVE_SDK_METHODS])
-  // The recovery hint verify_finding returns for a non-AuthZ oracle rejection (`verifyNonAuthzFinding` nextHint).
-  const nonAuthzHint = (oracle: string): string => nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
-  for (const oracle of NON_AUTHZ_ORACLE_IDS) {
-    const hint = nonAuthzHint(oracle)
-    assert.ok(hint && hint.length <= 320, `${oracle}: class hint exists and fits the 320-char tool bound`)
-    for (const authz of ['prove_access_boundary', 'ctx.prove.isolation']) assert.equal(hint.includes(authz), false, `${oracle} never teaches ${authz}`)
-    for (const m of hint.matchAll(/ctx\.prove\.([A-Za-z_]\w*)/g)) assert.ok(declared.has(m[1]!), `${oracle}: ctx.prove.${m[1]} is a declared SDK method`)
-  }
-  assert.ok(nonAuthzHint('sqli_boolean').includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
-  // The documented example must be accepted verbatim by the host's strict schema + arm identity parity.
-  const shaped = validateBooleanDiffArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
-  assert.equal(shaped.ok, true, `documented booleanDiff example validates: ${shaped.ok ? '' : shaped.message}`)
-  if (!shaped.ok) return
-  const canonicalArms: Record<string, Record<string, unknown>> = {
-    control: canonicalArmRequest(shaped.canonical.control),
-    variant: canonicalArmRequest(shaped.canonical.variant),
-    ...(shaped.canonical.baseline ? { baseline: canonicalArmRequest(shaped.canonical.baseline) } : {}),
-  }
-  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', canonicalArms[k])
-  const parity = checkArmIdentityParity('http://127.0.0.1:9', arm('control'), arm('variant'))
-  assert.equal(parity.ok, true, 'example arms share origin/method/path/persona and differ in one JSON leaf')
-  for (const k of ['baseline', 'control', 'variant']) {
-    assert.equal(arm(k).method, 'POST')
-    assert.equal(arm(k).persona, BOOLEAN_DIFF_EXAMPLE_ARGS.persona)
-    assert.ok(String(arm(k).body).includes('{{bool'), `${k} carries a host boolean placeholder in its JSON body`)
-  }
-  // compute_expr: every class hint teaches the exact ctx.prove.injection example, which the host executor accepts verbatim.
-  for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
-    assert.ok(nonAuthzHint(oracle).includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
-  }
-  const injection = validateInjectionArgs({ ...INJECTION_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
-  assert.equal(injection.ok, true, `documented injection example validates: ${injection.ok ? '' : injection.message}`)
-  if (!injection.ok) return
-  const control = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.control))
-  const probe = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.probe))
-  assert.equal(checkArmIdentityParity('http://127.0.0.1:9', control, probe).ok, true, 'example arms differ in one query slot')
-  assert.equal(probe.persona, INJECTION_EXAMPLE_ARGS.persona)
-  assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')
-})
-
 test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async () => {
   const PROVE_RPC_OPS = ['prove.accessBoundary', 'prove.isolation', 'prove.persistedMutation', 'prove.mutation', 'prove.headerContract',
     'prove.revocation', 'prove.conservation', 'prove.differential', 'prove.oob', 'prove.race', 'prove.injection', 'prove.signedUrlMint',
@@ -1955,13 +1887,4 @@ test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async 
   } finally {
     await rpc.close()
   }
-})
-
-type RequiredKeysOf<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
-
-test('Check 18: C32 seam audit — live verify_finding premise deps', () => {
-  // Compile-time seam pin (`satisfies LiveVerifyFindingDeps` in live-adapters): the live seam MUST forward the run's
-  // LiveRoleDenialLedger, projected CAM guard anchors and trace counter sink (optional only on the isolated deps).
-  const liveRequired: readonly RequiredKeysOf<LiveVerifyFindingDeps>[] = ['liveRoleDenialLedger', 'camGuardAnchors', 'count']
-  assert.equal(liveRequired.length, 3)
 })

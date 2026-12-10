@@ -16,12 +16,7 @@ import { RequestBroker, type Grant } from '../src/server/boundary/transport/brok
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import { verifyNonAuthzFinding } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
-import {
-  queryDifferentialCustodyFromFacts,
-  queryDifferentialCustodyHint,
-} from '../src/server/verify/compiler/query-differential-host-custody.ts'
+import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import {
   booleanParityDefectHint,
   normalizeBooleanDiffArgs,
@@ -32,7 +27,6 @@ import {
   stripTrailingSqlComment,
 } from '../src/server/verify/inline/boolean-diff-base-inference.ts'
 import { rejectDifferential } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import { BOOLEAN_DIFF_SCRIPT_EXAMPLE } from '../src/server/verify/inline/differential-arg-shaping.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { ProveHandlerHost } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
@@ -292,24 +286,6 @@ const makeStubHost = (runId: string): ProveHandlerHost => ({
   scrubRecord: v => v,
 })
 
-const recordFilterEx = (log: HostFactLog, exchangeId: string) =>
-  log.recordExchange({
-    exchangeId,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: FILTER_ROUTE,
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json' },
-    rawRequestBody: JSON.stringify(body('status')),
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: JSON.stringify(ROWS),
-    actor: 'p_member',
-  })
-
-const assertTokens = (text: string, tokens: readonly string[]) => {
-  for (const tok of tokens) assert.ok(text.includes(tok), `missing ${tok}`)
-}
-
 describe('W9-A host base / delimiter inference (S1, S2, S4, S5, S6)', () => {
   test('S1: combinator glue before placeholders canonicalizes safely and rejects multi-clause/conflicts', () => {
     expectStyle(inferDelimiterStyle("status' AND ", 'status'), 'status', 'single_quote')
@@ -520,43 +496,6 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
     } finally {
       void disposeRunScope(runId)
     }
-  })
-
-  test('Modes A/B/C custody hints & the query_differential family hint teach Mode D ONLY template + slot within bounds', async () => {
-    const log = new HostFactLog({ runId: 'run-w9-hints' })
-    recordFilterEx(log, 'ex-1')
-    const sqliBool = await verifyNonAuthzFinding({
-      oracle: 'sqli_boolean',
-      factLog: log,
-      exchangeIds: ['ex-1'],
-    })
-    assert.equal(sqliBool.verified, false)
-    if (!sqliBool.verified) {
-      assertTokens(sqliBool.nextHint, [
-        'OMIT exchangeIds/scriptRunId/reproducer',
-        'Mode D ONLY verify_finding({ oracle: "sqli_boolean", script })',
-        "slot: 'body.items.0.<f>'",
-        BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-      ])
-      assert.equal(sqliBool.nextHint.includes('attribute_key'), false)
-    }
-    assertTokens(queryDifferentialCustodyHint('sqli_error', 'host_boolean_pair_custody_missing'), [
-      'OMIT exchangeIds/scriptRunId/reproducer',
-      '"sqli_boolean"',
-      "slot: 'body.items.0.<f>'",
-      BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-      'ctx.prove.timingDiff',
-      'ctx.prove.injection',
-    ])
-    const fam = nonAuthzFamilyScriptHint('query_differential', 'sqli_boolean')
-    assert.ok(fam.length <= 320, `${fam.length} chars > 320`)
-    assertTokens(fam, [
-      BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-      '{template:',
-      "slot:'body.f'",
-      'non-owner persona',
-      'title',
-    ])
   })
 })
 

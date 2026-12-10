@@ -5,8 +5,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { normalizeBooleanDiffArgs } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 
 const ALIASES: ReadonlyArray<readonly [string, 'sqli_boolean' | 'nosqli']> = [
@@ -22,30 +20,6 @@ const ALIASES: ReadonlyArray<readonly [string, 'sqli_boolean' | 'nosqli']> = [
 const NON_FAMILY = ['ssti', 'xss_reflected', 'intra_tenant_rbac_bfla', 'injection', '']
 
 describe('query-diff alias routing', () => {
-  it('verify_finding resolves aliases instead of rejecting unknown_oracle', async () => {
-    const deps = () => ({
-      factLog: new HostFactLog({ runId: 'run-qd-alias' }),
-      personas: new Map(),
-      transport: {} as never,
-    })
-    for (const [raw] of ALIASES) {
-      const out = await executeVerifyFinding(
-        { oracle: raw, exchangeIds: ['ex-1'] },
-        deps() as never,
-      )
-      assert.equal(out.verified, false, raw)
-      if (out.verified) continue
-      assert.notEqual(out.failureCode, 'unknown_oracle', raw)
-      assert.equal(out.failureCode, 'trace_not_found', raw)
-    }
-    const bogus = await executeVerifyFinding(
-      { oracle: 'bogus_class', exchangeIds: ['ex-1'] },
-      deps() as never,
-    )
-    assert.equal(bogus.verified, false)
-    if (!bogus.verified) assert.equal(bogus.failureCode, 'unknown_oracle')
-  })
-
   it('boolean-arm normalizer demands a host pair for every alias (never a silent passthrough)', () => {
     const route = (ref: string) => `/api/records?ref=${ref}`
     const arms = { control: route('10%20AND%201%3D1'), variant: route('10') }

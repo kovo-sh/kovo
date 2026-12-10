@@ -15,11 +15,6 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  credentialFingerprint,
-  pickFieldScopePersonas,
-} from '../src/server/engine/tools/verify-finding-arms.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
 import {
@@ -293,43 +288,6 @@ async function record(
 }
 
 const JSON_HDRS = { 'content-type': 'application/json' }
-
-test('step_up_bypass tRPC envelope: factor under `json` is removed in-envelope; vuln confirms, enforced twin rejects', async t => {
-  for (const mode of ['vuln', 'enforced'] as const) {
-    const origin = await startApp(t, mode)
-    const personas = makePersonas(origin)
-    const transport = makeTransport()
-    const factLog = new HostFactLog()
-    const input = encodeURIComponent(JSON.stringify({ json: null }))
-    const rb = await record(factLog, transport, {
-      origin,
-      persona: 'org_a_member',
-      method: 'GET',
-      path: `/api/trpc/account.security?input=${input}`,
-    })
-    const probe = await record(factLog, transport, {
-      origin,
-      persona: 'org_a_member',
-      method: 'POST',
-      path: '/api/trpc/account.disableMfa',
-      headers: JSON_HDRS,
-      body: JSON.stringify({ json: { totpCode: VALID_TOTP, reason: 'lost device' } }),
-    })
-    assert.equal(probe.status, 200)
-    // Re-arm MFA before host choreography (a fresh verification attempt).
-    await fetch(`${origin}/__reset/mfa`, { method: 'POST' })
-    const out = await executeVerifyFinding(
-      {
-        oracle: 'step_up_bypass',
-        exchangeIds: [rb.exchangeId, probe.exchangeId],
-        factorField: 'totpCode',
-        statePath: 'mfaEnabled',
-      },
-      { factLog, personas, transport },
-    )
-    assert.equal(out.verified, mode === 'vuln', `${mode}: ${JSON.stringify(out)}`)
-  }
-})
 
 test('shapeStepUpProbeVariants resolves tRPC/batch/GraphQL envelopes and fails closed on unshapeable paths', () => {
   const fact = (body: unknown) =>
@@ -608,74 +566,4 @@ test('capability_unbound: uncited attacker-minted x-api-key exchange is promoted
     transport,
   })
   assert.ok(!rejected.ok && rejected.failureCode === 'capability_unbound', JSON.stringify(rejected))
-})
-
-test('credential fingerprints stay distinct for shared-password and browser-session personas', () => {
-  const base = { originAllowlist: [], canaryMarkers: [], authKind: 'bearer', headerName: null }
-  const personas = new Map<string, ResolvedPersona>([
-    [
-      'alice',
-      {
-        ...base,
-        id: 'p_alice',
-        handle: 'alice',
-        roleLabel: 'member',
-        secret: 'Passw0rd!',
-      } as never,
-    ],
-    [
-      'bob',
-      { ...base, id: 'p_bob', handle: 'bob', roleLabel: 'member', secret: 'Passw0rd!' } as never,
-    ],
-    [
-      'br1',
-      {
-        ...base,
-        id: 'p_br1',
-        handle: 'br1',
-        roleLabel: 'member',
-        secret: 'browser_session',
-      } as never,
-    ],
-    [
-      'br2',
-      {
-        ...base,
-        id: 'p_br2',
-        handle: 'br2',
-        roleLabel: 'member',
-        secret: 'browser_session',
-      } as never,
-    ],
-    [
-      'sess',
-      {
-        ...base,
-        id: 'p_sess',
-        handle: 'sess',
-        roleLabel: 'member',
-        secret: 'browser_session',
-        session: { headerType: 'cookie', value: 'sid=abc123', adapterUsed: 'test' },
-      } as never,
-    ],
-  ])
-  const fp = (p: string | null) => credentialFingerprint(p, personas)
-  assert.notEqual(fp('alice'), fp('bob'), 'shared seeded password never collides')
-  assert.notEqual(fp('br1'), fp('br2'), "shared 'browser_session' placeholder never collides")
-  assert.equal(fp('sess'), credentialFingerprint('sess', personas), 'stable per persona')
-  assert.notEqual(fp('sess'), fp('br1'))
-  assert.equal(fp(null), null)
-  assert.equal(fp('anon'), null)
-})
-
-test('field-scope personas: low = alternate-read actor, privileged = most privileged same-tenant non-low persona', () => {
-  const personas = makePersonas('http://127.0.0.1:1')
-  assert.deepEqual(pickFieldScopePersonas('org_a_member', 'org_a_member', personas), {
-    privActor: 'org_a_owner',
-    lowActor: 'org_a_member',
-  })
-  assert.deepEqual(pickFieldScopePersonas('org_b_owner', 'org_a_member', personas), {
-    privActor: 'org_a_owner',
-    lowActor: 'org_a_member',
-  })
 })

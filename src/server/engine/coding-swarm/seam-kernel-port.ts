@@ -1,7 +1,7 @@
 /**
  * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost` /
  * kernel confirmation settles ONCE and persists directly through the run's `FindingSink`
- * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles through `verifyFinding`:
+ * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles it:
  *
  *   - `prove`          -> the shared single-hop primitive (`settleSingleHopProve`, hosted runtime parity) over the seam
  *                         fact log and the port's bound confirmation kernel; a kernel confirmation persists as a
@@ -23,14 +23,14 @@
  *                         durable board (`swarmRuntime.persistSwarmLead`) at emission time; a seam without a swarm
  *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
- *                         capsule `verify_finding` writes): the lead tap's `premise_gap` admission replays it.
+ *                         secret-free capsule): the lead tap's `premise_gap` admission replays it.
  *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event.
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
- *                         reaches `verifyFinding` / the `FindingSink`.
+ *                         reaches the `FindingSink`.
  *   - Round custody   -> the prove host's origin quiesce port is the run broker's (`seam.v9ProveRoundBroker`, C47-MWPI
  *                         W1-S3a): a proof round's first hop on an origin acquires its `EXCLUSIVE_PROVE` lease, every
  *                         hop carrying the round's `leaseToken` re-enters it on the broker (`workerId` + token), and
@@ -50,7 +50,6 @@ import type {
   RuntimeSourceLead,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  CANONICAL_PROVE_ORACLES,
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
@@ -84,7 +83,6 @@ import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold, V9WsQuiesce } from '../live-egress.ts'
 import { brokerSessionHandle } from '../live-wire-body.ts'
-import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
@@ -160,37 +158,20 @@ export interface SeamKernelState {
   bump(name: string, delta?: number): void
 }
 
-const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
-
 /**
- * The `verify_finding` family id for an engine-facing prove oracle name (the lead tap keys on it). `listOracles()`
- * advertises the prove-route canonicals (`cross_tenant_read`, ...), which `verify_finding` does not know: resolve
- * through the shared route table (the route's own names first, then a sibling route with the same settlement + kernel
- * vulnClass). An unroutable name passes through unchanged.
+ * The lead-tap family of an engine-facing prove oracle name: its registered route canonical (`ORACLE_SPEC_REGISTRY`
+ * via `resolveOracleRoute`, so an alias such as `tenancy_canary` keys the same family as `cross_tenant_read`). A name
+ * the registry does not route (a kernel v8 family id) passes through unchanged.
  */
-function verifyFindingOracleOf(oracle: string): string {
+function routeFamilyOf(oracle: string): string {
   const given = oracle.trim()
-  if (VERIFY_FINDING_ORACLES.has(given)) return given
-  const route = resolveOracleRoute(given)
-  if (!route) return given
-  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
-    r =>
-      r !== null &&
-      r !== route &&
-      r.settlement === route.settlement &&
-      r.kernelVulnClass === route.kernelVulnClass,
-  )
-  for (const r of [route, ...siblings]) {
-    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
-    if (hit) return hit
-  }
-  return given
+  return resolveOracleRoute(given)?.canonical ?? given
 }
 
 /**
  * A route alias the catalog also settles as its own dialect mode (the `protocol_state` sub-oracles, `sqli_error`,
  * `open_redirect`, ...): a distinct settlement, never a synonym, so it keys its own lead instead of collapsing onto
- * whichever sibling alias `verifyFindingOracleOf` meets first. `null` when neither name is such an alias.
+ * its route canonical. `null` when neither name is such an alias.
  */
 function settledSubOracleOf(names: readonly (string | null)[]): string | null {
   for (const raw of names) {
@@ -201,15 +182,14 @@ function settledSubOracleOf(names: readonly (string | null)[]): string | null {
   return null
 }
 
-/** The `verify_finding` family of a rejected proof round (known mode, then settled sub-oracle, then route oracle). */
+/** The lead-tap family of a rejected proof round (settled sub-oracle, then the route canonical). */
 export function rejectionFamilyOf(r: CodingProveRejection): string {
-  if (r.mode && VERIFY_FINDING_ORACLES.has(r.mode)) return r.mode
-  return settledSubOracleOf([r.mode, r.oracle]) ?? verifyFindingOracleOf(r.oracle)
+  return settledSubOracleOf([r.mode, r.oracle]) ?? routeFamilyOf(r.oracle)
 }
 
 /**
  * The run's KIS store as the prove host's kernel-snapshot tap: each host RBAC kernel evaluation persists the same
- * secret-free capsule `verify_finding` writes (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
+ * secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
  */
 function seamKernelSnapshotPort(st: SeamKernelState): ProveKernelSnapshotPort {
   const personas = st.seam.swarmRuntime?.personas
@@ -291,7 +271,7 @@ function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
 
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
- * stream `verifyFinding` feeds), so run forensics / recall / coverage readers see every prove-host and single-hop
+ * secret-free stream), so run forensics / recall / coverage readers see every prove-host and single-hop
  * settlement. Codes and ids only (never request / response material); the event never alters the verdict. `source`
  * tags the caller (`floor` single-hop differential vs. `agent_prove` proof script) so readers never conflate them.
  */
@@ -524,7 +504,7 @@ export function createSeamKernelPort(
         ? { kind: 'live', counters: Object.fromEntries(st.counters) }
         : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
-    // Zero custody, never settled: the outcome is returned as-is (no `verifyFinding`, no `FindingSink`).
+    // Zero custody, never settled: the outcome is returned as-is (no `FindingSink`).
     runExploreScript: input => proveHost.runExploreScript(input),
     postSourceLead: lead => persistSourceLead(st, lead),
     async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
