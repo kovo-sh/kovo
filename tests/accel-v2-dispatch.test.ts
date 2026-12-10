@@ -159,7 +159,7 @@ describe('kernel review chain', () => {
     assert.ok(reviewer.includes(KERNEL_REVIEW_MODEL) && reviewer.includes('/wt/s1'))
     const checks = f.calls
       .filter(c => c.includes('scripts/check-kernel-review.ts'))
-      .map(c => c.slice(3).join(' '))
+      .map(c => c.slice(2).join(' '))
     assert.deepEqual(checks, ['--base main', '--fail-on-pending'])
   })
 

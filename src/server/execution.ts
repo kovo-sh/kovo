@@ -173,7 +173,7 @@ export function createBroker(options: {
         redirect: 'manual',
       })
       const read = options?.readBody === false
-        ? { body: '', bodyBytes: 0, bodyTruncated: false }
+        ? (await response.body?.cancel(), { body: '', bodyBytes: 0, bodyTruncated: false })
         : await readFixtureBody(response, options?.maxBodyBytes ?? defaultMaxBodyBytes)
       return { status: response.status, headers: Object.fromEntries(response.headers), ...read }
     },

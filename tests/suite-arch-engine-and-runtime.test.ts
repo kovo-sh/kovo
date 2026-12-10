@@ -360,7 +360,10 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
     })
     srv.listen(0, '127.0.0.1')
     await once(srv, 'listening')
-    t.after(() => srv.close())
+    t.after(async () => {
+      srv.closeAllConnections()
+      await new Promise<void>(done => srv.close(() => done()))
+    })
     const addr = srv.address()
     assert.ok(addr && typeof addr !== 'string')
     const origin = `http://127.0.0.1:${addr.port}`

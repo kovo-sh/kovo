@@ -50,6 +50,7 @@ export async function startRegistryEgressProxy(
   const dial = options.dial ?? ((address: string, port: number) => connect({ host: address, port }))
   const denials: string[] = []
   const sockets = new Set<Duplex>()
+  let closed = false
 
   const deny = (socket: Duplex, target: string, reason: string, status = '403 Forbidden'): void => {
     denials.push(`${target}: ${reason}`)
@@ -67,6 +68,11 @@ export async function startRegistryEgressProxy(
     if (!allowed.has(target.host))
       return deny(client, label, 'host not on public-registry allowlist')
     const addresses = await resolveHost(target.host)
+    // close() may have run during DNS resolution: never dial upstream for an already-torn-down proxy.
+    if (closed) {
+      client.destroy()
+      return
+    }
     if (addresses.length === 0)
       return deny(client, label, 'DNS returned no addresses', '502 Bad Gateway')
     const nonPublic = addresses.find(address => !isPublicIpAddress(address))
@@ -90,6 +96,10 @@ export async function startRegistryEgressProxy(
     denials.push(`${req.method ?? '?'} ${req.url ?? ''}: plain-HTTP proxying refused`)
     res.writeHead(403, { Connection: 'close' }).end()
   })
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
   server.on('connect', (req: IncomingMessage, client: Duplex, head: Buffer) => {
     onConnect(req, client, head).catch((err: unknown) => {
       deny(
@@ -112,7 +122,9 @@ export async function startRegistryEgressProxy(
   return {
     denials,
     close: async () => {
+      closed = true
       for (const socket of sockets) socket.destroy()
+      server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))
     },
   }

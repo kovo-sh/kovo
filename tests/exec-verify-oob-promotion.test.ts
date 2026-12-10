@@ -276,7 +276,7 @@ function rpcHttp(
 }
 
 describe('SL2-01 verify-RPC oobCustodySink seam (real session -> ExecVerifier -> late promotion)', () => {
-  test('a K4 attestation on the session reaches the run verifier and the late callback promotes', async () => {
+  test('a K4 attestation on the session reaches the run verifier and the late callback promotes', async t => {
     using _localLab = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }) // loopback target app
     const app = createServer((req, res) => {
       req.resume()
@@ -286,6 +286,10 @@ describe('SL2-01 verify-RPC oobCustodySink seam (real session -> ExecVerifier ->
       })
     })
     app.listen(0, '127.0.0.1')
+    t.after(async () => {
+      app.closeAllConnections()
+      await new Promise<void>(resolve => app.close(() => resolve()))
+    })
     await once(app, 'listening')
     const origin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
     const runId = `run-sl2-seam-${Math.random().toString(16).slice(2, 10)}`
@@ -340,6 +344,10 @@ describe('SL2-01 verify-RPC oobCustodySink seam (real session -> ExecVerifier ->
         verifier.attestOobCustody(runId, attestation)
       },
     })
+    t.after(async () => {
+      await Promise.allSettled([rpc.close()])
+      await disposeRunScope(runId)
+    })
     await rpc.start()
     try {
       const sent = await rpcHttp(rpc, {
@@ -380,7 +388,8 @@ describe('SL2-01 verify-RPC oobCustodySink seam (real session -> ExecVerifier ->
       assert.equal(sinkCalls.length, 1)
     } finally {
       await rpc.close()
-      app.close()
+      app.closeAllConnections()
+      await new Promise<void>(resolve => app.close(() => resolve()))
       await disposeRunScope(runId)
     }
   })
