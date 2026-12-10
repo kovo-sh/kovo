@@ -2,16 +2,13 @@
  * Phase-0 structural surface facts (Rung-1, hermetic, < 5s):
  *   1. YAML OpenAPI documents past the former 6,000-line cut parse completely; documents over the shared walker byte
  *      ceiling fail closed and are counted in `RouteIRDiagnostics.parseFailures` (never a silent truncated prefix);
- *   2. the surface classifier derives nothing from parameter names (`valid`, `paid`, `android` are not identifiers);
- *      a declared path slot is the structural identifier fact; endpoint rank is the neutral column default.
+ *   2. the ONE Phase-0 param write derives nothing from parameter names (`valid`, `paid`, `android` are not
+ *      identifiers or anti-forgery tokens); a declared path slot is the structural identifier fact.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  isDeclaredPathSlot,
-  NEUTRAL_ENDPOINT_RISK,
-  PHASE0_SURFACE_CLASSIFIER,
-} from '../src/server/discovery/providers/phase0/surface-classifier.ts'
+import type { ParamLocation } from '../src/domain.ts'
+import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import {
   MAX_YAML_DOCUMENT_BYTES,
   parseJsonOrYaml,
@@ -56,24 +53,40 @@ describe('bounded YAML parser: byte ceiling, never a silent line cut', () => {
   })
 })
 
-describe('surface classifier stores structural facts only', () => {
-  test('non-identifier names are never object ids or anti-forgery tokens', () => {
+/** Facts the shared param write persists for one (name, location) slot. */
+function persistedFacts(
+  name: string,
+  location: ParamLocation,
+): { isCsrf?: boolean; isObjectId?: boolean } | null {
+  let row: { isCsrf?: boolean; isObjectId?: boolean } | null = null
+  const storage = {
+    upsertEndpointParam: ({ isCsrf, isObjectId }: { isCsrf?: boolean; isObjectId?: boolean }) => {
+      row = { isCsrf, isObjectId }
+      return undefined as never
+    },
+  }
+  upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
+  return row
+}
+
+describe('the shared surface param write stores structural facts only', () => {
+  test('non-path names are never object ids or anti-forgery tokens', () => {
     for (const name of ['valid', 'paid', 'android', 'id', 'userId', '_csrf'])
-      for (const c of [PHASE0_SURFACE_CLASSIFIER.isObjectId, PHASE0_SURFACE_CLASSIFIER.isCsrf])
-        assert.equal(c(name), false, name)
+      for (const location of ['query', 'json', 'form', 'header', 'cookie'] as const)
+        assert.deepEqual(
+          persistedFacts(name, location),
+          { isCsrf: false, isObjectId: false },
+          `${location}:${name}`,
+        )
   })
 
-  test('a declared path slot is the identifier fact; query/body slots are not', () => {
-    assert.equal(isDeclaredPathSlot('path'), true)
-    for (const loc of ['query', 'json', 'form', 'header', 'cookie'] as const)
-      assert.equal(isDeclaredPathSlot(loc), false, loc)
+  test('a declared path slot is the identifier fact for any name; it never implies a CSRF token', () => {
+    for (const name of ['valid', 'id', '_csrf'])
+      assert.deepEqual(persistedFacts(name, 'path'), { isCsrf: false, isObjectId: true }, name)
   })
 
-  test('endpoint rank is neutral regardless of method or path shape', () => {
-    assert.equal(
-      PHASE0_SURFACE_CLASSIFIER.riskOf('DELETE', '/v1/paid/{valid}'),
-      NEUTRAL_ENDPOINT_RISK,
-    )
-    assert.equal(PHASE0_SURFACE_CLASSIFIER.riskOf('GET', '/'), NEUTRAL_ENDPOINT_RISK)
+  test('a wire-unsafe name is rejected before any row is written', () => {
+    assert.equal(persistedFacts('__proto__', 'path'), null)
+    assert.equal(persistedFacts('a b', 'json'), null)
   })
 })

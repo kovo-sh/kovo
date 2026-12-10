@@ -22,7 +22,6 @@ import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
 import { ingestDeclaredSurface } from './phase0/declared-surface.ts'
 import { phase0MountedRepos } from './phase0/repo-files.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
-import { PHASE0_SURFACE_CLASSIFIER } from './phase0/surface-classifier.ts'
 import type {
   DeclaredSurfaceSummary, EdgeProtectedOriginRecord, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
 } from './phase0/types.ts'
@@ -78,7 +77,6 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   }
   const declared: DeclaredSurfaceSummary = await ingestDeclaredSurface({
     storage, runId, scopeRevision: params.scopeRevision, origins, reposDir: params.reposDir, staticSnapshot, signal,
-    classify: PHASE0_SURFACE_CLASSIFIER,
   })
   const counts = (): Phase0Counts => ({
     origins: origins.length, requestsUsed: ledger.requestsUsed,
@@ -119,7 +117,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   })
   if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins }
   finalizePhase0DiscoverySurface({
-    storage, scopeRevision: params.scopeRevision, classify: PHASE0_SURFACE_CLASSIFIER,
+    storage, scopeRevision: params.scopeRevision,
     mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
     ...(params.reposDir ? { repoRoot: params.reposDir } : {}),
     ...(staticSnapshot ? { sourceFiles: staticSnapshot.sourceByPath } : {}),
