@@ -22,7 +22,6 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDataAccessObligationScanBudgets, type DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
-import { maskDeadCodeLines } from './guard-body-liveness.ts'
 import ts from 'typescript'
 import { unwrapHandler } from './sink-callgraph-binder.ts'
 
@@ -79,7 +78,10 @@ export interface RepoSourceIndex {
   readonly oversizeSkipped?: number
 }
 
-export interface AdapterObligationResult { readonly obligations: readonly DataAccessObligation[]; readonly sites: readonly OrmAccessSite[] }
+/** `obligationsDropped`: obligations clipped by the per-file `maxSitesPerFile` ceiling (truncation telemetry, never silent). */
+export interface AdapterObligationResult {
+  readonly obligations: readonly DataAccessObligation[]; readonly sites: readonly OrmAccessSite[]; readonly obligationsDropped: number
+}
 
 /** Language-neutral ORM adapter: schema tenant-key inference, then obligation + access-site collection. */
 export interface OrmObligationAdapter {
@@ -115,16 +117,13 @@ export const TENANT_STEMS: ReadonlySet<string> = new Set([
   'organization', 'organisation', 'org', 'team', 'workspace', 'environment', 'tenant', 'account', 'user', 'owner', 'project', 'company',
   'customer', 'member', 'membership', 'creator', 'author',
 ])
-/** Secondary tenant-owned objects whose FK a caller must not be able to bind across tenants. */
-export const SECONDARY_FK_STEMS: ReadonlySet<string> = new Set([
-  'environment', 'segment', 'survey', 'project', 'team', 'workspace', 'account', 'organization', 'org', 'folder', 'board', 'channel',
-  'document', 'integration', 'webhook', 'apikey', 'contact', 'form', 'dataset', 'collection', 'space',
-])
+/** Generic stem table read only by `sink-authz-families.ts`; this module's obligations derive FK stems from the schema. */
+export const SECONDARY_FK_STEMS: ReadonlySet<string> = new Set(['project', 'team', 'workspace', 'account', 'organization', 'org', 'folder', 'board',
+  'channel', 'document', 'integration', 'webhook', 'apikey', 'dataset', 'collection', 'space'])
 const RAW_BODY_MARKERS: readonly string[] = [
   'req.body', 'request.body', 'ctx.request.body', 'await req.json()', 'await request.json()', 'request.data', 'request.POST', 'request.json',
   'params.permit!', 'c.Bind(', 'ShouldBind', 'Decode(&', '@RequestBody',
 ]
-const AUTH_CHECK_TOKENS: readonly string[] = ['access', 'permission', 'authoriz', 'assertowner', 'ismember', 'canaccess', 'checkowner', 'ensureowner', 'verifyowner', 'policy', 'ability', 'authorize']
 
 /** `organization_id` / `organizationId` / `OrganizationID` / `organization` -> `organization`; undefined when not a tenant key. */
 export function tenantStemOf(name: string): string | undefined {
@@ -185,10 +184,10 @@ export function tenantFieldNames(info: TenantModelInfo): string[] {
   return (named.length > 0 ? named : [...info.tenantKeys]).slice(0, 4)
 }
 
-/** True when `stem` names a secondary tenant-owned object (known stem or a tenant-scoped schema model). */
+/** `stem` names a schema model that is tenant-owned (declares tenant keys) or is a tenant root other models key on. */
 export function isSecondaryFkStem(stem: string, keys: SchemaTenantKeys): boolean {
-  if (TENANT_STEMS.has(stem) && !SECONDARY_FK_STEMS.has(stem)) return false
-  return SECONDARY_FK_STEMS.has(stem) || (keys.models.get(stem)?.tenantKeys.length ?? 0) > 0
+  const model = keys.models.get(stem)
+  return model !== undefined && (model.tenantKeys.length > 0 || keys.tenantStems.has(stem))
 }
 
 /** Register a model under its lower-case name plus naive plural / snake variants (`Survey` -> `survey`, `surveys`). */
@@ -305,6 +304,8 @@ export interface JsDeclaration {
   readonly nameLine?: number
 }
 const jsDeclCache = new WeakMap<readonly string[], readonly JsDeclaration[]>()
+/** Declarations already indexed for `lines` (never parses: non-JS line arrays stay unindexed). */
+export const cachedJsDeclarations = (lines: readonly string[]): readonly JsDeclaration[] | undefined => jsDeclCache.get(lines)
 
 /**
  * AST declaration index of one JS/TS file (memoized per `lines` array): function / method declarations plus
@@ -404,166 +405,14 @@ function symbolNameOf(t: string, style: SymbolStyle): string | undefined {
   return undefined
 }
 
-const TRIVIAL_COMPARISON_LITERALS: ReadonlySet<string> = new Set(['null', 'undefined', 'none', 'nil', 'true', 'false', 'void 0', '[]', '{}'])
-const COMPARISON_OP_RE = /===|!==|==|!=/g
-const LEADING_CONTROL_KW_RE = /^(?:(?:else|if|elif|elsif|unless|while|return|throw|raise|assert|and|or)\b\s*)+/
-const TRAILING_CONTROL_KW_RE = /\b(?:and|or|then|return|throw|raise)\b/
-
-function stripOuterParens(raw: string): string {
-  let s = raw.trim()
-  while (s.startsWith('(') && s.endsWith(')') && balancedSlice(s, 0).length === s.length - 2) s = s.slice(1, -1).trim()
-  return s
-}
-
-function isTrivialComparisonOperand(raw: string): boolean {
-  const s = stripOuterParens(raw).replace(/^(?:!+\s*|not\s+)/i, '').trim()
-  if (!s) return true
-  const lower = s.toLowerCase().replace(/\s+/g, ' ')
-  if (TRIVIAL_COMPARISON_LITERALS.has(lower)) return true
-  if (/^-?\d+(?:\.\d+)?$/.test(s)) return true
-  const q = s[0]
-  if ((q === '"' || q === "'" || q === '`') && s.length >= 2 && s[s.length - 1] === q) {
-    let escaped = false
-    for (let k = 1; k < s.length - 1; k += 1) {
-      if (escaped) { escaped = false; continue }
-      if (s[k] === '\\') { escaped = true; continue }
-      if (s[k] === q) return false
-    }
-    return true
-  }
-  return false
-}
-
-function extractComparisonLeft(line: string, opIdx: number): string {
-  let depth = 0, start = 0
-  for (let k = opIdx - 1; k >= 0; k -= 1) {
-    const ch = line[k]!
-    if (ch === '"' || ch === "'" || ch === '`') {
-      k -= 1
-      while (k >= 0 && (line[k] !== ch || line[k - 1] === '\\')) k -= 1
-      continue
-    }
-    if (ch === ')' || ch === ']') { depth += 1; continue }
-    if (ch === '(' || ch === '[') { if (depth === 0) { start = k + 1; break }; depth -= 1; continue }
-    if (depth === 0) {
-      if (ch === ';' || ch === '{' || ch === '}' || ch === '?' || ch === ',') { start = k + 1; break }
-      if (ch === ':' && line[k - 1] !== ':' && line[k + 1] !== ':') { start = k + 1; break }
-      if ((ch === '&' && line[k - 1] === '&') || (ch === '|' && line[k - 1] === '|')) { start = k + 1; break }
-    }
-  }
-  return line.slice(start, opIdx).trim().replace(LEADING_CONTROL_KW_RE, '').trim()
-}
-
-function extractComparisonRight(line: string, opEnd: number): string {
-  let depth = 0, end = line.length
-  for (let k = opEnd; k < line.length; k += 1) {
-    const ch = line[k]!
-    if (ch === '"' || ch === "'" || ch === '`') {
-      k += 1
-      while (k < line.length) {
-        if (line[k] === '\\') { k += 2; continue }
-        if (line[k] === ch) break
-        k += 1
-      }
-      continue
-    }
-    if (ch === '(' || ch === '[') { depth += 1; continue }
-    if (ch === ')' || ch === ']') { if (depth === 0) { end = k; break }; depth -= 1; continue }
-    if (depth === 0) {
-      if (ch === ';' || ch === '{' || ch === '}' || ch === '?' || ch === ',') { end = k; break }
-      if (ch === ':' && line[k - 1] !== ':' && line[k + 1] !== ':') { end = k; break }
-      if ((ch === '&' && line[k + 1] === '&') || (ch === '|' && line[k + 1] === '|')) { end = k; break }
-    }
-  }
-  let rhs = line.slice(opEnd, end).trim()
-  const kw = TRAILING_CONTROL_KW_RE.exec(rhs)
-  if (kw) rhs = rhs.slice(0, kw.index).trim()
-  return rhs
-}
-
-function splitTopLevelComma(text: string): [string, string] | null {
-  let depth = 0, quote: string | undefined
-  for (let k = 0; k < text.length; k += 1) {
-    const ch = text[k]!
-    if (quote) { if (ch === '\\') k += 1; else if (ch === quote) quote = undefined; continue }
-    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue }
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
-    else if (depth === 0 && ch === ',') return [text.slice(0, k).trim(), text.slice(k + 1).trim()]
-  }
-  return null
-}
-
-function hasLiveTenantComparison(l: string): boolean {
-  COMPARISON_OP_RE.lastIndex = 0
-  for (let m = COMPARISON_OP_RE.exec(l); m !== null; m = COMPARISON_OP_RE.exec(l)) {
-    const lhs = extractComparisonLeft(l, m.index), rhs = extractComparisonRight(l, m.index + m[0].length)
-    if (!isTrivialComparisonOperand(lhs) && !isTrivialComparisonOperand(rhs) && (tenantStemsIn(lhs).length > 0 || tenantStemsIn(rhs).length > 0)) return true
-  }
-  for (let idx = l.indexOf('.equals('); idx >= 0; idx = l.indexOf('.equals(', idx + 8)) {
-    const args = balancedSlice(l, idx + 7)
-    if (!args) continue
-    const pair = splitTopLevelComma(args)
-    const [lhs, rhs] = pair ?? [extractComparisonLeft(l, idx), args.trim()]
-    if (!isTrivialComparisonOperand(lhs) && !isTrivialComparisonOperand(rhs) && (tenantStemsIn(lhs).length > 0 || tenantStemsIn(rhs).length > 0)) return true
-  }
-  return false
-}
-
-// kovo-cap: physical:POST_FETCH_LEXICAL_WINDOW (lines scanned after the call when no AST / next-symbol bound exists)
-const POST_FETCH_LEXICAL_WINDOW_LINES = 25
-
-/**
- * True when the enclosing symbol (strictly AFTER `callLine` up to `nextSymbolLine` or the JS/TS AST handler end, else
- * `callLine + POST_FETCH_LEXICAL_WINDOW_LINES`) compares a
- * tenant key against a non-literal expression or calls an access / permission check after the fetch (a post-fetch
- * authorization satisfies the obligation). Only LIVE code counts: checks inside constant-false branches or after an
- * unconditional `return` / `throw` are dead (`maskDeadCode`).
- */
-export function hasPostFetchTenantCheck(
-  lines: readonly string[], symbolLine: number, callLine: number, nextSymbolLine?: number, boundNames?: readonly string[],
-): boolean {
-  // JS/TS: the AST handler span bounds the window (no fixed 25-line guess); other styles keep the lexical window.
-  const declEnd = nextSymbolLine === undefined ? jsDeclCache.get(lines)?.find(d => d.line === symbolLine)?.endLine : undefined
-  const lexicalEnd = declEnd ?? callLine + POST_FETCH_LEXICAL_WINDOW_LINES
-  const end = Math.min(lines.length, nextSymbolLine !== undefined ? nextSymbolLine - 1 : lexicalEnd)
-  const start = Math.max(0, symbolLine - 1), live = maskDeadCodeLines(lines.slice(start, end))
-  // Parameter-bound dominance: with `boundNames`, a check only counts when it consumes the looked-up id or the fetched row.
-  const bound = boundNames && boundNames.length > 0 ? new Set(boundNames) : undefined
-  for (let i = start; i < end; i += 1) {
-    if (i + 1 <= callLine) continue
-    const l = live[i - start] ?? '', lower = l.toLowerCase().split('_').join('')
-    if (bound && !identifiersIn(l).some(id => bound.has(id))) continue
-    if (hasLiveTenantComparison(l)) return true
-    if (AUTH_CHECK_TOKENS.some(tok => lower.includes(tok)) && l.includes('(')) return true
-  }
-  return false
-}
-
 /** True when an expression text names a raw / caller-controlled request payload. */
 export const isRawRequestPayload = (expr: string): boolean => RAW_BODY_MARKERS.some(m => expr.includes(m))
 
-/** Did the enclosing symbol load / verify the referenced secondary object before binding it? */
-export function verifiedSecondaryReference(windowText: string, stem: string, fkName: string): boolean {
-  const lower = windowText.toLowerCase().split('_').join('')
-  const fkLower = fkName.toLowerCase().split('_').join('')
-  // Parameter-bound: a lookup only verifies when it consumes the FK AND is tenant-scoped (or its row flows into a check).
-  for (const probe of [`.${stem}.find`, `.${stem}s.find`, `${stem}.objects.get`, `${stem}.objects.filter`, `${stem}.find(`, `${stem}.findby`, `${stem}repository.findby`, `get${stem}`, `load${stem}`]) {
-    for (let at = lower.indexOf(probe); at >= 0; at = lower.indexOf(probe, at + probe.length)) {
-      // The call's `(` must directly follow the probed identifier (`.user.findFirst(`), never a later unrelated call.
-      let open = at + probe.length - (probe.endsWith('(') ? 1 : 0)
-      while (isIdentChar(lower[open])) open += 1
-      const args = lower[open] === '(' ? balancedSlice(lower, open) : ''
-      if (!args.includes(fkLower) && !identifiersIn(args).some(id => fieldStem(id) === stem)) continue
-      if (tenantStemsIn(args).some(s => s !== stem)) return true
-      const row = /(?:const|let|var)\s+([a-z_$][\w$]*)\s*=\s*(?:await\s+)?[\w$.]*$/.exec(lower.slice(Math.max(0, lower.lastIndexOf('\n', at)), at))?.[1]
-      const rowChecked = (l: string): boolean =>
-        identifiersIn(l).includes(row ?? '') && (AUTH_CHECK_TOKENS.some(t => l.includes(t)) || hasLiveTenantComparison(l))
-      if (row && lower.slice(at).split('\n').slice(1).some(rowChecked)) return true
-    }
-  }
-  for (const line of lower.split('\n')) if (line.includes(fkLower) && AUTH_CHECK_TOKENS.some(t => line.includes(t))) return true
-  return false
+/** Clip one file's obligations (appended from `before`) to `maxSitesPerFile`; returns how many were dropped. */
+export function clipFileObligations(obligations: DataAccessObligation[], before: number, maxSitesPerFile: number): number {
+  const over = obligations.length - before - maxSitesPerFile
+  if (over > 0) obligations.splice(before + maxSitesPerFile)
+  return Math.max(0, over)
 }
 
 /** Stable FNV-1a obligation id over `kind|file|line|model`. */
@@ -759,6 +608,7 @@ export function collectDataAccessObligations(repoRoot: string, opts: {
   const startedAt = Date.now(), budgets = opts.budgets ?? resolveDataAccessObligationScanBudgets({ env: opts.env })
   const index = opts.index ?? buildRepoSourceIndex(repoRoot, budgets)
   const adapterErrors: string[] = [], models: TenantModelInfo[] = []
+  let adapterDropped = 0
   for (const a of opts.adapters) {
     try { models.push(...a.inferSchemaTenantKeys(repoRoot, index)) } catch (err) { adapterErrors.push(`${a.id}.schema: ${(err instanceof Error ? err.message : String(err)).slice(0, 120)}`) }
   }
@@ -766,7 +616,9 @@ export function collectDataAccessObligations(repoRoot: string, opts: {
   const raw: DataAccessObligation[] = [], sites: OrmAccessSite[] = []
   for (const a of opts.adapters) {
     if (opts.signal?.aborted) break
-    try { const r = a.collectObligations(repoRoot, keys, index, budgets); raw.push(...r.obligations); sites.push(...r.sites) } catch (err) {
+    try { const r = a.collectObligations(repoRoot, keys, index, budgets); raw.push(...r.obligations); sites.push(...r.sites)
+      adapterDropped += r.obligationsDropped
+    } catch (err) {
       adapterErrors.push(`${a.id}.collect: ${(err instanceof Error ? err.message : String(err)).slice(0, 120)}`)
     }
   }
@@ -791,10 +643,13 @@ export function collectDataAccessObligations(repoRoot: string, opts: {
   // SDL files plus code-first schemas embedded in `gql` / `graphql` tagged templates or `typeDefs` strings.
   const hasSdl = (f: RepoSourceFile): boolean => f.ext === '.graphql' || f.ext === '.gql'
     || ((f.text.includes('gql`') || f.text.includes('graphql`') || f.text.includes('typeDefs')) && (f.text.includes('type Query') || f.text.includes('type Mutation')))
-  const sdlOperations = index.files.filter(hasSdl).flatMap(f => parseGraphqlSdlOperations(f.text, f.rel)).slice(0, budgets.maxObligations)
+  const allSdl = index.files.filter(hasSdl).flatMap(f => parseGraphqlSdlOperations(f.text, f.rel))
+  const sdlOperations = allSdl.slice(0, budgets.maxObligations)
+  const capDropped = ordered.length - obligations.length, obligationsDropped = adapterDropped + capDropped
   return {
     obligations, tenantModels: models.filter(m => m.tenantKeys.length > 0).length, accessSites: sites.length, siblingScopingAnomalies: anomalies.length,
     byKind, byLanguage, routerMarkers: detectLogicalRouterMarkers(index), sdlOperations, filesScanned: index.files.length, bytesRead: index.bytesRead,
-    truncated: index.truncated || ordered.length > obligations.length, obligationsDropped: ordered.length - obligations.length, adapterErrors, elapsedMs: Date.now() - startedAt,
+    truncated: index.truncated || obligationsDropped > 0 || allSdl.length > sdlOperations.length, obligationsDropped, adapterErrors,
+    elapsedMs: Date.now() - startedAt,
   }
 }

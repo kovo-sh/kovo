@@ -332,6 +332,13 @@ export function buildSessionStaticSurface(
     serverActionsSourceOnly: serverActions.sourceOnly.length,
     ...serverActionPairingFunnel(serverActions.live),
     obligations: surface.obligations.length,
+    // Obligation-stage truncation and adapter faults (counts + adapter stage ids only, never fault text / repo paths).
+    obligationsTruncated: dataStage.value?.truncated ?? false,
+    obligationsDropped: dataStage.value?.obligationsDropped ?? 0,
+    obligationAdapterErrors: dataStage.value?.adapterErrors.length ?? 0,
+    obligationAdapterFaults: (dataStage.value?.adapterErrors ?? []).map(e =>
+      e.slice(0, e.indexOf(':')),
+    ),
     policyLeads: surface.policyLeads.length,
     advisoryPolicyLeads: surface.advisoryPolicyLeads.length,
     policyMountPrefixes: mountPrefixes.length,

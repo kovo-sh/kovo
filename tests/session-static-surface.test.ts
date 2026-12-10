@@ -96,6 +96,11 @@ describe('session static surface', () => {
         assert.equal(kinds.filter(k => k === kind).length, 1, `${kind} emitted exactly once`)
       const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
       assert.equal(built.routeIrRecords, 2)
+      // Obligation-stage truncation / adapter faults are surfaced as counts, never dropped silently.
+      assert.equal(built.obligationsTruncated, false)
+      assert.equal(built.obligationsDropped, 0)
+      assert.equal(built.obligationAdapterErrors, 0)
+      assert.deepEqual(built.obligationAdapterFaults, [])
       // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
       assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
       assert.equal(kinds.includes('session.advisory_stage.degraded'), false)

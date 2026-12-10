@@ -96,8 +96,8 @@ export const ORM_TS_CLEAN: FileMap = {
     '  const input = ZSurveyUpdate.parse(raw)',
     '  return prisma.survey.updateMany({ where: { id: surveyId, environmentId }, data: { name: input.name } })',
     '}',
-    'export async function createSurvey(session: { environmentId: string }, name: string) {',
-    '  return prisma.survey.create({ data: { name, environment: { connect: { id: session.environmentId } } } })',
+    'export async function createSurvey({ ctx, input }: { ctx: Ctx; input: { name: string } }) {',
+    '  return prisma.survey.create({ data: { name: input.name, environment: { connect: { id: ctx.session.environmentId } } } })',
     '}',
   ),
 }
