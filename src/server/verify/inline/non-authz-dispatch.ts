@@ -671,18 +671,6 @@ export function signedUrlUploadPolicyCustodyRequest(args: {
 
 // kovo-cap: physical:SIGNED_URL_HANDLER_READ_OOM_GUARD — largest handler source file parsed for the AST witness.
 const MAX_HANDLER_SOURCE_BYTES = 512 * 1024
-/** Presigned-upload mint calls (AWS SDK v2/v3, GCS, MinIO, Supabase, Azure SAS helpers). */
-const PRESIGN_CALLEES: ReadonlySet<string> = new Set(
-  'getSignedUrl getSignedUrlPromise createPresignedPost presignedPutObject presignedPostPolicy createSignedUploadUrl generateSignedUrl generatePresignedUrl generateBlobSASQueryParameters'.split(
-    ' ',
-  ),
-)
-/** Any size-bound vocabulary (lower-cased identifier / property / string literal) => the handler is bounded. */
-const SIZE_BOUND_NAMES: ReadonlySet<string> = new Set(
-  'contentlength content-length content-length-range contentlengthrange x-goog-content-length-range x-amz-content-length-range maxsize maxfilesize maxbytes maxcontentlength sizelimit'.split(
-    ' ',
-  ),
-)
 const BUCKET_PROPS: ReadonlySet<string> = new Set(['bucket', 'bucketname'])
 const BUCKET_CALLS: ReadonlySet<string> = new Set(['bucket', 'from'])
 
@@ -709,7 +697,12 @@ function findHandlerNode(sf: ts.SourceFile, symbol: string): ts.Node | undefined
   return hit
 }
 
-/** Host AST witness for `signed_url_upload_policy`: verifies presign call, size-bound absence, and literal buckets. */
+/**
+ * Host AST witness for `signed_url_upload_policy`: anchors the handler symbol and its literal buckets.
+ * Presign + size enforcement are wire custody facts, never SDK callee / identifier vocabulary (custom
+ * wrappers and `limits.fileSize`-style names broke both): the kernel parses the minted URL signature,
+ * SignedHeaders, query bounds, minted headers and POST-policy conditions, and rejects any size bound.
+ */
 export function attestSignedUrlHandler(
   repoRoot: string,
   handlerRef: string,
@@ -741,17 +734,14 @@ export function attestSignedUrlHandler(
   const str = (n: ts.Node | undefined) => (n && ts.isStringLiteralLike(n) ? n.text : null)
   const lit = (n: ts.Node | undefined) =>
     str(n) ?? (n && ts.isIdentifier(n) ? (consts.get(n.text) ?? null) : null)
-  let presign = false,
-    bounded = false
+  let calls = 0
   const buckets = new Set<string>()
   const walk = (n: ts.Node): void => {
-    const word = nameOf(n).toLowerCase()
-    if (word && SIZE_BOUND_NAMES.has(word)) bounded = true
     if (ts.isCallExpression(n)) {
+      calls += 1
       const callee = ts.isPropertyAccessExpression(n.expression)
         ? n.expression.name.text
         : nameOf(n.expression)
-      if (PRESIGN_CALLEES.has(callee)) presign = true
       const b = BUCKET_CALLS.has(callee.toLowerCase()) ? lit(n.arguments[0]) : null
       if (b) buckets.add(b)
     }
@@ -762,11 +752,12 @@ export function attestSignedUrlHandler(
     ts.forEachChild(n, walk)
   }
   walk(handler)
-  if (!presign) return { attested: false, reason: 'handler_presign_call_not_found' }
+  if (calls === 0) return { attested: false, reason: 'handler_mint_call_not_found' }
   const witness = {
     handlerFile: file,
     handlerSymbol: symbol,
-    missingSizeBoundInSource: !bounded,
+    // Source vocabulary cannot bound a presigned upload: storage enforces only what the wire signs.
+    missingSizeBoundInSource: true,
     allowedBuckets: [...buckets],
   }
   return { attested: true, witness }

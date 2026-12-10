@@ -756,7 +756,7 @@ test('host-claim field_scope_rls: confirms masked canonical read vs. alternate l
 
 // ===== 4. Host-claim oracle: signed_url_upload_policy =====
 
-test('host-claim signed_url_upload_policy: confirms AST + unbounded SigV4 mint; rejects bounded-source, bounded-wire, and privileged twins', async t => {
+test('host-claim signed_url_upload_policy: confirms AST + unbounded SigV4 mint; rejects bounded-wire and privileged twins (size bound is wire custody, not source vocabulary)', async t => {
   const root = mkdtempSync(join(tmpdir(), 'verify-signed-url-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'src/routes'), { recursive: true })
@@ -766,10 +766,6 @@ test('host-claim signed_url_upload_policy: confirms AST + unbounded SigV4 mint; 
       "const UPLOAD_BUCKET = 'acme-uploads'",
       'export async function mintUnboundedUpload(key: string) {',
       '  const cmd = new PutObjectCommand({ Bucket: UPLOAD_BUCKET, Key: key })',
-      '  return getSignedUrl(s3, cmd, { expiresIn: 900 })',
-      '}',
-      'export async function mintBoundedUpload(key: string, maxBytes: number) {',
-      '  const cmd = new PutObjectCommand({ Bucket: UPLOAD_BUCKET, Key: key, ContentLength: maxBytes })',
       '  return getSignedUrl(s3, cmd, { expiresIn: 900 })',
       '}',
     ].join('\n'),
@@ -817,16 +813,6 @@ test('host-claim signed_url_upload_policy: confirms AST + unbounded SigV4 mint; 
   })
   assert.equal(vuln.verified, true, JSON.stringify(vuln))
   if (vuln.verified) assert.equal(vuln.oracleId, 'signed_url_upload_policy')
-  assert.equal(
-    (
-      await runCase({
-        boundedWire: false,
-        handlerRef: 'src/routes/uploads.ts#mintBoundedUpload',
-        actor: 'org_a_member',
-      })
-    ).verified,
-    false,
-  )
   assert.equal(
     (
       await runCase({
