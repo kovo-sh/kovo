@@ -422,7 +422,11 @@ describe('post-merge review child survives a consumer restart', () => {
     })
     pmr.startPostMergeReview(env.range, {
       spawnChild: fakeChild(spawned),
-      scopeProbe: { env: { NODE_TEST_CONTEXT: 'child-v8' }, run: systemdRun(true, calls), platform: 'linux' },
+      scopeProbe: {
+        env: { NODE_TEST_CONTEXT: 'child-v8' },
+        run: systemdRun(true, calls),
+        platform: 'linux',
+      },
     })
     assert.deepEqual(
       spawned.map(([c]) => c),

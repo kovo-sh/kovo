@@ -373,7 +373,12 @@ function reviewScopePrefix(
 ): { argv: string[]; reason: null } | { argv: null; reason: string } {
   const config = memcap.resolveMemCapConfig({}, probe.env)
   if (!config.enabled) return { argv: null, reason: String(config.reason) }
-  const p = memcap.probeSystemdScope({ config, run: probe.run, platform: probe.platform, apply: false })
+  const p = memcap.probeSystemdScope({
+    config,
+    run: probe.run,
+    platform: probe.platform,
+    apply: false,
+  })
   if (!p.available) return { argv: null, reason: `unavailable:${p.reason}` }
   const scope = ['--user', '--scope', '--quiet', '--collect', `--unit=kovo-pmr-${reviewId}`]
   return { argv: ['systemd-run', ...scope, `--slice=${config.slice}`, '--'], reason: null }
