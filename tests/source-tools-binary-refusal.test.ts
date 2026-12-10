@@ -26,6 +26,9 @@ test('plain UTF-8 source (CRLF-normalized) and a NUL past the probe window both 
     relPath: 'a.ts',
     lines: ['export const a = 1', 'export const b = 2', ''],
   })
-  writeFileSync(join(root, 'late.ts'), Buffer.concat([Buffer.alloc(4096, 0x61), Buffer.from([0x00])]))
+  writeFileSync(
+    join(root, 'late.ts'),
+    Buffer.concat([Buffer.alloc(4096, 0x61), Buffer.from([0x00])]),
+  )
   assert.equal(loadJailedSourceLines(root, 'late.ts').ok, true)
 })

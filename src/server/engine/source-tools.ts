@@ -104,6 +104,9 @@ export function loadJailedSourceLines(rootDir: string, rawPath: string): JailedS
   try { buf = readFileSync(jailed.fullPath) } catch (err) {
     return { ok: false, errorCode: 'READ_ERROR', message: (err instanceof Error ? err.message : String(err)).slice(0, 260), hint: 'Retry on another readable source file.' }
   }
-  if (isLikelyBinarySource(buf)) return { ok: false, errorCode: 'BINARY_FILE', message: `'${jailed.relPath}' appears to be a binary file.`, hint: 'Read UTF-8 source files only.' }
+  if (isLikelyBinarySource(buf)) {
+    const message = `'${jailed.relPath}' appears to be a binary file.`
+    return { ok: false, errorCode: 'BINARY_FILE', message, hint: 'Read UTF-8 source files only.' }
+  }
   return { ok: true, relPath: jailed.relPath, lines: buf.toString('utf8').split('\n').map(l => (l.endsWith('\r') ? l.slice(0, -1) : l)) }
 }
