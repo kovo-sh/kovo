@@ -196,7 +196,9 @@ function runChild(
     if (child.pid !== undefined)
       liveChildren.set(
         child,
-        new Promise<void>(settle => child.once('close', () => (liveChildren.delete(child), settle()))),
+        new Promise<void>(settle =>
+          child.once('close', () => (liveChildren.delete(child), settle())),
+        ),
       )
     let stdout = ''
     let stderr = ''
