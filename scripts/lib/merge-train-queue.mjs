@@ -376,8 +376,8 @@ export async function coalesceSingleTicket({
 function settle(q, branch, sha, patch) {
   const e = q.entries.find(x => x.branch === branch)
   if (!e || e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
-  Object.assign(e, patch, { claimedBy: null, updatedAt: new Date().toISOString() })
-  return true
+  if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
+  return !!Object.assign(e, patch, { claimedBy: null, updatedAt: new Date().toISOString() })
 }
 
 export function markLanded(branch, sha, { file = queuePath(), landedSha = '' } = {}) {
