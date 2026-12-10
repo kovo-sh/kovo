@@ -114,6 +114,7 @@ type Row = {
   elapsedMs: number
   logPath?: string
 }
+type Summary = { results: Row[]; merged: string[]; failed: string[]; gateCalls: number }
 
 async function run(
   env: ReturnType<typeof setup>,
@@ -128,7 +129,7 @@ async function run(
     return true
   }) as typeof process.stderr.write
   try {
-    const s = await clock.drive(
+    const s: Summary = await clock.drive<Summary>(
       mb.runMergeBatch(
         {
           repo: env.repo,
@@ -150,7 +151,11 @@ async function run(
         },
       ),
     )
-    const row = (b: string): Row => s.results.find((r: Row) => r.branch === b)
+    const row = (b: string): Row => {
+      const r = s.results.find(x => x.branch === b)
+      assert.ok(r, `no summary row for ${b}`)
+      return r
+    }
     return { s, row, stderr: errLines.join('') }
   } finally {
     process.stderr.write = write
