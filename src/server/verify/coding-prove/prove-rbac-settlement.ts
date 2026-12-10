@@ -232,7 +232,9 @@ type AutoGuardResolution =
  * No `--guard-anchor` / `kovo.bind({ guardAnchor })` and no live-ledger premise: the mounted repo auto-resolves the
  * probe operation's verified route guard (`guardAnchors.resolve`: the route's own policy-model site, or for a route
  * the model attests as an unguarded sibling of guarded same-file handlers the sibling's guard, either re-verified by
- * the AST verifier so only a resolved deny-exit body binds) as a `target` premise. Nothing verified => `unbound`.
+ * the AST verifier so only a resolved deny-exit body binds; a polyglot guard may resolve through an exactly linked,
+ * single-role cross-file policy of the run-cached whole-repo model) as a `target` premise. Nothing verified =>
+ * `unbound`.
  */
 function autoResolvedGuardPremise(
   deps: ProveRbacSettlementDeps,

@@ -154,7 +154,8 @@ const keyShape = (key: string): string =>
 /** Server Action id of a key / ref (`POST /p#next-action:<id>`, `/#next-action:<id>`, bare `next-action:<id>`). */
 const nextActionId = (s: string): string | undefined =>
   /(?:^|#)next-action:([\w-]+)$/.exec(s.trim())?.[1]?.toLowerCase()
-const sameOperation = (hint: string, key: string): boolean =>
+/** True when a role-premise operation hint names the canonical operation `key` (path-parameter / transport agnostic). */
+export const sameOperation = (hint: string, key: string): boolean =>
   keyShape(canonicalRoleOperationKey(hint)) === keyShape(key) ||
   sameTrpcProcedure(hint, key) ||
   (nextActionId(hint) !== undefined && nextActionId(hint) === nextActionId(key))
