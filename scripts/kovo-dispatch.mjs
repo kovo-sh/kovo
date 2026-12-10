@@ -64,6 +64,7 @@ import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispa
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
 import { claimResumeJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
+import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -524,13 +525,15 @@ export function reattachResumeWorktree({ worktree, branch, git = defaultGit, exi
   }
   if (worktreeIsDirty(worktree, git)) return { ok: false, reason: 'uncommitted edits in the detached worktree' }
   const co = git(worktree, ['checkout', '-q', branch])
-  return co.code === 0 ? { ok: true, action: 'reattached' } : { ok: false, reason: `git checkout ${branch} failed` }
+  return co.code === 0 ? { ok: true, action: 'reattached' } : { ok: false, reason: gitFailure(`git checkout ${branch}`, co) }
 }
 
-/** Detach a CLEAN resume worktree so the remote pull-back can update agents/<stream> (git refuses a checked-out ref). */
-export function detachResumeWorktree({ worktree, git = defaultGit }) {
-  if (worktreeIsDirty(worktree, git)) return { ok: false, reason: 'worktree became dirty before dispatch' }
-  return git(worktree, ['checkout', '-q', '--detach']).code === 0 ? { ok: true } : { ok: false, reason: 'git checkout --detach failed' }
+/**
+ * Detach a CLEAN resume worktree so the remote pull-back can update agents/<stream> (git refuses a checked-out ref):
+ * checkout, stale-index.lock retry, else REMOTE_PULL (lib/kovo-dispatch-resume-placement.mts).
+ */
+export function detachResumeWorktree({ worktree, branchTipSha = null, git = defaultGit, say = () => {} }) {
+  return detachForRemoteResume({ worktree, branchTipSha, git, say, isDirty: (wt) => worktreeIsDirty(wt, git) })
 }
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
@@ -1079,7 +1082,10 @@ function poolConfigOk(env, deps, stderr) {
  */
 export function prepareResume(job, { git = defaultGit, say = () => {} } = {}) {
   if (!job.resume?.detachDuringRemote) return job
-  const d = detachResumeWorktree({ worktree: job.resume.worktree, git })
+  const d = detachResumeWorktree({ worktree: job.resume.worktree, branchTipSha: job.resume.branchTipSha, git, say })
+  if (d.ok && d.via === 'remote_pull') {
+    say(`[kovo-dispatch] RESUME_REMOTE_PULL job=${job.stream} worktree=${job.resume.worktree} reason=${d.reason}`)
+  }
   if (d.ok) return job
   say(`[kovo-dispatch] RESUME_PINNED_LOCAL job=${job.stream} worktree=${job.resume.worktree} reason=${d.reason}`)
   job.resume = null
@@ -1220,7 +1226,8 @@ async function executePlan(plan, opts, deps) {
       },
     }
     // Per-row pipelining: a row's repair starts when ITS merge bounces, under the stream's single repair claim.
-    const repairRow = (r) => repairMergeFailedRow(r, repair)
+    // A branch that already landed on main (another ticket) is settled as landed, never repaired.
+    const repairRow = async (r) => landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
     const rows = await settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say })
     const order = [...rows].sort((a, b) => (jobs.find((j) => j.name === a.stream)?.endedAt ?? 0) - (jobs.find((j) => j.name === b.stream)?.endedAt ?? 0))
     return { exitCode: finalExitCode(order.map((r) => r.exit)), rows }
