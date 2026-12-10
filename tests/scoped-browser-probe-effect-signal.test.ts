@@ -134,7 +134,9 @@ function snapshotWith(
   return {
     domHtml: '<html><body>ok</body></html>',
     links: [],
+    linkTotal: 0,
     forms: [],
+    formTotal: 0,
     cookieNames: [],
     localStorageKeys: [],
     sessionStorageKeys: [],

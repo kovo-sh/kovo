@@ -137,6 +137,12 @@ export interface OfflineScriptRequest {
   timeoutMs?: number
 }
 
+/**
+ * Runner stream contract (offline script / verify / PTC): `stdout` / `stderr` are secret-masked and bounded by the
+ * worker's inline budget. Truncation is never silent: a cut stream ends with a
+ * `[kovo: <stream> truncated — showing <n> of <total> bytes; full masked output: <outputPath>]` notice, where
+ * `outputPath` is the worker-scratch spill of the full masked capture (readable via `shell_exec`).
+ */
 export interface OfflineScriptResult {
   runtime: ScriptRuntime
   exitCode: number

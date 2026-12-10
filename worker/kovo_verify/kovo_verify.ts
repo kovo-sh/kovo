@@ -155,20 +155,8 @@ function normalizeEdgeRecord(ed: unknown, idx: number): unknown { if (!ed || typ
   else { if (e.capabilityHandle !== undefined) base.capabilityHandle = unwrapCapabilityHandle(e.capabilityHandle); if (kind === 'derived_crypto_binding' && base.sourceCapabilityId === undefined && normCap !== undefined && normCap !== '') base.sourceCapabilityId = normCap }
   return mapFields(base, { sourceCapabilityId: unwrapCapabilityHandle, derivedCapabilityId: unwrapCapabilityHandle, sourceExchangeId: normExRef, targetExchangeId: normExRef })
 }
-function inferValueBindingCap(edge: Record<string, unknown>, hops: unknown[], capOrigins?: ReadonlyMap<string, string>): string | undefined {
-  const list = hops.filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === 'object' && !Array.isArray(h))
-  const fromHop = list.find(h => h.hopId === edge.fromHopId), toHop = list.find(h => h.hopId === edge.toHopId); if (!fromHop || !toHop) return undefined
-  const strs = (v: unknown): string[] => Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map(x => x.trim()))] : []
-  const prodOf = (h: Record<string, unknown>): string[] => { const ex = strs(h.producedCapabilities); if (ex.length || !capOrigins?.size) return ex; const ids = new Set(strs(h.exchangeIds)); return [...new Set([...capOrigins.entries()].filter(([, id]) => ids.has(id)).map(([c]) => c))] }
-  const fromProd = prodOf(fromHop), cred = typeof toHop.credentialHandle === 'string' && /^cap[:_][A-Za-z0-9._:-]{1,180}$/.test(toHop.credentialHandle.trim()) ? [toHop.credentialHandle.trim()] : [], toCons = [...new Set([...strs(toHop.consumedCapabilities), ...cred])]
-  const shared = fromProd.filter(c => toCons.includes(c)); if (shared.length === 1) return shared[0]; if (shared.length > 1) return undefined
-  const tp = toHop.target && typeof toHop.target === 'object' && !Array.isArray(toHop.target) && typeof (toHop.target as Record<string, unknown>).pathAndQuery === 'string' ? (toHop.target as Record<string, unknown>).pathAndQuery as string : ''
-  const inT = tp ? fromProd.filter(c => tp.includes(c)) : []; if (inT.length === 1) return inT[0]; if (inT.length > 1) return undefined
-  if (fromProd.length === 1 && toCons.length === 0) return fromProd[0]
-  return fromProd.length === 0 && toCons.length === 1 && !list.some(h => h.hopId !== fromHop.hopId && prodOf(h).includes(toCons[0]!)) ? toCons[0] : undefined
-}
 const normVulnClass = (v: string): string => v.trim().toLowerCase().replace(/[\s-]+/g, '_')
-export function normalizeCompositeReceipt(receipt: unknown, defaultOrigin: string | undefined, capOrigins?: ReadonlyMap<string, string>): Record<string, unknown> {
+export function normalizeCompositeReceipt(receipt: unknown, defaultOrigin: string | undefined): Record<string, unknown> {
   const raw = receipt && typeof receipt === 'object' && !Array.isArray(receipt) && 'receipt' in receipt ? (receipt as Record<string, unknown>).receipt : receipt
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { receipt: raw }
   const { controlExchanges: topCtrl, ...rec } = raw as Record<string, unknown>
@@ -181,9 +169,9 @@ export function normalizeCompositeReceipt(receipt: unknown, defaultOrigin: strin
     return mapFields({ ...rest, target: normalizeHopTarget(target, method, defaultOrigin), ...(rawProd !== undefined ? { producedCapabilities: rawProd } : {}), ...(rawCons !== undefined ? { consumedCapabilities: rawCons } : {}) }, { exchangeIds: normExList, producedCapabilities: normCapList, consumedCapabilities: normCapList, credentialHandle: unwrapCapabilityHandle })
   })
   const rawEdges = Array.isArray(rec.causalEdges) ? rec.causalEdges : Array.isArray(rec.edges) ? rec.edges : undefined
-  const causalEdges = rawEdges?.map((ed, idx) => { const norm = normalizeEdgeRecord(ed, idx) as Record<string, unknown> | unknown
-    if (norm && typeof norm === 'object' && !Array.isArray(norm) && (norm as Record<string, unknown>).kind === 'value_binding' && (norm as Record<string, unknown>).capabilityHandle === undefined && (norm as Record<string, unknown>).valueDigest === undefined) { const inf = inferValueBindingCap(norm as Record<string, unknown>, hops, capOrigins); if (inf) return { ...(norm as Record<string, unknown>), capabilityHandle: inf } }
-    return norm })
+  // value_binding edges carry an explicit capabilityHandle or valueDigest; a missing one is never inferred from hops — the
+  // host contract rejects it with a WorkerRpcContractError naming the field.
+  const causalEdges = rawEdges?.map((ed, idx) => normalizeEdgeRecord(ed, idx))
   let ti = rec.terminalImpact && typeof rec.terminalImpact === 'object' && !Array.isArray(rec.terminalImpact) ? mapFields(rec.terminalImpact as Record<string, unknown>, { terminalExchangeId: normExRef, modeAFailureExchangeId: normExRef, preChainControlExchangeIds: normExList, postChainReadbackExchangeIds: normExList }) : rec.terminalImpact
   if (topCtrl !== undefined && ti && typeof ti === 'object' && !Array.isArray(ti)) {
     const merged: string[] = []; for (const id of [...extractExchangeIds((ti as Record<string, unknown>).preChainControlExchangeIds as ExchangeRef[] | undefined), ...extractExchangeIds(topCtrl as ExchangeRef | ExchangeRef[])]) pushUnique(merged, id)
@@ -615,14 +603,21 @@ export class VerifyContext {
   awaitAsync(input: AsyncAwaitInput | Record<string, unknown>): Promise<AsyncAwaitResult> { return this.await_async(input) }
   /** @internal */ _preflightFailure(): { rejectedBy: string; reason: string; evidence?: Record<string, unknown> } | null { return this._lastPreflightError }; private recordProofClaims(ok: boolean, claims: readonly VerifyClaim[]): void { if (claims.length) { if (ok) { this._lastFailedClaims = []; this._lastPreflightError = null; this.claims.push(...claims) } else { this._lastFailedClaims = [...claims] } } }
   /** @internal */ _preflightComposite(receipt: CompositeProofReceiptInput): CompositeVerificationResult | null {
-    const norm = normalizeCompositeReceipt(receipt, this.defaultOrigin, this._capOrigins), r = norm.receipt as CompositeProofReceiptInput; if (!Array.isArray(r?.hops) || r.hops.length === 0) return null
+    const norm = normalizeCompositeReceipt(receipt, this.defaultOrigin), r = norm.receipt as CompositeProofReceiptInput
+    if (!Array.isArray(r?.hops) || r.hops.length === 0) return null
     const termHop = r.hops.find(h => h.hopId === r.terminalImpact?.terminalHopId) ?? r.hops[r.hops.length - 1]!, termId = r.terminalImpact?.terminalExchangeId, allow3xx = /^(?:open_redirect|redirect|ssrf_redirect)$/.test(r.terminalVulnClass ?? ''), isHardNon2xx = (st: number) => st < 200 || (st >= 300 && st < 400 && !allow3xx) || (st >= 400 && st !== 409)
     const preflightFail = (rejectedBy: string, reason: string, evidence?: Record<string, unknown>): CompositeVerificationResult => { this._lastPreflightError = { rejectedBy, reason, ...(evidence ? { evidence } : {}) }; return { confirmed: false, ok: false, verified: false, chainId: r.chainId, terminalVulnClass: r.terminalVulnClass, replayMode: r.replayMode ?? 'fresh_clean_replay', modeBVerified: false, hopCount: r.hops.length, verifiedEdges: [], failedStage: 'preflight', rejectedBy, reason, ...(evidence ? { evidence } : {}) } }
     const termDiag = termId ? this._exMeta.get(termId) : undefined, hopIds = termHop.exchangeIds ?? [], hopDiags = !termId && hopIds.length > 0 ? hopIds.map(id => this._exMeta.get(id)).filter((d): d is ExSealDiag => Boolean(d)) : [], failDiag = termDiag && isHardNon2xx(termDiag.status) ? termDiag : (!termId && hopDiags.length === hopIds.length && hopDiags.length > 0 && hopDiags.every(d => isHardNon2xx(d.status)) ? hopDiags[hopDiags.length - 1] : undefined)
     if (failDiag) return preflightFail('terminal_exchange_not_succeeding', `Terminal exchange returned HTTP ${failDiag.status} (non-2xx); short-circuited in preflight.`, { negativeEdge: { origin: failDiag.origin, method: failDiag.method, path: failDiag.path, status: failDiag.status, reason: failDiag.status === 401 || failDiag.status === 403 || failDiag.status === 404 ? 'control_blocked_cleanly' : 'terminal_non_2xx' } })
     return r.hops.length >= 2 && r.hops.slice(1).some(h => !(h.consumedCapabilities ?? []).some(c => /^cap:/.test(c)) && (h.exchangeIds ?? []).some(id => this._exCarryover.has(id))) ? preflightFail('literal_token_carryover', 'literal_token_carryover: use ch.seal(...) and pass the cap: handle so replay binds a fresh capability instead of a stale exploration literal!') : null
   }
-  async prove_composite(receipt: CompositeProofReceiptInput): Promise<CompositeVerificationResult> { const norm = normalizeCompositeReceipt(receipt, this.defaultOrigin, this._capOrigins); this._lastPreflightError = null; const res = await this.callRpc('composite.verify', norm, 30_000) as CompositeVerificationResult, confirmed = res.confirmed === true || res.ok === true || res.verified === true; if (res.claim) this.recordProofClaims(confirmed, [res.claim]); return { ...res, confirmed, ok: confirmed, verified: confirmed } }
+  async prove_composite(receipt: CompositeProofReceiptInput): Promise<CompositeVerificationResult> {
+    const norm = normalizeCompositeReceipt(receipt, this.defaultOrigin); this._lastPreflightError = null
+    const res = await this.callRpc('composite.verify', norm, 30_000) as CompositeVerificationResult
+    const confirmed = res.confirmed === true || res.ok === true || res.verified === true
+    if (res.claim) this.recordProofClaims(confirmed, [res.claim])
+    return { ...res, confirmed, ok: confirmed, verified: confirmed }
+  }
   proveComposite(receipt: CompositeProofReceiptInput): Promise<CompositeVerificationResult> { return this.prove_composite(receipt) }
   effectiveClaims(): VerifyClaim[] { return this.claims.length > 0 ? [...this.claims] : [...this._lastFailedClaims] }
   async browser(input: HttpTarget, options: { as?: string; waitForSelector?: string; timeoutMs?: number } = {}): Promise<BrowserExchange> {

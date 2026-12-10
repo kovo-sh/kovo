@@ -177,7 +177,9 @@ describe('fx-1 worker ast-grep / sg read-only commands', () => {
       reposRoot: root,
       run: async (name, args, opts) => {
         calls.push({ name, args, cwd: opts.cwd })
-        return { exitCode: args.includes('nomatch') ? 1 : 0, stdout: 'src/a.ts:1:export const a = 1\nsecond\n', stderr: '', durationMs: 1, timedOut: false }
+        return { exitCode: args.includes('nomatch') ? 1 : 0, stdout: 'src/a.ts:1:export const a = 1\nsecond\n', stderr: '',
+          stdoutCapture: { truncated: false, totalBytes: 40 }, stderrCapture: { truncated: false, totalBytes: 0 },
+          durationMs: 1, timedOut: false }
       },
     })
     const { Bash, InMemoryFs, MountableFs, OverlayFs } = await loadJustBash()

@@ -281,10 +281,16 @@ test('CompositeReceiptStep + all 4 CompositeCausalEdge kinds normalize, unwrap, 
   const { normalizeCompositeCausalEdge: edge, normalizeCompositeReceiptStep: step, COMPOSITE_CAUSAL_EDGE_KINDS } = sharedContract
   assert.deepEqual([...COMPOSITE_CAUSAL_EDGE_KINDS], ['value_binding', 'derived_crypto_binding', 'state_transition_binding', 'async_pivot_binding'])
   const edges: CompositeCausalEdge[] = [
-    edge({ kind: 'value', fromHopId: ' h1 ', toHopId: 'h2', capability: { handle: KEY }, sourceExchangeId: 'ex_1' }),
+    edge({ kind: 'value_binding', fromHopId: ' h1 ', toHopId: 'h2', capability: { handle: KEY }, sourceExchangeId: 'ex_1' }),
     edge({ kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', valueDigest: 'ab'.repeat(32) }),
-    edge({ kind: 'derived-crypto', fromHopId: 'h1', toHopId: 'h2', handle: KEY, derivedCapabilityId: { derivedHandle: 'cap:hop_2:sig' }, alg: 'sha256' }),
-    edge({ type: 'state_transition', fromHopId: 'h1', toHopId: 'h3', entityId: 'order_1', ablationExchangeIds: ['ex_5', ' ex_5 ', '', 'ex_6'], mutationKind: 'refund' }),
+    edge({
+      kind: 'derived_crypto_binding', fromHopId: 'h1', toHopId: 'h2', handle: KEY,
+      derivedCapabilityId: { derivedHandle: 'cap:hop_2:sig' }, alg: 'sha256',
+    }),
+    edge({
+      kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h3', entityId: 'order_1',
+      ablationExchangeIds: ['ex_5', ' ex_5 ', '', 'ex_6'], mutationKind: 'refund',
+    }),
     edge({ kind: 'async_pivot_binding', fromHopId: 'h3', toHopId: 'h4', correlationId: 'job_1', channel: 'poll_convergence', pollRecordId: 'p1' }),
   ]
   assert.deepEqual(edges, [
@@ -297,6 +303,15 @@ test('CompositeReceiptStep + all 4 CompositeCausalEdge kinds normalize, unwrap, 
   const asSdkEdges: CausalEdgeInput[] = edges // CompositeCausalEdge ≡ kovo_verify CausalEdgeInput
   assert.equal(asSdkEdges.length, 5)
   assert.match(errorOf(() => edge({ kind: 'magic', fromHopId: 'a', toHopId: 'b' }, 3)), /causalEdges\[3\]\.kind: must be one of value_binding \| derived_crypto_binding \| state_transition_binding \| async_pivot_binding/)
+  // Exact canonical kinds only: no synonyms and no `type` fallback; the error names the real field.
+  for (const synonym of ['value', 'derived-crypto', 'state_transition', 'async_pivot', 'capability_binding'])
+    assert.match(errorOf(() => edge({ kind: synonym, fromHopId: 'a', toHopId: 'b' })), /\.kind: must be one of value_binding/)
+  const typeOnly = { type: 'value_binding', fromHopId: 'a', toHopId: 'b', capabilityHandle: KEY }
+  assert.match(errorOf(() => edge(typeOnly)), /\.kind: .*`type` is not accepted/)
+  // Generic `id` / `token` keys are never read as capability handles.
+  const unbound = /causalEdges\[0\]\.capabilityHandle: value_binding requires/
+  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b', capability: { id: KEY } })), unbound)
+  assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b', handle: { token: KEY } })), unbound)
   assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: ' ' })), /requires non-empty fromHopId and toHopId/)
   assert.match(errorOf(() => edge({ kind: 'value_binding', fromHopId: 'a', toHopId: 'b' })), /value_binding requires capabilityHandle \(or capability \| handle\) or valueDigest/)
   assert.match(errorOf(() => edge({ kind: 'derived_crypto_binding', fromHopId: 'a', toHopId: 'b' })), /causalEdges\[0\]\.sourceCapabilityId: derived_crypto_binding requires sourceCapabilityId/)

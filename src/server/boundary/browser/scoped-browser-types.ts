@@ -172,7 +172,21 @@ export interface BrowserXhrRecord {
   mediaType?: string
   /** Bounded, redacted JSON-ish response preview for same-origin XHR/fetch (no headers, no secrets). */
   bodyPreview?: string
+  /** `true` when the preview was cut (per-record cap) or skipped (per-visit preview budget spent). */
+  bodyPreviewTruncated?: boolean
 }
+
+/** Shown vs total items of one capped visit-report list; `totalIsLowerBound` when the collector itself was full. */
+export interface BrowserListWindow {
+  shown: number
+  total: number
+  totalIsLowerBound: boolean
+}
+
+/** Capped visit-report lists that dropped items (keys absent when the whole list fit). */
+export type BrowserListTruncation = Partial<
+  Record<'links' | 'forms' | 'xhrRequests' | 'allRequests' | 'blockedOrigins', BrowserListWindow>
+>
 
 /**
  * Raw `message` handler source (`Function.prototype.toString`) as advisory evidence for the reader. The preview is
@@ -276,6 +290,8 @@ export interface BrowserVisitResult {
   redirectSummary?: BrowserRedirectSummary
   /** WebSocket traffic observed through CDP `Network.webSocket*` events (bounded previews). */
   webSockets?: BrowserWebSocketRecord[]
+  /** Present when a capped list (links/forms/xhr/requests/blocked origins) dropped items: never a silent loss. */
+  listTruncation?: BrowserListTruncation
   exchangeIds: string[]
   exchanges: BrokerExchangeResult[]
   durationMs: number
