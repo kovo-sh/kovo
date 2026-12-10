@@ -120,8 +120,6 @@
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/replay-feedback.ts::verifyReplaySpecInline",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-    "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
-    "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/run-snapshot.ts::readSnapshotDatabase",
     "src/server/run-snapshot.ts::snapshotFileModes",
@@ -520,18 +518,6 @@
       "owner": "c42-w1-06-replay-floor-purge",
       "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
       "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveBranchEconomyBudgets",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveBranchMaxTurns",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
     },
     {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
