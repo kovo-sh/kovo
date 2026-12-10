@@ -270,6 +270,21 @@ test('@kernel c49_fp_401_carrier_or_mfa_mismatch: carrier-kind drift, step-up ch
   const withGrant = make401Input({ memberAlive: { seq: 4 }, extraTranscript: [grant] })
   const g = evaluateIntraTenantRbac(withGrant)
   assert.equal(g.confirmed, false, `intervening grant must fail closed: ${g.rejectedBy}`)
+  // R3-05: same-member in-session non-read (step-up / re-auth class) between the 401 and the probe.
+  const stepUp = memberEx({
+    exchangeId: 'member_step_up',
+    seq: 2,
+    method: 'POST',
+    path: '/api/v1/session/verify-otp',
+    requestBody: { code: '000000' },
+    status: 200,
+    responseJson: { ok: true },
+  })
+  assertRejects(
+    make401Input({ ownerSib: { seq: 0 }, memberSib: { seq: 1 }, extraTranscript: [stepUp] }),
+    'sibling_401_denial_unguarded',
+    'in-session step-up between 401 and probe',
+  )
 })
 
 test('@kernel c49_fp_non_user_entity_with_tenant_fk: entity read with a non-tenant FK never yields a self-ID', () => {

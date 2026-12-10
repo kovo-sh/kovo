@@ -7,6 +7,7 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { foldOutcome, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import { credKey } from './intra-tenant-rbac-helpers.ts'
 import { normStr } from './tenancy-visibility.ts'
 
 const PRIMARY_KEYS: Readonly<Record<string, 1>> = Object.freeze({ id: 1, _id: 1, uuid: 1 })
@@ -129,12 +130,14 @@ export function sameAuthCarrierKind(a: FactExchange, b: FactExchange): boolean {
  * C49: a wire `401` member denial is an authorization witness only when the session provably survived it. Returns
  * `null` when guards (a)-(d) hold, else the first failing guard; (e) zero intervening grant/mutation is enforced by the
  * caller's shared window check. Callers resolve `alive` as a post-denial non-public same-credential 2xx read.
+ * R3-05: any same-principal non-read between the 401 and the probe (in-session step-up / re-auth) also fails closed.
  */
 export function guarded401DenialGap(
   own: FactExchange,
   mem: FactExchange,
   alive: FactExchange,
   pf: FactExchange,
+  all: readonly FactExchange[],
 ): string | null {
   if (!sameAuthCarrierKind(own, mem) || !sameAuthCarrierKind(mem, alive))
     return '(a) admin allow and member 401 must share one auth carrier kind'
@@ -150,5 +153,11 @@ export function guarded401DenialGap(
     !nonCredHeadersMatch(mem, pf)
   )
     return '(d) post-denial probe 2xx with matching non-credential headers required'
+  const mk = credKey(mem)
+  const self = (f: FactExchange): boolean =>
+    (mem.canonicalActor !== null && f.canonicalActor === mem.canonicalActor) ||
+    (mk.length > 0 && credKey(f) === mk)
+  if (all.some(f => f.seq > mem.seq && f.seq < pf.seq && !f.isReadOperation && self(f)))
+    return '(e) member non-read between 401 and probe may re-authenticate the session'
   return null
 }

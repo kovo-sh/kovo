@@ -727,7 +727,7 @@ function validateDynamicSiblingDenial(
   }
   const gap401 = isStrictAuthzDenial(mem.fact)
     ? null
-    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf)
+    : guarded401DenialGap(own.fact, mem.fact, alive.fact, ctx.pf, ctx.graph.exchanges)
   if (gap401) return no('sibling_401_denial_unguarded', gap401)
   if (
     p.scope === 'collection_read_gate' &&
