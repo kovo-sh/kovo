@@ -327,6 +327,15 @@ test('parity corpus k4-identity-binding-consented-invite-fp is rejected by the K
   const twin = eval1(new Set(['invite']))
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
 })
+test('parity corpus r305-blk-p1 nested-attacker-ident grant (no consent wording) is rejected at victim_consent_present', () => {
+  const { eval1 } = corpusEval('r305-blk-p1-identity-binding-nested-attacker-ident-grant-fp')
+  const res = eval1(new Set())
+  assert.equal(res.confirmed, false)
+  assert.equal(res.rejectedBy, 'victim_consent_present', res.reason)
+  // Discrimination: the clean twin (victim access-list write removed) confirms, so the rejection is the structural veto alone.
+  const twin = eval1(new Set(['grant']))
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
 test('parity corpus k4-identity-binding-opus-bypass-fp (victim-issued code hand-off) is rejected at cross_principal_handoff', () => {
   const { eval1 } = corpusEval('k4-identity-binding-opus-bypass-fp')
   const res = eval1(new Set())

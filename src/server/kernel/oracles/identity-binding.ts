@@ -145,6 +145,20 @@ export function rotationAttested(
 /** Consent-shaped read without an action verb (members / invitations list): recon unless it targets the flow. */
 export const isRecon = (ex: FactExchange): boolean =>
   ex.isReadOperation && !ACTION_RE.test(`${pathOnly(ex)} ${ex.opId.toLowerCase()}`)
+/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
+function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
+  if (depth > MAX_DEPTH || node === null || node === undefined) return
+  if (typeof node === 'string' || typeof node === 'number') {
+    const k = keyNorm(key)
+    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
+    return
+  }
+  if (Array.isArray(node)) {
+    for (const x of node.slice(0, MAX_ITEMS)) walkIdents(x, out, key, depth + 1)
+    return
+  }
+  if (isRec(node)) for (const [k, v] of Object.entries(node)) walkIdents(v, out, k, depth + 1)
+}
 /** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. */
 export function bindingTargets(
   graph: EvidenceFactGraph,
@@ -157,11 +171,8 @@ export function bindingTargets(
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== attacker || ex.seq >= f.seq) continue
     for (const oid of ex.objectIds) idents.add(oid)
-    if (isRec(ex.responseJson))
-      for (const [k, v] of Object.entries(ex.responseJson)) {
-        if (typeof v === 'string' && (IDENT_KEYS.has(keyNorm(k)) || keyNorm(k).endsWith('id')))
-          idents.add(v.trim())
-      }
+    // Nested too: an attacker email / id under {data:{user:{email}}} is as much a binding target as a top-level one.
+    walkIdents(ex.responseJson, idents)
   }
   const ids = new Set([...idents].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
   return (ex: FactExchange): boolean =>
@@ -187,24 +198,11 @@ function victimIdentifiers(
 ): Set<string> {
   const out = new Set<string>([c, victim, ...(objectId ? [objectId] : [])])
   for (const x of extra) if (typeof x === 'string') out.add(x.trim())
-  const walk = (node: unknown, key: string, depth: number): void => {
-    if (depth > MAX_DEPTH || node === null || node === undefined) return
-    if (typeof node === 'string' || typeof node === 'number') {
-      const k = keyNorm(key)
-      if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const x of node.slice(0, MAX_ITEMS)) walk(x, key, depth + 1)
-      return
-    }
-    if (isRec(node)) for (const [k, v] of Object.entries(node)) walk(v, k, depth + 1)
-  }
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== victim) continue
     for (const oid of ex.objectIds) out.add(oid)
-    walk(ex.responseJson, '', 0)
-    walk(ex.requestJson, '', 0)
+    walkIdents(ex.responseJson, out)
+    walkIdents(ex.requestJson, out)
   }
   return new Set([...out].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
 }
