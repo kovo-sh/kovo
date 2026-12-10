@@ -36,7 +36,8 @@ function leaseLibs(): Promise<LeaseLibs> {
 }
 
 /**
- * Lease `local` for one gate run. Resolves an idempotent release(). `log` (tests) replaces the stderr line writer.
+ * Lease `local` for one gate run. Resolves an idempotent release() that never throws (a ledger failure is logged).
+ * `log` (tests) replaces the stderr line writer.
  * A lease the ledger could not record is reported (`lease=unrecorded`); the gate still runs, never silently.
  */
 export async function leaseLocalGate({
@@ -73,6 +74,12 @@ export async function leaseLocalGate({
     if (done) return
     done = true
     stop()
-    lib.releasePlacementLease(leaseId, ledger)
+    // A release failure must never replace the finished gate's verdict (this runs in the caller's `finally`).
+    try {
+      lib.releasePlacementLease(leaseId, ledger)
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? err).split('\n')[0]
+      log(`${tag}: lease release failed lease=${leaseId} (${msg}); it expires with its TTL`)
+    }
   }
 }
