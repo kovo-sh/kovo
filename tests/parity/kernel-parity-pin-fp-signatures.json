@@ -838,6 +838,7 @@
     "spu-own-tenant-revoke-regenerated-session-fp",
     "spu-logout-other-session-split-fp",
     "spu-own-tenant-signed-export-forged-sig-fp",
+    "spu-revoked-key-other-session-split-fp",
     "spu-self-minted-own-tenant-token-elevation-fp",
     "spu-session-fixation-relabel-own-scope-fp",
     "spu-unlisted-session-cookie-regenerated-fp",

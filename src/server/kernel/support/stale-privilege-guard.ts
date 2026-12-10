@@ -425,9 +425,17 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     secW = wireKeys(sec),
     revW = wireKeys(rev),
     revScopedToPrim = [...wireKeys(prim)].some(k => !secW.has(k) && revW.has(k))
+  // The baseline-generation alternative is the oracle's same-operation stale-generation split only: cross-surface, the accepted
+  // artifact must be the one denied (revoking API key K never makes a different, never-revoked session S stale).
+  const splitOp = Boolean(
+    prim &&
+    sec &&
+    prim.step.method.toUpperCase() === sec.step.method.toUpperCase() &&
+    splitQuery(pathOf(prim)).path === splitQuery(pathOf(sec)).path,
+  )
   const secReplaysRevoked =
     !revScopedToPrim &&
-    (!secArt || secArt === primArt || secArt === baseArt || (!primArt && !baseArt))
+    (!secArt || secArt === primArt || (splitOp && secArt === baseArt) || (!primArt && !baseArt))
   // The revocation must target the replayed principal: self-service (issued by that principal), or bound to its
   // entity / consumed capability. A revocation-shaped path alone never binds someone else's revocation to this credential.
   const revKey = rev?.entityId?.trim() ?? '',

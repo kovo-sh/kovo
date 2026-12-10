@@ -481,12 +481,16 @@ test('@kernel C.1 (helper): an unbound revocation-shaped event by ANOTHER princi
   assert.equal(run(self), null, 'self-service revocation by the replayed principal confirms')
 })
 
-test('@kernel C.1: logout presented with session B (B then denied) never proves a different accepted session A was revoked', () => {
+test('@kernel C.1: a revocation of session B / API key K (then denied) never proves a different accepted session A was revoked', () => {
   const A = { authorization: 'Bearer sess_A_Pq7Lx2Mw9Kd4' }, B = { authorization: 'Bearer sess_B_Zt5Rb8Nc1Hy6' }
+  const K = { 'x-api-key': 'key_K_Hy6Wd3Vb8Rt1' }
   const cap = 'cap:hop_1:spu_sess', capX = { consumedCapabilities: [cap] }
   const gql = { query: 'query { report(id: "q3") { id revenueCents } }' }, report = { id: 'q3', revenueCents: 9_120_000 }
-  const run = (revHeaders: Record<string, string>) => {
-    const id = `lo-${revHeaders.authorization!.slice(12, 13)}`
+  let n = 0
+  const run = (
+    revHeaders: Record<string, string>, denied: Record<string, string> = B, [revMethod, revPath] = ['POST', '/v1/account/logout'],
+  ) => {
+    const id = `lo-${++n}`
     const login = ex(`${id}-login`, 'probe', 'POST', 200, '/v1/account/login', {
       requestJson: { user: 'member_a' }, json: { ok: true }, extra: { emittedCapabilities: [cap] },
     })
@@ -494,12 +498,12 @@ test('@kernel C.1: logout presented with session B (B then denied) never proves 
     const loginB = ex(`${id}-loginB`, 'probe', 'POST', 200, '/v1/account/login', {
       headers: B, requestJson: { user: 'member_a' }, json: { ok: true },
     })
-    const rev = ex(`${id}-rev`, 'probe', 'POST', 200, '/v1/account/logout', { headers: revHeaders, json: { ok: true } })
+    const rev = ex(`${id}-rev`, 'probe', revMethod, 200, revPath, { headers: revHeaders, json: { ok: true } })
     const prim = ex(`${id}-prim`, 'control', 'GET', 401, '/v1/reports/q3', {
-      headers: B, json: { error: 'session_revoked' }, extra: capX,
+      headers: denied, json: { error: 'session_revoked' }, extra: capX,
     })
     const ctl = ex(`${id}-ctl`, 'control', 'POST', 401, '/graphql', {
-      headers: B, requestJson: gql, json: { errors: [{ message: 'session_revoked' }] },
+      headers: denied, requestJson: gql, json: { errors: [{ message: 'session_revoked' }] },
     })
     const sec = ex(`${id}-sec`, 'probe', 'POST', 200, '/graphql', {
       headers: A, requestJson: gql, json: { data: { report } }, extra: capX,
@@ -518,6 +522,19 @@ test('@kernel C.1: logout presented with session B (B then denied) never proves 
   const decoy = run(B)
   assert.equal(decoy.confirmed, false, 'session-scoped logout of B never binds the accepted session A')
   assert.equal(decoy.rejectedBy, 'terminal_impact_unproven', decoy.reason)
-  const twin = run(A)
-  assert.equal(twin.confirmed, true, `logout presented with the replayed session A confirms: ${twin.reason}`)
+  // Cross-surface, the accepted artifact must be the one denied: B's denial says nothing about A even when A was logged out
+  // (the baseline-generation alternative is the oracle's same-operation stale-generation split only).
+  const crossSplit = run(A)
+  assert.equal(crossSplit.confirmed, false, 'logout of A with only B denied never proves A survived on another surface')
+  assert.equal(crossSplit.rejectedBy, 'terminal_impact_unproven', crossSplit.reason)
+  const twin = run(A, A)
+  assert.equal(twin.confirmed, true, `logged-out session A denied on REST and accepted on GraphQL confirms: ${twin.reason}`)
+  // R3-05 review: deleting API key K (issued from session A) and seeing K refused never makes never-revoked session A stale.
+  for (const denied of [K, { authorization: 'Bearer key_K_Hy6Wd3Vb8Rt1' }]) {
+    const keySplit = run(A, denied, ['DELETE', '/v1/me/api-keys/key_9'])
+    assert.equal(keySplit.confirmed, false, 'a revoked API key never binds the surviving session A')
+    assert.equal(keySplit.rejectedBy, 'terminal_impact_unproven', keySplit.reason)
+  }
+  const keyTwin = run(A, A, ['DELETE', '/v1/me/api-keys/key_9'])
+  assert.equal(keyTwin.confirmed, true, `same artifact denied and accepted after the key revocation confirms: ${keyTwin.reason}`)
 })
