@@ -8,7 +8,7 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { IntraTenantRolePremise } from '../src/server/kernel/index.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { evaluateLiveTenancyOrRbac } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { buildOpaqueRoleRbacClaim } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 

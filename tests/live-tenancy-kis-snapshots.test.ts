@@ -17,7 +17,7 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { Store } from '../src/server/store.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   adjudicateTranscript,
   buildFactLogFromRecordedExchanges,

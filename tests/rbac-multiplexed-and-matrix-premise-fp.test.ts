@@ -8,7 +8,7 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { IntraTenantRbacInput, IntraTenantRolePremise } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { evaluateLiveTenancyOrRbac } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 
 const ORIGIN = 'https://app.example.test'

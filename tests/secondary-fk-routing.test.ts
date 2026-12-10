@@ -28,7 +28,7 @@ import type {
   WorkerSessionOptions,
   VerifyScriptResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   adjudicateTranscript,
   bugClassFromVulnClassHint,

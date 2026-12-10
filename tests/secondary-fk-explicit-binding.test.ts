@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import type { WitnessReplayRound } from '../src/server/verify/compiler/trace-witness-replayer.ts'
 import { witnessSecondaryFkBinding } from '../src/server/verify/compiler/trace-witness-secondary-fk-binding.ts'
 import {
