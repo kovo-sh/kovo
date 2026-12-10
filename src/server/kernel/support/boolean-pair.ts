@@ -1,9 +1,13 @@
 /** Pure kernel boolean pair primitives: oracle-seam-only minting (no unregistered fallback), parity + carrier guards. */
-import { verifyBooleanArmBaseParityCore } from '../../proof-kernel/boolean-differential.ts'
+import {
+  verifyBooleanArmBaseParityCore,
+  type SqlBooleanBreakout,
+} from '../../proof-kernel/boolean-differential.ts'
 import type { HostMintedBooleanPairChallenge } from '../../proof-receipt.ts'
 import { booleanBaseClauseRejection, booleanPairBaseValueRejection } from './boolean-base-scalar.ts'
 
 export { booleanPairBaseValueRejection }
+export type { SqlBooleanBreakout }
 
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
 
@@ -22,6 +26,7 @@ export interface HostMintedBooleanPair {
   readonly challengeId: string
   readonly baseValue: string
   readonly style: BooleanPairStyle
+  readonly sqlBreakout?: SqlBooleanBreakout
   readonly param?: string | null
   readonly trueSuffix: string
   readonly falseSuffix: string
@@ -33,14 +38,19 @@ export interface HostMintedBooleanPair {
 export interface BooleanPairMintOracle {
   mintBooleanPair(
     baseValue: string,
-    opts?: { style?: BooleanPairStyle; param?: string | null },
+    opts?: { style?: BooleanPairStyle; param?: string | null; sqlBreakout?: SqlBooleanBreakout },
   ): HostMintedBooleanPairChallenge
 }
 
 /** Mint a registered host pair via the kernel oracle seam; fails closed on a non-scalar base or missing oracle. */
 export function mintHostBooleanPair(
   baseValue: string,
-  options: { style?: BooleanPairStyle; param?: string | null; oracle: BooleanPairMintOracle },
+  options: {
+    style?: BooleanPairStyle
+    param?: string | null
+    sqlBreakout?: SqlBooleanBreakout
+    oracle: BooleanPairMintOracle
+  },
 ): HostMintedBooleanPair {
   if (typeof baseValue !== 'string' || baseValue.trim().length === 0) {
     throw new Error(
@@ -62,6 +72,7 @@ export function mintHostBooleanPair(
   }
   return options.oracle.mintBooleanPair(baseValue, {
     style,
+    ...(options.sqlBreakout !== undefined ? { sqlBreakout: options.sqlBreakout } : {}),
     ...(options.param !== undefined ? { param: options.param } : {}),
   })
 }

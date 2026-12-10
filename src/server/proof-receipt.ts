@@ -67,13 +67,16 @@ import {
 import type { ImpactClass, ImpactInput, ImpactStep, RoleName } from './oracle-invariants.ts'
 import {
   assessBooleanDifferential,
+  buildBooleanPairChallengeBase,
   hasEqualLengthAndCharMultiset,
   stepToBooleanArm,
   uncitedBooleanPairRound,
   verifyBooleanTriangleBinding,
+  verifySqlBooleanBreakoutPair,
   verifyStampedBooleanPairRound as verifyStampedBooleanPairRoundKernel,
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
+  type SqlBooleanBreakout,
 } from './proof-kernel/boolean-differential.ts'
 import { jsonParamHits, parseIndexedJsonPath } from './proof-kernel/json-leaf-path.ts'
 import {
@@ -218,11 +221,13 @@ export interface HostMintedRedirectCanary {
 
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
 export type BooleanPairArm = 'baseline' | 'true' | 'false'
+export type { SqlBooleanBreakout }
 
 export interface HostMintedBooleanPairChallenge {
   readonly challengeId: string
   readonly baseValue: string
   readonly style: BooleanPairStyle
+  readonly sqlBreakout?: SqlBooleanBreakout
   readonly param?: string | null
   readonly trueSuffix: string
   readonly falseSuffix: string
@@ -278,6 +283,7 @@ const booleanPairPayloadDigest = (c: Omit<HostMintedBooleanPairChallenge, 'nonce
     challengeId: c.challengeId,
     baseValue: c.baseValue,
     style: c.style,
+    ...(c.sqlBreakout !== undefined ? { sqlBreakout: c.sqlBreakout } : {}),
     ...(c.param !== undefined ? { param: c.param } : {}),
     trueSuffix: c.trueSuffix,
     falseSuffix: c.falseSuffix,
@@ -621,6 +627,7 @@ export class HostMintedOracle {
     baseValue: string,
     options: {
       style?: BooleanPairStyle
+      sqlBreakout?: SqlBooleanBreakout
       param?: string | null
       deterministicKey?: string
       binding?: Partial<Omit<NonceBinding, 'oracleId'>>
@@ -632,59 +639,14 @@ export class HostMintedOracle {
       )
     const runId = typeof options.binding?.runId === 'string' ? options.binding.runId.trim() : ''
     if (!runId) throw new Error('HostMintedOracle.mintBooleanPair requires a host runId.')
-    const style: BooleanPairStyle = options.style ?? 'numeric'
-    let d1: number, d2: number, d3: number, challengeId: string, mintedAtMs: number
-    if (options.deterministicKey) {
-      const digest = createHmac('sha256', 'kovo-floor-boolean-pair-v1')
-        .update(
-          `${options.deterministicKey}\0${baseValue}\0${style}\0${options.param ?? ''}`,
-          'utf8',
-        )
-        .digest()
-      d1 = (digest[0]! % 9) + 1
-      d2 = ((d1 + (digest[1]! % 8)) % 9) + 1
-      d3 = digest[2]! % 10
-      challengeId = `bool_${digest.subarray(0, 16).toString('hex')}`
-      mintedAtMs = 0
-    } else {
-      d1 = randomInt(1, 10)
-      d2 = ((d1 + randomInt(0, 8)) % 9) + 1
-      d3 = randomInt(0, 10)
-      challengeId = `bool_${randomUUID()}`
-      mintedAtMs = 0
-    }
-    const a = d1 * 100 + d2 * 10 + d3,
-      b = d2 * 100 + d1 * 10 + d3
-    const trueSuffix =
-      style === 'single_quote'
-        ? `' AND '${a}'='${a}'--`
-        : style === 'double_quote'
-          ? `" AND "${a}"="${a}"--`
-          : ` AND ${a}=${a}`
-    const falseSuffix =
-      style === 'single_quote'
-        ? `' AND '${a}'='${b}'--`
-        : style === 'double_quote'
-          ? `" AND "${a}"="${b}"--`
-          : ` AND ${a}=${b}`
-    const base = {
-      challengeId,
-      baseValue,
-      style,
-      ...(options.param !== undefined ? { param: options.param } : {}),
-      trueSuffix,
-      falseSuffix,
-      trueValue: `${baseValue}${trueSuffix}`,
-      falseValue: `${baseValue}${falseSuffix}`,
-      mintedAtMs,
-    }
+    const base = buildBooleanPairChallengeBase(baseValue, options)
     const nonceStamp = this.ledger.mintStamp(
       { param: options.param ?? null, ...options.binding, runId, oracleId: 'boolean' },
       base,
-      { stampId: challengeId, mintedAtMs },
+      { stampId: base.challengeId, mintedAtMs: base.mintedAtMs },
     )
     const pair: HostMintedBooleanPairChallenge = Object.freeze({ ...base, nonceStamp })
-    this.booleanPairs.set(challengeId, pair)
+    this.booleanPairs.set(base.challengeId, pair)
     this.capMap(this.booleanPairs)
     return pair
   }
@@ -764,6 +726,7 @@ export class HostMintedOracle {
       !hasEqualLengthAndCharMultiset(stored.trueValue, stored.falseValue)
     )
       return null
+    if (stored.sqlBreakout !== undefined && !verifySqlBooleanBreakoutPair(stored).ok) return null
     if (
       !stored.trueValue.startsWith(stored.baseValue) ||
       !stored.falseValue.startsWith(stored.baseValue)
@@ -1466,7 +1429,23 @@ export function verifyReceipt(
         undefined
       )
     }
+    const toArm = (entry: ReceiptTranscriptEntry): BooleanDifferentialArm => {
+      const requestBody = extractCarrierRequestBody(entry)
+      return {
+        status: entry.step.status,
+        method: entry.step.method,
+        ...(entry.origin ? { origin: entry.origin } : {}),
+        persona: entry.step.actor.handle ?? null,
+        pathAndQuery: entry.step.pathAndQuery,
+        ...(entry.step.requestJson !== undefined ? { requestJson: entry.step.requestJson } : {}),
+        ...(requestBody !== undefined ? { requestBody } : {}),
+        requestHeaders: entry.step.requestHeaders ?? null,
+        ...(entry.step.json !== undefined ? { json: entry.step.json } : {}),
+        ...(entry.step.body !== undefined ? { body: entry.step.body } : {}),
+      }
+    }
     const mintedPairIds: string[] = []
+    const rounds: BooleanDifferentialRound[] = []
     for (let index = 0; index < controls.length; index += 1) {
       const baseline =
         baselines.length > 0 ? (baselines[index] ?? baselines[baselines.length - 1]!) : undefined
@@ -1514,29 +1493,13 @@ export function verifyReceipt(
           `Boolean differential round ${index + 1} rejected (R4-C-1): false/probe arm status (${prbStatus}) diverged from baseline status class (${baseline.step.status ?? 'null'}).`,
         )
       }
+      rounds.push({
+        ...(baseline ? { baseline: toArm(baseline) } : {}),
+        control: toArm(control),
+        probe: toArm(probe),
+        hostPair: pairCheck.challenge,
+      })
     }
-    const toArm = (entry: ReceiptTranscriptEntry): BooleanDifferentialArm => {
-      const requestBody = extractCarrierRequestBody(entry)
-      return {
-        status: entry.step.status,
-        method: entry.step.method,
-        ...(entry.origin ? { origin: entry.origin } : {}),
-        persona: entry.step.actor.handle ?? null,
-        pathAndQuery: entry.step.pathAndQuery,
-        ...(entry.step.requestJson !== undefined ? { requestJson: entry.step.requestJson } : {}),
-        ...(requestBody !== undefined ? { requestBody } : {}),
-        requestHeaders: entry.step.requestHeaders ?? null,
-        ...(entry.step.json !== undefined ? { json: entry.step.json } : {}),
-        ...(entry.step.body !== undefined ? { body: entry.step.body } : {}),
-      }
-    }
-    const rounds: BooleanDifferentialRound[] = controls.map((control, index) => ({
-      ...(baselines.length > 0
-        ? { baseline: toArm(baselines[index] ?? baselines[baselines.length - 1]!) }
-        : {}),
-      control: toArm(control),
-      probe: toArm(probes[index]!),
-    }))
     const assessment = assessBooleanDifferential({ rounds, param: stripBodyParamPrefix(param) })
     if (!assessment.satisfied) {
       return {
