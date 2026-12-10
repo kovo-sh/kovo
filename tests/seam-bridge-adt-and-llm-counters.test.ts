@@ -338,7 +338,11 @@ describe('seam ADTs fail closed', () => {
 
   it('RunWorkspacePort: a worker shell pool binds docker workspaces under the run scratch root', async () => {
     const pool = { acquire: async () => assert.fail('no lease before a command') }
-    const port = resolveRunWorkspacePort({ persistSwarmLead: () => {}, workerShellPool: pool as never, runScratchDir: null })
+    const port = resolveRunWorkspacePort({
+      persistSwarmLead: () => {},
+      workerShellPool: pool as never,
+      runScratchDir: null,
+    })
     assert.equal(port.kind, 'docker_pool')
     assert.equal(runWorkspaceCounter(port), 'seam.workspace.docker_pool')
     const binding = bindSeamWorkspace(state(), port, () => undefined)

@@ -75,7 +75,9 @@ describe('coding-swarm source leads persist at emission time', () => {
           return reply(FINAL_TEXT)
         }
         if (turn === 0) {
-          return reply('', [['spawn_worker', { mode: 'audit', area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { mode: 'audit', area: 'src/api', brief: 'read handlers' }],
+          ])
         }
         // No wait_for_workers: the Root finishes as soon as the child's final reply was emitted.
         if (turn === 1) await w1Done
@@ -88,9 +90,16 @@ describe('coding-swarm source leads persist at emission time', () => {
       allowedOrigins: [ORIGIN],
       llm,
       personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-      broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
+      broker: {
+        send: async () => ({ status: 200, headers: {}, body: '{}' }),
+        factLogCount: () => 0,
+      },
       kernel: {
-        prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'insufficient' }),
+        prove: async input => ({
+          confirmed: false,
+          oracle: input.oracle,
+          reasonCode: 'insufficient',
+        }),
         listOracles: () => [],
         runProofScript: async () => assert.fail('no proof round expected'),
         runExploreScript: async () => assert.fail('an audit child never explores'),
@@ -127,7 +136,14 @@ describe('coding-swarm source leads persist at emission time', () => {
           text: LEAD_TEXT,
           source: 'board_lead',
         },
-        { workerId: 'w1', mode: 'audit', area: 'src/api', targetArea: null, text: FINAL_TEXT, source: 'final_reply' },
+        {
+          workerId: 'w1',
+          mode: 'audit',
+          area: 'src/api',
+          targetArea: null,
+          text: FINAL_TEXT,
+          source: 'final_reply',
+        },
       ],
     )
     assert.equal(counters.get('coding_swarm.worker.audit_kovo_run_refused'), 1)
@@ -146,7 +162,10 @@ describe('coding-swarm source leads persist at emission time', () => {
       const bumps: string[] = []
       const events: string[] = []
       const seam = {
-        storage: { event: (_r: unknown, kind: string) => void events.push(kind), run: () => assert.fail('no run read') },
+        storage: {
+          event: (_r: unknown, kind: string) => void events.push(kind),
+          run: () => assert.fail('no run read'),
+        },
         browser: null,
         ...(swarmRuntime ? { swarmRuntime } : {}),
       } as unknown as V9Option7ExecutionSeam

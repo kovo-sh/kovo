@@ -144,7 +144,11 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
           multiTenant: false,
         },
       ],
-      swarmRuntime: { persistSwarmLead: () => {}, factLog: new HostFactLog(), personas: new Map([['victim', {}]]) },
+      swarmRuntime: {
+        persistSwarmLead: () => {},
+        factLog: new HostFactLog(),
+        personas: new Map([['victim', {}]]),
+      },
       transcript: { directory: dir, sessionId: 'session-1' },
     }
     return { events, seam: seam as unknown as V9Option7ExecutionSeam }

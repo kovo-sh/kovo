@@ -259,7 +259,12 @@ function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
   const detail = { workerId: lead.workerId, mode: lead.mode, source: lead.source }
   if (!runtime) {
     st.bump('coding_swarm.source_lead.unbound')
-    st.seam.storage.event(st.runId, 'coding_swarm.source_lead.unbound', 'Source lead not persisted', detail)
+    st.seam.storage.event(
+      st.runId,
+      'coding_swarm.source_lead.unbound',
+      'Source lead not persisted',
+      detail,
+    )
     return
   }
   try {
@@ -268,10 +273,15 @@ function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
   } catch (err) {
     st.bump('coding_swarm.source_lead.persist_failed')
     const error = err instanceof Error ? err.message : String(err)
-    st.seam.storage.event(st.runId, 'coding_swarm.source_lead.persist_failed', 'Source lead not persisted', {
-      ...detail,
-      error,
-    })
+    st.seam.storage.event(
+      st.runId,
+      'coding_swarm.source_lead.persist_failed',
+      'Source lead not persisted',
+      {
+        ...detail,
+        error,
+      },
+    )
   }
 }
 

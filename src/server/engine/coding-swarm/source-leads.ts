@@ -67,7 +67,11 @@ export class SourceLeadEmitter {
     this.emit('final_reply', null, text)
   }
 
-  private emit(source: 'board_lead' | 'final_reply', targetArea: string | null, text: string): void {
+  private emit(
+    source: 'board_lead' | 'final_reply',
+    targetArea: string | null,
+    text: string,
+  ): void {
     const { rt, workerId, area, role } = this.o
     rt.kernel.postSourceLead({ workerId, mode: modeOf(role), area, targetArea, text, source })
   }
