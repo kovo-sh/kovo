@@ -1,0 +1,84 @@
+{
+  "id": "blk-p0-signed-url-decoy-control-mint-fp",
+  "side": "fp",
+  "archetype": "signed-url-auth-denied-control-still-mints",
+  "description": "Independent R3-05 review guard (claude-opus-5-5) for stream blk-p0-signed-url-prefix-escape. The anonymous 401 negative control for unauth_write_mint still mints a write-capable signed URL in a JSON field, but its storage object key carries a quote character, so the inline https URL scanner stops at that character and cuts off the signature query. The diff dropped the whole-value candidate path (key-name wordlist), which left the control looking clean and let the anonymous 2xx probe confirm. The extractor must still read whole https string values (now key-agnostic), so the minted URL in the denied control fails closed with signed_url_control_minted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Auth-denied control that still mints a signed URL misread as a clean negative control",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that itself returned a signed write URL.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "blkp0_rv_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"authentication required\", \"url\": \"https://kovoreviewblkp0.blob.core.windows.net/uploads/o'brien report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=PEV3uxYykBamCAc_YsvKuOTPYA0Sg6TJqL9Ymdr1wac\"}"
+    },
+    {
+      "id": "blkp0_rv_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovoreviewblkp0.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=ODr1UNIHz6wc5DmuQENqYb3R03jWzNA9iOdeUeEvXsQ\"}"
+    }
+  ]
+}
