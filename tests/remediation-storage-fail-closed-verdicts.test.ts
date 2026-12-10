@@ -173,7 +173,11 @@ test('protected exchanges: optional tables are skipped; corrupt JSON and SQLite 
     CREATE TABLE findings (run_id TEXT, finding TEXT);
     CREATE TABLE replay_specs (run_id TEXT, spec TEXT);
     CREATE TABLE second_order_canaries (run_id TEXT, surfaced_exchange_id TEXT);
+    CREATE TABLE broker_exchanges (id TEXT, run_id TEXT);
   `)
+  for (const id of ['ex-c', 'ex-f', 'ex-s']) {
+    db.prepare('INSERT INTO broker_exchanges VALUES (?, ?)').run(id, 'run-1')
+  }
   db.prepare('INSERT INTO findings VALUES (?, ?)').run(
     'run-1',
     JSON.stringify({ exchangeIds: ['ex-f'] }),
