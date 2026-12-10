@@ -24,6 +24,7 @@ import {
   BudgetExceededError, classifyProviderFailure, GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER, ProviderFailureError, providerPool,
 } from '../runtime/llm/provider.ts'
 import { defaultTransportRetryBaseMs } from '../runtime/llm/provider-core-options.ts'
+import { HardFailedProfiles, PoolExhaustionFailure } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './branch-compaction.ts'
 import { createCassetteRecorder } from './cassette.ts'
@@ -522,6 +523,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   /** Estimated prompt tokens of each conversation's last served request per profile (bounded by conversations x pool). */
   const servedPromptTokens = new Map<string, number>()
   const inFlight = new Map<string, Set<InFlightAttempt>>()
+  /** Run-scoped auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
+  const hardFailed = new HardFailedProfiles()
   /** Abort sibling attempts still silently waiting on a profile that just tripped on a stall. */
   const preemptSilentSiblings = (profileId: string, tripAtMs: number): number => {
     let preempted = 0
@@ -607,7 +610,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
-    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(activePool, oneShotPlanner ? undefined : { sessionId: sessionKey })
+    const routable = hardFailed.route(activePool)
+    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(routable, oneShotPlanner ? undefined : { sessionId: sessionKey })
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops once (exhausting them throws the typed failure the engine isolates).
@@ -615,7 +619,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const plan = [...ordered]
     const failureSummaries: string[] = []
     const overflowWindows: number[] = []
-    let lastFailure: CandidateAttemptOutcome | null = null
+    const exhaustion = new PoolExhaustionFailure<CandidateAttemptOutcome>()
 
     for (let i = 0; i < plan.length; i += 1) {
       if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
@@ -657,6 +661,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       }
       if (outcome.terminated) return terminated()
       if (outcome.ok && outcome.actions) {
+        hardFailed.clear(candidate.id)
         circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, { startedAtMs: attempt.startedAtMs })
         if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
         if (recorder) {
@@ -670,7 +675,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         }
         return outcome.actions
       }
-      lastFailure = outcome
+      exhaustion.note(outcome)
+      hardFailed.note(candidate.id, outcome.hard === true)
       const kind = outcome.failureKind ?? 'other'
       const cleanMsg = redact(outcome.failureMessage ?? 'v9 provider turn failed', deps.secrets).slice(0, 180)
       // Only a prompt-size failure (`context_overflow`) on a large one-shot planner turn is isolated from the shared
@@ -749,8 +755,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       } catch { /* telemetry is additive */ }
       throw new ProviderFailureError(failure, { kind: 'context_overflow', emitted: false, retryable: false, hard: false })
     }
-    // Every profile failed: the last attempt's typed provider failure (status/kind) types the throw, so callers isolate
-    // structurally; a stall carries kind `stall`; any other (non-provider) failure stays an untyped, fail-closed Error.
+    // Every profile failed: the last soft attempt's typed failure (status/kind) types the throw (a hard auth / quota one
+    // only when every attempt was hard), so callers isolate structurally; a stall carries kind `stall`; any other
+    // (non-provider) failure stays an untyped, fail-closed Error.
+    const lastFailure = exhaustion.surfaced
     const stalled = lastFailure?.failureKind === 'stall_timeout'
     const last = lastFailure?.providerFailure
       ?? (stalled ? new ProviderFailureError(lastFailure?.failureMessage ?? failure, { kind: 'stall' }) : null)
