@@ -29,16 +29,25 @@ Rejecting pin: `r305-c23-fp-cors-basic-plus-proxy-authorization`. It covers mixe
 comma-joined second scheme and an unattested custom API-key header, plus a mixed-case pure-Basic clean twin with
 shaping headers.
 
+## Second review (R3-05)
+
+A second independent review (`claude-opus-5-5`, fresh session) closed the residual left by the first cut. Reusing the
+full request-shaping set let Basic plus any shaping header take the ambient shortcut. That included tenant / role /
+impersonation selectors, the `x-forwarded-*` family (forwarded identity), anti-forgery headers, and custom names under
+the shaping prefixes. The live `prove.headerContract` victim read carries caller-supplied headers, so the route was
+reachable. A browser can attach none of these to a cross-origin read without a CORS preflight the host never witnessed.
+
+The shortcut now allows, beside the one ambient `Authorization`, only headers a page's no-preflight GET / HEAD carries
+(Fetch CORS-safelisted names, user-agent-set names, `sec-fetch-*` / `sec-ch-*`) plus host volatile trace / transport
+headers (`isVolatileTransportHeader`). Anything else needs the browser witness, so this narrowing can only add false
+negatives, never confirmations. Rejecting pin: `r305-c23-fp-cors-basic-plus-preflight-only-selector-header` (forwarded
+identity, tenant selector, anti-forgery header, custom `sec-` name; the clean twin with browser-simple and trace headers
+still confirms via the ambient path).
+
 ## Residuals
 
-The allowlist reuses the full request-shaping set, so Basic plus any of these still takes the ambient shortcut, as it did
-on main:
-
-- tenant, role and impersonation selector headers
-- the `x-forwarded-*` family, including proxy pass-through credential carriers
-- `x-csrf-token` / `x-xsrf-token`
-- custom names under the shaping prefixes (`sec-`, `content-`, `if-`, `access-control-`, `next-router-`)
-
-A browser would need an unwitnessed CORS preflight to send any of them cross-origin. The follow-up should check the
-victim read against the Fetch CORS-safelisted request-header set, seeded with pins for a forwarded access-token header and
-the prefix forms. The Digest quoted-string also admits control characters, which host-witnessed requests cannot carry.
+- Host-injected staging tag headers (`x-kovo-tenant-tag`, `x-kovo-run-id`) are not browser-simple, so derived staging
+  runs need the browser witness for ambient-auth reads. This fails closed (false negative only).
+- Safelisted value constraints (`range` single-range form, `accept*` byte limits) are not enforced. They select
+  representation, not principal.
+- The Digest quoted-string also admits control characters, which host-witnessed requests cannot carry.
