@@ -527,8 +527,10 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
   }
 }
 
-/** Fallback placeholders, in order, for a persona whose `[persona:<handle>:secret]` embeds a registered needle. */
-const COLLISION_FALLBACK_PLACEHOLDERS = ['[persona:redacted]', '[redacted]'] as const
+/** Opaque fallback for a persona whose `[persona:<handle>:secret]` placeholder embeds a registered needle. */
+const COLLISION_FALLBACK_PLACEHOLDER = '[persona:redacted]'
+/** Last-resort fallback when a needle also occurs inside `COLLISION_FALLBACK_PLACEHOLDER` (e.g. `persona`). */
+const COLLISION_TERMINAL_PLACEHOLDER = '[redacted]'
 
 /**
  * Idempotency guard: an emitted placeholder must never contain a registered needle (or any of its encoded forms),
@@ -549,10 +551,9 @@ function disjointFromPlaceholders(entries: readonly NamedSecret[]): NamedSecret[
   const placeholderFor = (placeholder: string): string => {
     let next = resolved.get(placeholder)
     if (next === undefined) {
-      next = embedsNeedle(placeholder)
-        ? (COLLISION_FALLBACK_PLACEHOLDERS.find(candidate => !embedsNeedle(candidate)) ??
-          COLLISION_FALLBACK_PLACEHOLDERS[COLLISION_FALLBACK_PLACEHOLDERS.length - 1])
-        : placeholder
+      if (!embedsNeedle(placeholder)) next = placeholder
+      else if (!embedsNeedle(COLLISION_FALLBACK_PLACEHOLDER)) next = COLLISION_FALLBACK_PLACEHOLDER
+      else next = COLLISION_TERMINAL_PLACEHOLDER
       resolved.set(placeholder, next)
     }
     return next
