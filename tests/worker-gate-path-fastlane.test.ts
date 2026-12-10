@@ -48,6 +48,7 @@ function fixture(t: TestContext) {
     'check-kernel-review.ts',
     'check-worker-brief.mjs',
     'lib/preflight-test-select.ts',
+    'lib/source-walk.ts',
     'lib/test-impact.ts',
   ]) {
     mkdirSync(dirname(join(repo, 'scripts', name)), { recursive: true })
