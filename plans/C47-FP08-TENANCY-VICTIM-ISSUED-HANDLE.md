@@ -41,6 +41,8 @@
   (`intervening_share_or_grant`).
 - Corpus (R3-05 review round 11, earliest issuer governs over a later post-redemption echo):
   `c47-fp08-r305-r11-earlier-issuer-shadowed-by-later-echo.json` (`intervening_share_or_grant`).
+- Corpus (R3-05 review round 12, C47-FP08-10 status fold: an opaque in-round 303 redemption is a redeemer hop only through the
+  `outcomeIsRedirect` arm): `c47-fp08-r305-r12-opaque-see-other-redemption-hop.json` (`intervening_share_or_grant`).
 - Rung-1: `tests/kernel-tenancy-principal_b-share-token-fp.test.ts` (corpus FP, handle variants, victim-address TPs).
 
 ## Known residuals (documented, not closed)

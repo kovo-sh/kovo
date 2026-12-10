@@ -570,6 +570,7 @@
     "c47-fp08-fnfix-review1-same-run-issuer-precedes-redemption",
     "c47-fp08-principal_b-share-token",
     "c47-fp08-r305-r11-earlier-issuer-shadowed-by-later-echo",
+    "c47-fp08-r305-r12-opaque-see-other-redemption-hop",
     "c47-fp08-review-bound-cookie-handle-html-issuer",
     "c47-fp08-review2-location-header-issuer",
     "c47-fp08-review2-prior-run-issuer",
