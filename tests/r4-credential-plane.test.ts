@@ -241,7 +241,7 @@ describe('R4-H-2: Provenance-tiered secret needle builder preserves weak primary
 
   test('heuristic_derived tier still rejects benign preference cookies and protocol-substring cookies', () => {
     const builder = createSecretNeedleBuilder()
-    assert.equal(builder.addCookiePair('[p]', 'prefs', 'dark_mode_enabled', 'heuristic_derived'), false)
+    assert.equal(builder.addCookiePair('[p]', 'prefs', '%2Fsettings%2Fappearance', 'heuristic_derived'), false)
     assert.equal(builder.addCookiePair('[p]', 'role', 'user', 'heuristic_derived'), false)
     assert.equal(builder.addCookiePair('[p]', 'x_track', 'response.output_text.delta', 'heuristic_derived'), false)
     assert.equal(builder.addCookiePair('[p]', 'x_proto', 'response.output_item.added', 'heuristic_derived'), false)
@@ -249,7 +249,7 @@ describe('R4-H-2: Provenance-tiered secret needle builder preserves weak primary
     assert.equal(builder.addRaw('[p]', 'response.output_text.delta', 'heuristic_derived'), false)
     assert.equal(builder.addRaw('[p]', 'content_block_delta', 'heuristic_derived'), false)
 
-    // Genuine auth-relevant session cookie passes heuristic_derived
+    // Genuine session cookie passes heuristic_derived (value shape; the cookie name is never consulted)
     assert.equal(builder.addCookiePair('[p]', 'app_session', 'sess_real_9f8e7d6c5b4a3210', 'heuristic_derived'), true)
     assert.deepEqual(builder.values(), ['sess_real_9f8e7d6c5b4a3210'])
   })
