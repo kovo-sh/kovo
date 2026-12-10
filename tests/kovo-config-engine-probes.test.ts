@@ -17,9 +17,9 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('KovoConfig engine/probes sweep (C15 G5)', () => {
-  it('engine/ and probes/ never read process.env directly', () => {
+  it('engine/ never reads process.env directly (probes/ was deleted)', () => {
     const hits: string[] = []
-    for (const file of [...sourceFiles('src/server/engine'), ...sourceFiles('src/server/probes')]) {
+    for (const file of sourceFiles('src/server/engine')) {
       readFileSync(file, 'utf8')
         .split('\n')
         .forEach((line, i) => {
