@@ -20,7 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
@@ -39,6 +39,8 @@ import {
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 function makeTempDir(t: { after(fn: () => void | Promise<void>): void }, prefix = 'kovo-wcp-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -470,6 +472,7 @@ describe('Per-Run Warm Container Pool (Proposal 1)', () => {
     const beforeDirs = new Set(readdirSync(tmpdir()).filter(n => n.startsWith('kovo-attempt-')))
 
     const probeCode = `
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const tok = readFileSync(process.env.KOVO_RPC_TOKEN_FILE!, 'utf8').trim()
@@ -477,7 +480,8 @@ const ctx = JSON.parse(readFileSync(process.env.KOVO_RPC_CONTEXT_FILE!, 'utf8'))
 writeFileSync(join(process.env.TMPDIR!, 'leaked-marker.txt'), tok)
 writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
   nonce: process.env.KOVO_VERIFY_NONCE,
-  tok,
+  // The bridge custody-masks the raw token in proof documents, so attempt isolation is proven via its digest.
+  tokSha256: createHash('sha256').update(tok).digest('hex'),
   ctxNonce: ctx.nonce,
   socket: process.env.KOVO_RPC_SOCKET,
   tmpDir: process.env.TMPDIR,
@@ -494,7 +498,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
     })
     assert.equal(res1.exitCode, 0, res1.stderr)
     const r1 = res1.result as Record<string, string>
-    assert.equal(r1.tok, 'tok-attempt-1')
+    assert.equal(r1.tokSha256, sha256Hex('tok-attempt-1'))
     assert.equal(r1.socket, rpc1.socketPath)
     assert.equal(existsSync(r1.tmpDir!), false, 'Attempt 1 private TMPDIR must be wiped immediately in finally')
     assert.equal(existsSync(dirname(r1.tmpDir!)), false, 'Attempt 1 /tmp/kovo-attempt-* root must be wiped in finally')
@@ -509,7 +513,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
     })
     assert.equal(res2.exitCode, 0, res2.stderr)
     const r2 = res2.result as Record<string, string>
-    assert.equal(r2.tok, 'tok-attempt-2')
+    assert.equal(r2.tokSha256, sha256Hex('tok-attempt-2'))
     assert.notEqual(r2.tmpDir, r1.tmpDir, 'Attempt 1 and Attempt 2 must have disjoint TMPDIR paths')
     assert.equal(existsSync(r2.tmpDir!), false, 'Attempt 2 private TMPDIR must be wiped in finally')
 
@@ -526,7 +530,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
       code: probeCode,
     })
     assert.equal(resEnv.exitCode, 0, resEnv.stderr)
-    assert.equal((resEnv.result as Record<string, string>).tok, 'tok-attempt-1')
+    assert.equal((resEnv.result as Record<string, string>).tokSha256, sha256Hex('tok-attempt-1'))
 
     // Path-traversal override must be rejected.
     await assert.rejects(

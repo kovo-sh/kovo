@@ -1,0 +1,94 @@
+/**
+ * Worker ↔ host credential-shape parity. The worker Docker context cannot import `src/`, so `worker/bridge.ts` keeps
+ * its own `secretMask` shape list; this pins that every top-level alternative of the host's canonical
+ * `KNOWN_CREDENTIAL_TOKEN_RE` (`src/secret-redaction.ts`) is also masked by the worker. A new host prefix fails the
+ * alternative-count pin until a sample (and the worker pattern) is added. Hermetic, <1s.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { KNOWN_CREDENTIAL_TOKEN_RE } from '../src/secret-redaction.ts'
+import { secretMask } from '../worker/bridge.ts'
+
+const body = (n: number): string => 'Ab3dE5gH7jK9mN2pQ4sT6vW8yZ0'.repeat(4).slice(0, n)
+
+/** One sample per host alternative, built by concatenation so static secret scanners never see a literal token. */
+const SAMPLES: readonly string[] = [
+  'sk-' + 'or-v1-' + body(48),
+  'sk-' + 'ant-' + 'api03-' + body(40),
+  'sk-' + 'proj-' + body(40),
+  'sk-' + body(40),
+  'github' + '_pat_' + body(40),
+  'gh' + 'p_' + body(36),
+  'AK' + 'IA' + 'IOSFODNN7EXAMPLE',
+  'sk' + '_live_' + body(24),
+  'wh' + 'sec_' + body(32),
+  'xo' + 'xb-' + '1234567890-' + body(12),
+  'gl' + 'pat-' + body(20),
+  'SG' + '.' + body(22) + '.' + body(43),
+  'AI' + 'za' + body(35),
+  'np' + 'm_' + body(36),
+  'py' + 'pi-' + body(40),
+  'h' + 'f_' + body(34),
+]
+
+/** Top-level `|` alternatives of the host regex body `\b(?:a|b|…)\b`, split depth-aware. */
+function hostAlternatives(): string[] {
+  const src = KNOWN_CREDENTIAL_TOKEN_RE.source
+  assert.ok(
+    src.startsWith('\\b(?:') && src.endsWith(')\\b'),
+    `unexpected host regex frame: ${src.slice(0, 40)}`,
+  )
+  const inner = src.slice('\\b(?:'.length, -')\\b'.length)
+  const out: string[] = []
+  let depth = 0
+  let inClass = false
+  let start = 0
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false
+      continue
+    }
+    if (ch === '[') inClass = true
+    else if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    else if (ch === '|' && depth === 0) {
+      out.push(inner.slice(start, i))
+      start = i + 1
+    }
+  }
+  out.push(inner.slice(start))
+  return out
+}
+
+test('every host KNOWN_CREDENTIAL_TOKEN_RE alternative has a worker-masked sample', () => {
+  const alternatives = hostAlternatives()
+  assert.equal(
+    alternatives.length,
+    SAMPLES.length,
+    'a host credential prefix was added/removed: update SAMPLES and worker/bridge.ts',
+  )
+  alternatives.forEach((alt, i) => {
+    const sample = SAMPLES[i]!
+    const anchored = new RegExp(`^(?:${alt})$`)
+    assert.ok(
+      anchored.test(sample),
+      `sample ${i} must be a full match of host alternative /${alt}/`,
+    )
+    const masked = secretMask(`value=${sample} tail`, [])
+    assert.equal(
+      masked.includes(sample),
+      false,
+      `worker secretMask must mask host alternative /${alt}/`,
+    )
+    assert.ok(
+      masked.startsWith('value=') && masked.endsWith(' tail'),
+      'masking stays inside the token',
+    )
+  })
+})

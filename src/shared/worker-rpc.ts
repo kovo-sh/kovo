@@ -1,7 +1,7 @@
 /**
  * Unified host↔worker RPC contract (V9-A6) — host/shared copy (layer `shared`: isomorphic, no `node:*`, no `worker/**`).
  *
- * Host code (verify/PTC RPC servers, UI, tests) imports the canonical worker RPC types, the `WorkerRpcAction` union,
+ * Host code (verify RPC server, UI, tests) imports the canonical worker RPC types, the `WorkerRpcAction` union,
  * and the pure alias normalizers from here. The block between the CANONICAL markers is byte-identical to
  * `worker/rpc-contract.ts` (the worker Docker build context cannot reach `src/`, and `shared` must not import
  * `worker/**`); tests/v9-shared-worker-rpc.test.ts enforces parity — edit both copies together.
@@ -10,14 +10,8 @@
 /** Contract version stamped on every host↔worker RPC surface; bump on any breaking wire/type change. */
 export const WORKER_RPC_CONTRACT_VERSION = 'kovo-worker-rpc/v1'
 
-/* ── PTC (`worker/ptc_client.ts` ↔ `PtcRpcServer`) HTTP + race-burst wire types ── */
-export interface PtcClientOptions { socketPath?: string; tokenFile?: string; timeoutMs?: number }
-export interface PtcHttpOptions {
-  as?: string; persona?: string; origin?: string; headers?: Record<string, string>; body?: unknown; followRedirects?: boolean; timeoutMs?: number
-  [key: string]: unknown
-}
-export interface PtcHttpRequest extends PtcHttpOptions { method?: string; pathAndQuery?: string; path?: string; url?: string }
-export interface PtcHttpResponse {
+/* ── `race.burst` (`ctx.raceBurst` ↔ `VerifyRpcServer`) wire result types ── */
+export interface RaceBurstWireExchange {
   exchangeId?: string; stagedPath?: string | null; origin?: string; finalOrigin?: string; redirectOrigins?: string[]
   /** Host hint when the request was routed to a different in-scope origin than the one asked for (e.g. cross-origin 404). */
   originHint?: string
@@ -30,18 +24,12 @@ export interface PtcHttpResponse {
   text?: string
   [key: string]: unknown
 }
-export interface PtcBatchResponse { count?: number; stagedPath?: string | null; results?: PtcHttpResponse[]; [key: string]: unknown }
-export interface PtcRaceResponse extends PtcBatchResponse { summary?: Record<string, unknown> }
 export type RaceBarrier = 'auto' | 'h2' | 'http1'
 export type RaceBurstMode = 'h2-single-packet' | 'http1-fallback'
-export interface PtcRaceBurstRequest {
-  requests: PtcHttpRequest[]; barrier?: RaceBarrier; session?: string; origin?: string; timeoutMs?: number
-  minDistinctOutcomes?: number; expectAllSuccess?: boolean; readRoute?: string | PtcHttpRequest; readMethod?: string; readPersona?: string
-  balanceField?: string; capField?: string; unitDebit?: number; vulnClass?: string
-}
-export interface PtcRaceBurstResponse {
+export interface RaceBurstWireResponse {
   mode: RaceBurstMode; fallbackReason: string | null; raceBatchId?: string; count?: number; stagedPath?: string | null
-  summary?: Record<string, unknown>; results: PtcHttpResponse[]; exchanges?: PtcHttpResponse[]; baseline?: PtcHttpResponse | null; post?: PtcHttpResponse | null
+  summary?: Record<string, unknown>; results: RaceBurstWireExchange[]; exchanges?: RaceBurstWireExchange[]
+  baseline?: RaceBurstWireExchange | null; post?: RaceBurstWireExchange | null
 }
 
 /* ── kovo_verify (`worker/kovo_verify/kovo_verify.ts` ↔ `VerifyRpcServer`) claims, proofs, exchanges, crypto, async, chains ── */
@@ -136,7 +124,7 @@ export type HttpTargetString = `/${string}` | `http://${string}` | `https://${st
 export type HttpTargetObj = HttpOptions & { exchangeId?: never; url?: string; path?: string; pathAndQuery?: string; endpoint?: string; route?: string; target?: HttpTarget; origin?: string }
 export type HttpTarget = string | (HttpOptions & { url?: string; path?: string; pathAndQuery?: string; endpoint?: string; route?: string; target?: HttpTarget; origin?: string })
 export interface Expectations {
-  status(exchange: { exchangeId: string }, expected: number | number[], message?: string): StatusClaim; statusNot(exchange: { exchangeId: string }, unexpected: number, message?: string): StatusClaim
+  status(exchange: { exchangeId: string }, expected: number | number[], message?: string): StatusClaim
   header(exchange: { exchangeId: string }, name: string, expected?: string | { equals?: string; matches?: string; absent?: boolean }, message?: string): HeaderClaim
   bodyContains(exchange: { exchangeId: string }, text: string, message?: string): BodyClaim; bodyAbsent(exchange: { exchangeId: string }, text: string, message?: string): BodyClaim
   jsonPath(exchange: { exchangeId: string }, path: string, expected?: unknown, message?: string): JsonPathClaim
@@ -181,23 +169,19 @@ export const ASYNC_PIVOT_CHANNELS = ['poll_convergence', 'oob_relay', 'browser_t
 export const WORKER_RPC_OPS = [
   'http.send', 'http.race_burst', 'browser.visit', 'oob.mint', 'oob.check', 'capability.seal', 'crypto.hmac_sign', 'crypto.hash', 'crypto.jwt_sign', 'async.await',
   'prove.access_boundary', 'prove.persisted_mutation', 'prove.boolean_diff', 'prove.timing_diff', 'prove.oob_callback', 'prove.race_burst', 'prove.injection_diff', 'prove.signed_url_mint', 'composite.verify',
-  'ptc.http', 'ptc.batch', 'ptc.race', 'ptc.browser', 'ptc.oob', 'ptc.probe', 'ptc.searchRun', 'ptc.repo', 'ptc.recordFact', 'ptc.queryCves',
 ] as const
 export type WorkerRpcOp = (typeof WORKER_RPC_OPS)[number]
 export const WORKER_RPC_OP_SET: ReadonlySet<string> = new Set<string>(WORKER_RPC_OPS)
-/** Exact `op` string carried by the `{ op, args }` socket envelope (`ptc.*` → `PtcRpcServer`, everything else → `VerifyRpcServer`). */
+/** Exact `op` string carried by the `{ op, args }` socket envelope (dispatched by `VerifyRpcServer`). */
 export const WORKER_RPC_WIRE_OPS: Readonly<Record<WorkerRpcOp, string>> = {
   'http.send': 'http.send', 'http.race_burst': 'race.burst', 'browser.visit': 'browser', 'oob.mint': 'oob', 'oob.check': 'oob', 'capability.seal': 'capability.seal',
   'crypto.hmac_sign': 'crypto.hmacSign', 'crypto.hash': 'crypto.hash', 'crypto.jwt_sign': 'crypto.jwtSign', 'async.await': 'async.awaitResult',
   'prove.access_boundary': 'prove.accessBoundary', 'prove.persisted_mutation': 'prove.persistedMutation', 'prove.boolean_diff': 'prove.differential', 'prove.timing_diff': 'prove.differential',
   'prove.oob_callback': 'prove.oob', 'prove.race_burst': 'prove.race', 'prove.injection_diff': 'prove.injection', 'prove.signed_url_mint': 'prove.signedUrlMint', 'composite.verify': 'composite.verify',
-  'ptc.http': 'http', 'ptc.batch': 'http', 'ptc.race': 'http', 'ptc.browser': 'browser', 'ptc.oob': 'oob', 'ptc.probe': 'probe',
-  'ptc.searchRun': 'searchRun', 'ptc.repo': 'repo', 'ptc.recordFact': 'recordFact', 'ptc.queryCves': 'queryCves',
 }
 /** Wire args for `capability.seal` (the SDK resolves `exchange`/`hopId`/selector aliases before sending). */
 export interface SealCapabilityArgs { exchangeId: string; slot: string; hopReceiptId?: string; jsonPath?: string; header?: string; cookie?: string; locationQuery?: string; queryParam?: string; regex?: string; value?: string; kind?: SealCapabilityKind; ttlMs?: number | null; defaultHeaderName?: string; defaultCookieName?: string; allowedOrigins?: string[] }
 export interface HttpSendArgs extends HttpOptions { origin?: string; path: string; method: string; sessionGroupRole?: string }
-export type PtcSearchRunTarget = 'endpoints' | 'exchanges' | 'exchange_detail' | 'facts' | 'peer_traces'
 export interface WorkerRpcArgsMap {
   'http.send': HttpSendArgs; 'http.race_burst': { requests: HttpSendArgs[]; barrier?: RaceBarrier }; 'browser.visit': { origin?: string; path: string; as?: string; waitForSelector?: string; timeoutMs?: number }
   'oob.mint': { action: 'mint'; label?: string; origin?: string }; 'oob.check': { action: 'check' | 'wait'; token: string; exchangeId?: string; timeoutMs?: number; immediateMs?: number }
@@ -206,19 +190,13 @@ export interface WorkerRpcArgsMap {
   'prove.boolean_diff': BooleanOrTimingDiffInput & { mode: 'boolean' }; 'prove.timing_diff': BooleanOrTimingDiffInput & { mode: 'timing' }
   'prove.oob_callback': Omit<OobCallbackInput, 'inject'> & { inject?: OobInjectionInput; phase?: 'start' | 'finish' }; 'prove.race_burst': RaceBurstInput
   'prove.injection_diff': InjectionDifferentialInput; 'prove.signed_url_mint': SignedUrlMintInput; 'composite.verify': { receipt: CompositeProofReceiptInput }
-  'ptc.http': PtcHttpRequest; 'ptc.batch': { mode: 'batch'; requests: PtcHttpRequest[]; [key: string]: unknown }; 'ptc.race': Partial<Omit<PtcRaceBurstRequest, 'requests'>> & { mode: 'race'; requests: PtcHttpRequest[] }
-  'ptc.browser': Record<string, unknown>; 'ptc.oob': Record<string, unknown>; 'ptc.probe': Record<string, unknown>
-  'ptc.searchRun': { target?: PtcSearchRunTarget; kind?: string; [key: string]: unknown }; 'ptc.repo': { action?: 'search' | 'read' | 'list'; [key: string]: unknown }
-  'ptc.recordFact': Record<string, unknown>; 'ptc.queryCves': Record<string, unknown>
 }
 export interface WorkerRpcResultMap {
-  'http.send': HttpExchange; 'http.race_burst': PtcRaceBurstResponse; 'browser.visit': BrowserExchange; 'oob.mint': OobHandle; 'oob.check': OobCheck; 'capability.seal': SealedCapabilityResult
+  'http.send': HttpExchange; 'http.race_burst': RaceBurstWireResponse; 'browser.visit': BrowserExchange
+  'oob.mint': OobHandle; 'oob.check': OobCheck; 'capability.seal': SealedCapabilityResult
   'crypto.hmac_sign': HmacSignResult; 'crypto.hash': HashResult; 'crypto.jwt_sign': JwtSignResult; 'async.await': AsyncAwaitResult
   'prove.access_boundary': AccessBoundaryProof; 'prove.persisted_mutation': PersistedMutationProof; 'prove.boolean_diff': DifferentialProof; 'prove.timing_diff': DifferentialProof
   'prove.oob_callback': OobCallbackProof; 'prove.race_burst': RaceBurstProof; 'prove.injection_diff': InjectionDifferentialProof; 'prove.signed_url_mint': SignedUrlMintProof; 'composite.verify': CompositeVerificationResult
-  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse
-  'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown
-  'ptc.searchRun': unknown; 'ptc.repo': unknown; 'ptc.recordFact': unknown; 'ptc.queryCves': unknown
 }
 /** Discriminated union over every host↔worker RPC action (narrow on `op`). */
 export type WorkerRpcAction = { [O in WorkerRpcOp]: { op: O; args: WorkerRpcArgsMap[O] } }[WorkerRpcOp]
