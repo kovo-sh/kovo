@@ -63,12 +63,10 @@ import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
 import {
   awaitReplayCanary,
-  intersectStructuralDeltas,
-  normalizeStructuralTokens,
-  structuralDiff,
   structuralSimilarity,
   verifyReplaySpec,
 } from '../src/server/verify/replay/replay-verifier.ts'
+import { assessStructuralDifferential } from '../src/server/kernel/support/structural-diff.ts'
 import {
   createLocalAttemptFactory,
   parseVerifyScriptResult,
@@ -3027,25 +3025,23 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
 </head><body><main class="shell">${rows.join('')}</main></body></html>`
   }
 
-  test('structural normalisation ignores rotating tokens but detects a real field delta', () => {
-    const nonceA = randomUUID()
-    const nonceB = randomUUID()
-    const shellA = bigShell(nonceA, 'admin')
-    const shellB = bigShell(nonceB, 'admin')
-    const shellDelta = bigShell(nonceB, 'user')
-
-    const normalized = normalizeStructuralTokens(shellA)
-    assert.equal(normalized.includes(nonceA), false, 'CSRF nonce must be stripped')
-    assert.equal(normalized.includes('2026-01-02T03:04:05.678Z'), false, 'ISO timestamp must be stripped')
-    assert.equal(normalized.includes('<dynamic>'), true)
-    assert.equal(normalizeStructuralTokens(`bare ${randomUUID()} id`).includes('<uuid>'), true)
-    assert.equal(normalized.includes('<hex>'), true)
-
-    assert.equal(structuralSimilarity(shellA, shellB), 1, 'rotating nonce/timestamp/uuid must not create a differential')
-    const delta = structuralDiff(shellA, shellDelta)
+  test('drift-masked structural differential ignores rotating tokens but detects a real field delta', () => {
+    const reads = (control: readonly string[], variant: readonly string[]) =>
+      control.flatMap((c, i) => [
+        { arm: 'control' as const, seq: 4 * i + 1, body: c },
+        { arm: 'variant' as const, seq: 4 * i + 2, body: variant[i]! },
+      ])
+    const shells = (role: string, n: number) => Array.from({ length: n }, () => bigShell(randomUUID(), role))
+    // No key-name / shape masking: a lone pair of reads keeps the rotating nonce + request id as changed tokens.
+    assert.notEqual(structuralSimilarity(bigShell(randomUUID(), 'admin'), bigShell(randomUUID(), 'admin')), 1)
+    const noise = assessStructuralDifferential(reads(shells('admin', 2), shells('admin', 2)))
+    assert.equal(noise.kind, 'compared')
+    assert.equal(noise.kind === 'compared' && noise.normalizedEqual, true, 'rotating nonce/uuid sit in drift slots')
+    const delta = assessStructuralDifferential(reads(shells('admin', 2), shells('user', 2)))
+    assert.equal(delta.kind, 'compared')
+    if (delta.kind !== 'compared') return
     assert.ok(delta.similarity > 0.9, `large shells stay similar, got ${delta.similarity}`)
-    assert.deepEqual(delta.changedTokens.sort(), ['admin', 'user'])
-    assert.deepEqual(intersectStructuralDeltas([delta.changedTokens, delta.changedTokens]), ['admin', 'user'])
+    assert.deepEqual([...delta.delta], ['admin', 'user'])
   })
 
   test('retired sql_boolean_diff without floorRecipe fails closed without executing legacy VM code', async () => {

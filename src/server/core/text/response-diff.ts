@@ -7,7 +7,7 @@
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { RESPONSE_DIFF_MAX_TOKENS } from '../../run-safety-budgets.ts'
+import { tokenSequenceSimilarity, unicodeTokens } from './unicode-tokens.ts'
 
 /** One side of a differential comparison (status, body text, response media type). */
 type ResponseDiffSide = {
@@ -25,32 +25,12 @@ type ResponseDiffSummary = {
   lengthDelta: number
   tokenSimilarity: number
   likelySpaCatchall: boolean
-  /** Either side exceeded `RESPONSE_DIFF_MAX_TOKENS`; `tokenSimilarity` then covers only each side's leading tokens. */
+  /** The alignment exceeded `RESPONSE_DIFF_MAX_TOKENS`; `tokenSimilarity` is then the order-aware shingle multiset. */
   truncated: boolean
 }
 
-/** Jaccard similarity at/above which two 200 HTML responses are treated as the same SPA shell. */
+/** Token-sequence similarity at/above which two 200 HTML responses are treated as the same SPA shell. */
 const SPA_CATCHALL_SIMILARITY = 0.85
-
-function bodyTokenSet(body: string): { tokens: Set<string>; truncated: boolean } {
-  const words = body
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(word => word.length > 2)
-  return {
-    tokens: new Set(words.slice(0, RESPONSE_DIFF_MAX_TOKENS)),
-    truncated: words.length > RESPONSE_DIFF_MAX_TOKENS,
-  }
-}
-
-function jaccardSimilarity(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
-  let shared = 0
-  for (const token of left) if (right.has(token)) shared += 1
-  const union = left.size + right.size - shared
-  return union === 0 ? 1 : Number((shared / union).toFixed(4))
-}
 
 function isHtml200(side: ResponseDiffSide): boolean {
   return side.status === 200 && (side.mediaType ?? '').includes('html')
@@ -63,9 +43,14 @@ export function diffResponse(
 ): ResponseDiffSummary {
   const controlBody = control.body ?? ''
   const probeBody = probe.body ?? ''
-  const controlTokens = bodyTokenSet(controlBody)
-  const probeTokens = bodyTokenSet(probeBody)
-  const tokenSimilarity = jaccardSimilarity(controlTokens.tokens, probeTokens.tokens)
+  const controlTokens = unicodeTokens(controlBody)
+  const probeTokens = unicodeTokens(probeBody)
+  // Token-free bodies carry no comparable content: only identical bytes are similar.
+  const compared =
+    controlTokens.length === 0 && probeTokens.length === 0
+      ? { similarity: controlBody === probeBody ? 1 : 0, truncated: false }
+      : tokenSequenceSimilarity(controlTokens, probeTokens)
+  const tokenSimilarity = compared.similarity
   return {
     statusChanged: control.status !== probe.status,
     controlStatus: control.status,
@@ -75,6 +60,6 @@ export function diffResponse(
     tokenSimilarity,
     likelySpaCatchall:
       isHtml200(control) && isHtml200(probe) && tokenSimilarity >= SPA_CATCHALL_SIMILARITY,
-    truncated: controlTokens.truncated || probeTokens.truncated,
+    truncated: compared.truncated,
   }
 }

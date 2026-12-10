@@ -391,7 +391,7 @@ describe('query_differential oracle guards (@kernel)', () => {
 })
 
 describe('c13 oracle purity (@kernel)', () => {
-  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder) and never reads clocks, randomness, or I/O', () => {
+  it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
     const allowed: Record<string, string[]> = {
       [COVER.compute_expr]: ['../support/typed-outcome.ts'],
       [COVER.query_differential]: [
@@ -399,6 +399,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../support/boolean-pair.ts',
         '../../protocol/operation-ir.ts',
         '../wire-leaves.ts',
+        '../../core/text/unicode-tokens.ts',
       ],
     }
     for (const f of Object.values(COVER)) {

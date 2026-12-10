@@ -1,7 +1,8 @@
 /**
  * C13-S1 `query-differential` oracle (pure, sync, fail-closed) for `sqli_boolean` / `sqli_error` / `nosqli`:
- * baseline plus TWO true/false pairs show `true ≈ baseline`, `true ≠ false` on non-volatile structure. Volatile
- * leaves go by value shape or repeat noise floor, never field-name word lists.
+ * baseline plus TWO true/false pairs show `true ≈ baseline`, `true ≠ false` on non-volatile structure. Volatility is
+ * drift only: JSON leaves that differ between same-polarity repeats, and text-token slots where those repeats drifted
+ * (order-preserving Unicode sequences, `core/text/unicode-tokens.ts`). Never value shape, length or field-name lists.
  */
 import {
   foldOutcome,
@@ -12,6 +13,12 @@ import {
 import { booleanCarrierRejection } from '../support/boolean-pair.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
+import {
+  deriveRepeatDrift,
+  unexplainedDrift,
+  unicodeTokens,
+  type DriftRead,
+} from '../../core/text/unicode-tokens.ts'
 
 export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
@@ -38,7 +45,7 @@ const REASONS = {
   confirmed: 'baseline ≈ true ≠ false on non-volatile structure across two independent pairs',
   malformed_input:
     'vulnClass, baseline, two pairs and exchange id/method/pathAndQuery are required',
-  input_over_cap: 'response exceeds node/depth/byte cap',
+  input_over_cap: 'response exceeds node/depth/byte cap or the token alignment ceiling',
   duplicate_exchange: 'baseline and all four arms must be distinct exchanges',
   route_mismatch: 'all arms must share method and path',
   same_request_arms: 'true and false arms sent identical requests',
@@ -68,32 +75,23 @@ export interface QueryDiffVerdict {
   readonly witnessExchangeId: string | null
 }
 
-/** Non-volatile response fingerprint. `leaves`: concrete path -> typed scalar. */
+/** Response fingerprint. `leaves`: JSON concrete path -> typed scalar; `text`: token sequence of a non-JSON body. */
 interface Fingerprint {
   readonly kind: string
   readonly status: number | null
   readonly shape: string
   readonly counts: string
   readonly leaves: ReadonlyMap<string, string>
+  readonly text: readonly string[]
 }
 
 const VULN_CLASSES: ReadonlySet<string> = new Set(['sqli_boolean', 'sqli_error', 'nosqli'])
 const MAX_BODY_CHARS = 4 * 1024 * 1024
 const MAX_NODES = 20_000
 const MAX_DEPTH = 32
-const EPOCH_S: readonly [number, number] = [1_000_000_000, 9_999_999_999]
-const EPOCH_MS: readonly [number, number] = [1_000_000_000_000, 9_999_999_999_999]
-const MIN_ID_CHARS = 16
-const MIN_DIGIT_RUN = 9
-const HEX = '0123456789abcdefABCDEF'
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= '0' && ch <= '9'
-const isAlnum = (ch: string): boolean =>
-  isDigit(ch) || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-const inRange = (n: number, [lo, hi]: readonly [number, number]): boolean => n >= lo && n <= hi
-const isEpoch = (n: number): boolean =>
-  Number.isInteger(n) && (inRange(n, EPOCH_S) || inRange(n, EPOCH_MS))
 
 function verdict(
   reasonCode: QueryDiffReasonCode,
@@ -115,75 +113,6 @@ function verdict(
   })
 }
 
-/** `d` = digit, any other template char must match literally. */
-function matchesTemplate(s: string, at: number, tpl: string): boolean {
-  if (at + tpl.length > s.length) return false
-  for (let i = 0; i < tpl.length; i++) {
-    const t = tpl[i]!
-    if (t === 'd' ? !isDigit(s[at + i]) : s[at + i] !== t) return false
-  }
-  return true
-}
-
-const CLOCK_TEMPLATES: readonly string[] = ['dddd-dd-dd', 'dd:dd:dd', 'dd:dd']
-const CLOCK_TAIL = '0123456789:.-+Z'
-
-/** End of a clock span at `i` (date [sep time] + fractional / zone tail), or `-1`. */
-function clockSpanEnd(s: string, i: number): number {
-  if (!isDigit(s[i]) || isDigit(s[i - 1])) return -1
-  const tpl = CLOCK_TEMPLATES.find(t => matchesTemplate(s, i, t))
-  if (!tpl) return -1
-  let j = i + tpl.length
-  if ((s[j] === 'T' || s[j] === ' ') && matchesTemplate(s, j + 1, 'dd:dd')) j += 1
-  while (j < s.length && CLOCK_TAIL.includes(s[j]!)) j++
-  return j
-}
-
-/** Blank clock-shaped spans so they never fingerprint. */
-function blankClocks(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length;) {
-    const end = clockSpanEnd(s, i)
-    out += end < 0 ? s[i] : ' '
-    i = end < 0 ? i + 1 : end
-  }
-  return out
-}
-
-/** Id / clock-shaped token: long digit, hex, or mixed digit+letter run. */
-function volatileToken(tok: string): boolean {
-  const digits = [...tok].filter(isDigit).length
-  if (digits === tok.length) return tok.length >= MIN_DIGIT_RUN || isEpoch(Number(tok))
-  const hex = [...tok].every(ch => HEX.includes(ch))
-  return (hex && digits > 0 && tok.length >= 8) || (digits > 0 && tok.length >= MIN_ID_CHARS)
-}
-
-/** Volatile scalar by value shape. UUIDs split into hex segments, so test segment-wise. */
-function volatileScalar(v: unknown): boolean {
-  if (typeof v === 'number') return isEpoch(v)
-  if (typeof v !== 'string' || v.length === 0) return false
-  if (blankClocks(v).trim().length === 0) return true
-  const toks = tokens(v)
-  if (toks.length === 0) return false
-  // Segmented hex ids (UUIDs) are judged on their joined digits; mixed prose never joins.
-  const allHex = toks.every(t => [...t].every(ch => HEX.includes(ch)))
-  return toks.every(volatileToken) || (allHex && volatileToken(toks.join('')))
-}
-
-function tokens(s: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of s) {
-    if (isAlnum(ch)) cur += ch
-    else if (cur) {
-      out.push(cur)
-      cur = ''
-    }
-  }
-  if (cur) out.push(cur)
-  return out
-}
-
 function parseBody(ex: QueryDiffExchange): unknown {
   if (ex.responseJson !== undefined) return ex.responseJson
   const body = typeof ex.responseBody === 'string' ? ex.responseBody.trim() : ''
@@ -202,15 +131,12 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
   const shape: string[] = []
   const counts: string[] = []
   const leaves = new Map<string, string>()
+  let text: string[] = []
   const json = parseBody(ex)
   if (json === undefined) {
     const body = typeof ex.responseBody === 'string' ? ex.responseBody : ''
     if (body.length > MAX_BODY_CHARS) return null
-    const bag = new Map<string, number>()
-    for (const t of tokens(blankClocks(body)))
-      if (!volatileToken(t)) bag.set(t, (bag.get(t) ?? 0) + 1)
-    if (bag.size > MAX_NODES) return null
-    for (const [t, n] of bag) leaves.set(`#${t}`, String(n))
+    text = unicodeTokens(body)
   } else {
     let nodes = 0
     const walk = (v: unknown, path: string, shapePath: string, depth: number): boolean => {
@@ -228,7 +154,7 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
         )
       }
       shape.push(`${shapePath}:${scalarTag(v)}`)
-      if (!volatileScalar(v)) leaves.set(path, `${scalarTag(v)}:${String(v)}`)
+      leaves.set(path, `${scalarTag(v)}:${String(v)}`)
       return true
     }
     if (!walk(json, '$', '$', 0)) return null
@@ -239,6 +165,7 @@ function fingerprint(ex: QueryDiffExchange, outcome: TypedOutcome): Fingerprint 
     shape: [...new Set(shape)].sort().join('\n'),
     counts: counts.sort().join('\n'),
     leaves,
+    text,
   }
 }
 
@@ -248,12 +175,27 @@ function noiseFloor(a: Fingerprint, b: Fingerprint, into: Set<string>): void {
   for (const k of b.leaves.keys()) if (!a.leaves.has(k)) into.add(k)
 }
 
-function equivalent(a: Fingerprint, b: Fingerprint, mask: ReadonlySet<string>): boolean {
+/** Noise: JSON leaf paths plus each arm's text drift slots (a lone read, e.g. the baseline, has none). */
+interface Noise {
+  readonly paths: ReadonlySet<string>
+  readonly text: (exchangeId: string) => DriftRead
+}
+
+/** Equal modulo noise, a real difference, or past the token alignment ceiling (fail closed by the caller). */
+type Equivalence = 'equal' | 'differs' | 'over_cap'
+
+function equivalent(
+  a: Fingerprint & { readonly id: string },
+  b: Fingerprint & { readonly id: string },
+  noise: Noise,
+): Equivalence {
   if (a.kind !== b.kind || a.status !== b.status || a.shape !== b.shape || a.counts !== b.counts)
-    return false
-  for (const [k, v] of a.leaves) if (!mask.has(k) && b.leaves.get(k) !== v) return false
-  for (const k of b.leaves.keys()) if (!mask.has(k) && !a.leaves.has(k)) return false
-  return true
+    return 'differs'
+  for (const [k, v] of a.leaves) if (!noise.paths.has(k) && b.leaves.get(k) !== v) return 'differs'
+  for (const k of b.leaves.keys()) if (!noise.paths.has(k) && !a.leaves.has(k)) return 'differs'
+  const delta = unexplainedDrift(noise.text(a.id), noise.text(b.id))
+  if (delta.kind === 'over_ceiling') return 'over_cap'
+  return delta.unexplained.length === 0 ? 'equal' : 'differs'
 }
 
 /** Serialized view; unserializable -> per-arm unique sentinel. */
@@ -371,28 +313,57 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
     if (!f) return no('input_over_cap', e)
     fps.set(e.exchangeId, f)
   }
-  const fp = (e: QueryDiffExchange): Fingerprint => fps.get(e.exchangeId)!
+  const fp = (e: QueryDiffExchange): Fingerprint & { readonly id: string } => ({
+    ...fps.get(e.exchangeId)!,
+    id: e.exchangeId,
+  })
   const ok = (e: QueryDiffExchange): boolean => outcomeIsOk(oc(e))
+  // Noise comes only from same-polarity repeats (pair1 vs pair2); the baseline is a lone read with no slots.
+  const paths = new Set<string>()
+  noiseFloor(fp(p1.trueStep), fp(p2.trueStep), paths)
+  noiseFloor(fp(p1.falseStep), fp(p2.falseStep), paths)
+  const slots = new Map<string, DriftRead>([
+    [base.exchangeId, { tokens: fp(base).text, slots: [] }],
+  ])
+  for (const [a, b] of [
+    [p1.trueStep, p2.trueStep],
+    [p2.trueStep, p1.trueStep],
+    [p1.falseStep, p2.falseStep],
+    [p2.falseStep, p1.falseStep],
+  ] as const) {
+    const drift = deriveRepeatDrift([fp(a).text, fp(b).text])
+    if (drift.kind === 'over_ceiling') return no('input_over_cap', a)
+    slots.set(a.exchangeId, drift.reference)
+  }
+  const noise: Noise = { paths, text: id => slots.get(id)! }
+  const checks = [
+    ...pairs.flatMap(p => [[p.trueStep, p.falseStep] as const, [p.trueStep, base] as const]),
+    [p1.falseStep, p2.falseStep] as const,
+  ]
+  const results = new Map<string, Equivalence>()
+  for (const [a, b] of checks) {
+    const r = equivalent(fp(a), fp(b), noise)
+    if (r === 'over_cap') return no('input_over_cap', a)
+    results.set(`${a.exchangeId}\u0000${b.exchangeId}`, r)
+  }
+  const cmp = (a: QueryDiffExchange, b: QueryDiffExchange): Equivalence =>
+    results.get(`${a.exchangeId}\u0000${b.exchangeId}`)!
   const bothErr = pairs.find(
-    ({ trueStep: t, falseStep: f }) => !ok(t) && !ok(f) && equivalent(fp(t), fp(f), new Set()),
+    ({ trueStep: t, falseStep: f }) => !ok(t) && !ok(f) && cmp(t, f) === 'equal',
   )
   if (bothErr) return no('identical_error_envelopes', bothErr.falseStep)
   if (!ok(base)) return no('baseline_error', base)
-  const mask = new Set<string>()
-  noiseFloor(fp(p1.trueStep), fp(p2.trueStep), mask)
-  noiseFloor(fp(p1.falseStep), fp(p2.falseStep), mask)
   const diverges: boolean[] = []
   for (const { trueStep: t, falseStep: f } of pairs) {
-    if (!ok(t) || !equivalent(fp(t), fp(base), mask)) return no('true_not_baseline_equivalent', t)
+    if (!ok(t) || cmp(t, base) !== 'equal') return no('true_not_baseline_equivalent', t)
     if (rawBody(t) === rawBody(f) && oc(t).status === oc(f).status)
       return no('identical_true_false', f)
-    diverges.push(!equivalent(fp(t), fp(f), mask))
+    diverges.push(cmp(t, f) === 'differs')
   }
   if (!diverges[0] && !diverges[1]) return no('volatile_only_divergence', p1.falseStep)
   if (!diverges[0] || !diverges[1])
     return no('non_repeatable_pair', (diverges[0] ? p2 : p1).falseStep)
-  if (!equivalent(fp(p1.falseStep), fp(p2.falseStep), mask))
-    return no('false_arm_unstable', p2.falseStep)
+  if (cmp(p1.falseStep, p2.falseStep) !== 'equal') return no('false_arm_unstable', p2.falseStep)
   const falseKind = oc(p1.falseStep).kind
   if (vc === 'sqli_error' && falseKind !== 'error') return no('false_arm_not_error', p1.falseStep)
   if (vc !== 'sqli_error' && (falseKind === 'error' || falseKind === 'throttled'))

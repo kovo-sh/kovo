@@ -13,7 +13,7 @@ import { clampProbeTimeoutMs, preflight, ProbeRunner, safeProbePath, StopProbe }
 import { matcherPartText, pathResolves, snippetAround, substitute, templateNeedsDiscoveredPath } from './discovery/surface/surface-engine-template-match.ts'
 import type { ProbeSurfaceRequest, ProbeSurfaceResult, SurfaceAnomaly, SurfaceCalibration, SurfaceModeTally, SurfaceTruncationRecord } from './discovery/surface/surface-engine-types.ts'
 
-export { FORBIDDEN_PROTO_KEYS, assertSafeParamName, clampMaxRequests, defaultSurfaceMaxRequests, escapeXmlAttr, escapeXmlText, hasForbiddenProtoSegment, injectUniversalParam, isForbiddenProtoSegment, normalizeEphemeralNoise, responseSimilarity, setJsonPath, surfaceMaxRequestsCeiling, surfaceParamLocations, toSafeJsonContainer } from './probes/context.ts'
+export { FORBIDDEN_PROTO_KEYS, assertSafeParamName, clampMaxRequests, defaultSurfaceMaxRequests, escapeXmlAttr, escapeXmlText, hasForbiddenProtoSegment, injectUniversalParam, isForbiddenProtoSegment, responseSimilarity, setJsonPath, surfaceMaxRequestsCeiling, surfaceParamLocations, toSafeJsonContainer } from './probes/context.ts'
 export type { DifferentialProbeClass, DifferentialResult, ProbeDifferentialRequest, StopReason, SurfaceParamLocation, UniversalInjectInput } from './probes/context.ts'
 // probe_surface / run_safe_templates building blocks live in ./discovery/surface/surface-engine-*.ts.
 export { maxWorkerPaths } from './discovery/surface/surface-engine-modes.ts'

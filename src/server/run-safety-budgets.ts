@@ -405,11 +405,7 @@ export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
 } as const
 
 export { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from './core/budgets/run-safety-budgets-swarm.ts'
-/**
- * DoS ceiling on body tokens per side of a control-vs-variant diff (`core/text/response-diff.ts`; bounds Jaccard work on
- * large HTML shells). Never silent: a side over the ceiling sets `truncated: true` on the diff summary.
- */
-export const RESPONSE_DIFF_MAX_TOKENS = 1_500
+export { RESPONSE_DIFF_MAX_TOKENS } from './core/text/unicode-tokens.ts'
 
 // ---- C17: Option 7 investigator turn-output & dossier render ceilings (UTF-16 chars) ----
 

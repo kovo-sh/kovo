@@ -10,9 +10,8 @@ import {
 } from './kernel/support/missing-authentication.ts'
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import {
-  intersectStructuralDeltas,
-  normalizeStructuralTokens,
-  structuralDiffNormalized,
+  assessStructuralDifferential,
+  type StructuralRead,
 } from './kernel/support/structural-diff.ts'
 import {
   ACTIVE_MARKUP_RE,
@@ -1802,34 +1801,35 @@ function evaluateStructuralDiffClaim(
   const varR = collectResponseRecords(store, ctx, claim.variantIds)
   if (varR.missingId)
     return failCheck(claim, 'structural_diff references an unknown or failed variant exchange.')
-  const controls = claim.controlIds.map(id => store.body(id) ?? ''),
-    variants = claim.variantIds.map(id => store.body(id) ?? '')
-  const normC = controls.map(normalizeStructuralTokens),
-    normV = variants.map(normalizeStructuralTokens)
-  const badC = normC.some(b => !structuralDiffNormalized(normC[0]!, b).normalizedEqual)
-  const badV = normV.some(b => !structuralDiffNormalized(normV[0]!, b).normalizedEqual)
-  if (badC || badV) {
-    return failCheck(
-      claim,
-      `structural_diff needs a stable response within each arm after token stripping; ${badC ? 'control' : 'variant'} arm drifted between rounds.`,
-      { stableControl: !badC, stableVariant: !badV },
-    )
+  const read = (arm: StructuralRead['arm']) => (r: VerifyTranscriptRecord) =>
+    ({ arm, seq: r.seq, body: store.body(r.exchangeId) ?? '' }) satisfies StructuralRead
+  const variants = claim.variantIds.map(id => store.body(id) ?? '')
+  const sd = assessStructuralDifferential([
+    ...ctl.records.map(read('control')),
+    ...varR.records.map(read('variant')),
+  ])
+  if (sd.kind !== 'compared') {
+    const why =
+      sd.kind === 'not_interleaved'
+        ? 'control and variant reads are not interleaved in send order'
+        : `${sd.kind.replace('_', ' ')} (no drift-separable reads per arm)`
+    return failCheck(claim, `structural_diff cannot separate drift from a delta: ${why}.`, {
+      stableControl: sd.kind !== 'insufficient_reads' || sd.control >= 2,
+      stableVariant: sd.kind !== 'insufficient_reads' || sd.variant >= 2,
+    })
   }
-  const stableDelta = intersectStructuralDeltas(
-    normC.map((b, i) => structuralDiffNormalized(b, normV[i] ?? normV[0]!).changedTokens),
-  )
-  const cross = structuralDiffNormalized(normC[0]!, normV[0]!)
+  const stableDelta = sd.delta
   const minDelta = Math.max(1, Math.min(claim.minDeltaTokens ?? 1, 32))
   const distinct =
-    !cross.normalizedEqual &&
+    !sd.normalizedEqual &&
     stableDelta.length >= minDelta &&
-    cross.similarity < (claim.maxSimilarity ?? 1)
+    sd.similarity < (claim.maxSimilarity ?? 1)
   const obs = {
     stableDelta: stableDelta.slice(0, 16),
-    similarity: Number(cross.similarity.toFixed(4)),
-    rounds: controls.length,
-    stableControl: !badC,
-    stableVariant: !badV,
+    similarity: sd.similarity,
+    rounds: sd.rounds,
+    stableControl: true,
+    stableVariant: true,
   }
   if (distinct) {
     const vStubs = claim.variantIds.map((id, i) =>
@@ -1850,9 +1850,9 @@ function evaluateStructuralDiffClaim(
     }
   }
   const detail = distinct
-    ? `Structural differential: ${stableDelta.length} stable token(s) changed between arms (similarity ${cross.similarity.toFixed(3)}).`
-    : `No stable structural differential: ${stableDelta.length} stable changed token(s), similarity ${cross.similarity.toFixed(3)}; ` +
-      `${cross.normalizedEqual ? 'the arms are identical after token stripping' : 'the delta is not stable across rounds'}.`
+    ? `Structural differential: ${stableDelta.length} stable token(s) changed between arms (similarity ${sd.similarity.toFixed(3)}).`
+    : `No stable structural differential: ${stableDelta.length} stable changed token(s), similarity ${sd.similarity.toFixed(3)}; ` +
+      `${sd.normalizedEqual ? 'the arms are identical after token stripping' : 'the delta is not stable across rounds'}.`
   return mkCheck(claim, distinct, detail, obs)
 }
 

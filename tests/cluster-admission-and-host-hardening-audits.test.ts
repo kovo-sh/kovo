@@ -43,7 +43,7 @@ import {
 import { evaluateScopeRequest, isRouteDenylisted, routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import { normalizeEphemeralNoise, responseSimilarity } from '../src/server/probes/context.ts'
+import { responseSimilarity } from '../src/server/probes/context.ts'
 import {
   exportRunReceiptBundle,
   getReceiptSigningPublicKey,
@@ -724,8 +724,8 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
     return performance.now() - start
   }
 
-  describe('H-34: normalizeEphemeralNoise & responseSimilarity linear time', () => {
-    test('adversarial 100KB payloads complete in < 50ms each', () => {
+  describe('H-34: responseSimilarity bounded time (no key-name masking)', () => {
+    test('adversarial 100KB payload pairs complete in < 50ms each', () => {
       const adversarialInputs = [
         'a'.repeat(100_000),
         'csrf'.repeat(25_000),
@@ -738,14 +738,15 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
       ]
 
       for (const [idx, payload] of adversarialInputs.entries()) {
+        const other = adversarialInputs[(idx + 1) % adversarialInputs.length]!
         const elapsed = measureMs(() => {
-          normalizeEphemeralNoise(payload)
+          responseSimilarity(payload, other)
         })
-        assert.ok(elapsed < MAX_50MS, `normalizeEphemeralNoise payload #${idx} took ${elapsed.toFixed(2)}ms (expected < ${MAX_50MS}ms)`)
+        assert.ok(elapsed < MAX_50MS, `responseSimilarity payload #${idx} took ${elapsed.toFixed(2)}ms (expected < ${MAX_50MS}ms)`)
       }
     })
 
-    test('responseSimilarity on 100KB bodies completes in < 50ms and preserves exact semantics', () => {
+    test('responseSimilarity on 100KB bodies completes in < 50ms and counts every rotating value', () => {
       const padding = 'item_stable_token '.repeat(5_500) // ~99KB
       const a = `{"id":"doc_42","requestId":"req-111","csrfToken":"tok-aaa","etag":"W/\\"1\\"","ts":1767225600000,"at":"2026-01-01T00:00:00Z","data":"${padding}"}`
       const b = `{"id":"doc_42","requestId":"req-999","csrfToken":"tok-zzz","etag":"W/\\"2\\"","ts":1767312000000,"at":"2026-05-05T12:34:56.789+02:00","data":"${padding}"}`
@@ -755,41 +756,12 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
         sim = responseSimilarity(a, b)
       })
       assert.ok(elapsed < MAX_50MS, `responseSimilarity on 100KB bodies took ${elapsed.toFixed(2)}ms (expected < ${MAX_50MS}ms)`)
-      assert.equal(sim, 1, 'identical bodies differing only in ephemeral values must have similarity 1')
+      // No key name masks a value: rotating fields count, and only a repeat read's similarity (the caller's noise floor)
+      // discounts them.
+      assert.ok(sim < 1 && sim > 0.99, `shell-dominated similarity ${sim}`)
 
       const c = `{"id":"doc_999","other":"totally_different_body","requestId":"req-111"}`
       assert.ok(responseSimilarity(a, c) < 0.5)
-    })
-
-    test('preserves exact normalization behavior across JSON, headers, form params, and quotes', () => {
-      const input = [
-        '{"id":"usr_123","request_id":"r1","x-trace-id":"t1","correlationId":"c1","span-id":"s1",',
-        '"_csrf":"abc","xsrfToken":"def","scriptNonce":"ghi","etag":"W/\\"v1\\"","server_time":"100","request-time":200}',
-        "x-csrf-token=rawval&keep=yes single='val'",
-        "traceId='single-quoted' requestId=\"esc\\\"quote\" bare_nonce=xyz;",
-        'created=2026-03-14T15:09:26.535Z epoch=1700000000000 small=12345',
-      ].join('\n')
-
-      const out = normalizeEphemeralNoise(input)
-      assert.ok(out.includes('"id":"usr_123"'), 'resource id must not be masked')
-      assert.ok(out.includes('keep=yes'), 'non-ephemeral form param must not be masked')
-      assert.ok(out.includes('small=12345'), 'non-epoch small numbers must not be masked')
-      assert.ok(out.includes('"request_id":"<ephemeral>"'))
-      assert.ok(out.includes('"x-trace-id":"<ephemeral>"'))
-      assert.ok(out.includes('"correlationId":"<ephemeral>"'))
-      assert.ok(out.includes('"span-id":"<ephemeral>"'))
-      assert.ok(out.includes('"_csrf":"<ephemeral>"'))
-      assert.ok(out.includes('"xsrfToken":"<ephemeral>"'))
-      assert.ok(out.includes('"scriptNonce":"<ephemeral>"'))
-      assert.ok(out.includes('"etag":"<ephemeral>"'))
-      assert.ok(out.includes('"server_time":"<ephemeral>"'))
-      assert.ok(out.includes('"request-time":"<ephemeral>"'))
-      assert.ok(out.includes('x-csrf-token="<ephemeral>"&keep=yes'))
-      assert.ok(out.includes('traceId="<ephemeral>"'))
-      assert.ok(out.includes('requestId="<ephemeral>"'))
-      assert.ok(out.includes('bare_nonce="<ephemeral>";'))
-      assert.ok(out.includes('created=<ephemeral>'))
-      assert.ok(out.includes('epoch=<ephemeral>'))
     })
   })
 })

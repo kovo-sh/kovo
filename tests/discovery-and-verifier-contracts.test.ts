@@ -767,17 +767,22 @@ describe('causal fingerprints and verify-claims budgets', () => {
       openAttempt: makeMockOpenAttempt((transcript, attempt, nonce) => {
         const id = attempt === 1 ? 'acc_101' : 'acc_202'
         const balance = attempt === 1 ? 1000 : 2500
-        const controls = [0, 1, 2].map(i => recordHttp(transcript, {
-          method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}`, status: 200,
-          body: `{"items":["base"],"balance":${balance},"marker":"ok"}`, nonce,
-        }).exchangeId)
-        const variants = [0, 1, 2].map(i => recordHttp(transcript, {
-          method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&extra=1`, status: 200,
-          body: attempt === 1
-            ? `{"items":["base","extra_alpha"],"balance":${balance},"marker":"ok"}`
-            : `{"items":["base","extra_beta","extra_gamma"],"balance":${balance},"marker":"ok"}`,
-          nonce,
-        }).exchangeId)
+        // structural_diff needs control/variant reads interleaved in send order (batched arms fail closed).
+        const controls: string[] = []
+        const variants: string[] = []
+        for (const i of [0, 1, 2]) {
+          controls.push(recordHttp(transcript, {
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}`, status: 200,
+            body: `{"items":["base"],"balance":${balance},"marker":"ok"}`, nonce,
+          }).exchangeId)
+          variants.push(recordHttp(transcript, {
+            method: 'GET', pathAndQuery: `/api/items/${id}?r=${i}&extra=1`, status: 200,
+            body: attempt === 1
+              ? `{"items":["base","extra_alpha"],"balance":${balance},"marker":"ok"}`
+              : `{"items":["base","extra_beta","extra_gamma"],"balance":${balance},"marker":"ok"}`,
+            nonce,
+          }).exchangeId)
+        }
         return {
           result: {
             sdk: 'kovo_verify.ts',
