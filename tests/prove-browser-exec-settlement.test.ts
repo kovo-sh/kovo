@@ -175,8 +175,7 @@ async function visit(
     persona: 'bob',
     roleTag,
     attestationNonce: armed,
-    callback:
-      callbackCount > 0 && frame !== 'no_provenance' ? { frameOrigin, attestedAtMs } : null,
+    callback: callbackCount > 0 && frame !== 'no_provenance' ? { frameOrigin, attestedAtMs } : null,
     callbackCount,
     rejectedAttempts,
     startedAtMs,
