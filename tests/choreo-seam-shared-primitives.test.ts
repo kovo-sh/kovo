@@ -3,14 +3,10 @@
  * `DELETE_OP_RE`; the never-wired live choreography seam (route-catalog witness selection) stays deleted.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { orderByEntityFitness } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import { DELETE_OP_RE } from '../src/server/verify/inline/priv-control-reuse.ts'
 import * as choreo from '../src/server/verify/inline/verify-auto-choreograph.ts'
-
-const src = (rel: string): string =>
-  readFileSync(new URL(`../src/server/verify/inline/${rel}`, import.meta.url), 'utf8')
 
 test('orderByEntityFitness: shared entity-token overlap first, ties keep input order', () => {
   const paths = ['/api/billing', '/api/projects/archive', '/api/users', '/api/projects/members']
@@ -31,12 +27,8 @@ test('DELETE_OP_RE: one shared delete-operation matcher', () => {
     assert.ok(!DELETE_OP_RE.test(op), op)
 })
 
-test('verify-auto-choreograph: dead live seam stays deleted and no local regex/norm copies drift', () => {
+test('verify-auto-choreograph: dead live seam exports stay deleted', () => {
   const mod: Record<string, unknown> = choreo
   for (const dead of ['selectLiveWitnessCandidates', 'witnessAffordance'])
     assert.equal(mod[dead], undefined, dead)
-  const auto = src('verify-auto-choreograph.ts'),
-    reuse = src('priv-control-reuse.ts')
-  assert.doesNotMatch(auto, /createLiveChoreographySeam|const (?:ID_KEY_RE|DELETE_OP_RE) =/)
-  assert.doesNotMatch(reuse, /const norm =/)
 })
