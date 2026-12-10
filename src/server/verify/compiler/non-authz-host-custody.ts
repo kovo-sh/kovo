@@ -25,6 +25,7 @@ import {
   type CustodyExchange,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
+import { timingDoseTrials } from '../inline/timing-dose-carriers.ts'
 import { paramMapFromArmArgs } from '../inline/verify-prove-handlers-shared.ts'
 
 /** The host recorded no verifiable custody for the cited exchanges: a preflight rejection, never a fallback. */
@@ -177,7 +178,7 @@ function timingDoseFromFacts(oracle: string, facts: readonly Fact[], runId: stri
     const role = ch?.nonceStamp?.armRole
     if (!ch || (role !== 'control' && role !== 'probe')) return []
     const doseSeconds = role === 'probe' ? ch.delayMs / 1000 : ch.controlDelayMs / 1000
-    return [{ seq: f.seq, doseSeconds, latencyMs: f.durationMs, family: ch.family }]
+    return [{ seq: f.seq, doseSeconds, latencyMs: f.durationMs, family: ch.family, fact: f }]
   })
   if (trials.length === 0) {
     throw new NonAuthzHostCustodyMissingError(
@@ -194,9 +195,11 @@ function timingDoseFromFacts(oracle: string, facts: readonly Fact[], runId: stri
     family: 'timing_dose' as const,
     input: {
       mechanism: timingDoseMechanismOf(family),
-      trials: trials
-        .map(({ seq, doseSeconds, latencyMs }) => ({ seq, doseSeconds, latencyMs }))
-        .sort((a, b) => a.seq - b.seq),
+      trials: timingDoseTrials(
+        trials.map(({ seq, doseSeconds, latencyMs, fact }) => {
+          return { seq, doseSeconds, latencyMs, req: custodyExchange(fact) }
+        }),
+      ),
     },
   }
 }

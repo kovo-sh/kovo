@@ -281,7 +281,8 @@ describe('trace host-custody extraction', () => {
       ids.push(
         record(log, {
           id,
-          query: `q=${i}`,
+          // Only the dose numeral inside the injected construct varies across the host-recorded arms.
+          query: `q=${encodeURIComponent(`1 AND SLEEP(${dose})`)}`,
           body: 'ok',
           durationMs: 40 + dose * 1000 + ((i * 7) % 11),
           timing: stamp,

@@ -63,7 +63,8 @@ function build(rounds: number, lat: Latency, perms: number[][] = PERMS): TimingD
       const pos = out.length
       const k = occ.get(d) ?? 0
       occ.set(d, k + 1)
-      out.push({ seq: pos + 1, doseSeconds: d, latencyMs: Math.round(lat(d, pos, k)) })
+      const latencyMs = Math.round(lat(d, pos, k))
+      out.push({ seq: pos + 1, doseSeconds: d, latencyMs, carrierArgs: [`pg_sleep(${d})`] })
     }
   }
   return out
@@ -251,7 +252,12 @@ describe('timing-dose oracle (@kernel)', () => {
     assert.equal(code(sleep(neg)), 'timing_dose_malformed_input')
     const frac = ok.map((t, i) => (i === 4 ? { ...t, seq: 1.5 } : t))
     assert.equal(code(sleep(frac)), 'timing_dose_malformed_input')
-    const huge = Array.from({ length: 257 }, (_, i) => ({ seq: i, doseSeconds: 0, latencyMs: 1 }))
+    const huge = Array.from({ length: 257 }, (_, i) => ({
+      seq: i,
+      doseSeconds: 0,
+      latencyMs: 1,
+      carrierArgs: ['pg_sleep(0)'],
+    }))
     assert.equal(code(sleep(huge)), 'timing_dose_sample_cap_exceeded')
   })
 
