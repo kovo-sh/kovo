@@ -10,7 +10,9 @@
  *    the storage layer, so `response-checks.ts` registers it here at load time. There is no inert default: a
  *    response-analysis prompt built without it registered is a wiring bug and fails closed.
  */
+import ts from 'typescript'
 import type { PreparedObservation, ResponseCheckId } from '../../../domain.ts'
+import { defineLatePort } from './late-port.ts'
 
 /** Structural view of an observation the response-evidence projection reads. */
 export interface ResponseEvidenceObservation extends PreparedObservation {
@@ -25,24 +27,20 @@ export type ResponseEvidenceBuilder = (
   checks: readonly ResponseCheckId[],
 ) => Record<string, unknown>
 
-let responseEvidenceBuilder: ResponseEvidenceBuilder | null = null
+const responseEvidenceBuilder = defineLatePort<ResponseEvidenceBuilder>(
+  'The response evidence builder',
+  'response-checks.ts',
+)
 
 /** Install the response-evidence projection (called once by `response-checks.ts` at load). */
-export function registerResponseEvidenceBuilder(builder: ResponseEvidenceBuilder): void {
-  responseEvidenceBuilder = builder
-}
+export const registerResponseEvidenceBuilder = responseEvidenceBuilder.register
 
 /** Project response-check evidence through the registered builder. */
 export function buildResponseEvidence(
   observation: ResponseEvidenceObservation,
   checks: readonly ResponseCheckId[],
 ): Record<string, unknown> {
-  if (!responseEvidenceBuilder) {
-    throw new Error(
-      'response evidence builder is not registered: load response-checks.ts before building response-analysis prompts.',
-    )
-  }
-  return responseEvidenceBuilder(observation, checks)
+  return responseEvidenceBuilder.get()(observation, checks)
 }
 
 /** Strip accidental outer markdown code fences (```ts ... ```) from LLM scripts. */
@@ -52,73 +50,100 @@ export function stripCodeFences(rawCode: string): string {
   return match ? match[1]! : rawCode
 }
 
-function normalizeTsSdkImports(code: string): string {
-  return code
-    .replace(
-      /(\bfrom\s*)(['"])(?:\.\/)?kovo_verify(?:\.(?:ts|mts|js|mjs))?\2/g,
-      "$1'./kovo_verify.ts'",
-    )
-    .replace(
-      /\bimport\(\s*(['"])(?:\.\/)?kovo_verify(?:\.(?:ts|mts|js|mjs))?\1\s*\)/g,
-      "import('./kovo_verify.ts')",
-    )
+const SDK_MODULE = './kovo_verify.ts'
+const SDK_SPECIFIER_RE = /^(?:\.\/)?kovo_verify(?:\.(?:ts|mts|js|mjs))?$/
+const SELF_RUNNERS: ReadonlySet<string> = new Set(['runVerification', 'runEntrypoint', '__kovo_run'])
+const HOOKS = ['verify', 'setup', 'cleanup'] as const
+type TextEdit = readonly [start: number, end: number, text: string]
+
+/**
+ * Shape of an inline `kovo_verify` script from ONE TypeScript AST pass (shared with the alias detector):
+ * SDK module specifiers as written, self-run (`runEntrypoint(...)` / `KOVO_PROOF_RESULT_FILE`), top-level
+ * `export default`, top-level `verify` / `setup` / `cleanup` hooks, `ctx` identifiers, object-literal keys.
+ */
+export function verifyScriptShape(code: string) {
+  const file = ts.createSourceFile('kovo_verify_script.ts', code, ts.ScriptTarget.Latest, true)
+  const sdkSpecifiers: string[] = []
+  const edits: TextEdit[] = []
+  const hooks = new Set<string>()
+  const propertyKeys = new Set<string>()
+  let [runsItself, callsDefineVerification, importsDefineVerification, usesCtx] = [false, false, false, false]
+  const sdkSpecifier = (node: ts.Node | undefined): void => {
+    if (!node || !ts.isStringLiteralLike(node) || !SDK_SPECIFIER_RE.test(node.text)) return
+    sdkSpecifiers.push(node.text)
+    edits.push([node.getStart(file), node.getEnd(), `'${SDK_MODULE}'`])
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      usesCtx ||= ts.isIdentifier(node) && node.text === 'ctx'
+      runsItself ||= node.text === 'KOVO_PROOF_RESULT_FILE'
+    } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      sdkSpecifier(node.moduleSpecifier)
+    } else if (ts.isImportSpecifier(node)) {
+      importsDefineVerification ||= (node.propertyName ?? node.name).text === 'defineVerification'
+    } else if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) {
+      propertyKeys.add(node.name.text)
+    } else if (ts.isCallExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) sdkSpecifier(node.arguments[0])
+      runsItself ||= ts.isIdentifier(callee) && SELF_RUNNERS.has(callee.text)
+      callsDefineVerification ||= ts.isIdentifier(callee) && callee.text === 'defineVerification'
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  let exportsDefault = false
+  for (const stmt of file.statements) {
+    const defaultKw = ts.canHaveModifiers(stmt)
+      ? ts.getModifiers(stmt)?.find(m => m.kind === ts.SyntaxKind.DefaultKeyword)
+      : undefined
+    if ((ts.isExportAssignment(stmt) && !stmt.isExportEquals) || defaultKw) {
+      // `export default` (trailing whitespace kept) -> the binding the wrapper invokes.
+      const end = ts.isExportAssignment(stmt) ? stmt.expression.getFullStart() : defaultKw!.getEnd()
+      edits.push([stmt.getStart(file), end, 'const __kovo_default_export ='])
+      exportsDefault = true
+    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      hooks.add(stmt.name.text)
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) hooks.add(decl.name.text)
+      }
+    }
+  }
+  edits.sort((x, y) => x[0] - y[0])
+  return {
+    statements: file.statements,
+    edits,
+    sdkSpecifiers,
+    runsItself,
+    callsDefineVerification,
+    importsDefineVerification,
+    exportsDefault,
+    hooks: new Set(HOOKS.filter(hook => hooks.has(hook))),
+    usesCtx,
+    propertyKeys,
+  }
 }
 
-function splitLeadingTsImports(code: string): { imports: string; body: string } {
-  const lines = code.split(/\r?\n/)
-  const importLines: string[] = []
-  let i = 0
-  let inBlockComment = false
-  let inImport = false
-  while (i < lines.length) {
-    const line = lines[i]!
-    const trimmed = line.trim()
-    if (inImport) {
-      importLines.push(line)
-      if (
-        /\bfrom\s*['"][^'"]+['"]\s*;?$/.test(trimmed) ||
-        /^import\s*['"][^'"]+['"]\s*;?$/.test(trimmed)
-      ) {
-        inImport = false
-      }
-      i += 1
-      continue
-    }
-    if (inBlockComment) {
-      importLines.push(line)
-      if (trimmed.includes('*/')) inBlockComment = false
-      i += 1
-      continue
-    }
-    if (!trimmed || trimmed.startsWith('//')) {
-      importLines.push(line)
-      i += 1
-      continue
-    }
-    if (trimmed.startsWith('/*')) {
-      importLines.push(line)
-      if (!trimmed.includes('*/')) inBlockComment = true
-      i += 1
-      continue
-    }
-    if (/^import\s+(?!\()/.test(trimmed)) {
-      importLines.push(line)
-      const completeSingle =
-        /\bfrom\s*['"][^'"]+['"]\s*;?$/.test(trimmed) ||
-        /^import\s*['"][^'"]+['"]\s*;?$/.test(trimmed) ||
-        /^import\s+\w+\s*=\s*require\(/.test(trimmed)
-      if (!completeSingle) inImport = true
-      i += 1
-      continue
-    }
-    break
+/** `code[from, to)` with every edit inside that range applied (edits are sorted and disjoint). */
+function applyEdits(code: string, edits: readonly TextEdit[], from = 0, to = code.length): string {
+  let out = ''
+  let cursor = from
+  for (const [start, end, text] of edits) {
+    if (start < from || end > to) continue
+    out += code.slice(cursor, start) + text
+    cursor = end
   }
-  const hasRealImport = importLines.some(line => /^\s*import\s+(?!\()/.test(line))
-  if (!hasRealImport) return { imports: '', body: code }
-  return {
-    imports: importLines.join('\n'),
-    body: lines.slice(i).join('\n'),
-  }
+  return out + code.slice(cursor, to)
+}
+
+/** A lone `async (ctx) => {...}` / `function (ctx) {...}` statement: the script IS the entrypoint. */
+function standaloneEntrypoint(stmt: ts.Statement): ts.Node | undefined {
+  const fn = ts.isExpressionStatement(stmt) ? stmt.expression : stmt
+  const anonymousDecl = ts.isFunctionDeclaration(fn) && !fn.name?.text
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn) && !anonymousDecl) return undefined
+  const first = fn.parameters[0]?.name
+  return first && ts.isIdentifier(first) && first.text === 'ctx' ? fn : undefined
 }
 
 /**
@@ -142,69 +167,38 @@ export function prepareVerifyScript(
     )
   }
   const unfenced = stripCodeFences(rawCode)
-  const trimmed = unfenced.trim()
-  if (!trimmed) return rawCode
+  if (!unfenced.trim()) return rawCode
   const titleLiteral = JSON.stringify(defaultTitle?.trim() || 'Verification script proof')
+  const shape = verifyScriptShape(unfenced)
+  const { edits, statements } = shape
+  if (shape.runsItself) return applyEdits(unfenced, edits)
 
-  // TypeScript runtime
-  const normalized = normalizeTsSdkImports(unfenced)
-  if (
-    /\b(?:runVerification|runEntrypoint|__kovo_run)\s*\(/.test(normalized) ||
-    /\bKOVO_PROOF_RESULT_FILE\b/.test(normalized)
-  ) {
-    return normalized
-  }
-
-  const needsDefineAlias =
-    /\bdefineVerification\s*\(/.test(normalized) &&
-    !/\bimport\b[^;]*\bdefineVerification\b/.test(normalized)
+  const needsDefineAlias = shape.callsDefineVerification && !shape.importsDefineVerification
   const sdkImport = needsDefineAlias
-    ? "import { defineVerification, runEntrypoint as __kovo_run } from './kovo_verify.ts'\n"
-    : "import { runEntrypoint as __kovo_run } from './kovo_verify.ts'\n"
+    ? `import { defineVerification, runEntrypoint as __kovo_run } from '${SDK_MODULE}'\n`
+    : `import { runEntrypoint as __kovo_run } from '${SDK_MODULE}'\n`
 
-  const exportDefaultRe = /(^|;[ \t]*|\n[ \t]*)export\s+default\s+/
-  if (exportDefaultRe.test(normalized)) {
-    const rewritten = normalized.replace(exportDefaultRe, '$1const __kovo_default_export = ')
+  if (shape.exportsDefault) {
+    const rewritten = applyEdits(unfenced, edits)
     return `${sdkImport}${rewritten}\n;\nawait __kovo_run(__kovo_default_export, ${titleLiteral})\n`
   }
 
-  const hasExportVerify =
-    /^[ \t]*export\s+(?:(?:async\s+)?function\s+verify\s*\(|(?:const|let|var)\s+verify\s*=)/m.test(
-      normalized,
-    )
-  const hasTopLevelVerify = /^[ \t]*(?:async\s+)?function\s+verify\s*\(/m.test(normalized)
-  if (hasExportVerify || hasTopLevelVerify) {
-    const hasSetup =
-      /^[ \t]*(?:export\s+)?(?:(?:async\s+)?function\s+setup\s*\(|(?:const|let|var)\s+setup\s*=)/m.test(
-        normalized,
-      )
-    const hasCleanup =
-      /^[ \t]*(?:export\s+)?(?:(?:async\s+)?function\s+cleanup\s*\(|(?:const|let|var)\s+cleanup\s*=)/m.test(
-        normalized,
-      )
-    const hooks = [
-      'verify',
-      ...(hasSetup ? ['setup'] : []),
-      ...(hasCleanup ? ['cleanup'] : []),
-    ].join(', ')
-    return `${sdkImport}${normalized}\n;\nawait __kovo_run({ ${hooks} }, ${titleLiteral})\n`
+  if (shape.hooks.has('verify')) {
+    const hooks = [...shape.hooks].join(', ')
+    return `${sdkImport}${applyEdits(unfenced, edits)}\n;\nawait __kovo_run({ ${hooks} }, ${titleLiteral})\n`
   }
 
-  if (/\bctx\b/.test(normalized)) {
-    const { imports, body } = splitLeadingTsImports(normalized)
-    const prefix = imports ? `${sdkImport}${imports}\n` : sdkImport
-    const bodyTrimmed = body.trim()
-    // Standalone function expression (e.g. `async (ctx) => { ... }` or `async function(ctx) { ... }`)
-    const isStandaloneFnExpr =
-      /^(?:async\s+)?(?:\(\s*ctx\b[^)]*\)\s*=>|ctx\s*=>|function\s*(?:[A-Za-z_$][\w$]*)?\s*\(\s*ctx\b[^)]*\))/.test(
-        bodyTrimmed,
-      )
-    if (isStandaloneFnExpr) {
-      const expr = bodyTrimmed.replace(/;\s*$/, '')
-      return `${prefix}await __kovo_run((\n${expr}\n), ${titleLiteral})\n`
-    }
-    return `${prefix}await __kovo_run(async (ctx) => {\n${body}\n}, ${titleLiteral})\n`
+  if (!shape.usesCtx) return applyEdits(unfenced, edits)
+  const leading = statements.findIndex(st => !ts.isImportDeclaration(st) && !ts.isImportEqualsDeclaration(st))
+  const importCount = leading === -1 ? statements.length : leading
+  const importsEnd = importCount > 0 ? statements[importCount - 1]!.getEnd() : 0
+  const imports = applyEdits(unfenced, edits, 0, importsEnd)
+  const prefix = importCount > 0 ? `${sdkImport}${imports}\n` : sdkImport
+  const body = statements.slice(importCount)
+  const entry = body.length === 1 ? standaloneEntrypoint(body[0]!) : undefined
+  if (entry) {
+    const expr = applyEdits(unfenced, edits, entry.getStart(), entry.getEnd())
+    return `${prefix}await __kovo_run((\n${expr}\n), ${titleLiteral})\n`
   }
-
-  return normalized
+  return `${prefix}await __kovo_run(async (ctx) => {\n${applyEdits(unfenced, edits, importsEnd)}\n}, ${titleLiteral})\n`
 }
