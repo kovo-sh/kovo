@@ -781,6 +781,7 @@
     "r3-h4-junk-bearer-control-fp",
     "r305-34-refused-mutation-decoy-anchor-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-blk-p2-spi-sync-core-null-envelope-fp",
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
     "r305-codec-jsonrpc-anon-dup-id-public-veto-fp",
     "r305-flight-text-chunk-forged-denial-control-fp",
