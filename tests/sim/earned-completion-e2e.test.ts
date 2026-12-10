@@ -213,7 +213,9 @@ const blackBoxClaim = engine(
 describe('earned completion through real arena cells (host coverage summary -> ArenaFairnessGate)', () => {
   it('one confirmed bug at $0.16 / $2.00 with open tier-0 work is PREMATURE_NON_BUDGET_STOP', async () => {
     const cell = await runCell(lazy, APP)
-    assert.equal(cell.confirmedCount, 1)
+    // Scored from the host's persisted findings (none persisted); the engine's claimed 1 is diagnostic only.
+    assert.equal(cell.confirmedCount, 0)
+    assert.equal(cell.engineReportedConfirmed, 1)
     assert.equal(cell.stopReason, 'done')
     assert.equal(cell.coverageSummary?.mode, 'white_box')
     assert.equal(cell.coverageSummary?.tier0Total, 2)
