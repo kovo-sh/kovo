@@ -7,14 +7,16 @@
  *   node scripts/pool-kvm-run.mjs oss-dogfood   [same options] -- <foundry scripts/oss-dogfood-vm.sh args...>
  *
  * 1. headlessOnly: candidates are the compute pool's non-local, non-interactive nodes (pool-scheduler
- *    loadPoolConfig); `--node <name>` must be one of them (the interactive desktop is never a KVM target).
+ *    loadPoolConfig) not declaring `kvm: false` or a non-x86_64 `arch` (the VM images are x86_64);
+ *    `--node <name>` must be one of them (the interactive desktop is never a KVM target).
  * 2. Placement: probePool + scripts/lib/warm-farm-placement.mjs `acquireSlot` (`kvm-cert` job kind:
  *    /dev/kvm + load admission via selectNode, one VM gauntlet per node), polling up to `--wait-min`.
  * 3. The lease (45m TTL) is renewed every 15m while the VM runs and released on every exit path.
  * 4. The job runs through pool-scheduler `runRemoteJob` (secret-free bundle of the local HEAD, isolated
  *    remote worktree, SIGTERM rescue): `bash scripts/release-smoke-vm.sh <args>` or
- *    `bash <remote foundry>/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" <args>` (remote foundry:
- *    `$KOVO_REMOTE_FOUNDRY_DIR`, else `~/foundry`).
+ *    `bash <remote foundry>/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" <args>`. The remote foundry is resolved
+ *    AFTER placement for the placed node (kovo-paths): `$KOVO_REMOTE_FOUNDRY_DIR` (coordinator override) >
+ *    its registry `layout.foundry` > beside a relocated `layout.repo` > `~/guardian-lab/foundry`.
  * Exit: the remote script's exit code; 2 usage; 3 no headless node opened within --wait-min; 75 unreachable.
  */
 import { resolve } from 'node:path'
@@ -29,6 +31,7 @@ import {
   runRemoteJob,
   shellQuote,
 } from './pool-scheduler.mjs'
+import { remoteLayoutDir } from './lib/kovo-paths.mts'
 import {
   KVM_JOB_KIND,
   KVM_LEASE_TTL_MS,
@@ -41,7 +44,6 @@ import {
 export const SCHEMA = 'kovo.pool-kvm-run/v1'
 export const DEFAULT_WAIT_MIN = 30
 export const MAX_WAIT_MIN = 240
-export const DEFAULT_REMOTE_FOUNDRY_DIR = '~/foundry'
 export const KINDS = Object.freeze({
   'release-smoke': { script: 'scripts/release-smoke-vm.sh', foundry: false },
   'oss-dogfood': { script: 'scripts/oss-dogfood-vm.sh', foundry: true },
@@ -88,22 +90,29 @@ export function parseArgs(argv) {
   return o
 }
 
-/** headlessOnly: non-local, non-interactive pool nodes; an explicit `--node` must be one of them. */
+/** headlessOnly: non-local, non-interactive, KVM-capable pool nodes; an explicit `--node` must be one of them. */
 export function headlessCandidates(pool, node = 'auto') {
-  const headless = pool.filter(n => !n.local && !n.interactive)
-  if (headless.length === 0) throw new KvmUsageError('the compute pool has no headless node')
+  const kvmCapable = n => n.kvm !== false && (n.arch === undefined || n.arch === 'x86_64')
+  const headless = pool.filter(n => !n.local && !n.interactive && kvmCapable(n))
+  if (headless.length === 0)
+    throw new KvmUsageError('the compute pool has no headless KVM-capable node')
   if (node === 'auto') return headless
   const pick = headless.filter(n => n.name === node)
   if (pick.length === 0) throw new KvmUsageError(`--node ${node} is not a headless pool node`)
   return pick
 }
 
-/** Remote command (runs inside the isolated remote worktree; every user arg is single-quoted). */
-export function buildKvmCommand(kind, scriptArgs, env = process.env) {
+/**
+ * Remote command for the PLACED `node` (runs inside the isolated remote worktree; every user arg is single-quoted).
+ * Foundry kinds resolve that node's foundry: KOVO_REMOTE_FOUNDRY_DIR > node layout > canonical (kovo-paths).
+ */
+export function buildKvmCommand(kind, scriptArgs, { node, env }) {
   const k = KINDS[kind]
   const args = scriptArgs.map(shellQuote).join(' ')
   if (!k.foundry) return `bash ${k.script}${args ? ` ${args}` : ''}`
-  const foundry = remotePathExpr(env.KOVO_REMOTE_FOUNDRY_DIR || DEFAULT_REMOTE_FOUNDRY_DIR)
+  const foundry = remotePathExpr(
+    remoteLayoutDir(node, 'foundry', env.KOVO_REMOTE_FOUNDRY_DIR || null),
+  )
   return `bash ${foundry}/${k.script} --kovo-repo "$PWD"${args ? ` ${args}` : ''}`
 }
 
@@ -119,7 +128,13 @@ export function planKvmRun(opts, deps = {}) {
     leaseTtlMs: KVM_LEASE_TTL_MS,
     renewEveryMs: Math.floor(KVM_LEASE_TTL_MS / 3),
     waitMs: opts.waitMin * 60_000,
-    cmd: buildKvmCommand(opts.kind, opts.scriptArgs, env),
+    // Per candidate: the foundry path is only known once a node is placed.
+    cmds: Object.fromEntries(
+      candidates.map(node => [
+        node.name,
+        buildKvmCommand(opts.kind, opts.scriptArgs, { node, env }),
+      ]),
+    ),
     nodes: candidates,
   }
 }
@@ -151,7 +166,7 @@ export async function runKvm(opts, deps = {}) {
     const res = await (deps.runRemote ?? runRemoteJob)({
       host: slot.host,
       nodeName: slot.node,
-      cmd: plan.cmd,
+      cmd: plan.cmds[slot.node],
       repoDir: opts.repo,
       jobName: `kvm-${opts.kind}`,
       jobKind: KVM_JOB_KIND,
@@ -161,7 +176,14 @@ export async function runKvm(opts, deps = {}) {
     const exitCode = Number.isInteger(res?.exitCode) ? res.exitCode : 1
     return {
       exitCode,
-      report: { ...report, placed: true, node: slot.node, exitCode, reason: res?.reason ?? null },
+      report: {
+        ...report,
+        placed: true,
+        node: slot.node,
+        cmd: plan.cmds[slot.node],
+        exitCode,
+        reason: res?.reason ?? null,
+      },
     }
   } finally {
     renewal.stop()

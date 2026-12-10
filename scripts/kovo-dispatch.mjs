@@ -51,6 +51,7 @@ import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { ensureKovoTmpEnv, KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { JOB_WORKTREE_ARG, jobWorktreeShellLine } from './lib/pool-remote-worktree.mts'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
@@ -539,7 +540,8 @@ export function buildJobCommand({
     ...(serviceTier ? ['--service-tier', serviceTier] : []),
     ...(effort ? ['--effort', effort] : []),
     '--base', baseSha,
-    ...(localWorktree ? ['--local-worktree', localWorktree] : []),
+    // Bound at run time on the executing node (pool-remote-worktree): never a coordinator path on a pool node.
+    ...(localWorktree ? ['--local-worktree', JOB_WORKTREE_ARG] : []),
     ...(targetMirror ? ['--target-mirror', targetMirror] : []),
     '--prompt-b64', promptB64,
   ]
@@ -553,7 +555,8 @@ export function buildJobCommand({
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
-    `exec node ${SELF_REL} ${args.map(shellQuote).join(' ')}`,
+    ...(localWorktree ? [jobWorktreeShellLine(localWorktree)] : []),
+    `exec node ${SELF_REL} ${args.map((a) => (a === JOB_WORKTREE_ARG ? a : shellQuote(a))).join(' ')}`,
   ].join('\n')
 }
 

@@ -30,6 +30,7 @@
 import { readdirSync, readFileSync, statfsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { resolveLocalPath } from './kovo-paths.mts'
 import { JOB_PROFILES } from './pool-profiles.mjs'
 
 /**
@@ -258,10 +259,7 @@ const TIER_MAX_LANE = Object.freeze({ full: 2, priority_and_r305: 1, r305_only: 
 const CLAUDE_GROUP_RE = /claude/i
 
 export function usageQuotaPath(env = process.env) {
-  return join(
-    env.KOVO_STATE_DIR || join(env.HOME || homedir(), '.config', 'kovo'),
-    USAGE_QUOTA_FILE,
-  )
+  return join(resolveLocalPath('state', { node: null, env }), USAGE_QUOTA_FILE)
 }
 
 /** Claude remaining % per window ({ weeklyPct, fiveHourPct }) from a usage snapshot; refreshed windows read 100. */

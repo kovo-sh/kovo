@@ -12,10 +12,12 @@
  */
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { CANONICAL_LAYOUT, envLayoutPath } from './kovo-paths.mts'
 
-/** Path segments of the default scratch dir under `$HOME`. */
-export const KOVO_TMPDIR_HOME_SEGMENTS = Object.freeze(['.cache', 'kovo', 'tmp'])
+/** Path segments of the default scratch dir under `$HOME` (kovo-paths canonical `tmp`). */
+export const KOVO_TMPDIR_HOME_SEGMENTS = Object.freeze(
+  CANONICAL_LAYOUT.tmp.replace(/^~\//, '').split('/'),
+)
 
 /** POSIX-sh prelude exporting `KOVO_TMPDIR` + `TMPDIR` (default `$HOME/.cache/kovo/tmp`) on the executing host. */
 export const KOVO_TMPDIR_SHELL_PRELUDE =
@@ -27,8 +29,8 @@ export const KOVO_TMPDIR_SHELL_PRELUDE =
  * @returns {string}
  */
 export function resolveKovoTmpDir(env = process.env, deps = {}) {
-  const explicit = typeof env?.KOVO_TMPDIR === 'string' ? env.KOVO_TMPDIR.trim() : ''
-  const dir = explicit || join(deps.home ?? homedir(), ...KOVO_TMPDIR_HOME_SEGMENTS)
+  // kovo-paths precedence for `tmp` (no pool node here): $KOVO_TMPDIR > canonical under this process's home.
+  const dir = envLayoutPath('tmp', { KOVO_TMPDIR: env?.KOVO_TMPDIR, HOME: deps.home ?? homedir() })
   ;(deps.mkdir ?? (d => mkdirSync(d, { recursive: true })))(dir)
   return dir
 }
