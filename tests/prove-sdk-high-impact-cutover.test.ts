@@ -349,7 +349,9 @@ test('prove.authTakeover: flawed transition elevates on the vulnerable twin; cle
 })
 
 /** Loopback URL fetcher: `/oob/echo` reflects fetched bodies (full-read SSRF), `/oob/blind` hides them (webhook shape). */
-async function startFetcher(t: TestContext): Promise<{ origin: string; close: () => Promise<void> }> {
+async function startFetcher(
+  t: TestContext,
+): Promise<{ origin: string; close: () => Promise<void> }> {
   const s = createServer((req, res) => {
     let raw = ''
     req.on('data', c => (raw += c))

@@ -451,7 +451,12 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
   })
 
   test('owner-only grant: rejection reports that no non-privileged persona is seeded', async t => {
-    const { proof, seen } = await drive(t, true, objectForm(AUTH_IMPORT, 'org_b_owner'), OWNERS_ONLY)
+    const { proof, seen } = await drive(
+      t,
+      true,
+      objectForm(AUTH_IMPORT, 'org_b_owner'),
+      OWNERS_ONLY,
+    )
     assert.equal(seen.length, 0)
     assert.equal(proof.rejectedBy, 'oob_privileged_persona_forbidden')
     assert.deepEqual(proof.missingEvidence, ['non_privileged_persona'])
