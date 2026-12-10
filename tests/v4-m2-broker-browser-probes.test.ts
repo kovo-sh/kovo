@@ -1025,10 +1025,10 @@ test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary'
 })
 
 // ============================================================================
-// M2.11 & M2.12: Second-Order Canary Ledger & Zero-LLM Invariant #4
+// M2.11 & M2.12: deleted gn2o_ second-order scan stays inert & Zero-LLM Invariant #4
 // ============================================================================
 
-test('M2.11 & M2.12 second-order canary ledger (cross-endpoint/persona vs same-endpoint ignored) & Zero-LLM telemetry isolation', async t => {
+test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telemetry isolation', async t => {
   const tmp = makeTempStore()
   t.after(() => tmp.close())
   const canary = new CanaryBroker({ storage: tmp.storage })
@@ -1070,31 +1070,14 @@ test('M2.11 & M2.12 second-order canary ledger (cross-endpoint/persona vs same-e
     })
     assert.match(minted.marker, /^gn2o_[a-f0-9]{8}$/)
     currentMarker = minted.marker
-    // Same endpoint + same persona (null/user_a) check: note injectedPersona='user_a', so test matching persona ignored
-    // Wait: using persona undefined vs 'user_a' -> let's mint another marker with injectedPersona=null for exact self-reflection check
-    const selfMinted = canary.mintSecondOrderCanary({
-      runId,
-      assignmentId,
-      injectedOrigin: fx.origin,
-      injectedEndpoint: '/profile',
-      injectedParam: 'bio',
-      injectedPersona: null,
-      storage: tmp.storage,
-    })
-    currentMarker = selfMinted.marker
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/profile', runId, assignmentId }, grant, sig)
-    assert.equal(tmp.storage.listSecondOrderCanaries(runId, 'surfaced').length, 0, 'Same-endpoint + same-persona self-reflection must not mark surfaced')
-
-    // Cross-endpoint DOM surfacing via ScopedBrowser
-    currentMarker = minted.marker
+    // The zero-producer gn2o_ scan was deleted: neither a broker response nor a browser DOM render
+    // carrying the marker on another endpoint promotes a row, writes a fact, or creates a finding.
+    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
     await browser.visitPage({ origin: fx.origin, pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
-    const surfaced = tmp.storage.listSecondOrderCanaries(runId, 'surfaced')
-    assert.equal(surfaced.length, 1)
-    assert.equal(surfaced[0].marker, minted.marker)
-
-    const facts = tmp.storage.listFacts(runId, { includeTainted: false, limit: 20 })
-    assert.ok(facts.some(f => String(f.kind).includes('second_order') && f.summary.includes(minted.marker)))
-    assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'Second-order surfacing must never auto-create confirmed findings')
+    assert.equal(tmp.storage.listSecondOrderCanaries(runId, 'surfaced').length, 0, 'no gn2o_ scan promotes a row')
+    const facts = tmp.storage.listFacts(runId, { includeTainted: true, limit: 200 })
+    assert.equal(facts.filter(f => String(f.kind).includes('second_order')).length, 0, 'no second-order surface fact')
+    assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'never auto-creates findings')
 
     // Zero-LLM Invariant #4: forged lab_telemetry & /evidence/lab-telemetry/ never exposed to ReplayVerifier
     const telDir = join(tmp.dir, 'evidence', 'lab-telemetry')
