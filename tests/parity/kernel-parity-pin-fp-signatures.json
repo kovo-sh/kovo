@@ -371,6 +371,7 @@
     "sqli-boolean-body-param-fp"
   ],
   "proof_receipt/conserved_balance:oracle_disagreement": [
+    "bh32-conserved-balance-cross-query-readback-fp",
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
     "c13-fp-protocol-race-no-barrier-overlap",

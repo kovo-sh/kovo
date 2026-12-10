@@ -999,6 +999,12 @@ function routeOf(step: ImpactStep): string {
   return normalizePath(step.route ?? step.pathAndQuery ?? '')
 }
 
+/** BH32: exact resource identity = path + decoded, order-insensitive query multiset (duplicates kept). */
+function resourceOf(step: ImpactStep): string {
+  const q = new URLSearchParams(queryPartOf((step.pathAndQuery ?? step.route ?? '').split('#')[0]))
+  return `${routeOf(step)}?${JSON.stringify([...q].map(e => JSON.stringify(e)).sort())}`
+}
+
 /** Lens 04: reject cited exchanges whose host-stamped origin is not the receipt target. */
 function rejectOffOrigin(
   receipt: HostSanitizedReceipt,
@@ -2938,14 +2944,18 @@ function verifyConservedBalanceReceipt(
   }
   const burstMethod = burstEntries[0]!.step.method.toUpperCase()
   const burstRoute = routeOf(burstEntries[0]!.step)
+  const burstResource = resourceOf(burstEntries[0]!.step)
   const burstActor = (burstEntries[0]!.step.actor.handle ?? '').trim().toLowerCase()
   const burstOrigin = burstEntries[0]!.origin ? normalizeOrigin(burstEntries[0]!.origin) : null
   for (const entry of burstEntries) {
-    if (entry.step.method.toUpperCase() !== burstMethod || routeOf(entry.step) !== burstRoute) {
+    if (
+      entry.step.method.toUpperCase() !== burstMethod ||
+      resourceOf(entry.step) !== burstResource
+    ) {
       return reject(
         receipt,
         rule,
-        'All concurrent burst exchanges must target the exact same HTTP method and route.',
+        'All concurrent burst exchanges must target the exact same HTTP method and resource (path + query).',
       )
     }
     if ((entry.step.actor.handle ?? '').trim().toLowerCase() !== burstActor) {
@@ -3110,17 +3120,15 @@ function verifyConservedBalanceReceipt(
   }
   const postEntry = cited[postIdx]!
 
-  // C-5: Baseline and post-burst readbacks MUST read the exact same resource route and actor.
-  const readRoute = routeOf(baselineEntry.step)
-  const readActor = (baselineEntry.step.actor.handle ?? '').trim().toLowerCase()
-  if (
-    routeOf(postEntry.step) !== readRoute ||
-    (postEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor
-  ) {
+  // C-5 / BH32: Baseline and post-burst readbacks MUST read the exact same resource (path + query) and actor.
+  const readKey = (s: ImpactStep) =>
+    `${resourceOf(s)} ${(s.actor.handle ?? '').trim().toLowerCase()}`
+  const readResource = readKey(baselineEntry.step)
+  if (readKey(postEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Baseline and post-burst readbacks must read the exact same route and actor (different wallets/resources cannot be compared).',
+      'Baseline and post-burst readbacks must read the exact same resource (path + query) and actor (different wallets/resources cannot be compared).',
     )
   }
 
@@ -3199,7 +3207,7 @@ function verifyConservedBalanceReceipt(
   // C-5: Every serial control mutation MUST target the exact same method, route, origin, and actor
   // as the concurrent burst (rejecting unrelated 404/409 requests on other routes).
   for (const sm of serialMutations) {
-    if (sm.step.method.toUpperCase() !== burstMethod || routeOf(sm.step) !== burstRoute) {
+    if (sm.step.method.toUpperCase() !== burstMethod || resourceOf(sm.step) !== burstResource) {
       return reject(
         receipt,
         rule,
@@ -3221,26 +3229,18 @@ function verifyConservedBalanceReceipt(
       )
     }
   }
-  if (
-    serialPreEntry &&
-    (routeOf(serialPreEntry.step) !== readRoute ||
-      (serialPreEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor)
-  ) {
+  if (serialPreEntry && readKey(serialPreEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial pre-readback must match the baseline readback route and actor.',
+      'Serial pre-readback must match the baseline readback resource (path + query) and actor.',
     )
   }
-  if (
-    serialPostEntry &&
-    (routeOf(serialPostEntry.step) !== readRoute ||
-      (serialPostEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor)
-  ) {
+  if (serialPostEntry && readKey(serialPostEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial post-readback must match the baseline readback route and actor.',
+      'Serial post-readback must match the baseline readback resource (path + query) and actor.',
     )
   }
 
