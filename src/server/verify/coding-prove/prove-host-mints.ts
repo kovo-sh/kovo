@@ -25,6 +25,7 @@ import {
   mintHostBooleanPair,
   type BooleanPairStyle,
   type HostMintedBooleanPair,
+  type SqlBooleanBreakout,
 } from '../../kernel/support/boolean-pair.ts'
 import type {
   ExpressionConstructFamily,
@@ -503,13 +504,18 @@ function mintBooleanPairRecord(
     baseValue: string
     style?: BooleanPairStyle
     param?: string | null
+    sqlBreakout: SqlBooleanBreakout | undefined
   },
 ): BooleanMintRecord {
   const style: BooleanPairStyle = opts.style ?? 'numeric'
   const boundOracle = {
     mintBooleanPair: (
       baseValue: string,
-      mintOpts?: { style?: BooleanPairStyle; param?: string | null },
+      mintOpts?: {
+        style?: BooleanPairStyle
+        param?: string | null
+        sqlBreakout?: SqlBooleanBreakout
+      },
     ) =>
       (challenge = state.oracle.mintBooleanPair(baseValue, {
         ...mintOpts,
@@ -522,6 +528,7 @@ function mintBooleanPairRecord(
     const candidate = mintHostBooleanPair(opts.baseValue, {
       style,
       ...(opts.param !== undefined ? { param: opts.param } : {}),
+      ...(opts.sqlBreakout !== undefined ? { sqlBreakout: opts.sqlBreakout } : {}),
       oracle: boundOracle,
     })
     if (!usedPlaintexts.has(candidate.trueValue) && !usedPlaintexts.has(candidate.falseValue)) {
@@ -588,6 +595,29 @@ export function mintBooleanOperandsRecord(
   })
   state.booleanOperands.push(rec)
   return rec
+}
+
+const BOOLEAN_PAIR_USAGE =
+  'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param?, ' +
+  'sqlBreakout?: { closeParens?: ")", castType?: "text", commentTail?: "--" } })'
+const SQL_BREAKOUT_KEYS: ReadonlySet<string> = new Set(['closeParens', 'castType', 'commentTail'])
+
+/**
+ * The `booleanPair` `sqlBreakout` option (host-minted SQL cast / paren / comment framing around the pair's predicate):
+ * absent = no framing; anything but a plain object of string `closeParens` / `castType` / `commentTail` is refused.
+ * The framing grammar itself is validated by the kernel mint (an invalid frame throws there, never minting a pair).
+ */
+function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
+  if (raw === undefined) return undefined
+  const fields =
+    raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw) : null
+  if (!fields || fields.some(([k, v]) => !SQL_BREAKOUT_KEYS.has(k) || typeof v !== 'string')) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("booleanPair"): sqlBreakout must be an object of string closeParens / castType / commentTail',
+      BOOLEAN_PAIR_USAGE,
+    )
+  }
+  return Object.fromEntries(fields) as SqlBooleanBreakout
 }
 
 /** The sandbox `kovo.mint(kind, opts?)` entry point bound to one round's state and plaintext ledger. */
@@ -692,7 +722,7 @@ export function roundMintApi(
       throw new ProveSandboxApiMisuseError(
         `kovo.mint("booleanPair"): baseValue rejected (${baseRejection}); pass the plain scalar data literal ` +
           `the parameter normally carries (a number or bare column identifier for style "numeric"), never a query-DSL filter clause`,
-        'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param? })',
+        BOOLEAN_PAIR_USAGE,
       )
     }
     const param = typeof mintOpts?.param === 'string' ? mintOpts.param : null
@@ -700,6 +730,7 @@ export function roundMintApi(
       baseValue,
       style,
       param,
+      sqlBreakout: sqlBreakoutOptOf(mintOpts?.sqlBreakout),
     })
     return structuredMint(
       kind,
