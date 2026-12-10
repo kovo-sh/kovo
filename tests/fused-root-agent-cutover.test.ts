@@ -308,6 +308,18 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w1 = seen.filter(s => s.id === 'w1')
     assert.match(appended(w1, 1), /kovo-run: this audit-mode worker has no target egress/)
     assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
+    const [w1System, w1Opening] = w1[0]!.req.messages.map(m => m.content ?? '')
+    assert.ok(
+      w1System!.startsWith('You are a source audit worker'),
+      'audit child: child_audit head',
+    )
+    assert.doesNotMatch(
+      w1Opening!,
+      /probe live with kovo-run|kovo-run --prove|resolve the live surface with kovo-run/,
+      'audit opening never instructs kovo-run',
+    )
+    const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
+    assert.match(w2Opening, /probe live with kovo-run/, 'verify child keeps the live opening tail')
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),
       'w2 read the Root message in the same session',
