@@ -38,7 +38,11 @@ async function startHealthEndpoint(): Promise<{ close(): Promise<void>; addr: st
     const authed = req.headers.authorization === `Bearer ${TOKEN}`
     const ok = authed && req.method === 'GET' && req.url === '/v1/health'
     res.writeHead(ok ? 200 : authed ? 404 : 401, { 'content-type': 'application/json' })
-    const providers = { claude: { available: true }, codex: { available: true }, gemini: { available: false } }
+    const providers = {
+      claude: { available: true },
+      codex: { available: true },
+      gemini: { available: false },
+    }
     res.end(JSON.stringify(ok ? { ok: true, providers } : { status: 'error' }))
   })
   await new Promise<void>(done => healthServer.listen(0, '127.0.0.1', done))
