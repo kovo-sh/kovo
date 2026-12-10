@@ -52,7 +52,7 @@ import { homedir } from 'node:os'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { DEFAULT_TIMEOUT_SEC as OPUS_TIMEOUT_SEC, appendQueue, changedProdFiles } from './opus-diff-review.mjs'
+import { DEFAULT_TIMEOUT_SEC as OPUS_TIMEOUT_SEC, appendQueue, changedProdFiles, runReviewDriver } from './opus-diff-review.mjs'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
 import { applyBatchResults, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
@@ -388,14 +388,8 @@ async function defaultOpusReview({ repo, baseSha, tipSha, queueFile }) {
     git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
     const args = [join(SCRIPT_DIR, 'opus-diff-review.mjs'), '--base', baseSha, '--head', 'HEAD', '--cwd', wt,
       '--queue-file', queueFile, '--json']
-    const r = await new Promise((done) => {
-      let out = ''
-      const child = spawn(process.execPath, args, { cwd: wt, env: ensureKovoTmpEnv(), stdio: ['ignore', 'pipe', 'inherit'] })
-      const guard = setTimeout(() => { child.kill('SIGKILL'); done({ code: null, out: '', reason: 'review process exceeded its timeout grace' }) }, (OPUS_TIMEOUT_SEC + 30) * 1000)
-      child.stdout.on('data', (c) => { out += c })
-      child.on('error', (err) => { clearTimeout(guard); done({ code: null, out: '', reason: `spawn-error: ${err.code || err.message}` }) })
-      child.on('close', (code) => { clearTimeout(guard); done({ code, out }) })
-    })
+    // Own process group: the backstop TERM/KILLs the whole tree; resolves only after close, so the wt rm is safe.
+    const r = await runReviewDriver(args, { cwd: wt, env: ensureKovoTmpEnv(), backstopMs: (OPUS_TIMEOUT_SEC + 30) * 1000 })
     let parsed = null
     try { parsed = JSON.parse(r.out.trim().split('\n').pop() || '') } catch (err) { r.reason ||= `unparsable review output (exit ${r.code}): ${err.message}` }
     if (parsed && ['PASS', 'BLOCK', 'DEGRADED_ASYNC'].includes(parsed.verdict)) return parsed
