@@ -33,7 +33,15 @@ interface PrgCase {
   storedPins: Pin[]
 }
 
+const REVIEW_PATH = join(
+  ROOT,
+  'tests',
+  'parity',
+  'corpus',
+  'r3-05-compute-expr-prg-validation-bounce-fp.json',
+)
 const corpus = JSON.parse(readFileSync(CASE_PATH, 'utf8')) as PrgCase
+const review = JSON.parse(readFileSync(REVIEW_PATH, 'utf8')) as PrgCase
 type Mutable<T> = { -readonly [K in keyof T]: Mutable<T[K]> }
 const prgTwin = (): Mutable<ComputeExprStoredInput> => {
   const tp = corpus.storedPins.find(p => p.side === 'tp')
@@ -81,6 +89,26 @@ describe('compute_expr PRG store corpus pins (@kernel)', () => {
       if (p.side === 'tp')
         assert.equal(v.witnessExchangeId, p.input.challengeB?.evalExchange.exchangeId)
       else assert.equal(v.rejectedBy, p.expected.reasonCode)
+    })
+  }
+})
+
+describe('compute_expr PRG store independent-review pins (@kernel)', () => {
+  it('is a rejecting FP case whose PRG-admitted stores still fail closed downstream', () => {
+    assert.equal(review.id, 'r3-05-compute-expr-prg-validation-bounce-fp')
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(review.storedPins.length > 0 && review.storedPins.every(p => p.side === 'fp'))
+  })
+
+  for (const p of review.storedPins) {
+    it(`fp ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = evaluateComputeExprOracle(p.input)
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, false, p.id)
+      const stores = [p.input.inertControl!, p.input.challengeA, p.input.challengeB!]
+      const prg = stores.filter(s => exchangeIsPostRedirectGet(s.storeExchange))
+      assert.ok(prg.length > 0, `${p.id} exercises an admitted PRG store`)
     })
   }
 })

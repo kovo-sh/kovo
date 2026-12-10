@@ -387,6 +387,7 @@
     "r3-05-auth-state-machine-fp",
     "r3-05-auth-state-machine-opus-echoed-session-fp",
     "r3-05-compute-expr-prg-store-fp",
+    "r3-05-compute-expr-prg-validation-bounce-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",
     "r3-05-compute-expr-two-step-fp",
     "r3-05-file-boundary-opus-path-embedded-sentinel-fp",
