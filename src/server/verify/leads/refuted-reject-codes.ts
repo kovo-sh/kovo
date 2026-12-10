@@ -151,6 +151,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   enum_role_not_escalated: true,
   enum_role_not_observed: true,
   enum_role_not_submitted: true,
+  error_only_evidence: true,
   eval_request_carries_expr: true,
   example_credential_rejected: true,
   excessive_expiry: true,

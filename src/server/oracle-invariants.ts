@@ -28,11 +28,9 @@ import {
 } from './oracle-spec.ts'
 import {
   decodeHtmlAndNumericEntities,
-  deletionNormalizeComparable,
   flattenJson,
   normalizeRequestCarrier,
   stripHtmlComments,
-  stripRequestEchoes,
   swapsQueryObjectId,
   type NormalizedRequestCarrier,
 } from './proof-kernel/reflection.ts'
@@ -70,11 +68,9 @@ import {
 export {
   assessBooleanDifferential,
   canonicalPredicateSkeleton,
-  deletionNormalizeComparable,
   flattenJson,
   normalizeRequestCarrier as normalizeCarrierForAntiReflection,
   parseBooleanPredicate,
-  stripRequestEchoes,
   verifyBooleanTriangleBinding,
 }
 export type {
@@ -364,16 +360,6 @@ export function resolvePersonaIdentity(
   }
 }
 
-export interface PersonaCredentialSource {
-  handle: string
-  roleLabel?: string | null
-  tenantRef?: string | null
-  privilege?: RoleName | string | null
-  authKind?: string | null
-  headerType?: string | null
-  cookies?: ReadonlyArray<{ name?: string | null; sameSite?: string | null }>
-}
-
 export interface ActorIdentity {
   handle: string | null
   role: RoleName | null
@@ -420,56 +406,6 @@ export function actorsAreCrossTenant(
     if (right.has(t)) return false
   }
   return true
-}
-
-const EMPTY_ACTOR: ActorIdentity = {
-  handle: null,
-  role: null,
-  tenant: null,
-  auth: 'unknown',
-  sameSite: null,
-}
-
-function ambientAuthOf(source: PersonaCredentialSource): AmbientAuth {
-  const headerType = (source.headerType ?? '').toLowerCase()
-  if (headerType === 'cookie' || headerType === 'bearer' || headerType === 'header')
-    return headerType
-  const kind = (source.authKind ?? '').toLowerCase()
-  if (kind === 'cookie' || kind === 'login') return 'cookie'
-  if (kind === 'bearer' || kind === 'jwt' || kind === 'token') return 'bearer'
-  if (kind === 'header' || kind === 'api_key' || kind === 'apikey') return 'header'
-  return 'unknown'
-}
-
-export function actorFromPersona(
-  handle: string | null | undefined,
-  personas: readonly PersonaCredentialSource[],
-  declared?: { roles?: Record<string, string> | null; tenants?: Record<string, string> | null },
-): ActorIdentity {
-  if (!handle) return { ...EMPTY_ACTOR }
-  const source = personas.find(persona => persona.handle === handle)
-  const identity = resolvePersonaIdentity({
-    roleLabel: source?.roleLabel ?? null,
-    tenantRef: source?.tenantRef ?? null,
-    privilege: source?.privilege ?? null,
-    handle,
-  })
-  const role =
-    normalizeRole(declared?.roles?.[handle] ?? null) ?? identity.privilege ?? normalizeRole(handle)
-  const declaredTenant = declared?.tenants?.[handle]?.toLowerCase() ?? null
-  const tenant = declaredTenant ?? identity.tenant
-  const allTenants = [
-    ...new Set([...(declaredTenant ? [declaredTenant] : []), ...identity.tenants]),
-  ]
-  const sameSite = source?.cookies?.find(cookie => cookie.sameSite)?.sameSite ?? null
-  return {
-    handle,
-    role,
-    tenant,
-    ...(allTenants.length > 1 ? { tenants: allTenants } : {}),
-    auth: source ? ambientAuthOf(source) : 'unknown',
-    sameSite,
-  }
 }
 
 /**

@@ -29,10 +29,8 @@ import {
   assessInjectionImpact,
   canonicalPredicateSkeleton,
   checkCitedWindowCompleteness,
-  deletionNormalizeComparable,
   normalizeCarrierForAntiReflection,
   parseBooleanPredicate,
-  stripRequestEchoes,
   verifyBooleanTriangleBinding,
   verifyRepeatedTransitionControl,
   type ActorIdentity,
@@ -438,7 +436,7 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
     const norm = normalizeCarrierForAntiReflection('%53%51%4C%49%54%45%5F%45%52%52%4F%52%ZZ')
     assert.equal(norm.hadMalformedPercentEscape, true)
     assert.ok(norm.alnumCore.includes('sqliteerror'))
-    assert.equal(deletionNormalizeComparable('SQLI<b></b>TE\u200B_ERROR'), 'sqliteerror')
+    assert.equal(normalizeCarrierForAntiReflection('SQLI<b></b>TE\u200B_ERROR').alnumCore, 'sqliteerror')
 
     // Query with malformed escape in a sibling parameter (`&pad=%ZZ`) + percent-encoded fingerprint in `q`
     const malformedSibling = makeStep({
@@ -450,7 +448,9 @@ describe('R4-C-3: deletion-normalized anti-reflection against deleting sanitizer
       status: 400,
       body: 'No results for: SQLITE_ERROR',
     })
-    assert.equal(stripRequestEchoes(malformedSibling).includes('sqlite_error'), false)
+    const siblingControl = makeStep({ id: 'sc', arm: 'control', method: 'GET', route: '/api/search', status: 200, body: 'ok' })
+    const siblingSteps = [siblingControl, malformedSibling]
+    assert.equal(assessInjectionImpact({ impactClass: 'injection', steps: siblingSteps, injection: { family: 'sqli' } }).satisfied, false)
 
     // Malformed percent escape inside form-urlencoded body fails closed too
     const formControl = makeStep({ id: 'fc', arm: 'control', method: 'POST', route: '/api/submit', status: 200, requestBody: 'note=ok&pad=1', body: 'ok' })
