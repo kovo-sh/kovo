@@ -20,9 +20,37 @@ interface GateResult {
   tripped: Tripwire[]
   metrics: Record<string, { value: number; sampleCount: number }>
 }
+interface MergeMetrics {
+  merge_median_sec: { value: number; sampleCount: number; definition: string }
+  merge_bounce_rate: {
+    value: number
+    sampleCount: number
+    bounces: number
+    byStatus: Record<string, number>
+    byReason: Record<string, number>
+    firstTryLandings: number
+    retriedAttempts: number
+  }
+}
+interface TrainTicket {
+  status: string
+  state?: 'landed' | 'failed' | 'queued' | 'in_flight'
+  /** claim -> settle seconds. */
+  sec?: number
+  attempts?: number
+  stream?: string
+  /** Gate log body written next to the ticket and referenced by its failure record. */
+  gateLog?: string
+  /** Hours before now the ticket settled (default 0.1h, inside the 6h window). */
+  ageHours?: number
+}
 
 interface Fixture {
   merges?: Array<[status: string, elapsedSec: number]>
+  /** merge-train-queue.json entries (the train's settled verdicts). */
+  train?: TrainTicket[]
+  /** Legacy merge-stream line stream names (default agents/s<i>). */
+  mergeStreams?: string[]
   workerLogs?: boolean[]
   timingsMs?: Record<string, number>
   redLockAgeMin?: number
@@ -39,9 +67,39 @@ function runGate(fx: Fixture): GateResult {
   mkdirSync(mergeDir)
   mkdirSync(workerDir)
   ;(fx.merges ?? []).forEach(([status, sec], i) => {
-    const line = `merge-stream: ${status} (base=main aaaaaaaa..bbbbbbbb, stream=agents/s${i}, elapsed=${sec}s)`
+    const stream = fx.mergeStreams?.[i] ?? `agents/s${i}`
+    const line = `merge-stream: ${status} (base=main aaaaaaaa..bbbbbbbb, stream=${stream}, elapsed=${sec}s)`
     writeFileSync(join(mergeDir, `agents-s${i}.log`), `worker-gate: PASS\n${line}\n`)
   })
+  if (fx.train) {
+    const now = Date.now()
+    const entries = fx.train.map((t, i) => {
+      const settled = now - (t.ageHours ?? 0.1) * 3_600_000
+      const logPath = t.gateLog === undefined ? null : join(root, `gate-${i}.log`)
+      if (logPath) writeFileSync(logPath, t.gateLog ?? '')
+      const state = t.state ?? (t.status === 'MERGED' ? 'landed' : 'failed')
+      return {
+        branch: `agents/${t.stream ?? `t${i}`}`,
+        sha: 'a'.repeat(40),
+        stream: t.stream ?? `t${i}`,
+        state,
+        attempts: t.attempts ?? 1,
+        enqueuedAt: new Date(settled - 600_000).toISOString(),
+        claimedAt: new Date(settled - (t.sec ?? 60) * 1000).toISOString(),
+        updatedAt: new Date(settled).toISOString(),
+        status: t.status,
+        reason: '',
+        logPath,
+        failure: logPath ? { status: t.status, logPath, summary: 'gate failed' } : null,
+      }
+    })
+    const queue = {
+      schema: 'kovo.merge-train-queue/v1',
+      updatedAt: new Date(now).toISOString(),
+      entries,
+    }
+    writeFileSync(join(root, 'merge-train-queue.json'), JSON.stringify(queue))
+  }
   ;(fx.workerLogs ?? []).forEach((pool, i) => {
     writeFileSync(
       join(workerDir, `w${i}.log`),
@@ -187,5 +245,71 @@ describe('velocity-gate tripwires', () => {
     assert.equal(r.action, 'GREEN')
     const m = r.metrics.slow_fast_test_sec as unknown as { stale: number }
     assert.equal(m.stale, 1)
+  })
+
+  it('takes merge samples from the merge-train queue when no merge-stream line exists', () => {
+    const r = runGate({
+      train: [
+        { status: 'MERGED', sec: 90 },
+        { status: 'MERGED', sec: 100, attempts: 3 },
+        { status: 'MERGED', sec: 110 },
+        { status: 'CONFLICT_DEFERRED', attempts: 12 },
+        { status: 'MERGED', sec: 30, ageHours: 7 }, // settled before the 6h window
+        { status: 'MERGED', state: 'in_flight' }, // not settled
+      ],
+    })
+    const m = r.metrics as unknown as MergeMetrics
+    assert.equal(m.merge_median_sec.sampleCount, 3)
+    assert.equal(m.merge_median_sec.value, 100)
+    assert.match(m.merge_median_sec.definition, /claim->land/)
+    assert.deepEqual(ids(r), ['merge_median_sec'])
+    assert.equal(m.merge_bounce_rate.sampleCount, 3) // CONFLICT_DEFERRED is not a decided gate attempt
+    assert.deepEqual(m.merge_bounce_rate.byStatus, { CONFLICT_DEFERRED: 1, MERGED: 3 })
+    assert.equal(m.merge_bounce_rate.firstTryLandings, 2)
+    assert.equal(m.merge_bounce_rate.retriedAttempts, 2)
+  })
+
+  it('still parses legacy merge-stream lines and counts a train duplicate once', () => {
+    const r = runGate({
+      merges: [
+        ['PASS', 40],
+        ['GATE_FAILED', 50],
+      ],
+      mergeStreams: ['agents/dup', 'agents/legacy-only'],
+      train: [{ status: 'MERGED', sec: 20, stream: 'dup' }],
+    })
+    const m = r.metrics as unknown as MergeMetrics
+    assert.equal(m.merge_bounce_rate.sampleCount, 2)
+    assert.deepEqual(m.merge_bounce_rate.byStatus, { GATE_FAILED: 1, MERGED: 1 })
+    assert.equal(m.merge_median_sec.value, 20)
+    const sources = (r.metrics.merge_median_sec as unknown as { sources: Record<string, number> })
+      .sources
+    assert.equal(sources.duplicates, 1)
+    assert.equal(sources.mergeStream, 1)
+  })
+
+  it('trips merge_bounce_rate with byStatus and GATE_FAILED byReason from the gate log', () => {
+    const tsc =
+      '== phase summary\n  FAIL         3.0s  typecheck\nworker-gate: FAILED_PHASES=typecheck\n'
+    const fast =
+      '== phase summary\n  FAIL        20.0s  fast behavioral suites / quarantine / orphan check\n' +
+      'worker-gate: FAILED_PHASES=fast behavioral suites / quarantine / orphan check\n'
+    const r = runGate({
+      train: [
+        { status: 'MERGED', sec: 30 },
+        { status: 'MERGED', sec: 30 },
+        { status: 'GATE_FAILED', gateLog: tsc },
+        { status: 'GATE_FAILED', gateLog: tsc },
+        { status: 'GATE_FAILED', gateLog: fast },
+        { status: 'GATE_FAILED', gateLog: 'no verdict here\n' },
+        { status: 'BASE_MOVED' },
+      ],
+    })
+    const m = r.metrics as unknown as MergeMetrics
+    assert.deepEqual(ids(r), ['merge_bounce_rate'])
+    assert.equal(m.merge_bounce_rate.value, 0.714)
+    assert.deepEqual(m.merge_bounce_rate.byReason, { 'fast-test': 1, tsc: 2, unclassified: 1 })
+    assert.deepEqual(m.merge_bounce_rate.byStatus, { BASE_MOVED: 1, GATE_FAILED: 4, MERGED: 2 })
+    assert.match(r.tripped[0].detail, /GATE_FAILED by reason: fast-test=1 tsc=2 unclassified=1/)
   })
 })
