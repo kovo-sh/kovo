@@ -43,7 +43,7 @@ import {
 } from './captured-wire-vault.ts'
 import {
   extractDeepEntityIds,
-  TENANT_CONTEXT_HEADER_RE,
+  tenantContextHeaderValue,
   type DeepExtractedEntityId,
 } from './persona-object-ledger.ts'
 
@@ -183,7 +183,7 @@ export function extractSafeProtocolHeaders(
   }
 }
 
-/** Tenant-context headers (`TENANT_CONTEXT_HEADER_RE`), secret-scrubbed; never a credential header. */
+/** Tenant-context headers (structural custody: `tenantContextHeaderValue`), secret-free; never a credential header. */
 export function extractTenantContextHeaders(
   requestHeaders: Readonly<Record<string, string>> | undefined,
   secrets: readonly NamedSecret[] = [],
@@ -191,8 +191,9 @@ export function extractTenantContextHeaders(
   const out: Record<string, string> = {}
   for (const [rawKey, rawVal] of Object.entries(requestHeaders ?? {})) {
     const name = rawKey.trim().toLowerCase()
-    if (!TENANT_CONTEXT_HEADER_RE.test(name) || SENSITIVE_HTTP_HEADER_RE.test(name)) continue
-    const value = sanitizeHeaderValue(rawVal, secrets, 256)
+    // Protocol framing headers replay verbatim through `REPLAY_PROTOCOL_HEADERS`, never as tenant context.
+    if (SENSITIVE_HTTP_HEADER_RE.test(name) || REPLAY_PROTOCOL_HEADERS.includes(name)) continue
+    const value = tenantContextHeaderValue(name, rawVal, secrets)
     if (value) out[name] = value
   }
   return out

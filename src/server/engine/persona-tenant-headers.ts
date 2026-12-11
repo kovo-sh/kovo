@@ -4,6 +4,13 @@
  *
  * Strict privacy invariant: never stores credentials, tokens, cookies, API keys, or secrets.
  */
+import {
+  isNonCredentialShapingHeader,
+  isPrincipalCredentialHeader,
+  isRedactionCandidateHeader,
+  NON_CREDENTIAL_SHAPING_HEADERS,
+} from '../core/http/credential-headers.ts'
+import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { redact, type NamedSecret } from '../redact.ts'
@@ -19,7 +26,7 @@ export interface ObservedTenantHeader {
 }
 
 export interface TenantHeaderTrackerConfig {
-  readonly headerPattern: RegExp
+  /** Per persona: distinct tenant-context header names, and distinct values per header name. */
   readonly maxPerPersona: number
   readonly isSecretKey: (rawKey: string) => boolean
   readonly isSafeEntityId: (
@@ -72,9 +79,30 @@ export function isSafeTenantHeaderValue(
   return TENANT_HEADER_SAFE_ID_RE.test(val) && redact(val, secrets) === val ? val : null
 }
 
-/** Per-persona non-secret tenant-context header store (only headers personas actually sent). */
+const NO_ATTESTED_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set()
+
+/**
+ * Structural tenant-context custody of a request header NAME (value safety is `isSafeTenantHeaderValue`): never a
+ * credential (canonical forwarding vocabulary), never a redaction candidate, never hop-by-hop, and never an
+ * HTTP-standard transport / content-negotiation / fetch-metadata / framework-framing header. Custom `x-` request
+ * selectors in the canonical never-credential shaping set (e.g. `x-tenant`) stay candidates; any other custom header
+ * (`x-store-id`, `x-company-id`, `x-org-slug`) is a candidate whose values are then bound to ONE tenant by the tracker.
+ */
+export function isTenantContextHeaderName(rawName: string): boolean {
+  const name = rawName.trim().toLowerCase()
+  if (!name || HOP_BY_HOP_HEADERS.has(name) || isRedactionCandidateHeader(name)) return false
+  if (isPrincipalCredentialHeader(name, NO_ATTESTED_CREDENTIAL_HEADERS)) return false
+  if (!isNonCredentialShapingHeader(name)) return true
+  return name.startsWith('x-') && NON_CREDENTIAL_SHAPING_HEADERS.has(name)
+}
+
+/**
+ * Per-persona non-secret tenant-context header store (only headers personas actually sent). Capacity is isolated per
+ * header name so a per-request header (trace / request id) can never starve a persona's real tenant selector.
+ */
 export class PersonaTenantHeaderTracker {
-  private readonly buckets = new Map<string, Map<string, ObservedTenantHeader>>()
+  /** persona key -> header name -> value -> observation. */
+  private readonly buckets = new Map<string, Map<string, Map<string, ObservedTenantHeader>>>()
   private readonly cfg: TenantHeaderTrackerConfig
 
   constructor(cfg: TenantHeaderTrackerConfig) {
@@ -94,19 +122,12 @@ export class PersonaTenantHeaderTracker {
     const personaKey = cleanPersona.toLowerCase()
     const secrets = opts.secrets ?? []
     const source: TenantHeaderSource = opts.source ?? 'observed_header'
-    let bucket = this.buckets.get(personaKey)
     let added = 0
     for (const [rawKey, rawVal] of Object.entries(headers)) {
       const headerName = rawKey.trim().toLowerCase()
-      if (!this.cfg.headerPattern.test(headerName) || this.cfg.isSecretKey(headerName)) continue
+      if (!isTenantContextHeaderName(headerName) || this.cfg.isSecretKey(headerName)) continue
       const cleanVal = isSafeTenantHeaderValue(rawVal, this.cfg.isSafeEntityId, secrets)
       if (!cleanVal) continue
-      if (!bucket) {
-        bucket = new Map<string, ObservedTenantHeader>()
-        this.buckets.set(personaKey, bucket)
-      }
-      const dedupKey = `${headerName}|${cleanVal}`
-      const prev = bucket.get(dedupKey)
       const entry: ObservedTenantHeader = {
         headerName,
         value: cleanVal,
@@ -114,26 +135,47 @@ export class PersonaTenantHeaderTracker {
         tenant: resolved.tenant,
         source,
       }
+      const prev = this.buckets.get(personaKey)?.get(headerName)?.get(cleanVal)
       if (prev) {
         if (TENANT_HEADER_SOURCE_RANK[source] < TENANT_HEADER_SOURCE_RANK[prev.source]) {
-          bucket.set(dedupKey, entry)
+          this.buckets.get(personaKey)!.get(headerName)!.set(cleanVal, entry)
         }
         continue
       }
-      if (bucket.size >= this.cfg.maxPerPersona) break
       // A tenant-context header value belongs to ONE tenant: a cross-tenant swap probe the attacker sent (recorded
       // into the run vault by the sweep) never makes the victim's value an attacker-observed header.
-      if (this.ownedByOtherTenant(dedupKey, resolved.tenant)) continue
-      bucket.set(dedupKey, entry)
+      if (this.ownedByOtherTenant(headerName, cleanVal, resolved.tenant)) continue
+      const values = this.valuesFor(personaKey, headerName)
+      if (!values || values.size >= this.cfg.maxPerPersona) continue
+      values.set(cleanVal, entry)
       added += 1
     }
     return added
   }
 
-  private ownedByOtherTenant(dedupKey: string, tenant: string): boolean {
+  /** Value map for one persona header name; `null` (fail closed) once the persona's name capacity is exhausted. */
+  private valuesFor(
+    personaKey: string,
+    headerName: string,
+  ): Map<string, ObservedTenantHeader> | null {
+    let bucket = this.buckets.get(personaKey)
+    if (!bucket) {
+      bucket = new Map()
+      this.buckets.set(personaKey, bucket)
+    }
+    let values = bucket.get(headerName)
+    if (!values) {
+      if (bucket.size >= this.cfg.maxPerPersona) return null
+      values = new Map()
+      bucket.set(headerName, values)
+    }
+    return values
+  }
+
+  private ownedByOtherTenant(headerName: string, value: string, tenant: string): boolean {
     if (!tenant || tenant === 'unresolved') return false
     for (const bucket of this.buckets.values()) {
-      const owner = bucket.get(dedupKey)?.tenant
+      const owner = bucket.get(headerName)?.get(value)?.tenant
       if (owner && owner !== tenant && owner !== 'unresolved') return true
     }
     return false
@@ -141,24 +183,13 @@ export class PersonaTenantHeaderTracker {
 
   list(personaId?: string): ObservedTenantHeader[] {
     const targetKey = personaId?.trim().toLowerCase()
+    const buckets =
+      targetKey === undefined
+        ? [...this.buckets.values()]
+        : [this.buckets.get(targetKey)].filter(b => b !== undefined)
     const out: ObservedTenantHeader[] = []
-    const seen = new Set<string>()
-    const countByPersona = new Map<string, number>()
-    const pushIfRoom = (item: ObservedTenantHeader): void => {
-      const pKey = item.personaId.toLowerCase()
-      const key = `${pKey}|${item.headerName}|${item.value}`
-      const cur = countByPersona.get(pKey) ?? 0
-      if (seen.has(key) || cur >= this.cfg.maxPerPersona) return
-      seen.add(key)
-      countByPersona.set(pKey, cur + 1)
-      out.push(item)
-    }
-    if (targetKey) {
-      for (const item of this.buckets.get(targetKey)?.values() ?? []) pushIfRoom(item)
-    } else {
-      for (const bucket of this.buckets.values()) {
-        for (const item of bucket.values()) pushIfRoom(item)
-      }
+    for (const bucket of buckets) {
+      for (const values of bucket.values()) out.push(...values.values())
     }
     return out.sort(
       (a, b) =>
@@ -198,31 +229,6 @@ export function decodeCapturedFramePayloads(frame: CapturedWireFrame): {
   return { responsePayload, requestPayload: tryParseJsonBounded(frame.rawRequestBody) }
 }
 
-/** Parent-path entity mapping used by redirect/URL path harvesting (singularized before lookup). */
-export const PATH_PARENT_SEGMENT_MAP: Readonly<
-  Record<string, { readonly entityKind: string; readonly fieldName: string }>
-> = {
-  environment: { entityKind: 'environment', fieldName: 'environmentId' },
-  organization: { entityKind: 'organization', fieldName: 'organizationId' },
-  organisation: { entityKind: 'organization', fieldName: 'organizationId' },
-  org: { entityKind: 'organization', fieldName: 'organizationId' },
-  project: { entityKind: 'project', fieldName: 'projectId' },
-  workspace: { entityKind: 'workspace', fieldName: 'workspaceId' },
-  team: { entityKind: 'team', fieldName: 'teamId' },
-  survey: { entityKind: 'survey', fieldName: 'surveyId' },
-  document: { entityKind: 'document', fieldName: 'documentId' },
-  folder: { entityKind: 'folder', fieldName: 'folderId' },
-  account: { entityKind: 'account', fieldName: 'accountId' },
-  tenant: { entityKind: 'tenant', fieldName: 'tenantId' },
-  company: { entityKind: 'company', fieldName: 'companyId' },
-  space: { entityKind: 'space', fieldName: 'spaceId' },
-  site: { entityKind: 'site', fieldName: 'siteId' },
-  app: { entityKind: 'app', fieldName: 'appId' },
-  group: { entityKind: 'group', fieldName: 'groupId' },
-  member: { entityKind: 'member', fieldName: 'memberId' },
-  user: { entityKind: 'user', fieldName: 'userId' },
-}
-
 export interface PathEntityCandidate {
   readonly resourceId: string
   readonly entityKind: string
@@ -230,14 +236,16 @@ export interface PathEntityCandidate {
 }
 
 /**
- * Parse same-origin redirect / URL path segments (`/<collection>/<id>`) into candidate parent entities,
- * ignoring auth/login paths, cross-origin URLs, and generic segments.
+ * Parse same-origin redirect / URL path segments (`/<collection>/<opaqueId>`) into candidate parent entities: ANY
+ * non-generic, non-opaque collection segment followed by a safe opaque id (`isSafeEntityId`, which already rejects plain
+ * path words like `login` / `next`) yields `{ kind: singular(collection), field: <kind>Id }`. Cross-origin URLs and
+ * secret-keyed collections (`isSecretKey` on the field name, e.g. `/sessions/<id>`) never harvest.
  */
 export function extractRedirectPathEntities(input: {
   readonly origin: string
   readonly urlOrPath: string
   readonly status?: number
-  readonly authRedirectRe: RegExp
+  readonly isSecretKey: (rawKey: string) => boolean
   readonly genericSegments: ReadonlySet<string>
   readonly isSafeEntityId: (
     raw: unknown,
@@ -259,30 +267,38 @@ export function extractRedirectPathEntities(input: {
   } catch {
     return []
   }
-  if (!pathname || input.authRedirectRe.test(pathname)) return []
-  const segs = pathname.split('/').filter(Boolean)
+  if (!pathname) return []
+  const segs = pathname.split('/').filter(Boolean).map(decodePathSegment)
   const secrets = input.secrets ?? []
   const out: PathEntityCandidate[] = []
   for (let i = 0; i < segs.length - 1; i += 1) {
-    const segKey = singularizeEntity(segs[i]!)
-    const meta = PATH_PARENT_SEGMENT_MAP[segs[i]!.toLowerCase()] ?? PATH_PARENT_SEGMENT_MAP[segKey]
-    if (!meta) continue
-    let decoded = segs[i + 1]!
-    try {
-      decoded = decodeURIComponent(decoded)
-    } catch {
-      /* keep raw */
-    }
-    const lowerVal = decoded.trim().toLowerCase()
-    const isParent =
-      lowerVal in PATH_PARENT_SEGMENT_MAP || singularizeEntity(lowerVal) in PATH_PARENT_SEGMENT_MAP
-    if (!lowerVal || isParent || input.genericSegments.has(lowerVal)) continue
-    const cleanId = input.isSafeEntityId(decoded, false, secrets)
+    const collection = segs[i]!.trim()
+    const entityKind = singularizeEntity(collection)
+    if (
+      input.genericSegments.has(collection.toLowerCase()) ||
+      input.genericSegments.has(entityKind)
+    )
+      continue
+    if (!/^[a-z]/.test(entityKind) || input.isSafeEntityId(collection, false, secrets) !== null)
+      continue
+    const fieldName = `${entityKind.replace(/[-_]+([a-z0-9])/g, (_m, c: string) => c.toUpperCase())}Id`
+    if (input.isSecretKey(fieldName)) continue
+    const rawId = segs[i + 1]!.trim()
+    if (!rawId || input.genericSegments.has(rawId.toLowerCase())) continue
+    const cleanId = input.isSafeEntityId(rawId, false, secrets)
     if (!cleanId) continue
-    out.push({ resourceId: cleanId, entityKind: meta.entityKind, fieldName: meta.fieldName })
+    out.push({ resourceId: cleanId, entityKind, fieldName })
     i += 1
   }
   return out
+}
+
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
 }
 
 export interface CapturedFrameIngestCallbacks {

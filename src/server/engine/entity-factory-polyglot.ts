@@ -24,7 +24,7 @@ import {
 import {
   entityKindFromActionExport,
   inferEntityKindFromPath,
-  TENANT_CONTEXT_HEADER_RE,
+  tenantContextHeaderValue,
 } from './persona-object-ledger.ts'
 
 /** Protocol framing headers a replayed create / readback must carry verbatim (never credentials). */
@@ -86,7 +86,7 @@ function headerOf(headers: Readonly<Record<string, string>>, name: string): stri
 
 /**
  * Replayed framing headers of a captured frame: protocol headers (content-type included), tenant-context headers
- * (`TENANT_CONTEXT_HEADER_RE`, rebound to the minting persona's tenant at mint time), and a protocol-negotiated `Accept`
+ * (`tenantContextHeaderValue` structural custody, rebound to the minting persona's tenant at mint time), and a protocol-negotiated `Accept`
  * (`text/x-component` / `application/graphql-response+json`). A Next-Action frame always replays `Accept:
  * text/x-component` (a JSON `Accept` makes Server Actions answer a non-Flight page); credentials are never captured.
  */
@@ -100,7 +100,8 @@ export function protocolHeadersOfFrame(
   }
   for (const [k, v] of Object.entries(headers)) {
     const name = k.trim().toLowerCase()
-    if (TENANT_CONTEXT_HEADER_RE.test(name) && v.trim()) out[name] = v.trim()
+    const tenantValue = tenantContextHeaderValue(name, v)
+    if (tenantValue && !(name in out)) out[name] = tenantValue
   }
   const accept = headerOf(headers, 'accept')
   if (accept && NEGOTIATED_ACCEPT_MEDIA.some(m => accept.toLowerCase().includes(m)))
