@@ -26,7 +26,6 @@ import {
   isVerifiedReadOnlyGraphqlQuery,
 } from './core/scope/policy.ts'
 import { parseStrictJson } from './core/scope/policy-strict-json.ts'
-import { hasDestructiveActionToken } from './core/scope/destructive-action-tokens.ts'
 import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
 import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
@@ -244,6 +243,25 @@ const LEASE_HIGH_RISK_BODY_KEYS = new Set([
   'cancelsubscription', 'cancel_subscription', 'revoketoken', 'revoke_token', 'rotatekey', 'rotate_key',
   'webhookurl', 'webhook_url',
 ])
+
+/** Sole destructive-action verb set, shared by lease body scans, lease JSON-RPC and admission JSON-RPC classification. */
+const DESTRUCTIVE_ACTION_TOKENS: ReadonlySet<string> = new Set([
+  'delete', 'destroy', 'drop', 'purge', 'wipe', 'truncate', 'terminate', 'deactivate', 'unregister',
+  'unsubscribe', 'remove', 'cancel', 'close', 'reset', 'revoke', 'rotate', 'reissue', 'regenerate',
+  'refund', 'charge', 'payout', 'transfer', 'withdraw', 'wire', 'impersonate', 'escalate',
+  'broadcast', 'exec', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
+])
+
+/** Case-sensitive camel/Pascal splits BEFORE lowercasing (`dropdownOptions` -> dropdown, options; `HTTPDelete`). */
+function splitIdentifierTokens(value: string): string[] {
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+}
+
+/** True when any whole identifier token of `value` is a canonical destructive-action verb. */
+export function hasDestructiveActionToken(value: string): boolean {
+  return splitIdentifierTokens(value).some(token => DESTRUCTIVE_ACTION_TOKENS.has(token))
+}
 
 function leaseBodyKeyVisitor(rawKey: string, rawVal: unknown): string | null {
   const keyNorm = rawKey.trim().toLowerCase()

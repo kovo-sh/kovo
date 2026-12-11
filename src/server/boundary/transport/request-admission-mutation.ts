@@ -19,7 +19,7 @@ import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { hasDestructiveActionToken } from '../../core/scope/destructive-action-tokens.ts'
+import { hasDestructiveActionToken } from '../../approval-pattern.ts'
 
 /**
  * Strictly parses a JSON-RPC 2.0 single or batch payload without regex-only body sniffing.

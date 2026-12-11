@@ -1,5 +1,5 @@
 /**
- * One destructive-action verb set (`core/scope/destructive-action-tokens.ts`) drives lease body scans, lease-side
+ * One destructive-action verb set (`approval-pattern.ts` `hasDestructiveActionToken`) drives lease body scans, lease-side
  * JSON-RPC classification, and admission JSON-RPC classification; identifier tokens split case-sensitively so
  * `wallet.transfer` escalates while `ui.dropdownOptions` stays a plain call. One reserved board-handle list
  * (`boardReservedHandles`) drives specialist-post admission and peer/mention routing.
@@ -7,9 +7,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { boardReservedHandles, boardSystemHandles } from '../src/domain.ts'
-import { evaluateLeaseEligibility } from '../src/server/approval-pattern.ts'
+import {
+  evaluateLeaseEligibility,
+  hasDestructiveActionToken,
+} from '../src/server/approval-pattern.ts'
 import { inspectJsonRpcPayload } from '../src/server/boundary/transport/request-admission-mutation.ts'
-import { hasDestructiveActionToken } from '../src/server/core/scope/destructive-action-tokens.ts'
 import {
   ExecBoardManager,
   type ExecBoardHost,
