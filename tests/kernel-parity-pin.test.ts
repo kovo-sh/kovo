@@ -827,6 +827,15 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     },
     seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
   },
+  // BH66: the owner after-read 404 on another origin never proves the member probe's delete of mem_42.
+  'bh66-rbac-delete-cross-origin-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
   // BH53 R3-05 review bypasses: slug leaf sibling, 1-char leaf (parent-id hint), target id only in the query.
   'bh53-review-slug-leaf-sibling-readback-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -1066,7 +1075,8 @@ function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExc
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery, query: parseQuery(ex.pathAndQuery),
+    exchangeId: ex.id, seq, origin: ex.originOverride ?? ORIGIN, method: ex.method, path: ex.pathAndQuery,
+    query: parseQuery(ex.pathAndQuery),
     requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
     ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
     status: ex.status, responseHeaders: ex.responseHeaders,

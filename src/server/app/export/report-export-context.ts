@@ -8,7 +8,7 @@ import {
   reportPlanLabel,
 } from '../../../report-summary.ts'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
-import type { NamedSecret } from '../../redact.ts'
+import type { RedactionPolicy } from '../../redact.ts'
 import {
   brokerExchanges,
   facts,
@@ -29,7 +29,8 @@ export interface ReportExportContext {
   readonly storage: Store
   readonly run: ReportExportRun
   readonly report: ReportExportRow
-  readonly secrets: readonly NamedSecret[]
+  /** The export's fail-closed redaction policy; every inline / code-span render redacts under it before escaping. */
+  readonly policy: RedactionPolicy
   readonly body: ReportExportRow['body']
   readonly createdAt: number
   readonly approved: Set<string>
@@ -45,7 +46,7 @@ export function loadReportExportContext(
   storage: Store,
   run: ReportExportRun,
   report: ReportExportRow,
-  secrets: readonly NamedSecret[],
+  policy: RedactionPolicy,
 ): ReportExportContext {
   const { body, createdAt } = report
   const scope = new Map(body.scope.map(asset => [asset.origin, asset.id]))
@@ -91,7 +92,7 @@ export function loadReportExportContext(
     storage,
     run,
     report,
-    secrets,
+    policy,
     body,
     createdAt,
     approved,

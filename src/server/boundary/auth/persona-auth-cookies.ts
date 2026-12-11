@@ -15,7 +15,7 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
 import { isPublicSuffixHost, normalizeHostname, registrableDomain } from '../../public-suffix.ts'
 import { mergeBundleCookies, parseSetCookieLine } from './persona-cookie-jar.ts'
-import { isTrustworthyCookieOrigin } from '../browser/session-seed.ts'
+import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 
 /**
  * Registrable-domain scoping is backed by the vendored Public Suffix List

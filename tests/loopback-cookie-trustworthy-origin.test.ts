@@ -28,9 +28,9 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import {
   filterCookiesForOrigin,
-  isTrustworthyCookieOrigin,
   toPlaywrightSeedCookie,
 } from '../src/server/boundary/browser/session-seed.ts'
+import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'

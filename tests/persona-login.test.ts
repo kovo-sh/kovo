@@ -227,7 +227,9 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   for (const secret of [rawPassword, refresh1, refresh2, jwt1, jwt2]) assert.ok(!JSON.stringify(authEvt).includes(secret))
   authManager.stopRunRefreshers(runId)
 
-  // Clean deletion removes BOTH credential file AND .session companion file
+  // Clean deletion removes BOTH credential file AND .session companion file (the approving run goes first,
+  // since deleting a persona a run still approves would shrink that run's redaction keyring).
+  storage.deleteRun(runId)
   deleteProjectPersona(storage, { requestId: randomUUID(), projectId, personaId: created.id })
   assert.equal(existsSync(credPath), false)
   assert.equal(existsSync(sessionPath), false)

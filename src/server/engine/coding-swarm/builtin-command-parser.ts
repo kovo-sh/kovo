@@ -14,6 +14,8 @@
  *     (`kovo-board note "..." ; kovo-run --prove ...`) is a `builtin_chain`: the host runs its steps in order and
  *     stops at the first non-zero exit (fail-fast for `;` too). No shell is involved, so one non-builtin command
  *     anywhere in the list refuses the whole call. Leading inert `cd <dir>` / `set <options>` segments are peeled.
+ *     Each `kovo-run` / `kovo-board` step may carry its own single read-only filter (`kovo-run a.js | head -n 20;
+ *     kovo-board list | tail -5`), validated by the same grammar as a standalone pipe (`builtin-pipe-filter.ts`).
  *   - Board text is literal prose: after `kovo-board note|fact` (or `kovo-board lead <targetArea>`) every word up to
  *     the next `&&`, `||`, `;`, `|` or newline is text, so parentheses, `->`, `<`, `>`, `&`, `#`, `$(`, backticks and
  *     a lone apostrophe (`it's`) are characters, never subshells, redirections or quote errors. No shell ever reads
@@ -29,6 +31,7 @@
  */
 import { builtinRefusalMessage, type RefusalSegment } from './builtin-command-refusal.ts'
 import { liftCatHeredocArgument } from './builtin-heredoc-lift.ts'
+import { readOnlyPipeArgv } from './builtin-pipe-filter.ts'
 
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
 export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board'])
@@ -43,14 +46,14 @@ type BuiltinPipe =
   | { readonly pipeTail?: undefined }
   | { readonly pipeTail: string; readonly pipeArgv: readonly [string, ...string[]] }
 
-/** One host builtin invocation of a `builtin_chain`. */
-export interface BuiltinChainStep {
+/** One host builtin invocation of a `builtin_chain`, optionally piped through its own read-only filter. */
+export type BuiltinChainStep = {
   readonly builtin: string
   /** Arguments after the builtin name (quote-removed). */
   readonly argv: readonly string[]
   /** This step's own heredoc body; a chain never takes the `stdin` argument. */
   readonly stdin: string | undefined
-}
+} & BuiltinPipe
 
 export type ParsedCodingSwarmCommand =
   | ({
@@ -389,119 +392,6 @@ function isBoardProseHead(words: readonly string[]): boolean {
   )
 }
 
-/** These option forms take no operands and leave one filter or pattern reading stdin. */
-const PIPE_FILTER_OPTIONS = {
-  jq: {
-    short: /^-[aCceMjRrsS]+$/,
-    long: new Set([
-      '--ascii-output',
-      '--compact-output',
-      '--exit-status',
-      '--join-output',
-      '--monochrome-output',
-      '--raw-input',
-      '--raw-output',
-      '--slurp',
-      '--sort-keys',
-      '--stream',
-      '--unbuffered',
-    ]),
-  },
-  rg: {
-    short: /^-[cFiNnPqSsvwxo]+$/,
-    long: new Set([
-      '--count',
-      '--fixed-strings',
-      '--ignore-case',
-      '--invert-match',
-      '--json',
-      '--line-number',
-      '--only-matching',
-      '--passthru',
-      '--smart-case',
-      '--word-regexp',
-    ]),
-  },
-  grep: {
-    // Never `-r` / `-R` (recursive grep without a file operand walks the cwd), `-f` / `-e` (operands) or `-z`.
-    short: /^-(?:[cEFHhiInoqsvwx]+|[ABCm]\d+)$/,
-    long: new Set([
-      '--count',
-      '--extended-regexp',
-      '--fixed-strings',
-      '--ignore-case',
-      '--invert-match',
-      '--line-number',
-      '--no-messages',
-      '--only-matching',
-      '--quiet',
-      '--word-regexp',
-      '--line-regexp',
-    ]),
-  },
-} as const
-
-/** `wc` count options (no operand); a `wc` filter never takes a file operand or `--files0-from`. */
-const WC_OPTION = /^(?:-[clmwL]+|--(?:bytes|chars|lines|words|max-line-length))$/
-
-/** `head` / `tail` count operands: `N` (tail also `+N`, counting from the start). */
-const LINE_COUNT = /^\d+$/
-const TAIL_COUNT = /^\+?\d+$/
-const COUNT_FLAGS: ReadonlyMap<string, '-n' | '-c'> = new Map([
-  ['-n', '-n'],
-  ['--lines', '-n'],
-  ['-c', '-c'],
-  ['--bytes', '-c'],
-])
-
-/** `head` / `tail` with at most one count option and no file operand, normalized to `[head, -n|-c, N]`. */
-function lineWindowPipeArgv(
-  head: 'head' | 'tail',
-  options: readonly string[],
-): readonly [string, ...string[]] | undefined {
-  const count = head === 'tail' ? TAIL_COUNT : LINE_COUNT
-  if (options.length === 0) return [head]
-  const [flag, value, ...rest] = options as [string, ...string[]]
-  if (/^-\d+$/.test(flag) && options.length === 1) return [head, '-n', flag.slice(1)]
-  const inline = /^(-[nc])(\+?\d+)$/.exec(flag) ?? /^(--lines|--bytes)=(\+?\d+)$/.exec(flag)
-  const [name, n] = inline ? [inline[1]!, inline[2]!] : [flag, value]
-  if (inline ? options.length !== 1 : rest.length !== 0) return undefined
-  const canonical = COUNT_FLAGS.get(name)
-  if (canonical === undefined || n === undefined || !count.test(n)) return undefined
-  return [head, canonical, n]
-}
-
-/** One `sed -n` print script: `;`-joined `N[,M|$]p` line-range prints and `Nq` quits (never `w`, `e`, `r`, ...). */
-const SED_PRINT_COMMAND = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?p|\d+q)$/
-
-function sedPrintPipeArgv(options: readonly string[]): readonly [string, ...string[]] | undefined {
-  if (options.length !== 2 || options[0] !== '-n') return undefined
-  const script = options[1]!.trim()
-  const commands = script.split(';').map(c => c.trim())
-  return commands.every(c => SED_PRINT_COMMAND.test(c))
-    ? ['sed', '-n', commands.join(';')]
-    : undefined
-}
-
-function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string[]] | undefined {
-  const [head, ...options] = words
-  if (head === 'head' || head === 'tail') return lineWindowPipeArgv(head, options)
-  if (head === 'sed') return sedPrintPipeArgv(options)
-  if (head === 'wc') return options.every(o => WC_OPTION.test(o)) ? ['wc', ...options] : undefined
-  if (head !== 'jq' && head !== 'rg' && head !== 'grep') return undefined
-  const filter = options.pop()
-  const hasSeparator = options.at(-1) === '--'
-  if (hasSeparator) options.pop()
-  // Debian's jq 1.6 rejects `--`, so its filter is emitted without a separator and may never lead with a dash.
-  const dashSafe = head !== 'jq' && hasSeparator
-  if (filter === undefined || filter.includes('\0') || (!dashSafe && filter.startsWith('-')))
-    return undefined
-  const { short, long } = PIPE_FILTER_OPTIONS[head]
-  if (!options.every(option => short.test(option) || long.has(option))) return undefined
-  if (head === 'rg') return [head, '--no-config', ...options, '--', filter]
-  return head === 'grep' ? [head, ...options, '--', filter] : [head, ...options, filter]
-}
-
 /** `timeout` options that take no operand / one operand (GNU coreutils grammar). */
 const TIMEOUT_FLAGS: ReadonlySet<string> = new Set([
   '--preserve-status',
@@ -656,8 +546,8 @@ function parseCommandLine(
         operators,
       ),
     )
-  if (operators.length > 0 && operators.every(isChainOp))
-    return builtinChain(segments, builtins, stdin) ?? chainRefusal(builtin)
+  if (operators.some(isChainOp) && operators.every(op => isChainOp(op) || op === '|'))
+    return builtinChain(trimmed, segments, operators, builtins, stdin) ?? chainRefusal(builtin)
   const only = segments[0]!
   const onlyWords = unwrapCommandPrefix(only.words)
   const tail = segments[1]
@@ -665,19 +555,9 @@ function parseCommandLine(
   if (only.quotedBacktick && builtin !== 'kovo-board') return chainRefusal(builtin)
   let pipe: BuiltinPipe = {}
   if (tail !== undefined) {
-    if (
-      !CODING_SWARM_HOST_BUILTINS.has(builtin) ||
-      operators.length !== 1 ||
-      operators[0] !== '|' ||
-      tail.unsafeSyntax ||
-      tail.quotedBacktick ||
-      tail.heredocs.length > 0
-    ) {
-      return chainRefusal(builtin)
-    }
-    const pipeArgv = readOnlyPipeArgv(tail.words)
-    if (pipeArgv === undefined) return chainRefusal(builtin)
-    pipe = { pipeTail: trimmed.slice(tail.start, tail.end).trim(), pipeArgv }
+    const piped = operators.length === 1 ? builtinPipe(trimmed, builtin, operators[0]!, tail) : null
+    if (piped === null) return chainRefusal(builtin)
+    pipe = piped
   }
   if (only.heredocs.length > 1) return usage(`bash: ${builtin} accepts at most one heredoc`)
   const heredoc = only.heredocs[0]
@@ -701,6 +581,24 @@ function parseCommandLine(
   }
 }
 
+/**
+ * `builtin <op> tail` as one validated read-only filter (`pipeTail` is the filter's source text), or `null` when
+ * `op` is not a plain `|`, `builtin` is not a host-served builtin, or `tail` is not an accepted stdin-only filter.
+ */
+function builtinPipe(
+  command: string,
+  builtin: string,
+  op: Operator,
+  tail: Segment,
+): BuiltinPipe | null {
+  if (!CODING_SWARM_HOST_BUILTINS.has(builtin) || op !== '|') return null
+  if (tail.unsafeSyntax || tail.quotedBacktick || tail.heredocs.length > 0) return null
+  const pipeArgv = readOnlyPipeArgv(tail.words)
+  return pipeArgv === undefined
+    ? null
+    : { pipeTail: command.slice(tail.start, tail.end).trim(), pipeArgv }
+}
+
 const COMPACT_FLAG = '--compact'
 
 /** `kovo-run --prove ... --compact`: the verdict is requested as one compact JSON line. */
@@ -721,28 +619,41 @@ const COMPACT_PROVE_PIPE = {
 } as const satisfies BuiltinPipe
 
 /**
- * A sequential `&&` / `;` list of host builtins only, or `undefined` when any step is not a plain host builtin invocation
- * (non-builtin head, substitution / redirection, a backtick outside `kovo-board` text, or a second heredoc).
+ * A sequential `&&` / `;` list of host builtins only, each optionally followed by one `| filter`, or `undefined` when
+ * any step is not a plain host builtin invocation (non-builtin head, substitution / redirection, a backtick outside
+ * `kovo-board` text, or a second heredoc) or any pipe is not exactly one accepted read-only filter after a step.
  * The `stdin` argument is ambiguous across steps (which one reads it?), so a chain refuses it.
  */
 function builtinChain(
+  command: string,
   segments: readonly Segment[],
+  operators: readonly Operator[],
   builtins: ReadonlySet<string>,
   stdin: string | undefined,
 ): ParsedCodingSwarmCommand | undefined {
   const steps: BuiltinChainStep[] = []
-  for (const s of segments) {
+  for (let i = 0; i < segments.length; i += 1) {
+    const s = segments[i]!
     const [head, ...argv] = unwrapCommandPrefix(s.words)
     if (head === undefined || !builtins.has(head) || s.unsafeSyntax) return undefined
     if (s.quotedBacktick && head !== 'kovo-board') return undefined
     if (s.heredocs.length > 1) return usage(`bash: ${head} accepts at most one heredoc`)
     if (isCompactProve(head, argv)) {
       return usage(
-        `bash: ${COMPACT_FLAG} applies to a standalone kovo-run --prove call only (a chain step's output is ` +
-          'not filtered); run the prove as its own bash call',
+        `bash: ${COMPACT_FLAG} applies to a standalone kovo-run --prove call only; give the chain step an ` +
+          'explicit filter (`| jq -c .`) or run the prove as its own bash call',
       )
     }
-    steps.push({ builtin: head, argv, stdin: s.heredocs[0] })
+    let pipe: BuiltinPipe = {}
+    if (operators[i] === '|') {
+      // `step | filter` must end the step: the filter is followed by a chain operator or the end of the list.
+      const piped = builtinPipe(command, head, '|', segments[i + 1]!)
+      const next = operators[i + 1]
+      if (piped === null || (next !== undefined && !isChainOp(next))) return undefined
+      pipe = piped
+      i += 1
+    }
+    steps.push({ builtin: head, argv, stdin: s.heredocs[0], ...pipe })
   }
   const [first, second, ...rest] = steps
   if (first === undefined || second === undefined) return undefined

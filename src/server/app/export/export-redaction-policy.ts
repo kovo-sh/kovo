@@ -6,7 +6,7 @@
  * legitimate, but one that failed to LOAD (e.g. an unreadable persona credential) throws `RedactionUnavailableError`
  * instead of exporting with fewer secrets.
  */
-import { personaSecrets, resolveRunPersonas } from '../../boundary/custody/vault.ts'
+import { loadRunPersonaKeyring } from '../../boundary/custody/vault.ts'
 import { loadKeyring, requireRedactionKeyring } from '../../core/result/stage-result.ts'
 import { isZdrModeEnabled, type NamedSecret, type RedactionPolicy } from '../../redact.ts'
 import { privateModelProfiles } from '../../runtime/llm/model-settings.ts'
@@ -27,9 +27,7 @@ export function loadExportRedactionPolicy(
 ): RedactionPolicy {
   const keyring = requireRedactionKeyring<NamedSecret>(
     [
-      loadKeyring('persona_secrets', () =>
-        personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds)),
-      ),
+      loadRunPersonaKeyring(storage, run),
       loadKeyring('model_keys', () =>
         privateModelProfiles(storage)
           .filter(profile => Boolean(profile.key))

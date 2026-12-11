@@ -37,6 +37,7 @@ const { findingDisposition, formatFixPrompt } = (await import(fixPromptUrl)) as 
 const ORIGIN = 'https://exports-isolation.example.test'
 const LEAD_STATUSES = ['needs_review', 'pending', 'inconclusive'] as const
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'informational'] as const
+const NO_REDACTION = { secrets: [], zdr: false } as const
 
 function confirmedRow(id = 'f-confirmed'): SarifFindingInput {
   return {
@@ -204,12 +205,15 @@ test('leads.json + Markdown appendix: unverified tuple rows, unambiguous heading
       ['ex-lead-0'],
     ],
   )
-  const md = buildUnverifiedLeadsAppendix(view.items, []).join('\n')
+  const md = buildUnverifiedLeadsAppendix(view.items, [], NO_REDACTION).join('\n')
   assert.ok(md.startsWith(UNVERIFIED_LEADS_HEADING))
   assert.equal(UNVERIFIED_LEADS_HEADING, '## Unverified Leads (Not Confirmed Findings)')
   assert.ok(!md.includes('Cross-account invoice read'))
   assert.ok(!md.includes('Lead 9'))
-  assert.deepEqual(buildUnverifiedLeadsAppendix(projectRunFindings([confirmedRow()]).items, []), [])
+  assert.deepEqual(
+    buildUnverifiedLeadsAppendix(projectRunFindings([confirmedRow()]).items, [], NO_REDACTION),
+    [],
+  )
 })
 
 test('MCP fix brief (L7): only runtime-confirmed rows say "What Kovo confirmed"', () => {
