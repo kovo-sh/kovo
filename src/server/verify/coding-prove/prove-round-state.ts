@@ -77,8 +77,8 @@ export interface BrowserAttestedCallback {
 export interface BrowserAttestationRecord {
   readonly navigationId: string
   /**
-   * Every (handle-resolved) URL the navigation drove, in order: the start URL, then each `navigate` step's URL
-   * (fragments included). The executing page is the one current at attestation time.
+   * Every (handle-resolved) URL the navigation drove, in order: the start URL, each `navigate` step's URL, then the
+   * host-observed final page URL (fragments included). The executing page is the one current at attestation time.
    */
   readonly navigatedUrls: readonly [string, ...string[]]
   readonly persona: string

@@ -346,7 +346,8 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
 
   /**
    * Drive one navigation; an armed one is recorded on the round with the host attestor's own counters and EVERY URL
-   * it navigated to (the start URL, then each `navigate` step), never only the start URL.
+   * it navigated to (the start URL, each `navigate` step, then the host-observed final URL a redirect or client-side
+   * navigation landed on), never only the start URL.
    */
   const navigate = async (
     target: { persona: string; href: string },
@@ -373,7 +374,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
           : null
       const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
-        navigatedUrls: [target.href, ...stepUrls],
+        navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,

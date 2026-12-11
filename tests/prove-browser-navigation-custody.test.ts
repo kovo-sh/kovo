@@ -1,6 +1,7 @@
 /**
  * Rung-1 (<5s) `kovo.browser.session` navigation custody through the REAL `CodingProveHost` sandbox and scoped-browser
- * grant: every URL an armed session navigated to (the start URL and each `navigate` step) reaches the `browser_exec`
+ * grant: every URL an armed session navigated to (the start URL, each `navigate` step and the host-observed final URL
+ * a redirect landed on) reaches the `browser_exec`
  * settlement. A reflected payload delivered by a `navigate` step therefore carries the nonce (the kernel's stored-XSS
  * render veto), and a session whose navigations span several pages cannot name the page that executed (host fails
  * closed), so `xss_stored` never confirms on a page whose stored content is escaped (0 FP). Clean-twin positive: a
@@ -40,6 +41,12 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
     comments.set(id, String((JSON.parse(body) as { text?: unknown }).text ?? ''))
     res.writeHead(201, { 'content-type': 'application/json' })
     return void res.end(JSON.stringify({ id }))
+  }
+  // `/r/<id>` redirects server-side to a page reflecting the stored comment raw (twin-independent).
+  const redirectId = /^\/r\/([^/]+)$/.exec(url.pathname)?.[1]
+  if (redirectId !== undefined) {
+    const q = encodeURIComponent(comments.get(redirectId) ?? '')
+    return void res.writeHead(302, { location: `/search?q=${q}` }).end()
   }
   if (url.pathname === '/search') {
     res.writeHead(200, { 'content-type': 'text/html' })
@@ -196,6 +203,20 @@ describe('kovo.browser.session custody records every navigated URL (browser_exec
       await kovo.browser.visit('bob', '/search?q=hello', { attestationNonce: n, role: 'control' })`)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(String(out.reasonCode), /xss_stored_render_carries_payload/, JSON.stringify(out))
+  })
+
+  it('a server redirect off the stored page names the landed page, never the start URL (0 FP)', async () => {
+    twin = 'clean'
+    // Start URL names one page template; the payload executes on the reflecting page the redirect landed on.
+    const out = await prove(`${PLANT}
+      await kovo.browser.visit('bob', '/r/' + planted, { attestationNonce: n, role: 'probe' })
+      await kovo.browser.visit('bob', '/r/' + benign, { attestationNonce: n, role: 'control' })`)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(
+      String(out.reasonCode),
+      /browser_exec_executing_page_unattributed/,
+      JSON.stringify(out),
+    )
   })
 
   it('clean-twin positive: navigate steps that stay on the stored page still confirm the vulnerable twin', async () => {
