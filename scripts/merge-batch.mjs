@@ -561,7 +561,8 @@ async function runBatch(rawOpts, deps, buildCache) {
       for (const b of pending) {
         const pre = git(wt, ['rev-parse', 'HEAD']).out
         if (!git(wt, ['merge', '--no-edit', '-q', '-m', `Merge ${b.name} (merge batch preflight)`, b.sha], { env: idEnv, allowFail: true }).ok
-          && !resolveManifestConflict({ worktree: wt, base: pre, branch: b.name, depsSource: repo, env: { ...process.env, ...idEnv } }).ok) {
+          && !resolveManifestConflict({ worktree: wt, base: pre, branch: b.name, depsSource: repo,
+            env: { ...process.env, ...idEnv } }).ok) {
           git(wt, ['merge', '--abort'], { allowFail: true }); git(wt, ['reset', '--hard', '-q', pre], { allowFail: true })
           set(b.name, 'CONFLICT_DEFERRED', b.sha, 'conflicts with an earlier batch branch; re-queue after this batch')
           continue
