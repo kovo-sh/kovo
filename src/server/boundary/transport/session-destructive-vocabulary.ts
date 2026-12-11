@@ -29,12 +29,6 @@ const TEARDOWN_FAMILIES: readonly RegExp[] = [
   /cancel[-_.\s]?(?:subscription|plan)/i,
   /transfer[-_.\s]?ownership/i,
 ]
-/**
- * A credential resource (`/users/{id}/password`, `/api/credentials`): unlike {@link TEARDOWN_FAMILIES} it does not say
- * WHOSE credential it rotates, so it is never session-destructive alone; the broker blocks it on a shared persona
- * session only when the path also names that persona's own attested principal (`persona-self-principal.ts`).
- */
-const CREDENTIAL_RESOURCE_RE = /pass(?:word|wd)|credentials?/i
 /** The session resource itself (`DELETE /api/session`, `DELETE /sessions/current`). */
 const SESSION_RESOURCE_RE = /^sessions?$/i
 
@@ -104,11 +98,6 @@ export function isSessionScopedEndRequest(
     (method ?? 'GET').toUpperCase() === 'DELETE' &&
     segmentNames([SESSION_RESOURCE_RE], pathOrPathAndQuery)
   )
-}
-
-/** True when some path segment is exactly a credential resource (`password`, `passwd`, `credential(s)`). */
-export function namesCredentialResource(pathOrPathAndQuery: string | null | undefined): boolean {
-  return segmentNames([CREDENTIAL_RESOURCE_RE], pathOrPathAndQuery)
 }
 
 /** True when an operation name or control label (never a URL path) names a session-destructive operation. */
