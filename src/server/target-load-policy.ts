@@ -70,6 +70,8 @@ export const TARGET_LOAD_POLICY_DEFAULTS = {
   circuitBackoffBaseMs: 1_000,
   circuitBackoffMaxMs: 30_000,
   maxRetryAfterSeconds: 300,
+  /** AIMD additive-increase cadence (`+1 req/s` per window) when the target declares no windowed quota policy. */
+  throttleRecoveryWindowMs: 1_000,
   probeInduced5xxThresholdMultiplier: 3,
   minProbeInduced5xxThreshold: 6,
   /** Lane concurrency defaults; live lanes read `resolveTargetLoadPolicy().lanes` (R2-16 Stage 2 / DD-05). */
@@ -176,17 +178,47 @@ export function stepThrottlePacing(input: ThrottlePacingInput): {
 
 /**
  * Origin pacing cooldown armed when origin-scope 429s exhaust the circuit window. 429 is the target signalling "slow
- * down", never an outage, so it paces admissions (`retryAfterUntil`) instead of opening the hard breaker: the doubling
- * backoff for this consecutive exhaustion, never shorter than the target's own Retry-After.
+ * down", never an outage, so it paces admissions (`retryAfterUntil`) instead of opening the hard breaker. A positive
+ * server-declared reset (Retry-After / RateLimit reset) is authoritative — exactly that long, never the doubling
+ * backoff on top (no overshoot); without one, the doubling backoff for this consecutive exhaustion applies.
  */
 export function resolveThrottleCooldownMs(input: {
   /** Doubling circuit backoff for this consecutive exhaustion (reset by a healthy response). */
   readonly backoffMs: number
-  /** The tripping response's Retry-After, when it sent one. */
-  readonly retryAfterSec: number | undefined
+  /** The tripping response's declared reset in seconds (`parseRateLimitHeaders`), when it sent one. */
+  readonly declaredResetSec: number | null
 }): number {
-  const retryAfterMs = input.retryAfterSec !== undefined && input.retryAfterSec > 0 ? input.retryAfterSec * 1000 : 0
-  return Math.max(0, input.backoffMs, retryAfterMs)
+  if (input.declaredResetSec !== null && input.declaredResetSec > 0) return input.declaredResetSec * 1000
+  return Math.max(0, input.backoffMs)
+}
+
+/**
+ * AIMD additive increase: at most one `+1 req/s` step per recovery window — the target's declared quota window
+ * (bounded by `maxRetryAfterSeconds`), else `throttleRecoveryWindowMs` — never one per response, so a burst of
+ * healthy replies cannot snap the rate straight back into the limit. Recovery never climbs above a declared
+ * `quota / window` rate; `adaptiveRps: undefined` means fully recovered to the configured cap.
+ */
+export function stepThrottleRecovery(input: {
+  readonly adaptiveRps: number
+  readonly configuredRps: number
+  /** Last decrease or recovery step; recovery waits one full window after it. */
+  readonly lastStepAt: number
+  readonly now: number
+  readonly declaredPolicy: { readonly quota: number; readonly windowSec: number } | null
+}): { readonly adaptiveRps: number | undefined; readonly stepAt: number } {
+  const policy = input.declaredPolicy
+  const windowMs =
+    policy === null
+      ? TARGET_LOAD_POLICY_DEFAULTS.throttleRecoveryWindowMs
+      : Math.min(policy.windowSec, TARGET_LOAD_POLICY_DEFAULTS.maxRetryAfterSeconds) * 1000
+  const ceiling =
+    policy === null
+      ? input.configuredRps
+      : Math.max(1, Math.min(input.configuredRps, Math.floor(policy.quota / policy.windowSec)))
+  if (input.now - input.lastStepAt < windowMs || input.adaptiveRps >= ceiling)
+    return { adaptiveRps: input.adaptiveRps, stepAt: input.lastStepAt }
+  const next = Math.min(ceiling, input.adaptiveRps + 1)
+  return { adaptiveRps: next >= input.configuredRps ? undefined : next, stepAt: input.now }
 }
 
 export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT =TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight

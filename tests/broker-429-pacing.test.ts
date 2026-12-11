@@ -67,11 +67,11 @@ function pacingBroker(opts: { now?: () => number; backoffBaseMs?: number } = {})
   return { broker, events }
 }
 
-test('resolveThrottleCooldownMs: the doubling backoff, never shorter than Retry-After', () => {
-  assert.equal(resolveThrottleCooldownMs({ backoffMs: 2_000, retryAfterSec: undefined }), 2_000)
-  assert.equal(resolveThrottleCooldownMs({ backoffMs: 2_000, retryAfterSec: 5 }), 5_000)
-  assert.equal(resolveThrottleCooldownMs({ backoffMs: 4_000, retryAfterSec: 1 }), 4_000)
-  assert.equal(resolveThrottleCooldownMs({ backoffMs: 0, retryAfterSec: 0 }), 0)
+test('resolveThrottleCooldownMs: a positive declared reset is authoritative, else the doubling backoff', () => {
+  assert.equal(resolveThrottleCooldownMs({ backoffMs: 2_000, declaredResetSec: null }), 2_000)
+  assert.equal(resolveThrottleCooldownMs({ backoffMs: 2_000, declaredResetSec: 5 }), 5_000)
+  assert.equal(resolveThrottleCooldownMs({ backoffMs: 4_000, declaredResetSec: 1 }), 1_000)
+  assert.equal(resolveThrottleCooldownMs({ backoffMs: 0, declaredResetSec: 0 }), 0)
 })
 
 test('(a)+(b) 30 origin 429s across 3 windows pace via retryAfterUntil and never open the breaker', async () => {
