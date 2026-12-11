@@ -109,7 +109,19 @@ export function convertOobPromotionsToFindings(
     deps.outbox.defer(deps.storage, runId, batch, 'run_lookup', error)
     return 0
   }
-  if (run.status !== 'running') return 0
+  if (run.status !== 'running') {
+    // The fresh promotions are already claimed (claim-once): park them unacked so they convert once the run is running
+    // again, or surface as drain-end residue; earlier unacked ones are already parked (one deferral per claim).
+    if (promotions.length > 0)
+      deps.outbox.defer(
+        deps.storage,
+        runId,
+        promotions,
+        'run_lookup',
+        `run status is ${run.status}`,
+      )
+    return 0
+  }
   const approved = deps.approvedOriginsSet(run)
   let converted = 0
   for (const promotion of batch) {
