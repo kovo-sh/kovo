@@ -7,8 +7,7 @@
  *   2. Pure structural comparison (`kernel/support/structural-diff.ts` + `core/text/response-similarity.ts`)
  *      never lets rotating per-request tokens fake a differential; worker digests never leak plaintext.
  *   3. Pure boolean-pair mint (`kernel/support/boolean-pair.ts`) only mints through the kernel oracle seam.
- *   4. Pure composite script verdict (`kernel/receipts/composite-script.ts`) confirms only clean sessions with
- *      a host-confirmed composite, and fails closed on double-replay chain disagreement.
+ *   4. (retired: the prod-dead composite script verdict core was deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR.)
  *   5. Governance: the 4 demoted runners (verify-rpc, verify-support, verify-runner, agent-script-proof) are
  *      outside `scripts/kernel-manifest.json`, their old paths are pure D3=A `export *` shims recorded in the
  *      W4 move ledger with valid AST fingerprints, and the new kernel modules are pure, small manifest members.
@@ -20,13 +19,6 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
-import {
-  compositeProofsAgreeAcrossAttempts,
-  evaluateCompositeScriptVerdict,
-  selectDeepestConfirmedComposite,
-  type V8CompositeProofBundle,
-} from '../src/server/kernel/receipts/composite-script.ts'
-import type { VerifyVerdict } from '../src/server/kernel/receipts/script-replay.ts'
 import {
   isUnauthenticatedExchange,
   normalizeOriginKey,
@@ -54,9 +46,14 @@ const NEW_PURE_KERNEL_FILES = [
   'src/server/kernel/support/signed-url-parse.ts',
   'src/server/kernel/support/structural-diff.ts',
   'src/server/kernel/support/boolean-pair.ts',
-  'src/server/kernel/receipts/composite-script.ts',
   'src/server/core/text/response-similarity.ts',
 ] as const
+
+/** Prod-dead verdict cores deleted outright (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR); historical covers stay valid. */
+const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
+  'src/server/kernel/receipts/composite-script.ts',
+  'src/server/kernel/receipts/script-replay.ts',
+])
 
 // ---------------------------------------------------------------------------
 // 1. signed_url_mint oracle
@@ -279,86 +276,14 @@ test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests'
   assert.equal(computeWorkerVisibleBodyDigest('sealed', () => 'scrubbed').scrubbedBody, 'scrubbed')
 })
 
-// ---------------------------------------------------------------------------
-// 4. composite script verdict
-// ---------------------------------------------------------------------------
-
-type AttemptOverrides = Partial<{ nonce: string; exitCode: number; signaturesValid: boolean; nonceMismatch: boolean; rejectedBy: string | null }>
-function attempt(nonce: string, o: AttemptOverrides = {}) {
-  return { attempt: 1, nonce, exitCode: 0, signaturesValid: true, nonceMismatch: false, rejectedBy: 'oracle', oraclePassed: false, failures: ['oracle'], missingEvidence: ['oracle'], ...o }
-}
-function verdictOf(attempts: unknown[]): VerifyVerdict {
-  return {
-    confirmed: false, reason: 'oracle_failed', rejectedBy: 'oracle', missingEvidence: ['oracle'], disagreements: ['d'],
-    claimTitle: null, detail: 'relayed', attempts,
-  } as unknown as VerifyVerdict
-}
-function bundle(chainId: string, o: { hops?: number; confirmed?: boolean; family?: string } = {}): V8CompositeProofBundle {
-  const hops = o.hops ?? 2
-  return {
-    receipt: {
-      chainId,
-      terminalVulnClass: 'bola',
-      hops: Array.from({ length: hops }, (_, i) => ({ hopId: `h${i + 1}`, entityId: i === hops - 1 ? '42' : null })),
-      terminalImpact: { terminalHopId: `h${hops}`, oracleFamily: o.family ?? 'cross_tenant_read' },
-    },
-    verification: {
-      confirmed: o.confirmed ?? true, hopCount: hops, terminalEndpoint: '/api/v1/orders/42',
-      terminalOracleFamily: o.family ?? 'cross_tenant_read', verifiedEdges: [{}],
-    },
-    hopActors: {},
-  } as unknown as V8CompositeProofBundle
-}
-
-test('W4-A3.4: composite script verdict confirms only a clean session with a host-confirmed composite', () => {
-  const clean = verdictOf([attempt('n1')])
-  assert.equal(evaluateCompositeScriptVerdict({ verdict: clean, doubleReplay: false, firstComposites: [], secondComposites: undefined, claimTitle: null }), null)
-  assert.equal(evaluateCompositeScriptVerdict({ verdict: clean, doubleReplay: false, firstComposites: [bundle('C1', { confirmed: false })], secondComposites: undefined, claimTitle: null }), null)
-  for (const o of [{ exitCode: 1 }, { signaturesValid: false }, { nonceMismatch: true }, { rejectedBy: 'server_error' }] as AttemptOverrides[]) {
-    const dirty = verdictOf([attempt('n1', o)])
-    assert.equal(evaluateCompositeScriptVerdict({ verdict: dirty, doubleReplay: false, firstComposites: [bundle('C1')], secondComposites: undefined, claimTitle: null }), null, JSON.stringify(o))
-  }
-  const res = evaluateCompositeScriptVerdict({ verdict: clean, doubleReplay: false, firstComposites: [bundle('C1', { hops: 2 }), bundle('C1', { hops: 3 })], secondComposites: undefined, claimTitle: null })!
-  assert.equal(res.kind, 'confirmed')
-  assert.equal(res.verdict.confirmed, true)
-  assert.equal(res.verdict.reason, 'confirmed')
-  assert.equal(res.verdict.rejectedBy, null)
-  assert.deepEqual(res.verdict.missingEvidence, [])
-  assert.equal(res.composite.receipt.hops.length, 3, 'deepest confirmed composite is chosen')
-  assert.equal(res.claimTitle, 'bola multi-hop chain')
-  assert.equal(res.verdict.claimTitle, 'bola multi-hop chain')
-  assert.ok(res.verdict.attempts.every(a => a.oraclePassed && a.failures.length === 0 && a.rejectedBy === null))
-  assert.equal(clean.confirmed, false, 'the relayed input verdict is never mutated')
-  assert.equal(evaluateCompositeScriptVerdict({ verdict: clean, doubleReplay: false, firstComposites: [bundle('C1')], secondComposites: undefined, claimTitle: '' })!.claimTitle, '')
-})
-
-test('W4-A3.4: double replay needs two clean fresh-nonce sessions that agree on chain identity', () => {
-  const two = verdictOf([attempt('n1'), attempt('n2')])
-  const input = { verdict: two, doubleReplay: true, firstComposites: [bundle('C1')], claimTitle: 'declared title' }
-  assert.equal(evaluateCompositeScriptVerdict({ ...input, secondComposites: undefined }), null, 'attempt 2 composite is required')
-  assert.equal(evaluateCompositeScriptVerdict({ ...input, verdict: verdictOf([attempt('n1'), attempt('n1')]), secondComposites: [bundle('C1')] }), null, 'reused nonce fails closed')
-  assert.equal(evaluateCompositeScriptVerdict({ ...input, verdict: verdictOf([attempt('n1')]), secondComposites: [bundle('C1')] }), null, 'missing attempt 2 fails closed')
-  const disagree = evaluateCompositeScriptVerdict({ ...input, secondComposites: [bundle('C2')] })!
-  assert.equal(disagree.kind, 'chain_disagreement')
-  assert.equal(disagree.verdict.confirmed, false)
-  assert.equal(disagree.verdict.reason, 'transcript_mismatch')
-  assert.equal(disagree.verdict.rejectedBy, 'composite_receipt')
-  const familyDrift = evaluateCompositeScriptVerdict({ ...input, secondComposites: [bundle('C1', { family: 'cross_tenant_write' })] })!
-  assert.equal(familyDrift.kind, 'chain_disagreement')
-  const second = bundle('C1')
-  const agree = evaluateCompositeScriptVerdict({ ...input, secondComposites: [second] })!
-  assert.equal(agree.kind, 'confirmed')
-  assert.equal(agree.verdict.confirmed, true)
-  assert.equal(agree.claimTitle, 'declared title')
-  assert.equal(agree.composite, second, 'the attempt 2 composite is the chosen one under double replay')
-})
-
 test('W4-A3.5: the W4-A3 FP parity case is a rejecting case covering every new live kernel module', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   assert.equal(corpusCase.id, 'arch-w4a3-final-runners-demotion-fp')
   assert.equal(corpusCase.side, 'fp')
   assert.deepEqual(corpusCase.expected, { confirmed: false })
-  for (const f of corpusCase.covers.files) assert.equal(manifest.files.has(f), true, `covers.files entry ${f} must be a live manifest member`)
+  for (const f of corpusCase.covers.files) {
+    assert.equal(manifest.files.has(f) || DELETED_KERNEL_FILES.has(f), true, `covers.files entry ${f} must be a live manifest member`)
+  }
   for (const f of NEW_PURE_KERNEL_FILES) assert.ok(corpusCase.covers.files.includes(f), `corpus case must cover ${f}`)
 })
 
@@ -473,46 +398,6 @@ test('W4-A3.6 (R3-05 review): signed-url oracle rejects opaque/non-HTTP origins,
   })
   assert.equal(neonRes.confirmed, false)
   assert.equal(neonRes.rejectedBy, 'signed_url_missing_or_invalid')
-})
-
-test('W4-A3.6 (R3-05 review): composite script verdict rejects empty nonces, execution/nonce rejections, 0-hop/empty-identity or contradictory composites', () => {
-  const validBundle = bundle('C1')
-  // Empty/whitespace nonces and execution/nonce rejections must fail closed.
-  assert.equal(
-    evaluateCompositeScriptVerdict({ verdict: verdictOf([attempt('')]), doubleReplay: false, firstComposites: [validBundle], secondComposites: undefined, claimTitle: null }),
-    null,
-  )
-  assert.equal(
-    evaluateCompositeScriptVerdict({ verdict: verdictOf([attempt('   ')]), doubleReplay: false, firstComposites: [validBundle], secondComposites: undefined, claimTitle: null }),
-    null,
-  )
-  assert.equal(
-    evaluateCompositeScriptVerdict({ verdict: verdictOf([attempt('n1', { rejectedBy: 'execution' })]), doubleReplay: false, firstComposites: [validBundle], secondComposites: undefined, claimTitle: null }),
-    null,
-  )
-  assert.equal(
-    evaluateCompositeScriptVerdict({ verdict: verdictOf([attempt('n1', { rejectedBy: 'nonce' })]), doubleReplay: false, firstComposites: [validBundle], secondComposites: undefined, claimTitle: null }),
-    null,
-  )
-  assert.equal(
-    evaluateCompositeScriptVerdict({ verdict: verdictOf([attempt(' n1 '), attempt('n1')]), doubleReplay: true, firstComposites: [validBundle], secondComposites: [validBundle], claimTitle: null }),
-    null,
-  )
-
-  // Malformed / 0-hop / empty-identity / contradictory verification composites must never confirm.
-  const zeroHop = bundle('C1', { hops: 0 })
-  const emptyId = bundle('   ')
-  const failedStageBundle = {
-    ...bundle('C1'),
-    verification: { ...bundle('C1').verification, failedStage: 'terminal' },
-  } as unknown as V8CompositeProofBundle
-  const rejectedVerdictBundle = {
-    ...bundle('C1'),
-    verification: { ...bundle('C1').verification, verdict: 'rejected' },
-  } as unknown as V8CompositeProofBundle
-  assert.equal(selectDeepestConfirmedComposite([zeroHop, emptyId, failedStageBundle, rejectedVerdictBundle]), null)
-  assert.equal(compositeProofsAgreeAcrossAttempts(emptyId, emptyId), false)
-  assert.equal(compositeProofsAgreeAcrossAttempts(zeroHop, zeroHop), false)
 })
 
 test('W4-A3.6 (R3-05 review): structural-diff and response-similarity fail closed on NaN/Infinity thresholds, empty digestKey, and prototype keys', () => {
