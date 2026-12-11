@@ -10,8 +10,7 @@
  * extractor's finite caps).
  */
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import {
   canonicalizePremiseOpKey,
   DYNAMIC_PARAM_SEG_RE,
@@ -225,30 +224,4 @@ export function classifyPremiseCoverage(
   if (policyIndex.guarded.some(binds)) return 'op_guarded'
   if ((policyIndex.guardedUnbindable ?? []).some(binds)) return 'op_guarded_unbindable'
   return policyIndex.unguarded.some(binds) ? 'op_unguarded' : 'op_unbound'
-}
-
-/** The structural request shape a recorded host exchange carries (wire request, never LLM-supplied). */
-export type RecordedRequestShape = Pick<
-  RecordedRequestExchange,
-  'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody'
->
-/** Decode one recorded host exchange into its Operation IR request (the ONE decode every exchange classifier shares). */
-export function decodeRecordedRequest(ex: RecordedRequestShape): DecodedRequest {
-  const [path = '/', query] = ex.pathAndQuery.split(/\?(.*)/s, 2)
-  return decodeProtocolRequest({
-    origin: ex.origin,
-    method: ex.method,
-    path,
-    ...(query ? { query: Object.fromEntries(new URLSearchParams(query)) } : {}),
-    ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}),
-    ...(ex.requestBody !== undefined ? { body: ex.requestBody } : {}),
-  })
-}
-
-/** `classifyPremiseCoverage` over a recorded host exchange (wire request decoded host-side, never LLM-supplied). */
-export function classifyExchangePremiseCoverage(
-  ex: RecordedRequestShape,
-  policyIndex: PolicyOperationIndex | null | undefined,
-): PremiseCoverage {
-  return classifyPremiseCoverage(decodeRecordedRequest(ex), policyIndex)
 }

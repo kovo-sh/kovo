@@ -29,9 +29,11 @@ import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createNullTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { Store } from '../../src/server/store.ts'
-import { DYNAMIC_PREMISE_EVALUATED_COUNTER } from '../../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { brokerQuiesceLeaseMethods } from '../helpers/verify-quiesce-custody.ts'
+
+/** Run-graph event kind the live dynamic-premise evaluation emits (`src/server/core/ports/run-graph.ts`). */
+const DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND = 'kernel.intra_tenant_rbac.dynamic_premise_evaluated'
 
 /** C50: a vault-attested JWT bearer whose RFC 7519 `sub` is the persona's app user id (its custody anchor). */
 const subjectJwt = (sub: string): string =>
@@ -207,7 +209,7 @@ async function runLoopbackSession(
     summary: { confirmedPersisted: findings.filter(f => f.status === 'confirmed').length },
     staticPremiseCount,
     pairsRecorded: graph.trace.get(LIVE_DENIAL_LEDGER_PAIRS_RECORDED),
-    dynamicEvaluatedEvents: events.filter(e => e.kind === DYNAMIC_PREMISE_EVALUATED_COUNTER),
+    dynamicEvaluatedEvents: events.filter(e => e.kind === DYNAMIC_PREMISE_EVALUATED_COUNTER_KIND),
     findings,
   }
 }

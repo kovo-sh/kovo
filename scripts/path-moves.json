@@ -65,14 +65,6 @@
       "shimExpiresWave": "W4-D"
     },
     {
-      "from": "src/server/world-graph.ts",
-      "to": "src/server/discovery/graph/world-graph.ts",
-      "wave": "W1",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "d4b8552505a364e5b978be84c8f1419c07732ae1fa511193bcc17debb8b3e0d2"
-    },
-    {
       "from": "src/server/subdomain-discovery.ts",
       "to": "src/server/discovery/surface/subdomain-discovery.ts",
       "wave": "W1",

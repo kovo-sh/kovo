@@ -4,13 +4,12 @@
  * One concrete regression per audited defect class: tRPC SuperJSON `meta` hygiene, own-property JSON writes,
  * the single shared tRPC route rule, batch overflow + v10 streaming responses, batch inference, primitive inputs,
  * Flight `$` escaping + outlined refs, RFC 2046 multipart delimiters, repeated-key slot paths, lossless unsafe
- * integers, truncated deep subtrees, path fidelity, `+`-as-space queries, ID-key boundaries, linear-time segment
- * checks, leaf / byte budgets, and case-insensitive header slots. Pure, in-process, no network.
+ * integers, truncated deep subtrees, path fidelity, `+`-as-space queries, leaf / byte budgets, and case-insensitive
+ * header slots. Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeTrpcResponse, trpcProceduresOf } from '../src/server/protocol/codecs/trpc.ts'
-import { extractEnvelopeEntityIds } from '../src/server/protocol/entity-slot.ts'
 import {
   decodeProtocolRequest,
   isUnauthenticatedDenialReason,
@@ -395,7 +394,6 @@ test('CC-06: unsafe 64-bit integers round-trip losslessly and patch as numbers',
     encodeWireEnvelope(patchWireSlot(tree, 'body.id', '12345678901234567891')).body,
     '{"id":12345678901234567891,"name":"a"}',
   )
-  assert.deepEqual(extractEnvelopeEntityIds(req), ['12345678901234567890'])
 })
 
 test('CC-08: over-deep subtrees are immutable `truncated` markers and patches below them fail closed', () => {
@@ -432,22 +430,6 @@ test('WD-10: query values decode `+` as space while untouched raw entries stay v
     encodeWireEnvelope(patchWireSlot(tree, 'query.page', '2')).path,
     '/search?q=a+b&page=2',
   )
-})
-
-test('CC-13 / WD-23: entity ids are decided by value shape (never key names); segment checks are bounded and linear', () => {
-  const uuid = '550e8400-e29b-41d4-a716-446655440000'
-  const ids = extractEnvelopeEntityIds({
-    method: 'POST',
-    path: '/api/v1/orders/42',
-    headers: JSON_CT,
-    body: `{"userId":"bob","order_id":"o-2","ref":"${uuid}","note":"hello world","valid":"v1","n":7}`,
-  })
-  assert.deepEqual(ids.sort(), ['42', '7', uuid, 'o-2'].sort())
-  const hostile = `${'a1'.repeat(20_000)}!`
-  const t0 = performance.now()
-  const segIds = extractEnvelopeEntityIds({ method: 'GET', path: `/api/${hostile}/x9/1234` })
-  assert.ok(performance.now() - t0 < 200)
-  assert.deepEqual(segIds, ['1234'])
 })
 
 test('CC-14: leaf and byte budgets are finite', () => {

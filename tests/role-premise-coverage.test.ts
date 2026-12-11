@@ -5,10 +5,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   buildPolicyOperationIndex,
-  classifyExchangePremiseCoverage,
   classifyPremiseCoverage,
   GRAPHQL_PLACEHOLDER_PATH,
   graphqlEndpointBinds,
@@ -136,24 +134,6 @@ test('policy operation index: unguardedOperations (plain reads, generic-name RES
     classifyPremiseCoverage(rest('GET', '/api/views/4021'), buildPolicyOperationIndex(MODEL)),
     'op_unbound',
   )
-})
-
-const terminal: RecordedRequestExchange = {
-  exchangeId: 'hx_probe',
-  origin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: '/api/projects/4021/report?format=csv',
-  persona: 'org_a_member',
-  requestHeaders: HDRS,
-  status: 200,
-  timestampMs: 1,
-}
-test('exchange coverage: guarded / unguarded operations classify from the policy index; no index is op_unbound', () => {
-  const index = buildPolicyOperationIndex(MODEL)
-  assert.equal(classifyExchangePremiseCoverage(terminal, index), 'op_unguarded')
-  const guardedEx = { ...terminal, method: 'DELETE', pathAndQuery: '/api/projects/4021' }
-  assert.equal(classifyExchangePremiseCoverage(guardedEx, index), 'op_guarded')
-  assert.equal(classifyExchangePremiseCoverage(terminal, null), 'op_unbound')
 })
 
 test('R4: no endpoint alias pair is hardcoded (a concrete non-placeholder premise path never binds another endpoint)', () => {

@@ -168,7 +168,7 @@
     "core/dedup/composite-chain-dedup.ts": {"NO-SEMANTIC-REGEX": 1},
     "core/dedup/root-violation-edge.ts": {"NO-SEMANTIC-REGEX": 2},
     "core/http/next-flight.ts": {"NO-SEMANTIC-REGEX": 3},
-    "discovery/audit/data-access-obligations.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 2},
+    "discovery/audit/data-access-obligations.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "discovery/audit/guard-body-liveness.ts": {"NO-SEMANTIC-REGEX": 3},
     "discovery/audit/orm-adapters/php-laravel-eloquent.ts": {"NO-SEMANTIC-REGEX": 1},
     "discovery/audit/policy-callee-guards.ts": {"NO-SEMANTIC-REGEX": 5},
@@ -218,8 +218,8 @@
     "verify-claims.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/adjudicator/v11-claim-adjudicator.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/inline/live-tenancy-baseline-helpers.ts": {"NO-SEMANTIC-REGEX": 3},
-    "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 7, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
-    "verify/replay/composite-grant-helpers.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
+    "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 7, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
+    "verify/replay/composite-grant-helpers.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "verify/replay/kernel-input-snapshot.ts": {"NO-SEMANTIC-REGEX": 1}
   }
 }

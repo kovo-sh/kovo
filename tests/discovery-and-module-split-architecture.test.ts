@@ -148,7 +148,6 @@ describe('discovery browser port', () => {
   })
 
   const W1D_MOVES = [
-    ['src/server/world-graph.ts', 'src/server/discovery/graph/world-graph.ts'],
     ['src/server/subdomain-discovery.ts', 'src/server/discovery/surface/subdomain-discovery.ts'],
     ['src/server/scoped-browser.ts', 'src/server/boundary/browser/scoped-browser.ts'],
     ['src/server/route-template.ts', 'src/server/core/url/route-template.ts'],

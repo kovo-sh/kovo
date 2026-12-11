@@ -9,7 +9,6 @@ import { describe, test } from 'node:test'
 import {
   buildCompositeVerifyOptionsFromGrant,
   isCrossTenantOwnerEligible,
-  isCrossTenantOwnerPair,
   resolvePersonaCrossTenant,
   resolveSingleTenantOwner,
 } from '../src/server/verify/replay/composite-grant-helpers.ts'
@@ -95,38 +94,6 @@ describe('single-tenant owner eligibility', () => {
       isCrossTenantOwnerEligible({ actor: { handle: 'org_acme_owner' }, ...BOLA }),
       false,
     )
-  })
-})
-
-describe('cross-tenant owner pair', () => {
-  const typedOwner = { handle: 'owner_a', privilege: 'owner', tenantRef: 'acme' }
-  const typedMember = { handle: 'member_b', privilege: 'member', tenantRef: 'globex' }
-
-  test('typed owner and typed member in different tenants pair', () => {
-    assert.equal(isCrossTenantOwnerPair(typedOwner, typedMember), true)
-  })
-
-  test('handle-spelled tenants and untyped sides never pair', () => {
-    assert.equal(
-      isCrossTenantOwnerPair({ handle: 'org_acme_owner' }, { handle: 'org_globex_member' }),
-      false,
-    )
-    assert.equal(
-      isCrossTenantOwnerPair(typedOwner, { handle: 'p2', roleLabel: 'staff (globex)' }),
-      false,
-    )
-  })
-
-  test('typed elevated non-tenant authority and revoked sides never pair', () => {
-    assert.equal(
-      isCrossTenantOwnerPair(typedOwner, { ...typedMember, privilege: 'superadmin' }),
-      false,
-    )
-    assert.equal(
-      isCrossTenantOwnerPair(typedOwner, { ...typedMember, roleLabel: 'member (stale)' }),
-      false,
-    )
-    assert.equal(isCrossTenantOwnerPair(typedOwner, { ...typedMember, tenantRef: 'acme' }), false)
   })
 })
 

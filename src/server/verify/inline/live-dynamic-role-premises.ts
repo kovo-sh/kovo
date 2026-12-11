@@ -12,8 +12,6 @@ import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
 
-export const DYNAMIC_PREMISE_EVALUATED_COUNTER =
-  'kernel.intra_tenant_rbac.dynamic_premise_evaluated'
 export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial'
 export type DynamicPremiseEvalHook = (
   counter: string,
@@ -293,21 +291,6 @@ const decodeRec = (ex: RecordedRequestExchange): DecodedRequest =>
         ? { body: ex.requestBody }
         : {}),
   })
-
-/** Prepend missing witness exchanges ahead of `existing` without duplicating or reordering existing entries. */
-export function mergeDynamicWitnessExchanges(
-  existing: readonly RecordedRequestExchange[],
-  injected: readonly RecordedRequestExchange[],
-): RecordedRequestExchange[] {
-  const seen = new Set(existing.map(e => e.exchangeId)),
-    prefix: RecordedRequestExchange[] = []
-  for (const ex of injected)
-    if (ex.exchangeId && !seen.has(ex.exchangeId)) {
-      seen.add(ex.exchangeId)
-      prefix.push(ex)
-    }
-  return prefix.length > 0 ? [...prefix, ...existing] : [...existing]
-}
 
 /** A witness that passed the witness-level checks, bound to its `memberAlive` read and the actor's self-identity. */
 interface EligibleWitness {
