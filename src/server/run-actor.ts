@@ -29,8 +29,6 @@ import { cleanupStagedEntities } from './discovery/detectors/deterministic-engin
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
 import { RunAbortError, RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
-import { createRunScope, RunScopeRegistry, type RunScope, type RunScopeOptions } from './orchestration/scope/run-scope.ts'
-import { createInitialRunState, type RunState } from './orchestration/state/types.ts'
 import { approvalRequests, findings } from './storage/schema.ts'
 import type { Assignment, Run, Store } from './store.ts'
 import { RunTier3ApprovalCoordinatorBase } from './orchestration/run-actor-handlers.ts'
@@ -102,8 +100,6 @@ export class RunActor {
   readonly runId: string
   readonly context: RunContext
   readonly supervisor: TaskSupervisor
-  /** W3-A1 orchestration `RunScope` (LIFO disposers, tombstone telemetry); disposed in `drainAndDispose()`. */
-  readonly scope: RunScope
   private currentState: RunActorState
   private readonly history: RunActorTransitionRecord[] = []
   private readonly maxHistory: number
@@ -114,19 +110,8 @@ export class RunActor {
     this.context = options.context
     this.runId = options.context.runId
     this.supervisor = new TaskSupervisor(options.context)
-    this.scope = createRunScope(this.runId, { parentSignal: options.context.signal })
     this.currentState = options.initialState ?? 'queued'
     this.maxHistory = Math.max(8, options.maxHistory ?? DEFAULT_HISTORY_LIMIT)
-  }
-
-  /** W3-A1 bridge: a fresh registry for orchestration-owned scopes (instance-owned, no module state). */
-  static createScopeRegistry(opts?: RunScopeOptions): RunScopeRegistry { return new RunScopeRegistry(opts) }
-
-  /** W3-A1 bridge: canonical initial orchestration `RunState`, with `status` mapped from the actor FSM. */
-  initialRunState(): RunState {
-    const s = this.currentState
-    const status = s === 'queued' || s === 'awaiting_scope' ? 'waiting' : s === 'paused' ? 'paused' : s === 'completed' ? 'complete' : s === 'failed' ? 'failed' : s === 'canceled' ? 'stopped' : 'running'
-    return createInitialRunState(this.runId, { status })
   }
 
   get state(): RunActorState {
@@ -303,8 +288,6 @@ export class RunActor {
     if (!this.isTerminal && canTransition(this.currentState, terminalState)) {
       this.transition(terminalState, reason)
     }
-
-    await this.scope.dispose(reason)
 
     return report
   }
