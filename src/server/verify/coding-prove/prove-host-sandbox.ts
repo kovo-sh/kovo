@@ -10,7 +10,7 @@ import {
   applyProveBindCall,
   newProveRoundBindings,
 } from './prove-explicit-bindings.ts'
-import { createRoundCallGate } from './prove-round-lifecycle.ts'
+import { createRoundCallGate, runRoundSettlePoll } from './prove-round-lifecycle.ts'
 import { callInRealm, ProveRoundClock } from './prove-realm-microtasks.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -34,7 +34,8 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
-import { sandboxPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import { releaseRoundQuiesce, sandboxPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import { oracleReadsQuiesceWindow } from './prove-quiet-window.ts'
 import {
   closeRoundSockets,
   newRoundExecLedgers,
@@ -43,11 +44,130 @@ import {
 } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
 import { mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
-import { activeStoredComputePhase, kovoStoredComputeApi } from './prove-stored-compute.ts'
+import {
+  beginScopedSeries,
+  kovoStoredComputeApi,
+  recordScopedExchange,
+  runExchangeScope,
+  scopedExchangeRole,
+} from './prove-stored-compute.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
+
+const KOVO_SETTLE_USAGE =
+  'await kovo.settle(() => kovo.get(persona, url), { windowMs?: number }) -> { outcome, budgetMs, reads }'
+const KOVO_OOB_RECEIVED_USAGE = 'await kovo.oob.received(handle?: kovo.mint("oobCanary") handle)'
+const SETTLE_READ_SCOPE = { role: null, seriesRead: true } as const
+
+const settleMisuse = (problem: string) =>
+  new ProveSandboxApiMisuseError(`kovo.settle: ${problem}`, KOVO_SETTLE_USAGE)
+
+/** `kovo.settle` options: only `windowMs` (finite, non-negative ms); anything else is misuse. */
+function settleWindowOf(raw: unknown): number | undefined {
+  if (raw === undefined) return undefined
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw settleMisuse('options must be a plain object')
+  }
+  const unknownKeys = Object.keys(raw).filter(k => k !== 'windowMs')
+  if (unknownKeys.length > 0) throw settleMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
+  const windowMs = (raw as { windowMs?: unknown }).windowMs
+  if (windowMs === undefined) return undefined
+  if (typeof windowMs !== 'number' || !Number.isFinite(windowMs) || windowMs < 0) {
+    throw settleMisuse('windowMs must be a finite, non-negative number of milliseconds')
+  }
+  return windowMs
+}
+
+/**
+ * `kovo.settle(read, opts?)`: the host re-runs the script's `read` callback (each run must await >= 1 `kovo.http`)
+ * every registered poll interval until two consecutive reads' LAST host-recorded responses share a normalized digest
+ * (`runRoundSettlePoll`), returning the full series. Inside `kovo.storedCompute`'s `read` the whole series counts as
+ * one render unit and every read carries the render role.
+ */
+function roundSettleApi(deps: {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  /** Whether the round keeps its exclusive origin lease through every settle wait (else it yields it). */
+  readonly holdsLeaseThroughWaits: () => boolean
+  readonly callScript: (fn: (...a: unknown[]) => unknown) => Promise<unknown>
+  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+}): (read: unknown, opts?: unknown) => Promise<unknown> {
+  const { core, state } = deps
+  return (read, opts) => {
+    if (typeof read !== 'function') throw settleMisuse('read must be a function')
+    const windowMs = settleWindowOf(opts)
+    return deps.gate(async () => {
+      beginScopedSeries()
+      const res = await runRoundSettlePoll({
+        clock: state.clock,
+        scriptSignal: state.signal,
+        windowMs,
+        readsOriginQuiesceWindow: deps.holdsLeaseThroughWaits(),
+        releaseLease: () => releaseRoundQuiesce(core, state.session),
+        read: async () => {
+          const run = await runExchangeScope(SETTLE_READ_SCOPE, () =>
+            deps.callScript(read as (...a: unknown[]) => unknown),
+          )
+          const last = run.recorded.at(-1)
+          if (last === undefined) throw settleMisuse('each read must await a kovo.http request')
+          return { value: run.value, sample: { status: last.status, body: last.responseBody } }
+        },
+        project: r => r.sample,
+        onCounter: core.onCounter,
+      })
+      const reads = res.reads.map(r =>
+        Object.freeze({ atMs: r.atMs, digest: r.digest, value: r.value.value }),
+      )
+      return Object.freeze({
+        outcome: res.outcome,
+        budgetMs: res.budgetMs,
+        reads: Object.freeze(reads),
+      })
+    })
+  }
+}
+
+/**
+ * `kovo.oob.received(handle?)`: a read-only, non-waiting snapshot of the out-of-band callbacks already received for
+ * this round's `oobCanary` mints (one `handle`, else all). Rows are keyed by handle, never by the raw token; explore
+ * rounds and hosts without OOB custody have no live canary and read `[]`.
+ */
+function roundOobApi(
+  core: ProveHostCore,
+  state: RoundState,
+  gate: <T>(op: (signal: AbortSignal) => Promise<T>) => Promise<T>,
+): { readonly received: (handle?: unknown) => Promise<readonly unknown[]> } {
+  const received = (handle?: unknown) => {
+    if (handle !== undefined && state.mints.get(String(handle))?.kind !== 'oobCanary') {
+      throw new ProveSandboxApiMisuseError(
+        'kovo.oob.received: handle must be a kovo.mint("oobCanary") handle of this round',
+        KOVO_OOB_RECEIVED_USAGE,
+      )
+    }
+    return gate(async signal => {
+      const port = core.oobCustody
+      const live = [...state.mints.values()].flatMap(m => {
+        if (m.kind !== 'oobCanary' || (handle !== undefined && m.handle !== handle)) return []
+        const mint = state.oobMints.find(o => o.value === m.plaintext)
+        return mint ? [{ handle: m.handle, mint }] : []
+      })
+      if (port.kind !== 'bound' || live.length === 0) return Object.freeze([])
+      const tokens = live.map(l => l.mint.token)
+      const callbacks = await port.drainOobEvents(tokens, { deadlineMs: 0, signal })
+      return Object.freeze(
+        callbacks.flatMap(cb => {
+          const l = live.find(x => x.mint.token === cb.token)
+          if (!l) return []
+          const row = { handle: l.handle, carrier: l.mint.carrier, protocol: cb.protocol }
+          return [Object.freeze({ ...row, receivedAtMs: cb.receivedAtMs })]
+        }),
+      )
+    })
+  }
+  return Object.freeze({ received })
+}
 
 /**
  * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
@@ -59,7 +179,9 @@ export function openRoundSandbox(
   core: ProveHostCore,
   sessionSeq: number,
   round: 0 | 1 | 2,
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot'>,
+  /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot'> &
+    Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
   exchanges: RecordedRoundExchange[],
@@ -103,11 +225,11 @@ export function openRoundSandbox(
     callGate(async () => {
       const call = normalize(...args)
       assertNoStringifiedPathSegment(call.req.url, state.exchanges)
-      // Inside a `kovo.storedCompute` phase: the phase's role tag wins and the exchange is recorded on the phase.
-      const phase = activeStoredComputePhase()
-      const req = phase?.role ? { ...call.req, role: phase.role } : call.req
+      // Inside a `kovo.storedCompute` phase / `kovo.settle` read: the forced role tag wins; the scopes record it.
+      const role = scopedExchangeRole()
+      const req = role !== null ? { ...call.req, role } : call.req
       const recorded = await dispatchExchange(core, state, call.persona, req, call.followRedirects)
-      phase?.recorded.push(recorded)
+      recordScopedExchange(recorded)
       // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
       const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
       return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
@@ -143,6 +265,18 @@ export function openRoundSandbox(
       quiesceOf: roundBrowserQuiesceOf(core, state),
     }),
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
+    settle: roundSettleApi({
+      core,
+      state,
+      // A window-reading round (or one holding a file-sentinel lock, or one whose oracle is unknown) never yields.
+      holdsLeaseThroughWaits: () =>
+        input.oracle === undefined ||
+        oracleReadsQuiesceWindow(input.oracle) ||
+        core.fsSentinelHolds.has(state.session),
+      callScript: fn => callInRealm(vmContext, fn, []),
+      gate: op => callGate(op),
+    }),
+    oob: roundOobApi(core, state, op => callGate(op)),
     storedCompute: kovoStoredComputeApi({
       gate: op => callGate(op),
       callScript: (fn, arg) => callInRealm(vmContext, fn, [arg]),

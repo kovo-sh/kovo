@@ -9,6 +9,11 @@
  * misuse still fails closed as `sandbox_api_misuse`).
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
+import {
+  OOB_CUSTODY_GRACE_DEFAULT_MS,
+  OOB_CUSTODY_GRACE_MAX_MS,
+  PROVE_SETTLE_POLL_INTERVAL_MS,
+} from '../../run-safety-budgets.ts'
 import { ALLOWED_BOOLEAN_STYLES } from './prove-dialects-catalog.ts'
 import { ARRAY_SLOTS, CONFIGURE_PARAM_KINDS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
@@ -259,7 +264,19 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`compute_expr` stored mode in kernel order (submit with `--mode stored`): mints two host math challenges, then',
     'baseline render (`baselineRead()`, else `read(undefined)`) > `store(benign)` + `read` > `store(exprA)` + `read`',
     '> `store(exprB)` + `read`. `read(created)` gets what `store` returned (id-allocating routes work); every `read` /',
-    "`baselineRead` request is tagged `role: 'afterRead'`. `read` must await exactly one request.",
+    "`baselineRead` request is tagged `role: 'afterRead'`. `read` must await exactly one request (or one",
+    '`kovo.settle` series over a deferred write: every read is recorded and tagged).',
+  ),
+  settle: member(
+    '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
+    'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
+    `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
+      `normalized body), the window (default ${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, ` +
+      'clamped to the round clock) ends, or the round halts. Returns EVERY read in order.',
+  ),
+  oob: member(
+    'KovoOob',
+    "Read-only snapshot of out-of-band callbacks already received for this round's `oobCanary` mints.",
   ),
   state: {
     type: 'KovoState',
@@ -462,6 +479,21 @@ interface KovoStoredComputeOptions<C> {
 /** Each render callback's own return value, in kernel order. */
 interface KovoStoredComputeResult {
   readonly baseline: unknown; readonly control: unknown; readonly challengeA: unknown; readonly challengeB: unknown
+}
+
+/** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
+interface KovoSettleResult<R> {
+  readonly outcome: 'converged' | 'budget_exhausted' | 'aborted'
+  readonly budgetMs: number
+  readonly reads: ReadonlyArray<{ readonly atMs: number; readonly digest: string; readonly value: R }>
+}
+
+/** Out-of-band receipts keyed by mint handle (never the raw token); \`[]\` when the round has no live canary. */
+interface KovoOob {
+  received(handle?: KovoMintHandle): Promise<ReadonlyArray<{
+    readonly handle: KovoMintHandle; readonly carrier: 'live' | 'json' | 'inert' | 'imds'
+    readonly protocol: string; readonly receivedAtMs: number
+  }>>
 }
 
 /** An exchangeId or a \`kovo.http\` response of this round. */

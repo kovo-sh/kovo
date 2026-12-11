@@ -82,7 +82,6 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
     "src/server/verify/coding-prove/prove-persona-privilege.ts::storedWriterPrivilegeOf",
-    "src/server/verify/coding-prove/prove-round-lifecycle.ts::runRoundSettlePoll",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
@@ -285,6 +284,12 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
+      "owner": "c54-w0-zip-tax",
+      "ticket": "C54-K4-ZIP-EOCD-WIRING",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
       "owner": "c47-mwpi-w0-s1",
       "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
@@ -331,18 +336,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
-      "owner": "c54-w0-zip-tax",
-      "ticket": "C54-K4-ZIP-EOCD-WIRING",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-round-lifecycle.ts::runRoundSettlePoll",
-      "owner": "c55-w0-poll",
-      "ticket": "C55-W1-KOVO-SETTLE-SANDBOX-WIRING",
-      "expires": "2027-01-11"
     }
   ]
 }
