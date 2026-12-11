@@ -84,10 +84,11 @@ test('real CLI: a missing --report fails with exit 1 before any SQLite / output-
     {
       cwd: REPO_ROOT,
       encoding: 'utf8',
-      timeout: 20_000,
+      timeout: 60_000, // ceiling only (exits in ~1s idle; module import is slow under gate concurrency)
       env: { ...process.env, NODE_TEST_CONTEXT: '' },
     },
   )
+  assert.equal(r.signal, null, `CLI killed by the spawn ceiling: ${r.stderr}`)
   assert.equal(r.status, 1, r.stderr)
   assert.match(r.stderr, /--report: ENOENT/)
   assert.equal(existsSync(outputDir), false, 'no output dir / kovo.sqlite was created')
