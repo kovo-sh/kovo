@@ -39,8 +39,6 @@ import { buildProofReceipt, verifyReceipt, type ReceiptTranscriptEntry } from '.
 import '../src/server/terminal-oracle-registry.ts'
 import {
   evaluateAccessDifferential,
-  evaluateCausalDag,
-  evaluateOobAndExecutionWitness,
   evaluateOriginParity,
   evaluateStateDeltaAndConservation,
   evaluateWireFramingAndCacheDifferential,
@@ -215,20 +213,6 @@ test('@kernel D2=B evaluateStateDeltaAndConservation: baseline and final readbac
   assert.equal(run(EDGE, `${EDGE}:443`).satisfied, true)
   assert.equal(run(IDP, EDGE).reason, 'baseline_final_control_origin_mismatch')
   assert.equal(run(undefined, EDGE).reason, 'baseline_final_control_origin_asymmetric')
-})
-
-test('@kernel D2=B evaluateCausalDag: a state_transition ablation control must hit the dependent hop origin', () => {
-  const run = (ablOrigin?: string) => evaluateCausalDag({
-    hops: [
-      { hopId: 'h1', surface: 'http', record: rec('mut', { status: 200, method: 'POST', route: '/api/v1/grants', timestampMs: 1_000, origin: EDGE, json: { grant: 'grant-7f3a9c' }, body: '{"grant":"grant-7f3a9c"}', pathAndQuery: '/api/v1/grants' }) },
-      { hopId: 'h2', surface: 'http', record: rec('read', { status: 200, timestampMs: 1_200, origin: EDGE, pathAndQuery: '/api/v1/records/rec-1?grant=grant-7f3a9c', json: { ...RECORD_JSON, grant: 'grant-7f3a9c' } }) },
-    ],
-    edges: [{ kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h2', boundValue: 'grant-7f3a9c', ablationControl: rec('abl', { status: 403, timestampMs: 950, ...(ablOrigin ? { origin: ablOrigin } : {}) }) }],
-    terminalHopId: 'h2',
-  })
-  assert.equal(run(EDGE).satisfied, true, run(EDGE).reason)
-  assert.equal(run(IDP).reason, 'ablation_control_origin_mismatch')
-  assert.equal(run(undefined).reason, 'ablation_control_origin_asymmetric')
 })
 
 test('@kernel D2=B host-hydrated records carry the exchange origin and the pre-mutation ablation selector rejects cross-origin controls', () => {
@@ -497,17 +481,6 @@ test('@kernel R3-05 Neon Bug 1.2: HostFactLog.toImpactStep propagates origin and
 })
 
 // Bug 1.3's mixed-origin terminal hop is pinned on the live verdict path by the verifyHopTargetsAgainstExchanges test above.
-test('@kernel R3-05 Neon Bug 1.5: v8 primitives reject cross-origin readback/action/control', () => {
-  const oobRes = evaluateOobAndExecutionWitness({
-    kind: 'host_evaluated_expression', hostCanary: 'kovo-canary-99887766', expectedValue: '49',
-    trigger: { id: 't1', hostSignature: 'sig-trigger-1234', timestampMs: 1_000, status: 200, method: 'GET', route: '/eval', body: '49', origin: EDGE },
-    witness: { id: 't1', hostSignature: 'sig-trigger-1234', timestampMs: 1_000, status: 200, method: 'GET', route: '/eval', body: '49', origin: EDGE },
-    control: { id: 'c1', hostSignature: 'sig-control-1234', timestampMs: 900, status: 200, method: 'GET', route: '/eval', body: '0', origin: IDP },
-  })
-  assert.equal(oobRes.satisfied, false)
-  assert.equal(oobRes.reason, 'control_origin_mismatch')
-})
-
 test('@kernel R3-05 Neon Bugs 2.1 & 2.2: single-object public directory PATCH ({ slug, name, region, pendingEmail }) and top-level array listing without readback delta stay read-only', () => {
   const singleObj = { slug: 'quanta', name: 'Quanta Labs', region: 'eu', pendingEmail: 'ops@quanta.test' }
   const topArray = [{ id: 'usr-1', name: 'Ada', email: 'ada@quanta.test', role: 'viewer' }]

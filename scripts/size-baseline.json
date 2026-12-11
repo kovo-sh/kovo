@@ -9,7 +9,7 @@
     "src/server/oracle-invariants.ts": 5122,
     "src/server/proof-receipt.ts": 5320,
     "src/server/public-suffix-list.ts": 9049,
-    "src/server/v8-oracle-families.ts": 3658,
+    "src/server/v8-oracle-families.ts": 3359,
     "src/server/v8-oracle-hydrate.ts": 3803,
     "src/server/verify-claims.ts": 2835
   },

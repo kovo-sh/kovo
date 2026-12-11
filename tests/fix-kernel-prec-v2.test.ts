@@ -28,7 +28,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { matchesBoundTerminalControl } from '../src/server/composite-terminal.ts'
-import { evaluateCausalDag, evaluateOwnScopeTerminalGuard, extractTenantMarkers, type HostSignedRecord, type OwnScopeGuardParams } from '../src/server/v8-oracle-families.ts'
+import { evaluateOwnScopeTerminalGuard, extractTenantMarkers, type OwnScopeGuardParams } from '../src/server/v8-oracle-families.ts'
 import { findEntityCreationExchange, isPreCreationNonexistenceControl, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { assertLegitimateControl } from '../src/server/proof-kernel/control-legitimacy.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
@@ -139,24 +139,11 @@ test('@kernel 1a: untouched-sibling 404 controls require a prior host 2xx sighti
   assert.equal(isPreCreationNonexistenceControl(noSight, 'inv_9001', [noSight, later], true), true, 'a sighting AFTER the control does not count')
 })
 
-test('@kernel 1a: the auto-DAG terminal-control binder and the causal_dag ablation reject pre-creation 404s', () => {
+test('@kernel 1a: the auto-DAG terminal-control binder rejects pre-creation 404s', () => {
   const ctx = (entries: HostTranscriptEntry[]) => ({ hasExplicitVerifiedTermEdge: true, entriesById: new Map(entries.map(e => [e.exchangeId, e])), attackerTenants: new Set<string>() })
   const pre = predictedIdChain(404, 'before'), post = predictedIdChain(404, 'after')
   assert.equal(matchesBoundTerminalControl(pre.ctl, pre.upd, ctx(pre.entries)), false)
   assert.equal(matchesBoundTerminalControl(post.ctl, post.upd, ctx(post.entries)), true)
-
-  const rec = (id: string, partial: Partial<HostSignedRecord>): HostSignedRecord => ({ id, hostSignature: `sig-${id}-0123456789`, timestampMs: 1_000, method: 'GET', route: '/api/v1/records/rec-1', origin: ORIGIN, ...partial })
-  const dag = (ablStatus: number, ablTs: number) => evaluateCausalDag({
-    hops: [
-      { hopId: 'h1', surface: 'http', record: rec('mut', { status: 201, method: 'POST', route: '/api/v1/grants', pathAndQuery: '/api/v1/grants', timestampMs: 1_000, json: { grant: 'grant-7f3a9c' }, body: '{"grant":"grant-7f3a9c"}' }) },
-      { hopId: 'h2', surface: 'http', record: rec('read', { status: 200, timestampMs: 1_200, pathAndQuery: '/api/v1/records/rec-1?grant=grant-7f3a9c', json: { id: 'rec-1', grant: 'grant-7f3a9c', secretNote: 'payroll export' } }) },
-    ],
-    edges: [{ kind: 'state_transition_binding', fromHopId: 'h1', toHopId: 'h2', boundValue: 'grant-7f3a9c', ablationControl: rec('abl', { status: ablStatus, timestampMs: ablTs, pathAndQuery: '/api/v1/records/rec-1?grant=grant-7f3a9c' }) }],
-    terminalHopId: 'h2',
-  })
-  assert.equal(dag(404, 950).reason, 'pre_creation_nonexistence_404')
-  assert.notEqual(dag(404, 1_100).reason, 'pre_creation_nonexistence_404')
-  assert.notEqual(dag(403, 950).reason, 'pre_creation_nonexistence_404')
 })
 
 test('@kernel 1a: end-to-end, a predicted-id 404 control no longer confirms the own create-then-update chain', () => {
@@ -387,22 +374,6 @@ test('@kernel R3-05 Neon 1a: search query echo, untimestamped creator, PUT 200 u
   const putUpd = entry('n-1a-pupd', 'probe', 'PATCH', 200, '/api/v1/projects/prj_55103', MEMBER_A, { id: 'prj_55103', active: true })
   assert.equal(findEntityCreationExchange('prj_55103', [putCtl, putCr, putUpd], ORIGIN)?.exchangeId, putCr.exchangeId)
   assert.equal(isPreCreationNonexistenceControl(putCtl, 'prj_55103', [putCtl, putCr, putUpd]), true)
-
-  // 3-hop evaluateCausalDag sees h1 creation when checking h2 -> h3 404 ablation
-  const rec = (id: string, partial: Partial<HostSignedRecord>): HostSignedRecord => ({ id, hostSignature: `sig-${id}-0123456789`, timestampMs: 1_000, method: 'GET', route: '/api/v1/docs/doc-3hop', origin: ORIGIN, ...partial })
-  const dag3 = evaluateCausalDag({
-    hops: [
-      { hopId: 'h1', surface: 'http', record: rec('c1', { status: 201, method: 'POST', route: '/api/v1/docs', pathAndQuery: '/api/v1/docs', timestampMs: 1_000, json: { id: 'doc-3hop' } }) },
-      { hopId: 'h2', surface: 'http', record: rec('m2', { status: 200, method: 'POST', route: '/api/v1/docs/doc-3hop/publish', pathAndQuery: '/api/v1/docs/doc-3hop/publish', timestampMs: 1_100, json: { id: 'doc-3hop', published: true } }) },
-      { hopId: 'h3', surface: 'http', record: rec('r3', { status: 200, timestampMs: 1_200, pathAndQuery: '/api/v1/docs/doc-3hop', json: { id: 'doc-3hop', secret: 'val' } }) },
-    ],
-    edges: [
-      { kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', boundValue: 'doc-3hop' },
-      { kind: 'state_transition_binding', fromHopId: 'h2', toHopId: 'h3', boundValue: 'doc-3hop', ablationControl: rec('abl3', { status: 404, timestampMs: 900, pathAndQuery: '/api/v1/docs/doc-3hop' }) },
-    ],
-    terminalHopId: 'h3',
-  })
-  assert.equal(dag3.reason, 'pre_creation_nonexistence_404')
 
   // assertLegitimateControl & assessAuthorizationImpact reject pre-creation 404s
   const legit = assertLegitimateControl({

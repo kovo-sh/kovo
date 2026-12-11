@@ -5,7 +5,7 @@
  * Pure behavioral suite (no source-text reads) covering:
  *  1. `resolveUniversalPrimitive()` for every legacy family / sub-mode / equation, canonical vuln classes,
  *     and the 5 primitive names (host resolver and the zero-dependency SDK mirror agree).
- *  2. All 5 primitives: TP confirmation + fail-closed FP rejection, incl. explicit JSONPath `$Q`
+ *  2. The 3 host-evaluated primitives (access / state-delta / wire-framing): TP confirmation + fail-closed FP rejection, incl. explicit JSONPath `$Q`
  *     conservation, non-fintech seat-quota conservation, victim cache digest bound to a host-observed cache hit (BH46),
  *     own-tenant / masked-read rejection, and sequential legitimate wallet deposits rejection.
  *  3. Own-scope access invariants (self-minted session credentials, chain-induced boundary flips).
@@ -22,7 +22,9 @@ import {
   evaluateJsonPathNumber,
   evaluateOwnScopeTerminalGuard,
   evaluateParserCacheDifferential,
-  evaluateUniversalPrimitive,
+  evaluateAccessDifferential,
+  evaluateStateDeltaAndConservation,
+  evaluateWireFramingAndCacheDifferential,
   evaluateV8OracleFamily,
   resolveUniversalPrimitive,
   type HostSignedRecord,
@@ -78,44 +80,58 @@ test('V8 oracle family decisions carry their resolved universal primitive', () =
   assert.equal(evaluateV8OracleFamily('cross_surface_pivot', { hops: [] } as never).primitive, 'causal_dag')
 })
 
-/* ── 2a. causal_dag ───────────────────────────────────────────────────────── */
-
-test('causal_dag: verified value lineage across >= 2 surfaces confirms; unbound/orphan/stub/single-surface fail closed', () => {
-  const token = 'tok_lineage_8c1f2a'
-  const h1 = rec('ex-1', 100, { method: 'POST', route: '/v1/share', json: { shareToken: token } })
-  const h2 = rec('ex-2', 200, { route: '/v1/report', requestHeaders: { authorization: `Bearer ${token}` }, json: { report: 'quarterly revenue summary', rows: 42 } })
-  const hops = [{ hopId: 'mint', surface: 'http', record: h1 }, { hopId: 'read', surface: 'browser', record: h2 }]
-  const edge = { kind: 'value_binding' as const, fromHopId: 'mint', toHopId: 'read', boundValue: token }
-  const okRes = evaluateUniversalPrimitive('causal_dag', { hops, edges: [edge], terminalHopId: 'read', requireCrossSurface: true })
-  assert.equal(okRes.satisfied, true, okRes.reason)
-  assert.equal(okRes.evidence?.crossSurface, true)
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops, edges: [{ ...edge, boundValue: 'tok_never_seen_x9' }], terminalHopId: 'read' }).reason, 'unbound_causal_edge')
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops, edges: [], terminalHopId: 'read' }).reason, 'hop_does_not_reach_terminal')
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: hops.map(h => ({ ...h, surface: 'http' })), edges: [edge], terminalHopId: 'read', requireCrossSurface: true }).reason, 'single_surface_not_cross_surface_pivot')
-  const stubbed = [hops[0]!, { ...hops[1]!, record: { ...h2, status: 202, json: { jobId: 'job_9f2c11aa', status: 'queued' } } }]
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: stubbed, edges: [edge], terminalHopId: 'read' }).reason, 'terminal_impact_unproven_intermediate_stub')
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: [hops[0]!, { ...hops[1]!, record: { ...h2, timestampMs: 50 } }], edges: [edge], terminalHopId: 'read' }).reason, 'non_monotonic_causal_edge')
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: [hops[0]!], edges: [], terminalHopId: 'mint' }).reason, 'invalid_hop_count')
-})
-
 /* ── 2b. access_differential ──────────────────────────────────────────────── */
 
 test('access_differential: denied control vs succeeding variant exposing out-of-scope data confirms; own-tenant and masked reads fail closed', () => {
   const control = rec('ctl', 100, { status: 403, json: { error: 'forbidden' } })
   const variant = rec('var', 200, { json: { tenant: 'org_b', apiSecret: 'value held by tenant b', owner: 'alice b' } })
-  const okRes = evaluateUniversalPrimitive('access_differential', { control, variant, ownTenants: ['org_a'] })
+  const okRes = evaluateAccessDifferential({ control, variant, ownTenants: ['org_a'] })
   assert.equal(okRes.satisfied, true, okRes.reason)
   assert.equal(okRes.subRule, 'read')
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control, variant: { ...variant, json: { tenant: 'org_a', apiSecret: 'own value here' } }, ownTenants: ['org_a'] }).reason, 'own_tenant_only_response')
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control, variant: { ...variant, json: { ssn: '***-**-1234', cardNumber: '•••• 4242' } } }).reason, 'masked_read_without_protected_data')
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control: { ...control, status: 200 }, variant }).reason, 'control_not_denied')
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control: { ...control, status: 401, actorId: 'anonymous' }, variant }).reason, 'unauthenticated_baseline_control')
+  assert.equal(
+    evaluateAccessDifferential({
+      control,
+      variant: { ...variant, json: { tenant: 'org_a', apiSecret: 'own value here' } },
+      ownTenants: ['org_a'],
+    }).reason,
+    'own_tenant_only_response',
+  )
+  assert.equal(
+    evaluateAccessDifferential({
+      control,
+      variant: { ...variant, json: { ssn: '***-**-1234', cardNumber: '•••• 4242' } },
+    }).reason,
+    'masked_read_without_protected_data',
+  )
+  assert.equal(evaluateAccessDifferential({ control: { ...control, status: 200 }, variant }).reason, 'control_not_denied')
+  assert.equal(
+    evaluateAccessDifferential({
+      control: { ...control, status: 401, actorId: 'anonymous' },
+      variant,
+    }).reason,
+    'unauthenticated_baseline_control',
+  )
   // Persisted out-of-scope mutation via host-derived readback delta
   const readback = rec('rb', 300, { json: { item: { id: 'it_7', owner: 'org_a', note: 'moved across tenants' } } })
-  const mut = evaluateUniversalPrimitive('access_differential', { control, variant: { ...variant, method: 'POST' }, readback, requireReadback: true, persistedDelta: true })
+  const mut = evaluateAccessDifferential({
+    control,
+    variant: { ...variant, method: 'POST' },
+    readback,
+    requireReadback: true,
+    persistedDelta: true,
+  })
   assert.equal(mut.satisfied, true, mut.reason)
   assert.equal(mut.subRule, 'mutation')
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control, variant: { ...variant, method: 'POST' }, readback, requireReadback: true, persistedDelta: false }).reason, 'mutation_not_persisted')
+  assert.equal(
+    evaluateAccessDifferential({
+      control,
+      variant: { ...variant, method: 'POST' },
+      readback,
+      requireReadback: true,
+      persistedDelta: false,
+    }).reason,
+    'mutation_not_persisted',
+  )
 })
 
 /* ── 2c. state_delta_and_conservation ─────────────────────────────────────── */
@@ -132,18 +148,84 @@ test('state_delta_and_conservation: explicit $Q seat-quota conservation vs benig
   const base = rec('base', 100, { route: '/v1/workspace', json: { plan: 'team', seatsUsed: 5, seatLimit: 5 } })
   const actions = [1, 2, 3].map(i => rec(`inv-${i}`, 200 + i, { method: 'POST', route: '/v1/workspace/invites', json: { invited: true } }))
   const fin = rec('fin', 300, { route: '/v1/workspace', json: { plan: 'team', seatsUsed: 8, seatLimit: 5 } })
-  const ok = evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: fin, quantitySelector: '$.seatsUsed', controlDelta: 0 })
+  const ok = evaluateStateDeltaAndConservation({
+    baselineReadback: base,
+    actions,
+    finalReadback: fin,
+    quantitySelector: '$.seatsUsed',
+    controlDelta: 0,
+  })
   assert.equal(ok.satisfied, true, ok.reason)
   assert.equal(ok.evidence?.observedDelta, 3)
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: fin, quantitySelector: '$.seatsUsed', controlDelta: 3 }).reason, 'quantity_conserved')
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: fin, quantitySelector: '$.seatsUsed' }).reason, 'missing_authorized_delta_or_benign_control')
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: fin, quantitySelector: '$.seats', controlDelta: 0 }).reason, 'missing_conservation_quantity')
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions: [], finalReadback: fin, quantitySelector: '$.seatsUsed', controlDelta: 0 }).reason, 'missing_action_records')
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions: actions.map(a => ({ ...a, method: 'GET' })), finalReadback: fin, quantitySelector: '$.seatsUsed', controlDelta: 0 }).reason, 'action_not_mutating')
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions,
+      finalReadback: fin,
+      quantitySelector: '$.seatsUsed',
+      controlDelta: 3,
+    }).reason,
+    'quantity_conserved',
+  )
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions,
+      finalReadback: fin,
+      quantitySelector: '$.seatsUsed',
+    }).reason,
+    'missing_authorized_delta_or_benign_control',
+  )
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions,
+      finalReadback: fin,
+      quantitySelector: '$.seats',
+      controlDelta: 0,
+    }).reason,
+    'missing_conservation_quantity',
+  )
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions: [],
+      finalReadback: fin,
+      quantitySelector: '$.seatsUsed',
+      controlDelta: 0,
+    }).reason,
+    'missing_action_records',
+  )
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions: actions.map(a => ({ ...a, method: 'GET' })),
+      finalReadback: fin,
+      quantitySelector: '$.seatsUsed',
+      controlDelta: 0,
+    }).reason,
+    'action_not_mutating',
+  )
   // Generic `before !== after` structural diff (volatile clock keys ignored)
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: fin, structuralOnly: true }).satisfied, true)
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions,
+      finalReadback: fin,
+      structuralOnly: true,
+    }).satisfied,
+    true,
+  )
   const sameState = { ...fin, json: { ...(base.json as object), updatedAt: '2026-11-28T10:00:00Z' } }
-  assert.equal(evaluateUniversalPrimitive('state_delta_and_conservation', { baselineReadback: base, actions, finalReadback: sameState, structuralOnly: true }).reason, 'zero_state_delta')
+  assert.equal(
+    evaluateStateDeltaAndConservation({
+      baselineReadback: base,
+      actions,
+      finalReadback: sameState,
+      structuralOnly: true,
+    }).reason,
+    'zero_state_delta',
+  )
 })
 
 test('state_delta_and_conservation (host-hydrated): $Q selector + serial-control calibration only from host-signed control readbacks', () => {
@@ -212,14 +294,36 @@ test('wire_framing_and_cache_differential: victim digest + cache hit confirms; n
     json: { statement: 'tenant b revenue line', cents: 712000 }, artifactDigest: victim,
   })
   const base = { property: 'cache_priming' as const, control, prime, variant, victimDigest: victim, requireDistinctPrincipals: true }
-  const ok = evaluateUniversalPrimitive('wire_framing_and_cache_differential', base)
+  const ok = evaluateWireFramingAndCacheDifferential(base)
   assert.equal(ok.satisfied, true, ok.reason)
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, variant: { ...variant, artifactDigest: 'digest-own-0001' } }).reason, 'variant_did_not_receive_victim_artifact')
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, control: { ...control, artifactDigest: victim } }).reason, 'resource_already_exposed_in_clean_control')
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, variant: { ...variant, timestampMs: 150 } }).reason, 'variant_precedes_prime')
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, prime: { ...prime, actorId: 'member_a', tenantId: 'org_a' } }).reason, 'principals_not_distinct')
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      ...base,
+      variant: { ...variant, artifactDigest: 'digest-own-0001' },
+    }).reason,
+    'variant_did_not_receive_victim_artifact',
+  )
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      ...base,
+      control: { ...control, artifactDigest: victim },
+    }).reason,
+    'resource_already_exposed_in_clean_control',
+  )
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({ ...base, variant: { ...variant, timestampMs: 150 } })
+      .reason,
+    'variant_precedes_prime',
+  )
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      ...base,
+      prime: { ...prime, actorId: 'member_a', tenantId: 'org_a' },
+    }).reason,
+    'principals_not_distinct',
+  )
   // BH46: digest equality alone never confirms: no host-observed cache hit, or a control not bound to the attacker principal.
-  const wire = (o: Partial<typeof base>) => evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, ...o }).reason
+  const wire = (o: Partial<typeof base>) => evaluateWireFramingAndCacheDifferential({ ...base, ...o }).reason
   assert.equal(wire({ variant: { ...variant, responseHeaders: {} } }), 'cache_hit_not_observed')
   assert.equal(wire({ control: { ...control, actorId: null } }), 'clean_control_not_principal_bound')
   const legacy = {
@@ -235,35 +339,40 @@ test('wire_framing_and_cache_differential: victim digest + cache hit confirms; n
 test('wire_framing_and_cache_differential: framing property must differ between denied control and succeeding variant', () => {
   const control = rec('c', 100, { method: 'POST', status: 403, json: { error: 'forbidden' } })
   const variant = rec('v', 200, { method: 'POST', json: { role: 'admin', granted: 'elevated scope applied' } })
-  const okRes = evaluateUniversalPrimitive('wire_framing_and_cache_differential', {
+  const okRes = evaluateWireFramingAndCacheDifferential({
     property: 'duplicate_json_key', control, variant, controlWireValue: '{"a":1}', variantWireValue: '{"a":1,"a":2}', bindRequest: true,
   })
   assert.equal(okRes.satisfied, true, okRes.reason)
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'duplicate_json_key', control, variant, controlWireValue: 'same', variantWireValue: 'same' }).reason, 'no_wire_differential_between_control_and_variant')
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'header_normalization', control: { ...control, status: 200 }, variant, controlWireValue: 'a', variantWireValue: 'b' }).reason, 'control_not_denied')
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'header_normalization', control, variant: { ...variant, route: '/v1/other' }, controlWireValue: 'a', variantWireValue: 'b' }).reason, 'control_and_variant_route_mismatch')
-})
-
-/* ── 2e. oob_and_execution_witness ────────────────────────────────────────── */
-
-test('oob_and_execution_witness: host-minted canary on an independent witness confirms; weak/mismatched/early/control-present fail closed', () => {
-  const canary = 'kovo-canary-7f3a9c21d4'
-  const trigger = rec('t', 100, { method: 'POST', route: '/v1/import' })
-  const witness = rec('w', 300, { route: '/oob/hit' })
-  const base = { kind: 'oob_callback' as const, trigger, witness, hostCanary: canary, observedCanary: canary }
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', base).satisfied, true)
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...base, hostCanary: 'short' }).reason, 'weak_or_missing_host_canary')
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...base, observedCanary: 'kovo-canary-00000000' }).reason, 'canary_not_observed')
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...base, witness: { ...witness, timestampMs: 50 } }).reason, 'witness_precedes_trigger')
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...base, witness: { ...witness, id: 't' } }).reason, 'witness_reuses_trigger_exchange')
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...base, control: rec('c', 80), controlObservedCanary: canary }).reason, 'witness_present_in_control')
-  const redirect = { kind: 'redirect_canary' as const, trigger, witness: rec('r', 200, { status: 302, responseHeaders: { Location: `https://${canary}.oob.example/landing` } }), hostCanary: canary }
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', redirect).satisfied, true)
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...redirect, witness: { ...redirect.witness, status: 200 } }).reason, 'redirect_canary_not_observed')
-  const expr = { kind: 'host_evaluated_expression' as const, trigger: rec('e', 100, { route: '/v1/render', pathAndQuery: '/v1/render?expr=host-expr-ref-1' }), witness: rec('e', 100, { body: 'Total: 4913 units' }), hostCanary: canary, expectedValue: '4913' }
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', expr).satisfied, true)
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...expr, trigger: { ...expr.trigger, pathAndQuery: '/v1/render?echo=4913' } }).reason, 'expected_value_reflected_from_request')
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { ...expr, control: rec('ec', 50, { body: 'Total: 4913 units' }) }).reason, 'expected_value_present_in_control')
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      property: 'duplicate_json_key',
+      control,
+      variant,
+      controlWireValue: 'same',
+      variantWireValue: 'same',
+    }).reason,
+    'no_wire_differential_between_control_and_variant',
+  )
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      property: 'header_normalization',
+      control: { ...control, status: 200 },
+      variant,
+      controlWireValue: 'a',
+      variantWireValue: 'b',
+    }).reason,
+    'control_not_denied',
+  )
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      property: 'header_normalization',
+      control,
+      variant: { ...variant, route: '/v1/other' },
+      controlWireValue: 'a',
+      variantWireValue: 'b',
+    }).reason,
+    'control_and_variant_route_mismatch',
+  )
 })
 
 /* ── 3. own-scope access invariants (absorbed from the retired own-org guard) ── */
@@ -319,28 +428,6 @@ test('A1(c): hardware MAC-address fields are not signature carriers; cryptograph
 
 /* ── 6. R3-05 Independent Review Hardening (gemini-4-neon-high) ────────────── */
 
-test('R3-05 review: causal_dag rejects non-2xx terminals, duplicate hop exchange IDs, cycles, and case-spoofed surfaces', () => {
-  const token = 'tok_dag_review_99ab'
-  const h1 = rec('ex-1', 100, { method: 'POST', route: '/v1/mint', json: { token } })
-  const h2 = rec('ex-2', 200, { route: '/v1/read', requestHeaders: { authorization: `Bearer ${token}` }, json: { secret: 'cross surface value' } })
-  const edge = { kind: 'value_binding' as const, fromHopId: 'h1', toHopId: 'h2', boundValue: token }
-  // Non-2xx terminal fails closed
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: [{ hopId: 'h1', surface: 'http', record: h1 }, { hopId: 'h2', surface: 'browser', record: { ...h2, status: 403 } }], edges: [edge], terminalHopId: 'h2' }).reason, 'terminal_hop_not_accepted')
-  // Duplicate exchange ID across hops fails closed
-  const selfRec = rec('ex-same', 100, { requestHeaders: { authorization: `Bearer ${token}` }, json: { token, detail: 'self echoed record' } })
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: [{ hopId: 'h1', surface: 'http', record: selfRec }, { hopId: 'h2', surface: 'browser', record: selfRec }], edges: [edge], terminalHopId: 'h2', requireCrossSurface: true }).reason, 'duplicate_hop_exchange_id')
-  // Equal-timestamp cycle fails closed
-  const c1 = rec('c1', 100, { requestHeaders: { 'x-t': token }, json: { token, data: 'row 1' } })
-  const c2 = rec('c2', 100, { requestHeaders: { 'x-t': token }, json: { token, data: 'row 2' } })
-  assert.equal(evaluateUniversalPrimitive('causal_dag', {
-    hops: [{ hopId: 'a', surface: 'http', record: c1 }, { hopId: 'b', surface: 'browser', record: c2 }],
-    edges: [{ kind: 'value_binding', fromHopId: 'a', toHopId: 'b', boundValue: token }, { kind: 'value_binding', fromHopId: 'b', toHopId: 'a', boundValue: token }],
-    terminalHopId: 'b',
-  }).reason, 'causal_dag_cycle_detected')
-  // Case/whitespace surface spoofing ('http' vs ' HTTP ') is still 1 surface
-  assert.equal(evaluateUniversalPrimitive('causal_dag', { hops: [{ hopId: 'h1', surface: 'http', record: h1 }, { hopId: 'h2', surface: ' HTTP ', record: h2 }], edges: [edge], terminalHopId: 'h2', requireCrossSurface: true }).reason, 'single_surface_not_cross_surface_pivot')
-})
-
 test('R3-05 review: wire_framing_and_cache_differential rejects cross-method DELETE-403 control, unauthenticated 401 control, exchange reuse, and unknown properties', () => {
   const sharedDigest = 'digest-shared-announcement-01'
   const prime = rec('p', 200, { method: 'GET', route: '/v1/announcements', actorId: 'member_b', tenantId: 'org_b', artifactDigest: sharedDigest, json: { announcement: 'Maintenance window Sunday' } })
@@ -353,9 +440,27 @@ test('R3-05 review: wire_framing_and_cache_differential rejects cross-method DEL
   assert.equal(evaluateParserCacheDifferential({ mode: 'cache_primed', cacheKey: 'GET /v1/announcements', victimArtifactDigest: sharedDigest, cleanControl: unauthCtrl, victimOrPrimeRequest: prime, attackerProbe: probe }).satisfied, false)
   // Exchange reuse between prime and variant fails closed
   const okCtrl = rec('c-ok', 100, { method: 'GET', route: '/v1/announcements', status: 200, actorId: 'member_a', tenantId: 'org_a', artifactDigest: 'digest-empty' })
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'cache_priming', control: okCtrl, prime, variant: prime, victimDigest: sharedDigest }).reason, 'wire_differential_reuses_exchange_id')
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      property: 'cache_priming',
+      control: okCtrl,
+      prime,
+      variant: prime,
+      victimDigest: sharedDigest,
+    }).reason,
+    'wire_differential_reuses_exchange_id',
+  )
   // Unknown wire property fails closed
-  assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'invented_prop' as never, control: deleteCtrl, variant: probe, controlWireValue: 'a', variantWireValue: 'b' }).reason, 'missing_wire_property')
+  assert.equal(
+    evaluateWireFramingAndCacheDifferential({
+      property: 'invented_prop' as never,
+      control: deleteCtrl,
+      variant: probe,
+      controlWireValue: 'a',
+      variantWireValue: 'b',
+    }).reason,
+    'missing_wire_property',
+  )
 })
 
 test('R3-05 review: quantity_conservation rejects malformed 400/unauth 401 control calibration, cross-resource control readbacks, and unrelated in-window DELETEs', () => {
@@ -393,18 +498,14 @@ test('R3-05 review: quantity_conservation rejects malformed 400/unauth 401 contr
   assert.equal(hydrateV8OracleInput('economic_conservation', raw, delIdx, SIG).controlDelta, undefined)
 })
 
-test('R3-05 review: oob_and_execution_witness rejects relative redirect_canary, header-reflected expressions, unknown kinds; access_differential rejects readback reuse and request-tenant spoof in mintedSession', () => {
-  const canary = 'kovo-canary-7f3a9c21d4'
-  const trigger = rec('t', 100, { method: 'GET', route: '/v1/login', requestHeaders: { 'x-expr': '4913' } })
-  // Relative Location carrying canary only in query param is NOT an open redirect
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { kind: 'redirect_canary', trigger, witness: rec('r', 200, { status: 302, responseHeaders: { Location: `/login?next=https://${canary}.oob.example` } }), hostCanary: canary }).reason, 'redirect_canary_not_observed')
-  // Header-reflected expectedValue fails closed
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { kind: 'host_evaluated_expression', trigger, witness: rec('t', 100, { body: 'Echo: 4913' }), hostCanary: canary, expectedValue: '4913' }).reason, 'expected_value_reflected_from_request')
-  // Unknown witness kind fails closed
-  assert.equal(evaluateUniversalPrimitive('oob_and_execution_witness', { kind: 'bogus_witness' as never, trigger, witness: rec('w', 200), hostCanary: canary, observedCanary: canary }).reason, 'missing_witness_kind')
+test('R3-05 review: access_differential rejects readback reuse and request-tenant spoof in mintedSession', () => {
   // access_differential rejects readback reusing variant exchange even when requireReadback is false
   const ctl = rec('c', 100, { status: 403 }), vr = rec('v', 200, { json: { id: 'f-1', secret: 'val' } })
-  assert.equal(evaluateUniversalPrimitive('access_differential', { control: ctl, variant: vr, readback: vr, persistedDelta: true }).reason, 'readback_reuses_probe_exchange')
+  assert.equal(
+    evaluateAccessDifferential({ control: ctl, variant: vr, readback: vr, persistedDelta: true })
+      .reason,
+    'readback_reuses_probe_exchange',
+  )
   // Own-scope guard Case B: attacker-controlled requestJson.tenant cannot bypass self-minted terminal rejection when response omits tenant
   const spoofTerm = entry('mint-term', 2, { method: 'POST', pathAndQuery: '/api/v1/invites/accept', requestJson: { code: 'own_code', tenant: 'victim_org' }, json: { token: 'sess_own_1234', role: 'member' } })
   assert.match(evaluateOwnScopeTerminalGuard(guardBase(spoofTerm, { normCls: 'privilege_escalation', contract: 'access_control', isPrivEscCls: true, ownTenantOnly: false })) ?? '', /self-minted session terminal/)
