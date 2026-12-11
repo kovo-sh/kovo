@@ -238,7 +238,7 @@ describe('socket.io codec: fail-closed response classification', () => {
       assert.equal(d.outcome, 'denied', body)
       assert.equal(d.hasSubstantiveData, false)
     }
-    assert.equal(reply('40', '44{"message":"Unauthorized"}').denialReason, 'message')
+    assert.equal(reply('40', '44{"message":"Unauthorized"}').denialReason, 'message:UNAUTHORIZED')
   })
 
   test('error ACKs, error envelopes and reserved error events are never ok', () => {

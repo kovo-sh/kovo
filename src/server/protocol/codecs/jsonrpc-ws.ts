@@ -21,7 +21,8 @@ import {
   assignArgs,
   classifyErrorEnvelope,
   classifyErrorObject,
-  classifyErrorText,
+  codeOutcomeOfSegments,
+  GENERIC_FAILURE_TOKEN_RE,
   headerCI,
   isAuthRedirect,
   isRecord,
@@ -41,8 +42,6 @@ const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -32700])
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
-const WS_ERROR_TYPE_RE =
-  /(?:^|[._:-])(?:error|err|fail(?:ed|ure)?|denied|unauthori[sz]ed|forbidden|reject(?:ed)?)$/i
 /** Socket.IO v4 EVENT packet: Engine.IO `4` + Socket.IO `2`, optional `/namespace,` and ack id, then a JSON array. */
 const SOCKET_IO_EVENT_RE = /^42(?:(\/[^,[]{0,64}),)?\d{0,16}(\[[\s\S]*\])$/
 const OVERFLOW_MARKER = '+overflow'
@@ -473,15 +472,14 @@ function decodeWsReplyFrames(frames: readonly unknown[], payload: unknown): Code
 function decodeWsReplyFrame(frame: unknown): CodecResponseDecode {
   if (!isRecord(frame)) return { outcome: 'error', hasSubstantiveData: false }
   const type = frameType(frame) ?? ''
-  const snakeType = camelToSnake(type)
+  // A frame type spelling an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) or a generic failure token
+  // is an error frame; the denial kind is read off the code table, never an English rewrite of the type.
+  const typeOutcome = codeOutcomeOfSegments(type)
   const errLike =
-    WS_ERROR_TYPE_RE.test(snakeType) ||
+    typeOutcome === 'denied' ||
+    GENERIC_FAILURE_TOKEN_RE.test(camelToSnake(type)) ||
     (frame.error !== undefined && frame.error !== null && frame.error !== false)
   if (errLike) {
-    const typeOutcome =
-      classifyErrorText(snakeType.replace(/[._:-]+/g, ' ')) ??
-      classifyErrorObject({ code: type })?.outcome ??
-      null
     const errSrc = frame.error ?? frame.payload ?? frame
     const errHit = Array.isArray(errSrc) ? worstErrorHit(errSrc) : classifyErrorObject(errSrc)
     const hit =

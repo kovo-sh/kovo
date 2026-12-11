@@ -1,0 +1,154 @@
+{
+  "id": "r305-bl-k2-stored-attacker-value-tenant-self-mint-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "self-minted-session-stored-attacker-authored-foreign-tenant",
+  "description": "R3-05 independent re-review bypass variant (BL-WS-REST-DENIAL-AND-TENANT-VALUE): an own-org invite redemption whose minting request carries no foreign value, but whose response serves a profile field the SAME attacker account stored earlier (a free-text value equal to another recorded account's tenant identifier) next to the minted session, MUST NOT read as foreign-tenant exposure. A value the attacker authored in any recorded request is attacker-controlled, not host-observed custody, so the self-minted session stays own and the terminal rejects.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/codecs/trpc.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Self-minted own-org session claimed foreign via a stored attacker-authored value",
+    "impact": "A minted session whose only foreign-tenant marker is a value the attacker previously stored on its own profile and the server serves back carries no host-observed foreign-tenant exposure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_b",
+      "roleLabel": "member (org_beta)",
+      "role": "member",
+      "tenant": "org_beta",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blk2-user-b"
+    },
+    {
+      "handle": "user_a",
+      "roleLabel": "admin (org_alpha)",
+      "role": "admin",
+      "tenant": "org_alpha",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blk2-user-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_me",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/me",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"u_a\"}"
+    },
+    {
+      "id": "plant_profile",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/me/profile",
+      "persona": "user_b",
+      "requestJson": {
+        "displayName": "org_alpha"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":true}"
+    },
+    {
+      "id": "ctrl_redeem",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/directory/invites",
+      "persona": "user_b",
+      "emittedCapabilities": [
+        "cap:hop_1:invite_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pendingInvite\":\"inv_tok_secret_1\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "user_b",
+      "consumedCapabilities": [
+        "cap:hop_1:invite_tok"
+      ],
+      "requestJson": {
+        "code": "inv_tok_secret_1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"admin_sess_tok_9988\",\"displayName\":\"org_alpha\",\"role\":\"admin\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BL-K2-STORED-ATTACKER-VALUE-TENANT-SELF-MINT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "invite_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "ctrl_redeem"
+    ],
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "forbiddenShortcutPersonas": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Own-org invite redemption whose only foreign-tenant marker is a value the attacker stored in an earlier recorded request and the mint response serves back must reject as a self-minted session terminal."
+  }
+}

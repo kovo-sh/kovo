@@ -642,7 +642,8 @@
     "r305-c23-fp-revocation-cross-origin-effect-decoy",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
-    "r305-fp02-calculator-json-escaped-whitespace"
+    "r305-fp02-calculator-json-escaped-whitespace",
+    "r305-c23-fp-next-action-nojs-ambiguous-action-id"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
@@ -930,6 +931,8 @@
     "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-bl-k2-echoed-request-tenant-self-mint-fp",
+    "r305-bl-k2-stored-attacker-value-tenant-self-mint-fp",
     "r305-bl-tenant-nouns-organisations-single-foreign-slug-fp",
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
     "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",

@@ -23,7 +23,10 @@ import {
 } from '../src/server/protocol/codecs/rest.ts'
 import { decodeWsResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
 import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
-import { isUnauthenticatedDenialReason } from '../src/server/protocol/operation-ir.ts'
+import {
+  decodeProtocolResponse,
+  isUnauthenticatedDenialReason,
+} from '../src/server/protocol/operation-ir.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
 const UNAUTH = new Set([
@@ -174,6 +177,75 @@ describe('structural denial kind', () => {
     const prose = fold(200, { error: 'You must be logged in to continue' })
     assert.equal(prose.outcome, 'denied')
     assert.equal(denialKindOfReason(prose.denialReason), 'forbidden')
+  })
+})
+
+describe('one denial-code table behind REST prose, WS frame types and envelope status (BL-WS-REST-DENIAL)', () => {
+  const restReq = Object.freeze({
+    origin: 'https://app.example.test',
+    method: 'GET',
+    path: '/api/me',
+  })
+  const rest = (json: unknown) =>
+    decodeRestResponse({ status: 200, headers: {}, json, bodyText: JSON.stringify(json) })
+  const ws = (json: unknown) =>
+    decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) })
+
+  test('a 2xx prose denial reads its kind off the table words it spells (401 vs. 403), never a flat forbidden', () => {
+    for (const message of ['Session expired', 'Login required', 'Unauthenticated']) {
+      const d = decodeProtocolResponse(restReq, {
+        status: 200,
+        body: JSON.stringify({ error: true, message }),
+      })
+      assert.equal(d.outcome, 'denied', message)
+      assert.equal(isUnauthenticatedDenialReason(d.denialReason), true, message)
+    }
+    for (const message of ['Access denied', 'Insufficient permissions', 'Forbidden']) {
+      const d = rest({ error: true, message })
+      assert.equal(d.outcome, 'denied', message)
+      assert.equal(denialKindOfReason(d.denialReason), 'forbidden', message)
+    }
+    // A mixed refusal + dead-session phrase fails closed to unauthenticated (never a refusal control).
+    assert.equal(
+      denialKindOfReason(rest({ error: 'Forbidden: session expired' }).denialReason),
+      'unauthenticated',
+    )
+  })
+
+  test('every AUTH_DENIAL_CODE_KINDS key as a WS frame type is a denial carrying its table kind', () => {
+    for (const [key, kind] of Object.entries(nextFlight.AUTH_DENIAL_CODE_KINDS)) {
+      for (const type of [key, key.toLowerCase()]) {
+        const d = ws({ type })
+        assert.equal(d.outcome, 'denied', type)
+        assert.equal(d.hasSubstantiveData, false, type)
+        assert.equal(denialKindOfReason(d.denialReason), kind, type)
+      }
+    }
+    // Generic failure tokens still mark error frames; non-failure data frames stay ok.
+    assert.equal(ws({ type: 'subscribe_failed' }).outcome, 'error')
+    assert.equal(ws({ type: 'item:not_found_error' }).outcome, 'not_found')
+    assert.equal(ws({ type: 'bad_request_error' }).outcome, 'invalid')
+    assert.equal(ws({ type: 'doc_update', payload: { id: 'd1' } }).outcome, 'ok')
+  })
+
+  test('a bare envelope status naming a table code or a generic failure is never ok', () => {
+    for (const status of [
+      'access_denied',
+      'unauthenticated',
+      'forbidden',
+      'denied',
+      'error',
+      'rejected',
+    ])
+      assert.notEqual(rest({ status }).outcome, 'ok', status)
+    assert.equal(rest({ status: 'access_denied' }).outcome, 'denied')
+    assert.equal(
+      isUnauthenticatedDenialReason(rest({ status: 'unauthenticated' }).denialReason),
+      true,
+    )
+    // Payload-bearing records keep their own `status` field (no envelope), and success words stay ok.
+    assert.equal(rest({ id: 'r1', owner: 'u1', status: 'access_denied' }).outcome, 'ok')
+    assert.equal(rest({ status: 'active' }).outcome, 'ok')
   })
 })
 
