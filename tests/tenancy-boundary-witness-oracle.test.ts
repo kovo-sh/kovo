@@ -247,7 +247,8 @@ test('evaluateBoundaryWitness: ordered P -> E2 -> E1, baseline mode skips E2, an
   const probeFact = graph.exchangesById.get(oracleFactId(input.probeExchange))!
   const w = {
     graph, mode: 'read' as const, isBaseline: false, attackerTenant: 'tenant-b', victimCanary: input.victimCanary,
-    victimId: 'note_7Kq2xV9mPz4R', anchor: input.victimSetupExchange!, probe: input.probeExchange, probeFact,
+    victimId: 'note_7Kq2xV9mPz4R', targetIds: ['note_7Kq2xV9mPz4R'],
+    anchor: input.victimSetupExchange!, probe: input.probeExchange, probeFact,
     exchanges: all, anon: input.anonExchanges!,
   }
   assert.deepEqual(evaluateBoundaryWitness(w), { ok: false, code: 'attacker_already_entitled', exchangeId: 'attacker_list' })

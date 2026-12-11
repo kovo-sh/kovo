@@ -19,6 +19,7 @@ import {
   oracleFactId,
   requestContainsLiteral,
   safeSerialize,
+  sameConcreteObject,
   sameConcreteTarget,
 } from './tenancy-visibility.ts'
 
@@ -33,6 +34,8 @@ export interface BoundaryWitnessInput {
   readonly attackerTenant: string
   readonly victimCanary: string
   readonly victimId: string
+  /** BH58: probed object ids (victim, delete-mode parent FK) a same-object control must address. */
+  readonly targetIds: readonly string[]
   readonly anchor: TenancyCanaryExchange
   readonly probe: TenancyCanaryExchange
   readonly probeFact: FactExchange
@@ -91,7 +94,7 @@ function attackerEntitledExchange(w: BoundaryWitnessInput): string | null {
 }
 /** E1: denied, leak-free same-object anon replay. */
 function sameObjectAnonControl(w: BoundaryWitnessInput): string | null {
-  const { graph, anchor, probe, probeFact: pf, victimCanary, mode, isBaseline } = w
+  const { graph, anchor, probe, probeFact: pf, victimCanary, targetIds, mode, isBaseline } = w
   for (const anon of w.anon) {
     const ak = oracleFactId(anon)
     if (ak === pf.exchangeId || !isAnonExchange(anon)) continue
@@ -109,7 +112,11 @@ function sameObjectAnonControl(w: BoundaryWitnessInput): string | null {
       continue
     const af = graph.exchangesById.get(ak)
     // C-BIND-2D: bound to the probe's operation on the probe's origin (operationKey excludes origin).
-    if (!af || !sameConcreteTarget(af, pf) || !bindEvidence([operationRequirement(pf, af)]).bound)
+    if (
+      !af ||
+      !sameConcreteObject(af, pf, targetIds) ||
+      !bindEvidence([operationRequirement(pf, af)]).bound
+    )
       continue
     if (af.transport === 'graphql' && gqlPartialSurvivingData(af.responseJson) !== null) continue
     const denied = isBaseline

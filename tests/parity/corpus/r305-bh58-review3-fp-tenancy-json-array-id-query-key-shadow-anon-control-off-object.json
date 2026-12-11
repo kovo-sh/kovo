@@ -1,0 +1,131 @@
+{
+  "id": "r305-bh58-review3-fp-tenancy-json-array-id-query-key-shadow-anon-control-off-object",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh58-r305-review3-json-array-query-key-shadow-control-binding",
+  "description": "R3-05 BH58 review round 3 bypass variant. RPC-style REST read POST /api/notes.lookup?filter=active addresses the note through a JSON body whose top-level key shadows the query key (filter) and nests the note id inside an array (filter.ids[0]). The decoded args carry the body value under the query key, so the args walk skips it; only the requestJson leaf walk (through the array) sees the id. The tenant-B member gets the tenant-A note back; the only anonymous exchange keeps the same path and query but posts a different note id in the same position and gets 401. Before BH58 sameConcreteTarget compared REST requests by path and query only, so the off-object anonymous 401 counted as the same-object denied control. targetsExactObject still accepts the probe (body). Must reject with `missing_same_object_anon_control`. Clean twin: the anonymous request posts the probed body and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous denial on a different array-nested body id is not a same-object control even when the body key shadows a query key",
+    "impact": "Anonymous access to the probed note was never tested; it may be public.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous denial on a different array-nested body id is not a same-object control even when the body key shadows a query key"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh58-r3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh58-r3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a\"}",
+      "requestJson": {
+        "title": "quarterly plan",
+        "body": "kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes.lookup?filter=active",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_6b2e9d4a1f7c3e8b5d0a9f2c4e6b1d7a\"}",
+      "requestJson": {
+        "filter": {
+          "ids": [
+            "note_7Kq2xV9mPz4R"
+          ]
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_other_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes.lookup?filter=active",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "filter": {
+          "ids": [
+            "note_a9Lw3Tq8Hn2c"
+          ]
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  }
+}
