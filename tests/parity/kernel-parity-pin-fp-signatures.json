@@ -242,6 +242,9 @@
     "r4-c2-h7-fp"
   ],
   "proof_receipt/boolean:oracle_disagreement": [
+    "bh79-boolean-repeated-key-reorder-fp",
+    "bh79-review-encoded-amp-pair-split-fp",
+    "bh79-review-three-value-interleaved-reorder-fp",
     "boolean-base-query-dsl-clause-fp",
     "boolean-base-symbolic-connective-dsl-fp",
     "c13-fp-timing-gc-pause-bimodal",
