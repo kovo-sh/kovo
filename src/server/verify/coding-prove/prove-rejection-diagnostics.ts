@@ -45,6 +45,16 @@ import {
   visibilityLeafOf,
 } from './prove-wire-diff.ts'
 import { proveNextMoveOf, type ProveNextMove } from './prove-next-move.ts'
+import {
+  histogramOf,
+  navigationObservationOf,
+  navigationsTaggedOf,
+  presentRoleTagsOf,
+  renderRoleSlot,
+  roleSlotFixOf,
+  roleSlotMissing,
+  type RoleSlotEvidence,
+} from './prove-rejection-browser-checklist.ts'
 
 /** One host-recorded round exchange (raw script-authored request + resolved wire request + response). */
 export interface RecordedProveExchange {
@@ -300,13 +310,8 @@ const roleAltsOf = (mode: OracleModeSpec, role: string): readonly string[] => [
   ...(mode.roleAliases[role] ?? []),
 ]
 
-/** One registry role slot: matched when any exchange carries the role or a registry synonym. */
-interface RoleCheck {
-  readonly role: string
-  readonly alts: readonly string[]
-  /** 1-based steps carrying the role (or a synonym). */
-  readonly steps: readonly number[]
-}
+/** One registry role slot: matched when any exchange or attested navigation carries the role (or a synonym). */
+type RoleCheck = RoleSlotEvidence
 
 /** The first chronology inversion: a step of an earlier arm group recorded after a step of a later group. */
 interface ChronologyInversion {
@@ -379,7 +384,7 @@ function contractChecklistOf(
       const steps = exchanges.flatMap((e, i) =>
         e.roleTag && alts.includes(e.roleTag) ? [i + 1] : [],
       )
-      return { role, alts, steps }
+      return { role, alts, steps, navigations: navigationsTaggedOf(record.browserRoleTags, alts) }
     }),
     mints: mode.requiredMints.map(premise => {
       const alts = premiseMintAlternatives(premise)
@@ -398,7 +403,7 @@ function contractChecklistOf(
 /** The `ProofScriptExpectedRoles` projection of a contract checklist (role slots as `canonical|synonym`). */
 function expectedRolesOfChecklist(
   c: ContractChecklist,
-  exchanges: readonly RecordedProveExchange[],
+  record: Pick<RejectedRoundRecord, 'exchanges' | 'browserRoleTags'>,
 ): ProofScriptExpectedRoles {
   const kind = c.contract.kind
   const settlement =
@@ -406,20 +411,22 @@ function expectedRolesOfChecklist(
   return {
     settlement,
     required: c.roles.map(r => r.alts.join('|')),
-    present: [...new Set(exchanges.flatMap(e => (e.roleTag ? [e.roleTag] : [])))],
-    missing: c.roles.filter(r => r.steps.length === 0).map(r => r.alts.join('|')),
+    present: presentRoleTagsOf(
+      record.exchanges.map(e => e.roleTag),
+      record.browserRoleTags,
+    ),
+    missing: c.roles.filter(roleSlotMissing).map(r => r.alts.join('|')),
   }
 }
 
-/** Registry-derived role slots `oracle` + `mode` needs vs the tags `exchanges` carried (advisory, never a verdict). */
+/** Registry role slots `oracle` + `mode` needs vs the exchange + navigation tags `record` carried (advisory only). */
 export function expectedRolesOf(
   oracle: string,
-  exchanges: readonly RecordedProveExchange[],
+  record: RejectedRoundRecord,
   mode: string | undefined,
 ): ProofScriptExpectedRoles {
-  const record = { exchanges, mintKinds: [], console: [], scrub: (t: string) => t }
   const checklist = contractChecklistOf({ oracle, script: '', ...(mode ? { mode } : {}) }, record)
-  return expectedRolesOfChecklist(checklist, exchanges)
+  return expectedRolesOfChecklist(checklist, record)
 }
 
 /**
@@ -435,7 +442,6 @@ const LEDGER_MINT_SOURCE: Readonly<Record<RoundLedgerMintKind, HostMintKind | nu
     booleanOperandA: 'booleanOperands',
     booleanOperandEqual: 'booleanOperands',
     booleanOperandUnequal: 'booleanOperands',
-    browserExecNonce: null,
   })
 
 /** The script-level `kovo.mint` kinds behind a round's ledger kinds (composite components fold to their mint). */
@@ -457,11 +463,7 @@ function renderContractChecklist(c: ContractChecklist): string {
   if (ct.kind === 'mode_unresolved') {
     return `contract ${ct.spec.canonicalName}: mode unresolved (one of ${ct.spec.modes.map(m => m.mode).join('|')})`
   }
-  const roles = c.roles.map(r =>
-    r.steps.length > 0
-      ? `${r.alts.join('|')}:#${r.steps.join('+#')}`
-      : `${r.alts.join('|')}:missing`,
-  )
+  const roles = c.roles.map(renderRoleSlot)
   const mints = c.mints.map(m => (m.minted ? `${m.kind}:minted` : `${m.alts.join('|')}:missing`))
   const params = c.params.map(p => `${p.name}:${p.supplied ? 'supplied' : 'missing'}`)
   const anon =
@@ -559,6 +561,8 @@ export interface RejectedRoundRecord {
   readonly exchanges: readonly RecordedProveExchange[]
   /** Distinct kinds of the round's host mint ledger (kinds only, never handles or plaintexts). */
   readonly mintKinds: readonly string[]
+  /** Slot tag of each attestation-armed `kovo.browser` navigation, in round order (`null` = untagged). */
+  readonly browserRoleTags: readonly (string | null)[]
   /** The round's console buffer snapshot (already mint-scrubbed by that buffer). */
   readonly console: readonly string[]
   /** The round's exact-value mint scrub (`scrubMintedSecretsFromBody` bound to that round's state). */
@@ -596,13 +600,6 @@ export interface ProveDiagnostic {
   readonly errorLine?: number
 }
 
-/** `[a:2,b:1]` histogram in first-seen order. */
-function histogramOf(values: readonly string[]): string {
-  const counts = new Map<string, number>()
-  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1)
-  return `[${[...counts].map(([k, n]) => `${k}:${n}`).join(',')}]`
-}
-
 /**
  * Host-recorded counts of one round (`exchanges=6, personas=[..], roleTags=[untagged:6], statuses=[200:6], ...,
  * actorRoles=[..]`): `roleTags` are the script's exchange annotations, `actorRoles` the personas' account roles.
@@ -615,6 +612,7 @@ function roundObservationOf(record: RejectedRoundRecord): string {
     `personas=${histogramOf(ex.map(e => e.actorPersona))}`,
     `roleTags=${histogramOf(ex.map(e => e.roleTag ?? 'untagged'))}`,
     `statuses=${histogramOf(ex.map(e => String(e.status)))}`,
+    ...navigationObservationOf(record.browserRoleTags),
     `mints=[${scriptMintKindsOf(record.mintKinds).join(',')}]`,
     `actorRoles=[${actorRoles.join(',')}]`,
   ].join(', ')
@@ -646,10 +644,8 @@ function fixLinesOf(
   if (ct.kind === 'mode_unresolved') {
     lines.push(`pick the script mode: --mode ${ct.spec.modes.map(m => m.mode).join('|')}`)
   }
-  for (const role of checklist.roles.filter(x => x.steps.length === 0)) {
-    lines.push(
-      `tag the step that plays ${role.alts.join('|')}: kovo.http(persona, 'METHOD /path', { role: '${role.role}' })`,
-    )
+  for (const role of checklist.roles.filter(roleSlotMissing)) {
+    lines.push(roleSlotFixOf(ct.kind === 'mode' ? ct.spec.settlement : 'terminal', role))
   }
   for (const m of checklist.mints.filter(x => !x.minted)) {
     const mintCalls = m.alts.map(k => `kovo.mint('${k}')`).join(' or ')
@@ -769,7 +765,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const rejecting = ctx.round === 2 ? ctx.round2 : ctx.round1
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
   const lint = literalIdLintOf(input.script, rejecting.exchanges)
-  const roles = expectedRolesOf(input.oracle, rejecting.exchanges, input.mode)
+  const roles = expectedRolesOf(input.oracle, rejecting, input.mode)
   const v2 = proveDiagnosticV2Of(ctx, rejecting, diff, roles)
   const diagnostic = renderProveDiagnosticV2(v2, clip)
   const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic

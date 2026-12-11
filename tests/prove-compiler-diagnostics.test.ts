@@ -81,7 +81,13 @@ const record = (
   round: number,
   list: readonly Ex[],
   mintKinds: readonly string[] = [],
-): RejectedRoundRecord => ({ exchanges: exchanges(round, list), mintKinds, console: [], scrub })
+): RejectedRoundRecord => ({
+  exchanges: exchanges(round, list),
+  mintKinds,
+  browserRoleTags: [],
+  console: [],
+  scrub,
+})
 
 function reject(
   input: Partial<ProofScriptInput> & { oracle: string },

@@ -69,7 +69,13 @@ describe('lattice-driven prove verdict', () => {
       roleTag: 'probe',
       usedHandles: [],
     }
-    const record = { exchanges: [ex], mintKinds: [], console: [], scrub: (t: string) => t }
+    const record = {
+      exchanges: [ex],
+      mintKinds: [],
+      browserRoleTags: [],
+      console: [],
+      scrub: (t: string) => t,
+    }
     const input: ProofScriptInput = { oracle: 'cross_surface_pivot', script: 'await 0' }
     for (const reasonCode of [
       'public_resource',

@@ -124,7 +124,13 @@ describe('intervening_share_or_grant: run-wide vs in-window grant guidance', () 
     const exchanges = [setup, probe]
     const out = rejectedProofOutcome({
       round: 1,
-      round1: { exchanges, mintKinds: ['victimCanary'], console: [], scrub: (t: string) => t },
+      round1: {
+        exchanges,
+        mintKinds: ['victimCanary'],
+        browserRoleTags: [],
+        console: [],
+        scrub: (t: string) => t,
+      },
       input: { oracle: 'tenancy_canary', script: '' },
       result,
       notes: new Map(),
