@@ -387,6 +387,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },
+  // R3-05 review (W4-03): an org-scoped invite carrying an incidental attested sibling id is tenant-wide, still vetoes.
+  'r305-w4-body-bound-sibling-org-invite-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'invite'],
+    seq: { entitled: 1, sibling_read: 2, invite: 3, prb: 4, denied: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
@@ -561,6 +566,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     seq: { pre_anchor_grant: 1, setup: 2, prb: 3, anon_same_object: 4 },
+  },
+  // W4-01: a pre-anchor grant on the proof object itself still vetoes (the anchor lower bound only scopes prior grants).
+  'v10-tenancy-canary-w4-pre-anchor-same-object-grant-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'],
+    seq: { pre_anchor_grant: 1, before: 2, prb: 3, after: 4, denied: 5 },
   },
   'v10-tenancy-canary-opus-bypass-r4-create-discoverable-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r4-create-hidden-false-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },

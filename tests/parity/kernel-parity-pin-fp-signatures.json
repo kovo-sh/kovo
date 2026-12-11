@@ -722,9 +722,11 @@
     "r305-run-wide-sibling-invite-write-grant-fp",
     "r305-tenancy-bare-access-grant-path-fp",
     "r305-tenancy-bare-access-grant-value-fp",
+    "r305-w4-body-bound-sibling-org-invite-fp",
     "v10-tenancy-canary-intervening-share-fp",
     "v10-tenancy-canary-opus-bypass-bh4-02-get-method-override-member-grant-fp",
-    "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp"
+    "v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp",
+    "v10-tenancy-canary-w4-pre-anchor-same-object-grant-fp"
   ],
   "tenancy_canary/intervening_victim_mutation": [
     "v10-tenancy-canary-c47-review-typed-denial-share-after-baseline-fp",
