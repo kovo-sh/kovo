@@ -70,8 +70,10 @@ const idLikeSeg = (seg: string): boolean =>
 export const graphqlEndpointBinds = (premisePath: string, probePath: string): boolean =>
   premisePath === GRAPHQL_PLACEHOLDER_PATH || premisePath === probePath
 
+/** Router scoping runs before any suffix binding: a qualified premise (`router.leaf`) binds the same path under a nested mount;
+ * a bare leaf names no router, so it binds only its exact identity or a probe whose router equals the resolved `hintRes`. */
 function trpcProcMatches(pProc: string, probeProc: string, hintRes?: string): boolean {
-  if (pProc === probeProc || probeProc.endsWith(`.${pProc}`)) return true
+  if (pProc === probeProc) return true
   const tok = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
   const split = (s: string) => {
     const i = s.lastIndexOf('.')
@@ -80,6 +82,8 @@ function trpcProcMatches(pProc: string, probeProc: string, hintRes?: string): bo
   const p = split(pProc),
     q = split(probeProc),
     pR = p.r || tok(hintRes ?? '')
+  if (!p.r && (!pR || pR !== q.r)) return false
+  if (p.r && probeProc.endsWith(`.${pProc}`)) return true
   if (!p.l || !q.l || (!q.r && pR)) return false
   if (pR && q.r && pR !== q.r && !q.r.endsWith(pR) && !pR.endsWith(q.r)) return false
   if (p.l === q.l) return pR === q.r || (!p.r && !q.r)
