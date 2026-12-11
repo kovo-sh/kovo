@@ -236,6 +236,136 @@ describe('checkCouncilSignoffCitations', () => {
   })
 })
 
+const CORE_CARD = doc(
+  '<pino-action tag="C54-CORE" question="Execute the non-sign-off waves?">',
+  '  <option key="a" title="Execute M1 + M3 all at once" recommended>Full DAG.</option>',
+  '  <option key="b">Hold</option>',
+  '</pino-action>',
+)
+const SIGNOFF_CARD = doc(
+  '<pino-action tag="C54-SIGNOFF" question="Approve change 2 (human-only-decisions.md#5)?">',
+  '  <option key="a">Approve the turn-gating move</option>',
+  '  <option key="b">Reject</option>',
+  '</pino-action>',
+)
+const MIXED = doc(
+  '## Changes',
+  '',
+  '1. **Collapse dual retry paths** — 5 of 5 seats · confidence: high',
+  '2. **Move turn gating into the driver** — needs your sign-off (human-only-decisions.md#5)',
+  '3. **Add a fast guard test** — 4 of 5 seats · confidence: medium',
+  '',
+)
+
+describe('split-card rule (<pino-action>)', () => {
+  it('passes a mixed report with a recommended core card and an unrecommended sign-off card', () => {
+    const r = checkCouncilSignoffCitations(`${MIXED}${CORE_CARD}\n${SIGNOFF_CARD}`)
+    assert.deepEqual(r.violations, [])
+    assert.equal(r.cards, 2)
+    assert.equal(r.gates, 1)
+  })
+
+  it('flags a recommended option on a sign-off card at the option line', () => {
+    const recommendedSignoff = SIGNOFF_CARD.replace(
+      '<option key="a">',
+      '<option key="a" recommended>',
+    )
+    const r = checkCouncilSignoffCitations(`${MIXED}${CORE_CARD}\n${recommendedSignoff}`)
+    assert.deepEqual(
+      r.violations.map(v => [v.line, v.kind, v.triggers]),
+      [[13, 'signoff_card_recommended', ['pino_action_card']]],
+    )
+  })
+
+  it('detects sign-off cards by tag, question or option text, never by non-sign-off wording', () => {
+    const card = (tag: string, question: string, option: string): string =>
+      `<pino-action tag="${tag}" question="${question}"><option key="a" recommended>${option}</option></pino-action>\n`
+    const flagged = [
+      card('C9-SIGNOFF', 'Go?', 'Yes'),
+      card('C9', 'Approve the sign-off items?', 'Yes'),
+      card('C9', 'Go?', 'Approve H2 (lane cap)'),
+      card('C9', 'Go?', 'Amend Law 3 per human-only-decisions.md#1'),
+    ]
+    for (const c of flagged)
+      assert.deepEqual(
+        checkCouncilSignoffCitations(c).violations.map(v => v.kind),
+        ['signoff_card_recommended'],
+        c,
+      )
+    const clean = [
+      card('C9-CORE', 'Execute all non-sign-off moves?', 'Yes'),
+      card('C9', 'Go?', 'Cite human-only-decisions.md#6'),
+      card('C9', 'Go?', 'title mentions recommended only as text'),
+    ]
+    for (const c of clean) assert.deepEqual(checkCouncilSignoffCitations(c).violations, [], c)
+    const titleOnly =
+      '<pino-action tag="C9-SIGNOFF" question="Go?"><option key="a" title="recommended">x</option></pino-action>'
+    assert.deepEqual(checkCouncilSignoffCitations(titleOnly).violations, [])
+  })
+
+  it('fails a mixed report that bundles everything into one card', () => {
+    const bundledCore = checkCouncilSignoffCitations(`${MIXED}${CORE_CARD}`)
+    assert.deepEqual(
+      bundledCore.violations.map(v => [v.line, v.kind]),
+      [[7, 'missing_signoff_card']],
+    )
+    // c54 shape: one unrecommended card holding back the non-sign-off work too
+    const unrecommendedOnly = checkCouncilSignoffCitations(`${MIXED}${SIGNOFF_CARD}`)
+    assert.deepEqual(
+      unrecommendedOnly.violations.map(v => [v.line, v.kind]),
+      [[7, 'missing_core_card']],
+    )
+    const coreWithoutRecommended = CORE_CARD.replace(' recommended>', '>')
+    assert.deepEqual(
+      checkCouncilSignoffCitations(
+        `${MIXED}${coreWithoutRecommended}\n${SIGNOFF_CARD}`,
+      ).violations.map(v => v.kind),
+      ['missing_core_card'],
+    )
+  })
+
+  it('accepts a single unrecommended sign-off card when every item needs sign-off', () => {
+    const allSignoff = doc(
+      '## Explicit Human Sign-Off Items',
+      '',
+      '- **H1** Amend Harness Design Law 3 (human-only-decisions.md#1).',
+      '- **H2** Raise the static lane cap (human-only-decisions.md#3).',
+      '',
+    )
+    const r = checkCouncilSignoffCitations(`${allSignoff}${SIGNOFF_CARD}`)
+    assert.deepEqual(r.violations, [])
+    assert.equal(r.cards, 1)
+  })
+
+  it('keeps a single recommended card valid when there are no cited sign-off gates', () => {
+    const r = checkCouncilSignoffCitations(`${NO_GATES}\n${CORE_CARD}`)
+    assert.deepEqual(r.violations, [])
+    assert.equal(r.cards, 1)
+  })
+
+  it('ignores fenced and inline-code cards, reports unclosed ones', () => {
+    const r = checkCouncilSignoffCitations(
+      doc(
+        MIXED,
+        '```xml',
+        '<pino-action tag="X-SIGNOFF" question="Go?"><option key="a" recommended>x</option></pino-action>',
+        '```',
+        '',
+        'Emit `<pino-action tag="Y">` cards last; skip `<pino-action-close tag="Z"/>`.',
+      ),
+    )
+    assert.deepEqual(r.violations, [])
+    assert.equal(r.cards, 0)
+    const unclosed = checkCouncilSignoffCitations(
+      doc('<pino-action tag="A" question="Go?">', '<option key="a">x</option>'),
+    )
+    assert.deepEqual(
+      unclosed.violations.map(v => [v.line, v.kind]),
+      [[1, 'unclosed_card']],
+    )
+  })
+})
+
 describe('check-council-signoff-citations.mts (real process)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-council-signoff-'))
   tmps.push(dir)
@@ -285,6 +415,32 @@ describe('check-council-signoff-citations.mts (real process)', () => {
     assert.equal(report.violations.length, 4)
     assert.equal(report.violations[0].file, '<stdin>')
     assert.equal(run(['--stdin'], NO_GATES).status, 0)
+  })
+
+  it('enforces the split-card rule end to end', () => {
+    const split = write('split.md', `${MIXED}${CORE_CARD}\n${SIGNOFF_CARD}`)
+    const ok = run([split])
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(
+      ok.stdout,
+      /OK 1 sign-off gate\(s\).*; 2 <pino-action> card\(s\) follow the split-card rule/,
+    )
+    const bundled = write(
+      'bundled.md',
+      `${MIXED}${SIGNOFF_CARD.replace('<option key="a">', '<option key="a" recommended>')}`,
+    )
+    const r = run(['--json', bundled])
+    assert.equal(r.status, 1)
+    assert.deepEqual(
+      JSON.parse(r.stdout).violations.map((v: { kind: string }) => v.kind),
+      ['missing_core_card', 'signoff_card_recommended'],
+    )
+  })
+
+  it('prints usage and exits 0 with --help under plain node', () => {
+    const r = run(['--help'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^usage: node scripts\/check-council-signoff-citations\.mts/)
   })
 
   it('exits 2 on usage errors and missing files', () => {
