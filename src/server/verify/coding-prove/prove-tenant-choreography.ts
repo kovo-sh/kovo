@@ -32,7 +32,11 @@ import {
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
-import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
+import {
+  prgLocationDocument,
+  redirectCreatedSetupOf,
+  redirectedSetupLine,
+} from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -338,7 +342,7 @@ export interface VictimBaselineBinding<E> {
 }
 
 /**
- * A `kovo.adopt`-ed value (latest first) anchored on the exact recorded authenticated 2xx exchange it came from, when
+ * A `kovo.adopt`-ed value (latest first) anchored on the exact recorded authenticated 2xx (or PRG) exchange it came from, when
  * the ONE `role: 'probe'`-tagged exchange is a later other-tenant authenticated request that targets it (path
  * segment, query value, or JSON string leaf). No untagged exchange stands in for the probe; no host id guessing.
  */
@@ -353,7 +357,9 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
   for (const a of [...adopted].reverse()) {
     const source = exchanges.find(e => e.exchangeId === a.exchangeId && isTenantAttributedActor(e))
     const ownerPersona = source ? toAuthenticatedPersona(source.actorPersona) : null
-    if (!source || ownerPersona === null || !isHttp2xx(source.status)) continue
+    // A PRG answer's `Location` names the created object (`kovo.adopt(res, '/location/path/<i>')`).
+    const answered = source && (isHttp2xx(source.status) || prgLocationDocument(source) !== null)
+    if (!source || ownerPersona === null || !answered) continue
     if (probe.seq <= source.seq || norm(probe.actorTenant) === norm(source.actorTenant)) continue
     if (!targets.has(a.value)) continue
     const anchor = readAnchorOf(exchanges, source, probe, a.value)
@@ -384,9 +390,10 @@ export function adoptGetFallbackBinding<E extends RecordedProveExchange>(
 }
 
 /**
- * The kernel's baseline anchor is a read: an id adopted from a write (create) response re-anchors on the same
- * persona + credential's latest explicit `role: 'beforeRead'` 2xx read operation between that write and the probe
- * whose response returns the id verbatim; a read source (or no such readback) anchors on the source itself.
+ * The kernel's baseline anchor is a read: an id adopted from a write (create, or PRG `Location`) response re-anchors
+ * on the same persona + credential's latest explicit `role: 'beforeRead'` / `'victimSetup'` 2xx read operation
+ * between that write and the probe whose response echoes the id verbatim; a read source (or no such readback)
+ * anchors on the source itself.
  */
 function readAnchorOf<E extends RecordedProveExchange>(
   exchanges: readonly E[],
@@ -398,7 +405,7 @@ function readAnchorOf<E extends RecordedProveExchange>(
   return (
     exchanges.findLast(
       e =>
-        e.roleTag === 'beforeRead' &&
+        (e.roleTag === 'beforeRead' || e.roleTag === 'victimSetup') &&
         e.seq > source.seq &&
         e.seq < probe.seq &&
         e.actorPersona === source.actorPersona &&
@@ -626,7 +633,7 @@ function missingVictimHop(
     return {
       reasonCode: 'setup_rejected_non2xx',
       hint:
-        redirectedSetupLine(setups) ??
+        redirectedSetupLine(exchanges, setups, seeds) ??
         `The target rejected the owner setup carrying victimCanary (${setups.map(e => stepOf(exchanges, e)).join(', ')}` +
           `${otherNote}); a 4xx / 5xx step's trace err: tag carries its structured error. ` +
           'A rejected write never seeds victim state. Keep the existing mint and fix the setup request (required fields, ' +
@@ -665,14 +672,6 @@ function missingVictimHop(
           "authenticated 2xx response and target it from the role: 'probe' exchange (the host never guesses ids)."),
   }
 }
-
-/** Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects, so a retry never reaches 2xx. */
-const redirectedSetupLine = (setups: readonly RecordedProveExchange[]): string | undefined =>
-  setups.every(e => e.status >= 300 && e.status < 400) && setups[0]
-    ? `${setups[0].actorPersona} setup returned HTTP ${setups[0].status} (PRG/redirect; followRedirects is ` +
-      'disabled in prove mode) — seed via a 2xx API/REST/AJAX write endpoint (or check Location for login ' +
-      'redirect) instead of retrying a 3xx form POST.'
-    : undefined
 
 /** Write / delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */
 function writeSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {

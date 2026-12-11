@@ -27,6 +27,7 @@ import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { prgLocationDocument, type PrgLocationDocument } from './prove-redirect-create.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
 
 /** Single-exchange settlement slots a script may bind (each holds at most one exchange per round). */
@@ -99,7 +100,8 @@ const KOVO_BIND_USAGE =
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
 const KOVO_ADOPT_USAGE =
   "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id') -> string (RFC 6901 pointer or dotted " +
-  'path, relative to the parsed JSON response root; a scalar from a recorded authenticated tenant 2xx response)'
+  'path, relative to the parsed JSON response root; a scalar from a recorded authenticated tenant 2xx response, or ' +
+  "from a PRG 302 / 303 Location: '/location/path/<i>' | '/location/query/<name>')"
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -437,6 +439,15 @@ function pointerMissFacts(json: unknown, rawPointer: string): string {
   return `; ${where} keys: [${keys.join(', ')}]${prefix}`
 }
 
+/** The pointers a PRG source exposes: `/location/path/<i>` per Location path segment, `/location/query/<name>`. */
+function prgPointerFacts(doc: PrgLocationDocument): string {
+  const { path, query } = doc.location
+  return (
+    `adopt from its Location via '/location/path/<i>' over ${path.length} segment(s) or ` +
+    `'/location/query/<name>' over [${Object.keys(query).join(', ')}]`
+  )
+}
+
 /** The recorded response `Content-Type` (header names compared case-insensitively), else `(none)`. */
 function responseContentType(ex: RecordedProveExchange): string {
   const hit = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')
@@ -479,7 +490,9 @@ export function adoptRecordedValue(
 ): string {
   const id = exchangeIdOf(rawExchange, 'kovo.adopt', KOVO_ADOPT_USAGE)
   const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.adopt', KOVO_ADOPT_USAGE)]!
-  if (ex.status < 200 || ex.status >= 300) {
+  // A PRG 302 / 303 names the object it created in its same-origin `Location` (prove mode never follows redirects).
+  const prg = ex.status >= 200 && ex.status < 300 ? null : prgLocationDocument(ex)
+  if ((ex.status < 200 || ex.status >= 300) && prg === null) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${id} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, carriesMintedSecret)}); ` +
         'check res.status before adopting — a failed source never names a target-generated object',
@@ -500,10 +513,10 @@ export function adoptRecordedValue(
     )
   }
   const segs = rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'kovo.adopt', KOVO_ADOPT_USAGE)
-  const v = valueAtPointer(ex.responseJson, segs)
+  const v = valueAtPointer(prg ?? ex.responseJson, segs)
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
-  if (ex.responseJson === undefined) {
+  if (prg === null && ex.responseJson === undefined) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); kovo.adopt reads ` +
         'JSON responses only: resend the request with an Accept: application/json header, or omit kovo.adopt ' +
@@ -515,7 +528,9 @@ export function adoptRecordedValue(
   if (value === null || value.length === 0) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
-        `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`,
+        (prg
+          ? `(PRG HTTP ${ex.status}: ${prgPointerFacts(prg)})`
+          : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`),
       KOVO_ADOPT_USAGE,
     )
   }
