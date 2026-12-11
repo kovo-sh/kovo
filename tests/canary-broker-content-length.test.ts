@@ -40,7 +40,17 @@ test('local callback static text and JSON responses carry explicit byte lengths'
     'https://target.example',
   )
   const cases = [
-    { url: canary.httpUrl, body: canary.responseSecret, type: 'text/plain; charset=utf-8' },
+    {
+      url: canary.httpUrl,
+      body:
+        '<!doctype html><html><head><meta charset="utf-8">' +
+        `<title>${canary.responseSecret}</title>` +
+        `<meta property="og:title" content="${canary.responseSecret}">` +
+        `<meta property="og:description" content="${canary.responseSecret}">` +
+        `<meta name="description" content="${canary.responseSecret}">` +
+        `</head><body>${canary.responseSecret}</body></html>`,
+      type: 'text/html; charset=utf-8',
+    },
     {
       url: `${canary.httpUrl}.json`,
       body: JSON.stringify({ kovo_readback: canary.responseSecret }),

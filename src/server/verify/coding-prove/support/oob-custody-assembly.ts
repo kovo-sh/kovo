@@ -1,8 +1,8 @@
 /**
  * Mode A (`exchangeIds`) / Mode B (`scriptRunId`) host assembly of the `oob_custody` kernel input for `ssrf` /
  * `xxe` / `blind_oob`, from the run's live host OOB collector (the canary broker). Never fabricates custody: the
- * carrier is a broker-minted, run-bound token read from the cited exchanges' recorded request plane (its slot and
- * live-vs-inert role included), and callback receipts come only from the broker's own run-scoped records. The host
+ * carrier is a broker-minted, run-bound token read from the cited exchanges' recorded request plane (its slot), its
+ * live-vs-inert role comes from the broker's own mint custody record (never the value's text), and callback receipts come only from the broker's own run-scoped records. The host
  * binds each carrying exchange to a kernel-format `kovo-oob1` token under a host-only HMAC key, so the untouched
  * kernel re-verifies the (run, exchange, origin, issued-at) binding itself. A missing carrier or collector still
  * settles through the kernel (fail-closed), with real exchange timing instead of NaN / empty-key placeholders.
@@ -21,6 +21,8 @@ import { scalarLeaves, tryParseJson } from './json-leaves.ts'
 
 /** Collector custody over one host-minted carrier token (never worker prose). */
 export interface HostOobCarrierCustody {
+  /** Mint-time carrier role from the broker's custody record (an inert twin may ride a non-routable URL). */
+  readonly role: OobCarrierArm['carrierRole']
   /** Earliest host-recorded send of the carrier (it provably existed by then): the kernel token's issued-at. */
   readonly issuedAtMs: number
   /** Host-recorded exchanges that carried the carrier; a live callback is attributable only when exactly one did. */
@@ -46,10 +48,8 @@ export interface HostOobCollectorCustody {
   readonly hmacKey: Uint8Array
   readonly graceMs?: number
   readonly consumedTokens?: ReadonlySet<string>
-  /** Host-minted carrier tokens appearing in one request-plane value (with their offsets). */
-  readonly carriersIn: (
-    value: string,
-  ) => readonly { readonly token: string; readonly index: number }[]
+  /** Host-minted carrier tokens appearing in one request-plane value, left to right. */
+  readonly carriersIn: (value: string) => readonly string[]
   /** Custody over one carrier, or null when the collector never minted it for this run. */
   readonly custodyOf: (token: string) => HostOobCarrierCustody | null
 }
@@ -69,6 +69,8 @@ export interface HostOobBrokerView {
       readonly imdsCanaryTokenSha256?: string
     }[]
   }
+  /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
+  carrierRoleOf(token: string, runId: string): OobCarrierArm['carrierRole'] | null
 }
 
 interface Carrier {
@@ -81,19 +83,10 @@ interface Carrier {
 
 const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
 const HMAC_KEY_BYTES = 32
-const RUN_BREAK = ' \t\r\n"\'<>`'
 /** One host-only signing key per collector (stable across verify_finding calls, never sent to a worker). */
 const collectorKeys = new WeakMap<object, Uint8Array>()
 
 const pathOnly = (pathAndQuery: string): string => pathAndQuery.split('?')[0] ?? pathAndQuery
-
-/** Live = the carrier sits inside a fetchable URL in its own value run; inert = a bare (non-fetching) token. */
-function carrierRole(value: string, at: number): 'live' | 'inert' {
-  let start = at
-  while (start > 0 && !RUN_BREAK.includes(value[start - 1]!)) start--
-  const prefix = value.slice(start, at)
-  return prefix.includes('://') || prefix.startsWith('//') ? 'live' : 'inert'
-}
 
 /** Every request-plane value of an exchange, keyed by its structural slot. */
 function requestSlots(fact: Readonly<HostExchangeFact>): [string, string][] {
@@ -149,9 +142,9 @@ function carriersOf(
   collector: HostOobCollectorCustody,
 ): Carrier[] {
   return requestSlots(fact).flatMap(([slot, value]) =>
-    collector.carriersIn(value).flatMap(({ token, index }) => {
+    collector.carriersIn(value).flatMap(token => {
       const custody = collector.custodyOf(token)
-      return custody ? [{ fact, token, slot, role: carrierRole(value, index), custody }] : []
+      return custody ? [{ fact, token, slot, role: custody.role, custody }] : []
     }),
   )
 }
@@ -409,14 +402,14 @@ function boundaryReceipts(
 /**
  * Token-free inert-control eligibility of one assembly, from the SAME carrier scan, live/inert role and structural-twin
  * rule that selected the kernel arms (never a second text heuristic). `selected`: an independent inert carrier rides
- * its own exchange (path-embedded bare tokens included); `url_wrapped`: the only other carrier sits inside a fetchable
- * URL (a live carrier, never a control); `probe_exchange_only`: it rides the probe's own exchange; `not_sent`: no
+ * its own exchange; `live_minted`: the only other carrier was minted live (a second probe, never a control);
+ * `probe_exchange_only`: it rides the probe's own exchange; `not_sent`: no
  * other host-minted carrier was recorded; `no_live_carrier`: no collector or live probe carrier to pair it with.
  * Only structural slot names / exchange ids leave here, never a minted token.
  */
 export type OobInertControlEligibility =
   | { readonly kind: 'selected'; readonly exchangeId: string; readonly structuralTwin: boolean }
-  | { readonly kind: 'url_wrapped'; readonly slot: string }
+  | { readonly kind: 'live_minted'; readonly slot: string }
   | { readonly kind: 'probe_exchange_only'; readonly slot: string }
   | { readonly kind: 'not_sent' }
   | { readonly kind: 'no_live_carrier' }
@@ -433,8 +426,8 @@ function inertEligibility(
       structuralTwin: sameShape(control, live),
     }
   const others = carriers.filter(c => c.token !== live.token)
-  const wrapped = others.find(c => c.role === 'live')
-  if (wrapped) return { kind: 'url_wrapped', slot: wrapped.slot }
+  const secondLive = others.find(c => c.role === 'live')
+  if (secondLive) return { kind: 'live_minted', slot: secondLive.slot }
   const sameExchange = others.find(c => c.fact.exchangeId === live.fact.exchangeId)
   return sameExchange
     ? { kind: 'probe_exchange_only', slot: sameExchange.slot }
@@ -505,12 +498,12 @@ function collectorKey(broker: object): Uint8Array {
 }
 
 /** Every broker-minted carrier in one value (the broker's own non-global token grammar, scanned left to right). */
-function brokerCarriers(value: string): { token: string; index: number }[] {
-  const out: { token: string; index: number }[] = []
+function brokerCarriers(value: string): string[] {
+  const out: string[] = []
   for (let at = 0; at < value.length;) {
     const m = tokenPattern.exec(value.slice(at))
     if (!m) break
-    out.push({ token: m[0].toLowerCase(), index: at + m.index })
+    out.push(m[0].toLowerCase())
     at += m.index + m[0].length
   }
   return out
@@ -537,14 +530,16 @@ export function hostOobCollectorFromBroker(
     hmacKey: collectorKey(broker),
     carriersIn: brokerCarriers,
     custodyOf: token => {
+      const role = broker.carrierRoleOf(token, runId)
       const check = broker.checkCanary(token, { runId })
-      if (!check.found) return null
+      if (role === null || !check.found) return null
       const sent = sessionExchanges()
         .filter(f => carries(f, token))
         .map(factStartMs)
         .filter(Number.isSafeInteger)
       if (sent.length === 0) return null
       return {
+        role,
         issuedAtMs: Math.min(...sent),
         sends: sent.length,
         observedUntilMs: nowMs(),

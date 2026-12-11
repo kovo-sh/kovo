@@ -4,9 +4,11 @@
  *   - `kovo.mint('oobCanary')` under a `bound` port mints a REAL run-bound canary on the run's canary broker: the
  *     handle substitutes to a routable broker callback URL (`<broker>/r/<token>`, with a per-token readback secret),
  *     `carrier: 'json'` to the same live token's JSON readback route (`<broker>/r/<token>.json`), and
- *     `kovo.mint('oobCanary', { carrier: 'inert' })` to a second bare token (the non-fetching control twin).
+ *     `kovo.mint('oobCanary', { carrier: 'inert' })` to a second token inside a non-routable `https://<token>.invalid/`
+ *     URL, recorded `inert` in the broker's mint custody record (the non-fetching control twin).
  *   - 2-step readback: a target that stores the fetched body and only serves it on a later read is settled with the
- *     round's `role: 'afterRead'` response bodies, each paired to the nearest preceding probe / inert-control arm.
+ *     round's `role: 'afterRead'` response bodies: every read after the probe pairs to the probe, a read between a
+ *     preceding inert control and the probe pairs to the control.
  *   - After an OOB-rule round (the kernel's own receipt rule for the route's vulnClass is `oob`), the host drains the
  *     broker for a bounded window, then settles the round's recorded exchanges through the untouched kernel
  *     `oob_custody` oracle (`assembleOobCustodyFromTrace` + `evaluateOobCustody`: live carrier, inert twin, K4 boundary
@@ -91,7 +93,8 @@ export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' }) -> handle string. live (default) substitutes to " +
   "the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); json substitutes " +
   'to the same kind of live callback served as JSON (<broker>/r/<token>.json -> {"kovo_readback":"<secret>"}) for ' +
-  'targets that only import JSON; inert substitutes to a second bare broker token (no http:// scheme) — send it in ' +
+  'targets that only import JSON; inert substitutes to a non-routable twin URL (https://<token>.invalid/, recorded ' +
+  'inert at mint, it never calls back) — send it verbatim in ' +
   "the SAME slot / route as the probe, tagged role:'control'. When the target stores the fetched body and only " +
   "returns it on a later read, tag that read role:'afterRead' (after the probe, and after the control for its twin). " +
   OOB_VERBATIM_URL_HINT
@@ -103,7 +106,12 @@ export interface ProveOobBroker extends HostOobBrokerView {
     label: string,
     origin?: string,
   ): { readonly token: string; readonly httpUrl: string }
-  mintCanary(runId: string, label: string, origin?: string): { readonly token: string }
+  /** Inert control twin recorded `inert` at mint (`CanaryBroker.issueInertToken`), as a `.invalid` URL. */
+  issueInertToken(
+    runId: string,
+    label: string,
+    origin?: string,
+  ): { readonly token: string; readonly url: string }
 }
 
 /** Bind the run's canary broker as the prove host's OOB custody port. */
@@ -126,8 +134,8 @@ export function bindBrokerOobCustody(
           }
         }
         case 'inert': {
-          const m = broker.mintCanary(runId, 'coding-prove-oob-inert', targetOrigin)
-          return { token: m.token, carrier, value: m.token }
+          const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
+          return { token: m.token, carrier, value: m.url }
         }
         default:
           return assertNever(carrier, 'ProveOobCarrier')
@@ -245,10 +253,10 @@ function inertMintDiagnostic(
   switch (eligibility.kind) {
     case 'not_sent':
       return `An inert control was minted but never sent in a recorded request. ${INERT_ARM_HINT}`
-    case 'url_wrapped':
+    case 'live_minted':
       return (
-        `The inert control was URL-wrapped (://) in slot ${eligibility.slot}. Send the bare inert token; ` +
-        'a 400/403 reject is valid.'
+        `The only other carrier (slot ${eligibility.slot}) was minted live. Mint the control with ` +
+        `carrier: "inert" and send it verbatim; a 400/403 reject is valid. ${INERT_ARM_HINT}`
       )
     case 'probe_exchange_only':
       return `The inert control rode the probe exchange itself (slot ${eligibility.slot}). ${INERT_ARM_HINT}`
@@ -274,9 +282,10 @@ const scrubRelayedHex = (body: string, planes: readonly string[]): string =>
   )
 
 /**
- * 2-step readback bodies: each recorded `role: 'afterRead'` response is paired to the nearest preceding kernel arm in
- * round order (probe -> `probeReadbackBody`, inert control -> `controlReadbackBody`). Fail closed: a 128-bit hex value
- * any round request carried is blanked from the readback (the script relayed it, so its echo proves no fetch).
+ * 2-step readback bodies in round order: every recorded `role: 'afterRead'` response starting after the probe pairs
+ * to the probe (`probeReadback`), even past a later inert control (`probe -> control -> afterRead` is the probe's read);
+ * only a read between a preceding inert control and the probe pairs to the control (`controlReadbackBody`). Fail
+ * closed: a 128-bit hex value any round request carried is blanked from the readback (a relay proves no fetch).
  */
 function afterReadBodies(
   facts: readonly Readonly<HostExchangeFact>[],
@@ -291,7 +300,7 @@ function afterReadBodies(
   let arm: Readonly<HostExchangeFact>[] | null = null
   for (const f of facts) {
     if (f.exchangeId === probeId) arm = probe
-    else if (controlId !== undefined && f.exchangeId === controlId) arm = control
+    else if (arm !== probe && controlId !== undefined && f.exchangeId === controlId) arm = control
     else if (arm && readbacks.has(f.exchangeId) && f.rawResponseBody) arm.push(f)
   }
   const bodies = (fs: readonly Readonly<HostExchangeFact>[]): string =>

@@ -429,6 +429,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       origin: origin ?? null,
       storage,
       createdAt,
+      carrierRole: 'live',
     })
     this.oobRelayInstance.registerCanary({
       token,

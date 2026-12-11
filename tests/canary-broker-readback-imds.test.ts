@@ -34,10 +34,11 @@ test('readback tokens serve isolated per-token 128-bit secrets with a hashed rec
 
   assert.equal(broker.checkCanary(a.token).hit, false, 'no hit before the target fetches')
   const resA = await get(a.httpUrl)
-  assert.deepEqual(resA, { status: 200, text: a.responseSecret })
+  assert.equal(resA.status, 200)
+  assert.ok(resA.text.includes(`<title>${a.responseSecret}</title>`))
   assert.ok(!resA.text.includes(b.responseSecret))
   const resB = await get(b.httpUrl)
-  assert.equal(resB.text, b.responseSecret)
+  assert.ok(resB.text.includes(`<body>${b.responseSecret}</body>`))
 
   const check = broker.checkCanary(a.token, { runId: 'run-readback-a' })
   assert.equal(check.hit, true)

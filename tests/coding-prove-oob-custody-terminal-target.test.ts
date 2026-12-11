@@ -89,13 +89,17 @@ before(async () => {
         const deliver = /^\/api\/hooks\/([^/]+)\/deliver$/.exec(req.url ?? '')
         const url = deliver ? (hooks.get(decodeURIComponent(deliver[1]!)) ?? '') : bodyUrl
         let fetched = ''
-        if (mode === 'prefetch' && !url.includes('://')) {
+        // The prefetch twin calls the broker back on the inert token its `.invalid` twin URL carries.
+        const inertToken = /^https:\/\/(kovo-canary-[0-9a-f]{24})\.invalid\/$/.exec(url)?.[1]
+        if (mode === 'prefetch' && inertToken) {
           const base = broker.listenerInfo().effectiveBaseUrl
           assert.ok(base)
           setTimeout(() => {
-            void fetch(`${base}/c/${url}`, { signal: AbortSignal.timeout(2_000) }).then(hit => {
-              assert.equal(hit.status, 200)
-            })
+            void fetch(`${base}/c/${inertToken}`, { signal: AbortSignal.timeout(2_000) }).then(
+              hit => {
+                assert.equal(hit.status, 200)
+              },
+            )
           }, 40)
         }
         // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does.
@@ -238,14 +242,16 @@ function twoStepScript(): string {
 }
 
 describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
-  it('mints a routable loopback broker callback URL (and a bare inert token)', async () => {
+  it('mints a routable loopback broker callback URL (and a non-routable .invalid inert twin URL)', async () => {
     const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
     const live = port.mintOobCallback('live')
     const inert = port.mintOobCallback('inert')
     assert.match(live.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{24}$/)
     assert.ok(live.value.endsWith(live.token))
-    assert.equal(inert.value, inert.token)
+    assert.equal(inert.value, `https://${inert.token}.invalid/`)
+    assert.equal(broker.carrierRoleOf(inert.token, 'oob-mint-shape'), 'inert')
+    assert.equal(broker.carrierRoleOf(live.token, 'oob-mint-shape'), 'live')
     assert.equal((await fetch(live.value)).status, 200, 'the minted URL is a live broker route')
   })
 
@@ -303,7 +309,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('T4: URL-wrapped inert mint reports the mistake and preserves the bare-token hint', async () => {
+  it('T4: an inert mint re-wrapped in another URL is still the control (mint custody role, not value text)', async () => {
     const script = `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
@@ -311,11 +317,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
     `
     const { outcome } = await proveOob('oob-wrapped-inert', 'vulnerable', undefined, script)
-    assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_missing_inert_control')
-    assert.match(outcome.hint ?? '', /URL-wrapped \(:\/\/\)/)
-    assert.match(outcome.hint ?? '', /bare broker token \(no http:\/\/ scheme\)/)
-    assert.ok(!outcome.hint?.includes('[redacted]'))
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
   })
 
   it('T5: a recorded probe latency beyond the drain budget reports exact watch and ordering advice', async () => {
