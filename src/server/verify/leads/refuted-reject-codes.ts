@@ -25,6 +25,9 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   answer_in_baseline: true,
   answer_in_benign_control: true,
   answer_in_request: true,
+  // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
+  // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
+  anti_abuse_operation_unbound: true,
   arm_reuse: true,
   artifact_not_minted: true,
   artifact_not_server_minted: true,
