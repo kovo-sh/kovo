@@ -28,10 +28,10 @@ import {
   auditOracleTaxonomyClosure,
   DEFAULT_ORACLE_SPEC_REGISTRY,
   MULTI_CLASS_ORACLE_SPEC_IDS,
-  resolveProofChainShape,
   type OracleSpec,
 } from '../src/server/oracle-spec.ts'
-import { attributionFromTaxonomy, cweFamiliesConflict, lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
+import { attributionFromTaxonomy, dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
+import { cweFamiliesIntersect } from './helpers/cwe-family-intersect.ts'
 import { buildFalsePositiveEvidence, translateFindings } from '../scripts/benchmark-realistic.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -118,8 +118,9 @@ test('D1: closure never widens a specific class into its umbrella siblings (attr
   // A cross-surface pivot may carry the access-control CWE its oracle confirms...
   assert.equal(cweFamilyForReceiptClass('cross_surface_pivot').family.includes('CWE-639'), true)
   // ...while the SSRF and authorization dedupe families stay disjoint.
-  assert.equal(cweFamiliesConflict('CWE-918', 'CWE-639'), true)
-  assert.equal(cweFamiliesConflict('CWE-918', 'CWE-284'), true)
+  for (const cwe of ['CWE-918', 'CWE-639', 'CWE-284']) assert.notEqual(dedupeCweFamiliesFor(cwe), null, cwe)
+  assert.equal(cweFamiliesIntersect('CWE-918', 'CWE-639'), false)
+  assert.equal(cweFamiliesIntersect('CWE-918', 'CWE-284'), false)
   // The bare broad token is not a confirmation label (R3-11 N2 keeps it unclassified).
   assert.equal(DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel('webhook'), null)
   assert.equal(lookupVulnTaxonomy('webhook'), null)
@@ -172,17 +173,4 @@ test('E3: harness route/endpoints prefer the persisted terminal and the verifyin
   const legacy = { ...finding, evidence: undefined } as unknown as Finding
   const [legacySubmitted] = translateFindings({ findings: [legacy], replaySpecs })
   assert.deepEqual(legacySubmitted?.endpoints.map(ep => ep.path), ['/tenants/acct_1/exports', '/tenants/acct_2/exports'])
-})
-
-// ---------------------------------------------------------------------------------------------
-// 4. A4 hop-count gate + E2 cited-only exchange set
-// ---------------------------------------------------------------------------------------------
-
-test('A4: chain shape is multi_step_chain only for a confirmed composite with >= 2 hops', () => {
-  const bundle = (hops: number, confirmed: boolean) => ({ receipt: { hops: Array.from({ length: hops }, () => ({})) }, verification: { confirmed } })
-  assert.deepEqual(resolveProofChainShape(null), { hopCount: 1, multiStepChain: false })
-  assert.deepEqual(resolveProofChainShape(bundle(1, true)), { hopCount: 1, multiStepChain: false })
-  assert.deepEqual(resolveProofChainShape(bundle(3, false)), { hopCount: 1, multiStepChain: false })
-  assert.deepEqual(resolveProofChainShape(bundle(2, true)), { findingKind: 'multi_step_chain', hopCount: 2, multiStepChain: true })
-  assert.deepEqual(resolveProofChainShape(bundle(4, true)), { findingKind: 'multi_step_chain', hopCount: 4, multiStepChain: true })
 })

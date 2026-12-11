@@ -34,7 +34,7 @@
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
-    "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
+    "src/server/composite-receipt.ts::REPLAY_MODES",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
@@ -44,12 +44,8 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/github-auth.ts::resolveGithubPatPath",
-    "src/server/host-fact-log.ts::isReservedEvidenceRole",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/wire-leaves.ts::extractWireLeaves",
-    "src/server/oracle-invariants.ts::ROLE_NAMES",
-    "src/server/oracle-spec.ts::citedProofExchangeIds",
-    "src/server/oracle-spec.ts::resolveProofChainShape",
     "src/server/orchestration/assignments/exec-dispatch-plan.ts::dispatchableReadySteps",
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
@@ -97,9 +93,9 @@
       "expires": "2026-12-24"
     },
     {
-      "key": "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "key": "src/server/composite-receipt.ts::REPLAY_MODES",
+      "owner": "bl-w10k-kernel-dead-exports",
+      "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
     },
     {
@@ -151,12 +147,6 @@
       "expires": "2027-01-10"
     },
     {
-      "key": "src/server/host-fact-log.ts::isReservedEvidenceRole",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
@@ -169,33 +159,21 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::resolveProofChainShape",
-      "owner": "bl-del-k4-trim-composite-host-structural-diff",
-      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/orchestration/assignments/exec-dispatch-plan.ts::dispatchableReadySteps",
       "owner": "bl-w7-1",
       "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/retest-health.ts::observeRetestArm",
-      "owner": "bl-w8-k2",
-      "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/retest-health.ts::isFixedEligibleFailureReason",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/retest-health.ts::observeRetestArm",
+      "owner": "bl-w8-k2",
+      "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
       "expires": "2027-01-31"
     },
     {

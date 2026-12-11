@@ -436,12 +436,6 @@ export interface CompositeReceiptVerification {
   terminalVerification?: ReceiptVerification
   evidence?: AnyRec
 }
-export const resolveTranscriptReplayMode = (
-  v: Pick<CompositeReceiptVerification, 'replayMode' | 'failedStage'> | null | undefined,
-): ReplayMode | undefined =>
-  v && v.failedStage !== 'schema' && (REPLAY_MODES as StrArr).includes(v.replayMode)
-    ? v.replayMode
-    : undefined
 
 const CONSUMED_STATE_RES: readonly RegExp[] = Object.freeze([
   /\b(?:already[_\s-]?(?:consumed|redeemed|used|claimed|applied|settled)|token[_\s-]?(?:consumed|used|redeemed|spent)|one[_\s-]?time)\b/i,

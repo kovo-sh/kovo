@@ -1385,51 +1385,6 @@ export function evaluateProofPromotion(input: {
   }
 }
 
-/** A4: chain shape — `multi_step_chain` only for a confirmed composite with `hopCount >= 2`. */
-export interface ProofChainShape {
-  findingKind?: 'multi_step_chain'
-  hopCount: number
-  multiStepChain: boolean
-}
-
-export function resolveProofChainShape(
-  composite: { receipt: { hops: readonly unknown[] }; verification: { confirmed: boolean } } | null,
-): ProofChainShape {
-  const hopCount = composite?.verification.confirmed
-    ? Math.max(1, composite.receipt.hops.length)
-    : 1
-  return hopCount >= 2
-    ? { findingKind: 'multi_step_chain', hopCount, multiStepChain: true }
-    : { hopCount, multiStepChain: false }
-}
-
-/** E2: exchange IDs cited by the confirming receipt (in citation order; uncited traffic excluded). */
-export function citedProofExchangeIds(input: {
-  compositeReceipt: {
-    hops: readonly { exchangeIds: readonly string[] }[]
-    terminalImpact: {
-      preChainControlExchangeIds: readonly string[]
-      postChainReadbackExchangeIds: readonly string[]
-      terminalExchangeId?: string
-    }
-  } | null
-  receipt: { exchangeIds: readonly string[] } | null
-}): string[] {
-  const ti = input.compositeReceipt?.terminalImpact
-  return [
-    ...new Set(
-      input.compositeReceipt && ti
-        ? [
-            ...input.compositeReceipt.hops.flatMap(hop => hop.exchangeIds),
-            ...ti.preChainControlExchangeIds,
-            ...ti.postChainReadbackExchangeIds,
-            ...(ti.terminalExchangeId ? [ti.terminalExchangeId] : []),
-          ]
-        : (input.receipt?.exchangeIds ?? []),
-    ),
-  ]
-}
-
 export const DEFAULT_ORACLE_SPEC_REGISTRY: OracleSpecRegistry = (() => {
   const reg = createOracleSpecRegistry()
   for (const spec of BUILTIN_ORACLE_SPECS) registerOracle(spec, reg)

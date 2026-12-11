@@ -89,7 +89,6 @@ export const ROLE_RANK: Readonly<Record<RoleName, number>> = {
   admin: 2,
   owner: 3,
 }
-export const ROLE_NAMES: readonly RoleName[] = ['viewer', 'member', 'admin', 'owner']
 
 const ROLE_WORD_RE = /\b(owner|admin(?:istrator)?|member|viewer|guest|user|editor)\b/i,
   NO_AUTH_ROLE_RE =
