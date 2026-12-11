@@ -265,7 +265,7 @@ function waitingSend(
 const directGet = (origin: string) => async () => (await fetch(`${origin}/health`)).status
 
 describe('1-2. restart grace: a slow measured restart recovers, a dead origin still fails fast', () => {
-  it('refused for 60s with a 45s measured cold boot: suspect -> recovered, no loss, waiting sends complete', async t => {
+  it('refused for 90s with a 45s measured cold boot: suspect -> recovered, no loss, waiting sends complete', async t => {
     const sim = new Sim()
     const target = await restartingOrigin(t)
     const live = liveness(t, sim, {
@@ -275,7 +275,7 @@ describe('1-2. restart grace: a slow measured restart recovers, a dead origin st
     })
     assert.equal(live.graceMs, 112_500, '2.5x the measured cold boot')
     assert.ok(
-      resolveOriginRestartGraceMs({}) < 60_000,
+      resolveOriginRestartGraceMs({}) < 90_000,
       'the fixed default would have declared it lost',
     )
     live.monitor.observe(reopen(target.origin, 1))
@@ -286,7 +286,7 @@ describe('1-2. restart grace: a slow measured restart recovers, a dead origin st
     )
     await sim.run(
       () => sends.every(s => s.done()),
-      async to => void (to >= 60_000 && !target.isUp() && (await target.up())),
+      async to => void (to >= 90_000 && !target.isUp() && (await target.up())),
     )
     assert.equal(live.counters.get('origin.restart_suspected'), 1)
     assert.equal(live.counters.get('origin.liveness_recovered'), 1)
@@ -294,12 +294,12 @@ describe('1-2. restart grace: a slow measured restart recovers, a dead origin st
     for (const s of sends) {
       const r = s.result()!
       assert.ok(r.ok && r.value === 200, `the waiting send completed: ${JSON.stringify(r)}`)
-      assert.ok(r.at >= 60_000 && r.at < 60_500, `resent right after recovery (t=${r.at})`)
+      assert.ok(r.at >= 90_000 && r.at < 90_500, `resent right after recovery (t=${r.at})`)
       assert.equal(s.waits.length, 1, 'one gate wait, never a per-hop poll storm')
     }
   })
 
-  it('refused forever, no cold-boot measurement: lost at the 30s default grace, exactly once', async t => {
+  it('refused forever, no cold-boot measurement: lost at the 60s default grace, exactly once', async t => {
     const sim = new Sim()
     const target = await restartingOrigin(t)
     const live = liveness(t, sim, {
@@ -307,7 +307,7 @@ describe('1-2. restart grace: a slow measured restart recovers, a dead origin st
       runId: 'run-gate-dead',
       coldBootMs: null,
     })
-    assert.equal(live.graceMs, 30_000)
+    assert.equal(live.graceMs, 60_000)
     live.monitor.observe(reopen(target.origin, 1))
     live.monitor.observe(reopen(target.origin, 2))
     const phase = () => live.monitor.gate.phase(target.origin)
@@ -315,7 +315,7 @@ describe('1-2. restart grace: a slow measured restart recovers, a dead origin st
     await sim.run(() => send.done() && live.losses.length > 0)
     assert.equal(live.losses.length, 1)
     assert.match(live.losses[0]!.message, /^origin_liveness_lost: /)
-    assert.ok(sim.t >= 30_000 && sim.t < 30_500, `lost at the default grace (t=${sim.t})`)
+    assert.ok(sim.t >= 60_000 && sim.t < 60_500, `lost at the default grace (t=${sim.t})`)
     const r = send.result()!
     assert.ok(
       !r.ok && socketLossOf(r.err) === 'unconnected',

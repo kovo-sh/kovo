@@ -456,6 +456,8 @@ export function renderProveRun(
       oracle: out.oracle || req.oracle,
       mode: req.mode ?? (typeof receiptMode === 'string' ? receiptMode : undefined),
       target: out.pathTemplate ?? req.target,
+      // Host facts on a confirmed verdict (e.g. `duplicate_of_confirmed`) reach the worker verbatim.
+      hint: out.hint,
     }
     const text = JSON.stringify(verdict, null, 2)
     return { text, confirmed: out.confirmed, diagnostics: false, exitCode: 0 }
