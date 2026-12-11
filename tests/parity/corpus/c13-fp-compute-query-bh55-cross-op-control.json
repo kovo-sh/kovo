@@ -2,7 +2,7 @@
   "id": "c13-fp-compute-query-bh55-cross-op-control",
   "side": "fp",
   "archetype": "c13-compute-expr-cross-operation-control-fp",
-  "description": "BH55 pin. Bare-arithmetic challenges go through an intentional calculator operation on a multiplexed POST /graphql route, while the benign literal goes through a note operation on the same route that echoes it verbatim. The control was bound to the challenges by method and path only, so the note operation rendering the literal waived the bare_arithmetic_expression veto for the by-design calculator. The control must share the challenges' decoded protocol operation (shared protocolOperationsAgree + Next-Action id): the cross-operation control rejects with route_mismatch. Twin: one note operation renders the literal and evaluates the bare challenges, and still confirms. c13Pins run against the real evaluateComputeExprOracle in tests/kernel-c13-compute-query.test.ts.",
+  "description": "BH55 pin. Bare-arithmetic challenges go through an intentional calculator operation on a multiplexed POST /graphql route, while the benign literal goes through a note operation on the same route that echoes it verbatim. The control was bound to the challenges by method and path only, so the note operation rendering the literal waived the bare_arithmetic_expression veto for the by-design calculator. The control must share the challenges' decoded protocol operation (shared protocolOperationsAgree + Next-Action id): the cross-operation control rejects with control_operation_unbound (C-BIND-2D: bindEvidence operation dimension). Twin: one note operation renders the literal and evaluates the bare challenges, and still confirms. c13Pins run against the real evaluateComputeExprOracle in tests/kernel-c13-compute-query.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/compute-expr.ts"
@@ -206,7 +206,7 @@
       },
       "expected": {
         "confirmed": false,
-        "reasonCode": "route_mismatch"
+        "reasonCode": "control_operation_unbound"
       }
     },
     {

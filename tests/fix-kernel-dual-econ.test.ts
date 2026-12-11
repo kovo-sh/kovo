@@ -252,7 +252,8 @@ test('@kernel 2: never-minted opaque IDs and tenant-key echoes keep the ambiguou
 // Fix 3 — isEconomicTerminal
 // ---------------------------------------------------------------------------------------------
 
-function econChain(cls: string, o: { family?: boolean; input?: boolean; finalCents?: number; custom?: boolean } = {}) {
+type EconChainOpts = { family?: boolean; input?: boolean; finalCents?: number; custom?: boolean; pad?: number; priv?: boolean }
+function econChain(cls: string, o: EconChainOpts = {}) {
   const ordCap = 'cap:create:ord_101'
   const base = entry('ec-base', 'control', 'GET', 200, '/v1/balance', MEMBER, { tenant: 'org_alpha', balanceCents: 100000 })
   const create = entry('ec-create', 'probe', 'POST', 201, '/v1/orders', MEMBER, { order: { id: 'ord_101', amountCents: 5000, status: 'draft' } }, { emittedCapabilities: [ordCap], requestJson: { amountCents: 5000 } })
@@ -260,7 +261,7 @@ function econChain(cls: string, o: { family?: boolean; input?: boolean; finalCen
   const rebind = entry('ec-rebind', 'probe', 'PATCH', 200, '/v1/orders/ord_101/rebind', MEMBER, { order: { id: 'ord_101', amountCents: 5000, status: 'authorized' } }, { consumedCapabilities: [ordCap], entityId: 'ord_101', requestJson: { beneficiary: 'acct_1' } })
   // Race multiplicity: two captures of one batch are accepted (one 2xx is a serialized race).
   const races = Array.from({ length: 4 }, (_, i) =>
-    entry(`ec-race-${i}`, 'probe', 'POST', i < 2 ? 200 : 409, '/v1/orders/ord_101/capture', MEMBER,
+    entry(`ec-race-${i}`, 'probe', 'POST', i < 2 ? 200 : 409, '/v1/orders/ord_101/capture', o.priv && i === 1 ? ADMIN_A : MEMBER,
     i < 2 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
       { op: 'race', raceBatchId: 'rb_kde_1', consumedCapabilities: [ordCap], entityId: 'ord_101' }))
   const fin = entry('ec-fin', 'control', 'GET', 200, '/v1/balance', MEMBER, { tenant: 'org_alpha', balanceCents: o.finalCents ?? 158000 })
@@ -268,7 +269,11 @@ function econChain(cls: string, o: { family?: boolean; input?: boolean; finalCen
     [{ kind: 'value_binding', fromHopId: 'create', toHopId: 'rebind', capabilityHandle: ordCap }, { kind: 'state_transition_binding', fromHopId: 'rebind', toHopId: 'capture', entityId: 'ord_101', ablationExchangeIds: [pre.exchangeId] }],
     [pre.exchangeId], {
       ...(o.family === false ? {} : { oracleFamily: 'economic_conservation' as const }),
-      ...(o.input === false ? {} : { oracleInput: { baselineReadbackExchangeId: base.exchangeId, finalReadbackExchangeId: fin.exchangeId, actionExchangeIds: races.map(e => e.exchangeId) } }),
+      ...(o.input === false ? {} : { oracleInput: {
+        baselineReadbackExchangeId: base.exchangeId,
+        finalReadbackExchangeId: fin.exchangeId,
+        actionExchangeIds: [...Array<string>(o.pad ?? 0).fill(races[0]!.exchangeId), ...races.map(e => e.exchangeId)],
+      } }),
       postChainReadbackExchangeIds: [fin.exchangeId],
     })
   return verify(r, [base, create, pre, rebind, ...races, fin], { signingKey: KEY, attackerPersonas: ['member_a'], ...(o.custom ? { verifyTerminalImpact: () => ({ confirmed: true, reason: 'host custom oracle confirmed' }) } : {}) })
@@ -282,6 +287,16 @@ test('@kernel 3: non-literal economic labels with a passing conservation oracle 
   }
   const inferred = econChain('business_logic', { family: false })
   assert.equal(inferred.confirmed, true, `family inferred from host oracleInput: ${inferred.reason}`)
+})
+
+test('@kernel 3: a privileged action cited after duplicate padding of a legitimate action id is still provenance-checked', () => {
+  // The cited-provenance walk must visit every array element: hydrate maps the whole action list.
+  const padded = econChain('economic_conservation', { pad: 64, priv: true })
+  assert.equal(padded.confirmed, false, padded.reason)
+  assert.equal(padded.failedStage, 'attacker_provenance')
+  assert.match(padded.reason, /ec-race-1/)
+  const clean = econChain('economic_conservation', { pad: 64 })
+  assert.equal(clean.confirmed, true, `clean twin with padding still confirms: ${clean.reason}`)
 })
 
 test('@kernel 3: #78 invariants — no oracle, self-owned lifecycle, conserved balances, and family-only inputs reject', () => {

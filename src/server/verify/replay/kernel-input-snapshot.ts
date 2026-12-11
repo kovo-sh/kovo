@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import type {
-  FlowCanaryFact, FlowCanaryInput, FlowCanaryMint, FlowCanaryVerdict, HostCanaryMintRecord, IntraTenantRbacExchange,
+  FlowCanaryFact, FlowCanaryInput, FlowCanaryMint, HostCanaryMintRecord, IntraTenantRbacExchange,
   IntraTenantRbacInput, IntraTenantRbacVerdict, IntraTenantRolePremise, TenancyCanaryExchange, TenancyCanaryInput,
   TenancyCanaryMode, TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
@@ -113,20 +113,8 @@ export interface KernelInputSnapshotV1 {
   readonly canaries: readonly KisCanary[]
   readonly policyPremise: IntraTenantRolePremise | null
   readonly verdict: KisKernelResult
-  /**
-   * BH2-09 (`flow_canary`): `facts` / `verdict` are the adjudicated kernel input (replay reproduces the live verdict).
-   * When the adjudicator re-judged an envelope-only `anon_target_mismatch` over envelope-aligned facts, the RAW
-   * pre-alignment custody and raw kernel verdict are preserved verbatim in `rawFacts` / `rawVerdict`.
-   */
-  readonly flowEnvelopeAligned?: boolean
-  readonly rawFacts?: readonly KisFact[]
-  readonly rawVerdict?: KisKernelResult
 }
 export interface KisCaptureMeta { readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[] }
-/** `flow_canary` capture extras: the RAW (pre-alignment) fact log + verdict when the envelope-aligned re-judgement ran. */
-export interface FlowCanaryCaptureMeta extends KisCaptureMeta {
-  readonly raw?: { readonly factLog: FlowCanaryInput['factLog']; readonly verdict: FlowCanaryVerdict } | null
-}
 
 // ------------------------------------------------------------------------------------------------
 // Capture (native kernel input -> snapshot)
@@ -139,18 +127,6 @@ const latin1 = (b: string | Uint8Array | undefined): string | undefined => {
   let s = ''
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
   return s
-}
-/** `name: value` header lines -> ordered map; unparseable lines survive as `x-kis-raw-<n>` so bytes round-trip. */
-function headerLinesToMap(text: string | undefined): Record<string, string> | undefined {
-  if (text === undefined) return undefined
-  const out: Record<string, string> = {}
-  text.split(/\r?\n/).forEach((line, i) => {
-    if (!line) return
-    const m = /^([^:\s][^:]*):[ \t]?(.*)$/.exec(line)
-    if (m && !(m[1]! in out)) out[m[1]!] = m[2]!
-    else out[`x-kis-raw-${i}`] = line
-  })
-  return out
 }
 export function headerMapToLines(h: Readonly<Record<string, string>> | undefined): string | undefined {
   if (h === undefined) return undefined
@@ -216,44 +192,6 @@ function exchangeFamilySnapshot(
     reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
     ...rest,
     verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
-  }
-}
-
-function flowFactsOf(factLog: FlowCanaryInput['factLog']): KisFact[] {
-  return (Array.isArray(factLog) ? factLog : []).map((f: FlowCanaryFact) => {
-    const sp = f.requestTarget.indexOf(' ')
-    return {
-      exchangeId: f.exchangeId, seq: f.seq, origin: '', method: sp > 0 ? f.requestTarget.slice(0, sp) : f.requestTarget,
-      path: sp > 0 ? f.requestTarget.slice(sp + 1) : '', requestHeaders: headerLinesToMap(latin1(f.requestHeaderBytes)),
-      requestBody: latin1(f.requestBytes) ?? '', status: f.status, responseBody: latin1(f.responseBytes) ?? '',
-      actorPersona: f.principalId, actorTenant: f.tenantId, ...(f.isAnonymous !== undefined ? { isAnonymous: f.isAnonymous } : {}),
-      ...(f.shareGrant !== undefined ? { shareGrant: { target: f.shareGrant.target } } : {}),
-    }
-  })
-}
-const flowKisVerdict = (v: FlowCanaryVerdict): KisKernelResult =>
-  ({ confirmed: v.confirmed, reasonCode: v.reasonCode, rejectedBy: v.rejectedBy, reason: v.reason, missingFact: v.missingFact })
-
-/** `input` / `verdict` are the adjudicated kernel input + verdict; `meta.raw` is the pre-alignment custody (BH2-09). */
-export function captureFlowCanarySnapshot(
-  input: FlowCanaryInput, verdict: FlowCanaryVerdict, meta: FlowCanaryCaptureMeta = {},
-): KernelInputSnapshotV1 {
-  const facts = flowFactsOf(input.factLog)
-  const canaries: KisCanary[] = input.mintLedger instanceof Map ? [...input.mintLedger.values()].map((m: FlowCanaryMint) => ({
-    value: m.value, purpose: m.purpose, ownerPersona: m.ownerPrincipalId, ownerTenant: m.ownerTenantId ?? null,
-    mintedInExchangeId: null, mintedSeq: m.seq,
-  })) : []
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle: 'flow_canary', opId: meta.opId ?? null, outcome: outcomeOf(verdict.confirmed),
-    reasonCode: verdict.confirmed ? null : verdict.reasonCode, failedStage: meta.failedStage ?? verdict.missingFact,
-    facts, personas: personasFromFacts(facts, meta.personas), canaries, policyPremise: null,
-    claims: {
-      probe: input.probeExchangeId, anchor: input.seedExchangeId, anonControls: [input.anonControlExchangeId], controls: [],
-      transcript: facts.map(f => f.exchangeId), victimCanary: input.canary,
-      ...(Array.isArray(input.probeIdentifiers) ? { probeIdentifiers: [...input.probeIdentifiers] } : {}),
-    },
-    verdict: flowKisVerdict(verdict), flowEnvelopeAligned: Boolean(meta.raw),
-    ...(meta.raw ? { rawFacts: flowFactsOf(meta.raw.factLog), rawVerdict: flowKisVerdict(meta.raw.verdict) } : {}),
   }
 }
 
@@ -344,7 +282,7 @@ function exchangeResolver(s: KernelInputSnapshotV1) {
 
 export function hydrateFlowCanaryInput(s: KernelInputSnapshotV1): FlowCanaryInput {
   const factLog: FlowCanaryFact[] = s.facts.map(f => ({
-    exchangeId: f.exchangeId, seq: f.seq ?? -1, principalId: f.actorPersona ?? '', tenantId: f.actorTenant,
+    exchangeId: f.exchangeId, seq: f.seq ?? -1, origin: f.origin, principalId: f.actorPersona ?? '', tenantId: f.actorTenant,
     ...(f.isAnonymous !== undefined ? { isAnonymous: f.isAnonymous } : {}), status: f.status,
     requestTarget: f.path ? `${f.method} ${f.path}` : f.method,
     ...(f.requestHeaders !== undefined ? { requestHeaderBytes: headerMapToLines(f.requestHeaders)! } : {}),
@@ -468,8 +406,6 @@ export function sanitizeKernelInputSnapshot(s: KernelInputSnapshotV1): KernelInp
     ...s, facts: s.facts.map(clean),
     policyPremise: s.policyPremise ? sanitizeValue(s.policyPremise, canaries) as IntraTenantRolePremise : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
-    ...(s.rawFacts ? { rawFacts: s.rawFacts.map(clean) } : {}),
-    ...(s.rawVerdict ? { rawVerdict: { ...s.rawVerdict, reason: str(s.rawVerdict.reason) } } : {}),
   }
 }
 

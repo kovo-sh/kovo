@@ -540,7 +540,7 @@ export function collectCitedReceiptExchanges(
       return
     }
     if (Array.isArray(n)) {
-      for (const x of n.slice(0, 64)) walk(x, k, d + 1)
+      for (const x of n) walk(x, k, d + 1)
       return
     }
     if (typeof n === 'object') {

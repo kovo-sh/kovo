@@ -265,6 +265,11 @@ test('FP(g7): attacker-labelled exchange replaying the victim session fails clos
 test('FP(g8): mint, binding flow and self-read on different origins fail closed', () => {
   expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, { origin: 'https://other.test' })]), 'origin_mismatch')
 })
+test('FP(g10): a pre-binding control on another origin is not bound to the self-read operation; clean twin confirms', () => {
+  expectReject(run([victimMint(), { ...preRead(), origin: 'https://other.test' }, oauthBind(), selfRead()]), 'pre_binding_control_missing')
+  const twin = run(oauthTp())
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
 test('FP(g9): pre-control victim act on the binding target with no consent vocabulary fails closed; clean twin confirms', () => {
   for (const act of [
     ex('grant', 0, 'alice', 'PUT', '/teams/t_1/people', 200, { address: 'mallory@corp.test' }, { ok: true }),

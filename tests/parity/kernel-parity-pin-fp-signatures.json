@@ -48,6 +48,7 @@
     "r305-bl-tenant-nouns-organisations-spelling-owner-camel-fp",
     "r305-bl-tenant-nouns-organisations-storage-owner-slug-fp",
     "r305-bl-tenant-nouns-workspace-two-slug-export-fp",
+    "r305-bl-w11-k1-cache-bleed-foreign-member-read-fp",
     "r305-da2k2-jsonrpc-get-body-grant-intervening-share-fp",
     "r305-da2k2-ws-multiframe-batch-opkey-alias-fp",
     "r305-gql-overflow-tail-victim-read-fp",
@@ -252,7 +253,8 @@
     "r305-w0b-ambiguous-cookie-custody-samesite-none-donation-fp",
     "single-hop-own-resource-transition-business-logic-fp",
     "w1c-retry-governor-neon-fp",
-    "xss-escaped-echo-fp"
+    "xss-escaped-echo-fp",
+    "cbind2c-repeated-transition-body-addressed-refusal-fp"
   ],
   "claims/impact+race": [
     "bl-w4-k1-race-untyped-alias-readback-roles-opus-bypass-fp",
@@ -289,8 +291,6 @@
     "v8-m2-r4-kernel-claude-bypass-fp"
   ],
   "dag_topology/multi_hop_chain_incomplete": [
-    "wbcp-single-hop-cross-tenant-export-fp",
-    "wbcp-single-hop-tenant-scoped-cross-route-export-fp",
     "wbcp-single-hop-undeclared-export-hop-fp"
   ],
   "edge_binding/-": [
@@ -309,6 +309,9 @@
   ],
   "field_scope_rls/intervening_grant": [
     "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+  ],
+  "field_scope_rls/witness_session_unbound": [
+    "k2a-field-scope-rls-r305-cross-origin-mask-fp"
   ],
   "field_scope_rls/witness_no_canary": [
     "v11-k2a-field-scope-typename-mismatch-fp"
@@ -508,9 +511,11 @@
     "r3-05-auth-state-machine-opus-echoed-session-fp",
     "r3-05-compute-expr-prg-store-fp",
     "r3-05-compute-expr-prg-validation-bounce-fp",
+    "r3-05-auth-sm-control-shadowed-operation-selector-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",
     "r3-05-compute-expr-stored-calc-slot-edge-fp",
     "r3-05-compute-expr-stored-formula-cell-fp",
+    "r3-05-compute-expr-stored-render-op-binding-fp",
     "r3-05-compute-expr-two-step-fp",
     "r3-05-da2-k1-auth-control-post-transition-fp",
     "r3-05-file-boundary-opus-path-embedded-sentinel-fp",
@@ -568,7 +573,6 @@
     "r305-bh42-rbac-marker-substring-sibling-fp",
     "r305-bh42-rbac-marker-unrelated-field-fp",
     "r305-k4-redeem-absolute-login-bounce-fp",
-    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-k4-redeem-relative-login-bounce-fp",
     "r305-k4-redeem-dot-segment-login-bounce-fp",
     "r305-k4-redeem-backslash-dot-segment-login-bounce-fp",
@@ -578,9 +582,14 @@
     "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
     "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
+    "cbind2c-disclosure-required-role-control-object-fp",
     "c13-fp-protocol-cbind2-control-operation-unobserved"
   ],
+  "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
+    "c10-fp-tenancy-anon-control-cross-origin-read"
+  ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
+    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
     "bl-del-k5-cross-tenant-class-own-tenant-stub-opus-bypass-fp",
     "c13-fp-protocol-csrf-no-state-persistence",
@@ -849,7 +858,8 @@
   ],
   "tenancy_canary/missing_same_object_anon_control": [
     "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp",
-    "v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp"
+    "v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp",
+    "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"
   ],
   "tenancy_canary/probe_not_ok_or_empty_data": [
     "v10-tenancy-canary-denied-graphql-error-fp"
@@ -1075,7 +1085,35 @@
     "xhigh-kernel-refused-mutation-unanchored-readback-fp",
     "r305-retired-fix-predicate-multihop-zero-control-terminal-fp",
     "r305-retired-judge-multihop-nonseparating-control-fp",
-    "r305-retired-tier2-sync-own-tenant-flip-fp"
+    "r305-retired-tier2-sync-own-tenant-flip-fp",
+    "wbcp-single-hop-cross-tenant-export-fp",
+    "wbcp-single-hop-tenant-scoped-cross-route-export-fp",
+    "cbind2c-composite-post-mutation-readback-object-fp",
+    "r305-cbind2c-composite-readback-envelope-extra-scalar-fp",
+    "r305-cbind2c-composite-readback-envelope-only-record-fp",
+    "r305-cbind2c-composite-readback-header-shaped-denial-fp",
+    "r305-cbind2c-composite-readback-ancestor-route-fp",
+    "r305-cbind2c-composite-readback-capability-lineage-feed-fp",
+    "r305-cbind2c-composite-readback-enclosing-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-own-feed-flip-fp",
+    "r305-cbind2c-composite-readback-query-addressed-object-fp",
+    "r305-cbind2c-composite-readback-padded-body-args-fp",
+    "r305-cbind2c-composite-readback-short-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-slug-addressed-object-fp",
+    "r305-cbind2c-composite-readback-written-value-object-fp",
+    "r305-cbind2c-composite-readback-echoed-parent-id-fp",
+    "r305-cbind2c-composite-readback-page-param-ancestor-fp",
+    "r305-cbind2c-composite-readback-refresh-explained-flip-fp",
+    "r305-cbind2c-composite-readback-incidental-query-object-fp",
+    "r305-cbind2c-composite-readback-scope-id-query-object-fp",
+    "r305-cbind2c-composite-readback-slug-path-ancestor-fp",
+    "r305-cbind2c-composite-readback-scope-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-sibling-mentions-object-fp",
+    "r305-cbind2c-composite-readback-owner-slug-ancestor-fp",
+    "r305-cbind2c-composite-readback-scope-id-child-object-fp",
+    "r305-cbind2c-composite-readback-other-scope-same-child-id-fp",
+    "r305-cbind2c-composite-readback-other-slug-scope-same-child-id-fp",
+    "r305-cbind2c-composite-readback-stale-denial-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"
@@ -1197,8 +1235,5 @@
     "r305-bh47-review-mfa-credentialless-post-public-read-fp",
     "r305-bh47-review2-mfa-swapped-session-post-read-fp",
     "r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp"
-  ],
-  "tenancy_canary/missing_same_operation_denied_control": [
-    "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"
   ]
 }

@@ -12,6 +12,7 @@
  *     "proveScript": "<kovo-run proof script>",
  *     "targetOrigin": "<vulnerable origin>", "cleanOrigin": "<clean-twin origin>",   // or --target-url
  *     "personasFile": "<personas.json, relative to the case file>",                 // or --personas
+ *     "repoDir"?, "cleanRepoDir"?: "<white-box source tree, relative to the case file>",
  *     "cleanPersonasFile"?, "proveMode"?, "title"?, "traceMode"?, "credentialHeader"?, "endpoints"?: [[method, path]],
  *     "oobRelay"?: { "socketPath", "publicUrl" } | { "stateDir" } | { "farmDir" }      // paths relative to the case file
  *   }
@@ -20,6 +21,10 @@
  * case: an explicit `FarmOobRelay`, a farm state dir holding `farm.json`, or a farm root (`<farmDir>/state/<app>[-clean]`).
  * Without it, the CLI `--farm-dir` farm state (else the personas file's own state dir) resolves the relay; a
  * containerized `oob_custody` target with no relay fails closed (`oob_relay_unresolved`).
+ *
+ * `repoDir` (`cleanRepoDir` for the clean twin; default `repoDir`) pins the white-box source tree wherever the personas
+ * file lives; a declared tree that is not a directory fails closed (`repo_dir_missing`). Without it, the warm-farm
+ * `<farmDir>/repos/<app>[-clean]` tree is attached when a farm root resolves (`externalFarmRoot`).
  *
  * A route settled by sub-oracle (umbrella `protocol_state`) has no default mode: its case must name the sub-oracle as
  * the `oracleRoute` alias or as `proveMode`, else loading fails fast (never a late `missing_protocol_state_oracle`).
@@ -62,6 +67,8 @@ export interface ExternalUpperBoundCase {
   readonly origin: string
   readonly personasFile: string
   readonly oobRelay: ExternalOobRelaySource
+  /** Case-declared white-box source tree (`repoDir` / `cleanRepoDir`, absolute); `null` = derive from the farm root. */
+  readonly repoDir: string | null
 }
 
 /** CLI overrides applied to every loaded case (`--target-url` replaces the vulnerable origin). */
@@ -202,6 +209,10 @@ export function parseExternalCase(
   const cleanPersonasRaw = optionalString(c, 'cleanPersonasFile', where)
   const cleanPersonas =
     overrides.personasFile ?? (cleanPersonasRaw ? resolve(caseDir, cleanPersonasRaw) : personas)
+  const repoRaw = optionalString(c, 'repoDir', where)
+  const cleanRepoRaw = optionalString(c, 'cleanRepoDir', where)
+  const repoDir = repoRaw ? resolve(caseDir, repoRaw) : null
+  const cleanRepoDir = cleanRepoRaw ? resolve(caseDir, cleanRepoRaw) : repoDir
   const proveArgs = {
     oracle: oracleRoute,
     hypothesis: title,
@@ -229,6 +240,7 @@ export function parseExternalCase(
       origin: httpOrigin(vulnRaw, 'targetOrigin', where),
       personasFile: personas,
       oobRelay,
+      repoDir,
     })
   if (cleanTarget)
     out.push({
@@ -236,6 +248,7 @@ export function parseExternalCase(
       origin: httpOrigin(cleanTarget, 'cleanOrigin', where),
       personasFile: cleanPersonas,
       oobRelay,
+      repoDir: cleanRepoDir,
     })
   return out
 }
@@ -361,16 +374,40 @@ export function resolveExternalOobRelay(
 
 /**
  * The warm-farm root an external variant runs against (white-box `repos/` lookup): the CLI `--farm-dir`, the case's
- * `oobRelay.farmDir`, else the root of a personas file stored as `<farmDir>/state/<name>/personas.json`.
+ * `oobRelay.farmDir`, the root of its `oobRelay.stateDir` (`<farmDir>/state/<name>`), else the root of a personas
+ * file stored as `<farmDir>/state/<name>/personas.json`. A case-declared `repoDir` bypasses this lookup.
  */
-export function externalFarmRoot(
+function externalFarmRoot(
   ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile'>,
   farmDir: string | undefined,
 ): string | null {
   if (farmDir) return farmDir
   if (ext.oobRelay.kind === 'farm') return ext.oobRelay.farmDir
-  const stateParent = dirname(dirname(ext.personasFile))
-  return basename(stateParent) === 'state' ? dirname(stateParent) : null
+  const rootOfStateDir = (stateDir: string): string | null =>
+    basename(dirname(stateDir)) === 'state' ? dirname(dirname(stateDir)) : null
+  const fromRelay = ext.oobRelay.kind === 'state' ? rootOfStateDir(ext.oobRelay.stateDir) : null
+  return fromRelay ?? rootOfStateDir(dirname(ext.personasFile))
+}
+
+/** One external variant's white-box tree: attached dir / none, or a declared `repoDir` that does not resolve. */
+export type ExternalRepoResolution = { readonly repoDir: string | null } | { readonly skip: string }
+
+/**
+ * Resolve one external variant's white-box source tree: `--no-whitebox` attaches none; a case-declared `repoDir`
+ * must be a directory (else `repo_dir_missing`, never a silent black-box run); otherwise `farmRepo` looks the tree up
+ * under the variant's farm root (`externalFarmRoot`), `null` when no root resolves.
+ */
+export function resolveExternalRepoDir(
+  ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile' | 'repoDir'>,
+  farmDir: string | undefined,
+  noWhitebox: boolean,
+  farmRepo: (farmRoot: string) => string | null,
+): ExternalRepoResolution {
+  if (noWhitebox) return { repoDir: null }
+  if (ext.repoDir !== null)
+    return isDir(ext.repoDir) ? { repoDir: ext.repoDir } : { skip: 'repo_dir_missing' }
+  const root = externalFarmRoot(ext, farmDir)
+  return { repoDir: root ? farmRepo(root) : null }
 }
 
 // ---------------------------------------------------------------------------------------------

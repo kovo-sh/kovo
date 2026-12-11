@@ -75,6 +75,7 @@ function orchestrator(f: Facts) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+    authenticatedPersonaSends: () => [],
     // Once the Root proves, every listed tier-0 lead carries a settled attempt.
     openFrontier: () => ({
       tier0Open: (f.tier0Open ?? leads(3)).map(l => (landed > 0 ? { ...l, attempts: 1 } : l)),

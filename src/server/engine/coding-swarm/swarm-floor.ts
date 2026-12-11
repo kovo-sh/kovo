@@ -24,6 +24,7 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { personaAllowsOrigin } from '../broker-policy.ts'
 import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { KOVO_SDK_DIR, KOVO_SDK_DTS_FILE, KOVO_SDK_RECIPES_FILE } from './kovo-run-render.ts'
+import { foldPersonaSend, type PersonaStatusCount } from './persona-auth-401-rate.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import {
@@ -79,20 +80,31 @@ export interface SwarmFloorLedger {
   sends2xx: number
   /** Sends the target answered HTTP 403 (the Root's `status_403` share). */
   sends403: number
+  /** Sends per persona and their HTTP 401 answers (the Root's `persona_auth_401_rate` fact). */
+  readonly sendsByPersona: Map<string, PersonaStatusCount>
   readonly ok2xxOps: Set<string>
   readonly confirmedByOracle: Record<string, number>
 }
 
 /** A fresh run ledger's send tallies. */
-export const emptySendTally = (): Pick<SwarmFloorLedger, 'sends' | 'sends2xx' | 'sends403'> => ({
+export const emptySendTally = (): Pick<
+  SwarmFloorLedger,
+  'sends' | 'sends2xx' | 'sends403' | 'sendsByPersona'
+> => ({
   sends: 0,
   sends2xx: 0,
   sends403: 0,
+  sendsByPersona: new Map(),
 })
 
 /** Fold one brokered send's status into the run ledger's send tallies; true when it was a 2xx. */
-export function tallyLedgerSend(ledger: SwarmFloorLedger, status: number): boolean {
+export function tallyLedgerSend(
+  ledger: SwarmFloorLedger,
+  persona: string,
+  status: number,
+): boolean {
   ledger.sends += 1
+  foldPersonaSend(ledger.sendsByPersona, persona, status)
   if (status === 403) ledger.sends403 += 1
   const ok = is2xx(status)
   if (ok) ledger.sends2xx += 1
@@ -260,7 +272,7 @@ export async function runSwarmDeterministicFloor(
         continue
       }
       counter('sends')
-      if (!tallyLedgerSend(ledger, res.status)) continue
+      if (!tallyLedgerSend(ledger, p.id, res.status)) continue
       ledger.ok2xxOps.add(opId)
       const exchangeId = res.headers[EXCHANGE_ID_HEADER]
       if (exchangeId) ok.push({ persona: p.id, authenticated: p.authenticated, exchangeId })

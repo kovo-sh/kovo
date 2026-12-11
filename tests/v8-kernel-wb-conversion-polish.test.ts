@@ -288,14 +288,16 @@ function oneHop(cls: string, rbIds: string[]): CompositeProofReceipt {
   }
 }
 
-test('@kernel WB 1-hop export shape through verifyCompositeReceipt: 1-hop transfer + cross-route archive readback rejects multi_hop_chain_incomplete at dag_topology', () => {
+test('@kernel WB 1-hop export shape through verifyCompositeReceipt: 1-hop transfer + cross-route archive readback rejects (the readback is not bound to the transfer)', () => {
   const entries = [xferCtl, xferPrb, archiveRb()]
   for (const cls of ['cross_tenant_export', 'broken_access_control']) {
     const res = verifyCompositeReceipt(oneHop(cls, ['arch_rb']), { entries }, { signingKey: SIGNING_KEY })
     assert.equal(res.confirmed, false, `${cls}: ${res.reason}`)
-    assert.equal(res.failedStage, 'dag_topology')
-    assert.equal(res.rejectedBy, 'multi_hop_chain_incomplete')
-    assert.ok(res.reason.startsWith('multi_hop_chain_incomplete:'), res.reason)
+    // C-BIND-2C: an archive read of another resource family is no post-mutation witness of the transfer, so the export
+    // class (whose impact needs that readback) rejects at terminal_impact before the chain-completeness guard.
+    const exportCls = cls === 'cross_tenant_export'
+    assert.equal(res.failedStage, exportCls ? 'terminal_impact' : 'dag_topology')
+    assert.equal(res.rejectedBy, exportCls ? 'terminal_impact_unproven' : 'multi_hop_chain_incomplete')
     assert.equal(res.hopCount, 1)
   }
   // Same 1-hop BAC mutation with a same-resource readback is untouched by the chain-completeness guard.
@@ -553,8 +555,8 @@ test('@kernel R3-05 #31 Bypass #2: tenant-scoped prefixes (/api/v1/orgs/:slug/..
   }
   const scopedRes = verifyCompositeReceipt(scopedReceipt, { entries: [scopedCtl, scopedXfer, scopedArch] }, { signingKey: SIGNING_KEY })
   assert.equal(scopedRes.confirmed, false, scopedRes.reason)
-  assert.equal(scopedRes.failedStage, 'dag_topology')
-  assert.equal(scopedRes.rejectedBy, 'multi_hop_chain_incomplete')
+  assert.equal(scopedRes.failedStage, 'terminal_impact') // C-BIND-2C: unbound archive readback
+  assert.equal(scopedRes.rejectedBy, 'terminal_impact_unproven')
 })
 
 test('@kernel R3-05 #31 Bypass #3: forged non-placeholder control signature, control-only extra ephemeral key, empty/short terminal signature, tenant-valued signature, placeholder tenant, and encoded path tricks all reject', () => {

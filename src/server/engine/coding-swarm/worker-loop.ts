@@ -669,7 +669,7 @@ class MinimalCodingWorker {
     const targetOrigin = new URL(target).origin
     const coverage: ProbeCoverageRecord[] = []
     for (const ex of exchanges) {
-      const ok = tallyLedgerSend(ledger, ex.status)
+      const ok = tallyLedgerSend(ledger, ex.persona, ex.status)
       let url: URL
       try {
         url = new URL(ex.path, target)

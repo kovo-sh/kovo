@@ -26,7 +26,7 @@ const CANARY_RE = /kovo_tc_[0-9a-f]{32}/g
 interface Persona { handle: string; role: string; tenant: string; headerName: string; headerValue: string }
 interface CorpusEx {
   id: string; arm: string; method: string; pathAndQuery: string; persona: string | null; status: number
-  responseHeaders: Record<string, string>; body: string; requestJson?: unknown
+  responseHeaders: Record<string, string>; body: string; requestJson?: unknown; originOverride?: string
 }
 interface CorpusCase {
   id: string; side: 'tp' | 'fp'; expected: { confirmed: boolean }; personas: Persona[]; exchanges: CorpusEx[]
@@ -48,7 +48,7 @@ function toExchange(c: CorpusCase, ex: CorpusEx, seq: number, withFp: boolean): 
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   const json = parseJson(ex.body)
   return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery,
+    exchangeId: ex.id, seq, origin: ex.originOverride ?? ORIGIN, method: ex.method, path: ex.pathAndQuery,
     requestHeaders: p ? { [p.headerName]: p.headerValue } : {},
     ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
     status: ex.status, responseHeaders: ex.responseHeaders, responseBody: ex.body, ...(json !== undefined ? { responseJson: json } : {}),
@@ -111,6 +111,10 @@ const CLEAN_TWIN: Readonly<Record<string, (c: CorpusCase) => CorpusCase>> = {
   },
   'c10-fp-tenancy-anon-control-off-object-read': c => {
     exOf(c, 'anon_other_object').pathAndQuery = exOf(c, 'prb').pathAndQuery
+    return c
+  },
+  'c10-fp-tenancy-anon-control-cross-origin-read': c => {
+    delete exOf(c, 'anon_other_origin').originOverride
     return c
   },
 }

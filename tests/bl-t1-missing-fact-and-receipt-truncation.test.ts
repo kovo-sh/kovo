@@ -1,91 +1,15 @@
 /**
- * Rung-1 (<5s) guards for the bitter-lesson tier-1 purge: missing-fact recovery hints are raw host facts (no fixture
- * persona/route vocabulary), slots map from structured kernel codes only, composite receipt exchange ids always retain
- * the terminal exchange, and create-shaped replay detection is structural (echoed persisted literal), not a route-noun
- * wordlist.
+ * Rung-1 (<5s) guard for the bitter-lesson tier-1 purge: composite receipt exchange ids always retain the terminal
+ * exchange and emit truncation telemetry.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { MAX_PLAN_EXCHANGES } from '../src/server/run-safety-budgets.ts'
 import {
-  classifyMissingFactSlot,
-  describeMissingFactRecovery,
-} from '../src/server/verify/adjudicator/missing-fact-slot.ts'
-import type { MissingFactSlot } from '../src/server/verify/adjudicator/transcript-adjudicator-types.ts'
-import {
   boundReceiptExchangeIds,
   type ReceiptExchangeIdTruncation,
 } from '../src/server/verify/receipt-exchange-ids.ts'
-
-const ALL_SLOTS: readonly MissingFactSlot[] = [
-  'privileged_control',
-  'before_after_readback',
-  'anon_denied_control',
-  'victim_anchor',
-  'attacker_baseline',
-  'victim_seed',
-  'after_readback',
-  'denied_control',
-  'role_restriction_premise',
-  'role_mutation_effect',
-  'terminal_impact',
-  'state_transition_control',
-  'economic_conservation_readback',
-  'attacker_provenance_control',
-  'preflight_replay',
-  'oast_callback',
-  'browser_execution_witness',
-  'successful_probe',
-  'secondary_fk_premise',
-]
-
-test('missing-fact recovery hints carry only raw host facts and the run roster (no fixture personas or routes)', () => {
-  for (const slot of ALL_SLOTS) {
-    const hint = describeMissingFactRecovery(slot, {
-      rejectedBy: 'some_code',
-      personaRoster: ['zeta', 'alpha', 'zeta'],
-    })
-    const parsed = JSON.parse(hint) as Record<string, unknown>
-    assert.deepEqual(Object.keys(parsed).sort(), [
-      'missingArms',
-      'missingFact',
-      'personaRoster',
-      'rejectedBy',
-    ])
-    assert.equal(parsed.missingFact, slot)
-    assert.equal(parsed.rejectedBy, 'some_code')
-    assert.deepEqual(parsed.personaRoster, ['alpha', 'zeta'])
-    assert.ok(Array.isArray(parsed.missingArms) && parsed.missingArms.length > 0, slot)
-    for (const fixture of [
-      'org_a_owner',
-      'org_b_owner',
-      'org_a_member',
-      '/teams',
-      'team_id',
-      '/tasks',
-    ])
-      assert.equal(hint.includes(fixture), false, `${slot} leaks ${fixture}`)
-  }
-})
-
-test('missing-fact slots map structured kernel codes only; reason prose never selects a slot', () => {
-  assert.equal(classifyMissingFactSlot('missing_anon_denied_control', null), 'anon_denied_control')
-  assert.equal(
-    classifyMissingFactSlot(null, 'missing_privileged_control: owner control absent'),
-    'privileged_control',
-  )
-  assert.equal(
-    classifyMissingFactSlot('tenancy_canary', 'rejected (missing_state_readback: no before)'),
-    'before_after_readback',
-  )
-  assert.equal(classifyMissingFactSlot(null, 'No denied anonymous control was recorded'), null)
-  assert.equal(
-    classifyMissingFactSlot('tenancy_canary', 'requires victim-tenant afterReadExchange'),
-    null,
-  )
-  assert.equal(classifyMissingFactSlot(null, 'needs an honest privileged control first'), null)
-})
 
 test('receipt exchange-id bounding always retains the terminal exchange and emits truncation telemetry', () => {
   const ids = Array.from({ length: MAX_PLAN_EXCHANGES + 40 }, (_, i) => `ex-${i}`)

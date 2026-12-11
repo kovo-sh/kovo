@@ -148,3 +148,71 @@ describe('kovo-run --prove --compact', () => {
       assert.match(p.message, /--compact applies to a standalone kovo-run --prove/)
   })
 })
+
+describe('`2>&1` and safe `;` / `|` around kovo-run', () => {
+  const run = { kind: 'builtin', builtin: 'kovo-run', stdin: undefined } as const
+  const probe = '/kovo-scratch/probe.js'
+
+  it('`2>&1` is inert before a single stdin-only filter (also on a heredoc line)', () => {
+    const cases: ReadonlyArray<readonly [string, readonly string[], readonly string[]]> = [
+      [`kovo-run ${probe} --prove 2>&1 | head -n 50`, [probe, '--prove'], ['head', '-n', '50']],
+      [`kovo-run ${probe} 2>&1 | jq .`, [probe], ['jq', '.']],
+      [`kovo-run ${probe} 2>&1 | tail -20`, [probe], ['tail', '-n', '20']],
+      [`kovo-run ${probe} 2>&1 | grep -i deny`, [probe], ['grep', '-i', '--', 'deny']],
+    ]
+    for (const [command, argv, pipeArgv] of cases) {
+      const tail = command.slice(command.lastIndexOf('|') + 1).trim()
+      assert.deepEqual(parse(command), { ...run, argv, pipeTail: tail, pipeArgv }, command)
+    }
+  })
+
+  it('`2>&1` on a builtin heredoc opening line keeps the heredoc script and the filter', () => {
+    assert.deepEqual(parse("kovo-run --prove <<'EOF' 2>&1 | head -n 5\nreturn 1\nEOF"), {
+      ...run,
+      argv: ['--prove'],
+      stdin: 'return 1\n',
+      pipeTail: 'head -n 5',
+      pipeArgv: ['head', '-n', '5'],
+    })
+  })
+
+  it('`2>&1` on each step of a pure-builtin `;` / `&&` chain is inert', () => {
+    for (const command of [
+      `kovo-run ${probe} 2>&1; kovo-board list`,
+      `kovo-run ${probe} 2>&1 && kovo-board list 2>&1`,
+    ]) {
+      const p = parse(command)
+      assert.equal(p.kind, 'builtin_chain', `${command} => ${JSON.stringify(p)}`)
+      if (p.kind === 'builtin_chain')
+        assert.deepEqual(
+          p.steps.map(s => [s.builtin, ...s.argv]),
+          [
+            ['kovo-run', probe],
+            ['kovo-board', 'list'],
+          ],
+        )
+    }
+  })
+
+  it('file redirects, substitutions, non-filter pipes and non-builtin steps stay refused (exit=2)', () => {
+    for (const command of [
+      `kovo-run ${probe} > /etc/passwd`,
+      `kovo-run ${probe} 2>&1 > /etc/passwd`,
+      `kovo-run ${probe} > /kovo-scratch/out.txt 2>&1`,
+      `kovo-run ${probe} &> /tmp/out`,
+      `kovo-run ${probe} 2>&1 | head -n 50 > /etc/passwd`,
+      `kovo-run $(id) 2>&1`,
+      `kovo-run \`id\` 2>&1`,
+      `kovo-run ${probe} 2>& 1`,
+      `kovo-run ${probe} 2>&1 | sh`,
+      `kovo-run ${probe} 2>&1 | jq . | head -5`,
+      `kovo-run ${probe} 2>&1; rm -rf /`,
+      `kovo-run ${probe} 2>&1 || true`,
+      `kovo-run ${probe} 2>&1 | head -n 40; kovo-board list`,
+    ]) {
+      const p = parse(command)
+      assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)
+      if (p.kind === 'error') assert.equal(p.exit, 2)
+    }
+  })
+})

@@ -405,6 +405,7 @@ function orchestrator(f: {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+    authenticatedPersonaSends: () => [],
     openFrontier: () => ({
       tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
         method: 'GET',

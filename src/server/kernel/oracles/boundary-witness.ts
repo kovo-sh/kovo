@@ -2,6 +2,7 @@
 import { gqlPartialSurvivingData } from '../fact-graph/builder.ts'
 import { isAuthDenied, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { TenancyCanaryExchange, TenancyCanaryMode } from './tenancy-canary.ts'
 import {
   dataPayloadContainsCanary,
@@ -107,7 +108,9 @@ function sameObjectAnonControl(w: BoundaryWitnessInput): string | null {
     )
       continue
     const af = graph.exchangesById.get(ak)
-    if (!af || !sameConcreteTarget(af, pf)) continue
+    // C-BIND-2D: bound to the probe's operation on the probe's origin (operationKey excludes origin).
+    if (!af || !sameConcreteTarget(af, pf) || !bindEvidence([operationRequirement(pf, af)]).bound)
+      continue
     if (af.transport === 'graphql' && gqlPartialSurvivingData(af.responseJson) !== null) continue
     const denied = isBaseline
       ? isHttpAuthDenied(af.status) || isAuthDenied(af)

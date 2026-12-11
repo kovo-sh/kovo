@@ -5,15 +5,13 @@
  *   - the seam bridge emits a stop-gate checkpoint and `completed` / `failed` carry the structured `stopReason`;
  *   - the coordinator emits the host summary BEFORE the transcript flush, so a flush error never skips it or the
  *     persona-auth unbind, with ONE stop reason (`gate.first ?? ...`) on every exit path;
- *   - `PassiveRunFactsLedger` always emits stop reason, spend, workers stopped and the terminal facts;
- *   - the funnel ledger reports PK collisions and real SQLite `changes`.
+ *   - `PassiveRunFactsLedger` always emits stop reason, spend, workers stopped and the terminal facts.
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
 
 import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
@@ -35,7 +33,6 @@ import { stopReasonOf } from '../src/server/engine/coding-swarm/types.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { RunFunnelLedgerRepository } from '../src/server/storage/repos/run-funnel-ledger.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const dirs: string[] = []
@@ -308,34 +305,5 @@ describe('host summary always emits the terminal facts', () => {
     assert.equal(counters['host_summary.workers_stopped'], 0)
     assert.equal(counters['host_summary.proves.authz'], 3)
     assert.equal(counters['host_summary.persona_auth.degraded_active'], 0)
-  })
-})
-
-describe('funnel ledger write accounting', () => {
-  function db(): DatabaseSync {
-    const client = new DatabaseSync(':memory:')
-    client.exec('CREATE TABLE runs (id TEXT PRIMARY KEY)')
-    client.exec("INSERT INTO runs VALUES ('r1')")
-    return client
-  }
-
-  test('static rows: persisted is SQLite changes, duplicates are collisions', () => {
-    const repo = new RunFunnelLedgerRepository(db())
-    const r = {
-      sinkKey: 's',
-      lineKey: 'l',
-      rowKind: 'route' as const,
-      family: null,
-      method: 'GET',
-      pathTemplate: '/a',
-      opId: 'op',
-      operationKey: null,
-      sinkFile: 'a.ts',
-      sinkLine: 1,
-      truncated: false,
-    }
-    const out = repo.replaceStaticSurfaceRows('r1', [r, r, { ...r, opId: 'op2' }])
-    assert.equal(out.persisted, 2)
-    assert.equal(out.collisions, 1)
   })
 })

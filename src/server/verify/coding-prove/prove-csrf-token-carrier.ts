@@ -123,7 +123,8 @@ export const CSRF_CARRIER_GAP =
 /**
  * CSRF token state of the cross-origin probe, from the control's single attested token carrier. The probe is
  * `valid` when it still presents the control's token anywhere in its carriers, or presents a token issued to its
- * persona before it (a rotated token) in the carrier; `missing` when it drops the carrier; else `mismatched`.
+ * persona before it (a rotated token) in ANY header / query / body carrier (an app may read several carriers), or
+ * any issued value in the control's carrier; `missing` when it drops the carrier; else `mismatched`.
  * `null` = custody gap: anonymous control, or zero / several candidate carriers after excluding canary-carrying
  * fields, values the control presents more than once, and data leaves the target returns for the written resource
  * (`resourceData`: the control's own response and the round's readbacks).
@@ -153,10 +154,13 @@ export function csrfTokenStateOf(input: {
   )
   if (candidates.length !== 1) return null
   const [key, { value: token }] = candidates[0]!
-  if (presentedLeaves(probe).includes(token)) return 'valid'
+  const probeLeaves = presentedLeaves(probe)
+  if (probeLeaves.includes(token)) return 'valid'
+  const reissued = issuedTo(state, probe, probe.actorPersona)
+  const rotated = (v: string): boolean =>
+    reissued.has(v) && !data.has(v) && !(canary.length > 0 && v.includes(canary))
+  if (probeLeaves.some(rotated)) return 'valid'
   const sent = got.get(key)
   if (sent === undefined) return 'missing'
-  return sent.scalar && issuedTo(state, probe, probe.actorPersona).has(sent.value)
-    ? 'valid'
-    : 'mismatched'
+  return sent.scalar && reissued.has(sent.value) ? 'valid' : 'mismatched'
 }

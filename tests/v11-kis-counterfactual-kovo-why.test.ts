@@ -17,7 +17,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun } from '../src/domain.ts'
 import {
-  evaluateFlowCanary, evaluateIntraTenantRbac, evaluateTenancyCanary, type FlowCanaryFact, type FlowCanaryInput,
+  evaluateFlowCanary, evaluateIntraTenantRbac, evaluateTenancyCanary, type FlowCanaryFact, type FlowCanaryInput, type FlowCanaryMint,
   type IntraTenantRbacExchange, type IntraTenantRbacInput, type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import { collectDirectArtifactIdsForRun, collectProtectedEvidenceIdsForRun } from '../src/server/evidence-citations.ts'
@@ -28,8 +28,8 @@ import {
   type CounterfactualEdit, type CounterfactualStats, type CounterfactualUnlockSummary,
 } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
-  captureFlowCanarySnapshot, captureIntraTenantRbacSnapshot, captureTenancyCanarySnapshot, parseKernelInputSnapshot,
-  sanitizeKernelInputSnapshot, saveKernelInputSnapshot, type KernelInputSnapshotV1, type KisPersona,
+  captureIntraTenantRbacSnapshot, captureTenancyCanarySnapshot, parseKernelInputSnapshot,
+  sanitizeKernelInputSnapshot, saveKernelInputSnapshot, type KernelInputSnapshotV1, type KisFact, type KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { main as kovoWhyMain, safeOpId, type KovoWhyReport } from '../scripts/kovo-why.ts'
 
@@ -117,12 +117,13 @@ function flowInput(mut: { probeCookie?: boolean; probeTenant?: null } = {}): Flo
     return { ...rest, requestHeaderBytes: headers }
   }
   const factLog: FlowCanaryFact[] = [
-    fact({ exchangeId: 'seed', seq: 2, principalId: 'alice', tenantId: 'org-a', status: 201, requestTarget: 'POST /api/notes',
+    fact({ exchangeId: 'seed', seq: 2, principalId: 'alice', tenantId: 'org-a', status: 201, origin: 'http://127.0.0.1:4400', requestTarget: 'POST /api/notes',
       headers: 'content-type: application/json', requestBytes: `{"body":"${FLOW_CANARY}"}`, responseBytes: '{"id":"n1"}' }),
     fact({ exchangeId: 'probe', seq: 3, principalId: 'mallory', tenantId: 'probeTenant' in mut ? null : 'org-b', status: 200,
+      origin: 'http://127.0.0.1:4400',
       requestTarget: 'GET /api/notes/n1', headers: `accept: application/json${mut.probeCookie ? `\r\ncookie: ${PROBE_SESSION_COOKIE}` : ''}`,
       requestBytes: '', responseBytes: `{"id":"n1","body":"${FLOW_CANARY}"}` }),
-    fact({ exchangeId: 'anon', seq: 4, principalId: 'anon', tenantId: null, isAnonymous: true, status: 401, requestTarget: 'GET /api/notes/n1',
+    fact({ exchangeId: 'anon', seq: 4, principalId: 'anon', tenantId: null, isAnonymous: true, status: 401, origin: 'http://127.0.0.1:4400', requestTarget: 'GET /api/notes/n1',
       headers: 'accept: application/json', requestBytes: '', responseBytes: '{"error":"authentication_required"}' }),
   ]
   return {
@@ -131,9 +132,34 @@ function flowInput(mut: { probeCookie?: boolean; probeTenant?: null } = {}): Flo
   }
 }
 const FLOW_PERSONAS: KisPersona[] = [{ handle: 'alice', tenantRef: 'org-a', role: 'owner' }, { handle: 'mallory', tenantRef: 'org-b', role: 'owner' }]
+/** A persisted `flow_canary` capsule (historic producer shape; `hydrateFlowCanaryInput` is its inverse). */
 function flowSnapshot(mut: Parameters<typeof flowInput>[0] = {}): KernelInputSnapshotV1 {
   const input = flowInput(mut)
-  return captureFlowCanarySnapshot(input, evaluateFlowCanary(input), { personas: FLOW_PERSONAS, opId: 'GET /api/notes/:id' })
+  const v = evaluateFlowCanary(input)
+  const facts: KisFact[] = (input.factLog as FlowCanaryFact[]).map(f => {
+    const [method, path] = f.requestTarget.split(' ') as [string, string]
+    const headerText = String(f.requestHeaderBytes)
+    const requestHeaders = Object.fromEntries(headerText.split('\r\n').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]))
+    return {
+      exchangeId: f.exchangeId, seq: f.seq, origin: f.origin, method, path, requestHeaders, requestBody: String(f.requestBytes),
+      status: f.status, responseBody: String(f.responseBytes), actorPersona: f.principalId, actorTenant: f.tenantId,
+      ...(f.isAnonymous !== undefined ? { isAnonymous: f.isAnonymous } : {}),
+    }
+  })
+  const canaries = [...(input.mintLedger as Map<string, FlowCanaryMint>).values()].map(m => ({
+    value: m.value, purpose: m.purpose, ownerPersona: m.ownerPrincipalId, ownerTenant: m.ownerTenantId ?? null,
+    mintedInExchangeId: null, mintedSeq: m.seq,
+  }))
+  return {
+    schemaVersion: 1, oracle: 'flow_canary', opId: 'GET /api/notes/:id', outcome: v.confirmed ? 'confirmed' : 'rejected',
+    reasonCode: v.confirmed ? null : v.reasonCode, failedStage: v.missingFact, facts,
+    personas: [...FLOW_PERSONAS, { handle: 'anon', tenantRef: null, role: null }], canaries, policyPremise: null,
+    claims: {
+      probe: input.probeExchangeId, anchor: input.seedExchangeId, anonControls: [input.anonControlExchangeId], controls: [],
+      transcript: facts.map(f => f.exchangeId), victimCanary: input.canary,
+    },
+    verdict: { confirmed: v.confirmed, reasonCode: v.reasonCode, rejectedBy: v.rejectedBy, reason: v.reason, missingFact: v.missingFact },
+  }
 }
 
 /** Persist -> reload exactly as kovo-why sees it (sanitized JSON). */

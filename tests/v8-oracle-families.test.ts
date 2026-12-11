@@ -14,15 +14,12 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   entryRefsEntity,
-  evaluateCausalDag,
   evaluateCryptographicScopeReplay,
   evaluateDualTenantAbac,
   evaluateEconomicConservation,
-  evaluateOobAndExecutionWitness,
   evaluateOwnScopeTerminalGuard,
   evaluateParserCacheDifferential,
   evaluateTemporalRevocation,
-  evaluateUniversalPrimitive,
   evaluateV8OracleFamily,
   extractTenantMarkers,
   findEntityCreationExchange,
@@ -978,77 +975,7 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
     assert.equal(dupHeader.satisfied, false)
   })
 
-  test('dual-polarity header handling fails closed on witness binding AND on control/reflection/creator exclusion', () => {
-    const canary = 'c5m-canary-host'
-    // Positive witness: duplicate case-variant Location headers reject redirect_canary
-    const dupWit = evaluateOobAndExecutionWitness({
-      kind: 'redirect_canary',
-      hostCanary: canary,
-      trigger: rec({ id: 'w-trig', status: 302, timestampMs: T0 }),
-      witness: rec({
-        id: 'w-wit',
-        status: 302,
-        timestampMs: T0 + 10,
-        responseHeaders: { Location: `https://${canary}.example/cb`, location: 'https://benign.example/' },
-      }),
-    })
-    assert.equal(dupWit.satisfied, false)
-    assert.equal(dupWit.reason, 'redirect_canary_not_observed')
-
-    // Negative control: duplicate case-variant Location on control still rejects as witness_present_in_control
-    const dupCtrl = evaluateOobAndExecutionWitness({
-      kind: 'redirect_canary',
-      hostCanary: canary,
-      trigger: rec({ id: 'w-trig2', status: 302, timestampMs: T0 }),
-      witness: rec({ id: 'w-wit2', status: 302, timestampMs: T0 + 10, responseHeaders: { location: `https://${canary}.example/cb` } }),
-      control: rec({
-        id: 'w-ctrl2',
-        status: 302,
-        timestampMs: T0 + 5,
-        responseHeaders: { Location: 'https://benign.example/', location: `https://${canary}.example/cb` },
-      }),
-    })
-    assert.equal(dupCtrl.satisfied, false)
-    assert.equal(dupCtrl.reason, 'witness_present_in_control')
-
-    // Negative reflection check: runtime array requestHeaders containing expectedValue rejects as reflected
-    const arrRefl = evaluateOobAndExecutionWitness({
-      kind: 'host_evaluated_expression',
-      hostCanary: 'expr-canary-99',
-      expectedValue: 'computed_result_847291',
-      trigger: rec({
-        id: 'e-trig',
-        timestampMs: T0,
-        requestHeaders: { 'x-probe': ['decoy', 'computed_result_847291'] as unknown as string },
-      }),
-      witness: rec({ id: 'e-wit', timestampMs: T0 + 10, body: 'computed_result_847291' }),
-    })
-    assert.equal(arrRefl.satisfied, false)
-    assert.equal(arrRefl.reason, 'expected_value_reflected_from_request')
-
-    // Causal DAG positive binding drops duplicate case-variant request headers
-    const dagDup = evaluateCausalDag({
-      hops: [
-        { hopId: 'h1', surface: 'http', record: rec({ id: 'd1', surface: 'http', timestampMs: T0, json: { token: 'bound_tok_123456' } }) },
-        {
-          hopId: 'h2',
-          surface: 'graphql',
-          record: rec({
-            id: 'd2',
-            surface: 'graphql',
-            timestampMs: T0 + 50,
-            requestHeaders: { 'X-Token': 'bound_tok_123456', 'x-token': 'other_val' },
-            json: { secretData: 'vault-entry' },
-          }),
-        },
-      ],
-      edges: [{ kind: 'value_binding', fromHopId: 'h1', toHopId: 'h2', boundValue: 'bound_tok_123456' }],
-      terminalHopId: 'h2',
-      requireCrossSurface: true,
-    })
-    assert.equal(dagDup.satisfied, false)
-    assert.equal(dagDup.reason, 'unbound_causal_edge')
-
+  test('dual-polarity header handling fails closed on creator exclusion', () => {
     // entryRefsEntity (positive) rejects duplicate Location headers, while findEntityCreationExchange (isCr disqualifier) detects them
     const dupLocEntry = {
       exchangeId: 'cr-1',
@@ -1195,7 +1122,6 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
     assert.equal(econProto.satisfied, false)
     assert.equal(econProto.reason, 'invalid_balance_snapshot')
 
-    assert.equal(evaluateUniversalPrimitive('constructor' as never, {} as never).satisfied, false)
     assert.equal(evaluateV8OracleFamily('__proto__' as never, {} as never).satisfied, false)
 
     const guardProto = evaluateOwnScopeTerminalGuard({

@@ -1,6 +1,6 @@
 // ci-auto-heal must never (re-)write main-red.lock for a failed run on an ancestor of the origin tip
-// (the newer tip's CI run may be queued/in_progress or not yet listed), yet must still lock when the
-// origin tip itself concluded red. Real process: spawns scripts/ci-auto-heal.mjs against a real local
+// whose newer CI run is not yet listed, yet must still lock when the origin tip itself concluded red or
+// when the newer run is merely queued/in_progress (the merge train keeps one pending almost always). Real process: spawns scripts/ci-auto-heal.mjs against a real local
 // git origin and a PATH-free `gh` shim (KOVO_GH_BIN).
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -95,7 +95,7 @@ const failed = (id: number, headSha: string, createdAt: string) => ({
 })
 
 describe('ci-auto-heal stale ancestor re-lock', () => {
-  it('origin tip ahead of the failed ancestor (newer run in_progress or unlisted): no main-red.lock', t => {
+  it('origin tip ahead of the failed ancestor (newer run unlisted): no main-red.lock', t => {
     const { ancestorSha, fixSha, lockFile, runCheck } = setup(t)
     const oldRed = failed(48659994131, ancestorSha, '2026-12-10T22:00:00Z')
     // Newer run on the fix commit not yet listed by `gh run list` (the observed 3s race).
@@ -104,14 +104,25 @@ describe('ci-auto-heal stale ancestor re-lock', () => {
     assert.equal(unlisted.json.status, 'NOOP_SUPERSEDED')
     assert.equal(unlisted.json.supersededBy.headSha, fixSha)
     assert.equal(existsSync(lockFile), false, 'never re-lock main for an ancestor failure')
-    // Newer run listed as in_progress on the fix commit.
+  })
+
+  it('origin tip ahead with its newer run in_progress: the completed failure still locks (no starvation)', t => {
+    const { ancestorSha, fixSha, lockFile, runCheck } = setup(t)
+    const oldRed = failed(48659994131, ancestorSha, '2026-12-10T22:00:00Z')
     const running = { ...oldRed, databaseId: 48664285646, headSha: fixSha, status: 'in_progress' }
     const inProgress = runCheck(fixSha, [
       { ...running, conclusion: null, createdAt: '2026-12-10T22:37:40Z' },
       oldRed,
     ])
-    assert.equal(inProgress.status, 0)
-    assert.equal(existsSync(lockFile), false)
+    assert.equal(inProgress.status, 1)
+    assert.equal(inProgress.json.status, 'FAILED')
+    assert.equal(inProgress.json.runId, '48659994131')
+    assert.deepEqual(inProgress.json.newerInProgress, {
+      runId: '48664285646',
+      headSha: fixSha,
+      status: 'in_progress',
+    })
+    assert.ok(readFileSync(lockFile, 'utf8').split('\n').includes(`sha=${ancestorSha}`))
   })
 
   it('origin tip itself concluded red: fails closed and writes main-red.lock', t => {

@@ -161,11 +161,17 @@ export class HostQuarantinedError extends Error {
   readonly code = 'HOST_QUARANTINED'
   readonly origin: string
   readonly reason: string
-  constructor(origin: string, reason: string) {
+  /**
+   * The origin answered >= 1 HTTP response this run before it went quiet (a live target that may be restarting).
+   * `false`: it never answered (a dead host / tarpit, e.g. an inherited Phase-0 dead-host verdict), never a restart.
+   */
+  readonly provenLive: boolean
+  constructor(origin: string, reason: string, provenLive: boolean) {
     super(`Host quarantined after consecutive timeouts: ${origin}`)
     this.name = 'BrokerCircuitOpen'
     this.origin = origin
     this.reason = reason
+    this.provenLive = provenLive
   }
 }
 
@@ -402,6 +408,11 @@ export class OriginBudgetBreaker {
     s.quarantinedUntil = Math.min(s.quarantinedUntil, this.clock())
   }
 
+  /** True once `origin` answered any HTTP response this run (its quarantine may be a restart, not a dead host). */
+  hasAnswered(origin: string): boolean {
+    return (this.origins.get(normalizeOrigin(origin))?.responses ?? 0) > 0
+  }
+
   quarantinedOrigins(): string[] {
     return [...this.origins].filter(([, s]) => s.quarantineReason !== null).map(([origin]) => origin)
   }
@@ -580,7 +591,7 @@ export interface HostBreakerHooks {
 export async function sendThroughHostBreaker<T>(breaker: OriginBudgetBreaker, origin: string, hooks: HostBreakerHooks,
   send: () => Promise<T>): Promise<T> {
   const key = normalizeBreakerOrigin(origin), q = breaker.admitOwned(key)
-  if (q.quarantined) throw new HostQuarantinedError(key, q.reason ?? 'consecutive request timeouts')
+  if (q.quarantined) throw new HostQuarantinedError(key, q.reason ?? 'consecutive request timeouts', breaker.hasAnswered(key))
   const owner = q.probeToken, startedAt = breaker.now()
   let out: T
   try { out = await send() } catch (err) {

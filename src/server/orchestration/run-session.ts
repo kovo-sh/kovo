@@ -182,6 +182,7 @@ export function openRunSession(
   const { storage, trace } = graph
   const startedAt = Date.now()
   const maxDurationMs = graph.config.maxDurationMs
+  const deadlineMs = computeV9DeadlineMs(startedAt, maxDurationMs)
   const metrics: V9LiveMetrics = {
     probesSent: 0,
     costUsd: 0,
@@ -282,13 +283,14 @@ export function openRunSession(
     runtimeCatalogs,
     approvedOrigins,
   )
-  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL, sinks).
+  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
     graph,
     run,
     assignmentId: assignment.id,
     repoDir,
     runtimeServerActions,
+    deadlineMs,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
   const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
@@ -320,7 +322,6 @@ export function openRunSession(
     closed = true
     unsubscribeVault()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
-    statics.release()
     try {
       storage.event(
         run.id,
@@ -343,7 +344,7 @@ export function openRunSession(
     assignment,
     metrics,
     maxDurationMs,
-    deadlineMs: computeV9DeadlineMs(startedAt, maxDurationMs),
+    deadlineMs,
     personas,
     principals,
     scopePolicy,

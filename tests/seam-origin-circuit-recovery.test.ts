@@ -9,7 +9,11 @@ import {
   BrokerCircuitOpen,
   BrokerThrottled,
 } from '../src/server/boundary/transport/broker-types.ts'
-import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import {
+  HostQuarantinedError,
+  OriginBudgetBreaker,
+  sendThroughHostBreaker,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
   isTransientOriginOpen,
@@ -42,7 +46,11 @@ function scripted(errs: readonly Error[]) {
 
 describe('sendThroughOriginRecovery', () => {
   it('re-admits through origin opens and quarantines until the origin answers', async () => {
-    const s = scripted([originOpen(), new HostQuarantinedError(ORIGIN, 'timeouts'), originOpen()])
+    const s = scripted([
+      originOpen(),
+      new HostQuarantinedError(ORIGIN, 'timeouts', true),
+      originOpen(),
+    ])
     let waits = 0
     const out = await sendThroughOriginRecovery(
       s.send,
@@ -78,6 +86,48 @@ describe('sendThroughOriginRecovery', () => {
       )
       assert.equal(s.calls(), 1)
     }
+  })
+
+  it('never waits on the quarantine of an origin that never answered (dead host, not a restart)', async () => {
+    const dead = new HostQuarantinedError(ORIGIN, 'inherited dead-host timeouts', false)
+    assert.equal(isTransientOriginOpen(dead), false)
+    const s = scripted([dead])
+    await assert.rejects(
+      sendThroughOriginRecovery(
+        s.send,
+        'unconnected',
+        AbortSignal.timeout(2_000),
+        policy(60_000),
+        () => {
+          assert.fail('no wait on a never-answered origin')
+        },
+      ),
+      e => e === dead,
+    )
+    assert.equal(s.calls(), 1, 'zero re-dials: the quarantine fails fast')
+  })
+
+  it('a breaker quarantine records whether the origin ever answered this run', async () => {
+    const breaker = new OriginBudgetBreaker({ tarpitConsecutiveTimeouts: 1 })
+    const hooks = { aborted: () => false, emitQuarantined: () => {} }
+    const timeout = () =>
+      Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
+    const quarantineOf = async (origin: string): Promise<HostQuarantinedError> => {
+      await assert.rejects(sendThroughHostBreaker(breaker, origin, hooks, timeout))
+      let caught: unknown
+      await sendThroughHostBreaker(breaker, origin, hooks, async () => 'unreached').catch(
+        err => (caught = err),
+      )
+      assert.ok(caught instanceof HostQuarantinedError)
+      return caught
+    }
+    assert.equal((await quarantineOf('http://127.0.0.1:7')).provenLive, false)
+    const live = 'http://127.0.0.1:8'
+    assert.equal(
+      await sendThroughHostBreaker(breaker, live, hooks, async () => 'answered'),
+      'answered',
+    )
+    assert.equal((await quarantineOf(live)).provenLive, true)
   })
 
   it('past the shared grace window the last refusal propagates (fail closed)', async () => {

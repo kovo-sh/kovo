@@ -71,13 +71,10 @@
     "src/server/storage/oob-relay.ts::summarizeOobRelayStatus",
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
-    "src/server/terminal-oracle-registry.ts::evaluateSingleHopProductionEnvelope",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
-    "src/server/v8-oracle-families.ts::evaluateUniversalPrimitive",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-    "src/server/verify/inline/role-premise-coverage.ts::classifyPremiseCoverage"
+    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
     {
@@ -207,18 +204,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/terminal-oracle-registry.ts::evaluateSingleHopProductionEnvelope",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/v8-oracle-families.ts::evaluateUniversalPrimitive",
-      "owner": "bl-w8-k2",
-      "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
@@ -229,12 +214,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-coverage.ts::classifyPremiseCoverage",
-      "owner": "bl-w10b",
-      "ticket": "BL-W10C-POLICY-OPERATION-INDEX-HOLLOW",
-      "expires": "2027-02-28"
     }
   ]
 }

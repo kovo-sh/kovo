@@ -191,7 +191,13 @@ export function classifyRuns(runs) {
   const run = live[0]
   if (!run) return { state: 'NO_RUNS', run: null, lastGreen: null }
   const lastGreen = live.find((r) => r.status === 'completed' && r.conclusion === 'success') ?? null
-  if (run.status !== 'completed') return { state: 'IN_PROGRESS', run, lastGreen }
+  if (run.status !== 'completed') {
+    // Landings every few minutes keep the newest run in progress, so a red main behind it is judged from the newest
+    // COMPLETED run: a failure acts (newer pushes have no verdict yet); green/unknown/no verdict keeps the NOOP.
+    const done = live.find((r) => r.status === 'completed')
+    if (!done || !FAILED_CONCLUSIONS.has(done.conclusion)) return { state: 'IN_PROGRESS', run, lastGreen }
+    return { state: 'FAILED', run: done, lastGreen, newerSkipped: [], newerInProgress: run }
+  }
   if (run.conclusion === 'success') return { state: 'GREEN', run, lastGreen }
   if (FAILED_CONCLUSIONS.has(run.conclusion)) {
     // Newer pushes whose runs were cancelled/skipped: candidates that supersede this failure's commit.
@@ -415,10 +421,12 @@ export function buildHealPrompt({ dossier, attempt, maxAttempts, branch, stream 
     ...j.errorSnippet,
     '```',
   ].join('\n'))
+  const pendingRun = dossier.newerInProgress
   return [
     `# CI auto-heal: verify.yml run ${dossier.runId} on ${branch} (attempt ${attempt}/${maxAttempts})`,
     '',
     `Defensive CI repair for the Kovo security scanner. The \`verify.yml\` run ${dossier.url || dossier.runId} failed at \`${dossier.headSha}\`.`,
+    ...(pendingRun ? [`Newer run ${pendingRun.runId} at \`${pendingRun.headSha}\` is still pending; fix current main.`] : []),
     `Work on branch \`agents/${stream}\` (your worktree) and commit a clean, minimal fix there.`,
     '',
     '## Structured failure dossier',
@@ -538,9 +546,10 @@ export function runCiAutoHeal(opts, deps = {}) {
   let runs
   try { runs = JSON.parse(list.stdout) } catch { runs = null }
   if (list.code !== 0 || !Array.isArray(runs)) return { code: EXIT.RED, result: { status: 'ERROR', reason: 'gh_run_list_failed' } }
-  const { state: ci, run, lastGreen, newerSkipped = [] } = classifyRuns(runs)
+  const { state: ci, run, lastGreen, newerSkipped = [], newerInProgress: pending = null } = classifyRuns(runs)
   const state = loadState(paths)
-  const base = { runId: run ? String(run.databaseId) : null, headSha: run?.headSha ?? null }
+  const newerInProgress = pending && { runId: String(pending.databaseId), headSha: pending.headSha, status: pending.status }
+  const base = { runId: run ? String(run.databaseId) : null, headSha: run?.headSha ?? null, ...(pending ? { newerInProgress } : {}) }
 
   if (ci === 'NO_RUNS' || ci === 'UNKNOWN') return { code: EXIT.OK, result: { status: `NOOP_${ci}`, ...base, conclusion: run?.conclusion ?? null } }
   if (ci === 'IN_PROGRESS') return { code: EXIT.OK, result: { status: 'NOOP_IN_PROGRESS', ...base, runStatus: run.status } }
@@ -574,7 +583,8 @@ export function runCiAutoHeal(opts, deps = {}) {
   if (healMerged && originHead && originHead !== run.headSha) {
     return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
   }
-  if (originHead && originHead !== run.headSha && isAncestor(run.headSha, originHead)) {
+  // A pending newer run means the tip has no verdict yet: the completed failure is the freshest, so it still locks.
+  if (!pending && originHead && originHead !== run.headSha && isAncestor(run.headSha, originHead)) {
     return { code: EXIT.OK, result: { status: 'NOOP_SUPERSEDED', ...base, supersededBy: { runId: null, headSha: originHead } } }
   }
 
@@ -585,6 +595,7 @@ export function runCiAutoHeal(opts, deps = {}) {
   try { jobsJson = JSON.parse(jobsRes.stdout) } catch {}
   const logRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--log-failed'], { maxBuffer: MAX_LOG_BYTES })
   const dossier = buildDossier({ run, jobsJson, logText: logRes.stdout, suspectCommits: collectSuspects(exec, root, run.headSha, lastGreen?.headSha) })
+  if (pending) dossier.newerInProgress = newerInProgress
   const rs = state.runs[runId] ?? { headSha: run.headSha, firstSeenAt: now(), rerunCount: 0, attempts: [] }
   state.runs[runId] = rs
   const summary = (d) => ({ failedJobs: d.failedJobs.map((j) => j.jobName), failingTests: d.failingTests })

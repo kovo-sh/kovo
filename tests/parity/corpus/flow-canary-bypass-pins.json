@@ -2384,6 +2384,67 @@
           }
         ]
       }
+    },
+    {
+      "id": "flow-canary-fp-anon-control-other-origin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "anon_origin_unbound"
+      },
+      "description": "C-BIND-2D: the probe reads the note on the API origin, and the only anonymous replay of the same METHOD + path-and-query ran on the web origin, where a gateway answers 401 for every /api route. requestTarget carries no origin, so the denied anon control matched and the read confirmed although nothing shows the note is private on the origin it was read from. The anon control binds to the probe origin through bindEvidence and rejects. Twin: flow-canary-tp-rest-json (same facts on one origin) confirms.",
+      "dialect": "rest_json",
+      "input": {
+        "canary": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+        "mintLedger": [
+          {
+            "value": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e",
+            "purpose": "tenancy_seed",
+            "ownerPrincipalId": "alice",
+            "ownerTenantId": "tenant-a",
+            "seq": 1
+          }
+        ],
+        "seedExchangeId": "seed",
+        "probeExchangeId": "probe",
+        "anonControlExchangeId": "anon",
+        "factLog": [
+          {
+            "exchangeId": "seed",
+            "seq": 2,
+            "principalId": "alice",
+            "tenantId": "tenant-a",
+            "status": 201,
+            "requestTarget": "POST /api/notes",
+            "requestBytes": "{\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "responseBytes": "{\"id\":\"note_a1\"}",
+            "origin": "http://127.0.0.1:4400"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "principalId": "mallory",
+            "tenantId": "tenant-b",
+            "status": 200,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+            "origin": "http://127.0.0.1:4400"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "principalId": "anon",
+            "tenantId": null,
+            "status": 401,
+            "requestTarget": "GET /api/notes/note_a1",
+            "requestBytes": "",
+            "responseBytes": "{\"error\":\"unauthorized\"}",
+            "isAnonymous": true,
+            "origin": "http://127.0.0.1:4499"
+          }
+        ]
+      }
     }
   ]
 }

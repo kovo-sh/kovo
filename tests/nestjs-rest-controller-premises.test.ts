@@ -2,8 +2,7 @@
  * NestJS REST controller premises (`policy-model-extractor.ts` + `policy-decorator-spans.ts`): a class `@Controller(..)` prefix
  * and class-level `@UseGuards(..)` are read from the whole bracket-balanced class decorator group (multi-line spans joined, any
  * height), multi-line method route decorators bind the full prefixed route, and decorated methods bind their AST name line.
- * Cleanly unguarded route-bound handlers land in `PolicyModel.unguardedOperations` so the operation index classifies them
- * `op_unguarded` (control vs. variant).
+ * Cleanly unguarded route-bound handlers land in `PolicyModel.unguardedOperations` (control vs. variant).
  *
  * 0-FP controls: an absent / vacuous guard factory body, an unresolved prefix (identifier or multi-element array), opt-out and
  * authn-only guards, and an opaque inline deny never yield a premise; an opaque deny never lands in `unguardedOperations`.
@@ -14,11 +13,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import {
-  buildPolicyOperationIndex,
-  classifyPremiseCoverage,
-} from '../src/server/verify/inline/role-premise-coverage.ts'
 
 type Files = Readonly<Record<string, string>>
 const GUARD_FILE = 'src/guards/settings-permission.guard.ts'
@@ -176,7 +170,7 @@ ${longParams}
   assert.equal(rule?.enclosingSymbol, 'update')
 })
 
-test('cleanly unguarded REST controller: zero premises, unguardedOperations, and op_unguarded for a plain read and a create', () => {
+test('cleanly unguarded REST controller: zero premises; plain reads and the create land in unguardedOperations', () => {
   const m = modelOf({
     'src/views/views.controller.ts': controller(
       `@Controller('api/rest/views')\n@UseGuards(TenantAuthGuard, NoPermissionGuard)`,
@@ -184,22 +178,6 @@ test('cleanly unguarded REST controller: zero premises, unguardedOperations, and
   })
   assert.deepEqual(adminHints(m), [])
   assert.deepEqual([...(m.unguardedOperations ?? [])].sort(), fourKeys('/api/rest/views'))
-  const index = buildPolicyOperationIndex(m)
-  const rest = (method: string, path: string, body?: string) =>
-    decodeProtocolRequest({
-      origin: 'https://app.example.test',
-      method,
-      path,
-      headers: { 'content-type': 'application/json' },
-      ...(body ? { body } : {}),
-    })
-  assert.equal(classifyPremiseCoverage(rest('GET', '/api/rest/views/4021'), index), 'op_unguarded')
-  assert.equal(
-    classifyPremiseCoverage(rest('POST', '/api/rest/views', '{"name":"n1"}'), index),
-    'op_unguarded',
-  )
-  // Control: an operation the model never extracted stays unbound.
-  assert.equal(classifyPremiseCoverage(rest('GET', '/api/rest/other/4021'), index), 'op_unbound')
 })
 
 test('negative (0 FP): absent or vacuous guard factory body never yields a premise (C6-P1)', () => {
@@ -237,7 +215,7 @@ test('negative (0 FP): opt-out and authn-only class guards alone never yield a w
   }
 })
 
-test('negative (0 FP): an opaque inline deny keeps the handler out of unguardedOperations (op_unbound, never refuted)', () => {
+test('negative (0 FP): an opaque inline deny keeps the handler out of unguardedOperations (never refuted)', () => {
   const methods = `
   @Delete(':id')
   async remove(@Param('id') id: string) {
@@ -258,13 +236,6 @@ test('negative (0 FP): an opaque inline deny keeps the handler out of unguardedO
     ),
   })
   assert.deepEqual(m.unguardedOperations, ['GET /api/rest/items/:id'])
-  const index = buildPolicyOperationIndex(m)
-  const del = decodeProtocolRequest({
-    origin: 'https://app.example.test',
-    method: 'DELETE',
-    path: '/api/rest/items/4021',
-  })
-  assert.equal(classifyPremiseCoverage(del, index), 'op_unbound')
 })
 
 test('truncation: more unguarded operations than maxGuardLevelLeads sets PolicyModel.truncated', () => {

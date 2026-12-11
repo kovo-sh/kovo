@@ -34,7 +34,7 @@ import {
   type HostStampedBooleanPair,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
-import { evaluateSingleHopProductionEnvelope } from '../src/server/terminal-oracle-registry.ts'
+import { evaluateSingleHopEnvelope } from './helpers/single-hop-envelope.ts'
 import {
   verifyBooleanTriangleBinding,
   type BooleanDifferentialArm,
@@ -255,7 +255,7 @@ describe('Mode-D single-hop outcome: one authoritative envelope, every stage fai
   test('the 1-node production envelope binds the host fact-log runId and confirms the vulnerable twin', () => {
     const twin = booleanTwin()
     const built = buildReceipt(twin)
-    const envelope = evaluateSingleHopProductionEnvelope(twin.log, built, {})
+    const envelope = evaluateSingleHopEnvelope(twin.log, built, {})
     assert.equal(envelope.confirmed, true, envelope.reason)
     assert.equal(envelope.singleHop?.rule, 'boolean')
   })
@@ -402,21 +402,17 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
 
   test('clean twin: dirty-session POST boolean arms with identical responses still reject (0 FP)', () => {
     const twin = booleanTwin({ cleanSession: false, hardened: true })
-    const envelope = evaluateSingleHopProductionEnvelope(twin.log, buildReceipt(twin), {})
+    const envelope = evaluateSingleHopEnvelope(twin.log, buildReceipt(twin), {})
     assert.equal(envelope.confirmed, false)
   })
 
   test('positive: dirty-session POST timing arms with host timing stamps confirm; flat latency rejects', () => {
     const vuln = timingTwin({ cleanSession: false })
-    const envelope = evaluateSingleHopProductionEnvelope(
-      vuln.log,
-      { receipt: vuln.receipt },
-      SHORTCUT_POLICY,
-    )
+    const envelope = evaluateSingleHopEnvelope(vuln.log, { receipt: vuln.receipt }, SHORTCUT_POLICY)
     assert.equal(envelope.confirmed, true, envelope.reason)
     assert.equal(envelope.singleHop?.rule, 'timing')
     const flat = timingTwin({ cleanSession: false, separated: false })
-    const flatEnv = evaluateSingleHopProductionEnvelope(flat.log, { receipt: flat.receipt }, {})
+    const flatEnv = evaluateSingleHopEnvelope(flat.log, { receipt: flat.receipt }, {})
     assert.equal(flatEnv.confirmed, false)
     assert.equal(flatEnv.composite?.failedStage, 'terminal_impact')
   })
@@ -442,7 +438,7 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
       ...built,
       receipt: { ...built.receipt, exchangeIds: ['dirty-unstamped', ...built.receipt.exchangeIds] },
     }
-    const envelope = evaluateSingleHopProductionEnvelope(twin.log, cited, {})
+    const envelope = evaluateSingleHopEnvelope(twin.log, cited, {})
     assert.equal(envelope.confirmed, false)
     assert.equal(envelope.composite?.failedStage, 'replay_mode')
     assert.match(envelope.reason, /"dirty-unstamped" marked cleanSession=false/)
@@ -453,7 +449,7 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
     const built = buildReceipt(twin)
     for (const vulnClass of ['idor', 'bola', 'bfla', 'privilege_escalation']) {
       const relabeled = { ...built, receipt: { ...built.receipt, vulnClass } }
-      const envelope = evaluateSingleHopProductionEnvelope(twin.log, relabeled, {})
+      const envelope = evaluateSingleHopEnvelope(twin.log, relabeled, {})
       assert.equal(envelope.confirmed, false, vulnClass)
       assert.equal(envelope.composite?.failedStage, 'replay_mode', vulnClass)
     }
@@ -461,22 +457,14 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
 
   test('negative: a forbidden privileged persona on stamped dirty-session arms rejects at attacker_provenance', () => {
     const owner = booleanTwin({ cleanSession: false, actor: 'owner' })
-    const envelope = evaluateSingleHopProductionEnvelope(
-      owner.log,
-      buildReceipt(owner),
-      SHORTCUT_POLICY,
-    )
+    const envelope = evaluateSingleHopEnvelope(owner.log, buildReceipt(owner), SHORTCUT_POLICY)
     assert.equal(envelope.confirmed, false)
     assert.equal(envelope.composite?.failedStage, 'attacker_provenance')
   })
 
   test('R3-05: dirty-session POST arms whose rounds drift (state persisted by earlier arms) never release the deferral', () => {
     const drift = booleanTwin({ cleanSession: false, hardenedRounds: [2] })
-    const envelope = evaluateSingleHopProductionEnvelope(
-      drift.log,
-      buildReceipt(drift),
-      SHORTCUT_POLICY,
-    )
+    const envelope = evaluateSingleHopEnvelope(drift.log, buildReceipt(drift), SHORTCUT_POLICY)
     assert.equal(envelope.confirmed, false)
     assert.notEqual(envelope.composite?.failedStage, undefined)
   })
@@ -517,7 +505,7 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
         exchangeIds: ['foreign-pair-arm', ...built.receipt.exchangeIds],
       },
     }
-    const envelope = evaluateSingleHopProductionEnvelope(twin.log, cited, SHORTCUT_POLICY)
+    const envelope = evaluateSingleHopEnvelope(twin.log, cited, SHORTCUT_POLICY)
     assert.equal(envelope.confirmed, false)
   })
 

@@ -186,11 +186,6 @@ export interface TerminalOracleRegistryOptions {
   sealed?: boolean
 }
 
-export interface SingleHopProductionPolicy {
-  signingKey?: string
-  compositeOptions?: Omit<CompositeVerifyOptions, 'signingKey'>
-}
-
 const SINGLE_HOP_RULE_SET: ReadonlySet<string> = new Set(SINGLE_HOP_ORACLE_RULES)
 const V8_FAMILY_SET: ReadonlySet<string> = new Set(REGISTERED_V8_ORACLE_FAMILIES)
 const ALLOWED_EXTRA_ORACLE_KEYS: ReadonlySet<string> = new Set(['singleHopRules', 'v8Families'])
@@ -1501,44 +1496,5 @@ export function evaluateTerminalOracle(
   return assertSynchronousVerdict(
     defaultTerminalOracleBinding.resolve().evaluate(factLog, pointerRef, policyContext),
     'evaluateTerminalOracle',
-  )
-}
-
-/** Authoritative production path for single-hop agent-script receipts: enforces the 1-node composite envelope. */
-export function evaluateSingleHopProductionEnvelope(
-  factLog: HostFactLog,
-  built: {
-    readonly receipt: ProofReceipt
-    readonly armOverrides?: ReadonlyMap<string, ImpactStep['arm']>
-    readonly evidenceRoleOverrides?: ReadonlyMap<string, string>
-  },
-  policy: SingleHopProductionPolicy,
-  registry: TerminalOracleRegistry = defaultTerminalOracleRegistry,
-): TerminalOracleResult {
-  const { attackerPersonas: _attackerAllowlist, ...compositeOptions } =
-    policy.compositeOptions ?? {}
-  return registry.evaluate(
-    factLog,
-    {
-      kind: 'single_hop',
-      receipt: built.receipt,
-      enforceCompositeEnvelope: true,
-      ...opt({
-        armOverrides: built.armOverrides,
-        evidenceRoleOverrides: built.evidenceRoleOverrides,
-      }),
-    },
-    {
-      strictHostDerivation: true,
-      compositeOptions,
-      ...opt({
-        signingKey: policy.signingKey,
-        forbiddenShortcutPersonas: compositeOptions.forbiddenShortcutPersonas,
-        runId: factLog.runId || undefined,
-        trustedOracleEvents: built.receipt.oracleEvents?.length
-          ? built.receipt.oracleEvents
-          : undefined,
-      }),
-    },
   )
 }

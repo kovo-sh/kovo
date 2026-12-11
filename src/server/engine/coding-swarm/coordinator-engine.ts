@@ -66,6 +66,7 @@ import {
   type RootOrchestrationHost,
 } from './root-orchestration.ts'
 import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
+import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
@@ -427,6 +428,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         unresolvedTransportErrorProves: () => transportErrors.unresolved(),
         repeatedRejectClasses: () => rejectClasses.repeated(),
         forbiddenShare: () => ({ forbidden: ctx.ledger.sends403, sends: ctx.ledger.sends }),
+        authenticatedPersonaSends: () =>
+          authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

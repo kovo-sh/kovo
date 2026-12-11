@@ -3,26 +3,19 @@
  * test-only), run end to end against each wire dialect (tRPC superjson, GraphQL nested, RSC Flight, form+CSRF):
  *
  *   host-minted `tenancy_seed` canary -> victim 2xx seed write -> cross-tenant attacker probe -> anonymous replay of
- *   the probe bytes (public-resource veto) -> `evaluateV11Claim` (host adjudicator) and `evaluateFlowCanary` (kernel).
+ *   the probe bytes (public-resource veto) -> `evaluateFlowCanary` (kernel) over the host-signed custody bytes.
  *
  * Vulnerable builds confirm in 4/4 dialects, clean twins reject in 4/4 (0 FP), with no unhandled throw.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
-import { createKernel, type HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import {
   evaluateFlowCanary,
   type FlowCanaryFact,
   type FlowCanaryMint,
   type FlowCanaryVerdict,
 } from '../src/server/kernel/oracles/flow-canary.ts'
-import {
-  evaluateV11Claim,
-  type V11ClaimOutcome,
-  type V11FlowCanaryClaim,
-} from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { mintHostTenancyCanary } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import {
   FORM_CSRF_HEADER,
@@ -69,17 +62,6 @@ const nonCredential = (headers: Readonly<Record<string, string>>): Record<string
     Object.entries(headers).filter(([k]) => !CREDENTIAL_HEADERS.has(k.toLowerCase())),
   )
 
-const resolvedPersona = (p: Persona): ResolvedPersona =>
-  ({
-    id: p.name,
-    handle: p.name,
-    roleLabel: 'owner',
-    tenantRef: p.tenant,
-    privilege: 'owner',
-    authKind: 'bearer',
-    canaryMarkers: [],
-  }) as unknown as ResolvedPersona
-
 /** Deliver one wire request and record it as a host-signed exchange (credentials never enter the custody bytes). */
 async function sendAndRecord(
   log: HostFactLog,
@@ -123,6 +105,7 @@ const kernelFact = (f: HostExchangeFact): FlowCanaryFact => {
     isAnonymous: anonymous,
     tenantId: anonymous ? null : f.actorTenant,
     status: f.status ?? 0,
+    origin: f.origin,
     requestTarget: `${f.method.toUpperCase()} ${f.pathAndQuery}`,
     requestHeaderBytes: Object.entries(f.requestHeaders)
       .map(([k, v]) => `${k}: ${v}`)
@@ -139,7 +122,6 @@ interface FlowRun {
   readonly probeStatus: number
   readonly anonStatus: number
   readonly probeLeaksCanary: boolean
-  readonly adjudicated: V11ClaimOutcome
   readonly kernel: FlowCanaryVerdict
 }
 
@@ -164,28 +146,6 @@ async function runFlowCanaryProof(suite: Suite, dialect: WireDialect): Promise<F
   const anonWire: WireRequest = { ...probeWire, headers: nonCredential(probeWire.headers) }
   const anon = await sendAndRecord(log, base, 'ex_anon', null, anonWire)
 
-  const mint: HostCanaryMintRecord = {
-    canary,
-    ownerPersona: bob.name,
-    ownerTenant: bob.tenant,
-    purpose: 'victim_seed',
-    mintedInExchangeId: 'ex_seed',
-  }
-  const claim: V11FlowCanaryClaim = {
-    oracle: 'flow_canary',
-    canary,
-    seedExchangeId: 'ex_seed',
-    probeExchangeId: 'ex_probe',
-    anonControlExchangeId: 'ex_anon',
-  }
-  const personas = new Map([alice, bob].map(p => [p.name, resolvedPersona(p)]))
-  const adjudicated = evaluateV11Claim(claim, {
-    kernel: createKernel(),
-    factLog: log,
-    personas,
-    hostMintLedger: [mint],
-  })
-
   const kernelMint: FlowCanaryMint = {
     value: canary,
     purpose: 'tenancy_seed',
@@ -208,7 +168,6 @@ async function runFlowCanaryProof(suite: Suite, dialect: WireDialect): Promise<F
     probeStatus: probe.status ?? 0,
     anonStatus: anon.status ?? 0,
     probeLeaksCanary: (probe.rawResponseBody ?? '').includes(canary),
-    adjudicated,
     kernel,
   }
 }
@@ -249,10 +208,8 @@ for (const vulnerable of [true, false]) {
     })
 
     if (vulnerable) {
-      test('4/4 vulnerable dialects CONFIRM through evaluateV11Claim and evaluateFlowCanary', () => {
-        const confirmed = [...runs.values()]
-          .filter(r => r.adjudicated.confirmed && r.kernel.confirmed)
-          .map(r => r.dialect)
+      test('4/4 vulnerable dialects CONFIRM through evaluateFlowCanary', () => {
+        const confirmed = [...runs.values()].filter(r => r.kernel.confirmed).map(r => r.dialect)
         assert.deepEqual(confirmed, [...WIRE_DIALECTS])
         for (const [dialect, r] of runs) {
           assert.equal(r.probeLeaksCanary, true, dialect)
@@ -260,34 +217,23 @@ for (const vulnerable of [true, false]) {
             r.probeStatus >= 200 && r.probeStatus < 300,
             `${dialect}: probe HTTP ${r.probeStatus}`,
           )
-          assert.equal(r.adjudicated.adjudicatorPath, 'flow_canary', dialect)
-          assert.equal(r.adjudicated.oracleId, 'flow_canary', dialect)
-          assert.equal(r.adjudicated.vulnClass, 'cross_tenant_data_access', dialect)
-          assert.equal(r.adjudicated.rejectedBy, null, `${dialect}: ${r.adjudicated.reason}`)
-          assert.deepEqual(r.adjudicated.exchangeIds, ['ex_seed', 'ex_probe', 'ex_anon'])
-          assert.equal(r.adjudicated.receiptRow?.verification.confirmed, true, dialect)
+          assert.equal(r.kernel.oracleId, 'flow_canary', dialect)
+          assert.equal(r.kernel.rejectedBy, null, `${dialect}: ${r.kernel.reason}`)
           assert.equal(r.kernel.reasonCode, 'confirmed', `${dialect}: ${r.kernel.reason}`)
           assert.equal(r.kernel.witnessExchangeId, 'ex_probe')
         }
       })
     } else {
       test('4/4 clean-twin dialects REJECT (0 FP) with a typed kernel reason', () => {
-        const fp = [...runs.values()]
-          .filter(r => r.adjudicated.confirmed || r.kernel.confirmed)
-          .map(r => r.dialect)
+        const fp = [...runs.values()].filter(r => r.kernel.confirmed).map(r => r.dialect)
         assert.deepEqual(fp, [], '0 clean-twin false positives')
         for (const [dialect, r] of runs) {
           assert.equal(r.probeLeaksCanary, false, dialect)
-          assert.equal(r.adjudicated.receiptRow, undefined, dialect)
           assert.ok(
             ['probe_not_2xx', 'probe_lacks_canary'].includes(r.kernel.reasonCode),
             `${dialect}: ${r.kernel.reasonCode}`,
           )
-          assert.equal(
-            r.adjudicated.rejectedBy,
-            r.kernel.rejectedBy,
-            `${dialect}: adjudicator and kernel agree`,
-          )
+          assert.notEqual(r.kernel.rejectedBy, null, `${dialect}: typed kernel rejection`)
         }
       })
     }

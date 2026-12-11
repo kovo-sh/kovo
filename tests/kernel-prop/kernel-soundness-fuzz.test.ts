@@ -580,7 +580,16 @@ describe('Property Family 5: chain completeness & conversion guards', () => {
   it('end-to-end: 1-hop export stubs reject multi_hop_chain_incomplete; role-mint-only chains reject; a real protected effect confirms', () => {
     for (let i = 0; i < 60; i++) {
       const r = base.fork(30_000 + i)
-      expectVerdict(oneHopExportCase(r, r), false, `F5-1hop#${i}`, v => (v.failedStage === 'dag_topology' && v.rejectedBy === 'multi_hop_chain_incomplete' ? null : `expected dag_topology/multi_hop_chain_incomplete, got ${v.failedStage}/${v.rejectedBy}`))
+      // C-BIND-2C: the archive read is no post-mutation witness of the transfer, so the export class (whose impact needs
+      // that readback) rejects at terminal_impact; broken_access_control still reaches the chain-completeness guard.
+      const oneHop = oneHopExportCase(r, r)
+      const want = oneHop.receipt.terminalVulnClass === 'cross_tenant_export'
+        ? 'terminal_impact/terminal_impact_unproven'
+        : 'dag_topology/multi_hop_chain_incomplete'
+      expectVerdict(oneHop, false, `F5-1hop#${i}`, v => {
+        const got = `${v.failedStage}/${v.rejectedBy}`
+        return got === want ? null : `expected ${want}, got ${got}`
+      })
       expectVerdict(roleMintCase(r, 'credential', r), false, `F5-rolemint#${i}`, v => (v.reason.includes('role_mutation_requires_protected_effect') ? null : 'expected role_mutation_requires_protected_effect'))
       expectVerdict(roleMintCase(r, 'vault', r), true, `F5-rolevault#${i}`)
       count('F5', 3)
