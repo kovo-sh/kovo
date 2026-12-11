@@ -4,8 +4,7 @@
  * End-to-end verification (real Store SQLite WAL DB, zero Docker, zero benchmark literals):
  *  1. `Store` initializes CapabilityLedger schema at startup & exposes run-scoped
  *     `store.capabilityLedger(runId)` bound to the shared WAL `DatabaseSync` handle (no extra connection).
- *  2. `PAIR_WEIGHTS`, `THREE_HOP_SETS`, and `FOUR_HOP_SETS` are retired from `graph-coordinator.ts`,
- *     and zero v8 benchmark literals appear in our wired `src/server/` modules.
+ *  2. Zero v8 benchmark literals appear in our wired `src/server/` modules.
  *  3. (Retired: the v8 `ExecReconPlanner` invariant-seeding path was deleted as dead code.)
  *  4. A depth-4 causal DAG in `CapabilityLedger` yields a strictly bounded <= 2 KB hop-checkpoint brief.
  *  5. `FrontierWaveController` enforces:
@@ -28,12 +27,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN_APP = 'https://app.wire-synth.invalid'
 
 describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
-  test('v7 flat chainer tables (PAIR_WEIGHTS / THREE_HOP_SETS / FOUR_HOP_SETS) are retired & zero benchmark literals exist', () => {
-    const coordinatorSrc = readFileSync(join(repoRoot, 'src/server/graph-coordinator.ts'), 'utf8')
-    assert.equal(coordinatorSrc.includes('PAIR_WEIGHTS'), false, 'PAIR_WEIGHTS must be retired from graph-coordinator.ts')
-    assert.equal(coordinatorSrc.includes('THREE_HOP_SETS'), false, 'THREE_HOP_SETS must be retired from graph-coordinator.ts')
-    assert.equal(coordinatorSrc.includes('FOUR_HOP_SETS'), false, 'FOUR_HOP_SETS must be retired from graph-coordinator.ts')
-
+  test('zero benchmark literals exist in wired src/server modules', () => {
     // Zero benchmark contamination across our wired src/server/ files.
     const forbidden = [
       ['pay', 'grid'].join(''),
@@ -47,7 +41,6 @@ describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
     ]
     for (const rel of [
       'src/server/store.ts',
-      'src/server/graph-coordinator.ts',
       'src/server/exec-recon-planner.ts',
       resolveCanonicalPath('src/server/exec-dispatch.ts', loadRepoMoveLedger(repoRoot)),
     ]) {

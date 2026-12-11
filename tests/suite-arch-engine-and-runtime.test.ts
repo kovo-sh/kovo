@@ -68,7 +68,6 @@ import { Execution } from '../src/server/execution.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { ExecWorkerRunner } from '../src/server/orchestration/assignments/exec-worker-runner.ts'
-import { proofToolNames } from '../src/server/proof-tools.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import type { Run } from '../src/server/store.ts'
@@ -276,8 +275,7 @@ describe('B2 Execution decomposition and dead-code retirement', () => {
    * Verifies (Docker-free, real SQLite WAL `Store`, real `Execution`, real `ExecWorkerRunner`):
    *  1. `src/server/execution.ts` <= 4,500 LOC (shrunk >= 1,400 LOC from 5,928 LOC) and cleanly
    *     delegates worker-session orchestration to `ExecWorkerRunner` with zero circular imports.
-   *  2. `src/server/proof-tools.ts` retires all 17 unreferenced intermediate type exports while
-   *     keeping every live runtime/type export working for `agent-session.ts` and tests.
+   *  2. (Retired: the caller-less `src/server/proof-tools.ts` stub was deleted.)
    *  3. Behavioral parity across the `ExecWorkerRunner` seam:
    *     - `completeWorker` handoff artifact + session clone disposal,
    *     - run-scoped `DerivedCapabilityVault` sharing & singleton `execution.labRunner`.
@@ -322,21 +320,6 @@ describe('B2 Execution decomposition and dead-code retirement', () => {
     assert.ok(!/from\s+['"][^'"]*execution\.ts['"]/.test(runnerSource), 'exec-worker-runner.ts must never import execution.ts (no circular dependency)')
     assert.ok(!execSource.includes("from './proof-tools.ts'"), 'execution.ts must never import proof-tools.ts')
     assert.equal(typeof ExecWorkerRunner.prototype.completeWorker, 'function')
-  })
-
-  test('B2.2: proof-tools.ts is retired to a minimal type-only stub with zero legacy JSON-to-DSL compilers', () => {
-    const src = readFileSync(join(REPO_ROOT, 'src/server/proof-tools.ts'), 'utf8')
-    const exportNames = [...src.matchAll(/^export\s+(?:const|type|interface|class|function)\s+([A-Za-z0-9_]+)/gm)].map(m => m[1]!).sort()
-
-    const expectedStubExports = [
-      'CompiledProof',
-      'ProofToolName',
-      'proofToolNames',
-    ].sort()
-
-    assert.deepEqual(exportNames, expectedStubExports, 'proof-tools.ts must export only the minimal retirement stub')
-    assert.deepEqual([...proofToolNames], [])
-    assert.ok(src.split('\n').length <= 30, 'retired proof-tools.ts must stay <= 30 LOC')
   })
 
   test('B2.3: ExecWorkerRunner preserves completeWorker clone disposal & LabRunner/vault custody', async (t) => {

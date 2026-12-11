@@ -5,7 +5,6 @@
  * block per former file; helpers and hooks stay scoped to their block):
  *   - tests/v7-exec-prep.test.ts
  *   - tests/v7-stall-warmpool.test.ts
- *   - tests/v7-m2-chains.test.ts
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawnSync } from 'node:child_process'
@@ -17,13 +16,6 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import { Execution } from '../src/server/execution.ts'
-import {
-  type CoordinatorEndpoint,
-  type CoordinatorFact,
-  type CoordinatorFinding,
-  extractChainHops,
-  formatChainHopsBrief,
-} from '../src/server/graph-coordinator.ts'
 import {
   DEFAULT_NO_TOKEN_WATCHDOG_MS,
   MEDIUM_THINKING_NO_TOKEN_WATCHDOG_MS,
@@ -644,130 +636,5 @@ describe('stall watchdog and warm-pool throughput (formerly v7-stall-warmpool)',
     assert.equal(detail.providerStallTimeouts, 2)
     assert.equal(detail.providerStallWallSavedMs, 124_000)
     assert.equal(detail.containerReuseHitRate, 0)
-  })
-})
-
-describe('white-box-first program analysis and typed chain hops (formerly v7-m2-chains)', () => {
-  /**
-   * v7 M2 — Typed Multi-Round ChainHops & Mounted-Source Priority.
-   *
-   * Pure synthetic fixtures only (zero benchmark app/seed/site/token references):
-   *   1. Typed multi-round `ChainHop` extraction, persistence, 4+ synthetic multi-step chain scenarios (2-4 hops),
-   *      and bounded follow-on brief injection without prompt soup.
-   *   2. White-box-first default when `sourceDir` / `mountedRepos` is mounted (black-box-first overrides deleted).
-   * The Program-Graph slice / policy-diff / secrets-IaC cases were deleted with the crawler (agents read source directly).
-   */
-
-  const SYNTH_RAW_BEARER = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEiLCJyb2xlIjoiYWRtaW4ifQ.syntheticSignatureValue123456'
-
-  describe('v7 M2: typed multi-round ChainHop composition (5 synthetic multi-step scenarios)', () => {
-    const ORIGIN_A = 'https://app.chain-synth.local'
-    const ORIGIN_B = 'https://admin.chain-synth.local'
-
-    test('Scenario 1 (4-hop same-origin): leaked_id -> workflow_state_handle -> role_transition -> admin_route', () => {
-      const facts: CoordinatorFact[] = [
-        {
-          id: 'fact-id-1',
-          origin: ORIGIN_A,
-          kind: 'object_ref',
-          summary: 'Discovered cross-tenant invoice handle',
-          data: { subkind: 'persona_resource', roundNo: 1, resourceId: 'inv-9001', endpoint: '/api/invoices/inv-9001', method: 'GET', persona: 'member_a' },
-        },
-        {
-          id: 'fact-wf-2',
-          origin: ORIGIN_A,
-          kind: 'note',
-          summary: 'Pending payout approval state handle',
-          data: { subkind: 'workflow_state_handle', roundNo: 2, workflowHandle: 'appr-442', endpoint: '/api/approvals/appr-442', method: 'POST', stateBefore: 'draft', stateAfter: 'pending_review', persona: 'member_a' },
-        },
-        {
-          id: 'fact-role-3',
-          origin: ORIGIN_A,
-          kind: 'note',
-          summary: 'Stale org-admin role transition persisted',
-          data: { subkind: 'role_transition', roundNo: 2, roleBefore: 'viewer', roleAfter: 'approver', endpoint: '/api/memberships/invite', method: 'POST', persona: 'member_a', verified: true },
-        },
-      ]
-      const endpoints: CoordinatorEndpoint[] = [
-        { id: 'ep-admin-payout', origin: ORIGIN_A, method: 'POST', pathTemplate: '/api/admin/payouts/:id/release', roleExclusive: true },
-      ]
-      const hops = extractChainHops({ facts, endpoints, roundNo: 2 })
-      assert.ok(hops.some(h => h.artifactKind === 'leaked_id' && h.artifactRef === 'inv-9001'))
-      assert.ok(hops.some(h => h.artifactKind === 'workflow_state_handle' && h.stateBefore === 'draft' && h.stateAfter === 'pending_review'))
-      assert.ok(hops.some(h => h.artifactKind === 'role_transition' && h.verified === true))
-      assert.ok(hops.some(h => h.artifactKind === 'role_transition' && h.endpoint === '/api/admin/payouts/:id/release'))
-      assert.ok(hops.length >= 4, `expected >= 4 composable hop artifacts, got ${hops.length}`)
-
-      const briefJson = formatChainHopsBrief(hops, 640)
-      assert.ok(Buffer.byteLength(briefJson, 'utf8') <= 640)
-      const parsedBrief = JSON.parse(briefJson) as Array<{ hop: number; kind: string; ref: string }>
-      assert.ok(parsedBrief.length >= 1)
-      assert.deepEqual(parsedBrief.map(entry => entry.hop), parsedBrief.map((_, index) => index + 1))
-    })
-
-    test('Scenario 2 (3-hop cross-origin): token_ref + ssrf_redirect_target -> cross-origin admin_route (zero raw secret leak)', () => {
-      const facts: CoordinatorFact[] = [
-        {
-          id: 'fact-secret-1',
-          origin: ORIGIN_A,
-          kind: 'secret',
-          summary: 'Exposed bearer token handle',
-          data: { subkind: 'leaked_token', roundNo: 1, token: SYNTH_RAW_BEARER, endpoint: '/api/debug/config', method: 'GET' },
-        },
-        {
-          id: 'fact-ssrf-2',
-          origin: ORIGIN_A,
-          kind: 'note',
-          summary: 'Open redirect / SSRF pivot to internal metadata',
-          data: { subkind: 'open_redirect', roundNo: 1, redirectTarget: 'http://169.254.169.254/latest', endpoint: '/api/webhooks/preview', method: 'POST' },
-        },
-      ]
-      const endpoints: CoordinatorEndpoint[] = [
-        { id: 'ep-admin-b', origin: ORIGIN_B, method: 'POST', pathTemplate: '/admin/tokens/impersonate', roleExclusive: true },
-      ]
-      const hops = extractChainHops({ facts, endpoints, roundNo: 2 })
-      const tokenHop = hops.find(h => h.artifactKind === 'token_ref')
-      assert.ok(tokenHop, 'expected token_ref hop')
-      assert.equal(tokenHop?.artifactRef, 'secret:fact-secret-1', 'token_ref must be an opaque secret:<factId> handle')
-      assert.ok(hops.some(h => h.artifactKind === 'ssrf_redirect_target' && h.origin === ORIGIN_A))
-      assert.ok(hops.some(h => h.artifactKind === 'role_transition' && h.origin === ORIGIN_B), 'cross-origin admin route hop')
-
-      const serialized = JSON.stringify({ hops, brief: formatChainHopsBrief(hops, 640) })
-      assert.ok(!serialized.includes(SYNTH_RAW_BEARER), 'raw JWT/bearer credential must NEVER appear in ChainHop or brief text')
-    })
-
-    test('Scenario 4 (confirmed finding escalation): weak_jwt finding + workflow handle + admin route compose deterministically', () => {
-      const findings: CoordinatorFinding[] = [
-        {
-          id: 'find-jwt-1',
-          origin: ORIGIN_A,
-          title: 'Weak JWT signing secret allows token forgery',
-          status: 'confirmed',
-          severity: 'high',
-          category: 'auth-identity',
-          evidenceIds: ['ev-jwt-1'],
-        },
-      ]
-      const facts: CoordinatorFact[] = [
-        {
-          id: 'f-wf-9',
-          origin: ORIGIN_A,
-          kind: 'note',
-          summary: 'Staged deployment pipeline handle',
-          data: { subkind: 'pipeline_run', roundNo: 1, workflowHandle: 'deploy-881', endpoint: '/api/pipelines/deploy-881/promote', method: 'POST', stateBefore: 'staged', stateAfter: 'prod' },
-        },
-      ]
-      const endpoints: CoordinatorEndpoint[] = [
-        { id: 'ep-admin-deploy', origin: ORIGIN_A, method: 'POST', pathTemplate: '/admin/deployments/:id/override', roleExclusive: true },
-      ]
-      const hops = extractChainHops({ facts, findings, endpoints, roundNo: 2 })
-      assert.ok(hops.some(h => h.artifactKind === 'token_ref' && h.verified === true))
-      assert.ok(hops.some(h => h.artifactKind === 'workflow_state_handle' && h.artifactRef === 'workflow:deploy-881'))
-      assert.deepEqual(extractChainHops({ facts, findings, endpoints, roundNo: 2 }), hops, 'multi-round hop extraction must be deterministic')
-      assert.ok(hops.length >= 3)
-    })
-  })
-
-  describe('v7 M2: white-box-first default when sourceDir / mountedRepos is mounted', () => {
   })
 })

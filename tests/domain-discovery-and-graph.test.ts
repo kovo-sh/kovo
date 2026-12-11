@@ -6,17 +6,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { parseDependencyManifests, parsePomDependencies } from '../src/server/cve-broker.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { cloneGithubRepos } from '../src/server/remediation/github-connector.ts'
 import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-describe('repo sync history and dependency parsing (formerly v6-graph)', () => {
+describe('repo sync history (formerly v6-graph)', () => {
   /**
    * Preserved bounded git history in synced checkouts (agents run `git log` / `git diff`
-   * directly) and Maven pom multi-dependency parsing. Fixtures are synthetic; no benchmark identifiers.
+   * directly). Fixtures are synthetic; no benchmark identifiers.
    */
   function makeTempDir(t: TestContext, prefix: string): string {
     const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -95,43 +94,6 @@ describe('repo sync history and dependency parsing (formerly v6-graph)', () => {
       assert.equal(existsSync(join(work, 'data-stripped', 'acme', 'app', '.git')), false)
       assert.equal(stripped[0].gitHistory?.metadataPreserved, false)
       assert.equal(stripped[0].gitHistory?.depth, 1, 'default clone stays shallow')
-    })
-  })
-
-  describe('cve broker: Maven dependencies', () => {
-    test('parses multiple pom.xml dependency blocks with resolved properties', () => {
-      const pom = [
-        '<project>',
-        '  <properties>',
-        '    <spring.version>5.3.20</spring.version>',
-        '    <auth.version>1.2.3</auth.version>',
-        '  </properties>',
-        '  <dependencies>',
-        '    <dependency>',
-        '      <groupId>org.springframework</groupId>',
-        '      <artifactId>spring-web</artifactId>',
-        '      <version>${spring.version}</version>',
-        '    </dependency>',
-        '    <dependency>',
-        '      <groupId>com.example</groupId>',
-        '      <artifactId>auth-lib</artifactId>',
-        '      <version>${auth.version}</version>',
-        '    </dependency>',
-        '    <dependency>',
-        '      <groupId>junit</groupId>',
-        '      <artifactId>junit</artifactId>',
-        '      <version>4.13</version>',
-        '      <scope>test</scope>',
-        '    </dependency>',
-        '  </dependencies>',
-        '</project>',
-      ].join('\n')
-      const deps = parsePomDependencies(pom, 'pom.xml')
-      assert.deepEqual(deps, [
-        { ecosystem: 'Maven', package: 'spring-web', version: '5.3.20', sourceFile: 'pom.xml' },
-        { ecosystem: 'Maven', package: 'auth-lib', version: '1.2.3', sourceFile: 'pom.xml' },
-      ])
-      assert.deepEqual(parseDependencyManifests([{ name: 'pom.xml', content: pom }]), deps)
     })
   })
 })

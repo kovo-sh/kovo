@@ -302,25 +302,6 @@ export function isLiveWorkerStatus(status: WorkerStatus): boolean {
   }
 }
 
-/** True when an assignment status is stuck/orphaned if observed on a terminal run. */
-export function isStuckTerminalAssignmentStatus(status: string | null | undefined): boolean {
-  const normalized = normalizeStatus(status)
-  if (!normalized || !isCanonicalWorkerStatus(normalized)) return false
-  switch (normalized) {
-    case 'running':
-    case 'queued':
-      return true
-    case 'paused':
-    case 'waiting_approval':
-    case 'complete':
-    case 'canceled':
-    case 'failed':
-      return false
-    default:
-      return assertNever(normalized, 'Unhandled WorkerStatus')
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Single authoritative derived RunActivity (`R3-18`)
 // ---------------------------------------------------------------------------
