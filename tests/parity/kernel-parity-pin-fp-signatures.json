@@ -953,6 +953,7 @@
     "r3-05-tenancy-created-id-foreign-parent-id-fp",
     "r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp",
     "r3-05-tenancy-created-id-write-foreign-record-fp",
+    "r3-05-tenancy-handle-squat-planted-canary-fp",
     "tenancy-handle-squat-fp"
   ],
   "terminal_impact/terminal_class_unmapped": [

@@ -338,6 +338,17 @@ function squatCore(input: TenancyHandleSquatInput): TenancyHandleSquatVerdict {
     return fail('invalid_tenant_attribution', 'witness hop actor does not match its principal')
   if (hops.some(ex => ambiguousTarget(ex.path) || isBatched(ctx.fact(ex))))
     return fail('ambiguous_target', 'batched or ambiguous witness target')
+  // R3-05 review: canary provenance. Only principal_b's bound seeding exchange may carry the victim canary in its
+  // request; any other hop that does (e.g. principal_a planting it into its own same-handle object) taints the hit.
+  if (
+    pool.some(
+      x =>
+        x !== seeder &&
+        (requestContainsLiteral(ctx.fact(x), canary) ||
+          hasReflectionInRequest(ctx.fact(x), canary)),
+    )
+  )
+    return fail('canary_provenance_tainted', 'victimCanary carried by a non-seeding request')
   const w =
     input.witness === 'sequential_prediction' ? sequential(ctx, input) : preRegistration(ctx, input)
   if (w) return fail(w.code, w.reason)

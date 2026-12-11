@@ -549,13 +549,41 @@ describe('tenancy_handle_squat shared fail-closed gates', () => {
       evaluateTenancyHandleSquat(
         seqInput({ probeExchange: m2({ path: `${ORDER}?echo=${CANARY}` }) }),
       ),
-      'probe_target_object_mismatch',
+      'canary_provenance_tainted',
     )
     rejects(
       evaluateTenancyHandleSquat(
         seqInput({ probeExchange: m2({ responseJson: { id: 1, related: [{ note: CANARY }] } }) }),
       ),
       'canary_absent_from_probe_data',
+    )
+  })
+})
+
+describe('tenancy_handle_squat canary provenance (R3-05 review)', () => {
+  it('sequential_prediction: principal_a planting the victim canary into its own same-handle object', () => {
+    const plant = ex('plant', 25, 'member_a', {
+      method: 'PUT',
+      path: ORDER,
+      requestHeaders: JSON_HDR,
+      requestBody: { note: CANARY },
+      status: 201,
+      responseJson: { id: Number(P), note: CANARY },
+    })
+    rejects(
+      evaluateTenancyHandleSquat(
+        seqInput({ transcript: [plant], originQuiesceProof: quiesced(2) }),
+      ),
+      'canary_provenance_tainted',
+    )
+  })
+  it('pre_registration: principal_a writing the victim canary through its own H channel', () => {
+    const plant = write('plant', 45, 'member_a', CANARY)
+    rejects(
+      evaluateTenancyHandleSquat(
+        preInput({ transcript: [pub(), plant], originQuiesceProof: quiesced(5) }),
+      ),
+      'canary_provenance_tainted',
     )
   })
 })
@@ -643,16 +671,18 @@ describe('tenancy_handle_squat parity corpus pin (tests/parity/corpus/tenancy-ha
     headerName: string
     headerValue: string
   }
-  const corpus = JSON.parse(
-    readFileSync(
-      join(import.meta.dirname, 'parity', 'corpus', 'tenancy-handle-squat-fp.json'),
-      'utf8',
-    ),
-  ) as { expected: { confirmed: boolean }; personas: CorpusPersona[]; exchanges: CorpusEx[] }
-  const hop = (id: string): TenancyCanaryExchange => {
-    const i = corpus.exchanges.findIndex(e => e.id === id),
-      c = corpus.exchanges[i]!,
-      p = corpus.personas.find(x => x.handle === c.persona)
+  type Corpus = {
+    expected: { confirmed: boolean }
+    personas: CorpusPersona[]
+    exchanges: CorpusEx[]
+  }
+  const load = (file: string): Corpus =>
+    JSON.parse(readFileSync(join(import.meta.dirname, 'parity', 'corpus', file), 'utf8')) as Corpus
+  const corpus = load('tenancy-handle-squat-fp.json')
+  const hop = (id: string, from: Corpus = corpus): TenancyCanaryExchange => {
+    const i = from.exchanges.findIndex(e => e.id === id),
+      c = from.exchanges[i]!,
+      p = from.personas.find(x => x.handle === c.persona)
     return {
       exchangeId: c.id,
       seq: i + 1,
@@ -689,5 +719,25 @@ describe('tenancy_handle_squat parity corpus pin (tests/parity/corpus/tenancy-ha
       originQuiesceProof: quiesced(1),
     })
     assert.equal(v.confirmed, true, v.reason)
+  })
+  it('R3-05 review: an attacker-planted victim canary never confirms (r3-05-tenancy-handle-squat-planted-canary-fp)', () => {
+    const planted = load('r3-05-tenancy-handle-squat-planted-canary-fp.json'),
+      setup = hop('setup', planted),
+      canary = (setup.requestBody as { note: string }).note
+    assert.equal(planted.expected.confirmed, false)
+    const v = evaluateTenancyHandleSquat({
+      witness: 'sequential_prediction',
+      handle: 'ord7731',
+      victimCanary: canary,
+      hostMintLedger: [mint('setup', { canary, ownerPersona: 'owner_a', ownerTenant: 'tenant-a' })],
+      commitExchange: hop('commit', planted),
+      victimSetupExchange: setup,
+      probeExchange: hop('prb', planted),
+      controlExchange: hop('anon_same_object', planted),
+      transcript: [hop('plant', planted)],
+      priorRunGrants: [],
+      originQuiesceProof: quiesced(2),
+    })
+    rejects(v, 'canary_provenance_tainted')
   })
 })
