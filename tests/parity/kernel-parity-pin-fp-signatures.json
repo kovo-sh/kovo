@@ -1021,5 +1021,9 @@
     "arch-w4a2-verify-demotion-fp",
     "r3-h13-hop-target-mismatch-fp",
     "w2d-exec-verify-origin-neon-fp"
+  ],
+  "tenancy_canary/mutation_canary_not_in_bound_object": [
+    "bh43-tenancy-write-child-create-subtree-canary-fp",
+    "bh43-r305-tenancy-write-child-id-collision-fp"
   ]
 }

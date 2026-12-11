@@ -17,6 +17,7 @@ import {
   TENANT_MARKER_RE,
   dataPayloadContainsCanary,
   findObjectById,
+  hasAnyRecordId,
   hasOwnId,
   isValidBaselineObjectId,
   rawResponseContainsCanary,
@@ -103,11 +104,27 @@ function innermostCanaryObject(node: unknown, canary: string, d = 0): CanaryObje
 }
 export const innermostCanaryObjectId = (node: unknown, canary: string): string | null =>
   innermostCanaryObject(node, canary)?.id ?? null
+/** BH43: canary on the record itself, never inside an array element or an embedded record with a foreign id. */
+function ownCanary(node: unknown, id: string, canary: string, d: number): boolean {
+  if (d > 8 || !node || typeof node !== 'object') return subtreeContainsCanary(node, canary, d)
+  const inArray = Array.isArray(node) // R3-05: array object elements are sub-records (id-less, odd-keyed, id-colliding)
+  return Object.values(node).some(
+    v =>
+      !(
+        v &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        (inArray ||
+          (hasAnyRecordId(v as Record<string, unknown>) &&
+            !hasOwnId(v as Record<string, unknown>, id)))
+      ) && ownCanary(v, id, canary, d + 1),
+  )
+}
 export function objectBoundCanary(node: unknown, id: string, canary: string, d = 0): boolean {
   if (d > 8 || !node || typeof node !== 'object') return false
   if (Array.isArray(node)) return node.some(x => objectBoundCanary(x, id, canary, d + 1))
   const rec = node as Record<string, unknown>
-  if (hasOwnId(rec, id)) return subtreeContainsCanary(rec, canary, d)
+  if (hasOwnId(rec, id)) return ownCanary(rec, id, canary, d)
   return Object.values(rec).some(
     v => v && typeof v === 'object' && objectBoundCanary(v, id, canary, d + 1),
   )

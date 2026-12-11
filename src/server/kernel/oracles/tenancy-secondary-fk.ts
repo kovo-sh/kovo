@@ -104,7 +104,7 @@ export const hasPeriodicBody = (s: string): boolean =>
 const isIdKey = (k: string): boolean => ID_KEY_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
 export const hasOwnId = (rec: Rec, id: string): boolean =>
   Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim() === id)
-const hasAnyRecordId = (rec: Rec): boolean =>
+export const hasAnyRecordId = (rec: Rec): boolean =>
   Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim().length > 0)
 
 export function isHighEntropyTenancyCanary(token: unknown): token is string {
