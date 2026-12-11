@@ -1,0 +1,121 @@
+{
+  "id": "tenancy-handle-squat-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-squat-noninterference",
+  "description": "TENANCY-HANDLE-SQUAT S1 non-interference pin. The attacker commits to `GET /api/orders/ord7731` (404) BEFORE the victim's non-JSON create (`POST /api/orders`, `201`, empty body, `Location: /api/orders/ord7731`) server-mints that id; the attacker's repeat read then returns the victim canary and an anonymous read is denied. `tenancy_canary` must keep rejecting this transcript (`victim_object_binding_missing`: the Location id appeared in the attacker's earlier request, so first-appearance custody refuses the binding); only the standalone `tenancy_handle_squat` oracle confirms it as a `sequential_prediction` witness (`tests/kernel-tenancy-handle-squat.test.ts` loads this case and asserts that).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": ["bola", "authorization"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Predicted Location id stays unbound for tenancy_canary",
+    "impact": "The attacker named the id before the victim's create minted it, so tenancy_canary cannot treat it as a fresh victim-only object; only the handle-squat custody can.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Predicted Location id stays unbound for tenancy_canary"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.commit.status == 404 and .steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}
