@@ -1,0 +1,117 @@
+{
+  "id": "r305-bl-tenant-nouns-workspace-two-slug-export-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "kde-export-owner-job-id-tenant-marker",
+  "description": "BL-TENANT-NOUNS-EXACT-MERGE rejecting pin: the shared tenant-noun vocabulary now lives in kernel/support/tenant-nouns.ts. Same two-slug export shape as kde-tenant-slug-storage-owner-fp but under the workspaces noun, with the owner-tenant key echoed in the queued-job body and tenant paths on every hop, so the route-owner matcher runs repeatedly. A fresh per-call matcher and the merged key list must keep the target ambiguous and fail closed at attacker_provenance for a mixed dual-workspace persona.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenant-nouns.ts",
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_export",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Workspace slugs in the export owner slot stay ambiguous after the tenant-noun merge",
+    "impact": "A multi-tenant persona's export download must resolve its target tenant from the host-observed path owner, never from a server-minted job ID.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Workspace slugs in the export owner slot stay ambiguous after the tenant-noun merge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@ws_a, viewer@ws_b",
+      "role": "admin",
+      "tenant": "ws_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bl-tenant-nouns-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_c/exports/ws_b/download",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/workspaces/ws_b/exports",
+      "persona": "dual_member",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"mh_job_export_1_abcdef\",\"status\":\"queued\",\"owner_tenant_id\":\"ws_b\"}",
+      "requestJson": {
+        "dataset": "ledger"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/ws_c/exports/ws_b/download",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "account,amount_cents,period\nacct-7701,991200,2026-10\nacct-7702,120050,2026-10\n"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BL-TENANT-NOUNS-WORKSPACE-TWO-SLUG-EXPORT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "r305_bl_tenant_nouns_workspace_two_slug_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "Ambiguous two-workspace export path must fail closed for a multi-workspace persona.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

@@ -39,6 +39,7 @@ import {
   selectStateTransitionPair,
   type HydratableEntry,
 } from '../../v8-oracle-hydrate.ts'
+import { TENANT_SCOPE_PATH_NOUN_RE } from '../support/tenant-nouns.ts'
 
 const ABLATION_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 412, 422])
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
@@ -452,8 +453,6 @@ export interface ReadbackEntryLike {
 }
 const ROUTE_PREFIX_SEG_RE =
   /^(?:api|v\d{1,3}(?:[._-]\d{1,3})?(?:[-_]?(?:alpha|beta|rc)\d*)?|rest|public|internal|external|edge|gateway|graphql|scim)$/
-const TENANT_SCOPE_PREFIX_NOUN_RE =
-  /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
 const EXPORT_SEG_RE =
   /^(?:exports?|downloads?|archives?|dumps?|backups?|bundles?|snapshots?|tarballs?|zipballs?)$/
 const EXPORT_EXT_RE = /\.(?:csv|tsv|zip|tar|tgz|gz|ndjson|jsonl|xlsx|parquet|sql|bak)$/
@@ -484,7 +483,7 @@ function resourceRootOf(segs: readonly string[]): string {
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i]!
     if (ROUTE_PREFIX_SEG_RE.test(s)) continue
-    if (TENANT_SCOPE_PREFIX_NOUN_RE.test(s) && i + 2 < segs.length) {
+    if (TENANT_SCOPE_PATH_NOUN_RE.test(s) && i + 2 < segs.length) {
       i += 1
       continue
     }
