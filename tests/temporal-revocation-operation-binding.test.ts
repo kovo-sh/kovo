@@ -82,6 +82,18 @@ test('temporal_revocation: a REST baseline on another query-selected scope never
   assert.equal(run(base, prim, 'http').satisfied, false)
 })
 
+test('temporal_revocation: a baseline on a normalizer-alias sibling path never proves the revocation', () => {
+  const prim = rec({ id: 'prim', route: '/api/v1/records/r1', status: 403, timestampMs: T0 + 200 })
+  for (const p of ['/api/v1/records//r1', '/api/v1/records/r1;v=pub', '/api/v1/records/x/../r1']) {
+    const base = rec({ id: 'base', route: p, pathAndQuery: p })
+    assert.equal(
+      run(base, { ...prim, pathAndQuery: '/api/v1/records/r1' }, 'http').satisfied,
+      false,
+      p,
+    )
+  }
+})
+
 test('temporal_revocation clean twins: the same operation and query denied after revocation still confirm', () => {
   const g = run(gql('base', T0, 200, ME), gql('prim', T0 + 200, 403, ME), 'graphql')
   assert.equal(g.satisfied, true, g.reason)

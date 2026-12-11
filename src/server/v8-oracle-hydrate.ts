@@ -2198,8 +2198,8 @@ function hydrateEconomicOperands(
       return
     const cbE = c.idx.entriesById.get(cb.id),
       cfE = c.idx.entriesById.get(cf.id)
-    const recPath = (r: HRec): string =>
-        cleanExactPath(r.route ?? r.pathAndQuery) ? concreteTarget(r) : '',
+    const recPath = (r: HRec, p = cleanExactPath(r.route ?? r.pathAndQuery)): string =>
+        p && `${p} ${concreteTarget(r)}`, // raw path AND normalized target (no alias sibling)
       basePath = recPath(c.baseRec),
       baseAct = normLow(c.baseRec.actorId)
     if (

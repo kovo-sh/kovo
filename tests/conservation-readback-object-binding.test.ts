@@ -76,11 +76,11 @@ const entry = (
   } as HydratableEntry['step'],
 })
 
-function hydrateControl(controlSku: string) {
+function hydrateControl(controlSku: string, controlPq = `/api/inventory?sku=${controlSku}`) {
   const es = [
-    entry('c-base', 1, 'control', 'GET', `/api/inventory?sku=${controlSku}`, { qty: 9 }),
+    entry('c-base', 1, 'control', 'GET', controlPq, { qty: 9 }),
     entry('c-buy', 2, 'control', 'POST', '/api/purchase', { ok: true }),
-    entry('c-fin', 3, 'control', 'GET', `/api/inventory?sku=${controlSku}`, { qty: 8 }),
+    entry('c-fin', 3, 'control', 'GET', controlPq, { qty: 8 }),
     entry('v-base', 4, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 10 }),
     entry('v-buy', 5, 'probe', 'POST', '/api/purchase', { ok: true }),
     entry('v-fin', 6, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 9 }),
@@ -103,6 +103,15 @@ function hydrateControl(controlSku: string) {
 
 test('quantity_conservation: control readbacks of another query-selected object never calibrate the claim', () => {
   assert.equal(hydrateControl('sku_b').controlDelta, undefined)
+})
+
+test('quantity_conservation: control readbacks of a normalizer-alias sibling path never calibrate the claim', () => {
+  for (const alias of [';view=cached', '/./', '/x/../', '//', '%2Fv2'])
+    assert.equal(
+      hydrateControl('', `/api${alias}inventory?sku=sku_a`).controlDelta,
+      undefined,
+      alias,
+    )
 })
 
 test('quantity_conservation clean twin: control readbacks of the claim object calibrate the control delta', () => {

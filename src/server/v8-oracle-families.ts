@@ -2988,7 +2988,7 @@ const sameRecKey = (a: HRec, b: HRec, k: 'actorId' | 'capabilityHandle'): boolea
 const isRevocationProven = (b: HRec | undefined, prim: HRec): boolean =>
   Boolean(b && (sameRecKey(b, prim, 'actorId') || sameRecKey(b, prim, 'capabilityHandle'))) &&
   sameRequest(b!, prim) &&
-  Boolean(recRt(prim))
+  recRt(b!) === (recRt(prim) || null) // and the same non-empty raw route (no alias sibling)
 function isStaleGenSplit(
   input: TemporalRevocationInput,
   actor: string,
