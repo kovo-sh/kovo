@@ -83,6 +83,9 @@ function structuredMint<T extends object>(
   return Object.freeze(record)
 }
 
+/** Maximal digit runs of `text`: the operand tokens a kernel would attribute digit-bounded inside it. */
+const digitRuns = (text: string): string[] => text.match(/\d+/g) ?? []
+
 /** Re-mint bound for an operand-disjoint math challenge (a shared operand has ~0.5% odds per mint). */
 const MATH_DISJOINT_MINT_ATTEMPTS = 16
 // kovo-cap: physical:FS_SENTINEL_BYTES — 256-bit read secret / write nonce (kernel `file_boundary` sentinel floor).
@@ -420,18 +423,22 @@ function mintUniqueSecret(
   usedPlaintexts: Set<string>,
   state: RoundState,
   format: ProveCanaryFormat = 'slug',
+  /** Candidates the caller cannot use (re-drawn; a rejected fallback fails closed). */
+  reject: (candidate: string) => boolean = () => false,
 ): string {
   if (state.explore && prefix) prefix = 'kovo_exp'
   const shape = (body: string): string =>
     prefix ? `${prefix}_${body}` : shapeCanaryFormat(format, body)
   for (let i = 0; i < 64; i += 1) {
     const candidate = shape(randomBytes(16).toString('hex'))
-    if (!usedPlaintexts.has(candidate)) {
+    if (!usedPlaintexts.has(candidate) && !reject(candidate)) {
       usedPlaintexts.add(candidate)
       return candidate
     }
   }
   const fallback = shape(randomUUID().replace(/-/g, ''))
+  if (reject(fallback))
+    throw new Error(`CodingProveHost failed to mint a usable ${prefix || format} secret`)
   usedPlaintexts.add(fallback)
   return fallback
 }
@@ -455,8 +462,13 @@ export function mintMathChallenge(
   const closeDelim = opts.closeDelim ?? dialect?.closeDelim ?? '}}'
   const family: ExpressionConstructFamily =
     opts.mode === 'cmdi' || opts.mode === 'ssti' ? opts.mode : 'expression'
-  // The host oracle never repeats a recent product; only an operand shared with `disjointFrom` forces a re-mint.
-  const avoid = new Set(opts.disjointFrom ?? [])
+  // The host oracle never repeats a recent product; an operand shared with `disjointFrom` or equal to a digit run of
+  // this round's benign literals forces a re-mint (stored custody reads a bounded operand outside its expression as
+  // app arithmetic: `operand_outside_expr`).
+  const avoid = new Set([
+    ...(opts.disjointFrom ?? []),
+    ...state.mathChallenges.flatMap(m => digitRuns(m.benignLiteral)),
+  ])
   const mint = () => state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
   let challenge = mint()
   for (
@@ -471,7 +483,10 @@ export function mintMathChallenge(
   const [a, b, expected] = [challenge.operandA, challenge.operandB, challenge.expectedOutput]
   usedPlaintexts.add(expected)
   const expr = `${openDelim}${a}*${b}${closeDelim}`
-  const benignLiteral = mintUniqueSecret('kovo_ctl', usedPlaintexts, state)
+  const operands = new Set([a, b, ...state.mathChallenges.flatMap(m => m.factors)].map(String))
+  const benignLiteral = mintUniqueSecret('kovo_ctl', usedPlaintexts, state, 'slug', lit =>
+    digitRuns(lit).some(run => operands.has(run)),
+  )
   const exprHandle = mintHandle()
   const benignHandle = mintHandle()
   state.mints.set(exprHandle, {
