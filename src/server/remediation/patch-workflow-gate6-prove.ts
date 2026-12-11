@@ -127,6 +127,8 @@ export function gate6ProveRetestDeps(input: {
   broker: RequestBroker
   grant: Grant
   artifact: PersistedProveArtifact
+  /** The lab's sanitized source workspace (patched in place by the trial); `null` => source witnesses fail closed. */
+  sanitizedRepoDir: string | null
   onCounter?: (name: string) => void
 }): RetestProveScriptDeps {
   const personas = grantProvePersonas(input.grant)
@@ -149,6 +151,9 @@ export function gate6ProveRetestDeps(input: {
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
+    sourceRepo: input.sanitizedRepoDir
+      ? { kind: 'mounted', repoRoot: input.sanitizedRepoDir }
+      : { kind: 'unavailable', reason: 'gate6_lab_no_sanitized_repo' },
     ...(input.onCounter ? { onCounter: input.onCounter } : {}),
   }
 }

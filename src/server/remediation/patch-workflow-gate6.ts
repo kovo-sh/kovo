@@ -514,6 +514,7 @@ async function runProveScriptGate6Trial(
   const { params, lr, st } = trial
   const deps = gate6ProveRetestDeps({
     runId: lr.runId,
+    sanitizedRepoDir: trial.ws.sanitizedRepoDir ?? null,
     ...(lr.assignmentId ? { assignmentId: lr.assignmentId } : {}),
     broker: lr.broker,
     grant: lr.grant,

@@ -110,7 +110,6 @@
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::mintLedgerCustodyCanary",
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::orderByEntityFitness",
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::responseHasRoleField",
-    "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
     "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
     "src/server/verify/inline/non-authz-dispatch.ts::computeExprCustodyRequest",
     "src/server/verify/inline/non-authz-dispatch.ts::computeExprVulnClassOf",
@@ -430,12 +429,6 @@
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",

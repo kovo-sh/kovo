@@ -10,6 +10,7 @@ import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
+import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
@@ -176,6 +177,17 @@ function refusal(
   }
 }
 
+/**
+ * The project repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL
+ * handler) re-attest over the current checkout; no mounted repo fails every such settlement closed.
+ */
+function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['sourceRepo'] {
+  const repoRoot = reposDir ? resolveWhiteBoxRepoRoot(reposDir) : null
+  return repoRoot
+    ? { kind: 'mounted', repoRoot }
+    : { kind: 'unavailable', reason: 'replay_retest_no_mounted_repo' }
+}
+
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
@@ -228,6 +240,7 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
+    sourceRepo: replaySourceRepo(params.reposDir),
   })
   const verdict = REPLAY_VERDICT[settled.verdict]
   const observed = `prove_script ${settled.verdict}: ${settled.reasonCode}`
