@@ -5,13 +5,10 @@
  * (nonces, ids, clocks in any script or locale) are never recognised by key name, length or shape: they are the
  * slots where two reads of the SAME arm drifted. A differential therefore needs >= 2 reads per arm, interleaved in
  * time, so any clock or counter that moves during the run drifts inside at least one arm. Consumed by the kernel
- * claim evaluator (`verify-claims.ts`) and prove handlers (`verify-prove-handlers-differential.ts`); the demoted I/O
- * shell `src/server/verify/script/verify-support.ts` re-exports them for its callers.
+ * claim evaluator (`verify-claims.ts::evaluateStructuralDiffClaim`).
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { createHash, createHmac } from 'node:crypto'
-import { responseSimilarity } from '../../core/text/response-similarity.ts'
 import {
   deriveRepeatDrift,
   hunkTokens,
@@ -43,44 +40,7 @@ export function normalizeStructuralTokens(input: string): string {
   return bounded.replace(STRUCTURAL_REDACTED_RE, '<redacted>')
 }
 
-export interface StructuralDiff {
-  similarity: number
-  changedTokens: string[]
-  normalizedEqual: boolean
-}
-
 const uniqueSorted = (tokens: readonly string[]): string[] => [...new Set(tokens)].sort()
-
-/** Single-pair comparison over already-normalized strings (no drift: every token difference counts). */
-export function structuralDiffNormalized(
-  normalizedA: string,
-  normalizedB: string,
-  maxTokens = 32,
-): StructuralDiff {
-  if (normalizedA === normalizedB) {
-    return { similarity: 1, changedTokens: [], normalizedEqual: true }
-  }
-  const a = unicodeTokens(normalizedA)
-  const b = unicodeTokens(normalizedB)
-  const delta = unexplainedDrift({ tokens: a, slots: [] }, { tokens: b, slots: [] })
-  // Over the alignment ceiling every token of both sides is reported (fail toward "changed", never "equal").
-  const changed = delta.kind === 'compared' ? hunkTokens(a, b, delta.unexplained) : [...a, ...b]
-  const limit = Number.isFinite(maxTokens) ? Math.max(0, Math.floor(maxTokens)) : 32
-  return {
-    similarity: responseSimilarity(normalizedA, normalizedB),
-    changedTokens: uniqueSorted(changed).slice(0, limit),
-    normalizedEqual: false,
-  }
-}
-
-/** Structural comparison of two single reads (no drift slots) reporting the token-level delta. */
-export function structuralDiff(a: string, b: string, maxTokens = 32): StructuralDiff {
-  return structuralDiffNormalized(
-    normalizeStructuralTokens(a),
-    normalizeStructuralTokens(b),
-    maxTokens,
-  )
-}
 
 /** One host-recorded read of a differential arm; `seq` is the host transcript send order. */
 export interface StructuralRead {
@@ -168,109 +128,4 @@ export function assessStructuralDifferential(
     delta = delta === null ? round : delta.filter(t => round.includes(t))
   }
   return { kind: 'compared', rounds, normalizedEqual, similarity, delta: delta ?? [] }
-}
-
-/**
- * Drift-masked equivalence of two arms (e.g. baseline vs boolean-true reads): every difference between their first
- * reads must sit in a slot where that arm's own repeats drifted. A side with one read has no slots.
- */
-export function assessStructuralEquivalence(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  if (left.length === 0 || right.length === 0) return false
-  const tokensOf = (bodies: readonly string[]): string[][] =>
-    bodies.map(b => unicodeTokens(normalizeStructuralTokens(b)))
-  const l = deriveRepeatDrift(tokensOf(left))
-  const r = deriveRepeatDrift(tokensOf(right))
-  if (l.kind === 'over_ceiling' || r.kind === 'over_ceiling') return false
-  const cross = unexplainedDrift(l.reference, r.reference)
-  return cross.kind === 'compared' && cross.unexplained.length === 0
-}
-
-export interface WorkerStructuralDiffResult {
-  passed: boolean
-  /** `assessStructuralDifferential` outcome kind (`compared` when the arms were actually compared). */
-  outcome: StructuralDifferentialAssessment['kind']
-  stableControl: boolean
-  stableVariant: boolean
-  similarity: number
-  stableDeltaCount: number
-  /** Keyed HMAC digests of changed tokens — NEVER plaintext lowercased fragments (R3-H-2). */
-  stableDeltaDigests: string[]
-  rounds: number
-}
-
-/**
- * R3-H-2: Evaluate the drift-masked structural differential strictly over worker-visible scrubbed bodies (in host
- * send order) and return counts + keyed HMAC digests instead of raw lowercased plaintext tokens.
- */
-export function evaluateWorkerStructuralDiff(
-  reads: readonly StructuralRead[],
-  options: { minDeltaTokens?: number; maxSimilarity?: number; digestKey: string },
-): WorkerStructuralDiffResult {
-  const failed = (
-    outcome: StructuralDifferentialAssessment['kind'],
-    stableControl: boolean,
-    stableVariant: boolean,
-  ): WorkerStructuralDiffResult => ({
-    passed: false,
-    outcome,
-    stableControl,
-    stableVariant,
-    similarity: 1,
-    stableDeltaCount: 0,
-    stableDeltaDigests: [],
-    rounds: 0,
-  })
-  if (typeof options?.digestKey !== 'string' || options.digestKey.length === 0) {
-    return failed('malformed_reads', false, false)
-  }
-  const assessed = assessStructuralDifferential(reads)
-  if (assessed.kind === 'insufficient_reads') {
-    return failed(assessed.kind, assessed.control >= 2, assessed.variant >= 2)
-  }
-  if (assessed.kind !== 'compared') return failed(assessed.kind, false, false)
-  const rawMinDelta = options.minDeltaTokens ?? 1
-  const rawMaxSim = options.maxSimilarity ?? 1
-  const minDelta = Number.isFinite(rawMinDelta)
-    ? Math.max(1, Math.min(Math.floor(rawMinDelta), 32))
-    : Number.POSITIVE_INFINITY
-  const maxSimilarity = Number.isFinite(rawMaxSim) ? Math.min(Math.max(rawMaxSim, 0), 1) : 0
-  const passed =
-    !assessed.normalizedEqual &&
-    assessed.delta.length >= minDelta &&
-    assessed.similarity < maxSimilarity
-  const stableDeltaDigests = assessed.delta
-    .slice(0, 16)
-    .map(
-      tok =>
-        `hmac:${createHmac('sha256', options.digestKey).update(tok, 'utf8').digest('hex').slice(0, 16)}`,
-    )
-  return {
-    passed,
-    outcome: assessed.kind,
-    stableControl: true,
-    stableVariant: true,
-    similarity: assessed.similarity,
-    stableDeltaCount: assessed.delta.length,
-    stableDeltaDigests,
-    rounds: assessed.rounds,
-  }
-}
-
-/**
- * R4-H-4: Compute worker-facing `bodyBytes` and `bodySha256` strictly over the
- * worker-visible vault-scrubbed body (NEVER over plaintext injected sealed values).
- */
-export function computeWorkerVisibleBodyDigest(
-  rawBody: string | null | undefined,
-  scrubFn: (text: string) => string,
-): { scrubbedBody: string; bodyBytes: number; bodySha256: string } {
-  const scrubbedBody = rawBody ? scrubFn(rawBody) : ''
-  return {
-    scrubbedBody,
-    bodyBytes: Buffer.byteLength(scrubbedBody, 'utf8'),
-    bodySha256: createHash('sha256').update(scrubbedBody, 'utf8').digest('hex'),
-  }
 }

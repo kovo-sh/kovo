@@ -223,6 +223,7 @@
   ],
   "claims/impact+structural_diff": [
     "composite-clean-replay-post-state-drift-boolean-fp",
+    "r305-bl-del-k4-structural-round-robin-fresh-operands-fp",
     "r305-c51-structural-frozen-per-request-clock-fp",
     "r305-c51-structural-path-carried-repeat-fp",
     "r305-c53-k4b-cast-symbolic-combinator-fp",
@@ -415,6 +416,7 @@
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
+    "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
     "c10-fp-tenancy-attacker-list-already-entitled-read",
@@ -510,6 +512,7 @@
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
+    "bl-del-k5-cross-tenant-class-own-tenant-stub-opus-bypass-fp",
     "c13-fp-protocol-csrf-no-state-persistence",
     "c13-fp-protocol-mass-assign-server-ignored",
     "c21-mass-assign-graphql-mutation-readback-fp",
@@ -823,6 +826,7 @@
     "arch-w4b1-kernel-registry-fp",
     "arch-w4p1-capability-mint-effect-fp",
     "bh39-victim-setup-unknown-tenant-anon-control-fp",
+    "bh44-review-refused-write-before-own-write-readback-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "blk-p1-r305b-padded-body-reflected-tenant-fp",
@@ -902,6 +906,9 @@
     "r3-19-opaque-typed-same-tenant-fp",
     "r3-h4-junk-bearer-control-fp",
     "r305-34-refused-mutation-decoy-anchor-fp",
+    "r305-bh37-gql-aliased-denied-control-other-op-readback-fp",
+    "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
+    "r305-bh37-gql-typename-opname-impersonation-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
     "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",

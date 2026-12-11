@@ -420,27 +420,16 @@ export const kernelOriginSchema = z
     }
   })
 
-const KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND: Readonly<Record<string, ReadonlySet<string>>> =
-  Object.freeze({
-    browser_chain: new Set(['browser_sink']),
-    sql_boolean_diff: new Set(['boolean_or_timing']),
-    sql_time_diff: new Set(['boolean_or_timing']),
-    race_burst: new Set(['conserved_balance']),
-    http_chain: new Set([
-      'access_boundary',
-      'persisted_mutation',
-      'boolean_or_timing',
-      'oob_callback',
-      'disclosure',
-      'redirect',
-      'injection_fingerprint',
-      'conserved_balance',
-    ]),
-  })
+/**
+ * Canonical cross-tenant vuln-class predicate shared by `verifyReceipt` and `verifyCompositeReceipt`
+ * (single source; drifted per-verifier copies diverged into FP/FN splits). `-`/`_` separators are
+ * interchangeable. Matching only ever TIGHTENS a gate (own-tenant readbacks, bare-collection GETs).
+ */
+const CROSS_TENANT_VULN_CLASS_RE =
+  /(?:dual|cross)[_-]?tenant|tenant[_-]?(?:isolation|bleed|leak|export)|abac|cache[_-]?(?:bleed|poison|deception|diff|bypass)|export[_-]?(?:bypass|leak|disclosure)|presign|cwe[_-]?(?:444|639)|(?:^|[_-])(?:idor|bola)(?:[_-]|$)/i
 
-export function isKernelRecipeAllowedForSpecKind(specKind: string, recipeId: string): boolean {
-  const allowed = KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND[specKind]
-  return Boolean(allowed && allowed.has(recipeId))
+export function isCrossTenantClass(cls: string): boolean {
+  return CROSS_TENANT_VULN_CLASS_RE.test(cls)
 }
 
 /** True when an auth-boundary probe uses ONLY caller_self_minted credentials (e.g. forged alg=none JWT), never vault/jar/observed sessions. */

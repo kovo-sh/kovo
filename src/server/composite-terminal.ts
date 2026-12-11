@@ -1,5 +1,4 @@
 import type { CompositeProofReceipt, HostTranscriptEntry } from './composite-receipt.ts'
-import { nextActionHeadersAgree } from './core/http/next-flight.ts'
 import {
   isHttp2xx as is2xx,
   isHttpAuthDenied,
@@ -7,6 +6,10 @@ import {
 } from './kernel/fact-graph/predicates.ts'
 import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
 import { isZeroDeltaPostMutationReadback } from './kernel/invariants/state-witness.ts'
+import {
+  decodeEntryRequest,
+  protocolOperationsAgree,
+} from './kernel/invariants/victim-setup-idor.ts'
 import {
   bindsSignedDownloadEphemeralControl,
   collectDeniedResourceControlTargets,
@@ -832,7 +835,9 @@ export function matchesBoundTerminalControl(
     control.step.method.toUpperCase() !== ref.step.method.toUpperCase()
   )
     return false
-  if (!nextActionHeadersAgree(control.step.requestHeaders, ref.step.requestHeaders)) return false
+  // BH37: on a shared endpoint (GraphQL/RPC) the control must be the same decoded operation.
+  if (!protocolOperationsAgree(decodeEntryRequest(control), decodeEntryRequest(ref), control, ref))
+    return false
   if (
     canonicalNonAuthQuery(cRaw) !== canonicalNonAuthQuery(rRaw) &&
     !bindsAcrossEphemeralQuery(control, ref, cRaw, rRaw, ctx)

@@ -3,7 +3,7 @@
  *
  * Claim: an exclusive `flock` on `<state>/repair-claims/<stream>.lock` (the merge-train queue's
  * `acquireQueueLock`; `<state>` = KOVO_STATE_DIR or ~/.config/kovo). Every repair (DAG/--batch
- * auto-repair) and every resume dispatch of an existing `agents/<stream>` takes it first; a claim held
+ * auto-repair) and every implement dispatch (fresh or resuming `agents/<stream>`) takes it first; a claim held
  * by another live process logs `REPAIR_SKIPPED_OWNED stream=<s> owner=<pid>` and nothing is dispatched.
  * The flock dies with its process, so a crashed dispatcher never wedges a stream. Claims are
  * re-entrant inside one process (a resume dispatch that bounces may still auto-repair its own row).
@@ -175,22 +175,22 @@ interface OptsLike {
 }
 
 /**
- * Claim every implement job resuming an existing `agents/<stream>` (`existingTip(branch)` non-null) before
- * dispatch. Jobs owned elsewhere become `repair-owned` rows (exit WAIT_EXIT_CODE, never spawned); the rest
- * are re-planned via `planFor` when anything was dropped. Call `release()` once the dispatch is done.
+ * Claim every implement job's stream before dispatch: fresh (no `agents/<stream>` yet), resume and repair alike, so
+ * a concurrent dispatcher for the same stream sees the worktree as owned from before wt-new.sh creates it. Jobs owned
+ * elsewhere become `repair-owned` rows (exit WAIT_EXIT_CODE, never spawned); the rest are re-planned via `planFor`
+ * when anything was dropped. Call `release()` once the dispatch is done.
  */
-export function claimResumeJobs<P extends PlanLike, O extends OptsLike>(
+export function claimStreamJobs<P extends PlanLike, O extends OptsLike>(
   plan: P,
   opts: O,
   deps: ClaimDeps & {
     readonly planFor: (o: O) => P
-    readonly existingTip: (branch: string) => string | null
   },
 ) {
   const claims: RepairClaim[] = []
   const refused: PlanJob[] = []
   for (const j of plan.jobs) {
-    if (j.mode !== 'implement' || !j.branch || !deps.existingTip(j.branch)) continue
+    if (j.mode !== 'implement') continue
     const claim = acquireRepairClaim(j.stream, deps)
     if (claim) claims.push(claim)
     else refused.push(j)

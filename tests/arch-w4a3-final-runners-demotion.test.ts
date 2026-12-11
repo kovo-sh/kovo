@@ -4,8 +4,9 @@
  *   1. Pure `signed_url_mint` oracle (`src/server/kernel/support/signed-url-*.ts`) fails closed on benign
  *      multi-folder presigns, persona/origin/route/status gate violations, identical signatures, redacted
  *      request planes and non-auth-denied write-mint controls — deterministically.
- *   2. Pure structural comparison (`kernel/support/structural-diff.ts` + `core/text/response-similarity.ts`)
- *      never lets rotating per-request tokens fake a differential; worker digests never leak plaintext.
+ *   2. Pure structural comparison (`kernel/support/structural-diff.ts::assessStructuralDifferential`) never lets
+ *      rotating per-request tokens fake a differential (the worker-digest wrappers were prod-dead and deleted by
+ *      BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF).
  *   3. Pure boolean-pair mint (`kernel/support/boolean-pair.ts`) only mints through the kernel oracle seam.
  *   4. (retired: the prod-dead composite script verdict core was deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR.)
  *   5. Governance: the 4 demoted runners (verify-rpc, verify-support, verify-runner, agent-script-proof) are
@@ -26,13 +27,7 @@ import {
 } from '../src/server/kernel/support/signed-url-exchange.ts'
 import { assessSignedUrlMintDifferential, type SignedUrlMintExchange } from '../src/server/kernel/support/signed-url-mint.ts'
 import { parseSignedCloudUrl } from '../src/server/kernel/support/signed-url-parse.ts'
-import {
-  assessStructuralDifferential,
-  computeWorkerVisibleBodyDigest,
-  evaluateWorkerStructuralDiff,
-  structuralDiffNormalized,
-  type StructuralRead,
-} from '../src/server/kernel/support/structural-diff.ts'
+import { assessStructuralDifferential, type StructuralRead } from '../src/server/kernel/support/structural-diff.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -46,13 +41,17 @@ const NEW_PURE_KERNEL_FILES = [
   'src/server/kernel/support/signed-url-parse.ts',
   'src/server/kernel/support/structural-diff.ts',
   'src/server/kernel/support/boolean-pair.ts',
-  'src/server/core/text/response-similarity.ts',
 ] as const
 
-/** Prod-dead verdict cores deleted outright (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR); historical covers stay valid. */
+/**
+ * Files that left the manifest (historical covers stay valid): prod-dead verdict cores deleted outright
+ * (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR), and the discovery-shared core similarity primitive whose only kernel
+ * caller (`structuralDiffNormalized`) was deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF.
+ */
 const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
   'src/server/kernel/receipts/composite-script.ts',
   'src/server/kernel/receipts/script-replay.ts',
+  'src/server/core/text/response-similarity.ts',
 ])
 
 // ---------------------------------------------------------------------------
@@ -252,28 +251,18 @@ test('W4-A3.2: rotating request ids / timestamps never fake a structural differe
   const assessed = assessStructuralDifferential(reads)
   assert.equal(assessed.kind, 'compared')
   assert.equal(assessed.kind === 'compared' && assessed.normalizedEqual, true, 'rotating values sit in drift slots')
-  const worker = evaluateWorkerStructuralDiff(reads, { digestKey: 'w4a3-digest-key' })
-  assert.equal(worker.passed, false)
-  assert.equal(worker.stableDeltaCount, 0)
-  assert.equal(evaluateWorkerStructuralDiff([], { digestKey: 'k' }).passed, false, 'empty arms fail closed')
+  assert.deepEqual(assessed.kind === 'compared' && assessed.delta, [], 'no evidence token survives drift masking')
+  assert.equal(assessStructuralDifferential([]).kind, 'insufficient_reads', 'empty arms fail closed')
 })
 
-test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests', () => {
+test('W4-A3.2: a stable real field delta is a compared, non-equal differential with evidence tokens', () => {
   const ctl = '{"plan":"basic","owner":"alice"}'
   const vrt = '{"plan":"enterprise","owner":"alice"}'
-  const res = evaluateWorkerStructuralDiff(seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]), {
-    digestKey: 'w4a3-digest-key',
-  })
-  assert.equal(res.passed, true)
-  assert.ok(res.stableDeltaDigests.length > 0)
-  for (const d of res.stableDeltaDigests) {
-    assert.ok(d.startsWith('hmac:'))
-    assert.equal(d.includes('enterprise') || d.includes('basic'), false, 'digests never carry plaintext tokens')
-  }
-  const digest = computeWorkerVisibleBodyDigest(null, () => 'unused')
-  assert.equal(digest.bodyBytes, 0)
-  assert.equal(digest.scrubbedBody, '')
-  assert.equal(computeWorkerVisibleBodyDigest('sealed', () => 'scrubbed').scrubbedBody, 'scrubbed')
+  const res = assessStructuralDifferential(seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]))
+  assert.equal(res.kind, 'compared')
+  if (res.kind !== 'compared') return
+  assert.equal(res.normalizedEqual, false)
+  assert.ok(res.delta.length > 0 && res.similarity < 1)
 })
 
 test('W4-A3.5: the W4-A3 FP parity case is a rejecting case covering every new live kernel module', () => {
@@ -400,19 +389,13 @@ test('W4-A3.6 (R3-05 review): signed-url oracle rejects opaque/non-HTTP origins,
   assert.equal(neonRes.rejectedBy, 'signed_url_missing_or_invalid')
 })
 
-test('W4-A3.6 (R3-05 review): structural-diff and response-similarity fail closed on NaN/Infinity thresholds, empty digestKey, and prototype keys', () => {
+test('W4-A3.6 (R3-05 review): structural-diff and response-similarity stay sound on prototype keys and fail closed on single reads', () => {
   const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
   const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
-  const reads = seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl])
-  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k' }).passed, true, 'the twin with sane thresholds confirms')
-  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: '' }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.NaN }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', maxSimilarity: Number.POSITIVE_INFINITY }).passed, false)
-  assert.equal(evaluateWorkerStructuralDiff(reads, { digestKey: 'k', minDeltaTokens: Number.NaN }).passed, false)
-  const same = seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl])
-  assert.equal(evaluateWorkerStructuralDiff(same, { digestKey: 'k', maxSimilarity: 1.5 }).passed, false)
-  const single = seqReads(['control', ctl], ['variant', vrt])
-  assert.equal(evaluateWorkerStructuralDiff(single, { digestKey: 'k' }).outcome, 'insufficient_reads')
-  assert.equal(structuralDiffNormalized(ctl, vrt, -5).changedTokens.length, 0)
+  const twin = assessStructuralDifferential(seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]))
+  assert.equal(twin.kind === 'compared' && !twin.normalizedEqual && twin.delta.length > 0, true, 'the twin confirms')
+  const same = assessStructuralDifferential(seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl]))
+  assert.equal(same.kind === 'compared' && same.normalizedEqual && same.delta.length === 0, true, 'identical arms never differ')
+  assert.equal(assessStructuralDifferential(seqReads(['control', ctl], ['variant', vrt])).kind, 'insufficient_reads')
   assert.equal(Number.isFinite(responseSimilarity('__proto__ constructor toString', 'constructor valueOf')), true)
 })

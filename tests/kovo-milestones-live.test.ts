@@ -114,6 +114,23 @@ function raceRecord(
   }
 }
 
+/** A clean-twin certification race for `alpha` (`<root>/<runId>/scorecard.json` dir or `<root>/<runId>.json`). */
+function cleanTwinRun(
+  root: string,
+  runId: string,
+  confirmed: number | null,
+  mtime: string,
+  opts: { asDir: boolean; role: 'vuln' | 'twin'; failed: boolean },
+): void {
+  const file = opts.asDir ? join(root, runId, 'scorecard.json') : join(root, `${runId}.json`)
+  const result = confirmed === null ? null : { confirmedCount: confirmed, stopReason: 'finished' }
+  writeJson(
+    file,
+    raceScorecard(runId, [raceRecord('alpha-clean', opts.role, opts.failed, result)]),
+    mtime,
+  )
+}
+
 /** A worker-registry entry as `scripts/dispatch-worker.mjs` records it. */
 function worker(stream: string, status: string, extra: Record<string, unknown>): unknown {
   return { stream, status, model: 'm', exitCode: null, finishedAt: null, ...extra }
@@ -126,6 +143,7 @@ function fixture(root: string, twinConfirmed: number): SourcePaths {
     foundryRoot: join(root, 'foundry'),
     waveDir: join(root, 'wave3'),
     stateDir: join(root, 'state'),
+    raceRoots: [join(root, 'tmp')],
   }
   const ledger = join(paths.foundryRoot, 'benchmarks', 'results', 'kovo-bench-ledger.jsonl')
   mkdirSync(dirname(ledger), { recursive: true })
@@ -397,6 +415,10 @@ test('parses the real on-disk shapes: SHA-bucketed Gate 0.2 ledger, micro scorec
     md,
     /\| M1 \| Canonical OSS \(8 apps, >= 6\/8 @ 0\.0% FP\) \| OSS \| active \| 1\/8 apps confirmed · 3 raced · 2 failed/,
   )
+  assert.match(
+    md,
+    /\| M5 \| Stage 3 Full Oracle-Class Coverage \| coverage \| active \| live OSS 2 oracle classes confirmed across 3 raced apps \(intra_tenant_rbac, tenancy_canary\) · Gate 0\.2 4\/7 vuln classes with >= 1 PROVABLE_0FP \(SSRF\/OOB, SSTI, Stored XSS, idor\) \|/,
+  )
   assert.match(md, /\| M3 \| Stage 1 Multi-Vuln Overlays \(16\) \| .* \| owner: coordinator \|/)
   assert.match(
     md,
@@ -464,6 +486,17 @@ test('CLI --once writes atomically and leaves mtime untouched when content is un
   const root = tmp(t)
   const paths = fixture(root, 0)
   const out = join(root, 'runs', 'kovo-milestones.md')
+  cleanTwinRun(
+    paths.raceRoots[0] ?? '',
+    'w5-alpha-clean-e33839f43',
+    0,
+    '2026-12-10T22:00:00.000Z',
+    {
+      asDir: true,
+      role: 'twin',
+      failed: false,
+    },
+  )
   const args = [
     '--once',
     '--out',
@@ -474,16 +507,27 @@ test('CLI --once writes atomically and leaves mtime untouched when content is un
     paths.foundryRoot,
     '--wave-dir',
     paths.waveDir,
+    '--race-root',
+    paths.raceRoots[0] ?? '',
   ]
   const first = runCli([...args, '--state-dir', paths.stateDir, '--json'])
   assert.equal(first.status, 0, first.stderr)
   const report = JSON.parse(first.stdout) as {
     changed: boolean
-    snapshot: { running: unknown[]; races: unknown[]; feasibility: unknown[] }
+    snapshot: {
+      running: unknown[]
+      races: { app: string; twinRunId: string | null }[]
+      feasibility: unknown[]
+    }
   }
   assert.equal(report.changed, true)
   assert.equal(report.snapshot.running.length, 2)
   assert.equal(report.snapshot.races.length, 3)
+  assert.equal(
+    report.snapshot.races.find(r => r.app === 'alpha')?.twinRunId,
+    'w5-alpha-clean-e33839f43',
+    '--race-root run dirs are scanned by the real CLI',
+  )
   assert.equal(report.snapshot.feasibility.length, 5)
   assert.ok(readFileSync(out, 'utf8').startsWith('<pino-facts>'))
 
@@ -522,6 +566,8 @@ test('CLI --watch rewrites on change and exits 0 on SIGTERM', async t => {
       paths.foundryRoot,
       '--wave-dir',
       paths.waveDir,
+      '--race-root',
+      paths.raceRoots[0] ?? '',
       '--state-dir',
       paths.stateDir,
     ],
@@ -546,6 +592,7 @@ test('missing sources render pending placeholders; corrupt or foreign-schema sou
     foundryRoot: join(root, 'nope-f'),
     waveDir: join(root, 'nope-w'),
     stateDir: join(root, 'nope-s'),
+    raceRoots: [join(root, 'nope-t')],
   }
   const snap = collectSnapshot(paths)
   assert.deepEqual(snap.warnings, [])
@@ -572,4 +619,108 @@ test('missing sources render pending placeholders; corrupt or foreign-schema sou
   assert.match(warned, /- feasibility-ledger\.json@abc: unknown key stray/)
   assert.match(warned, /- w9-alpha-abc\.json: not a kovo-arena-cluster-scorecard\/v1 scorecard/)
   assert.match(warned, /- worker-registry\.json: unparseable JSON/)
+})
+
+test('newest valid clean-twin run per app supersedes older waves; a newer >= 1-FP twin re-alarms, a failed one never clears', t => {
+  const root = tmp(t)
+  const paths = fixture(root, 9)
+  const twinOf = (): [number | null, string | null] => {
+    const alpha = collectSnapshot(paths).races.find(r => r.app === 'alpha')
+    return [alpha?.twinFp ?? null, alpha?.twinRunId ?? null]
+  }
+  const m1 = (): string | undefined =>
+    collectSnapshot(paths).milestones.find(m => m.id === 'M1')?.status
+  assert.deepEqual(twinOf(), [9, 'wave3-oss-340bff1e4'])
+  assert.equal(m1(), 'alarm')
+
+  // A failed twin run with no confirms is not a 0-FP certificate: the wave3 FP 9 stays.
+  const tmpRoot = paths.raceRoots[0] ?? ''
+  cleanTwinRun(tmpRoot, 'w5-alpha-clean-crash', null, '2026-12-10T21:30:00.000Z', {
+    asDir: true,
+    role: 'twin',
+    failed: true,
+  })
+  assert.deepEqual(twinOf(), [9, 'wave3-oss-340bff1e4'])
+
+  // Wave-5 clean-twin run dir (raced by a legacy caller as a plain `-clean` app cell) certifies 0 FP.
+  cleanTwinRun(tmpRoot, 'w5-alpha-clean-e33839f43', 0, '2026-12-10T22:00:00.000Z', {
+    asDir: true,
+    role: 'vuln',
+    failed: false,
+  })
+  const snap = collectSnapshot(paths)
+  assert.deepEqual(twinOf(), [0, 'w5-alpha-clean-e33839f43'])
+  assert.ok(
+    !snap.races.some(r => r.app === 'alpha-clean'),
+    'a -clean target never becomes its own app row',
+  )
+  assert.equal(m1(), 'active')
+  assert.equal(snap.fpAlarm.alarm, false)
+  assert.match(renderMarkdown(snap).split('\n')[0] ?? '', /· 0 FP_P0 ·/)
+
+  // A still newer clean-twin run under the foundry root with a kernel FP fails closed into alarm again.
+  cleanTwinRun(paths.foundryRoot, 'w6-alpha-clean-c897fe893', 2, '2026-12-10T23:00:00.000Z', {
+    asDir: false,
+    role: 'twin',
+    failed: false,
+  })
+  assert.deepEqual(twinOf(), [2, 'w6-alpha-clean-c897fe893'])
+  assert.equal(m1(), 'alarm')
+  assert.match(renderMarkdown(collectSnapshot(paths)), /^\| M1 \| .* \| alarm \| .*twin FP 2/m)
+})
+
+test('Gate 0.2 reports populate M0 / M2 / M3 by cohort field, filename, or dir name — any ledger filename', t => {
+  const root = tmp(t)
+  const paths: SourcePaths = {
+    guardianRepo: join(root, 'g'),
+    foundryRoot: join(root, 'foundry'),
+    waveDir: join(root, 'wave3'),
+    stateDir: join(root, 'state'),
+    raceRoots: [],
+  }
+  const feas = join(paths.foundryRoot, 'benchmarks', 'feasibility')
+  const ts = '2026-12-10T22:00:00.000Z'
+  const cases = (prefix: string, n: number, extra: Record<string, unknown> = {}): unknown =>
+    Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        `${prefix}-${i}`,
+        { ...gtCase('PROVABLE_0FP', 'idor', ts), ...extra },
+      ]),
+    )
+  // SHA-keyed ledger named for its cohort (`bench-proof-feasibility-gate.mjs --proof-gt --out dev-gate02.json`).
+  writeJson(join(feas, 'dev-gate02.json'), { e33839f43108daa9: { proofGt: cases('dev', 46) } })
+  // Micro scorecard in benchmarks/results/ under a cohort-named dir.
+  writeJson(join(paths.foundryRoot, 'benchmarks', 'results', 'frozen_heldout', 'run.json'), {
+    format: 'kovo-proof-gt-micro-scorecard-v1',
+    split: 'frozen_heldout',
+    startedAt: ts,
+    cases: cases('fh', 20),
+  })
+  // Overlays sub-map wins over a misleading filename token.
+  writeJson(join(feas, 'dev-overlays-w5.json'), { c897fe893aa: { overlays: cases('ov', 16) } })
+  // Cohort-field report.
+  writeJson(join(feas, 'w5', 'report.json'), {
+    cohort: 'track_c',
+    cases: cases('tc', 2),
+  })
+  const snap = collectSnapshot(paths)
+  assert.deepEqual(snap.warnings, [])
+  assert.deepEqual(
+    snap.feasibility.map(c => [c.cohort, c.provable, c.fpP0, c.total, c.source]),
+    [
+      ['dev', 46, 0, 46, 'dev-gate02.json@e33839f43'],
+      ['frozen_heldout', 20, 0, 20, 'frozen_heldout/run.json'],
+      ['overlays', 16, 0, 16, 'dev-overlays-w5.json@c897fe893'],
+      ['track_c', 2, 0, 2, 'w5/report.json'],
+    ],
+  )
+  const md = renderMarkdown(snap)
+  assert.match(md, /\| M0 \| .* \| done \| dev 46\/46 \(46 run\) PROVABLE_0FP, 0 FP_P0 \|/)
+  assert.match(
+    md,
+    /\| M2 \| .* \| done \| frozen_heldout 20\/20 \(20 run\) PROVABLE_0FP, 0 FP_P0 \|/,
+  )
+  assert.match(md, /\| M3 \| .* \| done \| overlays 16\/16 \(16 run\) PROVABLE_0FP, 0 FP_P0 \|/)
+  assert.match(md, /\| M4 \| .*track_c 2\/2 PROVABLE_0FP, 0 FP_P0 \|/)
+  assert.ok(!md.includes('dev —') && !md.includes('frozen_heldout —'))
 })

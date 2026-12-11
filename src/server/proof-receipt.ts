@@ -114,10 +114,7 @@ import {
   isJobOrHandleStub,
   normalizeExchangeOrigin,
 } from './v8-oracle-families.ts'
-import {
-  isKernelRecipeAllowedForSpecKind,
-  kernelOriginSchema,
-} from './kernel/support/conversion-guards.ts'
+import { isCrossTenantClass, kernelOriginSchema } from './kernel/support/conversion-guards.ts'
 import {
   deriveBooleanRemediationCode,
   deriveImpactRemediationCode,
@@ -2494,7 +2491,7 @@ export function verifyReceipt(
   // BOLA/IDOR bare collection GET needs foreign
   // data (no own-collection role denial); R3-05:
   // crossTenant ALSO needs write provenance.
-  if (!mutatingProbe && /^(?:bola|idor|cross_tenant|cross_tenant_read)$/i.test(receipt.vulnClass)) {
+  if (!mutatingProbe && isCrossTenantClass(receipt.vulnClass)) {
     const readProbe = steps.find(step => step.arm === 'probe' && is2xxStatus(step.status))
     if (readProbe && !isObjectScopedRequest(readProbe)) {
       const hasForeign =
@@ -5887,13 +5884,6 @@ export function buildOobReceipt(input: {
 }
 
 /**
- * True when every 2xx probe step is a job/handle/ack stub (`isJobOrHandleStub`) and no later
- * non-stub GET/HEAD/OPTIONS readback exposes substantive terminal state.
- */
-const CROSS_TENANT_LABEL_RE =
-  /cross[_-]?tenant|tenant[_-]?(?:isolation|bleed|leak|export)|dual[_-]?tenant|(?:^|[_-])(?:idor|bola)(?:[_-]|$)/i
-
-/**
  * C1: the receipt's TARGET probe (mutating 2xx probe, else the 2xx probe on the target path, else the first
  * 2xx probe) is a stub cleared only by a verified post-mutation readback on its own tree or a pre-probe baseline delta.
  */
@@ -5988,48 +5978,11 @@ export function isUnverifiedTargetProbeStub(
     later,
     termHyd,
     hydrated,
-    CROSS_TENANT_LABEL_RE.test(receipt.vulnClass),
+    isCrossTenantClass(receipt.vulnClass),
     ownTenantOnly,
     hasBody,
     e => hasBody(e) && isRbStub(e),
   ).postMutRb
-}
-
-export function isPureJobOrHandleStubChain(steps: readonly ImpactStep[]): boolean {
-  const okProbes: Array<{ step: ImpactStep; idx: number }> = []
-  for (let i = 0; i < steps.length; i += 1) {
-    const s = steps[i]!
-    if (s.arm === 'probe' && is2xxStatus(s.status)) okProbes.push({ step: s, idx: i })
-  }
-  if (okProbes.length === 0) return false
-  const allProbesStub = okProbes.every(
-    ({ step }) =>
-      isJobOrHandleStub(
-        step.json,
-        step.body,
-        step.status,
-        step.method,
-        step.route ?? step.pathAndQuery,
-      ) || isCapabilityMintReadback(step, steps),
-  )
-  if (!allProbesStub) return false
-  const firstProbeIdx = okProbes[0]!.idx
-  const hasNonStubReadbackAfter = steps.some(
-    (step, idx) =>
-      idx > firstProbeIdx &&
-      step.arm !== 'cleanup' &&
-      is2xxStatus(step.status) &&
-      /^(?:GET|HEAD|OPTIONS)$/i.test(step.method ?? '') &&
-      !isJobOrHandleStub(
-        step.json,
-        step.body,
-        step.status,
-        step.method,
-        step.route ?? step.pathAndQuery,
-      ) &&
-      !isCapabilityMintReadback(step, steps),
-  )
-  return !hasNonStubReadbackAfter
 }
 
 export type ProofReceiptMode = 'off' | 'shadow' | 'strict'
@@ -6062,95 +6015,6 @@ export function proofReceiptMode(
     }
   }
   return requested
-}
-
-/**
- * H-5: Strict provenance, scope, Tier-0, denylist, and allowlist gate for `recipe` envelopes.
- */
-export function validateReplayRecipeEnvelope(input: {
-  specKind: string
-  specOrigin: string
-  recipeId: string
-  recipeArgs: Record<string, unknown>
-  recipeOrigin: string
-  envelopeTrust?: 'host_persisted' | 'untrusted'
-  tier: number
-  canRead: (origin: string) => boolean
-  hasDestructive: (serialized: string) => boolean
-  hasStoredMatch?: () => boolean
-}): { ok: true } | { ok: false; reason: string } {
-  if (input.envelopeTrust === 'untrusted') {
-    return {
-      ok: false,
-      reason: 'Untrusted model-supplied recipe envelope rejected by verification kernel.',
-    }
-  }
-  if (input.specKind === 'static_ast_proof') {
-    return {
-      ok: false,
-      reason: 'static_ast_proof cannot carry or execute a live floor recipe envelope.',
-    }
-  }
-  if (input.tier === 0) {
-    return { ok: false, reason: 'Live recipe execution is disabled in Tier 0.' }
-  }
-  if (!isKernelRecipeAllowedForSpecKind(input.specKind, input.recipeId)) {
-    return {
-      ok: false,
-      reason: `Recipe "${input.recipeId}" is not allowlisted for spec kind "${input.specKind}".`,
-    }
-  }
-  if (input.hasDestructive(JSON.stringify({ recipeId: input.recipeId, args: input.recipeArgs }))) {
-    return { ok: false, reason: 'Recipe envelope rejected by destructive-payload denylist.' }
-  }
-  const specOriginNorm = normalizeOrigin(input.specOrigin)
-  const origins = new Set<string>()
-  if (input.recipeOrigin) origins.add(input.recipeOrigin)
-  for (const key of ['origin', 'targetOrigin'] as const) {
-    const val = input.recipeArgs[key]
-    if (typeof val === 'string' && val.trim()) origins.add(val.trim())
-  }
-  if (Array.isArray(input.recipeArgs.steps)) {
-    for (const s of input.recipeArgs.steps) {
-      if (s && typeof s === 'object' && typeof (s as { origin?: unknown }).origin === 'string') {
-        const o = (s as { origin: string }).origin.trim()
-        if (o) origins.add(o)
-      }
-    }
-  }
-  for (const origin of origins) {
-    if (!input.canRead(origin))
-      return { ok: false, reason: `Recipe envelope origin ${origin} is not in approved scope.` }
-    if (specOriginNorm && normalizeOrigin(origin) !== specOriginNorm) {
-      return {
-        ok: false,
-        reason: `Recipe envelope origin (${origin}) does not match spec origin (${input.specOrigin}).`,
-      }
-    }
-  }
-  if (input.recipeId === 'boolean_or_timing') {
-    const ctlPath =
-      typeof input.recipeArgs.controlPathAndQuery === 'string'
-        ? input.recipeArgs.controlPathAndQuery
-        : null
-    const prbPath =
-      typeof input.recipeArgs.probePathAndQuery === 'string'
-        ? input.recipeArgs.probePathAndQuery
-        : null
-    if (ctlPath && prbPath && normalizePath(ctlPath) !== normalizePath(prbPath)) {
-      return {
-        ok: false,
-        reason: `boolean_or_timing recipe control route (${normalizePath(ctlPath)}) does not match probe route (${normalizePath(prbPath)}).`,
-      }
-    }
-  }
-  if (input.hasStoredMatch && input.envelopeTrust !== 'host_persisted' && !input.hasStoredMatch()) {
-    return {
-      ok: false,
-      reason: 'Recipe envelope has no matching host-persisted floor record in run storage.',
-    }
-  }
-  return { ok: true }
 }
 
 export function validateReplayAgentScriptEnvelope(input: {

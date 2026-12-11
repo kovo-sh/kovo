@@ -64,7 +64,7 @@ import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalize
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
-import { claimResumeJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
+import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
@@ -1447,9 +1447,8 @@ async function executeDispatch(plan, opts, deps, planFor) {
   const say = (l) => stderr.write(`${l}\n`)
   const startedAt = Date.now()
   const quota = applyQuotaGate(plan, opts, { env, say, planFor, readQuota: deps.readUsageQuota })
-  // Single repair owner: a resume of an existing agents/<stream> runs only under that stream's repair claim.
-  const existingTip = (branch) => branchStartTip(quota.plan.repoRoot, branch, deps.git ?? defaultGit)
-  const gate = quota.plan ? claimResumeJobs(quota.plan, quota.opts, { planFor, existingTip, env, say }) : { ...quota, rows: [] }
+  // Single owner per stream: every implement dispatch (fresh, resume, repair) runs only under that stream's claim.
+  const gate = quota.plan ? claimStreamJobs(quota.plan, quota.opts, { planFor, env, say }) : { ...quota, rows: [] }
   let res
   try {
     res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }

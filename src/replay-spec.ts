@@ -19,8 +19,8 @@ const safeHeaders = z.record(z.string().min(1).max(64), z.string().max(1024)).re
 
 /**
  * Exact synthetic invalid-Bearer sentinel predicate (CA-W2 D4). This mirrors
- * `isSyntheticSentinelAuthorizationHeader` in `server/core/auth/replay-sentinel-header.ts`: this module is in the
- * `shared` layer and cannot import `core`. This fixed low-entropy, non-credential value is the ONLY literal
+ * `SYNTHETIC_INVALID_BEARER_SENTINEL` in `server/boundary/transport/request-admission-headers.ts:15`: this module is
+ * in the `shared` layer and cannot import `boundary`. This fixed low-entropy, non-credential value is the ONLY literal
  * Authorization a spec may carry, and only on an anonymous probe step (it is the variant arm of a header-presence-only auth-guard differential; the broker admits it only when
  * no persona handle is attached).
  */

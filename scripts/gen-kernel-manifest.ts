@@ -123,13 +123,11 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   symbols: readonly string[]
 }> = Object.freeze([
   // W4-A2: the inline verification shell (`src/server/verify/inline/exec-verify.ts`, layer `verify`) left the
-  // kernel; its host-origin / verified-terminal / persistence-gate verdict logic is this pure kernel module.
-  {
-    file: 'src/server/kernel/receipts/composite-host.ts',
-    symbols: ['inspectCompositeHostOrigin', 'resolveCompositeTerminalExchange', 'resolveAgentProofPersistenceGate'],
-  },
-  // Pure structural-diff helpers invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
-  { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['structuralDiffNormalized', 'assessStructuralDifferential'] },
+  // kernel; it normalizes verified-terminal method tokens through this pure kernel module (BL-TRIM-COMPOSITE-HOST-
+  // AND-STRUCTURAL-DIFF deleted its prod-dead host-origin / persistence-gate exports).
+  { file: 'src/server/kernel/receipts/composite-host.ts', symbols: ['normalizeMethodToken'] },
+  // Pure structural-diff core invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
+  { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['assessStructuralDifferential'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
   // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`

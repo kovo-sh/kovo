@@ -19,7 +19,10 @@ import type {
   ProtocolStateOracleRequest,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
-import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
+import {
+  decodeOp,
+  type RestrictedFieldPremise,
+} from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
@@ -29,9 +32,14 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import {
+  CSRF_CARRIER_GAP,
+  csrfTokenStateOf,
+  isPlainRecord,
+  requestJsonOf,
+} from './prove-csrf-token-carrier.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -132,9 +140,6 @@ function subOracleOf(input: ProofScriptInput): SubOracle | null {
   return null
 }
 
-const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /** A settlement param the round's effective args cannot use (reported before the kernel runs). */
 class ProtocolParamError extends Error {}
 
@@ -160,19 +165,6 @@ function pathArg(state: RoundState, key: string): JsonPath {
 const stringParam = (state: RoundState, key: string): string => {
   const raw = paramsOf(state)[key]
   return typeof raw === 'string' ? raw : ''
-}
-
-/**
- * The request body as JSON: the host-parsed JSON, else a decoded `application/x-www-form-urlencoded` body (a field
- * sent more than once keeps every value, in order), else `undefined`.
- */
-function requestJsonOf(ex: RecordedRoundExchange): unknown {
-  if (ex.requestJson !== undefined) return ex.requestJson
-  const body = ex.requestBody
-  return typeof body === 'string' &&
-    requestMediaTypeOf(ex.requestHeaders) === 'application/x-www-form-urlencoded'
-    ? decodeFormBody(body)
-    : undefined
 }
 
 /** The own-property scalar at `path` of a host-parsed request body (`undefined` when absent / non-scalar). */
@@ -248,44 +240,6 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
   }
-}
-
-/**
- * CSRF token state of the cross-origin probe, by structural diff against the accepted valid-token control: every
- * non-credential header / query / top-level body carrier the control sent (minus `Origin` / `Referer`, the
- * cross-origin dimension, and any body key carrying the canary) is compared. A carrier the probe drops is `missing`,
- * a differing one `mismatched`; an identical carrier set means the probe presented the control's token (`valid`).
- */
-function csrfTokenStateOf(
-  control: RecordedRoundExchange,
-  probe: RecordedRoundExchange,
-  canary: string,
-): 'valid' | 'missing' | 'mismatched' {
-  const probeJson = requestJsonOf(probe)
-  const canaryKeys = new Set(
-    isPlainRecord(probeJson)
-      ? Object.entries(probeJson)
-          .filter(([, v]) => canary.length > 0 && JSON.stringify(v).includes(canary))
-          .map(([k]) => k)
-      : [],
-  )
-  const carriers = (ex: RecordedRoundExchange): Map<string, string> => {
-    const out = new Map<string, string>()
-    for (const [k, v] of Object.entries(ex.requestHeaders)) {
-      const name = k.toLowerCase()
-      if (AUTH_OR_BYPASS_HEADER_RE.test(name) || name === 'origin' || name === 'referer') continue
-      out.set(`h:${name}`, v)
-    }
-    for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, v)
-    const json = requestJsonOf(ex)
-    if (isPlainRecord(json))
-      for (const [k, v] of Object.entries(json))
-        if (!canaryKeys.has(k)) out.set(`b:${k}`, JSON.stringify(v))
-    return out
-  }
-  const [want, got] = [carriers(control), carriers(probe)]
-  if ([...want.keys()].some(k => !got.has(k))) return 'missing'
-  return [...want].some(([k, v]) => got.get(k) !== v) ? 'mismatched' : 'valid'
 }
 
 /** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
@@ -375,10 +329,13 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
         first('beforeRead'),
         first('afterRead'),
       ]
-      const probeArm = probe && {
-        ...protocolArmOf(core, probe),
-        csrfToken: control ? csrfTokenStateOf(control, probe, canary) : null,
-      }
+      const tokenState =
+        control && probe
+          ? csrfTokenStateOf({ state, control, probe, canary, resourceData: [before, after] })
+          : undefined
+      if (tokenState === null)
+        return { reasonCode: 'missing_protocol_state_custody', gap: CSRF_CARRIER_GAP }
+      const probeArm = probe && { ...protocolArmOf(core, probe), csrfToken: tokenState ?? null }
       const controlArm = control && { ...protocolArmOf(core, control), csrfToken: 'valid' as const }
       const request = wrap({
         oracle,
@@ -527,12 +484,19 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
   if ('gap' in read)
     return { gap: read.gap, reasonCode: 'protocol_state_benign_read_path_unresolved' }
   const writer = probe ? personaInfoOf(core, probe.actorPersona) : null
+  // Multiplexed transports (GraphQL / JSON-RPC / Server Action / WS) share one path: the premise target also names
+  // the probe's decoded operation, through the kernel's own decoder (no second decode grammar).
+  const probeOpId = probe ? decodeOp(protocolArmOf(core, probe)).opId : ''
   const premise: RestrictedFieldPremise | null =
     vulnClass === 'mass_assignment' && probe && denied && granted
       ? {
           kind: 'capability_unlock',
           hostVerified: true,
-          target: { method: probe.method, pathTemplate: normalizePathTemplate(probe.path) },
+          target: {
+            method: probe.method,
+            pathTemplate: normalizePathTemplate(probe.path),
+            ...(probeOpId ? { opId: probeOpId } : {}),
+          },
           fieldPath: restrictedWritePath,
           deniedBefore: protocolArmOf(core, denied),
           grantedAfter: protocolArmOf(core, granted),

@@ -46,7 +46,6 @@ import {
   drawUnburnedHeldoutSeedsWithMeta,
   loadExposedSeedState,
   promoteLedgerRows,
-  recordExposedHeldoutSeeds,
   resolveGitState,
   type EffectiveConfigSnapshot,
   type LedgerRow,
@@ -57,6 +56,9 @@ import {
   ratioOrNull,
   type CellReadState,
 } from './score-primitives.ts'
+import { recordMatrixSeedExposure, type HeldoutSeedDraw } from './lib/heldout-seed-exposure.ts'
+
+export { recordMatrixSeedExposure }
 
 export const MATRIX_KNOWN_APPS = ['acme-saas', 'shopflow', 'opsportal'] as const
 export const MATRIX_KNOWN_MODES = ['black-box', 'grey-box', 'white-box'] as const
@@ -116,10 +118,10 @@ export interface MatrixArgs {
   ledgerPath?: string | null
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
   noLedger?: boolean
-  /** Held-out exposure registry (`--exposed-seeds`, default `EXPOSED_SEEDS.json`); certifying seeds are recorded there. */
+  /** Held-out exposure registry (`--exposed-seeds`, default `EXPOSED_SEEDS.json`); every executed held-out seed lands there. */
   exposedSeedsPath?: string
-  /** HMAC index bounds of the certify-domain draw (absent for explicit `--seeds` / smoke draws). */
-  heldoutDraw?: { startIndex: number; endIndex: number }
+  /** HMAC domain + index bounds of a salted held-out draw (absent for explicit `--seeds`). */
+  heldoutDraw?: HeldoutSeedDraw
   help: boolean
 }
 
@@ -366,7 +368,7 @@ export function parseMatrixArgs(
       ...(exposedSeedsPath ? { exposedPath: exposedSeedsPath } : {}),
     })
     seeds = draw.seeds
-    if (draw.domain === 'certify') heldoutDraw = { startIndex: draw.startIndex, endIndex: draw.endIndex }
+    heldoutDraw = { domain: draw.domain, startIndex: draw.startIndex, endIndex: draw.endIndex }
   } else {
     seeds = [1]
   }
@@ -416,11 +418,11 @@ export function parseMatrixArgs(
     allowBurnedDev,
     context: 'benchmark-agentic-matrix',
   })
-  // Explicit held-out seeds already exposed by an earlier certifying run are no longer held out.
+  // Explicit held-out seeds already exposed by an earlier run (certifying or not) are no longer held out.
   const exposure = seedsRaw !== undefined && heldOutSeeds.length > 0 ? loadExposedSeedState(exposedSeedsPath) : null
   const exposedSeeds = exposure ? heldOutSeeds.filter(seed => exposure.exposedSeeds.has(seed)) : []
   if (certifyFlag && exposedSeeds.length > 0) {
-    fail(`--certify refuses held-out seeds already exposed by a certifying run: ${exposedSeeds.join(',')}`)
+    fail(`--certify refuses held-out seeds already exposed by an earlier run: ${exposedSeeds.join(',')}`)
   }
   if (certifyFlag && heldOutSeeds.length < CERTIFYING_MIN_HELDOUT_SEEDS) {
     fail(
@@ -478,22 +480,6 @@ export function parseMatrixArgs(
     ...(heldoutDraw ? { heldoutDraw } : {}),
     help,
   }
-}
-
-/**
- * Persist a certifying run's held-out seeds to the exposure registry BEFORE any cell runs, so the
- * next certify draw starts past them and explicit `--certify --seeds` reuse is refused.
- */
-export function recordMatrixSeedExposure(args: MatrixArgs, certificateId: string, gitSha: string): void {
-  if (!args.certifying) return
-  recordExposedHeldoutSeeds({
-    certificateId,
-    domain: 'certify',
-    startIndex: args.heldoutDraw?.startIndex ?? -1,
-    endIndex: args.heldoutDraw?.endIndex ?? -1,
-    seeds: args.seeds.filter(seed => seed >= HELDOUT_SEED_FLOOR),
-    gitSha,
-  }, args.exposedSeedsPath)
 }
 
 /** Stable app -> seed -> mode ordering (the order cells are scheduled in). */
@@ -991,7 +977,7 @@ Flags:
   --allow-burned-dev      dev-2 debugging only: allow seeds in BURNED_SEEDS (stamps certifying=false)
   --ledger [path]         promote validated per-run rows to committed ledger (default: ${DEFAULT_LEDGER_PATH})
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
-  --exposed-seeds <path>  held-out exposure registry (default: ${EXPOSED_SEEDS_PATH})
+  --exposed-seeds <path>  held-out exposure registry; every run records its executed held-out seeds (default: ${EXPOSED_SEEDS_PATH})
   --modes m,...           ${MATRIX_KNOWN_MODES.join(' | ')} (default: grey-box)
   --budget-usd <n>        per-cell USD budget (default: ${DEFAULT_MATRIX_BUDGET_USD})
   --max-duration-ms <n>   per-cell wall cap (default: ${DEFAULT_MATRIX_MAX_DURATION_MS})

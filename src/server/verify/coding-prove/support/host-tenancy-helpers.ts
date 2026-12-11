@@ -69,7 +69,8 @@ export function buildRecordedExchangesFromFactLog(
       method: fact.method,
       pathAndQuery: fact.pathAndQuery,
       ...(persona ? { persona } : {}),
-      status: fact.status ?? 0,
+      // Unknown stays unknown (no response: the hop may have committed); the kernel fact graph reads `null` as unknown.
+      status: fact.status,
       requestHeaders: reqHeaders,
       ...(fact.rawRequestBody !== null ? { requestBody: fact.rawRequestBody } : {}),
       ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
