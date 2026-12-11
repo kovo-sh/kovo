@@ -298,7 +298,8 @@ function resolveAlive(
 ): TxEntry | null {
   const a = getTx(tx, id, ctx.probe.exchangeId)
   if (!a || a.fact.exchangeId === denied.exchangeId || a.fact.seq <= denied.seq) return null
-  if (!a.fact.isReadOperation || idFreeRead(a.fact, a.fact, ctx.tenant) !== 'free') return null
+  if (!a.fact.isReadOperation || idFreeRead(a.fact, a.fact, ctx.tenant, 'filter') !== 'free')
+    return null
   if (
     a.fact.operationKey === ctx.pf.operationKey ||
     a.fact.origin !== ctx.pf.origin ||
@@ -330,7 +331,7 @@ function aliveSelfIds(
   if (
     aSub.length < 2 ||
     !alive.fact.isReadOperation ||
-    idFreeRead(alive.fact, alive.fact, ctx.tenant) !== 'free' ||
+    idFreeRead(alive.fact, alive.fact, ctx.tenant, 'filter') !== 'free' ||
     requestTokens(alive.fact).has(aSub)
   )
     return null
@@ -352,8 +353,9 @@ function aliveSelfIds(
     const rows = custodyRows(f.responseJson, anchorSet)
     if (!rows) return null
     for (const id of rows.direct) all.add(id)
-    // BH66: an exhausted id walk could hide a self-read; the self set is unproven, fail closed.
-    const idScan = idFreeRead(f, f, ctx.tenant)
+    // BH66: an exhausted id walk could hide a self-read; the self set is unproven, fail closed. `literal`: an
+    // operator-filtered self-read still widens self (R3-05 review).
+    const idScan = idFreeRead(f, f, ctx.tenant, 'literal')
     if (idScan === 'unknown') return null
     if (idScan === 'bound') continue
     // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
@@ -457,11 +459,20 @@ function splitOpTokens(raw: string): Set<string> {
   return out
 }
 /**
- * BH66: an id key binds the read when any scalar under it (operator-wrapped `{id:{_eq:x}}`, `_in` arrays) names a
- * non-tenant value. An exhausted walk is `unknown`, never id-free.
+ * BH66: under `filter` an id key binds the read when any scalar under it (operator-wrapped `{id:{_eq:x}}`, `_in` arrays)
+ * names a non-tenant value; `literal` binds only a scalar directly under the key. An exhausted walk is `unknown`, never
+ * id-free. R3-05 review: accept gates use `filter`; the self-set union uses `literal`, since a `bound` read is skipped
+ * there and skipping an operator-filtered self-read narrows self (the permissive direction).
  */
 type IdScan = 'free' | 'bound' | 'unknown'
-function scanEntityIds(node: unknown, tenant: string, idKey = false, d = 0): IdScan {
+type IdBinding = 'filter' | 'literal'
+function scanEntityIds(
+  node: unknown,
+  tenant: string,
+  mode: IdBinding,
+  idKey = false,
+  d = 0,
+): IdScan {
   if (typeof node === 'string' || typeof node === 'number') {
     const nv = normStr(String(node))
     return idKey && nv && nv !== tenant ? 'bound' : 'free'
@@ -472,7 +483,13 @@ function scanEntityIds(node: unknown, tenant: string, idKey = false, d = 0): IdS
   for (const [k, v] of Array.isArray(node)
     ? node.map(x => ['', x] as const)
     : Object.entries(node)) {
-    const r = scanEntityIds(v, tenant, idKey || isObjectIdKey(k), d + 1)
+    const r = scanEntityIds(
+      v,
+      tenant,
+      mode,
+      isObjectIdKey(k) || (mode === 'filter' && idKey),
+      d + 1,
+    )
     if (r === 'bound') return r
     if (r === 'unknown') out = r
   }
@@ -482,6 +499,7 @@ function idFreeRead(
   sib: FactExchange,
   pf: FactExchange,
   tenant: string,
+  mode: IdBinding,
   shared?: readonly string[],
 ): IdScan {
   const pfToks = requestTokens(pf),
@@ -509,7 +527,7 @@ function idFreeRead(
       if (isObjectIdKey(k) && nv && nv !== tenant) return 'bound'
     }
   }
-  const body = scanEntityIds(sib.requestJson, tenant)
+  const body = scanEntityIds(sib.requestJson, tenant, mode)
   if (body !== 'free') return body
   const sibToks = requestTokens(sib)
   return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid)) ? 'free' : 'bound'
@@ -903,7 +921,7 @@ function validateDynamicSiblingDenial(
     )
     return effSib === 0 &&
       existing !== null &&
-      idFreeRead(mem.fact, ctx.pf, ctx.tenant, p.sharedScopeIds) === 'free' &&
+      idFreeRead(mem.fact, ctx.pf, ctx.tenant, 'filter', p.sharedScopeIds) === 'free' &&
       sharesNarrowRouter(mem.fact, ctx.pf, p.routeModuleId)
       ? OK
       : no(
