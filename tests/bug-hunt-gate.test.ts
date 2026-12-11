@@ -394,6 +394,20 @@ describe('bug-hunt diff gate', () => {
     const handRuns = [{ sha: base, previousSha: null }]
     writeFileSync(s.ledger, JSON.stringify({ lastAuditedSha: base, runs: handRuns, findings }))
     assert.equal(s.gate().siblingSweepsSince, new Date(commitMs).toISOString())
+
+    // `at` is stamped at --mark-audited close, after that run's gate froze its sweep list: a P1 fixed
+    // between the previous gate (>= audited commit time) and its close must still be swept next run.
+    const iso = (ms: number) => new Date(ms).toISOString()
+    const gapFindings = { 'BH-gap': fixed(iso(commitMs + 60_000), 'P1', { file: 'src/g.ts' }) }
+    const closedRuns = [{ sha: base, previousSha: null, at: iso(commitMs + 120_000) }]
+    const gapLedger = { lastAuditedSha: base, runs: closedRuns, findings: gapFindings }
+    writeFileSync(s.ledger, JSON.stringify(gapLedger))
+    const gap = s.gate()
+    assert.equal(gap.siblingSweepsSince, iso(commitMs))
+    assert.deepEqual(
+      gap.siblingSweeps.map((w: { fingerprint: string }) => w.fingerprint),
+      ['BH-gap'],
+    )
   })
 
   it('keeps only the last 50 runs and rejects unresolvable shas', () => {

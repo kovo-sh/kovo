@@ -177,15 +177,19 @@ export function planDeltaShards(
 }
 
 /**
- * The previous audit's timestamp (epoch ms): the latest run's `at` when it audited `lastAuditedSha`,
- * else that commit's committer time (hand-written runs without `at`). Callers pass a reachable sha.
+ * Sibling-sweep window start (epoch ms) for the previous audit: the earlier of `lastAuditedSha`'s
+ * committer time and the latest run's `at` (when it audited that sha). The run's `at` is stamped at
+ * `--mark-audited` close (Step 4.3), *after* that run's gate output (Step 1) froze its sweep list, so a
+ * P0/P1 fixed between the two would fall out of both windows. The audited head was already committed
+ * when that gate saw it as HEAD, so its committer time lower-bounds the gate time: nothing fixed after
+ * the previous gate is dropped (fixes in `(commit, gate]` may be swept twice). Callers pass a reachable sha.
  */
 function previousAuditMs(repo, ledger) {
   const sha = ledger.lastAuditedSha
+  const committedMs = Number(git(repo, ['show', '-s', '--format=%ct', sha]).trim()) * 1000
   const last = ledger.runs.at(-1)
   const at = isObj(last) && last.sha === sha ? Date.parse(last.at) : Number.NaN
-  if (Number.isFinite(at)) return at
-  return Number(git(repo, ['show', '-s', '--format=%ct', sha]).trim()) * 1000
+  return Number.isFinite(at) ? Math.min(at, committedMs) : committedMs
 }
 
 const unquote = p => p.replace(/^.* -> /, '').replace(/^"|"$/g, '')
