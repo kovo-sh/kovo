@@ -835,6 +835,7 @@
   ],
   "tenancy_canary/secondary_fk_not_persisted_in_object": [
     "c54-tenancy-location-201-slug-no-canary-fp",
+    "c54-tenancy-location-201-split-object-spoof-fp",
     "v10-w7-secfk-overwritten-fk-fp",
     "v10-w7-secfk-split-object-spoof-fp"
   ],

@@ -570,7 +570,6 @@ function victimParentContainsCanary(n: unknown, vid: string, canary: string, d =
   )
 }
 
-/** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
 /**
  * C54 M3: an empty / non-JSON `201 Created` probe whose single same-origin `Location` names a fresh server-minted child
  * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
@@ -581,6 +580,7 @@ const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]):
   (f.responseJson === undefined || f.responseJson === null) &&
   extractServerMintedLocationId(f, prior) !== null
 
+/** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
 export function evaluateSecondaryFkWrite(
   input: TenancyCanaryInput,
   probeFact0: FactExchange,
