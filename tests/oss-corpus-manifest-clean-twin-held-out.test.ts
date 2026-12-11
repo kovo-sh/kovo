@@ -89,4 +89,17 @@ describe('clean twin inherits the held-out status of its vulnerable member', () 
       heldOut: true,
     })
   })
+
+  it('treats inherited Object.prototype keys (bare `constructor` slug) as unknown, hence held out', () => {
+    const m = corpus.loadManifest(join(ROOT, 'absent.json'))
+    assert.equal(corpus.isHeldOutRepo(m, 'constructor'), true)
+    assert.throws(() => corpus.assertOfflineAuditAllowed(m, 'constructor'), /not in the corpus/)
+    assert.throws(
+      () => corpus.assignRepo(m, 'acme/x-clean', { cleanTwinOf: 'constructor', env: {} }),
+      /assigned first/,
+    )
+    const pinned = corpus.pinCohort(m, 'constructor', 'train')
+    assert.equal(pinned.cohort, 'train')
+    assert.equal(corpus.isHeldOutRepo(m, 'constructor'), false)
+  })
 })

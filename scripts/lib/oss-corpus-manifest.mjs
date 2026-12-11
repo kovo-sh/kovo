@@ -54,6 +54,9 @@ const isHeldOut = cohort => HELD_OUT_COHORTS.has(cohort)
 const TRAINING_COHORTS = new Set(['train', 'clean_twin'])
 /** Permanent held-out provenance: currently held-out, or marked as ever held-out. */
 const hasHeldOutProvenance = entry => isHeldOut(entry?.cohort) || entry?.wasHeldOut === true
+/** Own-property manifest lookup: inherited `Object.prototype` members (e.g. `constructor`) are never entries. */
+const repoEntry = (manifest, slug) =>
+  Object.hasOwn(manifest.repos, slug) ? manifest.repos[slug] : undefined
 
 /** Canonical lower-case `owner/name` (or bare `name`) slug; anything else fails fast. */
 export function normalizeSlug(raw) {
@@ -123,12 +126,12 @@ export function assignRepo(
   { cve = false, cleanTwinOf = null, env = process.env } = {},
 ) {
   const slug = normalizeSlug(rawSlug)
-  const existing = manifest.repos[slug]
+  const existing = repoEntry(manifest, slug)
   if (existing) return { slug, ...existing, heldOut: isHeldOutRepo(manifest, slug), created: false }
   let cohort
   let member = null
   if (cleanTwinOf) {
-    member = manifest.repos[normalizeSlug(cleanTwinOf)]
+    member = repoEntry(manifest, normalizeSlug(cleanTwinOf))
     if (!member) throw fail('--clean-twin-of: the vulnerable twin must be assigned first')
     if (member.cohort === 'clean_twin' || 'cleanTwinOf' in member)
       throw fail('--clean-twin-of: the vulnerable member must not itself be a clean twin')
@@ -151,7 +154,7 @@ export function assignRepo(
 export function pinCohort(manifest, rawSlug, cohort) {
   const slug = normalizeSlug(rawSlug)
   if (!COHORTS.includes(cohort)) throw fail(`--cohort must be ${COHORTS.join('|')}`)
-  const prev = manifest.repos[slug]
+  const prev = repoEntry(manifest, slug)
   if (prev && isHeldOut(prev.cohort) && !isHeldOut(cohort) && cohort !== 'graduated_eval')
     throw fail(`cohort firewall: a held-out repo can only graduate to graduated_eval`)
   const sealedProvenance = hasHeldOutProvenance(prev) || prev?.cohort === 'graduated_eval'
@@ -168,10 +171,10 @@ export function pinCohort(manifest, rawSlug, cohort) {
  * vulnerable member is held out, unknown, or itself a twin are all held out.
  */
 export function isHeldOutRepo(manifest, rawSlug) {
-  const entry = manifest.repos[normalizeSlug(rawSlug)]
+  const entry = repoEntry(manifest, normalizeSlug(rawSlug))
   if (!entry || isHeldOut(entry.cohort)) return true
   if (!('cleanTwinOf' in entry)) return false
-  const member = manifest.repos[entry.cleanTwinOf]
+  const member = repoEntry(manifest, entry.cleanTwinOf)
   return !member || 'cleanTwinOf' in member || isHeldOut(member.cohort)
 }
 
@@ -189,7 +192,7 @@ export function resolveLabelCohort(manifest, label) {
 /** Fail-closed guard for offline code-review audits: every `isHeldOutRepo` repo is refused. */
 export function assertOfflineAuditAllowed(manifest, rawSlug) {
   const slug = normalizeSlug(rawSlug)
-  const entry = manifest.repos[slug]
+  const entry = repoEntry(manifest, slug)
   if (!entry) throw fail(`cohort firewall: repo is not in the corpus manifest (assign it first)`)
   if (isHeldOutRepo(manifest, slug))
     throw fail(
