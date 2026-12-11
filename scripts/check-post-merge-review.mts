@@ -2,7 +2,8 @@
 /**
  * check-post-merge-review — backstop over the post-merge Opus review ledger (scripts/lib/post-merge-review.mts).
  *
- *   node scripts/check-post-merge-review.mts --list-open [--json]       open findings, review errors, pending reviews
+ *   node scripts/check-post-merge-review.mts --list-open [--json]       open findings (deferred P0s marked with their
+ *                                                                       ticket), review errors, pending reviews
  *   node scripts/check-post-merge-review.mts --fail-on-open [--json]    exit 1 while any P0 is `open`, any range's
  *                                                                       latest outcome is review_error, any review is
  *                                                                       still pending, or the ledger has an unparsable
@@ -34,6 +35,7 @@ import { closeSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  type FoldedDeferral,
   type FoldedFinding,
   type FoldedReview,
   type LedgerRecord,
@@ -113,7 +115,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   return o
 }
 
-const brief = (f: FoldedFinding) => ({
+const brief = (f: FoldedFinding, deferral: FoldedDeferral | null) => ({
   id: f.id,
   severity: f.severity,
   ruleId: f.ruleId,
@@ -124,6 +126,8 @@ const brief = (f: FoldedFinding) => ({
   proof: f.proof,
   head: f.head,
   ts: f.ts,
+  /** Auto-own withheld under a structural ticket (scripts/lib/post-merge-p0-dispatch.mts); still open + blocking. */
+  deferred: deferral ? { ticket: deferral.ticket, reason: deferral.reason, ts: deferral.ts } : null,
 })
 
 /**
@@ -132,7 +136,8 @@ const brief = (f: FoldedFinding) => ({
  */
 export function scanLedger(file: string) {
   const { records, malformed } = readLedger(file)
-  const { findings, reviews } = foldLedger(records)
+  const { findings, reviews, deferrals } = foldLedger(records)
+  const withDeferral = (f: FoldedFinding) => brief(f, deferrals.get(f.id) ?? null)
   const open = findings.filter(f => f.status === 'open')
   open.sort((a, b) => a.severity.localeCompare(b.severity))
   const openP0 = open.filter(isOpenP0)
@@ -143,8 +148,8 @@ export function scanLedger(file: string) {
     ledger: file,
     malformed,
     openP0Count: openP0.length,
-    openP0: openP0.map(brief),
-    open: open.map(brief),
+    openP0: openP0.map(withDeferral),
+    open: open.map(withDeferral),
     closedCount: findings.filter(f => f.status === 'closed').length,
     reviewErrors,
     pending,
@@ -318,7 +323,11 @@ export async function main(
     }
     try {
       const f = closeFinding(o.ledger, o.id, by)
-      out(o.json ? JSON.stringify({ ok: true, closed: brief(f), by }) : `closed ${f.id} by ${by}`)
+      out(
+        o.json
+          ? JSON.stringify({ ok: true, closed: brief(f, null), by })
+          : `closed ${f.id} by ${by}`,
+      )
       return 0
     } catch (e) {
       err((e as Error).message)
@@ -332,7 +341,8 @@ export async function main(
   else {
     for (const f of scan.open)
       out(
-        `OPEN ${f.severity} ${f.id} ${f.ruleId} branch=${f.branch ?? 'unattributed'} ${f.file}:${f.line ?? '-'}`,
+        `OPEN ${f.severity} ${f.id} ${f.ruleId} branch=${f.branch ?? 'unattributed'} ${f.file}:${f.line ?? '-'}` +
+          (f.deferred ? ` deferred=${f.deferred.ticket}` : ''),
       )
     for (const r of scan.reviewErrors)
       out(
