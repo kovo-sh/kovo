@@ -156,7 +156,13 @@ export function readProxiedHttp1Response(
     trackDecomp: stream => ctx.trackDecomp(stream),
     settle: read => {
       ctx.markDone()
-      resolve({ status: res.statusCode ?? 0, ...read, ...headerCustody, tls, ...(egressIp ? { egressIp } : {}) })
+      resolve({
+        status: res.statusCode ?? 0,
+        ...read,
+        ...headerCustody,
+        tls,
+        ...(egressIp ? { egressIp } : {}),
+      })
     },
     fail,
   })

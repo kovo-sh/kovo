@@ -26,10 +26,27 @@ import { withEnv } from './helpers/with-env.ts'
 
 const CUSTODY = ['rawBytes', 'locationCount', 'headerTruncated']
 /** `EgressRawHttp1Response` members (gateway-types.ts); `tls` / `egressIp` are optional. */
-const RAW_HTTP1_CONTRACT = new Set(['status', 'headers', 'body', 'bodyBytes', 'bodyTruncated', 'tls', 'egressIp', ...CUSTODY])
+const RAW_HTTP1_CONTRACT = new Set([
+  'status',
+  'headers',
+  'body',
+  'bodyBytes',
+  'bodyTruncated',
+  'tls',
+  'egressIp',
+  ...CUSTODY,
+])
 /** `EgressHttp2Response` members (gateway-types.ts); `egressIp` is optional. */
 const HTTP2_CONTRACT = new Set([
-  'status', 'headers', 'rawHeaders', 'body', 'bodyBytes', 'bodyTruncated', 'pinnedAddress', 'egressIp', 'durationMs',
+  'status',
+  'headers',
+  'rawHeaders',
+  'body',
+  'bodyBytes',
+  'bodyTruncated',
+  'pinnedAddress',
+  'egressIp',
+  'durationMs',
   ...CUSTODY,
 ])
 const CAPPED_BODY_CONTRACT = ['body', 'rawBytes', 'bodyBytes', 'bodyTruncated', 'headers']
@@ -71,7 +88,12 @@ async function h2Loopback(t: TestContext): Promise<string> {
   })
   server.on('stream', (stream: ServerHttp2Stream) => {
     stream.resume()
-    stream.respond({ ':status': 200, 'content-type': 'application/octet-stream', location: '/a', 'x-long': LONG_HEADER })
+    stream.respond({
+      ':status': 200,
+      'content-type': 'application/octet-stream',
+      location: '/a',
+      'x-long': LONG_HEADER,
+    })
     stream.end(BINARY_BODY)
   })
   server.listen(0, '127.0.0.1')
@@ -188,11 +210,26 @@ test('RequestBroker consumes reader custody on the H1 and native H2 exchange pat
     const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
     try {
       const sig = AbortSignal.timeout(5_000)
-      const viaH1 = await broker.executeHttp({ origin: h1, method: 'GET', pathAndQuery: '/x' }, grantFor(h1), sig)
-      const viaH2 = await broker.executeHttp2Exchange({ origin: h2, method: 'GET', pathAndQuery: '/x' }, grantFor(h2), sig)
-      for (const [res, locations] of [[viaH1, 2], [viaH2, 1]] as const) {
+      const viaH1 = await broker.executeHttp(
+        { origin: h1, method: 'GET', pathAndQuery: '/x' },
+        grantFor(h1),
+        sig,
+      )
+      const viaH2 = await broker.executeHttp2Exchange(
+        { origin: h2, method: 'GET', pathAndQuery: '/x' },
+        grantFor(h2),
+        sig,
+      )
+      for (const [res, locations] of [
+        [viaH1, 2],
+        [viaH2, 1],
+      ] as const) {
         assert.equal(res.status, 200)
-        assert.deepEqual(Buffer.from(res.rawResponseBodyBase64 ?? '', 'base64'), BINARY_BODY, 'rawBytes -> base64 custody')
+        assert.deepEqual(
+          Buffer.from(res.rawResponseBodyBase64 ?? '', 'base64'),
+          BINARY_BODY,
+          'rawBytes -> base64 custody',
+        )
         assert.equal(res.locationCount, locations, 'reader locationCount reaches the exchange')
         assert.equal(res.headerTruncated, true)
       }
