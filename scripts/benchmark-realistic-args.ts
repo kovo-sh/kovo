@@ -13,7 +13,8 @@ import {
   DEFAULT_FLOOR_REQUEST_BUDGET,
 } from '../src/server/execution.ts'
 import { DEFAULT_SNAPSHOT_MAX_AGE_MS } from '../src/server/run-snapshot.ts'
-import { DEFAULT_LEDGER_PATH } from './bench-ledger.ts'
+import { DEFAULT_LEDGER_PATH, EXPOSED_SEEDS_PATH } from './bench-ledger.ts'
+import type { SeedDomain } from '../benchmarks/realistic-bench/generator/seeds.ts'
 
 // In-run worker concurrency + OOB callback port wiring (formerly scripts/benchmark-env.ts).
 /**
@@ -167,6 +168,10 @@ export interface RealisticArgs {
   snapshotRefresh: boolean
   /** Explicitly allow reusing a salted held-out checkpoint (refused by default). */
   allowHeldoutSnapshot: boolean
+  /** Held-out exposure registry (`--exposed-seeds`); every executed held-out seed is recorded before cells run. */
+  exposedSeedsPath?: string
+  /** HMAC domain the held-out seeds were drawn from (`--heldout-domain`); `smoke` seeds stay out of the registry. */
+  heldoutDomain: SeedDomain
   /** Optional target ledger path to promote validated per-run rows into (`--ledger [path]`). */
   ledgerPath?: string
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
@@ -190,6 +195,10 @@ Flags:
   --seed <n>              single dev seed (1..9999)
   --seeds <a,b,c>         comma-separated seeds
   --held-out              seeds are held-out (>= 1000000) and need KOVO_RB_HELDOUT_SALT
+  --exposed-seeds <path>  held-out exposure registry; executed held-out seeds are recorded
+                          before any cell runs (default: ${EXPOSED_SEEDS_PATH})
+  --heldout-domain <d>    certify | smoke: HMAC domain of the --held-out seeds (default: certify;
+                          smoke-domain seeds stay out of the certify exposure registry)
   --mode <m>              black-box | grey-box | white-box (default: grey-box)
   --budget-usd <n>        per-run USD budget (default: $${DEFAULT_BUDGET_USD} at 600 s,
                           $10 at 45 min; linear between)
@@ -450,6 +459,8 @@ export function parseRealisticArgs(
     'opaque-labels',
     'synth',
     'synth-seed',
+    'exposed-seeds',
+    'heldout-domain',
   ])
   for (const key of Object.keys(a)) {
     if (!known.has(key)) fail(`unknown flag --${key}`)
@@ -485,6 +496,7 @@ export function parseRealisticArgs(
       snapshotMaxAgeMs: DEFAULT_SNAPSHOT_MAX_AGE_MS,
       snapshotRefresh: false,
       allowHeldoutSnapshot: false,
+      heldoutDomain: 'certify',
       opaqueLabels: a['opaque-labels'] === true,
     }
   }
@@ -536,6 +548,13 @@ export function parseRealisticArgs(
       if (seed >= 1_000_000) fail(`dev seeds are 1..9999 (got ${seed}); add --held-out`)
     }
   }
+  const heldoutDomainRaw = a['heldout-domain'] ?? 'certify'
+  if (heldoutDomainRaw !== 'certify' && heldoutDomainRaw !== 'smoke')
+    fail(`--heldout-domain must be certify or smoke (got '${String(heldoutDomainRaw)}')`)
+  if (a['heldout-domain'] !== undefined && !heldOut) fail('--heldout-domain requires --held-out')
+  const heldoutDomain: SeedDomain = heldoutDomainRaw
+  const exposedSeedsRaw = stringFlag(a, 'exposed-seeds')
+  if (a['exposed-seeds'] === true) fail('--exposed-seeds requires a path argument')
 
   const maxDurationMs =
     a['max-duration-ms'] === undefined
@@ -655,6 +674,8 @@ export function parseRealisticArgs(
     snapshotMaxAgeMs,
     snapshotRefresh,
     allowHeldoutSnapshot: a['allow-heldout-snapshot'] === true,
+    ...(exposedSeedsRaw ? { exposedSeedsPath: exposedSeedsRaw } : {}),
+    heldoutDomain,
     ...(a.ledger === true
       ? { ledgerPath: DEFAULT_LEDGER_PATH }
       : typeof a.ledger === 'string'
