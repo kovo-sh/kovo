@@ -8,18 +8,27 @@
  * `consecutiveOpens` on any healthy response. A breaker that re-opens on `origin_down` after its own half-open probe
  * (`consecutiveOpens > 1`, no healthy response in between) makes the origin SUSPECT; a `throttled` (429-storm) open is
  * pacing, never liveness. The breaker's first backoff (1s) is shorter than a container restart (5-15s), so a suspect
- * origin is then actively probed (`awaitOriginRecovery`: anonymous `GET /`) for the registered restart grace
- * (`resolveOriginRestartGraceMs`): any non-5xx answer clears the suspicion (`origin.liveness_recovered`); no answer
+ * origin is then actively probed (`awaitOriginRecovery`: anonymous `GET` of the target's declared health path, `/`
+ * when no lab health check recorded one) for the registered restart grace (`resolveOriginRestartGraceMs`, scaled by
+ * the target's measured cold boot): any non-5xx answer clears the suspicion (`origin.liveness_recovered`); no answer
  * across the whole grace window is LOSS.
+ *
+ * The monitor drives the run's ONE `OriginRecoveryGate` (registered under the run id): every send that meets the
+ * outage waits on this single recovery window, and the run's broker closes its open breaker the moment it recovers.
  *
  * While suspect or lost, every non-confirmed prove verdict is re-labelled `reasonCode: infra_unavailable` (the kernel
  * verdict itself is untouched: it never confirms on an infra failure). On loss the engine publishes
  * `origin.liveness_lost` (counter + one host system alert to every worker) and stops the run (`origin_liveness_lost`).
  */
-import { brokerLoadEventFeed } from '../../boundary/transport/run-keyed-feed.ts'
+import {
+  brokerLoadEventFeed,
+  OriginRecoveryGate,
+  originRecoveryGates,
+} from '../../boundary/transport/run-keyed-feed.ts'
 import type { BrokerLoadEvent } from '../../boundary/transport/broker-types.ts'
 import {
   awaitOriginRecovery,
+  originBootFactsOf,
   type OriginRecoveryOutcome,
 } from '../../boundary/transport/origin-recovery-probe.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -76,6 +85,8 @@ export class OriginLivenessMonitor {
   private readonly origin: string
   private readonly deps: OriginLivenessMonitorDeps
   private readonly disposal = new AbortController()
+  /** The run's shared recovery gate this monitor drives (suspect -> recovered | lost). */
+  readonly gate = new OriginRecoveryGate()
 
   constructor(deps: OriginLivenessMonitorDeps) {
     this.origin = new URL(deps.target).origin
@@ -95,6 +106,7 @@ export class OriginLivenessMonitor {
       reason: event.reason,
     }
     this.suspect = suspect
+    this.gate.suspect(this.origin)
     this.deps.counter('origin.restart_suspected')
     this.deps.awaitRecovery(this.origin, this.disposal.signal).then(
       outcome => this.settle(suspect, outcome),
@@ -108,16 +120,19 @@ export class OriginLivenessMonitor {
     this.suspect = null
     if (outcome.kind === 'recovered') {
       this.deps.counter('origin.liveness_recovered')
+      this.gate.settle(this.origin, 'recovered')
       return
     }
     const reason = `${suspect.reason}; no answer within the restart grace (${outcome.attempts} probes, ${outcome.lastError})`
     this.loss = { ...suspect, reason }
+    this.gate.settle(this.origin, 'lost')
     this.deps.onLost(this.loss)
   }
 
-  /** Cancel an in-flight recovery probe (the run ended); the monitor never trips afterwards. */
+  /** Cancel an in-flight recovery probe and release the gate's waiters (the run ended); never trips afterwards. */
   dispose(): void {
     this.disposal.abort()
+    this.gate.dispose()
   }
 
   /** A non-confirmed verdict settled while the origin is suspect or lost is infra, never a target refutation. */
@@ -149,18 +164,24 @@ export interface OriginLivenessSinks {
 
 export interface OriginLivenessBinding {
   readonly monitor: OriginLivenessMonitor
-  /** Unsubscribe from the run's broker load-event feed and cancel any recovery probe (idempotent). */
+  /** Unsubscribe from the run's broker load-event feed, unregister its gate, cancel any recovery probe (idempotent). */
   unbind(): void
 }
 
 /**
- * Subscribe the run's target-origin monitor to its broker load-event feed (a suspect origin is probed for the
- * registered restart grace before it counts as lost). On loss: publish `origin.liveness_lost`
+ * Subscribe the run's target-origin monitor to its broker load-event feed and register its recovery gate (a suspect
+ * origin is probed on its declared health path for the cold-boot-scaled restart grace before it counts as lost). On
+ * loss: publish `origin.liveness_lost`
  * (counter + one host system alert every worker reads), record the infra failure, and stop the run. A runtime without
  * a run id has no feed (`origin.liveness_unbound`): the monitor never trips.
  */
 export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBinding {
-  const graceMs = resolveOriginRestartGraceMs()
+  const boot = originBootFactsOf(s.target)
+  if (boot !== null) s.counter('origin.restart_grace_measured')
+  const graceMs = resolveOriginRestartGraceMs(undefined, {
+    observedColdBootMs: boot?.observedColdBootMs ?? null,
+  })
+  const healthPath = boot?.healthPath ?? '/'
   const onLost = (loss: OriginLivenessLoss): void => {
     s.counter('origin.liveness_lost')
     s.board.postSystemAlert(
@@ -172,7 +193,7 @@ export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBindin
     s.stop(ORIGIN_LIVENESS_LOST_STOP_REASON)
   }
   const awaitRecovery: OriginRecoveryWatch = (origin, signal) =>
-    awaitOriginRecovery(`${origin}/`, graceMs, signal)
+    awaitOriginRecovery(`${origin}${healthPath}`, graceMs, signal)
   const monitor = new OriginLivenessMonitor({
     target: s.target,
     onLost,
@@ -184,10 +205,12 @@ export function bindOriginLiveness(s: OriginLivenessSinks): OriginLivenessBindin
     return { monitor, unbind: () => monitor.dispose() }
   }
   const unsubscribe = brokerLoadEventFeed.subscribe(s.runId, e => monitor.observe(e))
+  const unregister = originRecoveryGates.register(s.runId, monitor.gate)
   return {
     monitor,
     unbind: () => {
       unsubscribe()
+      unregister()
       monitor.dispose()
     },
   }

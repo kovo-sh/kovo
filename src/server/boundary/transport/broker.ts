@@ -381,17 +381,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const state = this.health(origin, readConfiguredRps())
-    if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
-    }
+    this.assertOriginAdmissible(origin, state)
     if (!state.openReason) state.openUntil = undefined
     if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
 
     for (;;) {
       signal.throwIfAborted()
-      if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-        throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
-      }
+      this.assertOriginAdmissible(origin, state)
       if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
       const now = this.now()
       const configuredRps = readConfiguredRps()
@@ -413,6 +409,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       if (retryAfterWait <= 0 && concurrencyOk && state.tokens >= 1 && apexTokensOk && ipTokensOk && ipConcurrencyOk) {
         const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass))
         if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
+        const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
         if (apexBucket) apexBucket.tokens -= 1
         if (ipBucket) {
@@ -427,6 +424,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
           state.inFlight = Math.max(0, state.inFlight - 1)
           if (ipBucket) ipBucket.inFlight = Math.max(0, ipBucket.inFlight - 1)
           wire.settle()
+          settleHalfOpenProbe()
         }
       }
 

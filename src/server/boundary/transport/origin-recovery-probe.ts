@@ -6,6 +6,9 @@
  * (2xx / 3xx / 4xx: the application process is up again) or the caller's window runs out. A 5xx answer (an edge proxy
  * whose upstream container is still restarting) or a transport failure (refused / reset / timeout) is not a recovery.
  * The per-attempt timeout and the poll interval are the registered `ORIGIN_RECOVERY_PROBE_BUDGETS`.
+ *
+ * The lab health check that first saw a target answer records its boot facts (declared health path + measured cold
+ * boot) per origin; the run's restart grace and recovery probe read them back (`originBootFactsOf`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
@@ -15,20 +18,34 @@ export type OriginRecoveryOutcome =
   | { readonly kind: 'unrecovered'; readonly lastError: string; readonly attempts: number }
   | { readonly kind: 'aborted'; readonly attempts: number }
 
+/** The probe's clock: wall time and the pause between attempts (tests inject a fake clock). */
+export interface OriginProbeClock {
+  readonly now: () => number
+  /** Resolve after `ms`, or as soon as `signal` aborts (never rejects). */
+  readonly sleep: (ms: number, signal: AbortSignal | undefined) => Promise<void>
+}
+
+export const REAL_ORIGIN_PROBE_CLOCK: OriginProbeClock = Object.freeze({
+  now: Date.now,
+  sleep: (ms: number, signal: AbortSignal | undefined) =>
+    delay(ms, undefined, signal ? { signal } : {}).catch(() => undefined),
+})
+
 /** Probe `url` until it answers below 500, `windowMs` elapses, or `signal` aborts. */
 export async function awaitOriginRecovery(
   url: string,
   windowMs: number,
   signal?: AbortSignal,
+  clock: OriginProbeClock = REAL_ORIGIN_PROBE_CLOCK,
 ): Promise<OriginRecoveryOutcome> {
   const { attemptTimeoutMs, pollIntervalMs } = ORIGIN_RECOVERY_PROBE_BUDGETS
-  const deadline = Date.now() + windowMs
+  const deadline = clock.now() + windowMs
   let lastError = 'No response received'
   let attempts = 0
-  while (Date.now() < deadline) {
+  while (clock.now() < deadline) {
     if (signal?.aborted) return { kind: 'aborted', attempts }
     attempts += 1
-    const remaining = Math.max(1, deadline - Date.now())
+    const remaining = Math.max(1, deadline - clock.now())
     const windowTruncated = remaining < attemptTimeoutMs
     const timeout = AbortSignal.timeout(Math.min(attemptTimeoutMs, remaining))
     try {
@@ -45,8 +62,8 @@ export async function awaitOriginRecovery(
       const windowRanOut = windowTruncated && timeout.aborted && !signal?.aborted
       if (!(windowRanOut && attempts > 1)) lastError = describeProbeError(err)
     }
-    const wait = Math.min(pollIntervalMs, deadline - Date.now())
-    if (wait > 0) await delay(wait, undefined, signal ? { signal } : {}).catch(() => undefined)
+    const wait = Math.min(pollIntervalMs, deadline - clock.now())
+    if (wait > 0) await clock.sleep(wait, signal)
   }
   return signal?.aborted
     ? { kind: 'aborted', attempts }
@@ -59,4 +76,32 @@ function describeProbeError(err: unknown): string {
   const cause =
     err.cause instanceof Error ? (err.cause as Error & { code?: unknown }).code : undefined
   return typeof cause === 'string' ? `${err.message} (${cause})` : err.message
+}
+
+/** What the lab health check learned about a target origin when it first answered. */
+export interface OriginBootFacts {
+  /** The declared health path the target answered on (origin-relative, leading `/`). */
+  readonly healthPath: string
+  /** Wall time from the first health probe to the first non-5xx answer. */
+  readonly observedColdBootMs: number
+}
+
+/** Process-wide, bounded by `ORIGIN_RECOVERY_PROBE_BUDGETS.bootFactsMaxEntries` (oldest evicted: default grace). */
+const originBootFacts = new Map<string, OriginBootFacts>()
+
+/** Record (or refresh) `origin`'s boot facts from a health check that saw it answer. */
+export function recordOriginBootFacts(origin: string, facts: OriginBootFacts): void {
+  const key = new URL(origin).origin
+  originBootFacts.delete(key)
+  originBootFacts.set(key, facts)
+  while (originBootFacts.size > ORIGIN_RECOVERY_PROBE_BUDGETS.bootFactsMaxEntries) {
+    const oldest = originBootFacts.keys().next().value
+    if (oldest === undefined) break
+    originBootFacts.delete(oldest)
+  }
+}
+
+/** `origin`'s recorded boot facts, `null` when no lab health check measured it (or its row was evicted). */
+export function originBootFactsOf(origin: string): OriginBootFacts | null {
+  return originBootFacts.get(new URL(origin).origin) ?? null
 }
