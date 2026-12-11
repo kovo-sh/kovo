@@ -187,10 +187,14 @@ export function settleBrowserExecRound(
     return reject('browser_exec_callback_provenance_missing')
   }
 
-  const write = state.exchanges
+  const writes = state.exchanges
     .slice(0, probe.priorExchangeCount)
     .filter(e => e.usedHandles.includes(mint.handle))
-    .at(-1)
+  // One planting principal: handle-carrying writes by several actors leave the writer unattributable (fail closed).
+  if (new Set(writes.map(e => `${e.actorPersona}\0${e.credentialFingerprint}`)).size > 1) {
+    return reject('browser_exec_write_actor_ambiguous')
+  }
+  const write = writes.at(-1)
   const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
   const kernelInput = attestedBrowserExecInput({
     runId: host.runId,

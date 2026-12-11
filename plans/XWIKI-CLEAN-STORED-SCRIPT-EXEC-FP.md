@@ -21,6 +21,8 @@ was unreachable. The registry bound the stored route's example with `personas: '
   (`credential:<fingerprint>`, shared by a persona's HTTP sends and browser leases; credential-less actors hold only
   their own exchange / navigation). A viewer handle aliasing the writer's credential now reaches
   `xss_stored_same_context`. `settleBrowserExecRound` takes a required `credentialOf` host port.
+  R3-05 review: handle-carrying writes by more than one actor (a viewer self-plant masked by a later writer
+  request) fail closed host-side as `browser_exec_write_actor_ambiguous` before the kernel sees a single writer.
 - Registry: the stored route binds `personas: 'distinct_principals'` (writer `a`, distinct viewer `b`); the persona
   preamble gains a `distinct_principals` pairing in `oracle-spec-persona-preamble.ts`.
 - New reject codes are classified in `src/server/verify/leads/refuted-reject-codes.ts`.

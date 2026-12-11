@@ -429,6 +429,7 @@
     "c13-fp-compute-query-url-self-link",
     "c13-fp-oob-xss-clean-twin-static-script",
     "c13-fp-oob-xss-cross-origin-witness",
+    "c13-fp-oob-xss-r305-stored-distinct-viewer-not-accept-path",
     "c13-fp-oob-xss-r305-stored-viewer-aliases-writer",
     "c13-fp-oob-xss-raw-reflection-no-binding",
     "c13-fp-oob-xss-stored-no-separation",

@@ -318,6 +318,22 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     assert.equal(out.reasonCode, 'xss_stored_same_context')
   })
 
+  it('rejects a viewer self-plant masked by a later writer request carrying the handle', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+    const evil = await plant(state, payload(mint.nonce), [mint.handle])
+    // Re-attribute the planting write to the viewer, then the writer touches the handle afterwards.
+    Object.assign(state.exchanges[0]!, { actorPersona: 'bob', credentialFingerprint: 'fp-bob' })
+    await plant(state, 'mentions the handle only', [mint.handle])
+    const benign = await plant(state, 'hello', [])
+    await visit(state, `/comments/${evil}`, 'probe', mint.nonce)
+    await visit(state, `/comments/${benign}`, 'control', mint.nonce)
+    const out = settle(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_write_actor_ambiguous')
+  })
+
   it('rejects a clean twin rendered by a persona other than the probe viewer', async () => {
     twin = 'vulnerable'
     const out = settle(await storedRound({ twinViewer: 'dave' }))
