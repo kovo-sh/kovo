@@ -949,13 +949,18 @@ function responseScopeHasShare(scope: readonly unknown[], res: Nouns): boolean {
   )
 }
 
-/** C26: unsent 'pos' audience, or share-stem-free caller-relation tail (`link_role`) with a non-public value. */
-const defaultableKey = (k: string, v: string): boolean => {
+/**
+ * C26: unsent 'pos' audience, or a caller-relation tail (`link_role`) with a non-public value whose key and ancestor
+ * keys carry no strong share stem or public-ish token (`sharing.role`, `anyone_role` stay share signals).
+ */
+const defaultableKey = (k: string, v: string, anc: readonly string[]): boolean => {
   if (visibilityKeyPolarity(k, undefined) === 'pos') return true
   const tail = sing(splitKeyTokens(k).at(-1) ?? '')
   return (
     (tail === 'role' || tail === 'permission') &&
-    !STRONG_SHARE_STEMS.some(stem => nk(k).includes(stem)) &&
+    [...anc, k].every(
+      x => !STRONG_SHARE_STEMS.some(stem => nk(x).includes(stem)) && !publicishScalar(x),
+    ) &&
     !publicishScalar(v)
   )
 }

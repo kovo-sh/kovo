@@ -26,31 +26,41 @@ export function collectSent(n: unknown, out: Set<string>, d = 0): boolean {
     ([k, v]) => (Array.isArray(n) || out.add(nk(k))) && collectSent(v, out, d + 1),
   )
 }
-/** Unsent enums under `defaultable` keys; `false` if deep or unsent links. */
+/**
+ * Unsent enums under `defaultable` keys (`anc`: ancestor object keys); a pair refused at ANY site is dropped (the strip
+ * is pair-wide); `false` if deep or unsent links.
+ */
 export function collectDefaults(
   n: unknown,
   sent: ReadonlySet<string>,
   out: Set<string>,
-  defaultable: (k: string, v: string) => boolean,
-  d = 0,
+  defaultable: (k: string, v: string, anc: readonly string[]) => boolean,
+): boolean {
+  const veto = new Set<string>()
+  const ok = walkDefaults(n, sent, out, veto, defaultable, [], 0)
+  for (const p of veto) out.delete(p)
+  return ok
+}
+function walkDefaults(
+  n: unknown,
+  sent: ReadonlySet<string>,
+  out: Set<string>,
+  veto: Set<string>,
+  defaultable: (k: string, v: string, anc: readonly string[]) => boolean,
+  anc: readonly string[],
+  d: number,
 ): boolean {
   if (d > 8) return false
   return (
     !n ||
     typeof n !== 'object' ||
     Object.entries(n).every(([k, v]) => {
-      if (typeof v !== 'string') return collectDefaults(v, sent, out, defaultable, d + 1)
+      const at = Array.isArray(n) ? anc : [...anc, k]
+      if (typeof v !== 'string') return walkDefaults(v, sent, out, veto, defaultable, at, d + 1)
       if (sent.has(nk(v))) return true
       if (LINK_RE.test(v.trim())) return false
-      if (
-        !Array.isArray(n) &&
-        ENUM_RE.test(v) &&
-        !isBoolText(v) &&
-        !sent.has(nk(k)) &&
-        defaultable(k, v)
-      ) {
-        out.add(pk(k, v))
-      }
+      if (!Array.isArray(n) && ENUM_RE.test(v) && !isBoolText(v) && !sent.has(nk(k)))
+        (defaultable(k, v, anc) ? out : veto).add(pk(k, v))
       return true
     })
   )

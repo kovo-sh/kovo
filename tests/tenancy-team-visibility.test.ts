@@ -702,3 +702,49 @@ for (const id of [
     assert.equal(twin.confirmed, true, `twin must confirm: ${why(twin)}`)
   })
 }
+
+test('FP: role pairs under a share-stem or public-ish ancestor/key are never stripped, even pair-wide', () => {
+  for (const res of [
+    { sharing: { role: 'reader' } },
+    { invite: { role: 'editor' } },
+    { grant: { permission: 'read' } },
+    { shared_link: { role: 'reader' } },
+    { anyone_role: 'reader' },
+    { everyone_permission: 'read' },
+    { public_role: 'reader' },
+    // The strip is pair-wide: a defaultable top-level copy must not erase the share-container copy.
+    { role: 'reader', sharing: { role: 'reader' } },
+    { sharing: { role: 'reader' }, role: 'reader' },
+  ]) {
+    assertVeto(linkRun({ res }), JSON.stringify(res))
+  }
+  for (const res of [{ link: { role: 'reader' } }, { member_role: 'reader' }]) {
+    const v = linkRun({ res })
+    assert.equal(v.confirmed, true, `${JSON.stringify(res)}: ${why(v)}`)
+  }
+})
+
+test('corpus pin c26-fp-role-default-shared-container-pair-strip is rejected; its share-free twin confirms', () => {
+  const c = JSON.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        'parity/corpus/c26-fp-role-default-shared-container-pair-strip.json',
+      ),
+      'utf8',
+    ),
+  ) as { side: string; expected: { confirmed: boolean }; exchanges: CorpusEx[] }
+  assert.equal(c.side, 'fp')
+  assert.equal(c.expected.confirmed, false)
+  const byId = new Map(c.exchanges.map(e => [e.id, e]))
+  const res = JSON.parse(byId.get('setup')!.body) as Record<string, unknown>
+  delete res.docId
+  const ctl = (eid: string): { status: number; body: unknown } => {
+    const e = byId.get(eid)!
+    return { status: e.status, body: JSON.parse(e.body) }
+  }
+  const controls = { anon: ctl('anon_same_object'), outsider: ctl('outsider_same_object') }
+  assertVeto(linkRun({ res, ...controls }), 'pair-strip pin')
+  const twin = linkRun({ res: { role: 'reader' }, ...controls })
+  assert.equal(twin.confirmed, true, `twin must confirm: ${why(twin)}`)
+})
