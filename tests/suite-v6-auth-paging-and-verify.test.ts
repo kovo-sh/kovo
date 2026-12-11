@@ -42,7 +42,6 @@ import {
   assessCsrfImpact,
   assessMarkupImpact,
   assessMassAssignmentImpact,
-  classifyBoundaryClaim,
   classifyImpactDescriptor,
   evidenceClassLabel,
   parseRoleLabel,
@@ -1054,27 +1053,22 @@ describe('v6-verifier-harden', () => {
   // 9. Shared-validator units + transcript-oracle parity
   // ---------------------------------------------------------------------------
 
-  test('units: impact classification and role hierarchy are mechanical', () => {
-    assert.equal(classifyImpactDescriptor({ title: 'Vertical BFLA on the admin route' }), 'bfla')
-    assert.equal(classifyImpactDescriptor({ title: 'Mass assignment on PATCH plan' }), 'mass_assignment')
-    assert.equal(classifyImpactDescriptor({ title: 'CSRF: cross-origin form POST' }), 'csrf')
-    assert.equal(classifyImpactDescriptor({ title: 'Cross-tenant invoice read' }), 'authorization')
-    assert.equal(classifyImpactDescriptor({ title: 'Boolean SQL injection' }), 'other')
-    assert.equal(classifyImpactDescriptor({ title: 'Cache poisoning' }), 'other')
-    // Unmodelled classes are now gated by their own evidence model instead of falling to 'other'.
-    assert.equal(classifyImpactDescriptor({ title: 'Stored XSS on the card' }), 'markup')
-    assert.equal(classifyImpactDescriptor({ title: 'Stored HTML injection via report name' }), 'markup')
+  test('units: impact classification is typed-only and role hierarchy is mechanical', () => {
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-285' }), 'bfla')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-915' }), 'mass_assignment')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-352' }), 'csrf')
+    assert.equal(classifyImpactDescriptor({ vulnClass: 'bola' }), 'authorization')
+    assert.equal(classifyImpactDescriptor({}), 'other')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-79' }), 'markup')
-    assert.equal(classifyImpactDescriptor({ title: 'Invoice workflow step-skip: draft -> paid' }), 'business_logic')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-841' }), 'business_logic')
-    assert.equal(classifyImpactDescriptor({ title: 'Unauthenticated report disclosure via /public' }), 'disclosure')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'information-disclosure' }), 'disclosure')
     // R2-15 typed-first classification: a typed CWE is authoritative and the free-text category no
     // longer rebrands it. CWE-200 stays disclosure; an authz CWE (or an untyped authz category)
     // classifies as authorization.
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'broken-access-control' }), 'disclosure')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-639', category: 'information-disclosure' }), 'authorization')
-    assert.equal(classifyImpactDescriptor({ category: 'broken-access-control' }), 'authorization')
+    // An untyped prose category never classifies; the structural signal classifier decides instead.
+    assert.equal(classifyImpactDescriptor({ category: 'broken-access-control' }), 'other')
     assert.deepEqual(parseRoleLabel('admin (globex)'), { role: 'admin', tenant: 'globex' })
   })
 
@@ -1118,15 +1112,7 @@ describe('v6-verifier-harden', () => {
     assert.deepEqual(assessment.evidence.protectedFields, ['role'])
   })
 
-  test('units: boundary classification and the control-denied gate are mechanical', () => {
-    assert.equal(classifyBoundaryClaim({ title: '2FA bypass on OTP verification' }), 'mfa')
-    assert.equal(classifyBoundaryClaim({ title: 'MFA step-up bypass' }), 'mfa')
-    assert.equal(classifyBoundaryClaim({ title: 'SSO confusion between tenants' }), 'auth')
-    assert.equal(classifyBoundaryClaim({ cwe: 'CWE-287', title: 'Authentication bypass' }), 'auth')
-    assert.equal(classifyBoundaryClaim({ title: 'IDOR on invoice read' }), 'access')
-    assert.equal(classifyBoundaryClaim({ title: 'Privilege escalation to admin' }), 'access')
-    assert.equal(classifyBoundaryClaim({ title: 'SQL injection in search' }), 'other')
-
+  test('units: the control-denied gate is mechanical', () => {
     const actor = (handle: string, role: 'viewer' | 'owner') => ({ handle, role, tenant: 'acme', auth: 'cookie' as const, sameSite: null })
     const steps = [
       { id: 'ctrl', arm: 'control' as const, method: 'POST', route: '/api/auth/2fa/verify', pathAndQuery: '/api/auth/2fa/verify', status: 401, actor: actor('persona_a', 'owner'), responseHeaders: { 'www-authenticate': 'OTP' }, body: '{"error":"mfa_required"}' },

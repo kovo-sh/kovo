@@ -16,21 +16,23 @@ import { describe, test } from 'node:test'
 
 import {
   assessAuthorizationImpact,
-  assessBooleanDifferential,
   assessBusinessLogicImpact,
   assessInjectionImpact,
   assessMarkupImpact,
   assessStatusOnlyDivergence,
-  booleanPredicateTruth,
   findVictimDisclosedFingerprints,
   hasNonceInExecutableMarkupContext,
   isEligibleSecretFingerprint,
   type ActorIdentity,
-  type BooleanDifferentialArm,
-  type BooleanDifferentialRound,
   type ImpactStep,
   type StructuredSecretFingerprint,
 } from '../src/server/oracle-invariants.ts'
+import {
+  assessBooleanDifferential,
+  canonicalPredicateSkeleton,
+  type BooleanDifferentialArm,
+  type BooleanDifferentialRound,
+} from '../src/server/proof-kernel/boolean-differential.ts'
 import {
   compileSafeClaimRegex,
   MAX_CLAIM_REGEX_HAYSTACK,
@@ -439,13 +441,8 @@ describe('C-7: boolean differential oracle hardening', () => {
     }
   }
 
-  test('rejects bare literals (1/0, true/false) in booleanPredicateTruth and assessBooleanDifferential', () => {
-    assert.equal(booleanPredicateTruth('1'), null)
-    assert.equal(booleanPredicateTruth('0'), null)
-    assert.equal(booleanPredicateTruth('true'), null)
-    assert.equal(booleanPredicateTruth('false'), null)
-    assert.equal(booleanPredicateTruth('7919=7919'), true)
-    assert.equal(booleanPredicateTruth('7919=7920'), false)
+  test('rejects bare literals (1/0, true/false) in predicate parsing and assessBooleanDifferential', () => {
+    for (const bare of ['1', '0', 'true', 'false']) assert.equal(canonicalPredicateSkeleton(bare), null)
 
     for (const [tVal, fVal] of [['1', '0'], ['true', 'false']] as const) {
       const res = assessBooleanDifferential({

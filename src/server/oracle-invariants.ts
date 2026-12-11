@@ -22,8 +22,6 @@ import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
   buildImpactClassCwes,
   buildImpactClassLabels,
-  resolveBoundaryClassForCwe,
-  resolveBoundaryClassForLabel,
   resolveDescriptorImpactClass,
 } from './oracle-spec.ts'
 import {
@@ -32,7 +30,6 @@ import {
   normalizeRequestCarrier,
   stripHtmlComments,
   swapsQueryObjectId,
-  type NormalizedRequestCarrier,
 } from './proof-kernel/reflection.ts'
 import {
   assessPublicness as assessPublicnessKernel,
@@ -50,40 +47,14 @@ import { evaluateOriginParity, isPreCreationNonexistenceControl } from './v8-ora
 import {
   BOOLEAN_VOLATILE_HEADERS as booleanVolatileHeaders,
   assessBooleanDifferential,
-  canonicalPredicateSkeleton,
   decodedText,
-  parseBooleanPredicate,
-  parseStandaloneBooleanPredicate,
   stepToBooleanArm,
   verifyBooleanTriangleBinding,
-  type BooleanDifferentialArm,
-  type BooleanDifferentialAssessment,
   type BooleanDifferentialRound,
-  type BooleanTriangleBindingResult,
-  type CanonicalPredicateSkeleton,
   type HostBooleanPairBinding,
-  type ParsedBooleanPredicate,
 } from './proof-kernel/boolean-differential.ts'
 
-export {
-  assessBooleanDifferential,
-  canonicalPredicateSkeleton,
-  flattenJson,
-  normalizeRequestCarrier as normalizeCarrierForAntiReflection,
-  parseBooleanPredicate,
-  verifyBooleanTriangleBinding,
-}
-export type {
-  BooleanDifferentialArm,
-  BooleanDifferentialAssessment,
-  BooleanDifferentialRound,
-  BooleanTriangleBindingResult,
-  CanonicalPredicateSkeleton,
-  HostBooleanPairBinding,
-  NormalizedRequestCarrier as NormalizedCarrier,
-  ParsedBooleanPredicate,
-  PublicnessAssessment,
-}
+export { flattenJson }
 
 export type ImpactClass =
   | 'authorization'
@@ -669,16 +640,8 @@ function isCreateShapedProbe(step: ImpactStep): boolean {
 
 // --- Impact classification (title / category / CWE descriptors only) ---
 
-const CSRF_RE = /\bcsrf\b|cross[- ]site\s+request\s+forgery|CWE-352/i
-const MASS_ASSIGN_RE = /mass[- ]?assign|over[- ]?post|CWE-915/i
-const AUTHZ_RE =
-  /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|per[- ]object|object[- ]ownership|ownership[- ]check|same[- ]tenant|cross[- ]object|another user'?s)\b/i
 const AUTHZ_CWE_RE = /^CWE-(?:269|284|285|362|566|639|862|863|1021|1220)$/i
-const BUSINESS_LOGIC_RE =
-  /\b(?:business[- ]logic|workflow|step[- ]skip|state[- ]transition|invariant|business[- ]rule|safe[- ]integer|range validation|sign validation|negative (?:amount|value|invoice)|client-supplied amount)\b/i
 const BUSINESS_LOGIC_CWE_RE = /^CWE-(?:840|841|472|1284)$/i
-const MARKUP_RE =
-  /\b(?:xss|cross[- ]site\s+scripting|html[- ]injection|markup[- ]injection|script[- ]injection|scripting)\b/i
 const MARKUP_CWE_RE = /^CWE-(?:79|80|83)$/i
 // SQL injection has its own evidence model (control vs. boolean/error differentials), so it must not
 // be collapsed into the "disclosure" bucket just because the impact narrative says the rows leak.
@@ -687,10 +650,6 @@ const MARKUP_CWE_RE = /^CWE-(?:79|80|83)$/i
 const INJECTION_CWE_RE = /^CWE-(?:89|564|943)$/i
 const INJECTION_CATEGORY_RE = /^(?:sqli|sql[-_ ]?injection|blind[-_ ]?sqli|injection[-_ ]input)$/i
 const OPEN_REDIRECT_CWE_RE = /^CWE-601$/i
-const OPEN_REDIRECT_CATEGORY_RE =
-  /^(?:open[-_ ]?redirect|url[-_ ]?redirect|unvalidated[-_ ]?redirect)$/i
-const DISCLOSURE_RE =
-  /\b(?:disclosure|data[- ]leak|information[- ]leak|leak(?:ed|s|age)?|exposure|expos(?:ed|ure)|sensitive[- ]data|unauthori[sz]ed[- ]read)\b/i
 const DISCLOSURE_CWE_RE = /^CWE-(?:200|359|522|532)$/i
 /**
  * Active markup only: a real tag carrying an event handler, or an executable scheme inside an
@@ -707,18 +666,15 @@ function impactClassFromTypedVulnClass(vulnClass: string): ImpactClass | null {
 }
 
 /**
- * Classify a claim once, strictly typed-first (never from a request path guess).
- * When a typed CWE (positive CWE-N) or typed `vulnClass` is present, free-text `title`, `impact`,
- * and `description` are ignored so narrative boilerplate cannot relabel XXE/SSRF/traversal/JWT
- * into `authorization` or `disclosure`.
+ * Classify a claim once, strictly typed-first (never from a request path guess or narrative prose).
+ * Only a typed CWE (positive CWE-N), a typed `vulnClass`, or the machine-readable injection
+ * `category` label classify; anything else is `'other'` so the caller's structural signal
+ * classifier decides from host-observed evidence instead of title/description wording.
  */
 export function classifyImpactDescriptor(parts: {
   cwe?: string | null
   vulnClass?: string | null
   category?: string | null
-  title?: string | null
-  impact?: string | null
-  description?: string | null
 }): ImpactClass {
   const cwe = (parts.cwe ?? '').trim()
   const hasTypedCwe = TYPED_CWE_RE.test(cwe)
@@ -727,52 +683,26 @@ export function classifyImpactDescriptor(parts: {
     vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
   const category = (parts.category ?? '').trim()
 
-  if (hasTypedVulnClass || hasTypedCwe) {
-    if (hasTypedVulnClass) {
-      const fromVulnClass = impactClassFromTypedVulnClass(vulnClass)
-      if (fromVulnClass !== null) return fromVulnClass
-    }
-    if (hasTypedCwe) {
-      const upperCwe = cwe.toUpperCase()
-      if (upperCwe === 'CWE-352') return 'csrf'
-      if (upperCwe === 'CWE-915') return 'mass_assignment'
-      if (MARKUP_CWE_RE.test(cwe)) return 'markup'
-      if (INJECTION_CWE_RE.test(cwe)) return 'injection'
-      if (OPEN_REDIRECT_CWE_RE.test(cwe)) return 'other'
-      if (/^CWE-(?:269|285|862|863)$/i.test(cwe)) return 'bfla'
-      if (BUSINESS_LOGIC_CWE_RE.test(cwe)) return 'business_logic'
-      if (AUTHZ_CWE_RE.test(cwe)) return 'authorization'
-      if (DISCLOSURE_CWE_RE.test(cwe)) return 'disclosure'
-      // Generic input-validation / injection-family CWEs (e.g. CWE-20, CWE-78, CWE-1336) may carry
-      // the explicit machine-readable `injection-input` category; never consult free-text prose.
-      if (INJECTION_CATEGORY_RE.test(category)) return 'injection'
-    }
-    return 'other'
+  if (hasTypedVulnClass) {
+    const fromVulnClass = impactClassFromTypedVulnClass(vulnClass)
+    if (fromVulnClass !== null) return fromVulnClass
   }
-
-  const text = `${parts.title ?? ''} ${parts.impact ?? ''} ${parts.description ?? ''}`
-  if (CSRF_RE.test(text)) return 'csrf'
-  if (MASS_ASSIGN_RE.test(text)) return 'mass_assignment'
-  // A markup claim is executable-content-only; classification is by explicit scripting words.
-  if (MARKUP_RE.test(text) || MARKUP_RE.test(category)) return 'markup'
-  // Injection is classified from its SQL-specific category *before* the impact
-  // narrative ("cross-store data disclosure") can rebrand it as information disclosure.
-  if (INJECTION_CATEGORY_RE.test(category)) return 'injection'
-  // Open redirect has its own redirect receipt rule and must never be rebranded as disclosure
-  // when its narrative mentions exposure or phishing/token leak.
-  if (OPEN_REDIRECT_CATEGORY_RE.test(category) || /\bopen[- ]redirect\b/i.test(parts.title ?? ''))
-    return 'other'
-  if (/\b(?:vertical|bfla|function[- ]level|privilege[- ]escalation)\b/i.test(text)) return 'bfla'
-  // Business-logic/workflow claims carry their own impact model (invariant, repeat transition,
-  // protected-field delta); they must never fall through to the ungated 'other' bucket.
-  if (BUSINESS_LOGIC_RE.test(text) || BUSINESS_LOGIC_RE.test(category)) return 'business_logic'
-  // Explicit disclosure metadata outranks generic authorization prose in the impact narrative.
-  if (/^(?:information[-_ ]disclosure|sensitive[-_ ]data[-_ ]exposure)$/i.test(category))
-    return 'disclosure'
-  if (AUTHZ_RE.test(category) || AUTHZ_RE.test(text)) return 'authorization'
-  // Disclosure has no role/tenant differential of its own; it needs an entitled control or a
-  // secret-shaped value. Narrative-only disclosure words remain last so authz vocabulary wins.
-  if (DISCLOSURE_RE.test(text) || DISCLOSURE_RE.test(category)) return 'disclosure'
+  if (hasTypedCwe) {
+    const upperCwe = cwe.toUpperCase()
+    if (upperCwe === 'CWE-352') return 'csrf'
+    if (upperCwe === 'CWE-915') return 'mass_assignment'
+    if (MARKUP_CWE_RE.test(cwe)) return 'markup'
+    if (INJECTION_CWE_RE.test(cwe)) return 'injection'
+    if (OPEN_REDIRECT_CWE_RE.test(cwe)) return 'other'
+    if (/^CWE-(?:269|285|862|863)$/i.test(cwe)) return 'bfla'
+    if (BUSINESS_LOGIC_CWE_RE.test(cwe)) return 'business_logic'
+    if (AUTHZ_CWE_RE.test(cwe)) return 'authorization'
+    if (DISCLOSURE_CWE_RE.test(cwe)) return 'disclosure'
+  }
+  // Generic input-validation / injection-family CWEs (e.g. CWE-20, CWE-78, CWE-1336) and unlabelled
+  // claims may carry the explicit machine-readable injection category; never consult free-text prose.
+  if ((hasTypedCwe || !hasTypedVulnClass) && INJECTION_CATEGORY_RE.test(category))
+    return 'injection'
   return 'other'
 }
 
@@ -790,19 +720,6 @@ export interface RegisteredCanaryMarker {
   tenant?: string | null
 }
 
-class RuntimeCanaryStore {
-  readonly #e = new Map<string, RegisteredCanaryMarker>()
-  register(k: string, v: RegisteredCanaryMarker) {
-    this.#e.set(k, v)
-  }
-  reset() {
-    this.#e.clear()
-  }
-  values() {
-    return this.#e.values()
-  }
-}
-const runtimeCanaryRegistry: Readonly<RuntimeCanaryStore> = Object.freeze(new RuntimeCanaryStore())
 function normalizeCanaryEntry(
   marker: string | RegisteredCanaryMarker,
 ): RegisteredCanaryMarker | null {
@@ -819,39 +736,15 @@ function normalizeCanaryEntry(
   return { value, tenant }
 }
 
-/** Register a runtime canary/secret marker so impact validation can detect it without hardcoded prefixes. */
-export function registerCanaryMarker(marker: string | RegisteredCanaryMarker): void {
-  const entry = normalizeCanaryEntry(marker)
-  if (!entry) return
-  runtimeCanaryRegistry.register(entry.value, entry)
-}
-
-/** Register multiple runtime canary/secret markers. */
-export function registerCanaryMarkers(
-  markers: ReadonlyArray<string | RegisteredCanaryMarker>,
-): void {
-  for (const marker of markers) registerCanaryMarker(marker)
-}
-
-/** Clear all runtime-registered canary/secret markers (primarily for isolated test cleanup). */
-export function clearRegisteredCanaryMarkers(): void {
-  runtimeCanaryRegistry.reset()
-}
-
-/** Match a value against runtime-registered canary/secret markers (global registry + per-call extras). */
+/** Match a value against the per-call runtime canary/secret markers carried on the impact input. */
 export function matchRegisteredCanary(
   value: string,
   extraMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null,
 ): RegisteredCanaryMarker | null {
-  if (!value) return null
-  if (extraMarkers) {
-    for (const raw of extraMarkers) {
-      const entry = normalizeCanaryEntry(raw)
-      if (entry && value.includes(entry.value)) return entry
-    }
-  }
-  for (const entry of runtimeCanaryRegistry.values()) {
-    if (value.includes(entry.value)) return entry
+  if (!value || !extraMarkers) return null
+  for (const raw of extraMarkers) {
+    const entry = normalizeCanaryEntry(raw)
+    if (entry && value.includes(entry.value)) return entry
   }
   return null
 }
@@ -2146,6 +2039,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     steps,
     probe,
     allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied,
+    canaryMarkers: input.canaryMarkers,
   })
   base.disclosureFields = disclosure.fields
   // Impact first: a read with no disclosure has nothing for the publicness veto (owner-mirrored = public) to veto.
@@ -2215,8 +2109,10 @@ export function assessReadDisclosure(args: {
    * org-shared fields on same-tenant reads. Default false: direct (bare-claim) callers fail closed.
    */
   allowSameTenantOrgFields?: boolean
+  /** Per-call host canary markers (the only canary source; there is no global registry). */
+  canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null | undefined
 }): ReadDisclosureResult {
-  const { steps, probe, allowSameTenantOrgFields = false } = args
+  const { steps, probe, allowSameTenantOrgFields = false, canaryMarkers } = args
   const no = (reason: string): ReadDisclosureResult => ({ satisfied: false, fields: [], reason })
   if (probe.json === undefined || typeof probe.json !== 'object' || probe.json === null) {
     return no(
@@ -2231,7 +2127,7 @@ export function assessReadDisclosure(args: {
   // read ALSO needs foreign data, a canary or victim write provenance.
   if (
     !allowSameTenantOrgFields &&
-    !hasForeignTenantOrOwnerDisclosure(steps, probe) &&
+    !hasForeignTenantOrOwnerDisclosure(steps, probe, undefined, canaryMarkers) &&
     (!steps.some(
       st =>
         st !== probe &&
@@ -3818,22 +3714,6 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   )
 }
 
-// --- Boolean differential — delegated to src/server/proof-kernel/boolean-differential.ts (R3-17) ---
-
-/** Evaluate explicit boolean predicate truth via `proof-kernel/boolean-differential.ts` (`R3-17`). */
-export function booleanPredicateTruth(raw: string | null): boolean | null {
-  if (raw === null) return null
-  const direct = canonicalPredicateSkeleton(raw) ?? parseStandaloneBooleanPredicate(raw)
-  if (direct) return direct.truth
-  const decoded = decodedText(raw)
-  if (decoded !== raw) {
-    const parsedDecoded =
-      canonicalPredicateSkeleton(decoded) ?? parseStandaloneBooleanPredicate(decoded)
-    if (parsedDecoded) return parsedDecoded.truth
-  }
-  return null
-}
-
 // --- Injection family (SQL/NoSQL/template/command/XXE/traversal) ---
 
 export type InjectionFamily =
@@ -4644,63 +4524,6 @@ export function knownOracleEvent(event: string): boolean {
 
 // --- Universal boundary control (default-deny) ---
 
-/**
- * Authentication/identity claims describe a gate being circumvented. A 2xx from a request that was
- * never gated is not a bypass (e.g. "2FA bypass" on an account that never enabled 2FA), so these
- * claims require a *challenged/denied control* and a variant that crosses that exact boundary.
- */
-const MFA_CLAIM_RE =
-  /\b(?:2fa|mfa|two[- ]?factor|multi[- ]?factor|one[- ]?time[- ]?pass(?:word|code)?|otp|totp|authenticator|step[- ]?up)\b/i
-const AUTH_BOUNDARY_RE =
-  /\b(?:authenticat(?:ion|or)[- ]?(?:bypass|confusion)|auth[- ]?bypass|login[- ]?bypass|session[- ]?fixation|token[- ]?forgery|jwt|sso|single[- ]?sign[- ]?on|oauth[- ]?confusion|confused[- ]?deputy|legacy[- ]?auth)\b/i
-const ACCESS_BOUNDARY_RE =
-  /\b(?:bola|bfla|idor|broken[- ]access[- ]control|access[- ]control|authori[sz]ation|privilege[- ]escalation|tenant[- ]isolation|vertical[- ]access|cross[- ]tenant|insecure[- ]direct[- ]object)\b/i
-
-export interface BoundaryDescriptor {
-  cwe?: string | null
-  vulnClass?: string | null
-  category?: string | null
-  title?: string | null
-  impact?: string | null
-}
-
-/**
- * Classify which boundary a claim must demonstrate. Auth outranks access (a bypass is a bypass).
- * Typed-first: when a positive CWE or typed `vulnClass` is present, free-text `title` and `impact`
- * are ignored so narrative prose cannot reclassify unrelated findings into an auth/access boundary.
- */
-export function classifyBoundaryClaim(parts: BoundaryDescriptor): BoundaryClass {
-  const cwe = (parts.cwe ?? '').trim()
-  const hasTypedCwe = TYPED_CWE_RE.test(cwe)
-  const vulnClass = (parts.vulnClass ?? '').trim().toLowerCase()
-  const hasTypedVulnClass =
-    vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
-  const category = (parts.category ?? '').trim()
-
-  if (hasTypedVulnClass || hasTypedCwe) {
-    if (hasTypedVulnClass) {
-      const fromLabel = resolveBoundaryClassForLabel(vulnClass)
-      if (fromLabel && fromLabel !== 'other') return fromLabel
-    }
-    if (hasTypedCwe) {
-      const fromCwe = resolveBoundaryClassForCwe(cwe)
-      if (fromCwe === 'auth') {
-        return MFA_CLAIM_RE.test(`${category} ${parts.title ?? ''}`) ? 'mfa' : 'auth'
-      }
-      if (MFA_CLAIM_RE.test(category)) return 'mfa'
-      if (fromCwe === 'access') return 'access'
-    }
-    return 'other'
-  }
-
-  // No typed CWE or vulnClass: fall back to title + category (never generic impact boilerplate).
-  const text = `${parts.title ?? ''} ${category}`
-  if (MFA_CLAIM_RE.test(text)) return 'mfa'
-  if (AUTH_BOUNDARY_RE.test(text)) return 'auth'
-  if (ACCESS_BOUNDARY_RE.test(text)) return 'access'
-  return 'other'
-}
-
 /** Collapse path identifiers so a negative/foreign-id control matches the real resource route. */
 export function routeFamily(pathAndQuery: string | null | undefined): string {
   if (!pathAndQuery) return ''
@@ -5337,44 +5160,3 @@ function assessBoundaryForClass(
     evidence: { ...evidence, arm: 'actor_differential' },
   }
 }
-
-// --- v8 Extended Oracle Invariant Families (unified re-exports) ---
-
-export {
-  evaluateV8OracleFamily,
-  evaluateDualTenantAbac,
-  evaluateTemporalRevocation,
-  evaluateEconomicConservation,
-  evaluateCryptographicScopeReplay,
-  evaluateParserCacheDifferential,
-  type V8ImpactCarrier,
-  resolveTenantRole,
-  hasTenantRoleAtLeast,
-} from './v8-oracle-families.ts'
-export type {
-  V8OracleFamily,
-  V8SurfaceKind,
-  CausalBindingKind,
-  SignatureVerifier,
-  HostSignedRecord,
-  V8OracleDecision,
-  DualTenantActor,
-  DualTenantCrossOrgTransferInput,
-  DualTenantCacheBleedInput,
-  DualTenantBatchPartialAuthzInput,
-  DualTenantAbacInput,
-  TemporalRevocationInput,
-  OverRefundInput,
-  BalanceMintingInput,
-  UnderpaidFulfillmentInput,
-  IneligibleDiscountInput,
-  EconomicConservationInput,
-  CryptographicScopeReplayInput,
-  ParserDifferentialInput,
-  CachePrimedDifferentialInput,
-  ParserCacheDifferentialInput,
-  CrossSurfaceHopRole,
-  CrossSurfaceHop,
-  CrossSurfacePivotInput,
-  V8OracleInputMap,
-} from './v8-oracle-families.ts'

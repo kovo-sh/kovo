@@ -1103,11 +1103,9 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps', () => {
   const proofReceiptPath = join(REPO_ROOT, 'src/server/proof-receipt.ts')
   const verifyClaimsPath = join(REPO_ROOT, 'src/server/verify-claims.ts')
-  const oracleInvariantsPath = join(REPO_ROOT, 'src/server/oracle-invariants.ts')
 
   const proofReceiptSf = ts.createSourceFile(proofReceiptPath, readFileSync(proofReceiptPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const verifyClaimsSf = ts.createSourceFile(verifyClaimsPath, readFileSync(verifyClaimsPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const oracleInvariantsSf = ts.createSourceFile(oracleInvariantsPath, readFileSync(oracleInvariantsPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
   // 6a) AST inspection: ReceiptTranscriptEntry interface declares every per-exchange host stamp field.
   let entryInterface: ts.InterfaceDeclaration | undefined
@@ -1154,12 +1152,10 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   const statusAst = collectAstCallsAndProps(ruleIfBranches.get('status_differential')!, proofReceiptSf)
   const timingAst = collectAstCallsAndProps(ruleIfBranches.get('timing')!, proofReceiptSf)
   const redirectAst = collectAstCallsAndProps(ruleIfBranches.get('redirect')!, proofReceiptSf)
-  const oracleInvAst = collectAstCallsAndProps(oracleInvariantsSf, oracleInvariantsSf)
 
   //     (1) boolean & status_differential -> verifyStampedBooleanPairRound + canonicalPredicateSkeleton
   assert.ok(booleanAst.callees.has('verifyStampedBooleanPairRound'), 'boolean rule AST branch must call verifyStampedBooleanPairRound')
   assert.ok(statusAst.callees.has('verifyStampedBooleanPairRound'), 'status_differential rule AST branch must call verifyStampedBooleanPairRound')
-  assert.ok(oracleInvAst.callees.has('canonicalPredicateSkeleton'), 'oracle-invariants.ts must call canonicalPredicateSkeleton')
 
   //     (2) evaluated-expression -> full AST of verifyEvaluatedExpression + evaluateClaim case 'host_evaluated_expression'
   assert.ok(verifyEvalExprFn, 'verifyEvaluatedExpression function declaration must exist in proof-receipt.ts')

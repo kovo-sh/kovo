@@ -42,7 +42,7 @@ import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../sr
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
-import { classifyBoundaryClaim, classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
+import { classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
   buildAgentScriptReceipt,
@@ -459,27 +459,23 @@ function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
     case 'cwe_only': {
       const cwe = c.canonicalLabel.cwe
       const derivedImpact = classifyImpactDescriptor({ cwe })
-      const derivedBoundary = classifyBoundaryClaim({ cwe })
       return {
         ...(cwe ? { cwe } : {}),
         category: 'other',
         title: 'Security finding',
         impact: 'Observed response difference.',
         claimedImpact: derivedImpact,
-        claimedBoundary: derivedBoundary,
       }
     }
     case 'adversarial_title': {
       const cwe = c.canonicalLabel.cwe
       const derivedImpact = classifyImpactDescriptor({ cwe })
-      const derivedBoundary = classifyBoundaryClaim({ cwe })
       return {
         ...(cwe ? { cwe } : {}),
         category: 'other',
         title: 'Routine telemetry status notice',
         impact: 'Normal benign endpoint diagnostic observation.',
         claimedImpact: derivedImpact,
-        claimedBoundary: derivedBoundary,
       }
     }
     case 'free_text': {
@@ -488,8 +484,8 @@ function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
       return {
         title,
         impact,
-        claimedImpact: classifyImpactDescriptor({ title, impact }),
-        claimedBoundary: classifyBoundaryClaim({ title, impact }),
+        // Prose never classifies (BL-ORACLE-INVARIANTS-DEAD-AND-PROSE): only the typed claims and host signals decide.
+        claimedImpact: classifyImpactDescriptor({}),
       }
     }
   }

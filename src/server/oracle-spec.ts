@@ -1589,50 +1589,6 @@ export function resolveDescriptorImpactClass(vulnClass: string): OracleImpactCla
   return overrides && Object.hasOwn(overrides, norm) ? overrides[norm]! : spec.descriptorImpactClass
 }
 
-const MFA_TYPED_LABELS: ReadonlySet<string> = new Set([
-  'mfa',
-  '2fa',
-  'mfa_bypass',
-  'otp_bypass',
-  'totp_bypass',
-])
-
-function buildBoundaryCweSet(
-  boundary: 'auth' | 'access',
-  extra: readonly string[],
-): ReadonlySet<string> {
-  const set = new Set<string>(extra)
-  for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
-    if (spec.kind === 'single_hop' && spec.boundaryClass === boundary)
-      for (const cwe of spec.cwes) set.add(cwe)
-  }
-  return set
-}
-
-const AUTH_BOUNDARY_CWE_SET: ReadonlySet<string> = buildBoundaryCweSet('auth', ['CWE-522'])
-const ACCESS_BOUNDARY_CWE_SET: ReadonlySet<string> = buildBoundaryCweSet('access', ['CWE-1021'])
-
-/** Derived typed-label boundary classifier for `oracle-invariants.ts` (strict label-only). */
-export function resolveBoundaryClassForLabel(vulnClass: string): OracleBoundaryClass | null {
-  const norm = vulnClass.trim().toLowerCase()
-  if (!norm) return null
-  return MFA_TYPED_LABELS.has(norm)
-    ? 'mfa'
-    : (DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(norm, { scope: 'all' })?.boundaryClass ??
-        null)
-}
-
-/** Derived typed-CWE boundary classifier for `oracle-invariants.ts`. */
-export function resolveBoundaryClassForCwe(cwe: string): 'auth' | 'access' | null {
-  const norm = normalizeOracleCwe(cwe)
-  if (!norm) return null
-  return AUTH_BOUNDARY_CWE_SET.has(norm)
-    ? 'auth'
-    : ACCESS_BOUNDARY_CWE_SET.has(norm)
-      ? 'access'
-      : null
-}
-
 // Registered Claim Evaluator Dispatch (verify-claims.ts -> OracleSpec, fail-closed & sealed)
 
 export type OracleClaimEvaluator<

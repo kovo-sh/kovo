@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   IMPACT_CLASS_CWES,
-  classifyBoundaryClaim,
   classifyImpactDescriptor,
   evidenceClassLabel,
   type RoleName,
@@ -31,7 +30,6 @@ import {
   listRegisteredClaimEvaluatorKinds,
   registerOracle,
   registerOracleClaimEvaluator,
-  resolveBoundaryClassForLabel,
   resolveDescriptorImpactClass,
   validateOracleSpec,
   type OracleClaimKind,
@@ -289,7 +287,7 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
   assert.equal(defaultTerminalOracleRegistry.listOracleSpecs().length, DEFAULT_ORACLE_SPEC_REGISTRY.list().length)
 
   // 2b. Every registered OracleSpec label agrees across receiptRuleFor, resolveTerminalContract,
-  //     TERMINAL_CLASS_CONTRACT, classifyBoundaryClaim, and classifyImpactDescriptor.
+  //     TERMINAL_CLASS_CONTRACT, and classifyImpactDescriptor.
   const drifts: string[] = []
   for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
     for (const label of spec.labels) {
@@ -315,10 +313,6 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
             drifts.push(`receiptRuleFor(${label}).impactClass: got ${String(got.impactClass)}, expected ${String(spec.impactClass)}`)
           }
         }
-      }
-      const boundary = classifyBoundaryClaim({ vulnClass: label })
-      if (boundary !== spec.boundaryClass) {
-        drifts.push(`classifyBoundaryClaim(${label}): got ${boundary}, expected ${spec.boundaryClass}`)
       }
       const expectedDescImpact = resolveDescriptorImpactClass(label) ?? 'other'
       const actualDescImpact = classifyImpactDescriptor({ vulnClass: label })
@@ -377,7 +371,8 @@ test('R3-13 labelToOracle(): exact-label-only rejects bare CWE tokens, cross-fam
     assert.equal(receiptRuleFor(bareCwe).rule, 'none', `receiptRuleFor(${bareCwe}) must be 'none'`)
     assert.equal(isSignedUrlMintLabel(bareCwe), false, `isSignedUrlMintLabel(${bareCwe}) must be false`)
     assert.equal(resolveDescriptorImpactClass(bareCwe), null, `resolveDescriptorImpactClass(${bareCwe}) must be null`)
-    assert.equal(resolveBoundaryClassForLabel(bareCwe), null, `resolveBoundaryClassForLabel(${bareCwe}) must be null`)
+    const bareSpec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(bareCwe, { scope: 'all' })
+    assert.equal(bareSpec, null, `resolveByExactLabel(${bareCwe}) must be null`)
     assert.equal(labelToOracle({ label: bareCwe, exactLabelOnly: true }), null, `exactLabelOnly must reject ${bareCwe}`)
   }
 
@@ -676,7 +671,8 @@ test('Cut C5i: oracle-spec.ts enforces Object.hasOwn on descriptor overrides, de
   assert.equal(resolveDescriptorImpactClass('sqli_error'), 'injection')
   for (const protoKey of ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty']) {
     assert.equal(resolveDescriptorImpactClass(protoKey), null, `prototype key ${protoKey} must resolve to null`)
-    assert.equal(resolveBoundaryClassForLabel(protoKey), null, `prototype key ${protoKey} must resolve to null`)
+    const protoSpec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(protoKey, { scope: 'all' })
+    assert.equal(protoSpec, null, `prototype key ${protoKey} must resolve to null`)
     assert.equal(labelToOracle({ label: protoKey, exactLabelOnly: true }), null)
   }
 
