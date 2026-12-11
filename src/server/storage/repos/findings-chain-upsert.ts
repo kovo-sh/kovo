@@ -20,6 +20,7 @@ import {
   type FindingProvenanceOptions,
   type Run,
 } from '../store-session.ts'
+import { rekeyFindingProveArtifact } from './finding-prove-artifacts.ts'
 import { isConfirmedFloorFinding } from './findings-mutations.ts'
 import { isImplicitConfirmedDowngrade } from './findings-upsert.ts'
 import type { FindingsFacadeHost } from './findings-host.ts'
@@ -105,6 +106,13 @@ export function upsertChainFindingWith(
         .from(tables.findings)
         .where(eq(tables.findings.id, finding.id))
         .get()
+      // `findings.id` is a global key: an id owned by another run is never merged, updated or deleted from here.
+      if (byId && byId.runId !== run.id) {
+        throw new InvariantError(
+          'invariant.cross_run_finding_id',
+          `Invariant: finding id ${finding.id} belongs to another run; chain upserts are run-scoped.`,
+        )
+      }
       const dupRow = host.findDuplicateChainFinding(
         run.id,
         run.goalRevision,
@@ -243,8 +251,7 @@ export function upsertChainFindingWith(
         }
         const hasAuthorizedBacking = host.isAuthorizedHostBackingKind(options.backingKind)
         const requireReceiptOnly =
-          !hasAuthorizedBacking &&
-          (options.requireReceiptOrBackingKind === true || host.isScriptHarnessCaller())
+          !hasAuthorizedBacking && options.requireReceiptOrBackingKind === true
         host.assertConfirmationEvidence(run.id, {
           findingId: storedFinding.id,
           replaySpecId: canonicalSpecId,
@@ -278,12 +285,8 @@ export function upsertChainFindingWith(
         storedFinding.verificationTier = 'runtime_confirmed'
       }
 
-      const existingOperatorTriage = targetRow
-        ? (targetRow.finding as TriagedFinding).operatorTriage
-        : undefined
       const persistedFinding = {
-        ...storedFinding,
-        ...(existingOperatorTriage !== undefined ? { operatorTriage: existingOperatorTriage } : {}),
+        ...FindingCodec.withOperatorTriage(storedFinding, targetRow?.finding),
         provenance,
         ...(parentFindingIds?.length ? { parentFindingIds } : {}),
         verificationStatus: verificationClass,
@@ -389,37 +392,7 @@ function writeChainFindingRow(host: FindingsFacadeHost, write: ChainFindingWrite
       parentFindingIds: parentFindingIds?.length ? parentFindingIds : null,
       verificationClass,
     })
-    host.session.client
-      .prepare(`
-          UPDATE findings
-          SET replay_spec_id = ?, source_origins = ?, verification_tier = ?, fingerprint_hash = ?,
-              superseded_by_finding_id = ?, counterevidence = ?, confidence_rationale = ?,
-              severity_change_conditions = ?, code_locations = ?, provenance = ?,
-              parent_finding_ids = ?, verification_class = ?, status = ?, severity = ?,
-              cwe = ?, origin = ?, triage_status = ?, finding = ?
-          WHERE id = ?
-        `)
-      .run(
-        encoded.replay_spec_id ?? null,
-        encoded.source_origins ?? JSON.stringify(cleanOrigins),
-        encoded.verification_tier ?? null,
-        encoded.fingerprint_hash ?? null,
-        encoded.superseded_by_finding_id ?? null,
-        encoded.counterevidence ?? null,
-        encoded.confidence_rationale ?? null,
-        encoded.severity_change_conditions ?? null,
-        encoded.code_locations ?? null,
-        encoded.provenance ?? provenance,
-        encoded.parent_finding_ids ?? null,
-        encoded.verification_class,
-        encoded.status,
-        encoded.severity,
-        encoded.cwe,
-        encoded.origin,
-        encoded.triage_status,
-        encoded.finding,
-        targetRow.id,
-      )
+    FindingCodec.updateRow(host.session.client, run.id, targetRow.id, encoded)
     finalCanonical = encoded.canonical
   } else {
     const encoded = FindingCodec.toRow({
@@ -444,70 +417,31 @@ function writeChainFindingRow(host: FindingsFacadeHost, write: ChainFindingWrite
       verificationClass,
       finding: persistedFinding,
     })
-    host.session.client
-      .prepare(`
-          INSERT INTO findings (
-            id, run_id, asset_id, goal_revision, check_id, case_id, finding_kind,
-            replay_spec_id, provenance, parent_finding_ids, verification_class,
-            source_origins, verification_tier, fingerprint_hash, superseded_by_finding_id,
-            counterevidence, confidence_rationale, severity_change_conditions, code_locations,
-            status, severity, cwe, origin, triage_status, finding
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-      .run(
-        encoded.id,
-        encoded.run_id,
-        encoded.asset_id,
-        encoded.goal_revision,
-        encoded.check_id,
-        encoded.case_id,
-        encoded.finding_kind,
-        encoded.replay_spec_id,
-        encoded.provenance,
-        encoded.parent_finding_ids,
-        encoded.verification_class,
-        encoded.source_origins,
-        encoded.verification_tier,
-        encoded.fingerprint_hash,
-        encoded.superseded_by_finding_id,
-        encoded.counterevidence,
-        encoded.confidence_rationale,
-        encoded.severity_change_conditions,
-        encoded.code_locations,
-        encoded.status,
-        encoded.severity,
-        encoded.cwe,
-        encoded.origin,
-        encoded.triage_status,
-        encoded.finding,
-      )
+    FindingCodec.insertRow(host.session.client, encoded)
     finalCanonical = encoded.canonical
   }
   if (targetRow) {
-    if (finding.id !== targetRow.id) {
+    // Every merged-away id (the incoming finding and the redundant duplicate) repoints its replay specs and
+    // prove artifact onto the canonical row, so a merge never orphans run-scoped proof state.
+    const mergedIds = [finding.id, redundantRow?.id].filter(
+      (id): id is string => id !== undefined && id !== targetRow.id,
+    )
+    for (const mergedId of new Set(mergedIds)) {
       host.session.db
         .update(tables.replaySpecs)
         .set({ findingId: targetRow.id })
         .where(
-          and(eq(tables.replaySpecs.runId, run.id), eq(tables.replaySpecs.findingId, finding.id)),
+          and(eq(tables.replaySpecs.runId, run.id), eq(tables.replaySpecs.findingId, mergedId)),
         )
         .run()
-    }
-    if (redundantRow && redundantRow.id !== targetRow.id) {
-      host.session.db
-        .update(tables.replaySpecs)
-        .set({ findingId: targetRow.id })
-        .where(
-          and(
-            eq(tables.replaySpecs.runId, run.id),
-            eq(tables.replaySpecs.findingId, redundantRow.id),
-          ),
-        )
-        .run()
+      rekeyFindingProveArtifact(host.session.client, run.id, mergedId, targetRow.id)
     }
   }
   if (redundantRow && redundantRow.id !== targetRow?.id) {
-    host.session.db.delete(tables.findings).where(eq(tables.findings.id, redundantRow.id)).run()
+    host.session.db
+      .delete(tables.findings)
+      .where(and(eq(tables.findings.runId, run.id), eq(tables.findings.id, redundantRow.id)))
+      .run()
   }
   return finalCanonical
 }

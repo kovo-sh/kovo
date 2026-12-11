@@ -14,7 +14,6 @@ export interface FindingsFacadeHost {
   readonly findDuplicateChainFinding: FindingsRepository['findDuplicateChainFinding']
   readonly preserveMergedSecondaryReceipts: FindingsRepository['preserveMergedSecondaryReceipts']
   readonly isAuthorizedHostBackingKind: FindingsRepository['isAuthorizedHostBackingKind']
-  readonly isScriptHarnessCaller: FindingsRepository['isScriptHarnessCaller']
   readonly assertConfirmationEvidence: FindingsRepository['assertConfirmationEvidence']
   readonly replaySpecOobBinding: FindingsRepository['replaySpecOobBinding']
   readonly upsertEndpoint: FindingsRepository['upsertEndpoint']

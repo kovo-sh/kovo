@@ -98,17 +98,6 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
     )
   }
 
-  protected isScriptHarnessCaller(stack: string | undefined = new Error().stack): boolean {
-    if (!stack) return false
-    const frames = stack.split('\n').slice(1)
-    for (const frame of frames) {
-      if (/[\\/]src[\\/]server[\\/]store(?:-[a-z]+)?\.ts/.test(frame)) continue
-      if (/[\\/]scripts[\\/][^)]+\.(?:ts|js|mjs|cjs)/.test(frame)) return true
-      if (/[\\/]src[\\/]server[\\/]/.test(frame)) return false
-    }
-    return false
-  }
-
   createReplaySpec(
     run: Run,
     assignment: Assignment,
@@ -137,11 +126,7 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
       const diffVerdict = options.lastVerificationDiff?.verdict
       const hasConfirmingDiff = diffVerdict === 'confirmed' || diffVerdict === 'static_verified'
       if (!hasReceipt && !hasAuthorizedBacking) {
-        if (
-          !hasConfirmingDiff ||
-          options.requireReceiptOrBackingKind === true ||
-          this.isScriptHarnessCaller()
-        ) {
+        if (!hasConfirmingDiff || options.requireReceiptOrBackingKind === true) {
           throw new InvariantError(
             'invariant.unbacked_verified_inline',
             `Invariant: createReplaySpec(verifiedInline=true) requires a verifier-issued ProofReceipt or an authorized host backingKind for finding ${findingId}.`,
@@ -448,26 +433,7 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
           verificationClass: 'open_proof_gap',
           verificationTier: null,
         })
-        this.session.client
-          .prepare(`
-        UPDATE findings
-        SET verification_class = ?, verification_tier = ?,
-            status = ?, severity = ?, cwe = ?, origin = ?, triage_status = ?,
-            finding = ?
-        WHERE run_id = ? AND id = ?
-      `)
-          .run(
-            encoded.verification_class,
-            encoded.verification_tier ?? null,
-            encoded.status,
-            encoded.severity,
-            encoded.cwe,
-            encoded.origin,
-            encoded.triage_status,
-            encoded.finding,
-            runId,
-            findingId,
-          )
+        FindingCodec.updateRow(this.session.client, runId, findingId, encoded)
         this.session.event(
           runId,
           'finding.confirmation_conflict',

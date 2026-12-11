@@ -686,7 +686,6 @@ export class FindingsRepository extends FindingsInventoryRepository {
       findDuplicateChainFinding: (...a) => this.findDuplicateChainFinding(...a),
       preserveMergedSecondaryReceipts: (...a) => this.preserveMergedSecondaryReceipts(...a),
       isAuthorizedHostBackingKind: (...a) => this.isAuthorizedHostBackingKind(...a),
-      isScriptHarnessCaller: (...a) => this.isScriptHarnessCaller(...a),
       assertConfirmationEvidence: (...a) => this.assertConfirmationEvidence(...a),
       replaySpecOobBinding: (...a) => this.replaySpecOobBinding(...a),
       upsertEndpoint: (...a) => this.upsertEndpoint(...a), updateEndpointCoverage: (...a) => this.updateEndpointCoverage(...a),
