@@ -28,9 +28,14 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import {
+  CSRF_CARRIER_GAP,
+  csrfTokenStateOf,
+  isPlainRecord,
+  requestJsonOf,
+} from './prove-csrf-token-carrier.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -131,9 +136,6 @@ function subOracleOf(input: ProofScriptInput): SubOracle | null {
   return null
 }
 
-const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
 /** A settlement param the round's effective args cannot use (reported before the kernel runs). */
 class ProtocolParamError extends Error {}
 
@@ -159,19 +161,6 @@ function pathArg(state: RoundState, key: string): JsonPath {
 const stringParam = (state: RoundState, key: string): string => {
   const raw = paramsOf(state)[key]
   return typeof raw === 'string' ? raw : ''
-}
-
-/**
- * The request body as JSON: the host-parsed JSON, else a decoded `application/x-www-form-urlencoded` body (a field
- * sent more than once keeps every value, in order), else `undefined`.
- */
-function requestJsonOf(ex: RecordedRoundExchange): unknown {
-  if (ex.requestJson !== undefined) return ex.requestJson
-  const body = ex.requestBody
-  return typeof body === 'string' &&
-    requestMediaTypeOf(ex.requestHeaders) === 'application/x-www-form-urlencoded'
-    ? decodeFormBody(body)
-    : undefined
 }
 
 /** The own-property scalar at `path` of a host-parsed request body (`undefined` when absent / non-scalar). */
@@ -228,98 +217,6 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
   }
-}
-
-/** Every string leaf of a JSON value (a structured response body). */
-function stringLeaves(v: unknown, out: Set<string>): Set<string> {
-  if (typeof v === 'string') {
-    if (v.length > 0) out.add(v)
-  } else if (Array.isArray(v)) for (const x of v) stringLeaves(x, out)
-  else if (isPlainRecord(v)) for (const x of Object.values(v)) stringLeaves(x, out)
-  return out
-}
-
-/** Quoted markup attribute values (`name="v"` / `name='v'`): an issued hidden-input / meta token. */
-const MARKUP_ATTRIBUTE_RE = /\s[^\s"'<>/=]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g
-
-/**
- * Host-attested token values before request `at`: ONLY values the target issued in a response recorded BEFORE `at`
- * (JSON string leaves, `Set-Cookie` cookie values, quoted markup attribute values: a hidden input / meta tag), to
- * `persona` only when one is named. Settlement args (`kovo.args` / `kovo.bind`) are LLM-supplied, never attested:
- * otherwise the script could name any control field the "token" carrier. Generic response header values are not
- * tokens and are never attested.
- */
-function attestedTokenValues(
-  state: RoundState,
-  at: RecordedRoundExchange,
-  persona: string | null,
-): Set<string> {
-  const out = new Set<string>()
-  for (const ex of state.exchanges) {
-    if (ex.seq >= at.seq || (persona !== null && ex.actorPersona !== persona)) continue
-    stringLeaves(ex.responseJson, out)
-    for (const [k, v] of Object.entries(ex.responseHeaders)) {
-      if (k.toLowerCase() !== 'set-cookie') continue
-      for (const line of v.split(/\n|,(?=\s*[^;,=\s]+=)/)) {
-        const pair = line.split(';')[0] ?? ''
-        const eq = pair.indexOf('=')
-        if (eq > 0) out.add(pair.slice(eq + 1).trim())
-      }
-    }
-    for (const m of ex.responseBody.matchAll(MARKUP_ATTRIBUTE_RE)) out.add(m[1] ?? m[2] ?? '')
-  }
-  out.delete('')
-  return out
-}
-
-const FRAMING_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer', 'content-type'])
-
-/**
- * Non-credential header / query / top-level body carriers of a request: `Origin` / `Referer` (the cross-origin
- * dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
- */
-function requestCarriers(ex: RecordedRoundExchange): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const [k, v] of Object.entries(ex.requestHeaders)) {
-    const name = k.toLowerCase()
-    if (AUTH_OR_BYPASS_HEADER_RE.test(name) || FRAMING_HEADERS.has(name)) continue
-    out.set(`h:${name}`, v)
-  }
-  for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, v)
-  const json = requestJsonOf(ex)
-  if (isPlainRecord(json))
-    for (const [k, v] of Object.entries(json))
-      out.set(`b:${k}`, typeof v === 'string' ? v : JSON.stringify(v))
-  return out
-}
-
-const CSRF_CARRIER_GAP =
-  "role:'control' must present a host-attested CSRF token: a value the target issued in an earlier recorded " +
-  'response (JSON field, Set-Cookie value, markup attribute); fetch it inside the script, settlement args never attest'
-
-/**
- * CSRF token state of the cross-origin probe, derived ONLY from the token carrier: the control's header / query /
- * top-level body field whose value is a host-attested token (`attestedTokenValues`). The probe is `valid` when any
- * carrier still presents the control's token or another token issued to the probe's persona before it (a rotated
- * token), `missing` when it drops every carrier, else `mismatched`; any other difference from the control is
- * irrelevant. `null` = the control presents no host-attested token (custody gap).
- */
-function csrfTokenStateOf(
-  state: RoundState,
-  control: RecordedRoundExchange,
-  probe: RecordedRoundExchange,
-): 'valid' | 'missing' | 'mismatched' | null {
-  const attested = attestedTokenValues(state, control, null)
-  const token = [...requestCarriers(control)].filter(([, v]) => attested.has(v))
-  if (token.length === 0) return null
-  const got = requestCarriers(probe)
-  const issued = attestedTokenValues(state, probe, probe.actorPersona)
-  const presents = ([k, v]: readonly [string, string]): boolean => {
-    const sent = got.get(k)
-    return sent === v || (sent !== undefined && issued.has(sent))
-  }
-  if (token.some(presents)) return 'valid'
-  return token.every(([k]) => !got.has(k)) ? 'missing' : 'mismatched'
 }
 
 /** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
@@ -409,7 +306,10 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
         first('beforeRead'),
         first('afterRead'),
       ]
-      const tokenState = control && probe ? csrfTokenStateOf(state, control, probe) : undefined
+      const tokenState =
+        control && probe
+          ? csrfTokenStateOf({ state, control, probe, canary, resourceData: [before, after] })
+          : undefined
       if (tokenState === null)
         return { reasonCode: 'missing_protocol_state_custody', gap: CSRF_CARRIER_GAP }
       const probeArm = probe && { ...protocolArmOf(core, probe), csrfToken: tokenState ?? null }

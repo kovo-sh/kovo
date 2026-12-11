@@ -17,6 +17,10 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 type Variant = 'vuln' | 'clean'
 const VICTIM_SID = 'victim-session-4e81b2c09d7a3f65'
 const CSRF_TOKEN = 'issued-token-7d3f9a2c51e8b064'
+/** Ordinary profile data the target echoes in the `/profile` readback (a control may re-save it). */
+const PROFILE_THEME = 'profile-theme-0c41'
+/** Ordinary data from a separate endpoint the round never reads back. */
+const PREFS_THEME = 'prefs-theme-9e27'
 
 const profiles = new Map<Variant, string>()
 /** Tokens the app issued and still accepts (`/csrf-rotate` issues a fresh one per call). */
@@ -50,6 +54,11 @@ function route(
     issued.add(token)
     return sendJson(res, 200, { token })
   }
+  if (path === '/prefs') return sendJson(res, 200, { theme: PREFS_THEME })
+  if (path === '/page') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return void res.end(`<script>var token = "${CSRF_TOKEN}"</script><main data-x='y'></main>`)
+  }
   if (path === '/form') {
     res.writeHead(200, { 'content-type': 'text/html' })
     return void res.end(`<form><input type="hidden" name="_csrf" value="${CSRF_TOKEN}"></form>`)
@@ -57,7 +66,9 @@ function route(
   if (path !== '/profile') return sendJson(res, 404, {})
   if (!authed) return sendJson(res, 401, { error: 'login_required' })
   if (req.method === 'GET')
-    return sendJson(res, 200, { profile: { displayName: profiles.get(variant) ?? 'initial' } })
+    return sendJson(res, 200, {
+      profile: { displayName: profiles.get(variant) ?? 'initial', theme: PROFILE_THEME },
+    })
   const header = req.headers['x-csrf-token']
   const token = typeof header === 'string' ? header : body['_csrf']
   if ((variant === 'clean' || token !== undefined) && !issued.has(String(token)))
@@ -163,6 +174,32 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     assert.equal(dropped.confirmed, true, `token-less form probe: ${brief(dropped)}`)
   })
 
+  it(
+    'a markup token the probe drops never confirms on the clean twin',
+    {
+      todo:
+        'pre-existing transport gap: the broker csrfBind re-injects a jar-learned markup token into the probe hop, so ' +
+        'the wire carries the token the recorded request dropped; needs wire-carrier custody or no csrfBind on probes',
+    },
+    async t => {
+      const prove = await runtimeFor(t)
+      const out = await prove(
+        `
+        const c = kovo.mint('mutationCanary')
+        const url = kovo.args.base + '/profile'
+        const token = /value="([^"]+)"/.exec((await kovo.get('victim', kovo.args.base + '/form')).text)[1]
+        await kovo.post('victim', url, { form: { displayName: 'ctl-name-1', _csrf: token }, role: 'control' })
+        await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+        await kovo.get('victim', url, { role: 'beforeRead' })
+        const headers = { origin: 'https://fixture-d.invalid' }
+        await kovo.post('victim', url, { form: { displayName: c }, headers, role: 'probe' })
+        await kovo.get('victim', url, { role: 'afterRead' })`,
+        'clean',
+      )
+      assert.equal(out.confirmed, false, `clean must never confirm (0 FP): ${brief(out)}`)
+    },
+  )
+
   it('a control whose token is not host-attested names the custody gap instead of guessing a carrier', async t => {
     const prove = await runtimeFor(t)
     const s = `
@@ -213,5 +250,119 @@ describe('csrf_bypass token state is derived only from the attested token carrie
         `${variant}: ${brief(out)}`,
       )
     }
+  })
+
+  it('an echoed profile value re-saved in the canary field is never the carrier (reviewer FP, 0 FP)', async t => {
+    const prove = await runtimeFor(t)
+    // The control re-saves the echoed (target-issued, victim-scoped) displayName and presents the real token from a
+    // hardcoded, unattested header. The probe writes the canary into that field and still sends the valid token: a
+    // value match would label it `mismatched` and confirm on the clean twin. The canary field is excluded and the
+    // header is unattested, so the carrier is a custody gap.
+    const s = `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const echoed = (await kovo.get('victim', url)).json().profile.displayName
+      const ctl = { 'x-csrf-token': '${CSRF_TOKEN}' }
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: echoed }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid', 'x-csrf-token': '${CSRF_TOKEN}' }
+      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    for (const variant of ['clean', 'vuln'] as const) {
+      const out = await prove(s, variant)
+      assert.equal(
+        out.confirmed,
+        false,
+        `${variant}: echoed canary field must not confirm ${brief(out)}`,
+      )
+      assert.match(
+        out.reasonCode ?? '',
+        /missing_protocol_state_custody/,
+        `${variant}: ${brief(out)}`,
+      )
+    }
+  })
+
+  it('a token issued only to another persona or inside an inline script never attests the control', async t => {
+    const prove = await runtimeFor(t)
+    const s = (fetchToken: string) => `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const token = ${fetchToken}
+      await kovo.post('victim', url, { headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      await kovo.post('victim', url, { headers: { origin: 'https://fixture-d.invalid' }, json: { displayName: c }, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    const anonForm = `/value="([^"]+)"/.exec((await kovo.get('anonymous', kovo.args.base + '/form')).text)[1]`
+    const inlineScript = `/token = "([^"]+)"/.exec((await kovo.get('victim', kovo.args.base + '/page')).text)[1]`
+    for (const [label, fetchToken] of [
+      ['other persona', anonForm],
+      ['inline script', inlineScript],
+    ]) {
+      const out = await prove(s(fetchToken), 'vuln')
+      assert.equal(out.confirmed, false, `${label}: ${brief(out)}`)
+      assert.match(
+        out.reasonCode ?? '',
+        /missing_protocol_state_custody/,
+        `${label}: ${brief(out)}`,
+      )
+    }
+  })
+
+  it('a probe that moves the valid token to another carrier is valid, never missing (clean-twin 0 FP)', async t => {
+    const prove = await runtimeFor(t)
+    const s = `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const token = (await kovo.get('victim', kovo.args.base + '/csrf')).json().token
+      await kovo.post('victim', url, { headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid' }
+      await kovo.post('victim', url, { headers, json: { displayName: c, _csrf: token }, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    for (const variant of ['clean', 'vuln'] as const) {
+      const out = await prove(s, variant)
+      assert.equal(
+        out.confirmed,
+        false,
+        `${variant}: moved-token probe must not confirm ${brief(out)}`,
+      )
+      assert.match(out.reasonCode ?? '', /probe_token_not_bypassed/, `${variant}: ${brief(out)}`)
+    }
+  })
+
+  it('reverse FN: an echoed data field beside the real token labels correctly or falls to the custody gap', async t => {
+    const prove = await runtimeFor(t)
+    // The control presents the attested JSON-issued token AND re-saves an echoed data value the probe keeps
+    // unchanged. A value match took both as carriers and labelled the token-less probe `valid` (a false negative).
+    const s = (echo: string) => `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const token = (await kovo.get('victim', kovo.args.base + '/csrf')).json().token
+      const theme = ${echo}
+      await kovo.post('victim', url, { json: { displayName: 'n1', theme, _csrf: token }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid' }
+      await kovo.post('victim', url, { json: { displayName: c, theme }, headers, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    // Echoed from the written resource (visible in its readback): resource data, so `_csrf` is the sole carrier.
+    const readBack = `(await kovo.get('victim', url)).json().profile.theme`
+    const vuln = await prove(s(readBack), 'vuln')
+    assert.equal(
+      vuln.confirmed,
+      true,
+      `resource-data echo labels the dropped token: ${brief(vuln)}`,
+    )
+    const clean = await prove(s(readBack), 'clean')
+    assert.equal(clean.confirmed, false, `clean must never confirm (0 FP): ${brief(clean)}`)
+    // Echoed from data the round never reads back: two attested candidates are ambiguous -> custody gap (lost TP).
+    const unread = `(await kovo.get('victim', kovo.args.base + '/prefs')).json().theme`
+    const gap = await prove(s(unread), 'vuln')
+    assert.equal(gap.confirmed, false, `ambiguous carrier: ${brief(gap)}`)
+    assert.match(gap.reasonCode ?? '', /missing_protocol_state_custody/, brief(gap))
   })
 })
