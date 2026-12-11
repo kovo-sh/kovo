@@ -332,7 +332,7 @@ function aliveSelfIds(
     aSub.length < 2 ||
     !alive.fact.isReadOperation ||
     idFreeRead(alive.fact, alive.fact, ctx.tenant, 'filter') !== 'free' ||
-    requestTokens(alive.fact).has(aSub)
+    requestTokens(alive.fact)?.has(aSub) !== false
   )
     return null
   const own = principalSelfIdentity(alive.fact, ctx.graph.exchanges, custody, excluded)
@@ -363,7 +363,7 @@ function aliveSelfIds(
       extra = sid.kind === 'anchored' ? sid.ids : principalShadow(f, ctx.graph.exchanges, excluded)
     if (!extra) return null
     const fToks = requestTokens(f)
-    for (const id of extra) if (!fToks.has(id)) all.add(id)
+    for (const id of extra) if (!fToks?.has(id)) all.add(id)
   }
   return all
 }
@@ -422,6 +422,7 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
+  if (!toks) return true
   for (const id of self) if (toks.has(id)) return true
   return false
 }
@@ -506,7 +507,7 @@ function idFreeRead(
     allowed = new Set<string>([tenant])
   for (const raw of shared ?? []) {
     const s = normStr(raw)
-    if (s && pfToks.has(s)) allowed.add(s)
+    if (s && pfToks?.has(s)) allowed.add(s)
   }
   if (sib.transport === 'rest') {
     const ts = pathSegs(sib.pathTemplate),
@@ -530,6 +531,7 @@ function idFreeRead(
   const body = scanEntityIds(sib.requestJson, tenant, mode)
   if (body !== 'free') return body
   const sibToks = requestTokens(sib)
+  if (!sibToks) return 'unknown'
   return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid)) ? 'free' : 'bound'
 }
 function sharesNarrowRouter(sib: FactExchange, pf: FactExchange, routeModuleId?: string): boolean {
@@ -686,7 +688,7 @@ function findExistingCollectionTarget(
   for (const id of itemIds) {
     if (id.length < 2 || excluded.has(id) || (want && id !== want)) continue
     if (respIds.size > 0 && !respIds.has(id)) continue
-    const bound = restItemSeg !== null ? restItemSeg === id : pfToks.has(id)
+    const bound = restItemSeg !== null ? restItemSeg === id : !!pfToks?.has(id)
     if (bound && !entityCreatedByAttacker(ctx, id)) return id
   }
   return null
@@ -712,7 +714,7 @@ function validateServerPageGate(
     return no('page_gate_probe_is_read', 'server_page_gate requires non-read probe')
   const aSub = normStr(p.actorSubject),
     tSub = normStr(p.targetSubject)
-  if (aSub.length < 2 || aSub === tSub || requestTokens(ctx.pf).has(aSub)) {
+  if (aSub.length < 2 || aSub === tSub || requestTokens(ctx.pf)?.has(aSub) !== false) {
     return no('page_gate_self_mutation', 'server_page_gate requires non-self attested actorSubject')
   }
   const tx = indexTx(ctx.graph, ctx.transcript),
@@ -886,8 +888,8 @@ function validateDynamicSiblingDenial(
       eid === normStr(ctx.probe.actorPersona) ||
       self.has(eid) ||
       namesSelf(ctx.pf, self) ||
-      !requestTokens(mem.fact).has(eid) ||
-      !requestTokens(ctx.pf).has(eid) ||
+      !requestTokens(mem.fact)?.has(eid) ||
+      !requestTokens(ctx.pf)?.has(eid) ||
       entityCreatedByAttacker(ctx, eid)
     ) {
       return no(
@@ -954,7 +956,7 @@ export const validateDynamicPremise = (
       ? validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
       : validateCausalEscalation()
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
-  requestTokens(f).has(eid) ||
+  !!requestTokens(f)?.has(eid) ||
   f.objectIds.includes(eid) ||
   collectSubjectIds(f.responseJson).has(eid)
 export function verifyDynamicReadback(
@@ -1007,7 +1009,8 @@ export function verifyDynamicReadback(
     return no('non_monotonic_sibling_effect_rank', 'rank-2 probe requires durable delete readback')
   if (p.scope === 'same_owner_entity') {
     const eid = normStr(p.entityId)
-    return bindsEntity(bF, eid) && (delEffect ? requestTokens(aF).has(eid) : bindsEntity(aF, eid))
+    return bindsEntity(bF, eid) &&
+      (delEffect ? !!requestTokens(aF)?.has(eid) : bindsEntity(aF, eid))
       ? OK
       : no('sibling_entity_not_bound_by_probe', 'before/after readback must bind entity E')
   }
@@ -1035,7 +1038,7 @@ export function verifyDynamicReadback(
       existing !== null &&
       bindsEntity(bF, existing) &&
       collectResponsePrimaryIds(bF.responseJson).has(existing) &&
-      requestTokens(aF).has(existing)
+      !!requestTokens(aF)?.has(existing)
     return sameOwnerSession && delBound
       ? OK
       : no(

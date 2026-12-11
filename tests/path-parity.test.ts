@@ -159,6 +159,8 @@ interface ParityCase {
     nowMs?: number
     precomputedScaResults?: ParityScaCorrelationResult[]
     repoFiles?: Record<string, string>
+    /** Pointer-only field overrides keyed by corpus exchange id (fields the recorded exchange does not carry). */
+    pointerOverrides?: Record<string, Record<string, unknown>>
   }
   /** Substring the agentScriptReceipt rejection reason must contain (pins the specific soundness gate). */
   agentScriptExpectedReason?: string
@@ -1606,6 +1608,9 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         request: req, exchanges: custody, inScopeOrigins: [origin], nowMs: ms.nowMs ?? Date.now(),
         ...(ms.precomputedScaResults ? { precomputedScaResults: ms.precomputedScaResults } : {}),
         ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
+        ...(ms.pointerOverrides
+          ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
+          : {}),
       })
       return { verified: v.confirmed, rejectedBy: v.rejectedBy ?? null, reason: v.reason }
     } finally {

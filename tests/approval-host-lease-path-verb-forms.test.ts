@@ -4,7 +4,10 @@
  * glued single-case segments, inflected forms, and ABBR+Pascal splits fail closed; benign paths stay lease-eligible.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import ts from 'typescript'
 import {
   evaluateClientApprovalLeaseEligibility,
   hasDestructiveActionToken,
@@ -142,5 +145,35 @@ describe('approval/admission verb classifiers share one predicate', () => {
         'src/server/approval-pattern.ts',
       ),
     )
+    assert.ok(
+      valueTargets('src/server/core/scope/policy-request-guards.ts').includes(
+        'src/domain/approval.ts',
+      ),
+      'readOnlyPrivileged side-effect GET guard must judge verbs via the domain predicate',
+    )
+  })
+
+  test('no private destructive-verb list anywhere in src/server', () => {
+    const files = execFileSync('git', ['ls-files', 'src/server/**/*.ts'], { encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+    const offenders: string[] = []
+    for (const file of files) {
+      const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      const visit = (node: ts.Node): void => {
+        if (ts.isArrayLiteralExpression(node)) {
+          const strings = node.elements.filter(ts.isStringLiteralLike).map(e => e.text)
+          const verbs = strings.filter(s => /^[a-z]+$/.test(s) && hasDestructiveActionToken(s))
+          // A verb list: >= 3 destructive verbs making up at least half the literal's strings.
+          if (verbs.length >= 3 && verbs.length * 2 >= strings.length) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart()).line + 1
+            offenders.push(`${file}:${line} [${verbs.join(', ')}]`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    assert.deepEqual(offenders, [], 'use hasDestructiveActionToken (src/domain/approval.ts)')
   })
 })

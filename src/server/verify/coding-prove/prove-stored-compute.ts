@@ -11,8 +11,9 @@
  * `read` receives whatever `store` returned, so overwrite routes (fixed render URL) and id-allocating routes
  * (`POST /items` -> `{ id }` -> `GET /items/:id`) both work. Every request is the script's own `kovo.http` call
  * through the round's normal egress ledger; the helper only role-tags the render requests `afterRead` (via an async
- * phase scope the sandbox `kovo.http` reads) so the stored settlement finds them, and fails closed when a callback
- * did not produce its exchange. Settlement and the untouched `compute_expr` kernel stay the sole adjudicators.
+ * exchange scope the sandbox `kovo.http` reads) so the stored settlement finds them, and fails closed when a callback
+ * did not produce its exchange. A `read` may await one `kovo.settle` series (a deferred write's convergence poll).
+ * Settlement and the untouched `compute_expr` kernel stay the sole adjudicators.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -26,19 +27,67 @@ const STORED_COMPUTE_USAGE =
 
 /** The settlement role every render request of the helper carries (the stored settlement's readback tag). */
 const RENDER_ROLE = 'afterRead'
+const STORE_SCOPE = { role: null, seriesRead: false } as const
+const RENDER_SCOPE = { role: RENDER_ROLE, seriesRead: false } as const
 
-/** One helper phase: the role override its `kovo.http` calls carry and the exchanges they recorded. */
-interface StoredComputePhase {
-  /** Forced role tag (`afterRead` for renders); `null` leaves the script's own `role` option untouched. */
+/**
+ * One exchange-recording scope (a `kovo.storedCompute` phase, one `kovo.settle` read): the role override its
+ * `kovo.http` calls carry, the exchanges they recorded, and its request `units` (a plain exchange, or one whole
+ * `kovo.settle` series, counts once). Scopes nest (a `kovo.settle` inside a `read` callback): an exchange is recorded
+ * on every enclosing scope and carries the innermost forced role.
+ */
+interface ExchangeScope {
+  /** Forced role tag (`afterRead` for renders); `null` defers to the enclosing scope (else the script's own `role`). */
   readonly role: string | null
+  /** One read of a `kovo.settle` series: enclosing scopes count the series once, never its reads. */
+  readonly seriesRead: boolean
   readonly recorded: RecordedProveExchange[]
+  units: number
+  readonly parent: ExchangeScope | null
 }
 
-const phaseScope = new AsyncLocalStorage<StoredComputePhase>()
+const exchangeScope = new AsyncLocalStorage<ExchangeScope>()
 
-/** The active helper phase of the calling async context (`null` outside `kovo.storedCompute` callbacks). */
-export function activeStoredComputePhase(): StoredComputePhase | null {
-  return phaseScope.getStore() ?? null
+/** The role tag the innermost role-forcing scope of the calling async context imposes (`null`: none). */
+export function scopedExchangeRole(): string | null {
+  for (let s = exchangeScope.getStore() ?? null; s !== null; s = s.parent) {
+    if (s.role !== null) return s.role
+  }
+  return null
+}
+
+/** Count one request unit on every enclosing scope up to (and including) the innermost series read. */
+function countScopedUnit(): void {
+  for (let s = exchangeScope.getStore() ?? null; s !== null; s = s.parent) {
+    s.units += 1
+    if (s.seriesRead) return
+  }
+}
+
+/** Record one sandbox `kovo.http` exchange on every enclosing scope of the calling async context. */
+export function recordScopedExchange(recorded: RecordedProveExchange): void {
+  for (let s = exchangeScope.getStore() ?? null; s !== null; s = s.parent) s.recorded.push(recorded)
+  countScopedUnit()
+}
+
+/** A `kovo.settle` series starts: every enclosing scope counts the whole series as ONE request unit. */
+export function beginScopedSeries(): void {
+  countScopedUnit()
+}
+
+/** Run `fn` as one recording scope: its `kovo.http` calls carry `role` (when set) and are recorded on the scope. */
+export async function runExchangeScope(
+  opts: { readonly role: string | null; readonly seriesRead: boolean },
+  fn: () => unknown,
+): Promise<{
+  readonly value: unknown
+  readonly recorded: readonly RecordedProveExchange[]
+  readonly units: number
+}> {
+  const parent = exchangeScope.getStore() ?? null
+  const scope: ExchangeScope = { ...opts, recorded: [], units: 0, parent }
+  const value: unknown = await exchangeScope.run(scope, fn)
+  return { value, recorded: scope.recorded, units: scope.units }
 }
 
 /** Host wiring of the helper: the round gate, the round's math-challenge mint and the run counter sink. */
@@ -101,19 +150,9 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'mode',
 ])
 
-/** Run `fn` as one helper phase: its `kovo.http` calls carry `role` (when set) and are recorded on the phase. */
-async function runPhase(
-  role: string | null,
-  fn: () => unknown,
-): Promise<{ readonly value: unknown; readonly recorded: readonly RecordedProveExchange[] }> {
-  const phase: StoredComputePhase = { role, recorded: [] }
-  const value: unknown = await phaseScope.run(phase, fn)
-  return { value, recorded: phase.recorded }
-}
-
 /** A store phase: its requests must carry the host-minted `handle` and never be tagged as a render. */
 async function storePhase(store: Callback, handle: string): Promise<unknown> {
-  const { value, recorded } = await runPhase(null, () => store(handle))
+  const { value, recorded } = await runExchangeScope(STORE_SCOPE, () => store(handle))
   if (!recorded.some(e => e.usedHandles.includes(handle))) {
     throw new ProveSandboxApiMisuseError(
       'kovo.storedCompute: store(value) must await a kovo.http request that sends value',
@@ -130,16 +169,19 @@ async function storePhase(store: Callback, handle: string): Promise<unknown> {
 }
 
 /**
- * A render phase (every request tagged `afterRead`). `read` must await exactly one request: the stored settlement
- * pairs each store with the FIRST later render. `baselineRead` may prepare state first (the settlement takes the
- * LAST render before the benign store as the baseline).
+ * A render phase (every request tagged `afterRead`). `read` must await exactly one request unit: one request, or one
+ * `kovo.settle` series over a deferred (background-worker) write, whose every read is recorded. The stored settlement
+ * pairs each store with the FIRST later render; `baselineRead` may prepare state first (the settlement takes the LAST
+ * render before the benign store as the baseline).
  */
 async function renderPhase(name: 'read' | 'baselineRead', fn: () => unknown): Promise<unknown> {
-  const { value, recorded } = await runPhase(RENDER_ROLE, fn)
-  if (name === 'read' ? recorded.length !== 1 : recorded.length === 0) {
+  const { value, recorded, units } = await runExchangeScope(RENDER_SCOPE, fn)
+  if (name === 'read' ? units !== 1 : recorded.length === 0) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.storedCompute: ${name} must await ${name === 'read' ? 'exactly one' : 'at least one'} kovo.http ` +
-        `render request (recorded ${recorded.length})`,
+      `kovo.storedCompute: ${name} must await ` +
+        (name === 'read'
+          ? `exactly one kovo.http render request or one kovo.settle series (recorded ${units})`
+          : `at least one kovo.http render request (recorded ${recorded.length})`),
       STORED_COMPUTE_USAGE,
     )
   }

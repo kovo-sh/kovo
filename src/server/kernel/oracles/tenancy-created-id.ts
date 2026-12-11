@@ -7,7 +7,9 @@
  *   - candidates are ROOT scalars keyed `id|uid|uuid` or `<collection>` + `id|uid|uuid` (segment or singular), so
  *     parent foreign keys and bearer-style `key` fields never qualify;
  *   - a candidate must be an unambiguous probe segment directly after the created collection segment (never a
- *     numeric coincidence with a parent/other-collection segment), and exactly one distinct value may remain.
+ *     numeric coincidence with a parent/other-collection segment), and exactly one distinct value may remain;
+ *   - C54 M3: an empty / non-JSON body falls back to the single `Location`-named child id (`tenancy-location-id.ts`:
+ *     non-reflected by the create request, first appearance in the transcript); JSON bodies never consult `Location`.
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -21,7 +23,8 @@ import {
   requestContainsLiteral,
   type OracleExchangeLike,
 } from './tenancy-visibility.ts'
-import { responseLeaf, subtreeContainsCanary } from './tenancy-context-swap.ts'
+import { objectBoundCanary, responseLeaf, subtreeContainsCanary } from './tenancy-context-swap.ts'
+import { extractServerMintedLocationId } from './tenancy-location-id.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
 const ID_SUFFIXES: readonly string[] = ['id', 'uid', 'uuid']
@@ -46,12 +49,50 @@ function createdIdKeys(last: string | undefined): ReadonlySet<string> | null {
   ])
 }
 
-/** The single created-object id of a non-echoing victim create that the probe addresses by exact path segment, else null. */
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v)
+/** Empty / non-JSON create body: the only create whose id may come from `Location` (any parsed JSON stays on root keys). */
+function isNonJsonCreate(f: FactExchange): boolean {
+  const leaf = responseLeaf(f)
+  return leaf === undefined || leaf === null
+}
+/**
+ * Server-minted id candidates of a non-echoing create: root id-keyed scalars of a 2xx plain-object JSON body, or, ONLY for an
+ * empty / non-JSON body that does not echo the canary, the single `Location`-named child id (`extractServerMintedLocationId`).
+ */
+function createdIdCandidates(
+  anchorFact: FactExchange,
+  keys: ReadonlySet<string>,
+  victimCanary: string,
+  priorExchanges: readonly FactExchange[],
+): string[] {
+  if (isNonJsonCreate(anchorFact)) {
+    if ((anchorFact.responseBody ?? '').includes(victimCanary)) return []
+    const id = extractServerMintedLocationId(anchorFact, priorExchanges)
+    return id === null ? [] : [id]
+  }
+  const root = stripErrorSubtrees(responseLeaf(anchorFact))
+  if (!isHttp2xx(anchorFact.status) || !isRec(root) || subtreeContainsCanary(root, victimCanary))
+    return []
+  const out: string[] = []
+  for (const [k, v] of Object.entries(root)) {
+    if (!keys.has(normKey(k))) continue
+    if (typeof v === 'string') out.push(v)
+    else if (typeof v === 'number' && Number.isSafeInteger(v)) out.push(String(v))
+  }
+  return out
+}
+
+/**
+ * The single created-object id of a non-echoing victim create that the probe addresses by exact path segment, else null.
+ * `priorExchanges` (e.g. the whole graph) feeds the `Location` path's first-appearance custody veto.
+ */
 export function createdObjectIdForProbe(
   anchorFact: FactExchange,
   probe: OracleExchangeLike,
   probeFact: FactExchange,
   victimCanary: string,
+  priorExchanges: readonly FactExchange[],
 ): string | null {
   if (
     anchorFact.isReadOperation ||
@@ -59,34 +100,14 @@ export function createdObjectIdForProbe(
     anchorFact.hasTypedDenialError
   )
     return null
-  if (
-    !isHttp2xx(anchorFact.status) ||
-    !requestContainsLiteral(anchorFact, victimCanary) ||
-    ambiguousTarget(probe.path)
-  )
-    return null
-  const root = stripErrorSubtrees(responseLeaf(anchorFact))
-  if (
-    !root ||
-    typeof root !== 'object' ||
-    Array.isArray(root) ||
-    subtreeContainsCanary(root, victimCanary)
-  )
-    return null
+  if (!requestContainsLiteral(anchorFact, victimCanary) || ambiguousTarget(probe.path)) return null
   const last = pathSegments(anchorFact.pathTemplate).at(-1),
     keys = createdIdKeys(last)
   if (!keys) return null
   const stem = collStem(last!),
     segs = pathSegments(probe.path)
   const bound = new Set<string>()
-  for (const [k, v] of Object.entries(root as Record<string, unknown>)) {
-    if (!keys.has(normKey(k))) continue
-    const id =
-      typeof v === 'string'
-        ? v
-        : typeof v === 'number' && Number.isSafeInteger(v)
-          ? String(v)
-          : null
+  for (const id of createdIdCandidates(anchorFact, keys, victimCanary, priorExchanges)) {
     if (!id || PUBLIC_TENANTS.has(id.toLowerCase()) || !segs.includes(id)) continue
     if (targetsExactObject(probe, id, probeFact, true)) bound.add(id)
   }
@@ -97,8 +118,6 @@ export function createdObjectIdForProbe(
     : null
 }
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
 /** Array-free JSON object whose id-keyed scalars (any depth) all equal `id`; fail-closed past depth 8. */
 const sameIdTree = (
   n: Record<string, unknown>,
@@ -158,7 +177,10 @@ export function createdParentSubresourceId(
     )
   )
     return null
-  const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary)
+  // A Location-named id is never tied to a record here (`sameIdTree` passes id-free readbacks): fail closed.
+  const id = isNonJsonCreate(mf)
+    ? null
+    : createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges)
   const segs = pathSegments(p.path),
     tpl = pathSegments(pf.pathTemplate),
     i = id ? segs.indexOf(id) : -1
@@ -230,11 +252,19 @@ export function createdObjectBinding(
   const mf = graph.exchangesById.get(mintKey),
     pf = graph.exchangesById.get(oracleFactId(p))
   if (!mf || !pf) return null
+  // C54 review: a fresh static view segment (`Location: /posts/recent`) passes every Location veto, so every record tied to a
+  // Location-named id (read probe, write/delete before-read, write after-read) must own it with the canary ON that record
+  // (`objectBoundCanary`: never in an array element or embedded foreign-id record, e.g. a feed `{id: "trending", posts: [...]}`).
+  const viaLocation = isNonJsonCreate(mf)
+  const holds = (f: FactExchange, id: string, canary: string): boolean =>
+    createdRecordHolds(mf, f, id, canary) &&
+    (!viaLocation || objectBoundCanary(stripErrorSubtrees(responseLeaf(f)), id, canary))
   const bound = (id: string | null): CreatedObjectBinding | null =>
-    id === null
-      ? null
-      : { id, holds: (f, fid, canary) => fid === id && createdRecordHolds(mf, f, id, canary) }
-  if (w.mode === 'read') return bound(createdObjectIdForProbe(mf, p, pf, w.victimCanary))
+    id === null ? null : { id, holds: (f, fid, canary) => fid === id && holds(f, id, canary) }
+  if (w.mode === 'read') {
+    const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges)
+    return bound(id !== null && viaLocation && !holds(pf, id, w.victimCanary) ? null : id)
+  }
   const bf = b && graph.exchangesById.get(oracleFactId(b))
   if (
     (w.mode !== 'write' && w.mode !== 'delete') ||
@@ -249,13 +279,13 @@ export function createdObjectBinding(
     [b, p].some(x => Object.keys(x.query ?? {}).length > 0)
   )
     return null
-  const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary),
+  const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges),
     segs = pathSegments(p.path)
   return bound(
     id &&
       segs.indexOf(id) === segs.length - 1 &&
       targetsExactObject(b, id, bf, true) &&
-      createdRecordHolds(mf, bf, id, w.victimCanary)
+      holds(bf, id, w.victimCanary)
       ? id
       : null,
   )

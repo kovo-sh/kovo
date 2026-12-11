@@ -182,7 +182,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
-  --model neon|neon-xhigh|carbon  AgY/Gemini backend (scripts/lib/dispatch-agy.mts; LOCAL only): gemini-4-neon high|xhigh,
+  --model neon[-xhigh|-medium|-low]|carbon  AgY/Gemini (scripts/lib/dispatch-agy.mts; LOCAL only): gemini-4-neon high|xhigh|medium|low,
                          gemini-4-carbon high (or a gemini-* id); research/ops need --allow-gemini-research|ops (DAG allowGemini*);
                          implement needs failed sol-fast + sol-6 codexAttempts in an exit-42 .kovo-handoff.json, or a Neon
                          agent-docs-only DAG lease + --allow-gemini-implement (scripts/lib/dispatch-agy.mts); never --mode review.
@@ -1202,7 +1202,8 @@ export async function runJobDoneWithResume(argv, deps = {}) {
     if (job?.resume) syncResumeWorktree(job.stream, job.resume, { git: deps.git, say: (l) => stderr.write(`${l}\n`) })
   }
   const runKernelReview = (job, gateDeps) =>
-    checkAgentDocsDispatch(job, gateDeps) ?? runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
+    checkAgentDocsDispatch(job, { ...gateDeps, isDocsAuthor: isGeminiAgentDocsAuthor }) ??
+    runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
   const salvage = external ? { salvageHandoff: externalSalvageSkip } : {} // guardian tsc + sim-gate never verify it
   return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...salvage, ...deps })
 }
@@ -1241,7 +1242,7 @@ async function executePlan(plan, opts, deps) {
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...(plan.external ? EXTERNAL_JOB_GATES : kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge))),
-        mergePriority: j.mergePriority ?? null,
+        mergePriority: j.mergePriority ?? null, model: j.model, // checkAgentDocsDispatch: Neon agent-docs authors pass
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
     ]),

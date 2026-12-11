@@ -10,8 +10,9 @@ import {
   cweFamilyFromTaxonomy,
   type TaxonomyCategory,
 } from '../../../vuln-taxonomy.ts'
-import { computeFindingFingerprint, normalizeCwe } from '../../core/dedup/finding-fingerprint.ts'
+import { normalizeCwe } from '../../core/dedup/finding-fingerprint.ts'
 import { alignClaimClass } from '../../oracle-invariants.ts'
+import type { ProtocolRequestInput } from '../../protocol/operation-ir.ts'
 import { evaluateProofPromotion } from '../../oracle-spec.ts'
 import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -19,6 +20,7 @@ import type { verifyReplaySpec } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { Run } from '../../store.ts'
 import { calibratedConfirmedSeverity, confirmedCvssOf } from '../confirmed-finding-copy.ts'
+import { confirmedFindingFingerprint, resolveConfirmedOpId } from '../confirmed-finding-identity.ts'
 
 function alignFindingForEvidence(
   finding: Finding,
@@ -170,6 +172,63 @@ function extractSpecEndpointAndMethod(
   return { endpoint: null, method: null }
 }
 
+type SpecStepRequest = Extract<
+  DeclarativeReplaySpec,
+  { kind: 'http_chain' }
+>['steps'][number]['request']
+
+/** Typed step requests of a spec, probe-role first (the confirmed request), then the remaining steps. */
+function specStepRequests(spec: DeclarativeReplaySpec): readonly SpecStepRequest[] {
+  if (spec.kind === 'http_chain') {
+    const probes = spec.steps.filter(s => s.role === 'probe')
+    return [...probes, ...spec.steps.filter(s => s.role !== 'probe')].map(s => s.request)
+  }
+  if (spec.kind === 'rce_proof') return [spec.probeStep.request, spec.controlStep.request]
+  return []
+}
+
+/**
+ * Requests that hit the bound endpoint, for the shared protocol decoder: the matching spec step (as authored), then
+ * the matching replayed wire exchange (its scrubbed body; clipped bodies never decode, they fail to the REST key).
+ */
+function confirmedRequestsFor(
+  spec: DeclarativeReplaySpec,
+  replay: Pick<ReplayVerificationResult, 'exchanges'>,
+  endpoint: string,
+  method: string | null,
+): ProtocolRequestInput[] {
+  const hits = (m: string, path: string): boolean =>
+    path === endpoint && (method === null || m.toUpperCase() === method)
+  const step = specStepRequests(spec).find(r => hits(r.method, r.pathAndQuery))
+  const exchange = replay.exchanges.findLast(
+    e => hits(e.method, e.pathAndQuery) && e.reqBody != null && !e.reqBody.truncated,
+  )
+  return [
+    ...(step
+      ? [
+          {
+            origin: step.origin,
+            method: step.method,
+            path: step.pathAndQuery,
+            headers: step.headers,
+            body: step.jsonBody !== undefined ? step.jsonBody : step.textBody,
+          },
+        ]
+      : []),
+    ...(exchange?.reqBody
+      ? [
+          {
+            origin: exchange.origin,
+            method: exchange.method,
+            path: exchange.pathAndQuery,
+            headers: exchange.reqHeaders,
+            body: exchange.reqBody.text,
+          },
+        ]
+      : []),
+  ]
+}
+
 /**
  * R2-H-14 / H-18 / R3-11: Canonical CWE + accepted CWE family for a verified ProofReceipt
  * `vulnClass`, derived directly from `src/vuln-taxonomy.ts`. Confirmed finding CWE/category must
@@ -241,6 +300,12 @@ export function bindConfirmedFindingIdentity(
   }
   const boundTitle = redact(spec.title, secretsList).slice(0, 200) || aligned.title
   const { endpoint, method } = extractSpecEndpointAndMethod(spec, replay)
+  const opId = endpoint
+    ? resolveConfirmedOpId({
+        endpoint,
+        requests: confirmedRequestsFor(spec, replay, endpoint, method),
+      })
+    : ''
   // C27: replay confirmations persist outside `FindingSink`, so they bind the SAME deterministic CVSS v3.1 calibration
   // (verified receipt class, else the evidence / bound class); an unmapped class keeps the existing band uncalibrated.
   const cvss = confirmedCvssOf({
@@ -251,13 +316,15 @@ export function bindConfirmedFindingIdentity(
       : {}),
     hostCustody: false,
   })
-  const computedFp = endpoint
-    ? computeFindingFingerprint({
+  // One identity with `FindingSink`: the decoded protocol opId keys multiplexed operations sharing one URL.
+  const fingerprintHash = endpoint
+    ? confirmedFindingFingerprint({
         origin: boundOrigin,
-        ...(boundCwe !== undefined ? { cwe: boundCwe } : {}),
+        cwe: boundCwe,
         category: boundCategory,
         endpoint,
         method,
+        opId,
       })
     : null
   return {
@@ -270,7 +337,7 @@ export function bindConfirmedFindingIdentity(
       ? { cvssScore: cvss.score, cvssVector: cvss.vector, cvssComponents: cvss.components }
       : {}),
     title: boundTitle,
-    ...(computedFp ? { fingerprintHash: computedFp.hash } : {}),
+    ...(fingerprintHash ? { fingerprintHash } : {}),
   }
 }
 

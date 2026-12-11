@@ -342,32 +342,69 @@ function blindWebhookDiagnostic(imdsAvailable: boolean): string {
 }
 
 /**
- * `oob_no_hit` (0 broker callbacks): the round's live callback bases as host facts — the secret-free origin of each
- * live mint's substituted URL (the broker's effective callback base; token + path stripped), flagged when host-loopback
- * (a containerized / remote target cannot route to it) — plus `carrier: 'imds'` only when this broker can mint it.
+ * `oob_no_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
+ *
+ *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx:
+ *     the target refused the request carrying the live URL, so the silence may be input rejection (e.g. URL / scheme
+ *     validation) before any outbound fetch, not a fetch that never happened.
+ *   - The live callback bases: the secret-free origin of each live mint's substituted URL (the broker's effective
+ *     callback base; token + path stripped), flagged when host-loopback, plus `loopbackFallback=true` when that loopback
+ *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
+ *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
+ *   - `carrier: 'imds'` only when this broker can mint it.
  */
 function noHitCallbackBaseDiagnostic(
   live: readonly ProveOobMint[],
   imdsAvailable: boolean,
+  probe: Readonly<HostExchangeFact> | undefined,
 ): string {
   const origins = [
     ...new Set(live.flatMap(m => (URL.canParse(m.value) ? [new URL(m.value).origin] : []))),
   ]
   const loopback = origins.filter(o => isLoopbackLiteral(new URL(o).hostname))
+  const probeHost = probe && URL.canParse(probe.origin) ? new URL(probe.origin).hostname : null
+  const fallback = loopback.length > 0 && probeHost !== null && !isLoopbackLiteral(probeHost)
   const baseFact =
     `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
     (loopback.length > 0
       ? ` (${loopback.join(', ')} is host-loopback: a containerized or remote target cannot reach it).`
-      : '.')
+      : '.') +
+    (fallback
+      ? ` loopbackFallback=true: the probe's target origin ${probe?.origin} is not loopback, so this broker has no ` +
+        'routable callback base for it; configure KOVO_CANARY_PUBLIC_URL to a base the target can reach.'
+      : '')
+  const facts = `${probeRejectionFact(live, probe)}${baseFact}`
   if (!imdsAvailable)
     return (
-      `${baseFact} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
+      `${facts} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
       'unavailable: confirm the target fetches at all (e.g. a readback the target echoes) before re-running.'
     )
   return live.some(m => m.carrier === 'imds')
-    ? `${baseFact} The round's carrier: 'imds' canary also drew no callback.`
-    : `${baseFact} This broker has an isolated internal metadata base: re-run the probe with ` +
+    ? `${facts} The round's carrier: 'imds' canary also drew no callback.`
+    : `${facts} This broker has an isolated internal metadata base: re-run the probe with ` +
         "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B)."
+}
+
+/** The 4xx probe-rejection fact (`''` unless the kernel's probe exchange drew a 4xx), naming the carried URL scheme. */
+function probeRejectionFact(
+  live: readonly ProveOobMint[],
+  probe: Readonly<HostExchangeFact> | undefined,
+): string {
+  if (!probe || probe.status === null || probe.status < 400 || probe.status > 499) return ''
+  const carried = carriedMints(live, probe)
+  const schemes = [
+    ...new Set(
+      (carried.length > 0 ? carried : live).flatMap(m =>
+        URL.canParse(m.value) ? [new URL(m.value).protocol.replace(/:$/, '')] : [],
+      ),
+    ),
+  ]
+  return (
+    `probeRejectedHttpStatus=${probe.status}, mintedCarrierScheme=${schemes.join('|') || 'unknown'}: the target ` +
+    `answered the probe request itself with HTTP ${probe.status} and the broker saw 0 callbacks, so it may have ` +
+    'rejected the input (e.g. URL / scheme validation) before any outbound fetch. Retrying the same carrier will not ' +
+    'help: read the handler for the accepted URL shape before re-running. '
+  )
 }
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
@@ -560,7 +597,11 @@ export async function attestRoundOobCustody(args: {
             : verdict.reasonCode === 'oob_external_blind_webhook_only'
               ? blindWebhookDiagnostic(port.imdsAvailable)
               : reasonCode === 'oob_no_hit'
-                ? noHitCallbackBaseDiagnostic(live, port.imdsAvailable)
+                ? noHitCallbackBaseDiagnostic(
+                    live,
+                    port.imdsAvailable,
+                    facts.find(f => f.exchangeId === probe.exchangeId),
+                  )
                 : ''
     return {
       kind: 'rejected',

@@ -10,6 +10,7 @@ const NEON_AUTHORS = new Set([
   'gemini-4-neon-high',
   'gemini-4-neon-xhigh',
   'gemini-4-neon-medium',
+  'gemini-4-neon-low',
 ])
 const AGENT_DOCS_NEON_ONLY =
   'AGENT_DOCS_NEON_ONLY: AGENTS.md, CLAUDE.md, and .agents/** may only be edited by Gemini Neon ' +
@@ -115,11 +116,20 @@ function commitChanges(
   })
 }
 
-/** Claude and Codex implement jobs have no Neon trailer or branch exemption. */
+/**
+ * Claude and Codex implement jobs have no Neon trailer or branch exemption; a job whose `model` is a Neon agent-docs
+ * author (`isDocsAuthor(job.model)`, e.g. dispatch-agy isGeminiAgentDocsAuthor) passes.
+ */
 export function checkAgentDocsDispatch(
-  job: { stream: string; branch: string; baseSha?: string },
-  { repoRoot, say }: { repoRoot: string; say: (line: string) => void },
+  job: { stream: string; branch: string; baseSha?: string; model: string },
+  {
+    repoRoot,
+    say,
+    isDocsAuthor,
+  }: { repoRoot: string; say: (line: string) => void; isDocsAuthor: (model: string) => boolean },
 ): { ok: false; detail: string } | undefined {
+  // A ctx missing `model` (or a non-string) never matches a Neon author: fail closed.
+  if (typeof job.model === 'string' && isDocsAuthor(job.model)) return
   const base = job.baseSha ?? 'main'
   let detail: string
   try {

@@ -151,6 +151,7 @@ function driver(stats: DriverStats): BrowserHandle {
                 callbackCount: 1,
                 rejectedAttempts: 0,
                 attestedSinks: [],
+                sinkTagsOmitted: 0,
                 frameOrigin: req.origin,
                 attestedAt: 1,
               },

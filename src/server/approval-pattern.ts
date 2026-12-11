@@ -246,23 +246,42 @@ const LEASE_HIGH_RISK_BODY_KEYS = new Set([
   'webhookurl', 'webhook_url',
 ])
 
-function leaseBodyKeyVisitor(rawKey: string, rawVal: unknown): string | null {
+/** One key/value visitor for every request carrier; structured keys (`order[action]`, `user.role`) judge each segment. */
+function leaseCarrierKeyVisitor(rawKey: string, rawVal: unknown): string | null {
   const keyNorm = rawKey.trim().toLowerCase()
-  if (LEASE_HIGH_RISK_BODY_KEYS.has(keyNorm)) return `high-risk body key "${keyNorm}"`
-  if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(keyNorm) && typeof rawVal === 'string') {
-    if (hasDestructiveActionToken(rawVal)) {
-      return `destructive action value under "${keyNorm}"`
+  for (const key of new Set([keyNorm, ...keyNorm.split(/[[\].]+/).filter(Boolean)])) {
+    if (LEASE_HIGH_RISK_BODY_KEYS.has(key)) return `high-risk key "${key}"`
+    if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(key) && typeof rawVal === 'string' && hasDestructiveActionToken(rawVal)) {
+      return `destructive action value under "${key}"`
     }
   }
   return null
 }
 
-/** Durable-lease body classification (R2 L01 P0-1): only `safe` is lease-eligible. */
-function scanLeaseBodyForDestructiveMutation(
-  body: string | null | undefined,
-  headers?: Record<string, string>,
-): LeaseBodyScanResult {
-  return scanLeaseBody(body, leaseHeaderLookup(headers, 'content-type'), leaseBodyKeyVisitor)
+/** URL query carrier: decoded as `&`- and `;`-separated pairs; undecodable or over-cap queries fail closed. */
+function scanLeaseQuery(pathAndQuery: string): LeaseBodyScanResult {
+  const at = pathAndQuery.indexOf('?')
+  const raw = at >= 0 ? (pathAndQuery.slice(at + 1).split('#', 1)[0] ?? '') : ''
+  if (raw.length > LEASE_BODY_SCAN_MAX_CHARS) {
+    return { kind: 'unscannable', reason: `query exceeds LEASE_BODY_SCAN_MAX_CHARS (${LEASE_BODY_SCAN_MAX_CHARS})` }
+  }
+  try {
+    decodeURIComponent(raw)
+  } catch {
+    return { kind: 'unscannable', reason: 'query has malformed percent-encoding' }
+  }
+  for (const [key, val] of new URLSearchParams(raw.replace(/;/g, '&'))) {
+    const hit = leaseCarrierKeyVisitor(key, val)
+    if (hit) return { kind: 'destructive', reason: `query ${hit}` }
+  }
+  return { kind: 'safe' }
+}
+
+/** Durable-lease carrier classification (R2 L01 P0-1): query then body, one visitor; only `safe` is lease-eligible. */
+function scanLeaseCarriers(pathAndQuery: string, body: string | null | undefined, headers?: Record<string, string>): LeaseBodyScanResult {
+  const query = scanLeaseQuery(pathAndQuery)
+  if (query.kind !== 'safe') return query
+  return scanLeaseBody(body, leaseHeaderLookup(headers, 'content-type'), leaseCarrierKeyVisitor)
 }
 
 export type LeaseEligibilityScope = ApprovalLeaseScope | 'any'
@@ -466,7 +485,7 @@ function classifyJsonRpcForLease(
  *   4. On `'prefix'`, `'host_nondestructive'`, and `'any'` (broker pre-check): enforces
  *      `isHighRiskOrExternalMutationPath`, `hostFloor !== 'high'`, `POST|PUT|PATCH` only,
  *      no worker globs, >= 2 fixed prefix segments (for `'prefix'`), no JSON-RPC mutations,
- *      and no body-level destructive/privilege mutations.
+ *      and no query- or body-carried destructive/privilege fields.
  */
 export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEligibilityResult {
   const method = (input.method || '').trim().toUpperCase()
@@ -617,9 +636,9 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
       reason: 'JSON-RPC mutations and destructive methods are ineligible for prefix and host leases.',
     }
   }
-  // Fail closed (R2 L01 P0-1): only a fully scanned `safe` body is lease-eligible; strict-JSON
+  // Fail closed (R2 L01 P0-1): only fully scanned `safe` query + body carriers are lease-eligible; strict-JSON
   // rejections (`ambiguous`) and budget-exhausted walks (`unscannable`) escalate like destructive ones.
-  const bodyScan = scanLeaseBodyForDestructiveMutation(input.body ?? null, input.headers)
+  const bodyScan = scanLeaseCarriers(pathAndQuery, input.body ?? null, input.headers)
   switch (bodyScan.kind) {
     case 'safe':
       break
@@ -627,14 +646,14 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
       return {
         eligible: false,
         code: 'body_destructive_mutation',
-        reason: `Body-level destructive or privilege-changing payloads are ineligible for prefix and host leases (${bodyScan.reason}).`,
+        reason: `Query- or body-carried destructive or privilege fields are ineligible for prefix and host leases (${bodyScan.reason}).`,
       }
     case 'ambiguous':
     case 'unscannable':
       return {
         eligible: false,
         code: 'body_unscannable',
-        reason: `Ambiguous or unscannable request bodies are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
+        reason: `Ambiguous or unscannable request carriers are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
       }
     default: {
       const unhandled: never = bodyScan

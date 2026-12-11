@@ -37,6 +37,7 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultHostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import type { ProofReceipt } from '../src/server/proof-receipt.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
@@ -670,23 +671,23 @@ function buildEconomicConservationBaseline(): BaselineFixture {
     entries: [
       makeEntry('ex-ec-base', makeStep({
         id: 'ex-ec-base', arm: 'control', method: 'GET', status: 200,
-        route: '/api/wallet/w-1', pathAndQuery: '/api/wallet/w-1',
-        json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 0 },
+        route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
+        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 0 },
       }), { timestampMs: 1000, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act1', makeStep({
         id: 'ex-ec-act1', arm: 'probe', method: 'POST', status: 200,
-        route: '/api/wallet/w-1/refund', pathAndQuery: '/api/wallet/w-1/refund',
+        route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
         json: { refunded: 80 },
       }), { timestampMs: 1300, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act2', makeStep({
         id: 'ex-ec-act2', arm: 'probe', method: 'POST', status: 200,
-        route: '/api/wallet/w-1/refund', pathAndQuery: '/api/wallet/w-1/refund',
+        route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
         json: { refunded: 80 },
       }), { timestampMs: 1400, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-final', makeStep({
         id: 'ex-ec-final', arm: 'control', method: 'GET', status: 200,
-        route: '/api/wallet/w-1', pathAndQuery: '/api/wallet/w-1',
-        json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 160 },
+        route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
+        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 160 },
         evidenceRole: 'post_chain_readback',
       }), { timestampMs: 1800, actorPersona: 'member_alpha' }),
     ],
@@ -696,7 +697,7 @@ function buildEconomicConservationBaseline(): BaselineFixture {
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN_API, method: 'POST', pathAndQuery: '/api/wallet/w-1/refund' },
+      target: { origin: ORIGIN_API, method: 'POST', pathAndQuery: '/api/wallet/w-1001/refund' },
       exchangeIds: ['ex-ec-act1', 'ex-ec-act2'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Issued duplicate refunds exceeding paid amount (160 > 100)',
       producedCapabilities: [], consumedCapabilities: [],
@@ -1036,7 +1037,7 @@ function buildSingleHopProofReceipts(): Array<{ name: string; proof: ProofReceip
       makeEntry('sh-race-base', makeStep({
         id: 'sh-race-base', arm: 'setup', method: 'GET', status: 200,
         route: '/api/credits', pathAndQuery: '/api/credits', json: { balance: 100 },
-      }), { timestampMs: 1000, seq: 1, actorPersona: 'member_alpha', evidenceRole: 'baseline_read' }),
+      }), { timestampMs: 1000, startedAt: 1000, endedAt: 1010, seq: 1, actorPersona: 'member_alpha', evidenceRole: 'baseline_read' }),
       makeEntry('sh-race-b1', makeStep({
         id: 'sh-race-b1', arm: 'probe', method: 'POST', status: 200,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
@@ -1050,19 +1051,19 @@ function buildSingleHopProofReceipts(): Array<{ name: string; proof: ProofReceip
       makeEntry('sh-race-post', makeStep({
         id: 'sh-race-post', arm: 'control', method: 'GET', status: 200,
         route: '/api/credits', pathAndQuery: '/api/credits', json: { balance: 50 },
-      }), { timestampMs: 1300, seq: 4, actorPersona: 'member_alpha', evidenceRole: 'post_read' }),
+      }), { timestampMs: 1300, startedAt: 1300, endedAt: 1310, seq: 4, actorPersona: 'member_alpha', evidenceRole: 'post_read' }),
       makeEntry('sh-race-serial', makeStep({
         id: 'sh-race-serial', arm: 'control', method: 'POST', status: 409,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
         requestJson: { amount: 50 }, json: { error: 'already_redeemed' },
-      }), { timestampMs: 1500, seq: 6, actorPersona: 'member_alpha', evidenceRole: 'serial_control_2' }),
+      }), { timestampMs: 1500, startedAt: 1500, endedAt: 1510, seq: 6, actorPersona: 'member_alpha', evidenceRole: 'serial_control_2' }),
       // R3: the serial rejection must follow an accepted serial mutation (appended to keep entries[3] = post_read).
       makeEntry('sh-race-serial-ok', makeStep({
         id: 'sh-race-serial-ok', arm: 'control', method: 'POST', status: 200,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
         requestJson: { amount: 50 }, json: { ok: true, redeemed: 50 },
-      }), { timestampMs: 1400, seq: 5, actorPersona: 'member_alpha', evidenceRole: 'serial_control_1' }),
-    ],
+      }), { timestampMs: 1400, startedAt: 1400, endedAt: 1410, seq: 5, actorPersona: 'member_alpha', evidenceRole: 'serial_control_1' }),
+    ].map(withHostCarrier),
   })
 
   return [

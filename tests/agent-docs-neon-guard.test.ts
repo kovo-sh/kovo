@@ -12,6 +12,8 @@ import {
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { checkAgentDocsDispatch } from '../scripts/check-agent-docs-author.mts'
+import { agyCheckpointMessage, isGeminiAgentDocsAuthor } from '../scripts/lib/dispatch-agy.mts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const checker = join(root, 'scripts/check-agent-docs-author.mts')
@@ -252,9 +254,10 @@ test('worker-gate preflight enforces the checker on the docs-only lane', t => {
   )
 })
 
-function runJobDone(fx: ReturnType<typeof fixture>, baseSha: string) {
+function runJobDone(fx: ReturnType<typeof fixture>, baseSha: string, model?: string) {
   const resultsDir = join(fx.cwd, '.kovo')
   const job = {
+    ...(model === undefined ? {} : { model }),
     stream: 'feat',
     branch: 'agents/feat',
     baseSha,
@@ -317,4 +320,60 @@ test('dispatch rejects a merge that resolves a mainline agent doc with new conte
   const { stderr, detail } = runJobDone(fx, fx.base)
   assert.match(stderr, denied)
   assert.ok(detail.includes(`AGENT_DOCS_NEON_ONLY files="${skill}"`), detail)
+})
+
+test('dispatch job-done passes Neon agent-docs authors and still rejects Claude / Codex / Carbon jobs', t => {
+  const fx = fixture(t)
+  fx.write(skill, '# Skill edit\n')
+  fx.snapshot('Edit skill', fx.base)
+  for (const model of ['neon', 'neon-low', 'neon-medium', 'neon-xhigh', 'gemini-4-neon']) {
+    const { stderr, detail } = runJobDone(fx, fx.base, model)
+    assert.doesNotMatch(stderr, denied, model)
+    assert.doesNotMatch(detail, denied, model)
+  }
+  for (const model of ['opus', 'fable', 'sol', 'sol-fast', 'astra', 'carbon', 'gemini-4-carbon']) {
+    const { stderr, detail } = runJobDone(fx, fx.base, model)
+    assert.match(stderr, denied, model)
+    assert.ok(detail.includes(`AGENT_DOCS_NEON_ONLY files="${skill}"`), `${model}: ${detail}`)
+  }
+})
+
+test('checkAgentDocsDispatch consults the job model through the injected author predicate', t => {
+  const fx = fixture(t)
+  fx.write('CLAUDE.md', '# Edit\n')
+  fx.snapshot('Edit CLAUDE.md', fx.base)
+  const lines: string[] = []
+  const deps = {
+    repoRoot: fx.cwd,
+    say: (l: string) => lines.push(l),
+    isDocsAuthor: isGeminiAgentDocsAuthor,
+  }
+  const job = { stream: 'feat', branch: 'agents/feat', baseSha: fx.base }
+  assert.equal(checkAgentDocsDispatch({ ...job, model: 'neon-medium' }, deps), undefined)
+  assert.deepEqual(lines, [])
+  for (const model of ['opus', 'sol-6', 'carbon', '']) {
+    const refused = checkAgentDocsDispatch({ ...job, model }, deps)
+    assert.equal(refused?.ok, false, model)
+    assert.match(String(refused?.detail), /^AGENT_DOCS_NEON_ONLY files="CLAUDE\.md"/)
+  }
+  // A ctx without `model` (pre-upgrade job-done ctx) fails closed.
+  const legacy = { ...job } as typeof job & { model: string }
+  assert.equal(checkAgentDocsDispatch(legacy, deps)?.ok, false)
+})
+
+test('a Neon host checkpoint commit satisfies the checker without -neon in the branch name', t => {
+  const { write, snapshot, run, base } = fixture(t)
+  write(skill, '# Neon checkpoint\n')
+  const message = agyCheckpointMessage('neon-low', 'feat')
+  assert.ok(message.endsWith(`\n\n${trailer}`), message)
+  snapshot(message, base)
+  const passed = run(checker, ['--base', base])
+  assert.equal(passed.status, 0, passed.stderr)
+  write(skill, '# Carbon checkpoint\n')
+  const carbon = agyCheckpointMessage('carbon', 'feat')
+  assert.equal(carbon, 'chore(feat): agy gemini-4-carbon implement')
+  snapshot(carbon, base)
+  const refused = run(checker, ['--base', base])
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, denied)
 })

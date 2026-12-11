@@ -22,6 +22,8 @@
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
 import type {
+  RuntimeBrowserAttestation,
+  RuntimeBrowserDocumentLoad,
   RuntimeBrowserExchange,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
@@ -253,30 +255,57 @@ function plainExchange(x: RuntimeBrowserExchange): RuntimeBrowserExchange {
   })
 }
 
-function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
+function plainAttestation(a: RuntimeBrowserAttestation): RuntimeBrowserAttestation {
   return Object.freeze({
-    status: r.status,
-    finalUrl: r.finalUrl,
-    title: r.title,
-    domText: r.domText,
-    domHtml: r.domHtml,
-    domHtmlTruncated: r.domHtmlTruncated === true,
-    exchangesOmitted: r.exchangesOmitted,
-    exchanges: Object.freeze(r.exchanges.map(plainExchange)),
-    console: Object.freeze(r.console.map(m => Object.freeze({ type: m.type, text: m.text }))),
-    steps: Object.freeze(r.steps.map(s => Object.freeze({ ...s }))),
-    c8Attested: r.c8Attested === true,
-    c8Attestation: r.c8Attestation === null ? null : Object.freeze({ ...r.c8Attestation }),
-    ...(r.har
-      ? {
-          har: Object.freeze({
-            path: r.har.path,
-            frames: r.har.frames,
-            wireIndex: r.har.wireIndex,
-          }),
-        }
-      : {}),
+    ...a,
+    callbacks: Object.freeze(a.callbacks.map(c => Object.freeze({ ...c }))),
   })
+}
+
+function plainDocumentLoad(d: RuntimeBrowserDocumentLoad): RuntimeBrowserDocumentLoad {
+  return Object.freeze({
+    url: d.url,
+    finalUrl: d.finalUrl,
+    status: d.status,
+    hops: Object.freeze(d.hops.map(h => Object.freeze({ url: h.url, status: h.status }))),
+  })
+}
+
+type VisitField = keyof RuntimeBrowserVisitResult
+
+/**
+ * One deep-freezing copier per `RuntimeBrowserVisitResult` field (`-?`: optional fields included), so a field added
+ * to the port without a copier here fails typecheck instead of being silently dropped before the script sees it.
+ */
+const VISIT_FIELD_COPIERS: {
+  readonly [K in VisitField]-?: (v: RuntimeBrowserVisitResult[K]) => RuntimeBrowserVisitResult[K]
+} = {
+  status: v => v,
+  finalUrl: v => v,
+  title: v => v,
+  domText: v => v,
+  domHtml: v => v,
+  domHtmlTruncated: v => v === true,
+  exchangesOmitted: v => v,
+  exchanges: v => Object.freeze(v.map(plainExchange)),
+  console: v => Object.freeze(v.map(m => Object.freeze({ type: m.type, text: m.text }))),
+  steps: v => Object.freeze(v.map(s => Object.freeze({ ...s }))),
+  c8Attested: v => v === true,
+  c8Attestation: v => (v === null ? null : plainAttestation(v)),
+  documentLoad: v => (v ? plainDocumentLoad(v) : undefined),
+  har: v =>
+    v ? Object.freeze({ path: v.path, frames: v.frames, wireIndex: v.wireIndex }) : undefined,
+}
+
+/** Deep-frozen copy of every port field (absent optional fields stay absent). */
+function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
+  const out: Partial<Record<VisitField, unknown>> = {}
+  for (const key of Object.keys(VISIT_FIELD_COPIERS) as VisitField[]) {
+    const copy = VISIT_FIELD_COPIERS[key] as (v: unknown) => unknown
+    const value = copy(r[key])
+    if (value !== undefined) out[key] = value
+  }
+  return Object.freeze(out) as RuntimeBrowserVisitResult
 }
 
 export function createProveBrowserApi(options: CreateProveBrowserApiOptions): ProveBrowserApi {
@@ -365,13 +394,18 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
       // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, unverified).
-      // Witness provenance is the attestor's verified-callback source frame, never the page URL; absent = null.
+      // Witness provenance is the first verified callback whose executing-context `runtimeOrigin` the host read from
+      // the invoking frame (Seam Edge E7), never the page URL nor a frame-URL-derived origin; none = null.
       const a = result.c8Attestation
       const verified = result.c8Attested && a !== null && a.verified
+      const executing = verified ? a.callbacks.find(c => c.runtimeOrigin !== null) : undefined
+      const runtimeOrigin = executing?.runtimeOrigin ?? null
       const callback =
-        verified && a.frameOrigin !== null && a.attestedAtMs !== null
-          ? { frameOrigin: a.frameOrigin, attestedAtMs: a.attestedAtMs }
+        executing !== undefined && runtimeOrigin !== null
+          ? { frameOrigin: runtimeOrigin, attestedAtMs: executing.attestedAtMs }
           : null
+      if (verified && callback === null)
+        emitCounter('coding_prove.browser.callback_runtime_origin_unattested')
       const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
         navigatedUrls: [target.href, ...stepUrls, result.finalUrl],

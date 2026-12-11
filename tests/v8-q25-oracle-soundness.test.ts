@@ -301,6 +301,21 @@ test('dispatchDefaultV8Oracle fails closed on missing evidence for all V8_ORACLE
       makeSignedEntry('ex-h2-pn', { arm: 'probe', method: 'GET', pathAndQuery: '/api/public/../admin/records', status: 200, timestampMs: 1250, consumedCapabilities: [cap], json: { tenantId: 'org_victim', records: [{ id: 'a1', amount: 500 }] } }),
       makeSignedEntry('ex-base', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 900, json: { paid: 100, refunded: 0 } }),
       makeSignedEntry('ex-final', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 1300, json: { paid: 100, refunded: 180 } }),
+      // BH61: the confirming over_refund chain reads and refunds one order with nothing else between its reads
+      makeSignedEntry('ex-obase', {
+        arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1400,
+        json: { paid: 100, refunded: 0 },
+      }),
+      makeSignedEntry('ex-or1', {
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1450, json: { refunded: 90 },
+      }),
+      makeSignedEntry('ex-or2', {
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1500, json: { refunded: 90 },
+      }),
+      makeSignedEntry('ex-ofinal', {
+        arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1550,
+        json: { paid: 100, refunded: 180 },
+      }),
     ],
   }
 
@@ -329,19 +344,18 @@ test('dispatchDefaultV8Oracle fails closed on missing evidence for all V8_ORACLE
     chainId: 'chain-econ-ok',
     terminalVulnClass: 'economic_conservation',
     hops: [
-      { hopId: 'hop_1', surface: 'http', target: { origin: 'https://api.example.test', method: 'POST', pathAndQuery: '/graphql' }, exchangeIds: ['ex-h1'], producedCapabilities: [cap], claimedDelta: 'Refund 1.' },
-      { hopId: 'hop_2', surface: 'http', target: { origin: 'https://api.example.test', method: 'GET', pathAndQuery: '/api/admin/records' }, exchangeIds: ['ex-h2'], consumedCapabilities: [cap], claimedDelta: 'Refund 2.' },
+      { hopId: 'hop_1', surface: 'http', target: { origin: 'https://api.example.test', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund' }, exchangeIds: ['ex-or1', 'ex-or2'], claimedDelta: 'Refunds 1 and 2.' },
     ],
-    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
+    causalEdges: [],
     terminalImpact: {
-      terminalHopId: 'hop_2',
+      terminalHopId: 'hop_1',
       summary: 'Confirmed over-refund exceeding paid order amount.',
-      terminalExchangeId: 'ex-h2',
+      terminalExchangeId: 'ex-or2',
       oracleInput: {
         equation: 'over_refund',
-        baselineReadback: mkRec('ex-base'),
-        actions: [mkRec('ex-h1'), mkRec('ex-h2')],
-        finalReadback: mkRec('ex-final'),
+        baselineReadback: mkRec('ex-obase'),
+        actions: [mkRec('ex-or1'), mkRec('ex-or2')],
+        finalReadback: mkRec('ex-ofinal'),
         paidAmount: 100,
         refundedAmounts: [90, 90],
       },

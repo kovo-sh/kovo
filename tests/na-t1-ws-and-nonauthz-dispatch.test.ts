@@ -398,6 +398,7 @@ describe('browser_exec custody adapter', () => {
     callbackCount: calls,
     rejectedAttempts: rejected,
     attestedSinks: calls > 0 ? ['eval'] : [],
+    sinkTagsOmitted: 0,
     frameOrigin: calls > 0 ? ORIGIN : null,
     attestedAt: calls > 0 ? 5_050 : null,
   })

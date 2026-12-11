@@ -253,6 +253,8 @@ export function detectCrossTenantSelfGrant(
 /** Typed refusal (a `BrokerDenied`, so every broker caller already surfaces it as a refused request). */
 export class CrossTenantSelfGrantBlocked extends BrokerDenied {
   readonly code = CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED
+  /** Typed refusal reason the seam bridge forwards (`SeamBrokerRefusal.reasonCode`) instead of a bare `BROKER_DENIED`. */
+  declare readonly reasonCode: 'CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED'
   readonly grant: AttributedSelfGrant
   constructor(grant: AttributedSelfGrant, aliasCode?: string) {
     super(
@@ -261,6 +263,7 @@ export class CrossTenantSelfGrantBlocked extends BrokerDenied {
         `${grant.granteeTenant} (it legitimately grants cross-tenant access and poisons multi-tenant isolation for ` +
         `the rest of the run). The request was refused on the host and never reached the target. Test unauthorized ` +
         `cross-tenant access from persona "${grant.granteeHandle}" against tenant ${grant.grantorTenant}'s objects instead.`,
+      'CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED',
     )
     this.name = 'CrossTenantSelfGrantBlocked'
     this.grant = grant

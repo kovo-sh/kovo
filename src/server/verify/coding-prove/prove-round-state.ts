@@ -61,9 +61,10 @@ export interface BrowserExecNonceMintRecord {
 }
 
 /**
- * Provenance of the first host-verified C-8 binding callback of a navigation, straight from the host attestor:
- * the origin of the Playwright source frame that called the binding with the armed nonce, and the host clock.
- * Never derived from the page URL (a redirect or a foreign iframe would otherwise borrow the target origin).
+ * Provenance of the first host-verified C-8 binding callback of a navigation whose executing context the host read,
+ * straight from the attestor's `(frameUrl, runtimeOrigin)` tuple: `frameOrigin` is the invoking Playwright frame's
+ * host-read `self.origin` and `attestedAtMs` that callback's host clock. Never derived from the page URL or the frame
+ * URL (a redirect, a foreign iframe or an opaque-origin document would otherwise borrow the target origin).
  */
 export interface BrowserAttestedCallback {
   readonly frameOrigin: string

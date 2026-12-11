@@ -1162,19 +1162,22 @@ run_gate() {
 
 # run_kernel_review <dir> <base_sha>: independent kernel review lane (R3-05) over
 # <base_sha>..HEAD of <dir>. Fast no-op on non-kernel ranges; fails closed on unreviewed kernel diffs.
-# BH16-01: ALWAYS the trusted scripts/check-kernel-review.ts beside this script, never <dir>'s own copy — a
-# candidate branch must not be able to weaken the checker to self-approve (matches merge-batch.mjs).
+# One path with merge-batch.mjs defaultKernelReview: lib/merge-train-kernel-review.mts diffs the range, keeps the
+# kernel-lane paths and runs the trusted scripts/check-kernel-review.ts beside it, widening the manifest for new
+# unmanifested kernel-lane files (trainKernelReview).
+# BH16-01: ALWAYS the trusted copy beside this script, never <dir>'s own — a candidate branch must not be able to
+# weaken the reviewer to self-approve.
 run_kernel_review() {
-  local dir="$1" base_sha="$2" rc=0 checker="${SCRIPT_DIR}/check-kernel-review.ts"
-  if [[ ! -f "$checker" ]]; then
-    echo "merge-stream: trusted kernel review checker missing (${checker}); failing closed" >&2
+  local dir="$1" base_sha="$2" rc=0 reviewer="${SCRIPT_DIR}/lib/merge-train-kernel-review.mts"
+  if [[ ! -f "$reviewer" ]]; then
+    echo "merge-stream: trusted kernel review entry missing (${reviewer}); failing closed" >&2
     return 1
   fi
   set +e
   if (( JSON_OUT == 1 )); then
-    node "$checker" --root "$dir" --base "$base_sha" >&2
+    node "$reviewer" --root "$dir" --base "$base_sha" >&2
   else
-    node "$checker" --root "$dir" --base "$base_sha"
+    node "$reviewer" --root "$dir" --base "$base_sha"
   fi
   rc=$?
   set -e

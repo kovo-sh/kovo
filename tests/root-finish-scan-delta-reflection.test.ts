@@ -50,6 +50,7 @@ function harness(init: Partial<State> = {}) {
     repeatedRejectClasses: () => [],
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
+    personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0,

@@ -282,6 +282,19 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-sanitized-subset-boolean-only-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-sanitized-subset-full-object-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // Collection read: the victim item readback `<collection>/<id>` witnesses the per-caller projection.
+  'v10-tenancy-canary-sanitized-subset-collection-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: wrapper-array numeric id + trailing slash; an item miss never overrides an agreeing same-request view.
+  'v10-tenancy-canary-sanitized-subset-collection-wrapper-numeric-id-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-sanitized-subset-collection-item-miss-owner-list-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review round 2: nested wrapper list; disagreeing item read beside an agreeing owner list; item-only veto.
+  'v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-same-keyset-owner-list-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+  },
+  'v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-only-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review round 3: the requester's own denied item read never cancels the owner's agreeing item view.
+  'v10-tenancy-canary-sanitized-subset-collection-requester-item-denial-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // C-BIND-2: GraphQL denied-control selection binds the decoded operation (clean twin + repeated-key control).
   'v10-tenancy-canary-cbind2-graphql-denied-control-tp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
@@ -372,6 +385,14 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp': { mode: 'read', anchor: 'setup', anon: ['anon_pre_creation'] },
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-nested-escape-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-self-labeled-feed-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-static-alias-route-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-write-feed-foreign-mutation-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'r3-05-tenancy-created-id-foreign-parent-id-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-subresource-parent-create-after-write-fp': {
@@ -611,6 +632,18 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-w7-secfk-overwritten-fk-fp': {
     mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_9f3c2a1b',
+    anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
+    seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, anon: 6 },
+  },
+  // C54 K2b: empty-body 201 + Location attacker create; the afterRead re-homes the task (persistence still required).
+  'c54-tenancy-location-201-slug-no-canary-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_5d8c1e7b',
+    anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
+    seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, anon: 6 },
+  },
+  // R3-05 review of C54 K2b: fresh server-minted 201 Location passes the probe gate; split-object afterRead must still reject.
+  'c54-tenancy-location-201-split-object-spoof-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_5d8c1e7b',
     anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
     seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, anon: 6 },
   },

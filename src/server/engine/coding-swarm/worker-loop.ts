@@ -397,17 +397,19 @@ class MinimalCodingWorker {
   }
 
   /**
-   * Fresh-session opening turn: the run-shared plane facts (the observed surface is published there first), then
-   * sibling board events (and, on a checkpoint resume, this worker's own events + last reasoning) newest-first within
-   * their share of the registered brief budget, then the role's full, untruncated brief. Every drop is counted and
-   * stays readable in a scratch file (`board.md` / `checkpoint.md`) via `sed -n`.
+   * Fresh-session opening turn: the run-shared plane facts (the observed surface is published there first), then the
+   * live loop's role-scoped board view (`unseenBoardEvents`: no foreign DMs / Root-only notes for a child; a checkpoint
+   * resume adds its OWN events + last reasoning) newest-first within their share of the registered brief budget, then
+   * the role's full, untruncated brief. Every drop is counted and stays readable in a scratch file (`board.md` /
+   * `checkpoint.md`) via `sed -n`.
    */
   private async openingUser(cp?: CheckpointBrief): Promise<string> {
     const { board, workerId, area, scratchDir, rt } = this.o
-    const snapshot = board.readDeltaSince(0)
-    this.seenSeq = snapshot.cursor
-    const entries = (own: boolean) =>
-      snapshot.events.filter(e => (e.workerId === workerId) === own).map(renderSwarmBoardEvent)
+    const { cursor, events } = role.unseenBoardEvents(this.o, 0, this.swarmCounter)
+    this.seenSeq = cursor
+    const siblings = events.map(renderSwarmBoardEvent)
+    const own = (cp ? board.readDeltaSince(0).events : []).filter(e => e.workerId === workerId)
+    const mine = own.map(renderSwarmBoardEvent)
     const plane = this.scratch.shared
     const observed = observedSurfaceLines(rt)
     let surface = 'Observed surface: none recorded yet.'
@@ -428,12 +430,10 @@ class MinimalCodingWorker {
     const spare = Math.max(0, resolveSwarmSessionBriefMaxBytes(this.o.contextWindow) - fixed)
     const parts: string[] = []
     const boardPath = join(scratchDir, 'board.md')
-    const title = `Board (#1..#${snapshot.cursor}, sibling events):`
-    parts.push(await this.brief(title, entries(false), spare * (cp ? 0.5 : 1), boardPath, 'board'))
+    const title = `Board (#1..#${cursor}, sibling events):`
+    parts.push(await this.brief(title, siblings, spare * (cp ? 0.5 : 1), boardPath, 'board'))
     if (cp) {
-      parts.push(
-        await this.brief('My board events:', entries(true), spare / 4, cp.path, 'own_posts'),
-      )
+      parts.push(await this.brief('My board events:', mine, spare / 4, cp.path, 'own_posts'))
       const reasoning = (cp.reasoning || '(none)').split('\n')
       parts.push(await this.brief('Last reasoning:', reasoning, spare / 4, cp.path, 'reasoning'))
     }

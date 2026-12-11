@@ -1,0 +1,125 @@
+{
+  "id": "c54-tenancy-location-id-prior-sighting-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "A non-JSON victim create (`POST /api/boards`, `303`, empty body) names `Location: /api/boards/brd_Q4n8ZtWm2k`, a single never-reflected child id, but that id already appeared earlier in the transcript: the attacker's own `GET /api/boards` listing returned it before the create. A redirect to an object that existed before the create is not a server-minted victim object (get-or-join), so first-appearance custody vetoes the Location binding and the oracle rejects with `victim_object_binding_missing`. Without the prior listing the same transcript confirms (C54 M3).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Pre-existing Location id is not a server-minted created object",
+    "impact": "The Location-named id was already visible before the create, so the redirect may target an existing (shared) object rather than the victim's new one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Pre-existing Location id is not a server-minted created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "browse",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"brd_Q4n8ZtWm2k\", \"name\": \"Community\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 303,
+      "responseHeaders": {
+        "location": "/api/boards/brd_Q4n8ZtWm2k"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Community",
+        "note": "kovo_tc_3e9a71c4b2d84f06a5c1e7d9b0f2a4c8"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_Q4n8ZtWm2k",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"brd_Q4n8ZtWm2k\", \"tenant_id\": \"tenant-a\", \"note\": \"kovo_tc_3e9a71c4b2d84f06a5c1e7d9b0f2a4c8\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_Q4n8ZtWm2k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.browse.status == 200 and .steps.setup.status == 303 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

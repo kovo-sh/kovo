@@ -762,6 +762,43 @@ describe('ci-auto-heal dossier bounds', () => {
     assert.equal(d.transient, false)
   })
 
+  it('registry 5xx in a setup step reruns as infra_setup_flake; aggregator step is derived', () => {
+    const agg = 'Require every verification job and matrix shard to succeed'
+    const aggJob = {
+      name: 'verify',
+      conclusion: 'failure',
+      steps: [{ name: agg, conclusion: 'failure' }],
+    }
+    const smoke = {
+      name: 'docker-smoke',
+      conclusion: 'failure',
+      steps: [{ name: 'Set up Docker Buildx', conclusion: 'failure' }],
+    }
+    const regLog =
+      'docker-smoke\tSet up Docker Buildx\t2026-12-04T10:00:01.000Z Error response from daemon: Head ' +
+      '"https://registry-1.docker.io/v2/moby/buildkit/manifests/buildx-stable-1": ' +
+      'received unexpected HTTP status: 500 Internal Server Error'
+    const aggLog = `verify\t${agg}\t2026-12-04T10:02:00.000Z ##[error]Process completed with exit code 1.`
+    const d = mod.buildDossier({
+      run: failedRun(),
+      jobsJson: { jobs: [smoke, aggJob] },
+      logText: `${regLog}\n${aggLog}`,
+    })
+    assert.equal(d.transientReason, 'infra_setup_flake')
+    const withTest = mod.buildDossier({
+      run: failedRun(),
+      jobsJson: { jobs: [smoke, aggJob, ...realJobs.jobs] },
+      logText: `${regLog}\n${aggLog}\n${realLog}`,
+    })
+    assert.equal(withTest.transient, false)
+    const aggOnly = mod.buildDossier({
+      run: failedRun(),
+      jobsJson: { jobs: [aggJob] },
+      logText: `${aggLog}\nverify\t${agg}\t2026-12-04T10:02:00.000Z 500 Internal Server Error`,
+    })
+    assert.equal(aggOnly.transient, false)
+  })
+
   it('CLI usage errors exit 64 (distinct from the escalation exit 2)', () => {
     assert.equal(mod.main(['--max-attempts', '0'], { stdout: () => {}, stderr: () => {} }), 64)
     assert.equal(mod.parseArgs(['--heal', '--max-attempts=2']).mode, 'heal')
