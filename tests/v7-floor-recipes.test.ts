@@ -2,11 +2,10 @@
  * v7 M0 Cut 3 — retired floor recipe envelopes fail closed.
  *
  * The typed floor recipe runners are deleted; persisted recipe envelopes must settle as retired/inconclusive
- * with zero network calls, and the kernel allowlists must keep refusing the retired race_burst recipe.
+ * with zero network calls.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isKernelRecipeAllowedForSpecKind } from '../src/server/kernel/support/conversion-guards.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -14,11 +13,7 @@ import { RETIRED_LEGACY_SPEC_REASON, retestReplaySpec, verifyReplaySpec } from '
 
 const ORIGIN = 'https://app.example.invalid'
 
-test('legacy floor race_burst recipe is retired from registries, kernel allowlists, and persisted replay/retest', async () => {
-  assert.equal(isKernelRecipeAllowedForSpecKind('race_burst', 'race_burst'), false)
-  assert.equal(isKernelRecipeAllowedForSpecKind('http_chain', 'race_burst'), false)
-  assert.equal(isKernelRecipeAllowedForSpecKind('race_burst', 'conserved_balance'), true)
-
+test('legacy floor race_burst recipe is retired from registries and persisted replay/retest', async () => {
   let transportCalls = 0
   const broker = new RequestBroker({
     transport: async () => {

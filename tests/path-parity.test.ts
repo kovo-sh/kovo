@@ -47,7 +47,7 @@ import {
   HostMintedOracle,
   buildAgentScriptReceipt,
   buildProofReceipt,
-  isPureJobOrHandleStubChain,
+  isUnverifiedTargetProbeStub,
   proofReceiptMode,
   receiptRuleFor,
   signOobCallback,
@@ -1732,21 +1732,29 @@ test('proofReceiptMode: rejects off/shadow outside NODE_ENV=test and defaults st
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'strict' } as NodeJS.ProcessEnv), 'strict')
 })
 
-test('isPureJobOrHandleStubChain: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
+test('isUnverifiedTargetProbeStub: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
+  const toEntries = (steps: ImpactStep[]): ReceiptTranscriptEntry[] =>
+    steps.map((step, seq) => ({ exchangeId: step.id, step, seq }) as unknown as ReceiptTranscriptEntry)
   const actor = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const stubOnly: ImpactStep[] = [
     { id: 'c', arm: 'control', method: 'POST', route: '/v1/exports', status: 403, actor, json: { error: 'forbidden' }, body: '{"error":"forbidden"}' },
     { id: 'p', arm: 'probe', method: 'POST', route: '/v1/exports', status: 202, actor, json: { jobId: 'job_1', status: 'queued' }, body: '{"jobId":"job_1","status":"queued"}' },
     { id: 'poll', arm: 'control', method: 'GET', route: '/v1/exports/job_1', status: 200, actor, json: { job: { id: 'job_1', status: 'ready', artifactKey: 'org_b/a.csv' } }, body: '{"job":{"id":"job_1","status":"ready","artifactKey":"org_b/a.csv"}}' },
   ]
-  assert.equal(isPureJobOrHandleStubChain(stubOnly), true)
+  assert.equal(
+    isUnverifiedTargetProbeStub({ vulnClass: 'bola', target: { origin: 'https://api.example.test', method: 'POST', pathAndQuery: '/v1/exports' } }, toEntries(stubOnly)),
+    true,
+  )
 
   const persistedWithAck: ImpactStep[] = [
     { id: 'b', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u1', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u1","status":"open","amount":1500}' },
     { id: 'p', arm: 'probe', method: 'PATCH', route: '/api/invoices/42', status: 200, actor, json: { ok: true }, body: '{"ok":true}' },
     { id: 'a', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u2', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u2","status":"open","amount":1500}' },
   ]
-  assert.equal(isPureJobOrHandleStubChain(persistedWithAck), false)
+  assert.equal(
+    isUnverifiedTargetProbeStub({ vulnClass: 'bola', target: { origin: 'https://api.example.test', method: 'PATCH', pathAndQuery: '/api/invoices/42' } }, toEntries(persistedWithAck)),
+    false,
+  )
 })
 
 test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectionFingerprint', () => {

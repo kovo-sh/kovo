@@ -5,9 +5,9 @@
   "maxFnLines": 600,
   "filesOver4000Lines": 3,
   "files": {
-    "src/server/composite-receipt.ts": 3961,
+    "src/server/composite-receipt.ts": 3958,
     "src/server/oracle-invariants.ts": 5381,
-    "src/server/proof-receipt.ts": 6202,
+    "src/server/proof-receipt.ts": 6066,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3673,
     "src/server/v8-oracle-hydrate.ts": 3840,
