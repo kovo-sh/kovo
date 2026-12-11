@@ -186,6 +186,7 @@ function massBase() {
       requestJson: { role: 'admin' },
       responseJson: { ok: true },
     }),
+    transcript: [],
     afterReadback: ex('ma-after', 5, 'GET', p, 200, {
       ...who,
       responseJson: { id: 'u-7', name: 'Mallory B', role: 'admin' },

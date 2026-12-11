@@ -59,6 +59,7 @@ function massInput(beforeQ: string, twinQ: string, afterQ: string): AuthorityTwi
       requestJson: { role: 'admin' },
       responseJson: { ok: true },
     }),
+    transcript: [],
     afterReadback: arm('ma-after', 5, 'GET', `/api/v1/users${afterQ}`, {
       responseJson: { id: 'u-1', name: 'Mallory B', role: 'admin' },
     }),

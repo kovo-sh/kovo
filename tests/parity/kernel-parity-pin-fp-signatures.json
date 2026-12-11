@@ -614,7 +614,9 @@
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
     "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
     "cbind2c-disclosure-required-role-control-object-fp",
-    "c13-fp-protocol-cbind2-control-operation-unobserved"
+    "c13-fp-protocol-cbind2-control-operation-unobserved",
+    "r3-05-mass-assign-intervening-mutation-fp",
+    "r3-05-mass-assign-window-straddle-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
     "c10-fp-tenancy-anon-control-cross-origin-read"
