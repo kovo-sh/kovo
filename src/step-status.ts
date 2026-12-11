@@ -210,6 +210,17 @@ export function isRetryableStepStatus(status: string | null | undefined): status
   return getStepStatusMeta(status)?.retryable === true
 }
 
+/**
+ * True when an operator `cancel_step` can still change the step: any non-terminal step, plus
+ * retry-eligible terminals (`turn_capped`, `nudged_out`, …). Settled terminals (`complete`,
+ * `blocked`, `canceled`, …) and unrecognized statuses are fail-closed `false`. Shared by the
+ * server `cancel_step` command and the workflow inspector's Cancel button so they never drift.
+ */
+export function isCancelableStepStatus(status: string | null | undefined): boolean {
+  const meta = getStepStatusMeta(status)
+  return meta !== undefined && (!meta.terminal || meta.retryable)
+}
+
 export function isContinuableStepStatus(status: string | null | undefined): status is ChainStepContinuableStatus {
   return getStepStatusMeta(status)?.continuable === true
 }

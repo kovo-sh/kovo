@@ -14,7 +14,6 @@ import {
   defaultScopeAssetIds,
   draftScanMode,
   isSubdomainDiscoveryActive,
-  MAX_AUTO_SELECT_HOSTS,
   PUBLIC_MAX_RPS_CAP,
   shouldShowZeroPersonaWarning,
   useScopeModel,
@@ -60,7 +59,7 @@ export function ScopeCard({
   const { detail, events } = useRun()
   const rpsMax =
     detail.project.environment === 'local-lab' ? maxRpsPerOriginCeiling : PUBLIC_MAX_RPS_CAP
-  const { discovery, hosts, includeSubdomainOrigins } = useScopeModel()
+  const { discovery, hosts } = useScopeModel()
   const [hostQuery, setHostQuery] = useState('')
   const [editingBudget, setEditingBudget] = useState(false)
   const discoveringSubdomains = isSubdomainDiscoveryActive(
@@ -113,15 +112,7 @@ export function ScopeCard({
     onHostsTouched?.()
     const ranked = defaultScopeAssetIds(
       { scopeRevision: 0, approved: [], candidates: detail.run.candidates },
-      [],
-      {
-        includeSubdomainOrigins:
-          includeSubdomainOrigins.length > 0 ? includeSubdomainOrigins : detail.project.seeds,
-        maxAutoSelect: MAX_AUTO_SELECT_HOSTS,
-        serverRecommendedIds: detail.highSignalScopeAssetIds,
-        approvedOrigins: detail.project.defaultScope,
-        personaOrigins: detail.scopePersonaOrigins,
-      },
+      detail.highSignalScopeAssetIds,
     )
     setDraft(d => ({ ...d, assetIds: ranked }))
   }

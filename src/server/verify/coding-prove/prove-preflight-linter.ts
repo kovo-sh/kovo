@@ -9,8 +9,8 @@
  *   - a script V8 cannot compile (the exact compile path of the rounds), with its line / column;
  *   - a non-optional call / dereference of a `kovo.<member>` the frozen sandbox API does not have;
  *   - a string-literal `kovo.mint('<kind>')` the host does not mint;
- *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`);
- *   - a `kovo.http` / verb / `ws` / `browser.*` call whose promise is discarded (a bare, unawaited statement).
+ *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`).
+ * A bare, unawaited `kovo.*` request is never rejected: the round's `scope.drain()` records it before settlement.
  * Role tags are never rejected here: the dry-run checklist reports them against the contract and the settlement
  * names any missing arm. Dynamic scripts always pass: computed members (`kovo[x]`), optional chains (`kovo.x?.()`), non-literal mint kinds
  * or role tags, and scripts that declare or reassign their own `kovo` binding are never linted.
@@ -29,6 +29,7 @@ import {
   premiseMintAlternatives,
   SDK_MINT_SPECS,
   type OracleModeSpec,
+  v8FamilySpecOf,
 } from './oracle-spec-registry.ts'
 import { compileProveScript, kovoHttpVerbs, scriptLineOf } from './prove-explore.ts'
 import {
@@ -56,19 +57,13 @@ const LINT_FILENAME = 'kovo-prove-preflight.js'
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 
 /** Script-text lint codes in diagnostic precedence order: the first one present names the rejection. */
-const LINT_CODES = [
-  'sandbox_api_misuse',
-  'preflight_readonly_args_write',
-  'preflight_unawaited_call',
-] as const
+const LINT_CODES = ['sandbox_api_misuse', 'preflight_readonly_args_write'] as const
 type LintCode = (typeof LINT_CODES)[number]
 
 const LINT_EXPECTED: Readonly<Record<LintCode, string>> = {
   sandbox_api_misuse: 'kovo.* calls the frozen round sandbox provides',
   preflight_readonly_args_write:
     'kovo.args is read-only: settlement params come from --args or kovo.bind({ params })',
-  preflight_unawaited_call:
-    'every kovo.http / verb / ws / browser call awaited before the script ends',
 }
 
 interface LintFinding {
@@ -79,7 +74,7 @@ interface LintFinding {
   readonly fix: string
 }
 
-/** `kovo.<member>` calls whose promise carries a recorded exchange (an unawaited one may never be recorded). */
+/** `kovo.<member>` request calls whose options argument may carry a literal `role` tag. */
 const ASYNC_KOVO_MEMBERS: ReadonlySet<string> = new Set(['http', 'ws', ...HTTP_VERB_MEMBERS])
 
 /** `kovo.bind` slot keys whose role tag differs from the key (the rest tag their own name). */
@@ -107,15 +102,20 @@ export function explicitModesOf(oracle: string): readonly string[] {
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call. An explicit `mode` is authoritative: exactly
  * the registry row(s) its settlement declares for it (`settlementModesOf`), `[]` when none does (the preflight
  * rejects that call before any round, `unregisteredModeRejection`). Without one: the mode named by the oracle name
- * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. `[]` for an
- * oracle no route settles (registered kernel v8 families, bare kernel vulnClasses).
+ * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. A registered
+ * kernel v8 family: its sub-rule row named by `mode`, else every row (the kernel infers the sub-rule from the bound
+ * role fields, never from `mode`). `[]` for a bare kernel vulnClass.
  */
 export function oracleModeContractsOf(
   oracle: string,
   mode: string | undefined,
 ): readonly OracleModeSpec[] {
   const route = resolveOracleRoute(oracle)
-  if (route === null) return []
+  if (route === null) {
+    const v8Modes = v8FamilySpecOf(oracle)?.modes ?? []
+    const named = v8Modes.filter(m => m.mode === mode)
+    return named.length > 0 ? named : v8Modes
+  }
   if (mode !== undefined) {
     const hit = settlementModesOf(route).filter(m => m.mode === mode)
     // The route's own row wins over a same-mode sibling row (first match by declaration order).
@@ -190,12 +190,14 @@ function argsWriteOf(node: ts.Node): string | null {
   return step ? argsWriteKey(node.operand) : null
 }
 
-/** The `kovo.<member>` / `kovo.browser.<member>` an async call names (`null` for anything else / optional calls). */
-function asyncKovoCallee(call: ts.CallExpression): string | null {
+/** A non-optional `kovo.<async member>(...)` / `kovo.browser.<member>(...)` call (its options may tag a role). */
+function isAsyncKovoCall(call: ts.CallExpression): boolean {
   const c = call.expression
-  if (call.questionDotToken || !ts.isPropertyAccessExpression(c) || c.questionDotToken) return null
-  if (isKovoMember(c) && ASYNC_KOVO_MEMBERS.has(c.name.text)) return `kovo.${c.name.text}`
-  return isKovoMember(c.expression, 'browser') ? `kovo.browser.${c.name.text}` : null
+  if (call.questionDotToken || !ts.isPropertyAccessExpression(c) || c.questionDotToken) return false
+  return (
+    (isKovoMember(c) && ASYNC_KOVO_MEMBERS.has(c.name.text)) ||
+    isKovoMember(c.expression, 'browser')
+  )
 }
 
 /** What a script provably carries: literal role tags / mint kinds / bind params, and where it goes dynamic. */
@@ -324,12 +326,8 @@ function scanScript(script: string): ScriptScan {
     const written = argsWriteOf(node)
     if (written !== null) findings.push(argsWriteFinding(sf, node, written))
     if (ts.isCallExpression(node)) {
-      const callee = asyncKovoCallee(node)
-      const opts = callee !== null ? requestOptionsOf(node) : undefined
+      const opts = isAsyncKovoCall(node) ? requestOptionsOf(node) : undefined
       if (opts !== undefined) noteRequestRole(opts, facts)
-      const stmt = node.parent
-      if (callee !== null && ts.isExpressionStatement(stmt) && skipParens(stmt.expression) === node)
-        findings.push(unawaitedFinding(sf, node, callee))
     }
     ts.forEachChild(node, visit)
   }
@@ -347,15 +345,6 @@ function argsWriteFinding(sf: ts.SourceFile, node: ts.Node, key: string): LintFi
     fix:
       `kovo.args is read-only: set settlement params with --args '{"${k}": ...}' or ` +
       `kovo.bind({ params: { ${k}: ... } }), and keep script-local values in a const`,
-  }
-}
-
-function unawaitedFinding(sf: ts.SourceFile, call: ts.CallExpression, callee: string): LintFinding {
-  return {
-    code: 'preflight_unawaited_call',
-    ...atOf(sf, call),
-    message: `${callee}(...) is not awaited (its exchange may never be recorded before settlement)`,
-    fix: `await ${callee}(...) — or keep the promise and await it (await Promise.all([...]) for a burst)`,
   }
 }
 
@@ -473,10 +462,21 @@ export interface ProvePreflightRejection {
   readonly scriptError: boolean
 }
 
-/** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / `listOracles`). */
+/**
+ * Whether the host's runtime capabilities can settle an oracle at all (e.g. `file_boundary` needs a target-reachable
+ * FS sentinel mount): closed union, the unavailable arm always names its reason.
+ */
+export type OracleCapabilityStatus =
+  | { readonly available: true }
+  | { readonly available: false; readonly reason: string }
+
+/** Machine code of a preflight refusal for an oracle the host cannot settle on this run (no request sent). */
+export const ORACLE_CAPABILITY_UNAVAILABLE = 'oracle_capability_unavailable'
+
+/** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / capability status). */
 export interface ProvePreflightOracles {
   readonly routesOracle: (oracle: string) => boolean
-  readonly listOracles: () => readonly string[]
+  readonly oracleCapabilityStatus: (oracle: string) => OracleCapabilityStatus
   /** Distinct tenants the run's personas belong to (`tenantCountOf`). */
   readonly tenantCount: number
 }
@@ -557,6 +557,22 @@ export function lintProofScriptBeforeRun(
     }
     return { diagnostic, scriptError: false }
   }
+  const capability = oracles.oracleCapabilityStatus(input.oracle)
+  if (!capability.available) {
+    const diagnostic: ProveDiagnostic = {
+      code: ORACLE_CAPABILITY_UNAVAILABLE,
+      observed:
+        `preflight: --prove ${input.oracle} cannot settle on this run (${capability.reason}); ` +
+        'no request sent',
+      expected:
+        'an oracle listOracles() advertises (it lists only capabilities this host can settle)',
+      fix: [
+        `do not retry ${input.oracle} on this run: pick another oracle from listOracles()`,
+        KOVO_RUN_USAGE_LINE,
+      ],
+    }
+    return { diagnostic, scriptError: false }
+  }
   const unregisteredMode = unregisteredModeRejection(input)
   if (unregisteredMode) return { diagnostic: unregisteredMode, scriptError: false }
   const args: unknown = input.args
@@ -623,13 +639,13 @@ const renderItems = (label: string, items: ContractItems): string => {
  */
 export function proofContractChecklist(input: ProofScriptInput): ProofContractChecklist {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
-  const route = resolveOracleRoute(input.oracle)
-  if (route === null || modes.length === 0) {
+  const settlement =
+    resolveOracleRoute(input.oracle)?.settlement ??
+    (v8FamilySpecOf(input.oracle) === null ? null : 'v8_family')
+  if (settlement === null || modes.length === 0) {
     return {
       ready: true,
-      lines: [
-        `${input.oracle}: no registry role contract (kernel-family settlement); preflight passed`,
-      ],
+      lines: [`${input.oracle}: no registry role contract; preflight passed`],
       expectedRoles: null,
     }
   }
@@ -662,7 +678,7 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
     ready: best.gaps === 0,
     lines: rows.map(r => r.line),
     expectedRoles: {
-      settlement: route.settlement,
+      settlement,
       required: [...best.m.requiredRoles],
       present: [...facts.roleTags],
       missing: best.roles.missing,

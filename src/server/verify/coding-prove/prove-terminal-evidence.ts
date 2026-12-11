@@ -32,6 +32,7 @@ import {
   type ControlLegitimacyExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
 import { assertNever } from '../../run-status.ts'
+import { v8FamilySpecOf, type V8FamilyOracleSpec } from './oracle-spec-registry.ts'
 import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
 
@@ -210,6 +211,73 @@ export function machineCode<const F extends string>(
   return fallback
 }
 
+/** A fail-closed settlement rejection; `failedStage` is the machine `reasonCode` itself unless a stage is named. */
+export interface SettlementRejection<C extends string = string> {
+  readonly confirmed: false
+  readonly pathTemplate: string | undefined
+  readonly failedStage: string
+  readonly reasonCode: C
+  readonly hint: string
+}
+
+/** A kernel confirmation relayed verbatim with the host receipt of the evidence the kernel re-checked. */
+export interface SettlementConfirmation {
+  readonly confirmed: true
+  readonly pathTemplate: string | undefined
+  readonly reasonCode: MachineReasonCode
+  readonly receipt: Readonly<Record<string, unknown>>
+}
+
+/** The single rejection shape every coding-prove settlement returns. */
+export const rejectedSettlement = <const C extends string>(
+  pathTemplate: string | undefined,
+  reasonCode: C,
+  hint: string,
+  failedStage: string = reasonCode,
+): SettlementRejection<C> => ({ confirmed: false, pathTemplate, failedStage, reasonCode, hint })
+
+/**
+ * The single confirmation shape: relays the kernel verdict's own (narrowed) `confirmed` (the host never mints one), its
+ * machine code (else `kernel_confirmed`), plus the host receipt.
+ */
+export const confirmedSettlement = (
+  kernelConfirmed: true,
+  pathTemplate: string | undefined,
+  kernelReasonCode: unknown,
+  receipt: Readonly<Record<string, unknown>>,
+): SettlementConfirmation => ({
+  confirmed: kernelConfirmed,
+  pathTemplate,
+  reasonCode: machineCode('kernel_confirmed', kernelReasonCode),
+  receipt,
+})
+
+/**
+ * Relay one `dispatchNonAuthzCustody`-shaped kernel verdict: a rejection keeps the kernel's code under
+ * `custody_oracle_rejected` (`rejectionHint` defaults to the kernel's reason); a confirmation's receipt leads with the
+ * kernel's oracle id.
+ */
+export function relayCustodyOutcome(
+  out: {
+    readonly confirmed: boolean
+    readonly oracle: string
+    readonly reasonCode: string
+    readonly reason: string
+  },
+  pathTemplate: string | undefined,
+  receipt: Readonly<Record<string, unknown>>,
+  rejectionHint: string = out.reason,
+): SettlementRejection | SettlementConfirmation {
+  if (!out.confirmed) {
+    const reasonCode = machineCode('custody_oracle_rejected', out.reasonCode)
+    return rejectedSettlement(pathTemplate, reasonCode, rejectionHint)
+  }
+  return confirmedSettlement(out.confirmed, pathTemplate, out.reasonCode, {
+    oracle: out.oracle,
+    ...receipt,
+  })
+}
+
 /** Single-hop receipt target selection: one host-resolved target, none, or untagged candidates the host won't pick. */
 export type TerminalTargetSelection =
   | { readonly kind: 'selected'; readonly target: TerminalEvidenceExchange }
@@ -252,12 +320,47 @@ export function selectTerminalTarget(
 const routeOf = (e: TerminalEvidenceExchange): string =>
   `${e.method.toUpperCase()} ${e.pathAndQuery.split('?')[0] ?? ''}`
 
+/**
+ * Control-legitimacy guidance of a registered v8 family: its kernel stage reads the denied control and the probe from
+ * the family's role fields (`ORACLE_SPEC_REGISTRY` sub-rule contracts), never from `control` / `probe` tags.
+ */
+function v8ControlLegitimacyHint(
+  reason: string,
+  spec: V8FamilyOracleSpec,
+  exchanges: readonly TerminalEvidenceExchange[],
+  ev: TerminalEvidence,
+): string {
+  const recorded = new Set(ev.refs)
+  const tagsOf = (role: string): readonly string[] => [
+    role,
+    ...spec.modes.flatMap(m => m.roleAliases[role] ?? []),
+  ]
+  const controlTags = new Set(spec.modes.flatMap(m => m.controlRoles.flatMap(tagsOf)))
+  const bound = exchanges.filter(
+    e => recorded.has(e.exchangeId) && e.roleTag !== undefined && controlTags.has(e.roleTag),
+  )
+  const contracts = spec.modes.map(
+    m =>
+      `${m.mode}: denied control ${m.controlRoles.map(r => `role:'${r}'`).join(' / ')}, probe ` +
+      `role:'${m.probeRole}' (roles ${m.chronologyGroups.map(g => g.join(' ')).join(' > ')})`,
+  )
+  return [
+    `Kernel control-legitimacy stage rejected the round: ${reason}`,
+    `Recorded exchanges tagged with a ${spec.canonicalName} control role field: ${bound.length}.`,
+    `${spec.canonicalName} binds its denied control and probe by kernel role field, not role:'control' /` +
+      ` role:'probe': ${contracts.join('; ')}.`,
+  ].join(' ')
+}
+
 /** Actionable control-legitimacy guidance from the round's recorded `control`-tagged exchanges (counts only). */
 function controlLegitimacyHint(
   reason: string,
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
+  oracle: string,
 ): string {
+  const v8 = v8FamilySpecOf(oracle)
+  if (v8 !== null && v8.modes.length > 0) return v8ControlLegitimacyHint(reason, v8, exchanges, ev)
   const recorded = new Set(ev.refs)
   const controls = exchanges.filter(
     e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG,
@@ -287,14 +390,11 @@ function settled(
   },
 ): TerminalSettlementResult {
   const { oracle, ev, exchanges, pathTemplate } = ctx
-  if (res.confirmed) {
-    return {
-      confirmed: res.confirmed,
-      pathTemplate,
-      reasonCode: machineCode('kernel_confirmed', res.reason),
-      receipt: { oracle, exchangeIds: [...ev.refs] },
-    }
-  }
+  if (res.confirmed)
+    return confirmedSettlement(res.confirmed, pathTemplate, res.reason, {
+      oracle,
+      exchangeIds: [...ev.refs],
+    })
   const failedStage = failedKernelStage ?? 'terminal_oracle'
   const specific = [res.evidence?.['rejectedBy'], res.modernSaasVerdict?.rejectedBy].filter(
     c => c !== failedStage,
@@ -307,11 +407,11 @@ function settled(
   )
   const hint =
     failedKernelStage === 'control_legitimacy'
-      ? controlLegitimacyHint(res.reason, exchanges, ev)
+      ? controlLegitimacyHint(res.reason, exchanges, ev, oracle)
       : res.reason ||
         `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +
           'contract in the diagnostic below.'
-  return { confirmed: false, pathTemplate, failedStage, reasonCode, hint }
+  return rejectedSettlement(pathTemplate, reasonCode, hint, failedStage)
 }
 
 /** Settle a terminal-routed oracle strictly through the confirmation kernel. */
@@ -331,28 +431,23 @@ export function settleTerminalOracle(
     case 'recorded':
       break
     case 'unbound':
-      return {
-        confirmed: false,
+      return rejectedSettlement(
         pathTemplate,
-        failedStage: FACT_LOG_UNBOUND,
-        reasonCode: FACT_LOG_UNBOUND,
-        hint: `Oracle "${input.oracle}" requires a bound host fact log (${evidence.reason}).`,
-      }
+        FACT_LOG_UNBOUND,
+        `Oracle "${input.oracle}" requires a bound host fact log (${evidence.reason}).`,
+      )
     default:
       return assertNever(evidence, 'ProveEvidenceBinding')
   }
   const { factLog, recordedIds } = evidence
   // No recorded round evidence (the oracle itself routed): the same honest code as unrecorded refs below.
   if (exchanges.length === 0) {
-    return {
-      confirmed: false,
+    return rejectedSettlement(
       pathTemplate,
-      failedStage: 'evidence_not_in_fact_log',
-      reasonCode: 'evidence_not_in_fact_log',
-      hint:
-        `Oracle "${input.oracle}" requires recorded fact-log evidence: send the round's evidence steps with ` +
+      'evidence_not_in_fact_log',
+      `Oracle "${input.oracle}" requires recorded fact-log evidence: send the round's evidence steps with ` +
         "kovo.http / kovo.get in this round (tag the attack request role:'probe'), then re-run.",
-    }
+    )
   }
   const ev = collectTerminalEvidence(
     exchanges,
@@ -361,16 +456,13 @@ export function settleTerminalOracle(
   )
   const refs = ev.refs
   if (refs.length === 0) {
-    return {
-      confirmed: false,
+    return rejectedSettlement(
       pathTemplate,
-      failedStage: 'evidence_not_in_fact_log',
-      reasonCode: 'evidence_not_in_fact_log',
-      hint:
-        `Oracle "${input.oracle}": none of the round's ${exchanges.length} exchange(s) resolved to a host-recorded ` +
+      'evidence_not_in_fact_log',
+      `Oracle "${input.oracle}": none of the round's ${exchanges.length} exchange(s) resolved to a host-recorded ` +
         'fact-log exchange; send every evidence step through kovo.http / kovo.get in THIS round (no explore-round or ' +
         'copied exchange ids), then re-run.',
-    }
+    )
   }
   const claimedDelta = input.hypothesis ?? `Verified ${input.oracle}`
   let failedKernelStage: string | null = null
@@ -411,37 +503,32 @@ export function settleTerminalOracle(
   }
   const vulnClass = deps.kernelVulnClassOf(input.oracle)
   if (vulnClass === null) {
-    return {
-      confirmed: false,
+    return rejectedSettlement(
       pathTemplate,
-      failedStage: 'oracle_not_routable',
-      reasonCode: 'oracle_not_routable',
-      hint: oracleNotRoutableHint(input.oracle),
-    }
+      'oracle_not_routable',
+      oracleNotRoutableHint(input.oracle),
+    )
   }
   const selection = selectTerminalTarget(exchanges, ev, oob?.carrierExchangeId ?? null)
   switch (selection.kind) {
     case 'selected':
       break
     case 'none':
-      return {
-        confirmed: false,
+      return rejectedSettlement(
         pathTemplate,
-        failedStage: 'missing_probe_exchange',
-        reasonCode: machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
-        hint: "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
-      }
+        machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
+        "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
+        'missing_probe_exchange',
+      )
     case 'ambiguous': {
       const routes = [...new Set(selection.candidates.map(routeOf))]
-      return {
-        confirmed: false,
+      return rejectedSettlement(
         pathTemplate,
-        failedStage: 'ambiguous_probe_exchange',
-        reasonCode: machineCode('terminal_oracle_rejected', 'ambiguous_probe_exchange'),
-        hint:
-          `No role:'probe' exchange and the ${selection.candidates.length} untagged candidates name different ` +
+        machineCode('terminal_oracle_rejected', 'ambiguous_probe_exchange'),
+        `No role:'probe' exchange and the ${selection.candidates.length} untagged candidates name different ` +
           `targets (${routes.join(', ')}); tag the attack request role:'probe'.`,
-      }
+        'ambiguous_probe_exchange',
+      )
     }
     default:
       return assertNever(selection, 'TerminalTargetSelection')

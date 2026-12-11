@@ -14,7 +14,8 @@ import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { InvariantError, type Run } from '../store-session.ts'
-import { isRetryableStepStatus, isTerminalStepStatus } from '../../../step-status.ts'
+import { isCancelableStepStatus } from '../../../step-status.ts'
+import type { BoardPostInput } from './runs-board.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import { NON_TERMINAL_ASSIGNMENT_STATUSES } from './runs-lifecycle.ts'
 
@@ -49,34 +50,45 @@ export function addCandidateCommand(
   })
 }
 
-/** `message`: Operator message to the coordinator thread, mirrored onto the board. */
+/**
+ * Single operator write path: the board post and the coordinator-thread copy are written together,
+ * so the wake router never has to re-mirror (and re-wake) the coordinator. Board admission
+ * rejections fail closed instead of silently diverging the two copies.
+ */
+function postOperatorMessage(
+  host: RunsFacadeHost,
+  run: Run,
+  post: BoardPostInput,
+  toCoordinator: boolean,
+): string | null {
+  host.postBoardMessage(run, post)
+  if (!toCoordinator) return null
+  const questionId = host.session.message(run.id, run.coordinatorId, 'operator', post.body)
+  host.session.event(run.id, 'coordinator.message', 'Coordinator message received.')
+  return questionId
+}
+
+/** `message`: Operator message to the coordinator thread, mirrored onto the board (plain text → @coordinator). */
 export function operatorMessageCommand(
   host: RunsFacadeHost,
   run: Run,
   input: CommandOf<'message'>,
   canUseModel: boolean,
 ): void {
-  // Mirror operator text onto the board (defaulting plain text to @coordinator) while
-  // keeping the legacy coordinator thread fully functional for v2–v4 compatibility.
-  try {
-    const allowed = host.boardHandleAllowList(run.id)
-    const parsed = parseBoardMentions(input.message).filter(
-      handle => allowed.has(handle) || handle === 'all',
-    )
-    const targets = parsed.length ? parsed : ['coordinator']
-    host.postBoardMessage(run, {
-      authorHandle: 'operator',
-      authorRole: 'operator',
-      kind: targets.length === 1 && targets[0] === 'coordinator' ? 'note' : 'handoff',
-      body: input.message,
-      mentions: targets,
-      sourceOrigins: [...host.approvedOriginsFor(run)],
-    })
-  } catch {
-    // Board mirroring is advisory; legacy operator messaging must never regress.
+  const allowed = host.boardHandleAllowList(run.id)
+  const parsed = parseBoardMentions(input.message).filter(
+    handle => allowed.has(handle) || handle === 'all',
+  )
+  const targets = parsed.length ? parsed : ['coordinator']
+  const post: BoardPostInput = {
+    authorHandle: 'operator',
+    authorRole: 'operator',
+    kind: targets.length === 1 && targets[0] === 'coordinator' ? 'note' : 'handoff',
+    body: input.message,
+    mentions: targets,
+    sourceOrigins: [...host.approvedOriginsFor(run)],
   }
-  const questionId = host.session.message(run.id, run.coordinatorId, 'operator', input.message)
-  host.session.event(run.id, 'coordinator.message', 'Coordinator message received.')
+  const questionId = postOperatorMessage(host, run, post, true) ?? undefined
   if (run.status !== 'running') {
     const workers = host.workerList(run.id)
     const history = workerHistory(run, workers)
@@ -120,7 +132,7 @@ export function boardPostCommand(
   const mentions = parsed.filter(handle => allowed.has(handle) || handle === 'all')
   const rejected = parsed.filter(handle => !allowed.has(handle) && handle !== 'all')
   if (rejected.length) throw new Error(`Cannot mention unknown board handle @${rejected[0]}.`)
-  host.postBoardMessage(run, {
+  const post: BoardPostInput = {
     authorHandle: 'operator',
     authorRole: 'operator',
     kind: input.kind ?? (mentions.some(handle => handle !== 'coordinator') ? 'handoff' : 'note'),
@@ -128,7 +140,8 @@ export function boardPostCommand(
     mentions,
     replyToSeq: input.replyToSeq ?? null,
     sourceOrigins: [...host.approvedOriginsFor(run)],
-  })
+  }
+  postOperatorMessage(host, run, post, mentions.includes('coordinator') || mentions.includes('all'))
 }
 
 /** `inject_hint`: Queue a redacted operator steering hint as a high-priority chain step. */
@@ -173,7 +186,7 @@ export function cancelStepCommand(
   if (!step) throw new Error('Chain step not found.')
   // Idempotent no-op on a settled step (complete/canceled/failed-class, not retry-eligible): never
   // rewrite a terminal outcome or emit a spurious event. Retryable terminals can still be canceled.
-  if (isTerminalStepStatus(step.status) && !isRetryableStepStatus(step.status)) return
+  if (!isCancelableStepStatus(step.status)) return
   host.updateChainStep(step.id, { status: 'canceled', assignedWorkerId: null })
   const worker = step.assignedWorkerId
     ? host.session.db

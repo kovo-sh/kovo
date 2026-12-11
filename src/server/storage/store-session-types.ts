@@ -508,4 +508,6 @@ export interface StoreSessionConfig {
   ftsAvailable: boolean
   ftsTableExists: boolean
   listProjectPersonas: (projectId: string) => PublicPersona[]
+  /** Store-wide write busy-retry deadline forwarded to `DbContext` (`undefined` = production default). */
+  busyDeadlineMs: number | undefined
 }

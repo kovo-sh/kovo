@@ -23,7 +23,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 
-test('the Root prompt carries progress and research facts; a sub-worker brief carries its assignment', () => {
+test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
     allowedOrigins: ['http://127.0.0.1:9'],
     personas: [],
@@ -34,8 +34,18 @@ test('the Root prompt carries progress and research facts; a sub-worker brief ca
   const prompt = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root')
   assert.equal(buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'root'), prompt)
   assert.ok(prompt.includes(SWARM_IMPACT_GOAL))
-  assert.ok(prompt.includes(WORKER_WORKFLOW_LINE))
-  assert.ok(prompt.includes('active_children, max_children, proves_run'))
+  // The probe-first workflow line is a verify worker's; the Root fans areas out instead of probing solo.
+  assert.ok(!prompt.includes(WORKER_WORKFLOW_LINE))
+  assert.ok(
+    buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify').includes(
+      WORKER_WORKFLOW_LINE,
+    ),
+  )
+  assert.ok(
+    prompt.includes(
+      'active_children, max_children (idle worker slots = max_children - active_children)',
+    ),
+  )
   assert.ok(prompt.includes('source_modules=<inspected>/<total>'))
   for (const kind of ['child_audit', 'child_verify'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
@@ -110,6 +120,7 @@ test(
       personas: [],
       repo: null,
       kernel: {
+        postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => [],
         prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
         runProofScript: async () => ({ confirmed: false }),
@@ -125,6 +136,7 @@ test(
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
+    const deadline = Date.now() + 180
     const pool = new SwarmWorkerPool({
       rt,
       llm,
@@ -135,7 +147,7 @@ test(
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 1,
-      deadlineMs: Date.now() + 180,
+      deadlineMs: () => deadline,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,

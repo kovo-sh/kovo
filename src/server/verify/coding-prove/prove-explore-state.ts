@@ -32,6 +32,55 @@ export class ExploreStateError extends Error {
   }
 }
 
+/** Both `kovo.state` flavours validate exactly alike: a non-empty string key ... */
+function stateKeyOf(key: unknown): string {
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new ExploreStateError('state_invalid_key', 'kovo.state: key must be a non-empty string')
+  }
+  return key
+}
+
+/** ... a JSON-serializable value ... */
+function stateJsonOf(value: unknown): string {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(value)
+  } catch {
+    text = undefined
+  }
+  if (text === undefined) {
+    throw new ExploreStateError('state_not_serializable', 'kovo.state: value must be JSON')
+  }
+  return text
+}
+
+/** ... and a whole-state size within `stateBytes` (counted `coding_prove.explore.state_too_large` when exceeded). */
+function assertStateWithinBound(text: string, onCounter: StateCounter): void {
+  if (Buffer.byteLength(text, 'utf8') <= PROVE_SCRIPT_IO_BUDGETS.stateBytes) return
+  onCounter?.('coding_prove.explore.state_too_large')
+  throw new ExploreStateError('state_too_large', 'kovo.state: state exceeds the stateBytes bound')
+}
+
+type StateCounter = ((name: string, delta?: number) => void) | undefined
+
+/** The realm's own `JSON.parse` (read once per round realm; values it builds carry the realm's prototypes). */
+const REALM_JSON_PARSE = new Script('JSON.parse', { filename: 'kovo-state-realm.js' })
+
+/** JSON text -> value parsed by the CURRENT round realm (host `JSON.parse` before the realm exists). */
+function realmJsonParser(
+  realm: (() => Context | undefined) | undefined,
+): (text: string) => unknown {
+  let cached: { readonly ctx: Context; readonly parse: (text: string) => unknown } | undefined
+  return text => {
+    const ctx = realm?.()
+    if (ctx === undefined) return JSON.parse(text)
+    if (cached?.ctx !== ctx) {
+      cached = { ctx, parse: REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown }
+    }
+    return cached.parse(text)
+  }
+}
+
 /** Apply the host string scrub to every string (and key) of a parsed JSON value; structure stays valid JSON. */
 function scrubJsonStrings(v: unknown, scrub: (t: string) => string): unknown {
   if (typeof v === 'string') return scrub(v)
@@ -63,7 +112,7 @@ export function openExploreState(
   scratchDir: string,
   opts: {
     readonly scrub?: (text: string) => string
-    readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+    readonly onCounter?: StateCounter
     readonly realm?: () => Context | undefined
   } = {},
 ): KovoExploreState {
@@ -90,54 +139,26 @@ export function openExploreState(
   }
   const save = (state: Map<string, unknown>) => {
     const text = `${JSON.stringify(Object.fromEntries(state))}\n`
-    if (Buffer.byteLength(text, 'utf8') > PROVE_SCRIPT_IO_BUDGETS.stateBytes) {
-      opts.onCounter?.('coding_prove.explore.state_too_large')
-      throw new ExploreStateError(
-        'state_too_large',
-        'kovo.state: state exceeds the stateBytes bound',
-      )
-    }
+    assertStateWithinBound(text, opts.onCounter)
     mkdirShared(scratchDir)
     writeFileAtomic(file, text, 0o600)
     opts.onCounter?.('coding_prove.explore.state_ops')
   }
-  const keyOf = (key: unknown): string => {
-    if (typeof key !== 'string' || key.length === 0) {
-      throw new ExploreStateError('state_invalid_key', 'kovo.state: key must be a non-empty string')
-    }
-    return key
-  }
-  let realmParse: { readonly ctx: Context; readonly parse: (text: string) => unknown } | undefined
-  const parseInRealm = (text: string): unknown => {
-    const ctx = opts.realm?.()
-    if (ctx === undefined) return JSON.parse(text)
-    if (realmParse?.ctx !== ctx) {
-      realmParse = { ctx, parse: REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown }
-    }
-    return realmParse.parse(text)
-  }
+  const parseInRealm = realmJsonParser(opts.realm)
   const copy = (v: unknown): unknown =>
     v === undefined ? undefined : parseInRealm(JSON.stringify(v))
   return Object.freeze({
-    get: (key: string) => copy(load().get(keyOf(key))),
+    get: (key: string) => copy(load().get(stateKeyOf(key))),
     set: (key: string, value: unknown) => {
-      const k = keyOf(key)
-      let text: string | undefined
-      try {
-        text = JSON.stringify(value)
-      } catch {
-        text = undefined
-      }
-      if (text === undefined) {
-        throw new ExploreStateError('state_not_serializable', 'kovo.state: value must be JSON')
-      }
+      const k = stateKeyOf(key)
+      const text = stateJsonOf(value)
       const state = load()
       state.set(k, scrubJsonStrings(JSON.parse(text) as unknown, scrub))
       save(state)
     },
     del: (key: string) => {
       const state = load()
-      const had = state.delete(keyOf(key))
+      const had = state.delete(stateKeyOf(key))
       if (had) save(state)
       return had
     },
@@ -145,9 +166,6 @@ export function openExploreState(
     all: () => copy(Object.fromEntries(load())) as Record<string, unknown>,
   })
 }
-
-/** The realm's own `JSON.parse` (read once per round realm; values it builds carry the realm's prototypes). */
-const REALM_JSON_PARSE = new Script('JSON.parse', { filename: 'kovo-state-realm.js' })
 
 /** Host-side read of the explore `kovo.state` (`<scratchDir>/state.json`) as the frozen snapshot a proof reads. */
 export function readExploreStateSnapshot(scratchDir: string): Readonly<Record<string, unknown>> {
@@ -165,57 +183,36 @@ export function createProveSnapshotState(
   snapshot: Readonly<Record<string, unknown>>,
   opts: {
     readonly realm: () => Context | undefined
-    readonly onCounter: ((name: string, delta?: number) => void) | undefined
+    readonly onCounter: StateCounter
   },
 ): KovoExploreState {
   const local = new Map<string, string>(
     Object.entries(snapshot).map(([k, v]) => [k, JSON.stringify(v)]),
   )
-  const parse = (text: string): unknown => {
-    const ctx = opts.realm()
-    return ctx === undefined
-      ? JSON.parse(text)
-      : (REALM_JSON_PARSE.runInContext(ctx) as (t: string) => unknown)(text)
-  }
-  const keyOf = (key: unknown): string => {
-    if (typeof key !== 'string' || key.length === 0) {
-      throw new ExploreStateError('state_invalid_key', 'kovo.state: key must be a non-empty string')
-    }
-    return key
-  }
+  const parse = realmJsonParser(opts.realm)
   const allText = (): string =>
     `{${[...local].map(([k, v]) => `${JSON.stringify(k)}:${v}`).join(',')}}`
   return Object.freeze({
     get: (key: string) => {
-      const text = local.get(keyOf(key))
+      const text = local.get(stateKeyOf(key))
       return text === undefined ? undefined : parse(text)
     },
     set: (key: string, value: unknown) => {
-      const k = keyOf(key)
-      let text: string | undefined
-      try {
-        text = JSON.stringify(value)
-      } catch {
-        text = undefined
-      }
-      if (text === undefined) {
-        throw new ExploreStateError('state_not_serializable', 'kovo.state: value must be JSON')
-      }
+      const k = stateKeyOf(key)
+      const text = stateJsonOf(value)
       const prev = local.get(k)
       local.set(k, text)
-      if (Buffer.byteLength(allText(), 'utf8') > PROVE_SCRIPT_IO_BUDGETS.stateBytes) {
+      try {
+        assertStateWithinBound(allText(), opts.onCounter)
+      } catch (err) {
         if (prev === undefined) local.delete(k)
         else local.set(k, prev)
-        opts.onCounter?.('coding_prove.explore.state_too_large')
-        throw new ExploreStateError(
-          'state_too_large',
-          'kovo.state: state exceeds the stateBytes bound',
-        )
+        throw err
       }
       opts.onCounter?.('coding_prove.state.round_local_writes')
     },
     del: (key: string) => {
-      const had = local.delete(keyOf(key))
+      const had = local.delete(stateKeyOf(key))
       if (had) opts.onCounter?.('coding_prove.state.round_local_writes')
       return had
     },

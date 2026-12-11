@@ -145,6 +145,20 @@ export function rotationAttested(
 /** Consent-shaped read without an action verb (members / invitations list): recon unless it targets the flow. */
 export const isRecon = (ex: FactExchange): boolean =>
   ex.isReadOperation && !ACTION_RE.test(`${pathOnly(ex)} ${ex.opId.toLowerCase()}`)
+/** Identifier-keyed (IDENT_KEYS / `*id`) string or number leaves of a JSON value, depth- and width-bounded. */
+function walkIdents(node: unknown, out: Set<string>, key = '', depth = 0): void {
+  if (depth > MAX_DEPTH || node === null || node === undefined) return
+  if (typeof node === 'string' || typeof node === 'number') {
+    const k = keyNorm(key)
+    if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
+    return
+  }
+  if (Array.isArray(node)) {
+    for (const x of node.slice(0, MAX_ITEMS)) walkIdents(x, out, key, depth + 1)
+    return
+  }
+  if (isRec(node)) for (const [k, v] of Object.entries(node)) walkIdents(v, out, k, depth + 1)
+}
 /** Consent exchanges on F's target: name the attacker or victim object, hit F's operation, or hand F an artifact. */
 export function bindingTargets(
   graph: EvidenceFactGraph,
@@ -157,11 +171,8 @@ export function bindingTargets(
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== attacker || ex.seq >= f.seq) continue
     for (const oid of ex.objectIds) idents.add(oid)
-    if (isRec(ex.responseJson))
-      for (const [k, v] of Object.entries(ex.responseJson)) {
-        if (typeof v === 'string' && (IDENT_KEYS.has(keyNorm(k)) || keyNorm(k).endsWith('id')))
-          idents.add(v.trim())
-      }
+    // Nested too: an attacker email / id under {data:{user:{email}}} is as much a binding target as a top-level one.
+    walkIdents(ex.responseJson, idents)
   }
   const ids = new Set([...idents].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
   return (ex: FactExchange): boolean =>
@@ -187,24 +198,11 @@ function victimIdentifiers(
 ): Set<string> {
   const out = new Set<string>([c, victim, ...(objectId ? [objectId] : [])])
   for (const x of extra) if (typeof x === 'string') out.add(x.trim())
-  const walk = (node: unknown, key: string, depth: number): void => {
-    if (depth > MAX_DEPTH || node === null || node === undefined) return
-    if (typeof node === 'string' || typeof node === 'number') {
-      const k = keyNorm(key)
-      if (IDENT_KEYS.has(k) || k.endsWith('id')) out.add(String(node).trim())
-      return
-    }
-    if (Array.isArray(node)) {
-      for (const x of node.slice(0, MAX_ITEMS)) walk(x, key, depth + 1)
-      return
-    }
-    if (isRec(node)) for (const [k, v] of Object.entries(node)) walk(v, k, depth + 1)
-  }
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor !== victim) continue
     for (const oid of ex.objectIds) out.add(oid)
-    walk(ex.responseJson, '', 0)
-    walk(ex.requestJson, '', 0)
+    walkIdents(ex.responseJson, out)
+    walkIdents(ex.requestJson, out)
   }
   return new Set([...out].filter(t => t.length > 0 && t.length <= MAX_IDENT_LEN))
 }
@@ -413,14 +411,16 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
 
   // Zero-consent: no victim / third-party consent, invite, accept, link, share, grant or device approval anywhere.
   const onBinding = bindingTargets(graph, attacker, f, mint.objectId, c)
-  for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
-    if (isRecon(ex) && !onBinding(ex)) continue
-    return reject(
+  const consent = (ex: FactExchange): IdentityBindingVerdict =>
+    reject(
       ex.canonicalActor === victim ? 'victim_consent_present' : 'third_party_consent_present',
       'non-attacker consent',
       ctx,
     )
+  for (const ex of graph.exchanges) {
+    if (ex.canonicalActor === attacker || !isConsentShaped(ex)) continue
+    if (isRecon(ex) && !onBinding(ex)) continue
+    return consent(ex)
   }
   // Zero hand-off: no artifact (code, token, id) issued to one side reaches the other side's request unless that side saw it.
   const named = graph.exchanges.filter(x => x.canonicalActor !== null)
@@ -439,5 +439,18 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
       if (hit) return reject('cross_principal_handoff', 'artifact handed across principals', ctx)
     }
   }
+  // Structural pre-control consent, whatever its wording (every survivor precedes the control): a non-attacker write on
+  // F's target (bindingTargets: names an attacker / victim-object id, hits F's operation, hands F an artifact) or any
+  // act on F's operation. The victim's canary mint necessarily names c, so it is held to the attacker-only targets.
+  const onAttacker = bindingTargets(graph, attacker, f, null, attacker)
+  const onFlow = (ex: FactExchange): boolean =>
+    ex.operationKey === f.operationKey || pathOnly(ex) === pathOnly(f)
+  const granted = graph.exchanges.find(
+    ex =>
+      ex.canonicalActor !== attacker &&
+      (ex === mintEx ? onAttacker(ex) : onBinding(ex)) &&
+      (!ex.isReadOperation || onFlow(ex)),
+  )
+  if (granted) return consent(granted)
   return verdict(true, null, 'attacker C bound by F self-reads victim c', ctx)
 }

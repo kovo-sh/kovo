@@ -12,8 +12,6 @@
  *   - `DynamicRetestVerdict` (`src/domain/verification.ts`)
  *   - `FindingDisposition` (`src/findings-view.ts`)
  *   - `RunStatusCategory` (`src/shared/run-status.ts`)
- *   - `TracePlanWitnessMode` (`src/server/verify/compiler/trace-witness-plan-types.ts`, the `TracePlan` arm key)
- *   - `AuthzWitnessMode` (`src/server/verify/compiler/trace-witness-modes.ts`, the reported witness mode)
  *
  * Any `switch` statement whose string-literal `case` clauses target one of these guarded
  * unions must:
@@ -166,18 +164,6 @@ const GUARDED_UNION_SOURCES: readonly { name: string; sourceFile: string; parser
   { name: 'RetestVerdict', sourceFile: 'src/server/verify/replay/replay-verifier.ts', parser: 'string-union', symbol: 'RetestVerdict' },
   { name: 'FindingDisposition', sourceFile: 'src/findings-view.ts', parser: 'string-union', symbol: 'FindingDisposition' },
   { name: 'RunStatusCategory', sourceFile: 'src/shared/run-status.ts', parser: 'string-union', symbol: 'RunStatusCategory' },
-  {
-    name: 'TracePlanWitnessMode',
-    sourceFile: 'src/server/verify/compiler/trace-witness-plan-types.ts',
-    parser: 'string-union',
-    symbol: 'TracePlanWitnessMode',
-  },
-  {
-    name: 'AuthzWitnessMode',
-    sourceFile: 'src/server/verify/compiler/trace-witness-modes.ts',
-    parser: 'string-union',
-    symbol: 'AuthzWitnessMode',
-  },
 ]
 
 export interface GuardSourceError {
@@ -272,8 +258,6 @@ function matchGuardedUnion(
     { re: /retest/, name: 'RetestVerdict' },
     { re: /verdict/, name: 'ReplayVerdict' },
     { re: /finding/, name: 'FindingStatus' },
-    { re: /plan|arm/, name: 'TracePlanWitnessMode' },
-    { re: /witnessmode/, name: 'AuthzWitnessMode' },
   ]
   for (const { re, name } of hintOrder) {
     if (re.test(lowerExpr)) {

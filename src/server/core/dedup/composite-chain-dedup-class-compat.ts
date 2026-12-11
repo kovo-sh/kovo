@@ -1,4 +1,4 @@
-/** Same-terminal / causal-prefix composite class-compatibility families (split from `composite-chain-dedup.ts`). */
+/** Same-terminal composite class-compatibility families (split from `composite-chain-dedup.ts`). */
 
 const AUTHZ_PRIVESC_CWE_SET = new Set([
   'CWE-269',
@@ -31,7 +31,7 @@ const AUTHZ_PRIVESC_CLASS_SET = new Set([
 const ECONOMIC_LOGIC_CWE_SET = new Set(['CWE-362', 'CWE-840', 'CWE-841'])
 /** Data-authenticity / signature-verification failures (forged webhooks, settlements, signed payloads). */
 const INTEGRITY_FORGERY_CWE_SET = new Set(['CWE-345', 'CWE-347'])
-export const ECONOMIC_LOGIC_CLASS_SET = new Set([
+const ECONOMIC_LOGIC_CLASS_SET = new Set([
   'economic_conservation',
   'business_logic',
   'race_condition',
@@ -53,29 +53,6 @@ const SAME_TERMINAL_ORACLE_FAMILIES = new Set([
   'parser_cache_differential',
   'cross_surface_pivot',
 ])
-
-/**
- * R6: Compatible authz / privilege-escalation / access-control class check for causal-prefix
- * supersession. Strictly excludes injection/XSS/SSRF/economic classes so distinct-class findings
- * are never hidden behind a deeper chain.
- */
-export function isAuthzPrivescClassSupersessionCompatible(
-  earlier: { cwe: string; vulnClass: string },
-  composite: { vulnClasses: readonly string[] },
-): boolean {
-  const norm = (s: string) =>
-    s
-      .trim()
-      .toLowerCase()
-      .replace(/[\s-]+/g, '_')
-  const hasConcreteEarlierCwe = /^CWE-\d{1,5}$/.test(earlier.cwe)
-  if (hasConcreteEarlierCwe && !AUTHZ_PRIVESC_CWE_SET.has(earlier.cwe)) return false
-  const earlierInFamily =
-    (hasConcreteEarlierCwe && AUTHZ_PRIVESC_CWE_SET.has(earlier.cwe)) ||
-    (Boolean(earlier.vulnClass) && AUTHZ_PRIVESC_CLASS_SET.has(norm(earlier.vulnClass)))
-  if (!earlierInFamily) return false
-  return composite.vulnClasses.some(cls => AUTHZ_PRIVESC_CLASS_SET.has(norm(cls)))
-}
 
 /**
  * R6-nx: Exact-same-terminal multi-hop composite class compatibility (`authz`/`privesc`/`economic`/integrity

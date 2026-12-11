@@ -5,7 +5,7 @@
  * No titles, CWEs, endpoints, origins, repo names, or model endpoints are read into an event.
  */
 import { deriveRunActivity, isTerminalRunStatus } from '../../../shared/run-status.ts'
-import { listProjectMountedRepos } from '../../remediation/github-repo-sync.ts'
+import { listMountedRepos, projectReposDir } from '../../remediation/github-repo-sync.ts'
 import { readRunTelemetrySnapshot, readStoreSetting, writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
 import {
   bucketDurationSec,
@@ -46,8 +46,8 @@ export function recordRunCompletedTelemetry(store: TelemetryHookStore, runId: st
     // Canonicalize legacy terminal aliases (`cancelled`/`canceled` -> `stopped`) through the shared lifecycle authority.
     const lifecycle = deriveRunActivity({ status: run.status }).lifecycle
     const outcome = lifecycle === 'failed' ? 'failed' : lifecycle === 'stopped' ? 'cancelled' : run.budgetStopped ? 'budget_stopped' : 'completed'
-    let mounted = 0
-    try { mounted = listProjectMountedRepos(store.directory, run.projectId).length } catch { mounted = 0 }
+    // Mount count only (no size walk); an unresolvable repo root drops the event instead of mislabeling it blackbox.
+    const mounted = listMountedRepos(projectReposDir(store.directory, run.projectId)).length
     trackTelemetryEvent(store, 'kovo_run_completed', {
       outcome,
       run_mode: mounted > 0 ? 'whitebox' : 'blackbox',

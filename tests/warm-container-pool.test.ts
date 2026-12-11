@@ -20,7 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
@@ -39,6 +39,8 @@ import {
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 function makeTempDir(t: { after(fn: () => void | Promise<void>): void }, prefix = 'kovo-wcp-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -470,6 +472,7 @@ describe('Per-Run Warm Container Pool (Proposal 1)', () => {
     const beforeDirs = new Set(readdirSync(tmpdir()).filter(n => n.startsWith('kovo-attempt-')))
 
     const probeCode = `
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const tok = readFileSync(process.env.KOVO_RPC_TOKEN_FILE!, 'utf8').trim()
@@ -477,7 +480,8 @@ const ctx = JSON.parse(readFileSync(process.env.KOVO_RPC_CONTEXT_FILE!, 'utf8'))
 writeFileSync(join(process.env.TMPDIR!, 'leaked-marker.txt'), tok)
 writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
   nonce: process.env.KOVO_VERIFY_NONCE,
-  tok,
+  // The bridge custody-masks the raw token in proof documents, so attempt isolation is proven via its digest.
+  tokSha256: createHash('sha256').update(tok).digest('hex'),
   ctxNonce: ctx.nonce,
   socket: process.env.KOVO_RPC_SOCKET,
   tmpDir: process.env.TMPDIR,
@@ -494,7 +498,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
     })
     assert.equal(res1.exitCode, 0, res1.stderr)
     const r1 = res1.result as Record<string, string>
-    assert.equal(r1.tok, 'tok-attempt-1')
+    assert.equal(r1.tokSha256, sha256Hex('tok-attempt-1'))
     assert.equal(r1.socket, rpc1.socketPath)
     assert.equal(existsSync(r1.tmpDir!), false, 'Attempt 1 private TMPDIR must be wiped immediately in finally')
     assert.equal(existsSync(dirname(r1.tmpDir!)), false, 'Attempt 1 /tmp/kovo-attempt-* root must be wiped in finally')
@@ -509,7 +513,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
     })
     assert.equal(res2.exitCode, 0, res2.stderr)
     const r2 = res2.result as Record<string, string>
-    assert.equal(r2.tok, 'tok-attempt-2')
+    assert.equal(r2.tokSha256, sha256Hex('tok-attempt-2'))
     assert.notEqual(r2.tmpDir, r1.tmpDir, 'Attempt 1 and Attempt 2 must have disjoint TMPDIR paths')
     assert.equal(existsSync(r2.tmpDir!), false, 'Attempt 2 private TMPDIR must be wiped in finally')
 
@@ -526,7 +530,7 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
       code: probeCode,
     })
     assert.equal(resEnv.exitCode, 0, resEnv.stderr)
-    assert.equal((resEnv.result as Record<string, string>).tok, 'tok-attempt-1')
+    assert.equal((resEnv.result as Record<string, string>).tokSha256, sha256Hex('tok-attempt-1'))
 
     // Path-traversal override must be rejected.
     await assert.rejects(
@@ -536,5 +540,54 @@ writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({
 
     const leaked = readdirSync(tmpdir()).filter(n => n.startsWith('kovo-attempt-') && !beforeDirs.has(n))
     assert.deepEqual(leaked, [], `no kovo-attempt-* temp dirs may leak: ${leaked.join(', ')}`)
+  })
+})
+
+describe('per-attempt RPC dir permissions follow the worker shared GID', () => {
+  const uid = process.getuid?.() ?? -1
+  const primary = process.getgid?.() ?? -1
+  const groups = typeof process.getgroups === 'function' ? process.getgroups() : []
+  const altGid = groups.find(g => g > 0 && g !== primary)
+  const foreignGid = [65534, 4242, 31337].find(g => !groups.includes(g))
+  const skip = uid === 0 || uid === 10001 || altGid === undefined || foreignGid === undefined
+
+  const title = 'applies a KOVO_WORKER_SHARED_GID override to the attempt dir, token, and socket; fails closed without leaking'
+  test(title, { skip }, async t => {
+    const { spawner, kill } = makeFakeAttachedSpawner()
+    const docker = makeStubDocker(kill)
+    const backend = new LinuxWorkerBackend({
+      workspace: { id: 'ws-verify-gid', directory: makeTempDir(t) },
+      dockerRunner: docker.runner,
+      verifyBridgeSpawner: spawner,
+    })
+    t.after(() => backend.closeWarmPool())
+    const runId = `run-gid-${randomUUID().slice(0, 8)}`
+    const rpc = await createFakeVerifyRpcDir(t, { runId, nonce: randomBytes(16).toString('hex'), token: 'tok-gid', withSocket: true })
+
+    const env = withEnv({ KOVO_WORKER_SHARED_GID: String(altGid) })
+    t.after(() => env[Symbol.dispose]())
+    const s1 = await backend.openSession('asgn-gid-1', AbortSignal.timeout(5_000), { rpcMountDir: rpc.dir })
+    const verifyRootHost = extractMountHostDir(docker.creates[0]!.args, `${VERIFY_ROOT_CONTAINER_DIR}/rpc,readonly`)!
+    const [attemptId] = readdirSync(verifyRootHost)
+    const attemptDir = join(verifyRootHost, attemptId!)
+    for (const [path, mode] of [
+      [attemptDir, 0o750],
+      [join(attemptDir, VERIFY_RPC_TOKEN_NAME), 0o640],
+      [join(attemptDir, VERIFY_RPC_CONTEXT_NAME), 0o640],
+      [join(attemptDir, VERIFY_RPC_SOCKET_NAME), 0o660],
+    ] as const) {
+      assert.equal(statSync(path).gid, altGid, `${path} must be re-grouped to the shared worker GID`)
+      assert.equal(statSync(path).mode & 0o777, mode)
+    }
+    await s1.close()
+
+    // A GID the host cannot chgrp to fails the attempt closed and removes the half-built attempt dir.
+    process.env.KOVO_WORKER_SHARED_GID = String(foreignGid)
+    await assert.rejects(
+      () => backend.openSession('asgn-gid-2', AbortSignal.timeout(5_000), { rpcMountDir: rpc.dir }),
+      /EPERM|operation not permitted/i,
+    )
+    assert.deepEqual(readdirSync(verifyRootHost), [], 'no attempt dir (copied token) may survive a failed normalize')
+    assert.equal(docker.creates.length, 1, 'the warm per-run verify container is kept for the next attempt')
   })
 })

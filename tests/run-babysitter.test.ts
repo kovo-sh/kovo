@@ -82,7 +82,14 @@ function setup() {
   return dir
 }
 
-function runBabysitter(dir: string, mode: string, extra: string[], env: Rec = {}) {
+/** `interruptOnFile`: SIGINT the babysitter (operator Ctrl-C) once the wrapped child wrote that file. */
+function runBabysitter(
+  dir: string,
+  mode: string,
+  extra: string[],
+  env: Rec = {},
+  interruptOnFile = '',
+) {
   const out = join(dir, 'incident.json')
   const args = [
     SCRIPT,
@@ -108,6 +115,14 @@ function runBabysitter(dir: string, mode: string, extra: string[], env: Rec = {}
     let stdout = ''
     child.stdout.on('data', c => (stdout += c))
     child.stderr.resume()
+    if (interruptOnFile) {
+      const poll = setInterval(() => {
+        if (!existsSync(interruptOnFile)) return
+        clearInterval(poll)
+        child.kill('SIGINT')
+      }, 25)
+      child.on('close', () => clearInterval(poll))
+    }
     child.on('close', code =>
       res({
         code,
@@ -408,6 +423,18 @@ describe('run-babysitter pure helpers', () => {
     )
   })
 
+  it('--auto-fix validates the derived relaunch tag against the kovo-dispatch stream limit up front', () => {
+    const tag = `babysit-${'a'.repeat(50)}` // babysit-fix-<core> fits 64; babysit-fix-<core>-relaunch does not
+    assert.equal(bs.parseArgs(['--tag', tag, '--', 'true']).tag, tag)
+    assert.throws(
+      () => bs.parseArgs(['--auto-fix', '--tag', tag, '--', 'true']),
+      (err: Error) => err instanceof bs.BabysitterUsageError && /a-relaunch/.test(err.message),
+    )
+    const ok = `babysit-${'a'.repeat(43)}`
+    assert.equal(bs.parseArgs(['--auto-fix', '--tag', ok, '--', 'true']).autoFix, true)
+    assert.equal(bs.relaunchTag(ok), `${ok}-relaunch`)
+  })
+
   it('remote sweep script is tag-scoped and protects coding workers', () => {
     const s = bs.buildRemoteSweepScript('babysit-abc-1', '/runs/r1')
     assert.match(s, /KOVO_RUN_TAG=\$tag/)
@@ -620,6 +647,47 @@ describe('run-babysitter end-to-end (dummy multi-cell child, stub babysitter)', 
     assert.equal(a.abort.scope.reason, 'not_active')
   })
 
+  it('clean-twin fp=1 + LLM CONTINUE -> TWIN_FP_OVERRIDDEN, surgical abort, exit 3 (never green)', async () => {
+    const dir = setup()
+    const r = await runBabysitter(dir, 'fp', [], { STUB_VERDICT: 'CONTINUE' })
+    assert.equal(r.code, bs.ABORT_EXIT_CODE)
+    assert.equal(r.report.verdict, bs.TWIN_FP_OVERRIDDEN)
+    assert.equal(r.report.exitCode, bs.ABORT_EXIT_CODE)
+    assert.ok(r.ms < 15000, `aborted early (${r.ms}ms), not after cell #2`)
+    const a = r.report.attempts[0]
+    assert.equal(a.anomalies[0].kind, 'twin_fp')
+    assert.equal(a.babysitter.verdict.verdict, 'CONTINUE')
+    assert.deepEqual(a.abort.groupSignals.slice(0, 1), ['SIGTERM'])
+    assert.doesNotMatch(readFileSync(a.logPath, 'utf8'), /cell=2/)
+  })
+
+  it('clean-twin fp=1 + no valid verdict -> TWIN_FP_OVERRIDDEN exit 3, not BABYSITTER_ERROR', async () => {
+    const dir = setup()
+    const r = await runBabysitter(dir, 'fp', [], { STUB_VERDICT: 'MAYBE' })
+    assert.equal(r.code, bs.ABORT_EXIT_CODE)
+    assert.equal(r.report.verdict, bs.TWIN_FP_OVERRIDDEN)
+    assert.ok(r.report.attempts[0].abort)
+  })
+
+  it('operator Ctrl-C -> INTERRUPTED exit 130, no diagnosis wake, no auto-fix', async () => {
+    const dir = setup()
+    const r = await runBabysitter(
+      dir,
+      'arena',
+      ['--tag', 'babysit-int', '--auto-fix', '--fix-cmd', `node ${dir}/fix.cjs ${dir}`],
+      { STUB_VERDICT: 'ABORT_SYSTEMIC', CHILD_FIRST_LINE: 'warming up' },
+      join(dir, 'pids-babysit-int.json'),
+    )
+    assert.equal(r.code, 130)
+    assert.equal(r.report.verdict, 'INTERRUPTED')
+    assert.equal(r.report.exitCode, 130)
+    assert.equal(r.report.babysitterInvocations, 0)
+    assert.equal(calls(dir).length, 0)
+    assert.equal(r.report.autoFix, null)
+    assert.deepEqual(r.report.attempts[0].anomalies, [])
+    assert.ok(r.ms < 15000, `interrupt honored (${r.ms}ms)`)
+  })
+
   it('isolated flake CONTINUE -> run finishes cleanly, no abort', async () => {
     const dir = setup()
     const r = await runBabysitter(dir, 'flake', [], { STUB_VERDICT: 'CONTINUE' })
@@ -715,6 +783,7 @@ printf '\`\`\`json\\n%s\\n\`\`\`\\n' '{"verdict":"CONTINUE","isKernelFile":false
     assert.equal(r.report.autoFix.autoFixStatus, 'requires_r305_review')
     assert.deepEqual(r.report.autoFix.kernelFiles, [kernelFile])
     assert.ok(r.report.autoFix.suggestedCommand.includes('--kernel-review'))
+    assert.ok(r.report.autoFix.suggestedCommand.includes('--hold'))
     assert.ok(!r.report.autoFix.suggestedCommand.includes('--auto-merge'))
     assert.equal(existsSync(join(dir, 'fixed.marker')), false)
     assert.equal(r.report.attempts.length, 1)

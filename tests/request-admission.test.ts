@@ -1,14 +1,5 @@
 import assert from 'node:assert/strict'
-import { request as httpRequest } from 'node:http'
-import { createServer as createH2Server } from 'node:http2'
-import type { IncomingHttpHeaders, ServerHttp2Stream } from 'node:http2'
-import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import {
-  BrokerApprovalRequired,
-  BrokerDenied,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   admissionTierToCapabilityTier,
@@ -21,18 +12,11 @@ import {
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const APP_ORIGIN = 'https://app.example.com'
 const IDP_ORIGIN = 'https://idp.example.com'
 const CDN_ORIGIN = 'https://cdn.example.com'
 const EVIL_ORIGIN = 'https://evil.example.net'
-const PUBLIC_ADDR = { address: '93.184.216.34', family: 4 }
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
@@ -54,58 +38,6 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
     canRead: origin => origin === APP_ORIGIN,
     audit: () => {},
     ...overrides,
-  }
-}
-
-interface RpcResponse {
-  ok: boolean
-  result?: unknown
-  error?: string
-}
-
-function rpcCall(server: VerifyRpcServer, op: string, args: Record<string, unknown> = {}): Promise<RpcResponse> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: server.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-        [VERIFY_RPC_HEADER]: server.token,
-        [VERIFY_NONCE_HEADER]: server.nonce,
-      },
-    }, res => {
-      const chunks: Buffer[] = []
-      res.on('data', chunk => chunks.push(Buffer.from(chunk)))
-      res.on('end', () => {
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as RpcResponse) } catch (err) { reject(err) }
-      })
-    })
-    req.once('error', reject)
-    req.end(payload)
-  })
-}
-
-async function startH2Fixture(
-  onStream: (stream: ServerHttp2Stream, headers: IncomingHttpHeaders) => void,
-): Promise<{ origin: string; close: () => Promise<void> }> {
-  const sessions = new Set<import('node:http2').ServerHttp2Session>()
-  const server = createH2Server()
-  server.on('session', session => {
-    sessions.add(session)
-    session.once('close', () => sessions.delete(session))
-  })
-  server.on('stream', onStream)
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const port = (server.address() as AddressInfo).port
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    close: async () => {
-      for (const session of sessions) session.destroy()
-      await new Promise<void>(resolve => server.close(() => resolve()))
-    },
   }
 }
 
@@ -494,182 +426,4 @@ test('H-4 admitBatch evaluates every target individually and never burns grants 
     { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b' },
   ], makeGrant({ tier: 1 })).reasonCode, 'tier_insufficient')
   assert.equal(engine.admitBatch([{ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a' }], grant).reasonCode, 'batch_size_invalid')
-})
-
-// ============================================================================
-// 5. Parity Between broker.ts and verify-rpc.ts (+ Actionable Role Diagnostic)
-// ============================================================================
-
-test('broker.ts and verify-rpc.ts share RequestAdmissionEngine with identical decisions across HTTP, HTTP/2, and browser', async () => {
-  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-
-  let h2Hits = 0
-  const h2Fixture = await startH2Fixture(stream => {
-    h2Hits += 1
-    stream.respond({ ':status': 200, 'content-type': 'application/json' })
-    stream.end('{"ok":true}')
-  })
-
-  let httpHits = 0
-  const sharedEngine = new RequestAdmissionEngine({
-    explicitDenylist: { pathPrefixes: ['/explicitly-denied'] },
-  })
-  const broker = new RequestBroker({
-    admissionEngine: sharedEngine,
-    resolve: async host => (host === '127.0.0.1' ? [{ address: '127.0.0.1', family: 4 }] : [PUBLIC_ADDR]),
-    transport: async () => {
-      httpHits += 1
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
-    },
-  })
-
-  const tag = tenantTagForRun('run-parity-1')
-  const parityGrant: Grant = {
-    origin: h2Fixture.origin,
-    tier: 3,
-    allowLocalLab: true,
-    allowedPorts: [Number(new URL(h2Fixture.origin).port)],
-    canRead: o => o === h2Fixture.origin,
-    scopePolicy: {
-      mode: 'prod_readonly',
-      targetOrigins: [h2Fixture.origin],
-      routeDenylist: ['/billing/charge'],
-      tenantTag: tag,
-      confirmedGraphqlEndpoints: ['/graphql'],
-    },
-    isStateChangeApproved: () => false,
-    approvalLeases: (o, m, p) => o === h2Fixture.origin && m === 'POST' && p.startsWith('/leased/'),
-    audit: () => {},
-  }
-
-  let browserHits = 0
-  const rpcServer = new VerifyRpcServer({
-    broker,
-    grant: parityGrant,
-    runId: 'run-parity-1',
-    assignmentId: 'assign-parity-1',
-    targetOrigins: [h2Fixture.origin],
-    browser: {
-      async open(req) {
-        browserHits += 1
-        return { status: 200, url: req.url, html: '<html><body>ok</body></html>' }
-      },
-    },
-  })
-  await rpcServer.start()
-
-  try {
-    // 1. VerifyRpcServer actionable role diagnostic includes setup|control|probe|cleanup
-    const badRole = await rpcCall(rpcServer, 'http', { path: '/ok', sessionGroupRole: 'invalid_arm' })
-    assert.equal(badRole.ok, false)
-    assert.match(badRole.error ?? '', /Invalid session group role/)
-    assert.match(badRole.error ?? '', /setup\|control\|probe\|cleanup/)
-
-    // 2. Explicit denylist blocks broker.executeHttp, verify-rpc http, verify-rpc http2, AND verify-rpc browser identically
-    await assert.rejects(
-      broker.executeHttp({ origin: h2Fixture.origin, method: 'GET', pathAndQuery: '/explicitly-denied/secret' }, parityGrant, AbortSignal.timeout(5_000)),
-      (err: unknown) => err instanceof BrokerDenied && /explicitly denylisted/i.test(err.message),
-    )
-    const rpcHttpDenied = await rpcCall(rpcServer, 'http', { origin: h2Fixture.origin, method: 'GET', path: '/explicitly-denied/secret' })
-    assert.equal(rpcHttpDenied.ok, false)
-    assert.match(rpcHttpDenied.error ?? '', /explicitly denylisted/i)
-
-    const rpcH2Denied = await rpcCall(rpcServer, 'http2', { origin: h2Fixture.origin, method: 'GET', path: '/explicitly-denied/secret' })
-    assert.equal(rpcH2Denied.ok, false)
-    assert.match(rpcH2Denied.error ?? '', /explicitly denylisted/i)
-
-    const rpcBrowserDenied = await rpcCall(rpcServer, 'browser', { origin: h2Fixture.origin, path: '/explicitly-denied/secret' })
-    assert.equal(rpcBrowserDenied.ok, false)
-    assert.match(rpcBrowserDenied.error ?? '', /explicitly denylisted/i)
-
-    // 3. Verified read-only GraphQL query permitted on BOTH broker.executeHttp AND verify-rpc http2 under prod_readonly
-    const gqlReadBody = JSON.stringify({ query: 'query Viewer { viewer { id } }', operationName: 'Viewer' })
-    const brokerGql = await broker.executeHttp({
-      origin: h2Fixture.origin,
-      method: 'POST',
-      pathAndQuery: '/graphql',
-      headers: { 'Content-Type': 'application/json' },
-      body: gqlReadBody,
-    }, parityGrant, AbortSignal.timeout(5_000))
-    assert.equal(brokerGql.status, 200)
-
-    const h2Gql = await rpcCall(rpcServer, 'http2', {
-      origin: h2Fixture.origin,
-      method: 'POST',
-      path: '/graphql',
-      headers: { 'Content-Type': 'application/json' },
-      body: gqlReadBody,
-    })
-    assert.equal(h2Gql.ok, true, h2Gql.error ?? 'expected verified read-only GraphQL on HTTP/2 to succeed')
-
-    // 4. R4-H-1: Durable approval lease NEVER overrides prod_readonly on EITHER broker.executeHttp OR verify-rpc http2!
-    await assert.rejects(
-      broker.executeHttp({
-        origin: h2Fixture.origin,
-        method: 'POST',
-        pathAndQuery: '/leased/42',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"ok":true}',
-      }, parityGrant, AbortSignal.timeout(5_000)),
-      (err: unknown) => err instanceof BrokerDenied && /prod_readonly/.test(err.message),
-    )
-
-    const h2Leased = await rpcCall(rpcServer, 'http2', {
-      origin: h2Fixture.origin,
-      method: 'POST',
-      path: '/leased/42',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"ok":true}',
-    })
-    assert.equal(h2Leased.ok, false, 'prod_readonly must refuse leased route on HTTP/2 with broker parity')
-    assert.match(h2Leased.error ?? '', /prod_readonly/i)
-
-    // 5. Unleased mutation in prod_readonly denied on BOTH broker.executeHttp AND verify-rpc http2
-    await assert.rejects(
-      broker.executeHttp({
-        origin: h2Fixture.origin,
-        method: 'POST',
-        pathAndQuery: '/api/items',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"name":"x"}',
-      }, parityGrant, AbortSignal.timeout(5_000)),
-      (err: unknown) => err instanceof BrokerDenied && /prod_readonly/.test(err.message),
-    )
-    const h2Unleased = await rpcCall(rpcServer, 'http2', {
-      origin: h2Fixture.origin,
-      method: 'POST',
-      path: '/api/items',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"name":"x"}',
-    })
-    assert.equal(h2Unleased.ok, false)
-    assert.match(h2Unleased.error ?? '', /prod_readonly/)
-
-    // 6. Browser in-scope GET succeeds
-    const rpcBrowserOk = await rpcCall(rpcServer, 'browser', { origin: h2Fixture.origin, path: '/home' })
-    assert.equal(rpcBrowserOk.ok, true, rpcBrowserOk.error ?? 'expected in-scope browser GET to succeed')
-    assert.equal(browserHits, 1)
-    assert.equal(httpHits, 1)
-    assert.equal(h2Hits, 1)
-
-    // 7. Ephemeral lab Tier 3 unapproved POST raises BrokerApprovalRequired on broker and approval error on verify-rpc http2
-    const ephemeralGrant: Grant = {
-      ...parityGrant,
-      scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [h2Fixture.origin] },
-      approvalLeases: undefined,
-      isStateChangeApproved: () => false,
-    }
-    await assert.rejects(
-      broker.executeHttp({
-        origin: h2Fixture.origin,
-        method: 'POST',
-        pathAndQuery: '/api/items',
-        body: '{"x":1}',
-      }, ephemeralGrant, AbortSignal.timeout(5_000)),
-      BrokerApprovalRequired,
-    )
-  } finally {
-    await rpcServer.close()
-    await h2Fixture.close()
-  }
 })

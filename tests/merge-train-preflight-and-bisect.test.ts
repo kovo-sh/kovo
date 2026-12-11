@@ -10,7 +10,8 @@ const scripts = new URL('../scripts/', import.meta.url)
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-train-preflight-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  // Landings start the detached post-merge review child, which can still be writing under state/ at teardown.
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }))
   const repo = join(root, 'repo')
   const scratch = join(root, 'scratch')
   mkdirSync(join(repo, 'scripts'), { recursive: true })
@@ -58,12 +59,13 @@ function fixture(t: TestContext) {
       cwd: repo,
       env: { ...env, ...extra },
       encoding: 'utf8',
-      timeout: 4500,
+      // Hang guard only (green runs finish in ~1s); a loaded merge-gate host runs 3-5x slower.
+      timeout: 30_000,
     })
   return { root, repo, scratch, env, git, write, base, branch, run }
 }
 
-test('merge-batch fans a red batch out solo, lands the passers once, then reviews the landed range (detached)', async t => {
+test('merge-batch fans a red batch out solo, lands the passers on a rolling basis, then reviews the landed range (detached)', async t => {
   const fx = fixture(t)
   const lanes = ['01', '02', '03']
   for (const id of lanes) fx.branch('lane-' + id, 'src/lane-' + id + '.ts', 'export {}\n')
@@ -99,27 +101,20 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
     batch.merged,
     lanes.slice(1).map(id => 'lane-' + id),
   )
-  assert.equal(batch.gateCalls, 5)
+  // batch + 3 solos; lane-03 is re-gated once more only when lane-02 landed while lane-03's solo was in flight.
+  assert.ok([4, 5].includes(batch.gateCalls), String(batch.gateCalls))
 
   const events = readFileSync(trace, 'utf8')
     .trim()
     .split('\n')
     .map(line => JSON.parse(line))
+  // Lanes are diffed against each gate's own base: rolling landings move it, so passers gate as their own lane.
   const groups = events.filter(event => event.stage === 'gate').map(event => event.lanes)
-  assert.deepEqual(
-    groups.sort(),
-    [
-      [0, 3],
-      [0, 1],
-      [1, 2],
-      [2, 3],
-      [1, 3],
-    ]
-      .map(([start, end]) => lanes.slice(start, end).join(','))
-      .sort(),
-  )
+  assert.equal(groups[0], lanes.join(','), 'the red batch gate')
+  assert.deepEqual([...new Set(groups.slice(1))].sort(), lanes)
   const passed = events.filter(event => event.stage === 'gate' && event.pass)
-  assert.equal(passed.length, 3)
+  assert.equal(passed.length, batch.gateCalls - 2, 'only the batch gate and lane-01 solo are red')
+  assert.match(run.stderr, /^ROLLING_LAND group=\d+ passers=1 wait_ms=\d+$/m)
   assert.match(run.stderr, /^SOLO_FANOUT batch=3 nodes=2 passed=2 failed=1 wall_ms=\d+$/m)
   assert.equal(
     events.filter(event => event.stage === 'review').length,
@@ -137,7 +132,7 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
       .trim()
       .split('\n')
       .map(line => JSON.parse(line))
-  for (let i = 0; i < 100 && !readLedger().some(r => r.kind !== 'review_started'); i++)
+  for (let i = 0; i < 400 && !readLedger().some(r => r.kind !== 'review_started'); i++)
     await new Promise(r => setTimeout(r, 50))
   const ledger = readLedger()
   const finding = ledger.find(r => r.kind === 'finding')
@@ -158,60 +153,6 @@ test('merge-batch fans a red batch out solo, lands the passers once, then review
     p0Log,
     new RegExp(`POST_MERGE_P0 id=${finding.id} branch=lane-02 file=src/lane-02.ts:1`),
   )
-})
-
-test('job-done tests a pulled-back branch before deferring it to the merge train', t => {
-  const fx = fixture(t)
-  const resultsDir = join(fx.root, 'results')
-  mkdirSync(resultsDir)
-  const jobs = Object.fromEntries(
-    ['broken', 'clean'].map(stream => {
-      const branch = 'agents/' + stream
-      const assertion =
-        stream === 'broken' ? "  throw new Error('remote touched test failed')\n" : ''
-      fx.branch(
-        branch,
-        'tests/pulled back.test.ts',
-        "import test from 'node:test'\n\ntest('pulled-back test', () => {\n" + assertion + '})\n',
-      )
-      return [
-        stream,
-        {
-          stream,
-          branch,
-          mode: 'implement',
-          baseSha: fx.base,
-          localWorktree: join(fx.root, stream),
-          autoMerge: true,
-          deferMerge: true,
-        },
-      ]
-    }),
-  )
-  const ctx = fx.write('ctx.json', JSON.stringify({ repoRoot: fx.repo, resultsDir, jobs }))
-  const log = fx.write('job.log', '')
-  for (const stream of Object.keys(jobs)) {
-    const run = fx.run('kovo-dispatch.mjs', ['job-done', '--ctx', ctx], {
-      JOB_NAME: stream,
-      JOB_EXIT: '0',
-      JOB_NODE: 'kovo-worker-1',
-      JOB_LOG: log,
-    })
-    assert.equal(run.status, 0, run.error?.message || run.stderr)
-    const row = JSON.parse(readFileSync(join(resultsDir, stream + '.json'), 'utf8'))
-    if (stream === 'broken') {
-      assert.match(run.stderr, /PRE_ENQUEUE_FAIL job=broken reason=fast-test/)
-      assert.doesNotMatch(run.stderr, /MERGE_DEFERRED|MERGE_START/)
-      assert.deepEqual([row.exit, row.detail, row.mergePending], [1, 'merge-failed', undefined])
-      assert.match(row.merge.summary, /remote touched test failed/)
-    } else {
-      assert.match(run.stderr, /PRE_ENQUEUE_CHECK job=clean ok=1 elapsed_ms=\d+ tests=1/)
-      assert.match(run.stderr, /MERGE_DEFERRED job=clean/)
-      assert.deepEqual([row.exit, row.mergePending], [0, true])
-    }
-    assert.deepEqual(readdirSync(fx.scratch), [])
-    assert.equal(fx.git(['worktree', 'list', '--porcelain']).match(/^worktree /gm)?.length, 1)
-  }
 })
 
 test('dispatcher and lease scheduler admit twelve local Sol lanes alongside remote Opus', async t => {

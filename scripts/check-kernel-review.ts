@@ -8,8 +8,14 @@
  * shrink its own review scope). A missing/corrupt/empty manifest FAILS CLOSED — there is no
  * hardcoded fallback list or regex.
  *
+ * All trailers are read from git trailer paragraphs only (`lib/kernel-post-review.ts` `gitTrailerLines`); an
+ * indented or body-prose mention of a trailer never counts.
+ *
  * When a confirmation-kernel file IS touched (and no valid operator-signed
- * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present):
+ * `Expedited-kernel-fix: <operator-id> <reason>` override trailer is present — signed means the trailer's commit has
+ * git `%G?` = `G` from a key in the verifying host's trust store and `<operator-id>` names that signer
+ * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); every expedited commit registers an
+ * implicit `expedited-<sha12>` post-review that `--fail-on-pending` keeps open until independently closed):
  *   1. Requires a `Reviewed-by: <reviewer-model-id> <bypass-case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
  *      routed family token plus a version digit, e.g. `claude-opus-5-5`; bare family aliases like
@@ -19,8 +25,8 @@
  *      different-family reviewer is optional. `Author-model:` trailers are still parsed and the
  *      PASS report flags same-family reviews for audit.
  *   3. Verifies `<bypass-case-id>` resolves to a rejecting FP corpus case
- *      (`tests/parity/corpus/*.json` with `expected.confirmed === false` and `side !== "tp"`)
- *      added or updated in the diff (or explicitly allowed via `--allow-case-id` in unit tests).
+ *      (`tests/parity/corpus/*.json` with `expected.confirmed === false` and `side === "fp"`, read at HEAD)
+ *      added or updated in the diff.
  *
  * AST-verified exemptions (no independent review needed):
  *   - Format-equivalent kernel files (`lib/kernel-format-equivalence.ts`: head === main's pinned oxfmt(base)
@@ -49,8 +55,7 @@
  * Non-kernel diffs pass cleanly in milliseconds.
  *
  * Usage:
- *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--allow-case-id <id>]
- *                                       [--json] [-h|--help]
+ *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending) [--root <dir>] [--json]
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -67,6 +72,7 @@ import {
   verifyCosmeticKernelDiff,
 } from './lib/kernel-cosmetic-ast.ts'
 import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
+import { gateGitProbe, gateGitRead, GateGitReadError, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
   formatKernelMoveViolations,
@@ -76,18 +82,36 @@ import {
 } from './lib/kernel-move-ast.ts'
 import type { KernelMoveFilePair, KernelMoveResult } from './lib/kernel-move-ast.ts'
 import {
+  expeditedPostReviewId,
+  gitTrailerLines,
+  isRejectingFpCase,
+  parseClosesPostReviewTrailers,
+  parseExpeditedOverrideTrailer,
+  parsePostReviewPendingTrailers,
+  REVIEW_ID_RE,
+  trailerValues,
+} from './lib/kernel-post-review.ts'
+import {
+  authenticateExpeditedOverride,
+  extractModelFamily,
+  isConcreteReviewerModelId,
+  readExpeditedSignatureAttestations,
+} from './lib/override-attestation.ts'
+import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
+
+export { extractModelFamily, isConcreteReviewerModelId }
+import {
   KernelManifestError,
   loadKernelManifestStrict,
   readKernelManifestAtGitRef,
 } from './gen-kernel-manifest.ts'
 
 /**
- * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor since deleted), kept ONLY as a frozen
+ * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor, verify/rpc, verify/script, verify-prove-handlers since deleted), kept ONLY as a frozen
  * export for legacy assertions. It is NEVER consulted for membership: `scripts/kernel-manifest.json`
  * is the single fail-closed source (W0-B).
  */
 export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.freeze([
-  'src/server/verify/script/agent-script-proof.ts',
   'src/server/causal-proof-compiler.ts',
   'src/server/composite-autodag.ts',
   'src/server/composite-receipt.ts',
@@ -101,10 +125,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.free
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify-claims.ts',
-  'src/server/verify-prove-handlers.ts',
-  'src/server/verify/rpc/verify-rpc.ts',
-  'src/server/verify/script/verify-runner.ts',
-  'src/server/verify/script/verify-support.ts',
 ])
 
 export interface KernelManifestInfo {
@@ -127,12 +147,6 @@ export interface ReviewedByTrailer {
   raw: string
 }
 
-export interface ExpeditedOverrideTrailer {
-  operatorId: string
-  reason: string
-  raw: string
-}
-
 export interface CosmeticOverrideInfo {
   reason: string
   verifiedFiles: string[]
@@ -141,7 +155,6 @@ export interface CosmeticOverrideInfo {
 export interface BypassCaseValidation {
   caseId: string
   ok: boolean
-  viaAllowList: boolean
   corpusFile: string | null
   expectedConfirmed: boolean | null
   side: string | null
@@ -157,7 +170,8 @@ export interface KernelReviewEvalResult {
   sourceLabel: string
   kernelFilesTouched: string[]
   corpusFilesInDiff: string[]
-  expeditedOverride: ExpeditedOverrideTrailer | null
+  /** Set only for an override authenticated by a trusted operator signature (`lib/override-attestation.ts`). */
+  expeditedOverride: AuthenticatedExpeditedOverride | null
   cosmeticOverride: CosmeticOverrideInfo | null
   /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
   formatEquivalentFiles?: string[]
@@ -192,7 +206,6 @@ export interface EvaluateKernelReviewOptions {
   headRef?: string | null
   kernelFilePairs?: ReadonlyMap<string, { base: string | null; head: string | null }>
   sourceLabel?: string
-  allowCaseIds?: ReadonlySet<string>
   corpusFileContents?: ReadonlyMap<string, string>
   kernelFilesOverride?: ReadonlySet<string>
   /** Explicit manifest path (fail-closed if missing/corrupt). */
@@ -202,35 +215,20 @@ export interface EvaluateKernelReviewOptions {
   /** Kernel manifest at base / head for `Kernel-move:` demotion checks (default: the loaded manifest). */
   baseKernelFiles?: ReadonlySet<string>
   headKernelFiles?: ReadonlySet<string>
+  /**
+   * git-attested signatures of the commits carrying `Expedited-kernel-fix:` (`readExpeditedSignatureAttestations`).
+   * Absent / empty = no signed override, so any expedited trailer fails closed instead of skipping review.
+   */
+  expeditedSignatures?: readonly ExpeditedSignatureAttestation[]
 }
 
 export interface CheckKernelReviewRepoOptions {
   manifestPath?: string | null
   rootDir?: string
   baseRef?: string | null
-  allowCaseIds?: ReadonlySet<string>
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const REVIEWED_BY_ALL_RE = /^\s*Reviewed-by:\s*(.+)$/gim
-const AUTHOR_MODEL_ALL_RE = /^\s*Author-model:\s*(\S+)/gim
-const EXPEDITED_FIX_RE = /^\s*Expedited-kernel-fix:\s*(.+)$/im
-
-const PLACEHOLDER_MODEL_IDS = new Set([
-  'self',
-  'same',
-  'none',
-  'n/a',
-  'na',
-  'tbd',
-  'todo',
-  'unknown',
-  'unassigned',
-  'auto',
-  'null',
-  'undefined',
-])
 
 function normalizePath(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -275,85 +273,13 @@ function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: num
   }
 }
 
-/**
- * Normalize a model identifier (e.g. `claude-opus-4-6`, `google/gemini-2.5-pro`, `opencode-glm-5`)
- * to its model family (`invalid` for empty/placeholder IDs). Used to flag same-family reviews in
- * the audit report; same-family fresh-session review is allowed under the Opus-first policy.
- */
-export function extractModelFamily(modelId: string): string {
-  const raw = modelId.trim().toLowerCase()
-  if (!raw || PLACEHOLDER_MODEL_IDS.has(raw)) return 'invalid'
-
-  if (/(?:^|[/_\-:.])(?:claude|anthropic|opus|sonnet|haiku)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'anthropic-claude'
-  }
-  if (/(?:^|[/_\-:.])(?:gemini|google|gemma|palm)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'google-gemini'
-  }
-  if (/(?:^|[/_\-:.])(?:gpt|openai|codex|chatgpt|o1|o3|o4)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'openai-gpt'
-  }
-  if (/(?:^|[/_\-:.])(?:glm|chatglm|zhipu|z-ai|zai)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'zhipu-glm'
-  }
-  if (/(?:^|[/_\-:.])deepseek(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'deepseek'
-  }
-  if (/(?:^|[/_\-:.])(?:qwen|qwq|alibaba)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'alibaba-qwen'
-  }
-  if (/(?:^|[/_\-:.])(?:llama|meta-llama)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'meta-llama'
-  }
-  if (/(?:^|[/_\-:.])(?:mistral|mixtral|codestral)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'mistral'
-  }
-  if (/(?:^|[/_\-:.])(?:grok|xai|x-ai)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'xai-grok'
-  }
-  if (/(?:^|[/_\-:.])(?:kimi|moonshot)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'moonshot-kimi'
-  }
-  if (/(?:^|[/_\-:.])minimax(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'minimax'
-  }
-  if (/(?:^|[/_\-:.])(?:human|operator)(?:$|[/_\-:.0-9])/.test(raw)) {
-    return 'human'
-  }
-
-  // Fallback: strip routing prefix like `openrouter/` or `opencode/` and take leading alpha family token.
-  const withoutRouter = raw.replace(/^(?:openrouter|opencode|local|api)[/:_-]+/, '')
-  const seg = withoutRouter.split(/[/_\-:.]+/).find(s => /[a-z]/.test(s))
-  return seg && !PLACEHOLDER_MODEL_IDS.has(seg) ? seg : 'invalid'
-}
-
-const CONCRETE_MODEL_ID_RE = /^[a-z0-9][a-z0-9._:\/@[\]-]*$/
-
-/**
- * A reviewer model ID is concrete when it is a well-formed identifier (no template brackets or
- * prose), maps to a non-`invalid` family, and pins a version (contains a digit), e.g.
- * `claude-opus-5-5`, `google/gemini-2.5-pro`, `opencode-glm-5`. Bare family aliases (`claude`,
- * `opus`, `gemini`) and placeholders (`self`, `tbd`, `<reviewer-model-id>`) are NOT concrete.
- * Human reviewers (`human:<id>` / `operator:<id>`) are concrete without a version digit.
- */
-export function isConcreteReviewerModelId(modelId: string): boolean {
-  const raw = modelId.trim().toLowerCase()
-  if (!CONCRETE_MODEL_ID_RE.test(raw)) return false
-  const family = extractModelFamily(raw)
-  if (family === 'invalid') return false
-  if (family === 'human') return true
-  return /[0-9]/.test(raw)
-}
-
 export function parseReviewedByTrailers(commitMessages: string): {
   parsed: ReviewedByTrailer[]
   malformed: string[]
 } {
   const parsed: ReviewedByTrailer[] = []
   const malformed: string[] = []
-  REVIEWED_BY_ALL_RE.lastIndex = 0
-  for (const m of commitMessages.matchAll(REVIEWED_BY_ALL_RE)) {
-    const raw = (m[1] ?? '').trim()
+  for (const raw of trailerValues(commitMessages, 'Reviewed-by')) {
     if (!raw) continue
     const tokens = raw.split(/\s+/).filter(Boolean)
     if (tokens.length < 2) {
@@ -385,136 +311,19 @@ export function parseAuthorModels(commitMessages: string): Array<{ modelId: stri
     seen.add(modelId.toLowerCase())
     out.push({ modelId, family: extractModelFamily(modelId) })
   }
-  AUTHOR_MODEL_ALL_RE.lastIndex = 0
-  for (const m of commitMessages.matchAll(AUTHOR_MODEL_ALL_RE)) {
-    if (m[1]) add(m[1])
+  for (const raw of trailerValues(commitMessages, 'Author-model')) {
+    const modelId = raw.split(/\s+/)[0]
+    if (modelId) add(modelId)
   }
   return out
-}
-
-export function parseExpeditedOverrideTrailer(commitMessages: string): {
-  valid: ExpeditedOverrideTrailer | null
-  malformed: string | null
-} {
-  const m = EXPEDITED_FIX_RE.exec(commitMessages)
-  if (!m) return { valid: null, malformed: null }
-  const raw = (m[1] ?? '').trim()
-  const parts = /^(\S+)\s+(.+)$/.exec(raw)
-  if (!parts) return { valid: null, malformed: raw || '(empty)' }
-  const operatorId = parts[1]!.trim()
-  const reason = parts[2]!.trim()
-  if (operatorId.length < 3 || reason.length < 6) {
-    return { valid: null, malformed: raw }
-  }
-  return { valid: { operatorId, reason, raw }, malformed: null }
-}
-
-const POST_REVIEW_LINE_RE = /^Post-review:[ \t]*(.*)$/i
-const CLOSES_POST_REVIEW_LINE_RE = /^Closes-post-review:[ \t]*(.*)$/i
-const GIT_TRAILER_LINE_RE = /^[A-Za-z0-9][A-Za-z0-9-]*:(?:[ \t]|$)/
-const GIT_TRAILER_CONTINUATION_RE = /^[ \t]+\S/
-
-/**
- * Trailer lines of every git trailer paragraph in `commitMessages` (one message, or a range-wide `git log --format=%B`
- * concatenation): a blank-line-separated paragraph counts only when EVERY line is an unindented `Token: value` trailer
- * or an indented continuation, mirroring `git interpret-trailers`. Prose that merely mentions `Post-review:` /
- * `Closes-post-review:` inside a body paragraph or bullet list is not a trailer. A stray trailer-shaped paragraph is
- * still parsed (fail closed: its malformed `Post-review:` value is reported, never ignored).
- */
-export function gitTrailerLines(commitMessages: string): string[] {
-  const out: string[] = []
-  for (const para of commitMessages.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)) {
-    const lines = para.split('\n').filter(l => l.trim() !== '')
-    if (lines.length === 0 || !GIT_TRAILER_LINE_RE.test(lines[0]!)) continue
-    if (!lines.every(l => GIT_TRAILER_LINE_RE.test(l) || GIT_TRAILER_CONTINUATION_RE.test(l))) continue
-    out.push(...lines.filter(l => GIT_TRAILER_LINE_RE.test(l)))
-  }
-  return out
-}
-const REVIEW_ID_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/
-const PLACEHOLDER_REVIEW_IDS = new Set([
-  ...PLACEHOLDER_MODEL_IDS,
-  'xxx',
-  'tba',
-  'fixme',
-  'id',
-  'review-id',
-  'reviewid',
-  'pending',
-  'placeholder',
-  'example',
-  'sample',
-  'test',
-])
-
-/**
- * A post-review ID is concrete when it matches `^[a-z0-9][a-z0-9._-]{2,63}$` and is not a placeholder
- * (`tbd`, `todo`, `none`, `xxx`, `<id>`, `review-id`, ...) or a run of a single repeated character.
- */
-export function isConcreteReviewId(reviewId: string): boolean {
-  const id = reviewId.trim()
-  if (!REVIEW_ID_RE.test(id)) return false
-  if (PLACEHOLDER_REVIEW_IDS.has(id)) return false
-  return !/^(.)\1*$/.test(id)
-}
-
-/**
- * Parses `Post-review: pending <review-id>` git trailers (see `gitTrailerLines`); any other `Post-review:` trailer
- * value is malformed. Prose mentions outside a trailer paragraph are ignored.
- */
-export function parsePostReviewPendingTrailers(commitMessages: string): { pending: string[]; malformed: string[] } {
-  const pending: string[] = []
-  const malformed: string[] = []
-  for (const line of gitTrailerLines(commitMessages)) {
-    const m = POST_REVIEW_LINE_RE.exec(line)
-    if (!m) continue
-    const raw = (m[1] ?? '').trim()
-    const parts = /^pending\s+(\S+)$/.exec(raw)
-    if (parts && isConcreteReviewId(parts[1]!)) {
-      if (!pending.includes(parts[1]!)) pending.push(parts[1]!)
-    } else {
-      malformed.push(raw || '(empty)')
-    }
-  }
-  return { pending, malformed }
-}
-
-/** Parses `Closes-post-review: <review-id>` git trailers (one concrete ID per trailer; prose mentions are ignored). */
-export function parseClosesPostReviewTrailers(commitMessages: string): { ids: string[]; malformed: string[] } {
-  const ids: string[] = []
-  const malformed: string[] = []
-  for (const line of gitTrailerLines(commitMessages)) {
-    const m = CLOSES_POST_REVIEW_LINE_RE.exec(line)
-    if (!m) continue
-    const raw = (m[1] ?? '').trim()
-    if (isConcreteReviewId(raw)) {
-      if (!ids.includes(raw)) ids.push(raw)
-    } else {
-      malformed.push(raw || '(empty)')
-    }
-  }
-  return { ids, malformed }
 }
 
 function validateBypassCaseId(opts: {
   caseId: string
   corpusFilesInDiff: readonly string[]
-  allowCaseIds?: ReadonlySet<string>
   rootDir?: string
   corpusFileContents?: ReadonlyMap<string, string>
 }): BypassCaseValidation {
-  if (opts.allowCaseIds?.has(opts.caseId)) {
-    return {
-      caseId: opts.caseId,
-      ok: true,
-      viaAllowList: true,
-      corpusFile: null,
-      expectedConfirmed: false,
-      side: 'fp',
-      reason: null,
-    }
-  }
-
   for (const relPath of opts.corpusFilesInDiff) {
     const norm = normalizePath(relPath)
     let rawText: string | null = opts.corpusFileContents?.get(norm) ?? null
@@ -540,44 +349,23 @@ function validateBypassCaseId(opts: {
     const expectedConfirmed =
       typeof parsed.expected?.confirmed === 'boolean' ? parsed.expected.confirmed : null
     const side = typeof parsed.side === 'string' ? parsed.side.trim().toLowerCase() : null
-
-    if (expectedConfirmed !== false) {
-      return {
-        caseId: opts.caseId,
-        ok: false,
-        viaAllowList: false,
-        corpusFile: norm,
-        expectedConfirmed,
-        side,
-        reason: `Bypass case "${opts.caseId}" (${norm}) must be a rejecting case ("expected.confirmed": false), got ${String(expectedConfirmed)}.`,
-      }
-    }
-    if (side !== null && side !== 'fp') {
-      return {
-        caseId: opts.caseId,
-        ok: false,
-        viaAllowList: false,
-        corpusFile: norm,
-        expectedConfirmed,
-        side,
-        reason: `Bypass case "${opts.caseId}" (${norm}) must be an FP case ("side": "fp"), got "${side}".`,
-      }
-    }
+    const ok = isRejectingFpCase(parsed)
     return {
       caseId: opts.caseId,
-      ok: true,
-      viaAllowList: false,
+      ok,
       corpusFile: norm,
-      expectedConfirmed: false,
-      side: side ?? 'fp',
-      reason: null,
+      expectedConfirmed,
+      side,
+      reason: ok
+        ? null
+        : `Bypass case "${opts.caseId}" (${norm}) must be a rejecting case ("side": "fp" with "expected.confirmed": false), `
+          + `got side=${String(side)} expected.confirmed=${String(expectedConfirmed)}.`,
     }
   }
 
   return {
     caseId: opts.caseId,
     ok: false,
-    viaAllowList: false,
     corpusFile: null,
     expectedConfirmed: null,
     side: null,
@@ -649,9 +437,14 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     }
   }
 
+  // One trailer grammar: the AST-exemption trailers are read from git trailer paragraphs only (never body prose).
+  const trailerText = gitTrailerLines(opts.commitMessages).join('\n')
   const authorModels = parseAuthorModels(opts.commitMessages)
   const expedited = parseExpeditedOverrideTrailer(opts.commitMessages)
-  if (expedited.valid) {
+  // K-03: the override skips review only when a trusted operator signature authenticates it; otherwise it is a
+  // violation (fail closed), never a silent fall-through.
+  const expeditedAuth = expedited.valid ? authenticateExpeditedOverride(opts.expeditedSignatures ?? []) : null
+  if (expeditedAuth?.ok) {
     return {
       ok: true,
       required: true,
@@ -660,7 +453,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       kernelFilesTouched,
       corpusFilesInDiff,
       ...fmtEq,
-      expeditedOverride: expedited.valid,
+      expeditedOverride: expeditedAuth.override,
       cosmeticOverride: null,
       authorModels,
       reviewedByTrailers: [],
@@ -671,7 +464,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     }
   }
 
-  const cosmetic = parseKernelCosmeticTrailer(opts.commitMessages)
+  const cosmetic = parseKernelCosmeticTrailer(trailerText)
   if (cosmetic.present) {
     const cosmeticViolations: string[] = []
     if (cosmetic.malformed) {
@@ -734,7 +527,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   // Kernel-move: AST-verified pure move (D5=B). Failure falls through to the full review requirement.
-  const move = parseKernelMoveTrailer(opts.commitMessages)
+  const move = parseKernelMoveTrailer(trailerText)
   let kernelMoveFailures: string[] = []
   if (move.present) {
     if (move.malformed) {
@@ -767,6 +560,9 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   const violations: string[] = []
+  if (expeditedAuth && !expeditedAuth.ok) {
+    violations.push(`Unauthenticated "Expedited-kernel-fix: ${expedited.valid?.raw}" override: ${expeditedAuth.reason}.`)
+  }
   if (expedited.malformed) {
     violations.push(
       `Malformed "Expedited-kernel-fix:" trailer ("${expedited.malformed}"); expected "Expedited-kernel-fix: <operator-id> <reason (min 6 chars)>".`,
@@ -862,7 +658,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     const bypass = validateBypassCaseId({
       caseId: review.bypassCaseId,
       corpusFilesInDiff,
-      allowCaseIds: opts.allowCaseIds,
       rootDir: opts.rootDir,
       corpusFileContents: opts.corpusFileContents,
     })
@@ -937,20 +732,6 @@ function runKernelMoveVerification(
   })
 }
 
-function runGit(rootDir: string, args: string[]): { ok: boolean; stdout: string } {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return { ok: true, stdout }
-  } catch {
-    return { ok: false, stdout: '' }
-  }
-}
-
 export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): KernelReviewEvalResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
@@ -993,29 +774,12 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
 
   const range = `${baseRef}..HEAD`
   // --no-renames: a rename must surface BOTH the old (possibly kernel) path and the new path.
-  const nameStatusRes = runGit(rootDir, ['diff', '--no-renames', '--name-status', range])
-  if (!nameStatusRes.ok) {
-    return {
-      ok: false,
-      required: true,
-      manifestSource: manifest.source,
-      sourceLabel: `committed (${range})`,
-      kernelFilesTouched: [],
-      corpusFilesInDiff: [],
-      expeditedOverride: null,
-      cosmeticOverride: null,
-      authorModels: [],
-      reviewedByTrailers: [],
-      acceptedReview: null,
-      bypassCase: null,
-      violations: [`git diff --no-renames --name-status ${range} failed; kernel review gate fails closed`],
-      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
+  // Verdict-bearing reads (name-status, log, corpus blobs) throw GateGitReadError; main() exits fail-closed.
+  const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
 
-  for (const line of nameStatusRes.stdout.split(/\r?\n/)) {
+  for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
     const parts = trimmed.split('\t')
@@ -1028,36 +792,27 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     }
   }
 
-  const logRes = runGit(rootDir, ['log', '--format=%B', range])
+  const commitMessages = gateGitRead(rootDir, ['log', '--format=%B', range])
 
+  // Committed bytes only: the reviewed range ends at HEAD, so an uncommitted working-tree edit never satisfies it.
   const corpusFileContents = new Map<string, string>()
   for (const corpusFile of addedOrModifiedCorpusFiles) {
-    const abs = join(rootDir, corpusFile)
-    if (existsSync(abs)) {
-      try {
-        corpusFileContents.set(corpusFile, readFileSync(abs, 'utf8'))
-        continue
-      } catch {
-        // Fall back to git show HEAD:<file>
-      }
-    }
-    const showRes = runGit(rootDir, ['show', `HEAD:${corpusFile}`])
-    if (showRes.ok) corpusFileContents.set(corpusFile, showRes.stdout)
+    corpusFileContents.set(corpusFile, gateGitRead(rootDir, ['show', `HEAD:${corpusFile}`]))
   }
 
   const evalRes = evaluateKernelReview({
     changedFiles,
     addedOrModifiedCorpusFiles,
-    commitMessages: logRes.stdout,
+    commitMessages,
     rootDir,
     baseRef,
     headRef: 'HEAD',
     sourceLabel: `committed (${range})`,
-    allowCaseIds: opts.allowCaseIds,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
     baseKernelFiles: baseManifestFiles ?? undefined,
     headKernelFiles: headManifestFiles ?? manifest.files,
+    expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
   })
   return {
     ...evalRes,
@@ -1090,7 +845,7 @@ export interface PostReviewScanResult {
   scannedCommits: number
   open: PostReviewEntry[]
   closed: PostReviewEntry[]
-  /** Malformed `Post-review:` / `Closes-post-review:` trailers (informational; the merge-time gate rejects them). */
+  /** Malformed `Post-review:` / `Closes-post-review:` / `Expedited-kernel-fix:` trailers (informational). */
   malformed: Array<{ commit: string; trailer: string }>
   violations: string[]
   durationMs: number
@@ -1111,16 +866,16 @@ interface ScannedCommit {
 
 function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions): { args: string[]; label: string } | { error: string } {
   if (opts.since) {
-    const verify = runGit(rootDir, ['rev-parse', '--verify', '--quiet', `${opts.since}^{commit}`])
+    const verify = gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', `${opts.since}^{commit}`])
     if (!verify.ok) return { error: `--since ref "${opts.since}" does not resolve to a commit; post-review scan fails closed` }
     return { args: [`${opts.since}..HEAD`], label: `${opts.since}..HEAD` }
   }
   const maxCommits = DEFAULT_POST_REVIEW_SCAN_COMMITS
-  const tag = runGit(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
+  const tag = gateGitProbe(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
   const tagName = tag.ok ? tag.stdout.trim() : ''
   let covers = ''
   if (tagName) {
-    const count = runGit(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
+    const count = gateGitProbe(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
     const sinceTag = count.ok ? Number(count.stdout.trim()) : Number.NaN
     if (Number.isFinite(sinceTag) && sinceTag > maxCommits) {
       return { args: [`${tagName}..HEAD`], label: `${tagName}..HEAD (${sinceTag} commits since latest semver tag)` }
@@ -1130,10 +885,17 @@ function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions):
   return { args: ['-n', String(maxCommits), 'HEAD'], label: `last ${maxCommits} commits of HEAD${covers}` }
 }
 
+interface CorpusCaseAtHead {
+  file: string
+  /** `isRejectingFpCase` verdict for the committed JSON. */
+  rejectingFp: boolean
+}
+
 /** Reads every tracked `tests/parity/corpus/*.json` at HEAD (git objects, not the working tree). */
-function readCorpusAtHead(rootDir: string): Map<string, { side: string | null; expectedConfirmed: boolean | null; file: string }> {
-  const out = new Map<string, { side: string | null; expectedConfirmed: boolean | null; file: string }>()
-  const ls = runGit(rootDir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/parity/corpus'])
+function readCorpusAtHead(rootDir: string): Map<string, CorpusCaseAtHead> {
+  const out = new Map<string, CorpusCaseAtHead>()
+  // Probe: an unreadable corpus listing yields no closures (open reviews stay open = fail closed).
+  const ls = gateGitProbe(rootDir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/parity/corpus'])
   if (!ls.ok) return out
   const files = ls.stdout.split('\n').map(f => f.trim()).filter(isParityCorpusFile)
   if (files.length === 0) return out
@@ -1159,13 +921,9 @@ function readCorpusAtHead(rootDir: string): Map<string, { side: string | null; e
     const text = batch.subarray(offset, offset + size).toString('utf8')
     offset += size + 1
     try {
-      const parsed = JSON.parse(text) as { id?: unknown; side?: unknown; expected?: { confirmed?: unknown } }
+      const parsed = JSON.parse(text) as { id?: unknown }
       if (typeof parsed.id !== 'string') continue
-      out.set(parsed.id.trim(), {
-        file,
-        side: typeof parsed.side === 'string' ? parsed.side.trim().toLowerCase() : null,
-        expectedConfirmed: typeof parsed.expected?.confirmed === 'boolean' ? parsed.expected.confirmed : null,
-      })
+      out.set(parsed.id.trim(), { file, rejectingFp: isRejectingFpCase(parsed) })
     } catch {
       // Unparseable corpus JSON never satisfies a closure.
     }
@@ -1176,7 +934,7 @@ function readCorpusAtHead(rootDir: string): Map<string, { side: string | null; e
 /** Why a closing commit's `Reviewed-by:` trailers fail to close a post-review (empty array = valid closure). */
 function closureReviewFailures(
   message: string,
-  corpus: ReadonlyMap<string, { side: string | null; expectedConfirmed: boolean | null; file: string }>,
+  corpus: ReadonlyMap<string, CorpusCaseAtHead>,
 ): string[] {
   const { parsed, malformed } = parseReviewedByTrailers(message)
   if (parsed.length === 0) {
@@ -1195,7 +953,7 @@ function closureReviewFailures(
       failures.push(`bypass case "${review.bypassCaseId}" not found in tests/parity/corpus/*.json at HEAD`)
       continue
     }
-    if (entry.side !== 'fp' || entry.expectedConfirmed !== false) {
+    if (!entry.rejectingFp) {
       failures.push(`bypass case "${review.bypassCaseId}" (${entry.file}) must be "side": "fp" with "expected": { "confirmed": false }`)
       continue
     }
@@ -1212,8 +970,9 @@ function isStrictAncestorOrUnknown(rootDir: string, maybeAncestor: string, commi
 }
 
 /**
- * Scans commit history for `Post-review: pending <review-id>` trailers and reports which remain open. An ID
- * closes ONLY via a commit (not a strict ancestor of the pending commit) carrying BOTH
+ * Scans commit history for `Post-review: pending <review-id>` trailers (plus the implicit `expedited-<sha12>`
+ * obligation of every `Expedited-kernel-fix:` trailer commit) and reports which remain open. An ID closes ONLY via
+ * a commit (not a strict ancestor of the pending commit) carrying BOTH
  * `Closes-post-review: <review-id>` AND a concrete `Reviewed-by:` citing a rejecting FP corpus case at HEAD.
  */
 export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewScanResult {
@@ -1226,8 +985,8 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   })
   const empty = { open: [], closed: [], malformed: [], scannedCommits: 0 }
 
-  if (!runGit(rootDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok) {
-    if (!runGit(rootDir, ['rev-parse', '--git-dir']).ok) {
+  if (!gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok) {
+    if (!gateGitProbe(rootDir, ['rev-parse', '--git-dir']).ok) {
       return done({ ok: false, window: '(none)', ...empty, violations: [`${rootDir} is not a git repository; post-review scan fails closed`] })
     }
     return done({ ok: true, window: '(no commits)', ...empty, violations: [] })
@@ -1235,12 +994,15 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   const window = resolvePostReviewWindow(rootDir, opts)
   if ('error' in window) return done({ ok: false, window: '(unresolved)', ...empty, violations: [window.error] })
 
-  const log = runGit(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...window.args])
-  if (!log.ok) {
-    return done({ ok: false, window: window.label, ...empty, violations: [`git log ${window.args.join(' ')} failed; post-review scan fails closed`] })
+  let logText: string
+  try {
+    logText = gateGitRead(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...window.args])
+  } catch (err) {
+    if (!(err instanceof GateGitReadError)) throw err
+    return done({ ok: false, window: window.label, ...empty, violations: [`${err.message}; post-review scan fails closed`] })
   }
   const commits: ScannedCommit[] = []
-  for (const record of log.stdout.split('\0')) {
+  for (const record of logText.split('\0')) {
     const [sha, ct, message] = record.replace(/^\n+/, '').split('\x1f')
     if (!sha || !/^[0-9a-f]{7,64}$/.test(sha.trim())) continue
     commits.push({ sha: sha.trim(), committedAtSec: Number(ct), message: message ?? '' })
@@ -1252,6 +1014,10 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   for (const commit of commits) {
     const pending = parsePostReviewPendingTrailers(commit.message)
     for (const reviewId of pending.pending) pendings.push({ reviewId, commit })
+    // An expedited override skipped synchronous review: it owes the same independent closure (24h SLA).
+    const expedited = parseExpeditedOverrideTrailer(commit.message)
+    if (expedited.valid) pendings.push({ reviewId: expeditedPostReviewId(commit.sha), commit })
+    if (expedited.malformed) malformed.push({ commit: commit.sha, trailer: `Expedited-kernel-fix: ${expedited.malformed}` })
     const closes = parseClosesPostReviewTrailers(commit.message)
     for (const reviewId of closes.ids) closers.set(reviewId, [...(closers.get(reviewId) ?? []), commit])
     for (const trailer of pending.malformed) malformed.push({ commit: commit.sha, trailer: `Post-review: ${trailer}` })
@@ -1321,7 +1087,12 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
     return `check-kernel-review [${result.sourceLabel}]: PASS (0 confirmation-kernel files touched; manifest=${result.manifestSource}; ${result.durationMs}ms)`
   }
   if (result.ok && result.expeditedOverride) {
-    return `check-kernel-review [${result.sourceLabel}]: PASS — EXPEDITED OVERRIDE (${result.kernelFilesTouched.length} kernel file(s); operator=${result.expeditedOverride.operatorId}; post-merge independent review required within 24h)`
+    return `check-kernel-review [${result.sourceLabel}]: PASS — EXPEDITED OVERRIDE (${result.kernelFilesTouched.length} kernel file(s); `
+      + `operator=${result.expeditedOverride.operatorId} `
+      + `(signed ${result.expeditedOverride.commit.slice(0, 12)} by "${result.expeditedOverride.signer}"); `
+      + `post-merge independent review required within 24h: the commit registers `
+      + `post-review "expedited-<commit-sha12>", open in --fail-on-pending until "Closes-post-review: expedited-<commit-sha12>" `
+      + `+ concrete "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case) lands)`
   }
   if (result.ok && result.kernelMove) {
     return `check-kernel-review [${result.sourceLabel}]: PASS (pure kernel move verified by AST; Kernel-move: ${result.kernelMove.ticket}; ${result.kernelMove.movedDeclarations.length} moved declaration(s) across ${result.kernelMove.verifiedFiles.length} file(s); 0 demotions)`
@@ -1333,9 +1104,7 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
     return `check-kernel-review [${result.sourceLabel}]: PASS — OPTIMISTIC POST-MERGE REVIEW (${result.kernelFilesTouched.length} kernel file(s); postReviewPending: [${result.postReviewPending.join(', ')}]). REQUIRED next: async Red-Blue hardening (scripts/kernel-redblue-loop.mjs) landing "Closes-post-review: <review-id>" + concrete "Reviewed-by: <model-id> <bypass-case-id>" + a rejecting FP corpus pin within 24h; "check-kernel-review.ts --fail-on-pending" blocks every default-ON flip and release cut until then.`
   }
   if (result.ok && result.acceptedReview) {
-    const bypassNote = result.bypassCase?.viaAllowList
-      ? `${result.acceptedReview.bypassCaseId} (via --allow-case-id)`
-      : `${result.acceptedReview.bypassCaseId} (${result.bypassCase?.corpusFile ?? 'corpus'})`
+    const bypassNote = `${result.acceptedReview.bypassCaseId} (${result.bypassCase?.corpusFile ?? 'corpus'})`
     const pendingNote = result.postReviewPending?.length ? `; postReviewPending: [${result.postReviewPending.join(', ')}] still needs Closes-post-review` : ''
     return `check-kernel-review [${result.sourceLabel}]: PASS (${result.kernelFilesTouched.length} kernel file(s) reviewed by ${result.acceptedReview.reviewerModelId} [${result.acceptedReview.reviewerFamily}${result.sameFamilyReview ? ', same-family fresh session' : ''}], rejecting bypass case=${bypassNote}${pendingNote}; ${result.durationMs}ms)`
   }
@@ -1358,11 +1127,10 @@ Usage:
 Options:
   --base <ref>             Base git ref to diff against HEAD (default: HEAD~1)
   --root <dir>             Repository root directory (default: repo root)
-  --allow-case-id <id>     Allow a specific bypass case ID without corpus file lookup (repeatable; unit tests)
   --json                   Emit structured JSON result
   -h, --help               Show this help
 
-Post-merge review backlog (Post-review: pending <review-id>):
+Post-merge review backlog (Post-review: pending <review-id>; Expedited-kernel-fix: registers expedited-<sha12>):
   --fail-on-pending        Exit 1 while any kernel post-review is unclosed (flip / release backstop)
   --list-pending           List open/closed kernel post-reviews (exit 0 unless the scan itself fails);
                            scans the larger of the last ${DEFAULT_POST_REVIEW_SCAN_COMMITS} commits / since latest semver tag
@@ -1371,7 +1139,6 @@ Post-merge review backlog (Post-review: pending <review-id>):
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
   let baseRef: string | null = 'HEAD~1'
-  const allowCaseIds = new Set<string>()
   let json = false
   let pendingMode: 'fail' | 'list' | null = null
 
@@ -1394,11 +1161,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       if (!next) { process.stderr.write('error: --root requires a directory\n'); return 2 }
       rootDir = resolve(next); i += 1; continue
     }
-    if (arg === '--allow-case-id') {
-      const next = argv[i + 1]
-      if (!next) { process.stderr.write('error: --allow-case-id requires a case ID\n'); return 2 }
-      allowCaseIds.add(next); i += 1; continue
-    }
     process.stderr.write(`error: unknown argument '${arg}'\n`)
     return 2
   }
@@ -1412,19 +1174,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return exitCode
   }
 
-  const result = checkKernelReviewRepo({
-    rootDir,
-    baseRef,
-    allowCaseIds: allowCaseIds.size > 0 ? allowCaseIds : undefined,
+  return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
+    const result = checkKernelReviewRepo({ rootDir, baseRef })
+    if (json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    } else {
+      const report = `${formatKernelReviewReport(result)}\n`
+      if (result.ok) process.stdout.write(report)
+      else process.stderr.write(report)
+    }
+    return result.ok ? 0 : 1
   })
-  if (json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } else {
-    const report = `${formatKernelReviewReport(result)}\n`
-    if (result.ok) process.stdout.write(report)
-    else process.stderr.write(report)
-  }
-  return result.ok ? 0 : 1
 }
 
 function resolveMainPath(argv1: string): string {

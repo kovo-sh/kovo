@@ -8,6 +8,7 @@
  *   - upstream run cancellation (`cfg.signal`, the seam's run signal) aborts every lane, pre-aborted or mid-run;
  *   - the unused per-run `RetryGovernor` is gone from `retry-backoff.ts`.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -122,7 +123,7 @@ function seamPort(runId: string, pool: readonly ResolvedModelProfile[]): SwarmLl
     pool,
     secrets: [],
     metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-    deadlineMs: Date.now() + 30_000,
+    horizon: testRunHorizon(Date.now() + 30_000),
     turnTimeouts: { firstEventTimeoutMs: 1_000, idleTimeoutMs: 1_000, totalTimeoutMs: 2_000 },
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,

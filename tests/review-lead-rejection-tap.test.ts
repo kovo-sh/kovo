@@ -1,7 +1,6 @@
 /**
  * Review-lead cutover fast guards (< 1s, $0, no network): the silent kernel-rejection tap, the run-session escrow
- * settlement into `verification_leads`, the coverage-laundering fix (only `refuted` rejections report
- * `no_issue_found`), and the unified stored-lead export record (no severity; superseded / dismissed excluded).
+ * settlement into `verification_leads`, and the unified stored-lead export record (no severity; superseded / dismissed excluded).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -11,11 +10,6 @@ import {
   buildUnverifiedLeadsDocument,
   selectStoredLeads,
 } from '../src/server/app/export/leads-export.ts'
-import {
-  settleV9RejectedVerify,
-  settleVerifyFindingRejection,
-  v9RejectCode,
-} from '../src/server/engine/verify-reject-leads.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -30,12 +24,11 @@ import type {
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../src/server/storage/repos/verification-leads.ts'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import { createReviewLeadEscrow } from '../src/server/verify/leads/lead-escrow.ts'
 import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
+import { leadOperationKeyCovers } from '../src/server/core/url/lead-operation-key.ts'
 import {
   createLeadRejectionTap,
-  leadOperationCovers,
   leadOperationKey,
   readbackRoleEffect,
 } from '../src/server/verify/leads/rejection-tap.ts'
@@ -92,9 +85,9 @@ function tapFor(
 test('lead operation identity: concrete ids fold to :id and templates cover their concrete paths', () => {
   assert.equal(leadOperationKey('post', '/api/orgs/{id}/x?y=1'), 'POST /api/orgs/:id/x')
   assert.equal(leadOperationKey('GET', '/api/items/12345'), 'GET /api/items/:id')
-  assert.ok(leadOperationCovers('POST /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
-  assert.ok(!leadOperationCovers('GET /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
-  assert.ok(!leadOperationCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
+  assert.ok(leadOperationKeyCovers('POST /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
+  assert.ok(!leadOperationKeyCovers('GET /api/orgs/:id/api-keys/rotate', `POST ${ROTATE}`))
+  assert.ok(!leadOperationKeyCovers('POST /api/orgs/:id', `POST ${ROTATE}`))
 })
 
 test('premise-stripped rejection: tap -> escrow -> settlement persists ONE premise_gap lead (C19-E1..E5)', () => {
@@ -146,7 +139,9 @@ test('a confirmed (template) operation suppresses its concrete-path lead (C19-E7
   })
   observeLeadConfirmed(escrow, graph.trace, ORIGIN, 'POST', '/api/orgs/{id}/api-keys/rotate')
   assert.equal(graph.trace.get('seam.lead.confirmed_observed'), 1)
-  assert.equal(settleRunSessionLeads(graph as never, { id: 'run-1' }, escrow).persisted, 0)
+  const res = settleRunSessionLeads(graph as never, { id: 'run-1' }, escrow)
+  assert.equal(res.persisted, 0)
+  assert.equal(res.suppressedByConfirmed, 1, 'suppressed inside admission, before the lead ceiling')
   assert.equal(graph.storage.rows.length, 0)
 })
 
@@ -232,66 +227,6 @@ test('the tap is silent: a throwing escrow never reaches the caller; a null escr
   })
   inert.observe({ family: 'f', oracle: 'o', reasonCode: 'x', probeExchangeId: 'prb' })
   assert.equal(read, 0)
-})
-
-test('coverage laundering fix: only a refuted rejection on a recorded terminal reports no_issue_found', () => {
-  const cells: Array<Record<string, unknown>> = []
-  const coverage = { report: (e: Record<string, unknown>) => void cells.push(e) }
-  const base = {
-    origin: ORIGIN,
-    method: 'POST',
-    path: ROTATE,
-    vulnClass: 'privilege_escalation',
-    category: 'access_control',
-    cleanReason: 'rejected',
-    gap: 'v9_kernel_rejected',
-    kernelRan: true,
-    terminalExchangeId: 'prb',
-    terminalRecorded: true,
-    exchangeIds: ['prb'],
-  }
-  settleV9RejectedVerify(coverage as never, null, {
-    ...base,
-    kernelReason: 'missing_role_restriction_premise',
-  })
-  settleV9RejectedVerify(coverage as never, null, {
-    ...base,
-    kernelReason: 'missing_anon_denied_control',
-  })
-  settleV9RejectedVerify(coverage as never, null, {
-    ...base,
-    gap: 'v9_kernel_compile_failed',
-    kernelRan: false,
-  })
-  settleV9RejectedVerify(coverage as never, null, {
-    ...base,
-    kernelReason: 'oracle_failed',
-    kernelRejectedBy: 'public_access_veto',
-  })
-  settleV9RejectedVerify(coverage as never, null, {
-    ...base,
-    kernelReason: 'missing_role_restriction_premise',
-    terminalRecorded: false,
-  })
-  assert.deepEqual(
-    cells.map(c => [c.status, c.proofGapReason ?? null]),
-    [
-      ['needs_follow_up', 'premise_gap:missing_role_restriction_premise'],
-      ['needs_follow_up', 'flash_suppliable:missing_anon_denied_control'],
-      ['needs_follow_up', 'glue:v9_kernel_compile_failed'],
-      ['no_issue_found', null],
-      ['needs_follow_up', 'v9_kernel_rejected'],
-    ],
-  )
-  assert.equal(
-    v9RejectCode({
-      gap: 'v9_kernel_rejected',
-      kernelRan: true,
-      kernelReason: 'oracle_failed',
-      kernelRejectedBy: 'missing_role_restriction_premise',
-    }),
-    'missing_role_restriction_premise',
-  )
 })
 
 test('stored lead export: no severity, superseded and dismissed leads excluded from leads.json', () => {
@@ -439,60 +374,4 @@ test('KIS replay fidelity: redacted credentials never collapse distinct personas
     )
     assert.equal(replayed.rejectedBy, live.rejectedBy)
   }
-})
-
-test('verify_finding rejection settles ONE coverage cell + ONE tap; arg-shape / confirmed never settle', () => {
-  const cells: Array<Record<string, unknown>> = []
-  const taps: Array<Record<string, unknown>> = []
-  const coverage = { report: (e: Record<string, unknown>) => void cells.push(e) }
-  const tap = { observe: (o: Record<string, unknown>) => void taps.push(o) }
-  const recorded = [
-    {
-      exchangeId: 'ex-term',
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: `${ROTATE}?x=1`,
-      status: 200,
-    },
-  ] as RecordedRequestExchange[]
-  const rejected = {
-    verified: false,
-    mode: 'A',
-    failureCode: 'missing_role_restriction_premise',
-    rejectedBy: 'kernel:intra_tenant_rbac_bfla',
-  }
-  settleVerifyFindingRejection(
-    coverage as never,
-    tap as never,
-    {},
-    rejected,
-    ['ex-setup', 'ex-term'],
-    recorded,
-  )
-  for (const out of [
-    { verified: true, mode: 'A' },
-    { ...rejected, rejectedBy: 'verify_finding_args' },
-  ])
-    settleVerifyFindingRejection(coverage as never, tap as never, {}, out, ['ex-term'], recorded)
-  assert.deepEqual(
-    cells.map(c => [c.origin, c.category, c.route, c.status, c.proofGapReason ?? null]),
-    [
-      [
-        ORIGIN,
-        'broken-access-control',
-        `POST ${ROTATE}`,
-        'needs_follow_up',
-        'premise_gap:missing_role_restriction_premise',
-      ],
-    ],
-  )
-  assert.equal(taps.length, 1)
-  assert.equal(taps[0]!.oracle, 'intra_tenant_rbac_bfla')
-  assert.equal(taps[0]!.reasonCode, 'missing_role_restriction_premise')
-  assert.equal(taps[0]!.probeExchangeId, 'ex-term')
-
-  // Unresolvable terminal (no recorded exchange, no reproducer): tap only, no origin-less coverage cell.
-  settleVerifyFindingRejection(coverage as never, tap as never, {}, rejected, [], recorded)
-  assert.equal(cells.length, 1)
-  assert.equal(taps.length, 2)
 })

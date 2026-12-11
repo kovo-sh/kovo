@@ -1,20 +1,17 @@
 /**
  * SPA browser wire truthfulness: document 3xx passthrough (Chromium follows the scope-validated redirect so
  * SPA routers hydrate at the real URL), Set-Cookie-gated jar mirroring, the per-run immutable JS chunk cache with
- * page-stamped chunks, and opaque-origin-safe snapshots that drain the router-history trail.
+ * page-stamped chunks, and opaque-origin-safe probe snapshots.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  capturePooledSnapshot,
-  captureProbeSnapshot,
-} from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
+import { captureProbeSnapshot } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
   WireTapDeps,
@@ -109,6 +106,7 @@ function tapSite(respond: (pathAndQuery: string) => BrokerExchangeResult, runId?
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: runId ? { runId } : {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),
@@ -394,26 +392,13 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
     return doc
   }
 
-  test('a document.cookie SecurityError never fails the pooled or probe snapshot', async () => {
-    const trail = [
-      { kind: 'pushState', path: '/app/projects', hashRoute: '' },
-      { kind: 'pushState', path: '/app/projects', hashRoute: '' },
-      { kind: 'hashchange', path: '/app', hashRoute: '#/billing' },
-    ]
+  test('a document.cookie SecurityError never fails the probe snapshot', async () => {
     const restore = installGlobals({
       document: opaqueDocument(),
-      window: { __kovoRouterTrail: trail, localStorage: {}, sessionStorage: {} },
+      window: { localStorage: {}, sessionStorage: {} },
     })
     try {
       const page = fakePage(new FakeEl('body'))
-      const pooled = await capturePooledSnapshot(page)
-      assert.deepEqual(pooled.cookieNames, [])
-      assert.deepEqual(pooled.routerTrail, ['/app/projects', '/app#/billing'])
-      assert.equal(
-        trail.length,
-        0,
-        'the trail is drained so the next snapshot only sees new navigations',
-      )
       const probe = await captureProbeSnapshot(page, {
         canaryToken: null,
         selector: null,

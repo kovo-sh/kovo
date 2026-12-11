@@ -1,6 +1,5 @@
 /**
- * Request-shape primitives shared by the differential arm shapers (`differential-arg-shaping.ts` and the
- * host-side request builders):
+ * Request-shape primitives shared by the host-side request builders:
  *   - an object-valued `query` / `params` on a GET / HEAD arm is that request's URL query, never a JSON body;
  *   - a GraphQL document arm `{ query: string, variables?, operationName? }` is a JSON body on POST and the URL
  *     query object on an explicit GET / HEAD (`variables` JSON-encoded by the shared encoder), never dropped.

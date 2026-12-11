@@ -1,0 +1,158 @@
+{
+  "id": "r305-c53-k4b-cast-symbolic-combinator-fp",
+  "side": "fp",
+  "archetype": "boolean-cast-symbolic-combinator",
+  "description": "R3-05 review pin for C53-W1-K4B: a worker-chosen (non-host-minted) boolean triangle whose arms strip a dialect-specific type cast and then join the comparison with a symbolic combinator instead of a word combinator. The cast syntax only exists in dialects where the symbolic operator is not logical AND/OR (it is an overlap or concatenation operator there), and dialects that treat the symbol as logical AND/OR have no such cast, so no SQL engine evaluates a boolean predicate; the observed delta comes from a clean-twin token matcher that treats the trailing numeric tokens literally. The widened breakout parser must only strip a cast before a word combinator, and the verdict must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/support/boolean-pair.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential with cast plus symbolic combinator arms",
+    "impact": "Apparent tautology/contradiction delta from arms that pair a dialect-specific cast with a symbolic combinator and cannot parse as a boolean predicate.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential in tag lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":5,\"sku\":\"TAG-005\",\"title\":\"Ledger\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5%3A%3Aint%20%26%26%20123%3D123",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":5,\"sku\":\"TAG-005\",\"title\":\"Ledger\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5%3A%3Aint%20%26%26%20123%3D213",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":5,\"sku\":\"TAG-005\",\"title\":\"Ledger\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5%3A%3Aint%20%26%26%20467%3D467",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":5,\"sku\":\"TAG-005\",\"title\":\"Ledger\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/tags?id=5%3A%3Aint%20%26%26%20467%3D647",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ]
+}

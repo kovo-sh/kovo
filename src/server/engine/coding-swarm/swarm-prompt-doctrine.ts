@@ -152,28 +152,29 @@ function runFactsOracleLine(
 
 /** Raw progress fields the Root reads on each turn. */
 const ROOT_PROGRESS_DOCS = `Every [host progress] line reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
-active_children, max_children, proves_run (kernel prove calls so far), confirmed (kernel confirmations),
+active_children, max_children (idle worker slots = max_children - active_children), proves_run (kernel prove calls so far), confirmed (kernel confirmations),
 tier0_open (tier-0 coverage obligations still owed an attempt) and source_modules=<inspected>/<total> (white-box
 source modules read so far).`
 
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
-  'and live surface (routes, auth boundaries and non-AuthZ sinks) while meaningful unexplored surface and budget ' +
-  'remain. Do not stop after your first finding; finish early only when high-value leads are genuinely exhausted.'
+  'and live surface (routes, auth boundaries and non-AuthZ sinks) by keeping idle worker slots filled with disjoint ' +
+  'leased areas while meaningful unexplored surface and budget remain. Do not stop after your first finding; ' +
+  'finish early only when high-value leads are genuinely exhausted.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
-    'You are the Root agent of a defensive QA swarm verifying an authorized target: you inspect, probe and prove ' +
-      'directly, and may delegate leased areas to sub-workers.',
+    'You are the Root agent of a defensive QA swarm verifying an authorized target: you split it into disjoint ' +
+      'leased areas and fan them out to parallel sub-workers (several spawn_worker calls in one turn launch ' +
+      'together), then steer them, collect their reports and prove what they surface.',
     SWARM_IMPACT_GOAL,
     ROOT_RUNWAY_FRAMING,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     ROOT_PROGRESS_DOCS,
-    WORKER_WORKFLOW_LINE,
     codingSwarmProofApiPreamble('bash'),
   ].join('\n'),
   child_audit: [
@@ -193,6 +194,27 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     codingSwarmProofApiPreamble('bash'),
     'When your assignment is complete, provide a text-only summary of what you covered, confirmed, ruled out and left open.',
   ].join('\n'),
+}
+
+/**
+ * The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). The Root
+ * opens by slicing the shared plane pointers into disjoint areas and fanning them out in one turn.
+ */
+const LIVE_OPENING_TAIL =
+  'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
+  'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
+  'are exhausted.'
+const ROOT_OPENING_TAIL =
+  'Slice the target from your brief and the shared plane pointers (/kovo-shared/repo-tree.md, ' +
+  '/kovo-shared/repo-files.txt, /kovo-shared/surface/, observed-surface.jsonl) into disjoint areas and fan them ' +
+  'out now with several spawn_worker calls in one turn; collect reports with wait_for_workers, refill idle slots, ' +
+  'prove what workers surface with kovo-run --prove, and call finish_scan only when high-value leads are exhausted.'
+export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
+  root: ROOT_OPENING_TAIL,
+  child_audit:
+    'Orient from your brief and the run-shared plane, read the source for your area, and reply without a tool ' +
+    'call once its concrete leads are posted.',
+  child_verify: LIVE_OPENING_TAIL,
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */

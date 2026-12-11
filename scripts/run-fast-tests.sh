@@ -225,10 +225,6 @@ EXCLUDE_SPECS=(
   # ui-broken: tests/ui suites already failing on main before the Move 2a eviction (they were excluded and
   # never ran in CI). Kept out of --ui-only so e2e-ui stays green; fix and drop the entry to enable.
   "ui-broken|tests/ui/e2e-findings-ux.test.ts|pre-existing on main: 'footer: Copy fix prompt' case fails (12/13 pass); per-case quarantine needs the QUARANTINE.json lease"
-
-  # golden-e2e-slow: 50s golden multi-hop E2E (run explicitly with `node --test tests/v8-seam1-golden-e2e.test.ts`;
-  # the external benchmark regression floor also drives it against this checkout)
-  "golden-e2e-slow|tests/v8-seam1-golden-e2e.test.ts|50s golden multi-hop E2E suite (run explicitly, never in the fast gate)"
 )
 
 # UI tier members that still live at top level (tier|file|reason): real-Chromium suites that run with
@@ -350,6 +346,14 @@ import { pathToFileURL } from 'node:url'
 const repoRoot = resolve('.')
 const tiersMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/test-tiers.ts')).href)
 const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime-profile.ts')).href)
+// GATE-HOST-ISOLATION: every suite child gets a fresh dir under this per-run root for the state root and every state
+// override env (table on the layout leaf scripts/lib/pool-registry.mts, resolved by scripts/lib/kovo-state-dir.mts);
+// the runner's own bookkeeping (flake ledger) keeps the real state dir.
+const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
+const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
+mkdirSync(suiteStateRoot, { recursive: true, mode: 0o700 })
+if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => rmSync(suiteStateRoot, { recursive: true, force: true }))
+const freshSuiteState = () => mkdtempSync(join(suiteStateRoot, 's-'))
 
 const {
   DEFAULT_STREAM_BACKLOG_REL,
@@ -1717,7 +1721,8 @@ function runOneRaw(file) {
   const sandboxDir = createRunSandboxDir(preferredTmpRoot, 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
-  const extraEnv = {}
+  const stateDir = freshSuiteState()
+  const extraEnv = suiteStateEnv(stateDir)
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
@@ -1738,6 +1743,7 @@ function runOneRaw(file) {
         const ms = Date.now() - t0
         const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
         rmSync(sandboxDir, { recursive: true, force: true })
+        rmSync(stateDir, { recursive: true, force: true })
         const parsed = parseTapOutput(tapText, repoRoot)
         enrichTapFailureErrors(parsed, tapText)
         const timedOut = Boolean(err && err.killed)
@@ -1771,7 +1777,8 @@ function runBatchRaw(files, expectedTotalMs, envProfile = '') {
   const eventsPath = join(sandboxDir, 'r.jsonl')
   // Batch env flags (e.g. KOVO_ALLOW_LOCAL_LAB=1) are pinned for the whole child so scoped
   // set/restore writes in any member file are no-ops for its siblings.
-  const extraEnv = { ...batchMod.batchEnvForProfile(envProfile) }
+  const stateDir = freshSuiteState()
+  const extraEnv = { ...suiteStateEnv(stateDir), ...batchMod.batchEnvForProfile(envProfile) }
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   const env = buildHermeticTestEnv(sandboxDir, { extraEnv })
@@ -1794,6 +1801,7 @@ function runBatchRaw(files, expectedTotalMs, envProfile = '') {
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const eventsText = existsSync(eventsPath) ? readFileSync(eventsPath, 'utf8') : ''
       rmSync(sandboxDir, { recursive: true, force: true })
+      rmSync(stateDir, { recursive: true, force: true })
       res({ err, ms, timedOut: Boolean(err && err.killed), tapText, eventsText, absFiles })
     })
   })
@@ -2160,6 +2168,8 @@ if (jsonOut) {
     `\nFast-test summary (${wallSec}s): ${passedFiles.length}/${results.length} files passed, ${failedFiles.length} failed` +
       ` (${totalPass}/${totalTests} cases passed, ${totalUnlistedFail} unlisted fail, ${totalQuarantinedFail} quarantined fail, ${totalSkip} skipped${qBanner})`,
   )
+  // Per-file wall times for merge-gate shard balancing (scripts/lib/gate-shard-balance.mts harvests this line).
+  console.log(`GATE_FILE_MS ${JSON.stringify(Object.fromEntries(results.filter(r => !r.timedOut).map(r => [r.file, r.ms])))}`)
   if (batchCount > 0) {
     const ranBatched = results.filter(r => r.mode === 'batch').length
     console.log(

@@ -10,7 +10,7 @@ import {
   type RootOrchestrationHost,
   type RootWorkerSpec,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import { ROOT_SWARM_TOOLS } from '../src/server/engine/coding-swarm/root-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmToolCall } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -39,7 +39,8 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
       JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
     provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
-    openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
+    unresolvedTransportErrorProves: () => 0,
+    openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
@@ -126,7 +127,7 @@ describe('RootOrchestrator control tools', () => {
 
   it('keeps spawn_worker in the run-constant schema and refuses cleanly at max_children = 0', async () => {
     assert.deepEqual(
-      ROOT_SWARM_TOOLS.map(t => t.name),
+      COORDINATOR_SWARM_TOOLS.map(t => t.name),
       ['spawn_worker', 'wait_for_workers', 'message_worker', 'finish_scan'],
     )
     const { root, launched } = harness({ explicitOverride: 1 })

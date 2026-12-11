@@ -337,7 +337,11 @@ export async function runTightLoop(plan, steps = defaultLoopSteps()) {
   if (gate.kernel) {
     // Never auto-merged: the operator runs the R3-05 independent review lane on the same brief.
     report.kernelReview = {
-      suggestedCommand: [...plan.fix.argv.filter(a => a !== '--auto-merge'), '--kernel-review'],
+      suggestedCommand: [
+        ...plan.fix.argv.filter(a => a !== '--auto-merge'),
+        '--kernel-review',
+        '--hold',
+      ],
     }
     return done('requires_r305_review')
   }

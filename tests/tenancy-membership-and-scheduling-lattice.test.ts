@@ -267,7 +267,7 @@ test('scheduling artifacts are classified, never refuted, never poison the escro
 
     const decision = evaluateLeadAdmission({
       candidate: candidate(code),
-      confirmedOperationKeys: new Set(),
+      confirmedOperations: [],
     })
     assert.equal(decision.admitted, false, code)
 

@@ -404,9 +404,11 @@ describe('approval path patterns never widen worker-submitted globs', () => {
       rationale: 'Literal star PUT',
       requestPreview: 'PUT /api/items/*',
     })
+    // Glob cards are floored to high risk, so unscoped approval is exact-request only (no lease).
     store.decideApproval(store.run(runId), itemStar.id, 'approved')
+    assert.equal(store.getApprovalRequest(runId, itemStar.id).status, 'approved')
     assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PUT', '/api/items/123'), false)
-    assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PUT', '/api/items/*'), true)
+    assert.equal(store.leaseAuthorizes(runId, ORIGIN, 'PUT', '/api/items/*'), false)
   })
 })
 

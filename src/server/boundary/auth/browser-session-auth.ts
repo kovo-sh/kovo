@@ -100,7 +100,6 @@ export {
 export {
   registerBrowserSessionPersonaFromAction,
   updateBrowserSessionPersonaFromAction,
-  updateBrowserSessionPersonaMeta,
 } from './browser-session-auth-persona.ts'
 export {
   formatInteractiveNavigationError,

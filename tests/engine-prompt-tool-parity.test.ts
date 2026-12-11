@@ -20,7 +20,7 @@ import {
   renderRootBrief,
   renderRootWorkerBrief,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { ROOT_SWARM_TOOLS } from '../src/server/engine/coding-swarm/root-tool-surface.ts'
+import { COORDINATOR_SWARM_TOOLS } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 
 const TARGET = 'http://app.test'
 /** Shell commands that only exist inside the shared workers' `bash` tool. */
@@ -100,7 +100,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
 
   test('Root prompt, tool descriptions and briefs name only offered tools', () => {
     const offered = names(ROOT_SESSION_TOOLS)
-    for (const t of ROOT_SWARM_TOOLS)
+    for (const t of COORDINATOR_SWARM_TOOLS)
       assert.equal(
         ROOT_SESSION_TOOLS.find(tool => tool.function.name === t.name)?.function.description,
         t.description,
@@ -118,7 +118,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
       targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
       floorSummary: 'floor: 0 confirmed',
       maxChildren: 0,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       repoTopology: null,
     })
     assert.deepEqual(unbacked(rootBrief, offered), [])

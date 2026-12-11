@@ -3,6 +3,12 @@ import { z } from 'zod'
 import { id, shortText } from './primitives.ts'
 import { scopedAssetOrigin } from './project-inputs.ts'
 
+// RFC 9110 tchar, with the persona field-name length limit and escaping for HTML pattern's v flag.
+export const HTTP_HEADER_NAME_PATTERN = "[!#$%&'*+\\-.^_`\\|~0-9A-Za-z]{1,64}"
+export const httpHeaderNameSchema = z
+  .string()
+  .regex(new RegExp(`^${HTTP_HEADER_NAME_PATTERN}$`, 'v'))
+
 export const personaHandle = z
   .string()
   .trim()
@@ -88,15 +94,7 @@ export const personaLoginConfigSchema = z
     // Optional public client key (e.g. Supabase anon/publishable key) or custom auth headers.
     apikey: z.string().trim().min(1).max(2048).optional(),
     apiKey: z.string().trim().min(1).max(2048).optional(),
-    headers: z
-      .record(
-        z
-          .string()
-          .trim()
-          .regex(/^[A-Za-z0-9-]{1,64}$/),
-        z.string().trim().max(2048),
-      )
-      .optional(),
+    headers: z.record(httpHeaderNameSchema, z.string().trim().max(2048)).optional(),
     // Optional M2 session-hardening knobs (URLs/paths only — never tokens).
     refreshUrl: personaLoginUrl.optional(),
     refreshTokenJsonPath: z.string().trim().min(1).max(160).optional(),
@@ -151,11 +149,7 @@ export const createPersona = z
     privilege: personaPrivilegeSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
-    headerName: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9-]{1,64}$/)
-      .optional(),
+    headerName: httpHeaderNameSchema.optional(),
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().min(1).max(4096),
     canaryMarkers: z.array(shortText).max(16).default([]),
@@ -200,11 +194,7 @@ export const updatePersona = z
     privilege: personaPrivilegeSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
-    headerName: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9-]{1,64}$/)
-      .optional(),
+    headerName: httpHeaderNameSchema.optional(),
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().max(4096).optional(),
     canaryMarkers: z.array(shortText).max(16).optional(),

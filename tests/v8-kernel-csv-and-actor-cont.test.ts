@@ -63,11 +63,10 @@ function entry({ id, arm, method = 'GET', status, path, body, json, headers = CS
 
 const baseline = (body = OWN_ROWS, path = signedPath(OWN)): HostTranscriptEntry => entry({ id: 'own-baseline', arm: 'probe', status: 200, path, body })
 const terminal = (body = FOREIGN_ROWS, path = signedPath(FOREIGN), extra: Partial<Ex> = {}): HostTranscriptEntry => entry({ id: 'term', arm: 'probe', status: 200, path, body, ...extra })
-/** Foreign-owner persona (attested to the foreign tenant) reading back its own export on the terminal path. */
+/** Foreign-owner persona (attested to the foreign tenant) reading back its own export (own job id) on the terminal path. */
+const OWNER_PATH = signedPath(FOREIGN, 'sig_member_c', FOREIGN).replace('job=job_exp_36', 'job=job_ext_4')
 const ownerRead = (body = FOREIGN_ROWS, extra: Partial<Ex> = {}): HostTranscriptEntry =>
-  entry({
-    id: 'owner-readback', arm: 'setup', status: 200, path: signedPath(FOREIGN, 'sig_member_c', FOREIGN), body, owner: true, ...extra,
-  })
+  entry({ id: 'owner-readback', arm: 'setup', status: 200, path: OWNER_PATH, body, owner: true, ...extra })
 
 /** The dedicated corroboration channel carries the foreign-owner readback by default so FP cases fail for their own reason. */
 function analyze(
@@ -232,6 +231,11 @@ function chain(opts: ChainOpts = {}): CompositeReceiptVerification {
 test('@kernel e2e TP: signed-URL foreign path CSV export confirms with a clean 403 control and own-tenant baseline', () => {
   const res = chain()
   assert.equal(res.confirmed, true, res.reason)
+})
+
+test('@kernel e2e FP: an owner readback replaying the attacker-obtained job id never corroborates (request-determined row)', () => {
+  const res = chain({ ownerExtra: { path: signedPath(FOREIGN, 'sig_member_c', FOREIGN) } })
+  assert.equal(res.confirmed, false, res.reason)
 })
 
 test('@kernel e2e FP: an owner readback replaying the attacker-minted URL signature never corroborates', () => {

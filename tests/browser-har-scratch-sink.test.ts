@@ -32,6 +32,7 @@ import {
   type WireTapContext,
   type WireTapRoute,
   type WireTapSite,
+  HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   BrokerExchangeResult,
@@ -40,6 +41,8 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 
 const APP = 'https://app.example'
 /** Persona credential needle: echoed by the app in bodies, headers and the DOM; must never reach disk. */
@@ -148,6 +151,7 @@ async function driveWire(
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [...wireSecrets],
     timeoutMs: 2_000,
     signal: AbortSignal.timeout(2_000),
@@ -278,7 +282,6 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
               actionResults,
             } as unknown as BrowserVisitResult
           },
-          visitPages: async () => [],
         },
         close: async () => undefined,
       }),
@@ -291,10 +294,16 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
       scratch: {
         dir: join(root, 'browser'),
         containerDir: '/kovo-scratch/browser',
         shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+        bundles: openPageBundleArchive({
+          shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+          scrub: t => t,
+          onCounter: undefined,
+        }),
       },
     })
 
@@ -350,6 +359,7 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
       onCapturedExchange: () => undefined,
       allowedOrigins: [APP],
       personas: ['owner'],
+      custody: testBrowserCustody(),
     })
     await assert.rejects(
       api.session('owner', '/', [{ kind: 'domSnapshot' }]),

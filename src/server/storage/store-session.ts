@@ -9,8 +9,8 @@
  * Strictly leaf-level within the store layer: never imports `store.ts` or any domain repository.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { and, eq } from 'drizzle-orm'
 import type { Candidate, CheckCoverage, SelectedChecks } from '../../domain.ts'
@@ -106,7 +106,6 @@ export type {
 } from './store-session-types.ts'
 export {
   TenantIsolationError,
-  TenantScopedSession,
   computeTenantAuditHash,
   normalizeTenantId,
 } from './store-session-tenant.ts'
@@ -134,9 +133,6 @@ export {
   tenantBlobSegment,
   writeArtifactFileOnDisk,
 } from './store-session-files.ts'
-export {
-  isDeadRunFkError,
-} from './store-session-core.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
 export const STORE_SCHEMA_VERSION = 13
@@ -305,6 +301,8 @@ export interface StoreOptions {
   maxFullFtsDbBytes?: number
   /** Explicit operator override for the `full` size guard. */
   forceFullFts?: boolean
+  /** Store-wide SQLite BUSY retry deadline for writes (default `SQLITE_BUSY_RETRY_DEADLINE_MS`; tests inject `0`). */
+  busyDeadlineMs?: number
 }
 
 /** Thrown when `ftsMode: 'full'` is refused by the DB size guard. */
@@ -464,22 +462,8 @@ export function openSqliteDatabase(
   }
 }
 
-/** Directory names directly under `artifacts/` (sharded run dirs), bounded and symlink-free. */
-export function uniqueArtifactRunDirs(directory: string): string[] {
-  const out: string[] = []
-  try {
-    for (const entry of readdirSync(join(directory, 'artifacts'), { withFileTypes: true })) {
-      if (!entry.isDirectory() || out.length >= 500) continue
-      out.push(entry.name)
-    }
-  } catch { /* empty artifacts dir */ }
-  return out
-}
-
 /** Concrete `DbSession` implementation backing a single `Store` instance. */
 export class StoreSession extends StoreSessionArtifacts implements DbSession {
-  private operationsHasCreatedAt: boolean | null = null
-
   /**
    * Ensure SQLite WAL mode and a `busy_timeout >= minBusyTimeoutMs` (default 15s) are active
    * before high-concurrency Phase-B worker pools write events, facts, exchanges, and findings.
@@ -547,15 +531,15 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     })))
   }
 
-  private hasOperationsCreatedAt(): boolean {
-    if (this.operationsHasCreatedAt !== null) return this.operationsHasCreatedAt
-    try {
-      const cols = this.rawClient.prepare('PRAGMA table_info(operations)').all() as Array<{ name: string }>
-      this.operationsHasCreatedAt = cols.some(col => col.name === 'created_at')
-    } catch {
-      this.operationsHasCreatedAt = false
-    }
-    return this.operationsHasCreatedAt
+  protected applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void {
+    const { runId, assignmentId } = item.row
+    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
+    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
+    this.runEvents.append(runId, 'broker.exchange_dead_letter', redact(item.eventMessage), {
+      ...item.eventDetail,
+      exchangeId: item.row.id,
+      error: redact(error),
+    })
   }
 
   operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result {
@@ -569,16 +553,10 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         return JSON.parse(existing.result) as Result
       }
       const result = apply()
-      const serialized = JSON.stringify(result)
-      if (this.hasOperationsCreatedAt()) {
-        this.client.prepare(
-          'INSERT INTO operations (id, workspace_id, fingerprint, result, created_at) VALUES (?, ?, ?, ?, ?)',
-        ).run(input.requestId, this.workspace.id, fingerprint, serialized, Date.now())
-      } else {
-        this.db.insert(tables.operations).values({
-          id: input.requestId, workspaceId: this.workspace.id, fingerprint, result: serialized,
-        }).run()
-      }
+      // Migration v10 guarantees `operations.created_at` (TTL pruning key) on every opened DB.
+      this.db.insert(tables.operations).values({
+        id: input.requestId, workspaceId: this.workspace.id, fingerprint, result: JSON.stringify(result), createdAt: Date.now(),
+      }).run()
       return result
     }, { behavior: 'immediate' })
   }

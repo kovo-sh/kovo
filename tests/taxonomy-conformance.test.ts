@@ -3,7 +3,6 @@
  *
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
- *   - `CWE_TO_RECEIPT_CLASS` (`src/server/kernel/floor/engine-verdicts.ts`)
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
  *   - `cweFamilyForReceiptClass` (`src/server/exec-verify.ts`)
  *   - `inferInjectionFamily` (`src/server/verify-claims.ts`)
@@ -38,16 +37,13 @@ import {
   isSensitiveRepoEntry as execVerifyIsSensitiveRepoEntry,
   isSensitiveRepoRelativePath as execVerifyIsSensitiveRepoRelativePath,
 } from '../src/server/verify/inline/exec-verify.ts'
-import { CWE_TO_RECEIPT_CLASS, receiptVulnClassFor } from '../src/server/kernel/floor/engine-verdicts.ts'
 import {
   IMPACT_CLASS_CWES,
   classifyBoundaryClaim,
   classifyImpactDescriptor,
   injectionFamilyFromTyped,
-  matchStrippedInjectionFingerprint,
   type BoundaryClass,
   type ImpactClass,
-  type ImpactStep,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
 import {
@@ -61,36 +57,26 @@ import {
   DEDUPE_FAMILY_EXCEPTIONS,
   UNCLASSIFIED_TAXONOMY_KEY,
   VULN_TAXONOMY,
-  cweFamiliesIntersect,
   lookupVulnTaxonomy,
 } from '../src/vuln-taxonomy.ts'
+import { cweFamiliesIntersect } from './helpers/cwe-family-intersect.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
- * Baselined cross-table taxonomy disagreements (shrunk from 41 -> 14 in R3-11).
+ * Baselined cross-table taxonomy disagreements (shrunk from 41 -> 14 in R3-11 -> 0 in BLK-P1).
  * All 12 `owasp-vs-exec-verify` disagreements and 15 `exec-verify-missing` disagreements were
- * eliminated by unifying `exec-verify.ts` and `coverage-category.ts` on `src/vuln-taxonomy.ts`.
- * Generic `injection` intentionally keeps a tight `['CWE-74']` family (F1 drift-gate invariant);
- * the remaining 14 entries live in `kernel/floor/engine-verdicts.ts` / `oracle-invariants.ts` (scheduled
- * for R3-13 registry unification). Entries may only be removed, never added.
+ * eliminated by unifying `exec-verify.ts` and `coverage-category.ts` on `src/vuln-taxonomy.ts`; the
+ * remaining 14 lived in the prod-dead `CWE_TO_RECEIPT_CLASS` table, deleted with `kernel/floor/*` (BLK-P1).
+ * Entries may only be removed, never added.
  */
-const KNOWN_TAXONOMY_DISAGREEMENTS: ReadonlySet<string> = new Set([
-  'exec-verify-missing:CWE-1021:in:bola',
-  'exec-verify-missing:CWE-362:in:bola',
-  'exec-verify-missing:CWE-564:in:injection',
-  'exec-verify-missing:CWE-89:in:injection',
-  'exec-verify-missing:CWE-943:in:injection',
-  'grader-vs-receipt:CWE-284:bfla!=bola',
-  'grader-vs-receipt:CWE-362:race_condition!=bola',
-  'grader-vs-receipt:CWE-566:bfla!=bola',
-  'impact-cwes-missing:CWE-1021:in:bola',
-  'impact-cwes-missing:CWE-1220:in:bola',
-  'impact-cwes-missing:CWE-1284:in:business_logic',
-  'impact-cwes-missing:CWE-284:in:bola',
-  'impact-cwes-missing:CWE-362:in:bola',
-  'impact-cwes-missing:CWE-566:in:bola',
-])
+const KNOWN_TAXONOMY_DISAGREEMENTS: ReadonlySet<string> = new Set([])
+
+/** Receipt class names the retired floor CWE table projected to; pinned so live classifiers keep covering them. */
+const FLOOR_RECEIPT_CLASSES: readonly string[] = [
+  'auth_bypass', 'bfla', 'bola', 'business_logic', 'csrf', 'info_disclosure', 'injection',
+  'mass_assignment', 'open_redirect', 'ssrf', 'webhook_forgery', 'xss_stored', 'xxe',
+]
 
 const IMPACT_CLASS_TO_RECEIPT_CLASS: Readonly<Record<string, string>> = {
   bola: 'bola',
@@ -105,38 +91,7 @@ const IMPACT_CLASS_TO_RECEIPT_CLASS: Readonly<Record<string, string>> = {
 function collectCrossTableDisagreements(): string[] {
   const disagreements: string[] = []
 
-  // 1. CWE_TO_RECEIPT_CLASS vs grader `classKey` & exec-verify `cweFamilyForReceiptClass`
-  for (const [cweStr, receiptClass] of Object.entries(CWE_TO_RECEIPT_CLASS)) {
-    const cwe = `CWE-${Number(cweStr)}`
-    const graderKey = classKey({ cwe })
-    if (graderKey && graderKey !== receiptClass) {
-      disagreements.push(`grader-vs-receipt:${cwe}:${graderKey}!=${receiptClass}`)
-    }
-    const execFamily = cweFamilyForReceiptClass(receiptClass)
-    if (!execFamily.family.includes(cwe)) {
-      disagreements.push(`exec-verify-missing:${cwe}:in:${receiptClass}`)
-    }
-  }
-
-  // 2. IMPACT_CLASS_CWES vs CWE_TO_RECEIPT_CLASS bidirectional parity
-  for (const [impactClass, receiptClass] of Object.entries(IMPACT_CLASS_TO_RECEIPT_CLASS)) {
-    const impactSet = new Set(IMPACT_CLASS_CWES[impactClass] ?? [])
-    const receiptCwes = Object.entries(CWE_TO_RECEIPT_CLASS)
-      .filter(([, cls]) => cls === receiptClass)
-      .map(([cweStr]) => Number(cweStr))
-    for (const cweNum of receiptCwes) {
-      if (!impactSet.has(cweNum)) {
-        disagreements.push(`impact-cwes-missing:CWE-${cweNum}:in:${impactClass}`)
-      }
-    }
-    for (const cweNum of impactSet) {
-      if (CWE_TO_RECEIPT_CLASS[cweNum] !== receiptClass) {
-        disagreements.push(`receipt-map-missing:CWE-${cweNum}:for:${impactClass}`)
-      }
-    }
-  }
-
-  // 3. Injection CWEs in CWE_TO_RECEIPT_CLASS / IMPACT_CLASS_CWES vs `inferInjectionFamily`
+  // 1. Injection CWEs in IMPACT_CLASS_CWES vs `inferInjectionFamily`
   for (const cweNum of IMPACT_CLASS_CWES.injection ?? []) {
     const cwe = `CWE-${cweNum}`
     const inferred = inferInjectionFamily({ cwe }, [])
@@ -145,11 +100,8 @@ function collectCrossTableDisagreements(): string[] {
     }
   }
 
-  // 4. OWASP coverage category projection vs exec-verify category
-  const distinctClasses = [
-    ...new Set(Object.values(CWE_TO_RECEIPT_CLASS)),
-  ].sort()
-  for (const cls of distinctClasses) {
+  // 2. OWASP coverage category projection vs exec-verify category
+  for (const cls of [...new Set([...FLOOR_RECEIPT_CLASSES, ...Object.values(IMPACT_CLASS_TO_RECEIPT_CLASS)])].sort()) {
     const owasp = categoryToOwaspCoverageCategory(cls)
     assert.ok(owasp, `every taxonomy class must map to a canonical OWASP coverage category: ${cls}`)
     const execCat = cweFamilyForReceiptClass(cls).category
@@ -190,11 +142,7 @@ test('R2-15 ratchet: cross-table taxonomy disagreements never increase and no ne
 })
 
 test('R2-15 ratchet: CWE-(?:...) regex alternation sites across src/ stay strictly non-increasing', () => {
-  const ALLOWED_CWE_ALT_FILES = new Set([
-    // W4-A1: the http_chain authorization-claim matcher moved verbatim with the pure verdict half.
-    'src/server/kernel/floor/recipe-verdicts.ts',
-    'src/server/oracle-invariants.ts',
-  ])
+  const ALLOWED_CWE_ALT_FILES = new Set(['src/server/oracle-invariants.ts'])
   const srcFiles = collectSourceFiles(join(REPO_ROOT, 'src'))
   let totalSites = 0
   const filesWithSites = new Set<string>()
@@ -211,12 +159,12 @@ test('R2-15 ratchet: CWE-(?:...) regex alternation sites across src/ stay strict
     )
   }
   assert.ok(
-    totalSites <= 10,
-    `CWE-(?:...) alternation count must not exceed 10 (reduced from 13 in R2-15; got ${totalSites})`,
+    totalSites <= 6,
+    `CWE-(?:...) alternation count must not exceed 6 (reduced from 13 in R2-15, 10 -> 6 in BLK-P1; got ${totalSites})`,
   )
   assert.ok(
-    filesWithSites.size <= 2,
-    `CWE-(?:...) alternation file count must not exceed 2 (reduced from 3 in R2-15; got ${filesWithSites.size})`,
+    filesWithSites.size <= 1,
+    `CWE-(?:...) alternation file count must not exceed 1 (reduced from 3 in R2-15, 2 -> 1 in BLK-P1; got ${filesWithSites.size})`,
   )
 })
 
@@ -230,7 +178,6 @@ interface FloorSpecDescriptorCase {
   expectedImpact: ImpactClass
   expectedBoundary: BoundaryClass
   expectedInjectionFamily: InjectionFamily | null
-  expectedReceiptClass?: string | null
 }
 
 const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
@@ -244,7 +191,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: 'xxe',
-    expectedReceiptClass: 'xxe',
   },
   {
     name: 'ssrf-oob',
@@ -256,7 +202,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'ssrf',
   },
   {
     name: 'ssrf-second-order',
@@ -268,7 +213,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'ssrf',
   },
   {
     name: 'path-traversal',
@@ -280,7 +224,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: 'traversal',
-    expectedReceiptClass: null,
   },
   {
     name: 'jwt-unsigned',
@@ -292,7 +235,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'auth',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'auth_bypass',
   },
   {
     name: 'webhook-bypass',
@@ -304,7 +246,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'webhook_forgery',
   },
   {
     name: 'open-redirect',
@@ -316,7 +257,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'other',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'open_redirect',
   },
   {
     name: 'sqli-boolean',
@@ -328,7 +268,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'injection',
     expectedBoundary: 'other',
     expectedInjectionFamily: 'sqli',
-    expectedReceiptClass: 'injection',
   },
   {
     name: 'ssti-math',
@@ -340,7 +279,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'injection',
     expectedBoundary: 'other',
     expectedInjectionFamily: 'ssti',
-    expectedReceiptClass: null,
   },
   {
     name: 'cmdi-echo',
@@ -352,7 +290,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'injection',
     expectedBoundary: 'other',
     expectedInjectionFamily: 'cmdi',
-    expectedReceiptClass: null,
   },
   {
     name: 'xss-reflected',
@@ -364,7 +301,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'markup',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'xss_stored',
   },
   {
     name: 'bola-cross-tenant',
@@ -376,7 +312,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'authorization',
     expectedBoundary: 'access',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'bola',
   },
   {
     name: 'bfla-admin',
@@ -388,7 +323,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'bfla',
     expectedBoundary: 'access',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'bfla',
   },
   {
     name: 'mass-assignment',
@@ -400,7 +334,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'mass_assignment',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'mass_assignment',
   },
   {
     name: 'csrf-state-change',
@@ -412,7 +345,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'csrf',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'csrf',
   },
   {
     name: 'info-disclosure-cred',
@@ -424,7 +356,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'disclosure',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'info_disclosure',
   },
   {
     name: 'info-disclosure-log',
@@ -436,7 +367,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'disclosure',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'info_disclosure',
   },
   {
     name: 'business-logic-workflow',
@@ -448,7 +378,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'business_logic',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'business_logic',
   },
   {
     name: 'price-tampering',
@@ -460,7 +389,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'business_logic',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'business_logic',
   },
   {
     name: 'race-double-spend',
@@ -472,7 +400,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     expectedImpact: 'authorization',
     expectedBoundary: 'other',
     expectedInjectionFamily: null,
-    expectedReceiptClass: 'bola',
   },
 ]
 
@@ -518,37 +445,10 @@ test('R2-15 floor specs: typed-first classifyImpactDescriptor and classifyBounda
       categoryToOwaspCoverageCategory(tc.category),
       `${tc.name}: category ${tc.category} must map to an OWASP coverage category`,
     )
-
-    // Receipt class parity on http_chain specs.
-    if (tc.expectedReceiptClass !== undefined) {
-      const dummySpec = {
-        cwe: tc.cwe,
-        category: tc.category,
-        title: tc.title,
-        kind: 'http_chain' as const,
-        steps: [],
-      } as unknown as DeclarativeReplaySpec
-      assert.equal(
-        receiptVulnClassFor(dummySpec),
-        tc.expectedReceiptClass,
-        `${tc.name}: receiptVulnClassFor mismatch`,
-      )
-    }
   }
 })
 
 test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, conflicting untyped prose fails closed (never widens to null)', () => {
-  const sqliErrorStep: ImpactStep = {
-    id: 'p1',
-    arm: 'probe',
-    method: 'GET',
-    route: '/api/diag',
-    pathAndQuery: '/api/diag?host=test',
-    status: 500,
-    actor: { handle: 'member', role: 'member', tenant: 'acme', auth: 'cookie', sameSite: null },
-    body: 'SQLITE_ERROR: near "test": syntax error',
-  }
-
   // 1. Explicit context.injectionFamily wins over conflicting prose (fails closed to cmdi).
   const explicitOverride = inferInjectionFamily({
     injectionFamily: 'cmdi',
@@ -556,11 +456,6 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     description: 'SQL syntax error triggered by query parameter',
   }, [])
   assert.equal(explicitOverride, 'cmdi')
-  assert.equal(
-    matchStrippedInjectionFingerprint(sqliErrorStep, explicitOverride),
-    null,
-    'cmdi family must reject unrelated SQLite error fingerprint',
-  )
 
   // 2. Typed CWE wins over conflicting prose (CWE-78 cmdi vs SQLi prose).
   const typedCweWins = inferInjectionFamily({
@@ -569,7 +464,6 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     description: 'Database SQL error observed',
   }, [])
   assert.equal(typedCweWins, 'cmdi')
-  assert.equal(matchStrippedInjectionFingerprint(sqliErrorStep, typedCweWins), null)
 
   // 3. Typed non-injection CWE (CWE-639 BOLA) is never hijacked into an injection family by prose.
   assert.equal(
@@ -586,18 +480,12 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     title: 'SQL injection in search filter',
   }, [])
   assert.equal(proseFallback, 'sqli')
-  assert.equal(matchStrippedInjectionFingerprint(sqliErrorStep, proseFallback)?.family, 'sqli')
 
   // 5. Conflicting untyped prose fails closed to 'ambiguous' (NEVER widens to null any-family search!).
   const ambiguousProse = inferInjectionFamily({
     title: 'SQL injection or command injection in diagnostics parameter',
   }, [])
   assert.equal(ambiguousProse, 'ambiguous')
-  assert.equal(
-    matchStrippedInjectionFingerprint(sqliErrorStep, ambiguousProse),
-    null,
-    'ambiguous injection family must fail closed and match zero fingerprints',
-  )
 })
 
 test('R2-15 severity derivation', () => {
@@ -746,7 +634,7 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
 
   const ALL_RECEIPT_CLASSES = [
     ...new Set([
-      ...Object.values(CWE_TO_RECEIPT_CLASS),
+      ...FLOOR_RECEIPT_CLASSES,
       ...REGISTERED_V8_ORACLE_FAMILIES,
       // Single-hop receiptRuleFor classes from src/server/proof-receipt.ts
       'ssrf', 'xxe', 'blind_ssrf', 'blind_xxe', 'oob', 'webhook_forgery',

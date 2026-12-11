@@ -33,6 +33,7 @@ import {
   openExploreState,
   readExploreStateSnapshot,
 } from '../src/server/verify/coding-prove/prove-explore-state.ts'
+import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -287,6 +288,35 @@ describe('explore-only kovo.state', () => {
       () => r1.set('n', 10n),
       (e: unknown) => e instanceof ExploreStateError && e.reasonCode === 'state_not_serializable',
     )
+  })
+
+  test('explore file and prove snapshot share one validator set (key, JSON, stateBytes + rollback)', () => {
+    const counters = new Map<string, number>()
+    const onCounter = (n: string, d = 1) => counters.set(n, (counters.get(n) ?? 0) + d)
+    const stores = [
+      openExploreState(scratch(), { onCounter }),
+      createProveSnapshotState({ keep: 1 }, { realm: () => undefined, onCounter }),
+    ]
+    const huge = 'x'.repeat(PROVE_SCRIPT_IO_BUDGETS.stateBytes)
+    for (const store of stores) {
+      store.set('keep', 1)
+      const reasons = [
+        () => store.get(''),
+        () => store.set('n', 1n),
+        () => store.set('keep', huge),
+      ].map(fn => {
+        try {
+          fn()
+          return 'none'
+        } catch (e) {
+          return e instanceof ExploreStateError ? e.reasonCode : 'untyped'
+        }
+      })
+      assert.deepEqual(reasons, ['state_invalid_key', 'state_not_serializable', 'state_too_large'])
+      // An over-bound write never lands: the previous value survives.
+      assert.deepEqual(store.all(), { keep: 1 })
+    }
+    assert.equal(counters.get('coding_prove.explore.state_too_large'), 2)
   })
 
   test('values read back are built inside the VM realm, never with the host Object.prototype', async () => {

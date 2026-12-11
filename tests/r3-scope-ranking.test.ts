@@ -52,52 +52,6 @@ function extractFunctionSource(fileSource: string, fnName: string): string {
   throw new Error(`Expected function ${fnName}`)
 }
 
-function loadConsentScopeHelpers() {
-  const consentSrc = readFileSync(CONSENT_MODEL_PATH, 'utf8')
-  const start = consentSrc.indexOf('const PSL_RULES')
-  const end = consentSrc.indexOf('/** Hosts and default selection')
-  assert.ok(start > 0 && end > start, 'Expected PSL/scope helper block in consent-scope-model.ts')
-  const slice = consentSrc
-    .slice(start, end)
-    .replaceAll('export function ', 'function ')
-    .replaceAll('export const ', 'const ')
-  const js = ts.transpileModule(slice, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText
-  const factory = new Function(
-    `${js}\nreturn { defaultScopeAssetIds, isSameApexOutsideAnchor };`,
-  )
-  return factory() as {
-    defaultScopeAssetIds: (
-      run: {
-        scopeRevision: number
-        approved: readonly string[]
-        candidates: readonly {
-          id: string
-          origin: string
-          source?: string
-          thirdParty: boolean
-          includeSubdomains?: boolean
-          dnsSource?: unknown
-        }[]
-      },
-      projectDefaultScope: readonly string[],
-      options?: {
-        includeSubdomainOrigins?: readonly string[]
-        maxAutoSelect?: number
-        serverRecommendedIds?: readonly string[]
-        approvedOrigins?: readonly string[]
-        personaOrigins?: readonly string[]
-      },
-    ) => string[]
-    isSameApexOutsideAnchor: (
-      candidate: { id: string; origin: string; thirdParty: boolean; source?: string },
-      rankedById: ReadonlyMap<string, { sameApexAsSeed: boolean; sameApexOutsideAnchor?: boolean }>,
-      seedOrigins: readonly string[],
-    ) => boolean
-  }
-}
-
 test('R3-H-8: unlisted multi-tenant vendor seed pre-selects ONLY seed and *.seedhost, surfacing sibling tenants unchecked with outside-anchor badge', () => {
   const candidates = [
     {
@@ -307,9 +261,7 @@ test('R3-H-8: buildBoundedRunProjection end-to-end returns strictly anchored rec
   assert.equal(rankedById.get(apiId)?.sameApexOutsideAnchor, false)
 })
 
-test('R3-H-8: consent.tsx client fallback & outside-anchor badge classification match server anchor semantics', () => {
-  const { defaultScopeAssetIds, isSameApexOutsideAnchor } = loadConsentScopeHelpers()
-
+test('R3-H-8: server ranking drives consent pre-selection and outside-anchor badge classification', () => {
   const candidates = [
     { id: 'seed-a', origin: 'https://tenant-a.unlisted-saas.example', source: 'Project seed', thirdParty: false, includeSubdomains: true },
     { id: 'api-a', origin: 'https://api.tenant-a.unlisted-saas.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
@@ -317,41 +269,30 @@ test('R3-H-8: consent.tsx client fallback & outside-anchor badge classification 
     { id: 'admin-v', origin: 'https://admin.unlisted-saas.example', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
     { id: 'docs-3p', origin: 'https://docs.unlisted-saas.example', source: 'subdomain_discovery', thirdParty: true, dnsSource: {} },
   ]
-
-  // Without serverRecommendedIds (fallback path)
-  const fallbackPicked = defaultScopeAssetIds(
-    { scopeRevision: 0, approved: [], candidates },
-    [],
-    { includeSubdomainOrigins: ['https://tenant-a.unlisted-saas.example'] },
-  )
-  assert.deepEqual(fallbackPicked, ['seed-a', 'api-a'])
-
-  // With saved defaultScope (extraSubs fallback path)
-  const fallbackDefaultScope = defaultScopeAssetIds(
-    { scopeRevision: 0, approved: [], candidates },
-    ['https://tenant-a.unlisted-saas.example'],
-    { includeSubdomainOrigins: ['https://tenant-a.unlisted-saas.example'] },
-  )
-  assert.deepEqual(fallbackDefaultScope, ['seed-a', 'api-a'])
-
-  // Badge helper prefers server rankedAssets metadata and agrees on fallback
-  const serverRanking = computeServerScopeRanking(
-    { scopeRevision: 0, approved: [], candidates },
-    { seeds: ['https://tenant-a.unlisted-saas.example'], defaultScope: [] },
-    ['https://tenant-a.unlisted-saas.example'],
-    RANKING_DEPS,
-  )
-  const rankedById = new Map(serverRanking.rankedAssets.map(a => [a.id, a]))
-  const emptyMap = new Map<string, { sameApexAsSeed: boolean; sameApexOutsideAnchor?: boolean }>()
   const seeds = ['https://tenant-a.unlisted-saas.example']
 
-  for (const map of [rankedById, emptyMap]) {
-    assert.equal(isSameApexOutsideAnchor(candidates[0]!, map, seeds), false)
-    assert.equal(isSameApexOutsideAnchor(candidates[1]!, map, seeds), false)
-    assert.equal(isSameApexOutsideAnchor(candidates[2]!, map, seeds), true)
-    assert.equal(isSameApexOutsideAnchor(candidates[3]!, map, seeds), true)
-    assert.equal(isSameApexOutsideAnchor(candidates[4]!, map, seeds), false)
-  }
+  const ranking = computeServerScopeRanking(
+    { scopeRevision: 0, approved: [], candidates },
+    { seeds, defaultScope: [] },
+    seeds,
+    RANKING_DEPS,
+  )
+  assert.deepEqual(ranking.recommendedScopeAssetIds, ['seed-a', 'api-a'])
+  // A saved defaultScope seed still inherits only *.seedhost subdomains.
+  const savedScope = computeServerScopeRanking(
+    { scopeRevision: 0, approved: [], candidates },
+    { seeds, defaultScope: seeds },
+    seeds,
+    RANKING_DEPS,
+  )
+  assert.deepEqual(savedScope.recommendedScopeAssetIds, ['seed-a', 'api-a'])
+
+  // Every candidate carries the server badge flag the consent card renders verbatim.
+  const outsideAnchor = new Map(ranking.rankedAssets.map(a => [a.id, a.sameApexOutsideAnchor]))
+  assert.deepEqual(
+    candidates.map(c => outsideAnchor.get(c.id)),
+    [false, false, true, true, false],
+  )
 
   // The consent scope card renders the compact outside-anchor pill for same-apex sibling hosts
   const consentSrc = readFileSync(CONSENT_CARD_PATH, 'utf8')
@@ -411,19 +352,6 @@ test('approved Inventory hosts and bound persona starting hosts are always pre-s
     RANKING_DEPS,
   )
   assert.deepEqual(revised.recommendedScopeAssetIds, ['seed'])
-
-  // consent.tsx fallback agrees with the server on both default and high-signal selection.
-  const { defaultScopeAssetIds } = loadConsentScopeHelpers()
-  const fallbackDefault = defaultScopeAssetIds(run, ['https://app.dyad-like.example', 'https://academy.dyad-like.example'], { personaOrigins })
-  assert.deepEqual([...fallbackDefault].sort(), [...ranking.recommendedScopeAssetIds].sort())
-  const fallbackHighSignal = defaultScopeAssetIds(run, [], {
-    includeSubdomainOrigins: ['https://app.dyad-like.example'],
-    approvedOrigins: ['https://app.dyad-like.example', 'https://academy.dyad-like.example'],
-    personaOrigins,
-  })
-  for (const id of ['seed', 'academy', 'tasky']) assert.ok(fallbackHighSignal.includes(id), `fallback high-signal keeps ${id}`)
-  assert.equal(fallbackHighSignal.includes('clerk'), false)
-  assert.equal(fallbackHighSignal.includes('api'), false)
 })
 
 test('buildBoundedRunProjection pre-selects a bound persona starting host discovered as a subdomain', t => {
@@ -501,16 +429,11 @@ test('R3-H-8 static regression lint: registrableApex MUST NOT be called in scope
     'computeServerScopeRanking must filter subdomains with matchesAutoAdmitAnchor',
   )
 
+  // The consent model consumes server rankings only; no client-side apex ranking copy.
   const consentSrc = readFileSync(CONSENT_MODEL_PATH, 'utf8')
-  const defaultScopeFnSrc = extractFunctionSource(consentSrc, 'defaultScopeAssetIds')
   assert.equal(
-    /\bregistrableApex\b/.test(defaultScopeFnSrc),
+    /\b(?:registrableApex|rankScopeAssets|wildcardApexes)\b/.test(consentSrc),
     false,
-    'defaultScopeAssetIds in consent.tsx must NOT call registrableApex for auto-selection',
-  )
-  assert.equal(
-    /\bwildcardApexes\b/.test(defaultScopeFnSrc),
-    false,
-    'defaultScopeAssetIds in consent.tsx must NOT widen via wildcardApexes',
+    'consent-scope-model.ts must NOT re-derive scope ranking client-side',
   )
 })

@@ -10,12 +10,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { removeModelProfileRow, seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
-import { assertLayoutGates } from './_gates.ts'
+import { assertLayoutGates, settleUi } from './_gates.ts'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -453,7 +452,7 @@ async function applyAppearance(page: Page, appearance: Appearance): Promise<void
 /** Press the modal backdrop well outside the popup (top-left corner, above the top-anchored dialog). */
 async function pressBackdrop(page: Page): Promise<void> {
   await page.mouse.click(6, 6)
-  await delay(250)
+  await settleUi(page) // a dismissal would be mid exit-transition here; wait it out before asserting
 }
 
 interface ContrastProbe {
@@ -654,7 +653,9 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await dialog.getByRole('button', { name: /Sign in with browser/ }).click()
     const addressBar = dialog.getByRole('textbox', { name: 'Browser address bar' })
     await addressBar.waitFor({ state: 'visible', timeout: 20_000 })
-    await delay(400) // Allow 200ms expansion transition + initial CDP frames to settle
+    // Latch on the first streamed CDP frame (the connecting overlay unmounts) and the expansion transition.
+    await dialog.getByText('Connecting to live sign-in browser…').waitFor({ state: 'detached', timeout: 20_000 })
+    await settleUi(page)
 
     const browserGeo = await page.evaluate(() => {
       const dlg = document.querySelector('[role="dialog"]') as HTMLElement | null
@@ -680,7 +681,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
 
     // A stray press on the thin backdrop strip must never kill the live sign-in session.
     await page.mouse.click(4, Math.round(browserGeo.vp.height / 2))
-    await delay(250)
+    await settleUi(page)
     assert.equal(
       await page.locator('[role="dialog"][data-capture-active="true"]').count(),
       1,
@@ -691,23 +692,32 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await addressBar.click()
     await page.keyboard.press('Control+A')
     await page.keyboard.press('Backspace')
-    await delay(700)
+    await settleUi(page)
     assert.equal(await addressBar.inputValue(), '', 'Cleared address bar must not revert to original URL across SSE ticks')
 
     const customTargetUrl = `${targetServer.origin}/signin-step`
     await addressBar.type(customTargetUrl, { delay: 10 })
-    await delay(500)
+    await settleUi(page)
     assert.equal(await addressBar.inputValue(), customTargetUrl, 'Typed URL must not revert while user is editing address bar')
 
     await page.keyboard.press('Enter')
-    await delay(800)
+    // Latch: the navigated URL streamed back from the remote browser (history grows → Back enables).
+    await page.waitForFunction(
+      () => {
+        const back = document.querySelector('[role="dialog"] button[aria-label="Back"]') as HTMLButtonElement | null
+        return Boolean(back && !back.disabled)
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    await settleUi(page)
     assert.equal(await addressBar.inputValue(), customTargetUrl, 'Address bar should reflect navigated URL after Enter')
     assert.equal(await dialog.getByRole('button', { name: 'Back', exact: true }).isDisabled(), false, 'Back button should enable after navigating to a second URL')
 
     // Cancel live browser and confirm dialog returns cleanly to compact Add test account form (Step 3).
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.getByRole('heading', { name: 'Add test account' }).waitFor({ state: 'visible', timeout: 5_000 })
-    await delay(250)
+    await settleUi(page)
 
     // 3. Back to Step 2 -> Selecting Header / Cookie / cURL -> Step 3 -> Custom request header reveals Header name immediately outside Disclosure.
     await dialog.getByRole('button', { name: /Back/ }).click()
@@ -876,7 +886,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
           `${tag}: warning status text contrast ${pausedContrast?.ratio.toFixed(2)} < 4.5`,
         )
         await qaPage.hover('#qa-plain-button')
-        await delay(300)
+        await settleUi(qaPage) // hover background transition runs to completion
         const hoverProbe = await qaPage.evaluate(() => {
           const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
           const root = getComputedStyle(document.documentElement)

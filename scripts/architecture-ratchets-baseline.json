@@ -19,8 +19,7 @@
     "src/server/runtime/llm/retry-backoff.ts": 1,
     "src/server/runtime/llm/token-telemetry.ts": 1,
     "src/server/runtime/sandbox/run-container-pool.ts": 1,
-    "src/server/verify/replay/live-kis-sink.ts": 1,
-    "src/server/verify/script/verify-support.ts": 1
+    "src/server/verify/replay/live-kis-sink.ts": 1
   },
   "optionalDeps": {
     "RunGraph": 0,
@@ -70,10 +69,7 @@
     "src/server/runtime/sandbox/worker-backend.ts": 22,
     "src/server/runtime/tools/ptc-rpc.ts": 1,
     "src/server/storage/oob-relay.ts": 2,
-    "src/server/storage/storage-maintenance.ts": 1,
-    "src/server/surface-engine.ts": 1,
-    "src/server/verify/script/agent-script-proof.ts": 1,
-    "src/server/verify/script/verify-runner.ts": 1
+    "src/server/storage/storage-maintenance.ts": 1
   },
   "envDefaults": {
     "src/server/app/update-check.ts": 1,
@@ -95,7 +91,6 @@
     "src/server/runtime/sandbox/untrusted-compute-pool.ts": 1,
     "src/server/runtime/sandbox/worker-backend.ts": 10,
     "src/server/storage/oob-relay.ts": 1,
-    "src/server/storage/storage-maintenance.ts": 1,
-    "src/server/verify/script/agent-script-proof.ts": 1
+    "src/server/storage/storage-maintenance.ts": 1
   }
 }

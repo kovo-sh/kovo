@@ -1,15 +1,11 @@
 /** Option 4: interactive browser login capture endpoints `/_kovo/auth-capture/*` (split from `scripts/serve.ts`). */
 import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../src/domain.ts'
-import {
-  updateBrowserSessionPersonaMeta,
-  wwwSiblingOrigin,
-} from '../../src/server/boundary/auth/browser-session-auth.ts'
+import { wwwSiblingOrigin } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   CaptureKeyInput,
   CaptureMouseInput,
 } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../../src/server/qa-anomalies.ts'
-import { store } from '../../src/server/store.ts'
 import {
   readBoundedJsonBody,
   reject,
@@ -140,57 +136,6 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to start browser login capture.'
     return sendJson(res, 400, { error: message })
-  }
-}
-
-/** `POST /_kovo/auth-capture/persona-config`. */
-export async function handleAuthCapturePersonaConfigRequest(ctx: ServeRouteContext): Promise<void> {
-  const { req, res, method, origin, storeHandle } = ctx
-  if (method !== 'POST') return reject(res, 405, 'Method not allowed.')
-  if (req.headers.origin !== origin) return reject(res, 403, 'Unexpected origin.')
-  let body: Record<string, unknown>
-  try {
-    body = await readBoundedJsonBody(req)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Invalid JSON body.'
-    return sendJson(res, msg.includes('too large') ? 413 : 400, { error: msg })
-  }
-  const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
-  const personaId = typeof body.personaId === 'string' ? body.personaId.trim() : ''
-  if (!projectId || !personaId) {
-    return sendJson(res, 400, { error: 'projectId and personaId are required.' })
-  }
-  const verifyOrigin =
-    body.verifyOrigin === null
-      ? null
-      : typeof body.verifyOrigin === 'string'
-        ? body.verifyOrigin.trim()
-        : undefined
-  const verifyPath =
-    body.verifyPath === null
-      ? null
-      : typeof body.verifyPath === 'string'
-        ? body.verifyPath.trim()
-        : undefined
-  const idpOrigins =
-    body.idpOrigins === null
-      ? null
-      : Array.isArray(body.idpOrigins)
-        ? body.idpOrigins.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-        : undefined
-  try {
-    const db = storeHandle ?? store()
-    updateBrowserSessionPersonaMeta(db, {
-      projectId,
-      personaId,
-      ...(verifyOrigin !== undefined ? { verifyOrigin } : {}),
-      ...(verifyPath !== undefined ? { verifyPath } : {}),
-      ...(idpOrigins !== undefined ? { idpOrigins } : {}),
-    })
-    return sendJson(res, 200, { ok: true })
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to update browser session metadata.'
-    return sendJson(res, /not found/i.test(msg) ? 404 : 400, { error: msg })
   }
 }
 

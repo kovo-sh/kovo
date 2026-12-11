@@ -189,9 +189,16 @@ export interface TranscriptOriginExchange {
   readonly mintedIds?: readonly string[] | null
 }
 
-/** Shared utility routes (root, health/status/metrics, shared auth/session, well-known/static trees). */
-const SHARED_UTILITY_ROUTE_RE =
-  /^(?:\/(?:api|v\d+)(?:\/v\d+)?)?\/?(?:(?:login|logout|me|token|session|oauth(?:\/[^/]*)?|auth(?:\/[^/]*)?|health[a-z]*|readyz|livez|ping|status|metrics|version|favicon\.ico|robots\.txt|sitemap\.xml|\.well-known(?:\/.*)?|static(?:\/.*)?|assets(?:\/.*)?|public(?:\/.*)?))?\/?$/i
+/**
+ * The single shared utility route vocabulary, by segment shape. Leaves are complete endpoint tokens; auth heads
+ * take at most one child; tree heads take any subtree. Every word is declared exactly once.
+ */
+const SHARED_SESSION_LEAF_RE = /^(?:login|logout|me|token|session)$/i
+const SHARED_SERVICE_LEAF_RE = /^(?:health[a-z]*|readyz|livez|ping|status|metrics|version|favicon\.ico|robots\.txt|sitemap\.xml)$/i
+const isSharedUtilityLeaf = (seg: string): boolean => SHARED_SESSION_LEAF_RE.test(seg) || SHARED_SERVICE_LEAF_RE.test(seg)
+const SHARED_AUTH_HEAD_RE = /^(?:oauth|auth)$/i
+const SHARED_TREE_HEAD_RE = /^(?:\.well-known|static|assets|public)$/i
+const MOUNT_VERSION_SEGMENT_RE = /^v\d+$/i
 const STATIC_ASSET_RE = /\.(?:js|mjs|css|map|png|jpe?g|gif|svg|ico|woff2?|ttf|txt|html?)$/i
 const STRUCTURED_MEDIA_RE = /(?:^|[/+])(?:json|xml)(?:$|[;\s])/i
 /** Minimum structured body size that is not a trivial `{}` / `[]` / `{"ok":true}` constant. */
@@ -201,15 +208,36 @@ function exchangePath(pathAndQuery: string): string {
   return pathAndQuery.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '').split('#', 1)[0]!.trim()
 }
 
+/** Path segments after the optional `/api` / `/vN` (+ `/vN`) mount; scheme/host, query, fragment, `//` ignored. */
+function utilityRouteSegments(pathAndQuery: string): string[] {
+  const segs = exchangePath(pathAndQuery).split('?', 1)[0]!.split('/').filter(Boolean)
+  if (segs[0]?.toLowerCase() === 'api' || MOUNT_VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
+  if (MOUNT_VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
+  return segs
+}
+
 /**
- * The single shared auth/utility route predicate for dedup: root, health/status/metrics, shared login/session/token
- * /oauth/auth routes, and well-known/static trees. Such a route never witnesses a transparent-proxy alias and never
- * makes a shared root violation by itself (`isGenericSharedAuthOrUtilityEndpoint`). Scheme/host, query, fragment,
- * and duplicate slashes are ignored.
+ * Exact shared utility endpoint: root, a vocabulary leaf, a bare auth/tree head, or an auth head + leaf
+ * (`/oauth/token`). EVERY segment is a declared vocabulary token, so no wildcard-consumed segment can name an
+ * application data route. Root / chain dedup (`isGenericSharedAuthOrUtilityEndpoint`) reads this layer only:
+ * an open subtree (`/public/invoices`, `/auth/invites`, `/oauth/authorize`) stays a distinct dedup key.
+ */
+export function isSharedUtilityEndpoint(pathAndQuery: string): boolean {
+  const [head, step, ...rest] = utilityRouteSegments(pathAndQuery)
+  if (head === undefined) return true
+  if (rest.length > 0) return false
+  if (step === undefined) return isSharedUtilityLeaf(head) || SHARED_AUTH_HEAD_RE.test(head) || SHARED_TREE_HEAD_RE.test(head)
+  return SHARED_AUTH_HEAD_RE.test(head) && isSharedUtilityLeaf(step)
+}
+
+/**
+ * Shared utility route for transparent-proxy aliasing: any exact endpoint plus the open shared subtrees (one child
+ * under an auth head, any depth under a tree head). Such a route never witnesses a transparent-proxy alias.
  */
 export function isSharedUtilityRoute(pathAndQuery: string): boolean {
-  const path = exchangePath(pathAndQuery).split('?', 1)[0]!.replace(/\/{2,}/g, '/')
-  return !path || SHARED_UTILITY_ROUTE_RE.test(path)
+  if (isSharedUtilityEndpoint(pathAndQuery)) return true
+  const [head, , ...rest] = utilityRouteSegments(pathAndQuery)
+  return SHARED_TREE_HEAD_RE.test(head ?? '') || (SHARED_AUTH_HEAD_RE.test(head ?? '') && rest.length === 0)
 }
 
 function isAliasUtilityRoute(pathAndQuery: string): boolean {

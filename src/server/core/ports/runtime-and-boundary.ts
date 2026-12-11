@@ -5,22 +5,15 @@
  * or the verify layer (`verify/rpc/verify-rpc.ts`) — Council 15 Phase 2B.
  *
  * These are the container-side file names / env vars the worker SDK reads to reach the host
- * verify RPC socket. The kernel still declares the same literals for its own RPC server;
- * `tests/dag-boundary-and-runtime.test.ts` pins both sides byte-for-byte so they cannot drift
- * until a kernel-lane change re-exports these bindings from here (kernel may import `core`).
+ * verify RPC socket. The single definition lives in the kernel-manifest member
+ * `core/ports/kernel-host-ports.ts`, which the kernel RPC server (`verify-claims.ts`) re-exports too.
  */
-
-/** Container mount point of the per-session verify RPC directory. */
-export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
-/** Unix socket file name inside the verify RPC directory. */
-export const VERIFY_RPC_SOCKET_NAME = 'verify.sock'
-/** Bearer token file name inside the verify RPC directory. */
-export const VERIFY_RPC_TOKEN_NAME = 'token'
-/** Verification context file name inside the verify RPC directory. */
-export const VERIFY_RPC_CONTEXT_NAME = 'context.json'
-/** Env var naming the container-side verify RPC socket path. */
-export const VERIFY_RPC_SOCKET_ENV = 'KOVO_RPC_SOCKET'
-/** Env var naming the container-side verify RPC token file. */
-export const VERIFY_RPC_TOKEN_ENV = 'KOVO_RPC_TOKEN_FILE'
-/** Env var naming the container-side verify RPC context file. */
-export const VERIFY_RPC_CONTEXT_ENV = 'KOVO_RPC_CONTEXT_FILE'
+export {
+  VERIFY_RPC_CONTAINER_DIR,
+  VERIFY_RPC_CONTEXT_ENV,
+  VERIFY_RPC_CONTEXT_NAME,
+  VERIFY_RPC_SOCKET_ENV,
+  VERIFY_RPC_SOCKET_NAME,
+  VERIFY_RPC_TOKEN_ENV,
+  VERIFY_RPC_TOKEN_NAME,
+} from './kernel-host-ports.ts'

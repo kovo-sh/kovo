@@ -1,5 +1,5 @@
 /**
- * `<10s` hermetic 2-engine loopback bake-off smoke (FAST-BAKEOFF-UPGRADES #1, Rung 1): ONE real-process
+ * `<10s`-of-CPU hermetic 2-engine loopback bake-off smoke (FAST-BAKEOFF-UPGRADES #1, Rung 1): ONE real-process
  * `node scripts/arena-race.ts` (never stubbed, never `--dry-run`) races the registered swarm arms
  * `coding-swarm-coordinator` and `coding-swarm-solo` against a vulnerable loopback multi-tenant Next.js-style
  * app and its clean twin (`tests/helpers/arena-bakeoff-loopback.ts`), then reads every engine's cell through the
@@ -33,6 +33,12 @@ import {
   type ArenaRun,
   type LoopbackTarget,
 } from './helpers/arena-bakeoff-loopback.ts'
+import {
+  checkShardBudget,
+  measureShardCost,
+  SUITE_HOOK_HANG_GUARD_MS,
+  type ShardCost,
+} from './helpers/quirk-kit/matrix-runner.ts'
 
 type Rec = Record<string, any>
 const collect = (await import(
@@ -42,7 +48,12 @@ const collect = (await import(
 const ENGINES = ['coding-swarm-coordinator', 'coding-swarm-solo']
 const VULN = 'bake-vuln'
 const TWIN = 'bake-clean'
-const WALL_BUDGET_MS = 10_000
+/**
+ * CPU-time budget (user + system of this process plus the reaped `arena-race` process tree) for the whole race. CPU, not
+ * wall clock: a saturated merge-gate host stretched wall time to 12-26s with no regression. Hangs are caught by the
+ * `before()` hang guard, never by this budget.
+ */
+const CPU_BUDGET_MS = 10_000
 
 const roots: string[] = []
 const servers: Server[] = []
@@ -69,10 +80,22 @@ let twin: LoopbackTarget
 let run: ArenaRun
 let doc: CellDoc
 let outDir: string
-let wallMs: number
+let cost: ShardCost
 
-before(async () => {
-  const started = Date.now()
+before(
+  async () => {
+    ;({ cost } = await measureShardCost(runBakeoff))
+    const out = join(outDir, 'cell.json')
+    assert.ok(
+      existsSync(out),
+      `no cell JSON (exit=${run.code} signal=${run.signal})\n${run.stderr}`,
+    )
+    doc = JSON.parse(readFileSync(out, 'utf8')) as CellDoc
+  },
+  { timeout: SUITE_HOOK_HANG_GUARD_MS },
+)
+
+async function runBakeoff(): Promise<void> {
   vuln = await startLoopbackTarget(true, servers)
   twin = await startLoopbackTarget(false, servers)
   // Each cell gets its own checkout (`--repo-dirs`: a twin never shares an app's realpath), but both read as
@@ -112,11 +135,7 @@ before(async () => {
     { KOVO_CELL_TICK_SEC: '1', KOVO_TMPDIR: tempDir('kovo-bakeoff-tmp-', roots) },
     children,
   )
-  wallMs = Date.now() - started
-  const out = join(outDir, 'cell.json')
-  assert.ok(existsSync(out), `no cell JSON (exit=${run.code} signal=${run.signal})\n${run.stderr}`)
-  doc = JSON.parse(readFileSync(out, 'utf8')) as CellDoc
-})
+}
 
 const cell = (engine: string, target: string): Rec => {
   const hit = doc.results.find(r => r.engineId === engine && r.target === target)
@@ -135,8 +154,10 @@ function runtimeCounters(engine: string, target: string): Record<string, number>
 }
 
 describe('arena-race 2-engine loopback bake-off smoke (real process, $0, --no-llm floor)', () => {
-  it(`finishes the whole 2-engine x (vuln + clean twin) race in < ${WALL_BUDGET_MS}ms`, () => {
-    assert.ok(wallMs < WALL_BUDGET_MS, `bake-off wall ${wallMs}ms`)
+  it(`finishes the whole 2-engine x (vuln + clean twin) race inside ${CPU_BUDGET_MS}ms of CPU`, t => {
+    const budget = checkShardBudget(cost, CPU_BUDGET_MS)
+    t.diagnostic(`bake-off ${budget.message}`)
+    assert.ok(budget.ok, `bake-off ${budget.message}`)
   })
 
   it('2/2 engines flush a complete cell.json: 4 cells, 0 cell errors, structured exit (never a crash)', () => {

@@ -21,7 +21,6 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { computeArtifactDigest, formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import { makeStore } from './v4-tier-helpers.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
@@ -75,23 +74,21 @@ describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
     assert.equal(ledgerA.db, storage.client, 'CapabilityLedger must bind directly to Store DatabaseSync handle')
     assert.equal(ledgerB.db, storage.client)
 
-    const capId = formatDerivedCapabilityHandle('w1', 'session_a')
-    ledgerA.addCapability({
-      capId,
-      kind: 'identity_session',
-      provenance: 'attacker_seed',
-      tenantScope: 'org_a',
-      actorPersona: 'member_a',
-      serviceOrigin: ORIGIN_APP,
-      surface: 'http',
-      artifactDigest: computeArtifactDigest('seed-session-a'),
-      artifactSummary: 'Attacker baseline session on app origin',
-    })
-    assert.equal(ledgerA.listCapabilities().length, 1)
-    assert.equal(ledgerB.listCapabilities().length, 0, 'run-scoped ledgers must stay isolated by runId')
+    const negative = {
+      preconditionCapIds: ['cap:hop_w1:session_a'],
+      targetSurfaceKey: `${ORIGIN_APP}|http|/api/export`,
+      hypothesisClass: 'cross_tenant_read',
+      falsifiedByExchangeIds: ['ex-w1'],
+      reason: 'control_blocked_cleanly' as const,
+    }
+    ledgerA.recordNegativeEdge(negative)
+    assert.equal(ledgerA.listNegativeEdges().length, 1)
+    assert.equal(ledgerB.listNegativeEdges().length, 0, 'run-scoped ledgers must stay isolated by runId')
 
     // Closing a run-scoped ledger view must NOT close Store's shared connection.
     ledgerA.close()
-    assert.equal(storage.capabilityLedger('run-wire-a').getCapability(capId)?.capId, capId)
+    const reopened = storage.capabilityLedger('run-wire-a')
+    const { preconditionCapIds, targetSurfaceKey, hypothesisClass } = negative
+    assert.equal(reopened.getNegativeEdge(preconditionCapIds, targetSurfaceKey, hypothesisClass)?.attemptCount, 1)
   })
 })

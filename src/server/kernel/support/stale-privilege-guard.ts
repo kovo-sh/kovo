@@ -25,6 +25,7 @@
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-graph/predicates.ts'
 import { normalizeGuardPath } from '../../v8-oracle-families.ts'
@@ -68,13 +69,8 @@ export interface StalePrivilegeGuardParams<T extends StalePrivilegeEntry> {
 
 const STALE_PRIVILEGE_CLASS_RE =
   /^(?:stale_privilege_use|temporal_revocation|session_revocation|session_fixation)$/
-const OWN_SCOPE_CLASS_RE =
-  /^(?:stale_privilege_use|temporal_revocation|session_revocation|session_fixation)$/
 const ANON_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest|public|none|null)$/i
 const SYNTH_CREDENTIAL_RE = /kovo-synth-invalid-/i
-const CREDENTIAL_HEADER_RE =
-  /^(?:(?:proxy-)?authorization|cookie|x-api-key|x-auth-token|x-access-token|x-session-token)$/i
-const SESSION_COOKIE_NAME_RE = /sess|sid|auth|token|jwt|login|remember|identity/i
 const REDACTED_VALUE_RE = /^(?:bearer\s+|basic\s+)?(?:<[^>]*>|\[[^\]]*\]|\*+|redacted|scrubbed)$/i
 const REVOCATION_SEG_RE =
   /^(?:revoke|revocation|revoked|logout|log_out|log-out|signout|sign_out|sign-out|logoff|invalidate|terminate|deactivate|disable|suspend|demote|downgrade|expire)$/i
@@ -151,7 +147,10 @@ function usesMutatedCredential(e: StalePrivilegeEntry): boolean {
 
 function hasCredentialHeader(e: StalePrivilegeEntry): boolean {
   return Object.entries(e.step.requestHeaders ?? {}).some(
-    ([k, v]) => CREDENTIAL_HEADER_RE.test(k.trim()) && typeof v === 'string' && v.trim().length > 0,
+    ([k, v]) =>
+      CREDENTIAL_HEADERS.has(k.trim().toLowerCase()) &&
+      typeof v === 'string' &&
+      v.trim().length > 0,
   )
 }
 
@@ -169,8 +168,10 @@ function isAuthenticated(e: StalePrivilegeEntry): boolean {
 }
 
 function splitQuery(raw: string): { path: string; params: Array<[string, string]> } {
-  const [path = '', rest = ''] = raw.split('?', 2),
-    query = rest.split('#', 1)[0] ?? ''
+  const [noFrag = ''] = raw.split('#', 1),
+    q = noFrag.indexOf('?'),
+    path = q < 0 ? noFrag : noFrag.slice(0, q),
+    query = q < 0 ? '' : noFrag.slice(q + 1)
   return {
     path: normalizeGuardPath(path),
     params: query ? [...new URLSearchParams(query).entries()] : [],
@@ -225,13 +226,23 @@ interface CredentialComponent {
   readonly key: string
   readonly token: string
 }
-/** Host-observed wire credential components (auth headers, session cookies, consumed capabilities); redacted values are unobservable. */
+/**
+ * Host-observed wire credential components: canonical credential headers plus the custody header names the broker
+ * attested on the exchange's `WireCredentialProvenance`, every transmitted cookie (no cookie-name vocabulary: an
+ * unrecognised session cookie stays a credential, fail-closed), and consumed capabilities. Redacted values are unobservable.
+ */
 function credentialComponents(e: StalePrivilegeEntry): CredentialComponent[] {
-  const out: CredentialComponent[] = []
+  const out: CredentialComponent[] = [],
+    wp = e.wireCredentialProvenance,
+    attested = new Set(
+      [...(wp?.vaultHeaderNames ?? []), ...(wp?.callerAuthHeaderNames ?? [])].map(h =>
+        h.trim().toLowerCase(),
+      ),
+    )
   for (const [rawKey, rawVal] of Object.entries(e.step.requestHeaders ?? {})) {
     const k = rawKey.trim().toLowerCase(),
       v = typeof rawVal === 'string' ? rawVal.trim() : ''
-    if (!CREDENTIAL_HEADER_RE.test(k) || !v || REDACTED_VALUE_RE.test(v)) continue
+    if (!(CREDENTIAL_HEADERS.has(k) || attested.has(k)) || !v || REDACTED_VALUE_RE.test(v)) continue
     if (k !== 'cookie') {
       out.push({ key: `${k}:${v}`, token: v.replace(/^(?:bearer|basic|token)\s+/i, '') })
       continue
@@ -239,7 +250,7 @@ function credentialComponents(e: StalePrivilegeEntry): CredentialComponent[] {
     for (const pair of v.split(';')) {
       const [name = '', ...val] = pair.split('='),
         value = val.join('=').trim()
-      if (SESSION_COOKIE_NAME_RE.test(name) && value && !REDACTED_VALUE_RE.test(value))
+      if (name.trim() && value && !REDACTED_VALUE_RE.test(value))
         out.push({ key: `cookie:${name.trim()}=${value}`, token: value })
     }
   }
@@ -393,7 +404,6 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
   }
 
   // Rule C (+ Rule D): own-scope stale-privilege claims need a verified revocation boundary or a verified privilege-tier elevation.
-  if (!OWN_SCOPE_CLASS_RE.test(p.normCls) && !temporalFam) return null
   if (p.hasForeignTenantData || p.foreignPersistedMutation) return null
   const independentRb = Boolean(
     p.postMutationReadbackId &&
@@ -406,18 +416,41 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
   const primArt = prim ? credentialArtifact(prim) : null,
     secArt = sec ? credentialArtifact(sec) : null,
     baseArt = base ? credentialArtifact(base) : null
+  // A revocation presented with a wire credential the denied primary holds but the accepted secondary lacks is scoped to
+  // the primary's session (e.g. logout of session B): B's denial never proves a different session A was revoked.
+  const wireKeys = (e: T | undefined): Set<string> =>
+      new Set(
+        e ? credentialComponents(e).flatMap(c => (c.key.startsWith('cap:') ? [] : [c.key])) : [],
+      ),
+    secW = wireKeys(sec),
+    revW = wireKeys(rev),
+    revScopedToPrim = [...wireKeys(prim)].some(k => !secW.has(k) && revW.has(k))
+  // The baseline-generation alternative is the oracle's same-operation stale-generation split only: cross-surface, the accepted
+  // artifact must be the one denied (revoking API key K never makes a different, never-revoked session S stale).
+  const splitOp = Boolean(
+    prim &&
+    sec &&
+    prim.step.method.toUpperCase() === sec.step.method.toUpperCase() &&
+    splitQuery(pathOf(prim)).path === splitQuery(pathOf(sec)).path,
+  )
   const secReplaysRevoked =
-    !secArt || secArt === primArt || secArt === baseArt || (!primArt && !baseArt)
+    !revScopedToPrim &&
+    (!secArt || secArt === primArt || (splitOp && secArt === baseArt) || (!primArt && !baseArt))
+  // The revocation must target the replayed principal: self-service (issued by that principal), or bound to its
+  // entity / consumed capability. A revocation-shaped path alone never binds someone else's revocation to this credential.
   const revKey = rev?.entityId?.trim() ?? '',
+    replayCaps = new Set([term, prim, sec].flatMap(e => e?.consumedCapabilities ?? [])),
     revBound = Boolean(
       rev &&
-      (isRevocationShaped(rev) ||
-        (!isGrantShaped(rev) &&
-          Boolean(revKey) &&
+      !isGrantShaped(rev) &&
+      ((isRevocationShaped(rev) &&
+        ([prim, sec].some(e => e && p.sameCred(rev, e)) ||
+          (rev.consumedCapabilities ?? []).some(c => replayCaps.has(c)))) ||
+        (Boolean(revKey) &&
           (revKey === actorOf(term) ||
             revKey === prim?.entityId?.trim() ||
             revKey === sec?.entityId?.trim() ||
-            (term.consumedCapabilities ?? []).includes(revKey)))),
+            replayCaps.has(revKey)))),
     )
   const revocationProof =
     p.temporalOracleConfirmed &&

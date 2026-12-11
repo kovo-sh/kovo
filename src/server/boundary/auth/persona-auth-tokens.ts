@@ -1,16 +1,15 @@
 /**
  * Persona-auth credential primitives shared by every login strategy: JWT / TOTP / bearer-token decoding,
- * and credential-response hygiene (CAPTCHA/MFA abort guard, unexpected-redirect refusal, secret-safe error text).
+ * and credential-response hygiene (CAPTCHA abort copy, unexpected-redirect refusal, secret-safe error text).
  */
 
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { createHmac } from 'node:crypto'
 import { redact } from '../../redact.ts'
 
+/** Challenge-provider endpoints (request / frame URLs only — response bodies are classified by typed envelopes). */
 export const CAPTCHA_PATTERN =
-  /challenges\.cloudflare\.com|cf-turnstile|turnstile|captcha_invalid|captcha_missing|captcha_failed|captcha_required|recaptcha|hcaptcha|arkoselabs|funcaptcha|bot_detected|anti[_-]?bot|verify you are human|complete the captcha/i
-const MFA_PATTERN =
-  /needs_second_factor|second_factor|mfa_required|two_factor|totp_required|multi[- ]?factor/i
+  /challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha|arkoselabs|funcaptcha/i
 
 export function captchaAbortMessage(target: string): string {
   return `Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on ${target}. Kovo never bypasses CAPTCHA or anti-bot challenges — use a Session Cookie / Bearer persona or disable CAPTCHA for dedicated test accounts.`
@@ -57,25 +56,6 @@ export function sanitizeErrorText(text: string, secrets: readonly string[]): str
     .filter(s => s.length >= 4)
     .map(value => ({ value, placeholder: '[redacted]' }))
   return redact(text, named).slice(0, 320)
-}
-
-const BENIGN_MFA_SCHEMA_FIELD_RE =
-  /"[a-z0-9_]*(?:second_factor|two_factor|mfa)[a-z0-9_]*"\s*:\s*(?:false|null|\[\s*\])/gi
-
-/** `mfaAbortMessage` renders the operator-facing MFA copy owned by the `persona-auth.ts` facade. */
-export function checkResponseForCaptchaOrMfa(
-  text: string,
-  target: string,
-  email: string,
-  mfaAbortMessage: (email: string) => string,
-): void {
-  if (CAPTCHA_PATTERN.test(text)) {
-    throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(target))
-  }
-  const mfaScanText = text.replace(BENIGN_MFA_SCHEMA_FIELD_RE, '')
-  if (MFA_PATTERN.test(mfaScanText)) {
-    throw new PersonaAuthError('MFA_REQUIRED', mfaAbortMessage(email))
-  }
 }
 
 /** RFC 6238 TOTP over HMAC-SHA1 (6 digits / 30 s by default). */

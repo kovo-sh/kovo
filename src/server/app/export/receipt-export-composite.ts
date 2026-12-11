@@ -9,6 +9,7 @@ import type {
   HopReceipt,
 } from '../../composite-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { terminalImpactExchangeIds } from '../../verify/receipt-exchange-ids.ts'
 import {
   compositeRecordDigest,
   scrubBodyPreview,
@@ -218,8 +219,7 @@ export function buildPortableCompositeReceiptRecord(
     return scrubCausalEdgeBinding(edge, verified, secrets, zdr)
   })
 
-  for (const exId of receipt.terminalImpact.preChainControlExchangeIds) citedExchangeIds.add(exId)
-  for (const exId of receipt.terminalImpact.postChainReadbackExchangeIds) citedExchangeIds.add(exId)
+  for (const exId of terminalImpactExchangeIds(receipt.terminalImpact)) citedExchangeIds.add(exId)
   if (receipt.terminalImpact.modeAFailureExchangeId)
     citedExchangeIds.add(receipt.terminalImpact.modeAFailureExchangeId)
 
@@ -285,6 +285,13 @@ export function buildPortableCompositeReceiptRecord(
       claimedImpact: scrubText(receipt.terminalImpact.claimedImpact, secrets, zdr),
       preChainControlExchangeIds: [...receipt.terminalImpact.preChainControlExchangeIds],
       postChainReadbackExchangeIds: [...receipt.terminalImpact.postChainReadbackExchangeIds],
+      ...(receipt.terminalImpact.textExportCorroborationExchangeIds?.length
+        ? {
+            textExportCorroborationExchangeIds: [
+              ...receipt.terminalImpact.textExportCorroborationExchangeIds,
+            ],
+          }
+        : {}),
       modeAFailureExchangeId: receipt.terminalImpact.modeAFailureExchangeId ?? null,
     },
     patchBrokeHopId: effectivePatchBrokeHopId,

@@ -178,6 +178,7 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
       ],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
+        postSourceLead: () => {}, // no durable run board in this harness
         prove: async i => ({
           confirmed: false,
           oracle: i.oracle,

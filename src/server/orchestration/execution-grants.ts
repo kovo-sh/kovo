@@ -69,11 +69,6 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
     return this.wallClock.resolve(run)
   }
 
-  private isOverlappedFloorAssignment(runId: string, assignmentId: string): boolean {
-    const lane = this.agenticLaneJobs.get(runId)
-    return Boolean(lane?.allowThreatModelPhase && lane.assignmentId === assignmentId)
-  }
-
   protected authorize(job: Active): boolean {
     let current: Assignment
     let run: Run
@@ -88,14 +83,9 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
     if (current.phase === 'retest') {
       return [...job.origins].every(origin => this.permitted(run, origin))
     }
-    const phaseAllowed =
-      run.phase === current.phase ||
-      (current.phase === 'investigation' &&
-        run.phase === 'threat_model' &&
-        this.isOverlappedFloorAssignment(run.id, current.id))
     return (
       run.status === 'running' &&
-      phaseAllowed &&
+      run.phase === current.phase &&
       current.goalRevision === run.goalRevision &&
       [...job.origins].every(origin => this.permitted(run, origin))
     )

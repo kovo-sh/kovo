@@ -5,15 +5,19 @@
  * strict-scope / prod-deps / tsc / unwired phases only on shard 1 (fast-test shard k everywhere), and
  * `remote-sharded-gate.mjs` owns the exact-disjoint-cover plan (`planGateShards`) and the fail-closed
  * per-shard verdict/count aggregation (`aggregateGateShards`). This adapter only:
- *   1. leases K = 2..3 online headless pool nodes with >= SHARD_MIN_HEADROOM (`null` => the caller's
- *      single-node gate runs unchanged);
+ *   1. leases K = 2..3 online headless pool nodes with >= pool-headroom SHARD_GATE_MIN_HEADROOM (`null` =>
+ *      the caller's single-node gate runs unchanged; a ledger throw while placing releases what it picked);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
- *      shards only a FULL-scope gate (a narrow / `tests/**`-only scope falls back to one node);
+ *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
+ *      scope runs no fast suites and stays on one node):
+ *      the selected runnable files are LPT-packed by historical gate timings (`gate-shard-balance.mts`) and
+ *      every shard gets its explicit list (`--shard-files`), proven an exact disjoint cover of the selection;
  *   3. ships the merged tip to all K nodes in parallel through `pool-scheduler.mjs remote-gate` (git bundle,
  *      tsc seeds, stamped build/ reuse, and node 1's green tsc buildinfo pull-back/promotion all stay there);
  *   4. fails fast: the first non-zero shard cancels its siblings (process-group SIGTERM, SIGKILL after a
  *      grace), and its exact failing test lines head the unified gate log. A shard exiting 75 (node
- *      unreachable before its gate ran) cancels the rest and falls back to the single-node gate.
+ *      unreachable before its gate ran) cancels the rest and falls back to the single-node gate;
+ *   5. logs one `GATE_TIMING` line (merge-batch harvests the shards' `GATE_FILE_MS` timings from the gate log).
  */
 import { spawn, spawnSync } from 'node:child_process'
 import {
@@ -26,18 +30,16 @@ import {
   rmSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { balanceShards, readGateTimings } from './gate-shard-balance.mts'
+import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { DEFAULT_GATE_CMD } from './merge-batch-landing.mts'
 
 export const SHARD_MIN_NODES = 2
 export const SHARD_MAX_NODES = 3
-/** Operator floor: a shard node keeps >= 20% effective headroom after the merge-gate profile lands. */
-export const SHARD_MIN_HEADROOM = 0.2
 /** Cancelled shards get this long after SIGTERM (remote cleanup traps) before their group is SIGKILLed. */
 export const SHARD_CANCEL_GRACE_MS = 5_000
-/** pool-scheduler remote-gate: ssh / remote repo unreachable before the gate ran (never a gate failure). */
-const REMOTE_UNREACHABLE = 75
 const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: FAILED_PHASES=.*$/gm
 
 export interface ShardNode {
@@ -53,14 +55,25 @@ export interface ShardedGateRequest {
   readonly label: string
   readonly logPath: string
   readonly gateCmd: string
+  /** Gate timings store (`gate-shard-balance.mts`) the shard balancer reads. */
+  readonly timingsPath: string
 }
 export interface Shard {
   readonly node: ShardNode
   readonly spec: string
   readonly logPath: string
+  /** The coordinator-balanced fast-test files this shard runs (`--shard-files`). */
+  readonly files: readonly string[]
 }
 export type ShardPlan =
-  | { readonly kind: 'planned'; readonly files: number; readonly expected: Record<string, number> }
+  | {
+      readonly kind: 'planned'
+      /** Selected fast-test files across all shards / the runnable fast-test inventory. */
+      readonly files: number
+      readonly total: number
+      readonly expected: Record<string, number>
+      readonly lists: Record<string, readonly string[]>
+    }
   | { readonly kind: 'fallback'; readonly reason: string }
   | { readonly kind: 'invalid'; readonly reason: string }
 export interface ShardHandle {
@@ -103,6 +116,10 @@ interface PlacementState {
   readonly inflightByNode: Record<string, unknown>
 }
 interface PoolLibs {
+  /** pool-scheduler remote-gate: ssh / remote repo unreachable before the gate ran (never a gate failure). */
+  REMOTE_UNREACHABLE_EXIT_CODE: number
+  /** pool-headroom: the per-shard-node effective headroom floor. */
+  SHARD_GATE_MIN_HEADROOM: number
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
   loadPoolConfig(): PoolNode[]
   selectNode(nodes: PoolNode[], job: string, inflight: unknown, o: object): object
@@ -125,6 +142,7 @@ interface PoolLibs {
   }):
     | { ok: false; reason: string }
     | { ok: true; all: string[]; shards: string[][]; cover: CoverCheck }
+  verifyExactCover(all: readonly string[], shards: readonly (readonly string[])[]): CoverCheck
   aggregateGateShards(
     results: readonly { shard: string; node: string; exitCode: number; output: string }[],
     o: { expected: Record<string, number> },
@@ -143,29 +161,63 @@ let libs: Promise<PoolLibs> | null = null
 export function poolLibs(): Promise<PoolLibs> {
   libs ??= Promise.all([
     import(sibling('../pool-scheduler.mjs')),
+    import(sibling('./pool-headroom.mjs')),
     import(sibling('./pool-leases.mjs')),
     import(sibling('./merge-gate-placement.mjs')),
     import(sibling('./remote-sharded-gate.mjs')),
-  ]).then(([ps, pl, mgp, rsg]) => ({ ...ps, ...pl, ...mgp, ...rsg }) as PoolLibs)
+  ]).then(([ps, ph, pl, mgp, rsg]) => ({ ...ps, ...ph, ...pl, ...mgp, ...rsg }) as PoolLibs)
   return libs
 }
 
 const say = (m: string) => process.stderr.write(`${m}\n`)
+const errLine = (err: unknown) =>
+  `${(err as Error)?.name ?? 'Error'}: ${String((err as Error)?.message ?? err).split('\n')[0]}`
 
-/** Leased picks of up to `want` distinct online headless nodes (>= SHARD_MIN_HEADROOM), best first. */
-async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
-  const lib = await poolLibs()
+/** Drop one shard lease; a ledger throw (lock busy) is logged, never raised (the lease lapses by TTL). */
+function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: string): void {
+  try {
+    lib.releasePlacementLease(leaseId)
+  } catch (err) {
+    say(
+      `merge-batch: sharded gate lease ${leaseId} release failed (${errLine(err)}); TTL reclaims it`,
+    )
+  }
+}
+
+/**
+ * Leased picks of up to `want` distinct online headless nodes (>= SHARD_GATE_MIN_HEADROOM), best first.
+ * A ledger throw mid-placement releases every lease already picked and returns [] (single-node gate).
+ */
+async function placeHeadlessNodes(lib: PoolLibs, want: number): Promise<ShardNode[]> {
   let nodes: PoolNode[]
   try {
     nodes = (await lib.probePool({ nodes: lib.loadPoolConfig() })).nodes
   } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
-    say(`merge-batch: sharded gate pool probe failed (${(err as Error)?.name ?? 'Error'}: ${msg})`)
+    say(`merge-batch: sharded gate pool probe failed (${errLine(err)})`)
     return []
   }
   const headless = nodes.filter(n => n?.online && !n.local && !n.interactive)
   const prof = lib.JOB_PROFILES['merge-gate']
   const picked: ShardNode[] = []
+  try {
+    placeInto(lib, headless, prof, want, picked)
+  } catch (err) {
+    say(
+      `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
+    )
+    for (const p of picked) releaseLease(lib, p.leaseId)
+    return []
+  }
+  return picked
+}
+
+function placeInto(
+  lib: PoolLibs,
+  headless: readonly PoolNode[],
+  prof: { cores: number; ramGb: number; containers: number },
+  want: number,
+  picked: ShardNode[],
+): void {
   while (picked.length < want) {
     const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
@@ -181,7 +233,7 @@ async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
           ),
           'merge-gate',
           inflightByNode,
-          { minHeadroom: SHARD_MIN_HEADROOM, lastPlacedAt },
+          { minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, lastPlacedAt },
         ),
       lease: () => ({
         jobKind: 'merge-gate',
@@ -197,12 +249,11 @@ async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
     if (d.action !== 'place' || !d.host || taken.has(d.node)) {
-      if (d.leaseId) lib.releasePlacementLease(d.leaseId)
+      if (d.leaseId) releaseLease(lib, d.leaseId)
       break
     }
     picked.push({ name: d.node, host: d.host, leaseId: d.leaseId })
   }
-  return picked
 }
 
 function git(repo: string, args: string[]): { ok: boolean; err: string } {
@@ -234,35 +285,62 @@ async function planInTipWorktree(req: ShardedGateRequest, total: number): Promis
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     })
-    let mode: unknown
+    let scope: { mode?: unknown; fastTestMode?: unknown; scopedTestFiles?: unknown }
     try {
-      mode = (JSON.parse(p.stdout) as { mode?: unknown }).mode
+      scope = JSON.parse(p.stdout) as typeof scope
     } catch (err) {
       return { kind: 'fallback', reason: `gate plan unreadable (${(err as Error).message})` }
     }
-    if (mode !== 'full')
-      return { kind: 'fallback', reason: `gate scope '${String(mode)}' is not full` }
-    const plan = lib.planGateShards({ root: wt, total, env })
-    if (!plan.ok) return { kind: 'fallback', reason: plan.reason }
-    const c = plan.cover
-    if (!c.ok || plan.shards.length !== total) {
+    // Any lane whose fast suites run (full, or a scoped graph / scripts selection) shards; a skip lane cannot.
+    const scopedList = scope.fastTestMode === 'scoped' && Array.isArray(scope.scopedTestFiles)
+    if (scope.fastTestMode !== 'full' && !scopedList)
+      return {
+        kind: 'fallback',
+        reason: `gate scope '${String(scope.mode)}' runs no shardable fast suites`,
+      }
+    // Runnable inventory (quarantine/tier exclusions applied, validated); the selection is a subset of it.
+    const inv = lib.planGateShards({ root: wt, total: 1, env })
+    if (!inv.ok) return { kind: 'fallback', reason: inv.reason }
+    const scoped = new Set(scopedList ? (scope.scopedTestFiles as unknown[]).map(String) : inv.all)
+    const selection = inv.all.filter(f => scoped.has(f))
+    if (selection.length < total)
+      return {
+        kind: 'fallback',
+        reason: `${selection.length} selected fast-test file(s) < ${total} shards`,
+      }
+    let lists: string[][]
+    try {
+      lists = (await balanceShards(selection, total, readGateTimings(req.timingsPath))).map(
+        s => s.files,
+      )
+    } catch (err) {
+      return { kind: 'invalid', reason: `shard balancing failed: ${(err as Error).message}` }
+    }
+    const c = lib.verifyExactCover(selection, lists)
+    if (!c.ok || lists.length !== total) {
       const why = `missing=${c.missing.length}, duplicated=${c.duplicated.length}`
       return {
         kind: 'invalid',
         reason: `shard plan is not an exact disjoint cover (${why}, extraneous=${c.extraneous.length})`,
       }
     }
-    const expected = Object.fromEntries(plan.shards.map((f, i) => [`${i + 1}/${total}`, f.length]))
-    return { kind: 'planned', files: plan.all.length, expected }
+    const spec = (i: number) => `${i + 1}/${total}`
+    return {
+      kind: 'planned',
+      files: selection.length,
+      total: inv.all.length,
+      expected: Object.fromEntries(lists.map((f, i) => [spec(i), f.length])),
+      lists: Object.fromEntries(lists.map((f, i) => [spec(i), f])),
+    }
   } finally {
     git(req.repo, ['worktree', 'remove', '--force', wt])
     rmSync(wt, { recursive: true, force: true })
   }
 }
 
-/** The per-shard gate command: worker-gate's own `--shard k/K` contract (static/tsc/unwired on k=1 only). */
-export function shardGateCmd(gateCmd: string, spec: string): string {
-  return `KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 ${gateCmd} --shard ${spec}`
+/** The per-shard gate command: worker-gate's `--shard k/K` contract (static/tsc/unwired on k=1 only) + its files. */
+export function shardGateCmd(gateCmd: string, spec: string, files: readonly string[]): string {
+  return `KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0 ${gateCmd} --shard ${spec} --shard-files ${files.join(',')}`
 }
 
 /** argv for one shard: `pool-scheduler.mjs remote-gate` (bundle ship, tsc seeds, build/ reuse, seed pull-back). */
@@ -286,7 +364,7 @@ export function remoteShardArgv(req: ShardedGateRequest, shard: Shard): string[]
     req.baseRef,
     '--full',
     '--gate-cmd',
-    shardGateCmd(req.gateCmd, shard.spec),
+    shardGateCmd(req.gateCmd, shard.spec, shard.files),
   ]
 }
 
@@ -327,18 +405,34 @@ export function spawnShardProcess(argv: readonly string[], logPath: string): Sha
   }
 }
 
-export function defaultShardedGateDeps(): ShardedGateDeps {
+/**
+ * Production wiring over the lazily imported pool libs (`libs`: the loader, replaceable for ledger-failure
+ * tests). Release / heartbeat never reject: merge-batch calls them after the gate verdict, and an unhandled
+ * rejection there would kill the batch before landing.
+ */
+export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs): ShardedGateDeps {
   return {
-    placeNodes: placeHeadlessNodes,
+    placeNodes: async want => placeHeadlessNodes(await libs(), want),
     release: node => {
-      if (node.leaseId) void poolLibs().then(l => l.releasePlacementLease(node.leaseId))
+      if (!node.leaseId) return
+      libs().then(
+        l => releaseLease(l, node.leaseId),
+        err =>
+          say(`merge-batch: sharded gate lease ${node.leaseId} release skipped (${errLine(err)})`),
+      )
     },
     heartbeat: node => {
       let stop: () => void = () => {}
       let stopped = false
-      void poolLibs().then(l => {
-        if (!stopped) stop = l.startLeaseHeartbeat(node.leaseId, { tag: 'merge-batch', log: say })
-      })
+      libs().then(
+        l => {
+          if (!stopped) stop = l.startLeaseHeartbeat(node.leaseId, { tag: 'merge-batch', log: say })
+        },
+        err =>
+          say(
+            `merge-batch: sharded gate lease ${node.leaseId} heartbeat skipped (${errLine(err)})`,
+          ),
+      )
       return () => {
         stopped = true
         stop()
@@ -372,7 +466,7 @@ export async function runShardedRemoteGate(
   }
   if (nodes.length < SHARD_MIN_NODES) {
     for (const n of nodes) deps.release(n)
-    return fallback(`${nodes.length} headless node(s) with >= ${SHARD_MIN_HEADROOM} headroom`)
+    return fallback(`${nodes.length} headless node(s) with shard headroom`)
   }
   const stops = nodes.map(n => deps.heartbeat(n))
   try {
@@ -387,10 +481,13 @@ export async function runShardedRemoteGate(
       node,
       spec: `${i + 1}/${total}`,
       logPath: `${req.logPath}.shard-${i + 1}`,
+      files: plan.lists[`${i + 1}/${total}`] ?? [],
     }))
     const host = `sharded:${nodes.map(n => n.name).join('+')}`
     const fan = shards.map(s => `${s.spec}@${s.node.name}=${plan.expected[s.spec]}`).join(', ')
-    deps.log(`merge-batch: sharded gate for ${req.label}: ${plan.files} fast-test files -> ${fan}`)
+    deps.log(
+      `merge-batch: sharded gate for ${req.label}: ${plan.files}/${plan.total} fast-test files -> ${fan}`,
+    )
     const handles = shards.map(s => deps.spawnShard(deps.shardArgv(req, s), s.logPath))
     let first = -1
     const codes = await Promise.all(
@@ -405,6 +502,15 @@ export async function runShardedRemoteGate(
       ),
     )
     const outputs = shards.map(s => readLog(s.logPath))
+    const timing = sampleGateLog('', outputs)
+    const timingLine = formatGateTiming({
+      phases: Object.entries(timing?.phases ?? {}),
+      selected: plan.files,
+      total: plan.total,
+      shardsMs: (timing?.shardFastS ?? []).map(sec => sec * 1000),
+    })
+    deps.log(`merge-batch: ${timingLine}`)
+    appendFileSync(req.logPath, `${timingLine}\n`)
     const section = (i: number) => {
       const note = first >= 0 && i !== first && codes[i] !== 0 ? ', cancelled' : ''
       const s = shards[i]
@@ -412,7 +518,7 @@ export async function runShardedRemoteGate(
     }
     if (first >= 0) {
       const s = shards[first]
-      const unreachable = codes[first] === REMOTE_UNREACHABLE
+      const unreachable = codes[first] === (await poolLibs()).REMOTE_UNREACHABLE_EXIT_CODE
       const failing = outputs[first].match(FAILING_LINE_RE) ?? []
       const head = unreachable
         ? `[sharded-gate] shard ${s.spec} node ${s.node.name} unreachable; siblings cancelled\n`

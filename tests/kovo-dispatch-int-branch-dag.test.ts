@@ -203,6 +203,7 @@ describe('--target-branch / --promote-main planning', () => {
           brief,
           '--target-branch',
           'agents/new-int',
+          '--hold',
           '--dry-run',
         ],
         repo,
@@ -228,8 +229,8 @@ describe('--target-branch / --promote-main planning', () => {
     }
     err(['--promote-main', '--auto-merge'], /--promote-main requires --target-branch/)
     err(
-      ['--promote-main', '--target-branch', 'agents/x-int'],
-      /--promote-main requires --auto-merge/,
+      ['--promote-main', '--target-branch', 'agents/x-int', '--hold'],
+      /--promote-main cannot be combined with --hold/,
     )
     err(['--target-branch', 'main'], /cannot be an integration branch/)
     err(['--target-branch', 'agents/s1'], /also job s1's own branch/)
@@ -674,7 +675,7 @@ process.stdin.on('end', () => {
       FAKE_CALLS: calls,
     })
     const r = await dispatch(
-      ['--stream', 'syn-a', '--prompt-file', brief, '--pool', 'local'],
+      ['--stream', 'syn-a', '--prompt-file', brief, '--pool', 'local', '--hold'],
       env,
       repo,
     )
@@ -699,8 +700,9 @@ process.stdin.on('end', () => {
     const { root, repo, brief } = makeRepo({ linkScripts: true })
     const calls = join(root, 'calls.log')
     const env = fakeEnv(root, { FAKE_MODE: 'safety-stop', FAKE_CALLS: calls })
+    // --no-auto-escalate: pins the surfaced 42 (the default 5-tier walk would spawn the host's codex next).
     const r = await dispatch(
-      ['--stream', 'stop-a', '--prompt-file', brief, '--pool', 'local'],
+      ['--stream', 'stop-a', '--prompt-file', brief, '--pool', 'local', '--no-auto-escalate'],
       env,
       repo,
     )

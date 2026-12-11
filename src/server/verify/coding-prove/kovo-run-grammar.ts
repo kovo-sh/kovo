@@ -61,8 +61,8 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   },
   json: {
     arg: null,
-    help: 'explore only: print the round as one JSON document (pipe to jq)',
-    mode: 'explore',
+    help: 'print an explore round as one JSON document (pipe to jq); a no-op with --prove (the verdict is JSON)',
+    mode: 'both',
   },
 }
 

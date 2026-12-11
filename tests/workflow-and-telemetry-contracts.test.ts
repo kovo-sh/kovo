@@ -390,8 +390,10 @@ describe('Phase-A / Phase-B request budget split', () => {
    */
 
     type PhaseInternals = {
-    beginFloorRequestPhase: (run: Run) => { floorBudget: number; agentBudget: number } | null
-    settleFloorRequestPhase: (runId: string, reason: string) => void
+    budgetTracker: {
+      beginPhase: (run: Run, phase: 'floor') => { floorBudget: number; agentBudget: number } | null
+      settleFloor: (runId: string, reason: string) => void
+    }
     phaseRequestRemaining: (run: Run) => number | null
     recordFloorMetrics: (runId: string, reason: string) => void
   }
@@ -514,9 +516,9 @@ describe('Phase-A / Phase-B request budget split', () => {
     t.after(() => execution.stop())
     const phase = internals(execution)
 
-    phase.beginFloorRequestPhase(storage.run(runId))
+    phase.budgetTracker.beginPhase(storage.run(runId), 'floor')
     withSpend(storage, runId, 6_000)
-    phase.settleFloorRequestPhase(runId, 'test')
+    phase.budgetTracker.settleFloor(runId, 'test')
 
     assert.equal(
       phase.phaseRequestRemaining(storage.run(runId)),
@@ -533,9 +535,9 @@ describe('Phase-A / Phase-B request budget split', () => {
     t.after(() => execution.stop())
     const phase = internals(execution)
 
-    phase.beginFloorRequestPhase(storage.run(runId))
+    phase.budgetTracker.beginPhase(storage.run(runId), 'floor')
     withSpend(storage, runId, 10) // floor used only 10 of its 10,000 requests
-    phase.settleFloorRequestPhase(runId, 'test')
+    phase.budgetTracker.settleFloor(runId, 'test')
     assert.equal(phase.phaseRequestRemaining(storage.run(runId)), 500, 'agent allowance is not the leftover')
 
     withSpend(storage, runId, 510) // 500 agent requests are gone
@@ -554,7 +556,7 @@ describe('Phase-A / Phase-B request budget split', () => {
     t.after(() => execution.stop())
     const phase = internals(execution)
 
-    assert.equal(phase.beginFloorRequestPhase(storage.run(runId)), null, 'no split state in legacy mode')
+    assert.equal(phase.budgetTracker.beginPhase(storage.run(runId), 'floor'), null, 'no split state in legacy mode')
     withSpend(storage, runId, 750)
     assert.equal(phase.phaseRequestRemaining(storage.run(runId)), 1_250, 'legacy is one shared remainder')
 
@@ -699,18 +701,18 @@ describe('provenance and advisory report contract', () => {
       (storage.client.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
       STORE_SCHEMA_VERSION,
     )
-    assert.equal(verificationClassForFinding({ status: 'static_verified' }), 'static_advisory')
-    assert.equal(verificationClassForFinding({ status: 'inconclusive' }), 'open_proof_gap')
+    assert.equal(verificationClassForFinding({ status: 'static_verified' }, undefined, []), 'static_advisory')
+    assert.equal(verificationClassForFinding({ status: 'inconclusive' }, undefined, []), 'open_proof_gap')
     assert.throws(
-      () => verificationClassForFinding({ status: 'confirmed', verificationTier: 'static_verified' }),
+      () => verificationClassForFinding({ status: 'confirmed', verificationTier: 'static_verified' }, undefined, []),
       /never as confirmed/,
     )
     assert.equal(
-      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' } as never),
+      verificationClassForFinding({ status: 'pending', runtimeProofGap: 'awaiting pending_oob callback' } as never, undefined, []),
       'open_proof_gap',
       'prose never flips the persisted class',
     )
-    assert.equal(verificationClassForFinding({ status: 'pending' }, 'pending_oob'), 'pending_oob')
+    assert.equal(verificationClassForFinding({ status: 'pending' }, 'pending_oob', []), 'pending_oob')
   })
 
   test('v6 provenance: confirmed + static verification class is rejected by the store', async t => {

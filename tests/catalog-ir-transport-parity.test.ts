@@ -1,18 +1,13 @@
 /**
- * Codec parity contract: the Plane-2 `WireTemplateCatalog` body skeleton `kind` is a pure projection of THE Operation
- * IR transport (`decodeProtocolRequest`). GraphQL <-> `graphql`, tRPC <-> `trpc`, Next-Action <-> `next_action`, and
- * every other transport (REST / JSON-RPC) <-> `json` | `form` | `text` (or `null` for an empty body). Look-alike bodies
- * on non-protocol paths (a SuperJSON-shaped REST body, a `query` search field) must follow the IR, never a private
- * shape heuristic.
+ * Codec parity contract: the Plane-2 `WireTemplateCatalog` exemplar `transport` is a pure projection of THE Operation
+ * IR transport (`decodeProtocolRequest`) for every mapped transport (GraphQL / tRPC / Next-Action / REST / JSON-RPC).
+ * Look-alike bodies on non-protocol paths (a SuperJSON-shaped REST body, a `query` search field) must follow the IR,
+ * never a private shape heuristic. Request bodies stay in the Plane-1 vault (`hasRequestBody` only).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  buildRedactedBodySkeleton,
-  extractSafeProtocolHeaders,
-  type WireBodyKind,
-  WireTemplateCatalog,
-} from '../src/server/engine/wire-template-catalog.ts'
+import type { CapturedWireTransport } from '../src/server/core/ports/run-graph.ts'
+import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import {
   decodeProtocolRequest,
   type ProtocolTransport,
@@ -35,23 +30,6 @@ function multipartBody(parts: readonly Part[]): string {
   return `${framed.join('')}--${BOUNDARY}--\r\n`
 }
 
-/** The one allowed skeleton-kind set per IR transport. */
-function allowedKinds(transport: ProtocolTransport): ReadonlyArray<WireBodyKind | null> {
-  switch (transport) {
-    case 'graphql':
-      return ['graphql']
-    case 'trpc':
-      return ['trpc']
-    case 'next-action':
-      return ['next_action']
-    case 'rest':
-    case 'jsonrpc':
-      return ['json', 'form', 'text', null]
-    default:
-      return []
-  }
-}
-
 const UPLOAD_QUERY = 'mutation Upload($file: Upload!) { uploadAttachment(file: $file) { id } }'
 const UPLOAD_ENVELOPE = { operationName: 'Upload', query: UPLOAD_QUERY, variables: { file: null } }
 const GQL_UPLOAD_BODY = multipartBody([
@@ -67,8 +45,8 @@ interface Row {
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
   readonly transport: ProtocolTransport
-  readonly kind: WireBodyKind | null
-  readonly check?: (skeleton: ReturnType<typeof buildRedactedBodySkeleton>) => void
+  /** Plane-1 transport when it differs from the IR transport (JSON-RPC rides `rest`; non-GraphQL form bodies `form`). */
+  readonly wire?: CapturedWireTransport
 }
 
 const ROWS: readonly Row[] = [
@@ -79,11 +57,6 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ query: 'query ListItems { items { id } }', variables: { first: 5 } }),
     transport: 'graphql',
-    kind: 'graphql',
-    check: s => {
-      assert.equal(s?.graphqlOperationName, 'ListItems')
-      assert.deepEqual(s?.variablesShape, { first: 5 })
-    },
   },
   {
     name: 'GraphQL GET ?query= with empty body',
@@ -92,11 +65,6 @@ const ROWS: readonly Row[] = [
     headers: {},
     body: '',
     transport: 'graphql',
-    kind: 'graphql',
-    check: s => {
-      assert.ok(s?.graphqlQuery?.includes('viewer'), 'graphqlQuery present')
-      assert.equal(s?.graphqlOperationName, 'Me')
-    },
   },
   {
     name: 'GraphQL multipart upload',
@@ -105,16 +73,6 @@ const ROWS: readonly Row[] = [
     headers: MULTIPART,
     body: GQL_UPLOAD_BODY,
     transport: 'graphql',
-    kind: 'graphql',
-    check: s => {
-      assert.equal(
-        s?.graphqlOperationName,
-        UPLOAD_ENVELOPE.operationName,
-        'operationName from the envelope',
-      )
-      assert.ok(s?.graphqlQuery?.includes('uploadAttachment'))
-      assert.deepEqual(s?.variablesShape, { file: null })
-    },
   },
   {
     name: 'tRPC POST /api/trpc/post.update',
@@ -123,7 +81,6 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ json: { id: 'post-1', title: 'Hello' } }),
     transport: 'trpc',
-    kind: 'trpc',
   },
   {
     name: 'tRPC batch /trpc/a.list,b.get?batch=1',
@@ -132,7 +89,6 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ 0: { json: { page: 1 } }, 1: { json: { id: 'b-1' } } }),
     transport: 'trpc',
-    kind: 'trpc',
   },
   {
     name: 'SuperJSON-looking body on a non-tRPC REST path',
@@ -141,7 +97,6 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ json: { name: 'widget' } }),
     transport: 'rest',
-    kind: 'json',
   },
   {
     name: '`query` search body on a REST path',
@@ -150,8 +105,6 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ query: 'blue shoes' }),
     transport: 'rest',
-    kind: 'json',
-    check: s => assert.equal(s?.graphqlQuery, undefined),
   },
   {
     name: 'Next-Action header POST with JSON array body',
@@ -160,7 +113,6 @@ const ROWS: readonly Row[] = [
     headers: { 'next-action': 'a1b2c3d4e5f6a7b8c9d0', 'content-type': 'text/plain;charset=UTF-8' },
     body: JSON.stringify([{ projectId: 'p-1', limit: 25 }]),
     transport: 'next-action',
-    kind: 'next_action',
   },
   {
     name: 'url-encoded form POST',
@@ -169,8 +121,7 @@ const ROWS: readonly Row[] = [
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: 'displayName=Alice&timezone=UTC',
     transport: 'rest',
-    kind: 'form',
-    check: s => assert.deepEqual(s?.formFields, ['displayName', 'timezone']),
+    wire: 'form',
   },
   {
     name: 'plain multipart non-GraphQL upload',
@@ -182,11 +133,7 @@ const ROWS: readonly Row[] = [
       ['upload', 'plain file contents', 'notes.txt'],
     ]),
     transport: 'rest',
-    kind: 'form',
-    check: s => {
-      assert.ok(s?.formFields?.includes('label'))
-      assert.ok(s?.formFields?.includes('upload'))
-    },
+    wire: 'form',
   },
   {
     name: 'JSON-RPC 2.0 call',
@@ -195,7 +142,7 @@ const ROWS: readonly Row[] = [
     headers: JSON_CT,
     body: JSON.stringify({ jsonrpc: '2.0', method: 'items.list', id: 1 }),
     transport: 'jsonrpc',
-    kind: 'json',
+    wire: 'rest',
   },
   {
     name: 'text/plain body',
@@ -204,7 +151,6 @@ const ROWS: readonly Row[] = [
     headers: { 'content-type': 'text/plain' },
     body: 'just a benign note',
     transport: 'rest',
-    kind: 'text',
   },
 ]
 
@@ -216,7 +162,7 @@ test('parity table covers >= 10 rows across every mapped transport', () => {
 })
 
 for (const row of ROWS) {
-  test(`skeleton kind follows the IR transport: ${row.name}`, () => {
+  test(`exemplar transport follows the IR transport: ${row.name}`, () => {
     const decoded = decodeProtocolRequest({
       origin: ORIGIN,
       method: row.method,
@@ -225,27 +171,24 @@ for (const row of ROWS) {
       body: row.body,
     })
     assert.equal(decoded.transport, row.transport, 'IR transport')
-    const skeleton = buildRedactedBodySkeleton(
-      row.body,
-      row.path,
-      extractSafeProtocolHeaders(row.headers),
-      [],
-      {
-        method: row.method,
-        requestHeaders: row.headers,
-      },
-    )
-    const kind = skeleton?.kind ?? null
-    assert.ok(
-      allowedKinds(decoded.transport).includes(kind),
-      `kind ${String(kind)} is not a projection of IR transport ${decoded.transport}`,
-    )
-    assert.equal(kind, row.kind)
-    row.check?.(skeleton)
+    const ex = new WireTemplateCatalog().record({
+      origin: ORIGIN,
+      method: row.method,
+      path: row.path,
+      requestHeaders: row.headers,
+      requestBody: row.body,
+      responseStatus: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{}',
+      personaLabel: 'alice',
+    })
+    assert.ok(ex)
+    assert.equal(ex.transport, row.wire ?? decoded.transport)
+    assert.equal(ex.hasRequestBody, row.body.trim().length > 0)
   })
 }
 
-test('WireTemplateCatalog.record projects a multipart GraphQL upload frame to the IR-mapped kind', () => {
+test('WireTemplateCatalog.record projects a multipart GraphQL upload frame to the IR transport', () => {
   const catalog = new WireTemplateCatalog()
   const ex = catalog.record({
     origin: ORIGIN,
@@ -267,54 +210,10 @@ test('WireTemplateCatalog.record projects a multipart GraphQL upload frame to th
     body: GQL_UPLOAD_BODY,
   })
   assert.equal(decoded.transport, 'graphql')
-  const kind = ex.redactedBodySkeleton?.kind ?? null
-  assert.deepEqual([kind], allowedKinds(decoded.transport))
-  assert.equal(ex.redactedBodySkeleton?.graphqlOperationName, 'Upload')
+  assert.equal(ex.transport, 'graphql')
   assert.equal(ex.operationKey, decoded.operationKey)
-})
-
-// Regression pins for two catalog defects found while locking IR parity (both fixed in this change).
-
-test('multipart GraphQL skeleton graphqlOperationName follows the envelope operationName in a multi-operation document', () => {
-  const envelope = {
-    operationName: 'Second',
-    query:
-      'mutation First { ping } mutation Second($file: Upload!) { uploadAvatar(file: $file) { id } }',
-    variables: { file: null },
-  }
-  const body = multipartBody([
-    ['operations', JSON.stringify(envelope)],
-    ['map', '{"0":["variables.file"]}'],
-    ['0', 'file bytes', 'a.txt'],
-  ])
-  const decoded = decodeProtocolRequest({
-    method: 'POST',
-    path: '/graphql',
-    headers: MULTIPART,
-    body,
-  })
-  assert.equal(decoded.opId, 'gql:mutation:uploadAvatar')
-  const s = buildRedactedBodySkeleton(body, '/graphql', extractSafeProtocolHeaders(MULTIPART), [], {
-    method: 'POST',
-    requestHeaders: MULTIPART,
-  })
-  assert.equal(s?.graphqlOperationName, 'Second')
-})
-
-test('multipart form skeleton formFields lists field names only (never a file part filename)', () => {
-  const body = multipartBody([
-    ['label', 'receipt'],
-    ['upload', 'plain file contents', 'notes.txt'],
-  ])
-  const s = buildRedactedBodySkeleton(
-    body,
-    '/api/attachments',
-    extractSafeProtocolHeaders(MULTIPART),
-    [],
-    {
-      method: 'POST',
-      requestHeaders: MULTIPART,
-    },
+  assert.ok(
+    !JSON.stringify(ex).includes('uploadAttachment(file'),
+    'request body never reaches Plane 2',
   )
-  assert.deepEqual(s?.formFields, ['label', 'upload'])
 })

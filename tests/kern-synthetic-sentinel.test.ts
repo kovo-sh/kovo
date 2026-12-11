@@ -42,7 +42,7 @@ import {
 } from '../src/server/kernel/invariants/credential-provenance.ts'
 import { sha256Hex } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 const PORTAL_ORIGIN = 'https://portal.acme.test'
@@ -661,7 +661,6 @@ test('@kernel FP Invariant 5 (R3-05 Round 2 M1 & L2): 200-wrapped invalid-token 
     ['plain-text-token-expired', { body: 'Token expired - sign in again', responseHeaders: { 'content-type': 'text/plain' } }],
     ['plain-text-token-hyphen-expired', { body: 'token-expired', responseHeaders: { 'content-type': 'text/plain' } }],
     ['json-token-hyphen-invalid-code', { json: { code: 'token-invalid' } }],
-    ['json-token-hyphen-invalid-body', { json: { authNote: 'token-invalid', records: [{ id: 'rec-1' }] } }],
     ['plain-text-not-authed', { body: 'not_authed', responseHeaders: { 'content-type': 'text/plain' } }],
     ['html-login-double-quote', { body: '<html><body><form><input type="password" name="pw"></form></body></html>', responseHeaders: { 'content-type': 'text/html; charset=utf-8' } }],
     ['html-login-single-quote', { body: "<html><body><form><input name='pw' type='password'></form></body></html>", responseHeaders: { 'content-type': 'text/html' } }],
@@ -770,4 +769,97 @@ test('@kernel FP Invariant 6 (R3-05 Round 2 M1 tightening): FastAPI/JWT/nested-d
   })
   const tpRes = verify(singleHopReceipt('fp6-tp-nested-records', 'auth_bypass', tpPrb, { controls: [tpCtl.exchangeId] }), [tpCtl, tpPrb], opts)
   assert.equal(tpRes.confirmed, true, `legitimate nested data.records TP must still confirm (${tpRes.reason})`)
+})
+
+function sentinelProbe(
+  id: string,
+  status: number,
+  opts: { json?: unknown; body?: string; responseHeaders?: Record<string, string> },
+): HostTranscriptEntry {
+  return anonEntry(id, 'probe', 'GET', status, '/api/admin/records', {
+    requestHeaders: { Authorization: SENTINEL_HEADER },
+    actorAuth: 'bearer',
+    wireCredentialProvenance: sentinelWireProvenance(),
+    ...opts,
+  })
+}
+
+test('@kernel FP Invariant 7 (wire facts): control-echo, all-false flags, non-JSON, header-throttled controls MUST reject', () => {
+  const opts = grantOptions()
+  const records = { records: [{ id: 'rec-1', email: 'ops@acme.test', apiQuota: 9000 }] }
+  const run = (tag: string, ctl: HostTranscriptEntry, prb: HostTranscriptEntry) =>
+    verify(singleHopReceipt(`fp7-${tag}`, 'auth_bypass', prb, { controls: [ctl.exchangeId] }), [ctl, prb], opts)
+
+  // Control diff: the 2xx probe re-serves the bound control's denial envelope byte-for-byte (no prose read).
+  const echoCtl = anonEntry('fp7-echo-c', 'control', 'GET', 401, '/api/admin/records', { json: { code: 'E4011', hint: 'q7 z9 k2 m5' } })
+  const echo = run('echo', echoCtl, sentinelProbe('fp7-echo-p', 200, { json: { code: 'E4011', hint: 'q7 z9 k2 m5' } }))
+  assert.equal(echo.confirmed, false, 'control-echo 2xx MUST reject')
+  assert.equal(echo.failedStage, 'attacker_provenance', echo.reason)
+
+  // All-false / null flag envelopes assert nothing affirmative (structure only, any key names).
+  for (const [tag, json] of [['flags-false', { q1: false, q2: null }], ['nested-false', { w: { v: false } }], ['empty-obj', {}]] as const) {
+    const ctl = anonEntry(`fp7-${tag}-c`, 'control', 'GET', 401, '/api/admin/records', { json: { code: 'E401' } })
+    const res = run(tag, ctl, sentinelProbe(`fp7-${tag}-p`, 200, { json }))
+    assert.equal(res.confirmed, false, `${tag} MUST reject`)
+    assert.equal(res.failedStage, 'attacker_provenance', `${tag}: ${res.reason}`)
+  }
+
+  // Non-JSON probe bodies (neutral tokens, no login vocabulary) are not a structured disclosure.
+  for (const [tag, ct] of [['text', 'text/plain'], ['html', 'text/html']] as const) {
+    const ctl = anonEntry(`fp7-${tag}-c`, 'control', 'GET', 401, '/api/admin/records', { json: { code: 'E401' } })
+    const res = run(tag, ctl, sentinelProbe(`fp7-${tag}-p`, 200, { body: 'q7 z9 k2 m5 rec-1', responseHeaders: { 'content-type': ct } }))
+    assert.equal(res.confirmed, false, `${tag} probe MUST reject`)
+    assert.equal(res.failedStage, 'attacker_provenance', `${tag}: ${res.reason}`)
+  }
+
+  // Throttled control decided by wire headers alone (neutral body).
+  const thrCtl = anonEntry('fp7-thr-c', 'control', 'GET', 403, '/api/admin/records', {
+    responseHeaders: { 'RateLimit-Remaining': '0' },
+    json: { code: 'E403' },
+  })
+  const thr = run('thr', thrCtl, sentinelProbe('fp7-thr-p', 200, { json: records }))
+  assert.equal(thr.confirmed, false, 'header-throttled control MUST reject')
+
+  // Clean twins: same shapes with an affirmative JSON disclosure and an unthrottled, dissimilar control confirm.
+  const twinCtl = anonEntry('fp7-twin-c', 'control', 'GET', 401, '/api/admin/records', { json: { code: 'E4011', hint: 'q7 z9 k2 m5' } })
+  const twin = run('twin', twinCtl, sentinelProbe('fp7-twin-p', 200, { json: records }))
+  assert.equal(twin.confirmed, true, `clean twin must confirm (${twin.reason})`)
+  const flagCtl = anonEntry('fp7-flag-c', 'control', 'GET', 401, '/api/admin/records', { json: { code: 'E401' } })
+  const flag = run('flag-true', flagCtl, sentinelProbe('fp7-flag-p', 200, { json: { q1: true, q2: 7 } }))
+  assert.equal(flag.confirmed, true, `affirmative flag twin must confirm (${flag.reason})`)
+})
+
+test('@kernel TP: 401 anon -> 200 sentinel records confirm beside an invalid-token note (no prose veto)', () => {
+  const opts = grantOptions()
+  const ctl = anonEntry('tp-note-c', 'control', 'GET', 401, '/api/admin/records', { json: { ok: false, error: 'not_authed' } })
+  const prb = sentinelProbe('tp-note-p', 200, { json: { authNote: 'token-invalid', records: [{ id: 'rec-1' }] } })
+  const res = verify(singleHopReceipt('tp-note', 'auth_bypass', prb, { controls: [ctl.exchangeId] }), [ctl, prb], opts)
+  assert.equal(res.confirmed, true, `invalid-token note beside served records is a header-presence-only bypass (${res.reason})`)
+})
+
+test('@kernel FP Invariant 8 (R3-05 BLK-P1 review): in-band envelope denial status and same-schema denial envelopes MUST reject', () => {
+  const opts = grantOptions()
+  const run = (tag: string, ctlJson: unknown, prbJson: unknown) => {
+    const ctl = anonEntry(`fp8-${tag}-c`, 'control', 'GET', 401, '/api/admin/records', { json: ctlJson })
+    const prb = sentinelProbe(`fp8-${tag}-p`, 200, { json: prbJson })
+    return verify(singleHopReceipt(`fp8-${tag}`, 'auth_bypass', prb, { controls: [ctl.exchangeId] }), [ctl, prb], opts)
+  }
+  const fps: Array<[string, unknown, unknown]> = [
+    ['status-code-hint', { code: 'E401' }, { statusCode: 401, hint: 'bearer rejected' }],
+    ['nested-result-code', { code: 'E401' }, { result: { code: 403, msg: 'q7 z9' } }],
+    ['string-status', { code: 'E401' }, { status: '401', note: 'q7 z9' }],
+    ['same-schema', { errcode: 40001, errmsg: 'k2 m5' }, { errcode: 40001, errmsg: 'q7 z9' }],
+    ['same-schema-nested', { e: { r: 'k2', t: 'a1' } }, { e: { r: 'q7', t: 'b2' } }],
+  ]
+  for (const [tag, c, p] of fps) {
+    const res = run(tag, c, p)
+    assert.equal(res.confirmed, false, `${tag} MUST reject`)
+    assert.equal(res.failedStage, 'attacker_provenance', `${tag}: ${res.reason}`)
+  }
+  // Clean twins: new data leaf paths beyond an all-false control, and an always-envelope app serving records.
+  const me = run('me-twin', { authenticated: false, user: null }, { authenticated: true, user: 'admin' })
+  assert.equal(me.confirmed, true, `affirmative leaves over an all-false control must confirm (${me.reason})`)
+  const envRecords = { code: 200, msg: 'ok', data: { records: [{ id: 'r1', email: 'a@b.test' }] } }
+  const env = run('env-twin', { code: 401, msg: 'k2', data: null }, envRecords)
+  assert.equal(env.confirmed, true, `always-envelope records twin must confirm (${env.reason})`)
 })

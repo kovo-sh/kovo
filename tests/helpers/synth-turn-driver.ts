@@ -10,6 +10,10 @@ import {
   type V9TurnTimeoutOverrides,
 } from '../../src/server/engine/live-turn-driver.ts'
 import type { Option7TurnDriver } from '../../src/server/engine/engine-contracts.ts'
+import {
+  createStallCreditedRunTimeHorizon,
+  type StallCreditedRunTimeHorizon,
+} from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 
@@ -86,10 +90,19 @@ export function createSynthTurnDriver(opts: SynthTurnDriverOptions): SynthTurnDr
     ),
     secrets: [],
     metrics,
-    deadlineMs: opts.deadlineMs ?? Date.now() + 60_000,
+    horizon: testRunHorizon(opts.deadlineMs ?? Date.now() + 60_000),
     ...(opts.turnTimeouts ? { turnTimeouts: opts.turnTimeouts } : {}),
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,
   })
   return { driver, metrics, events }
+}
+
+/** A run's stall-credited horizon for driver tests (`createV9TurnDriver` deps). */
+export function testRunHorizon(
+  baseDeadlineMs: number,
+  maxDurationMs?: number,
+  signal: AbortSignal = new AbortController().signal,
+): StallCreditedRunTimeHorizon {
+  return createStallCreditedRunTimeHorizon({ baseDeadlineMs, maxDurationMs, signal })
 }

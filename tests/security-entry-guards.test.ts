@@ -15,10 +15,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -29,7 +26,6 @@ import {
   buildApprovalRequestFacts,
   type ApprovalLeaseAuthorizer,
 } from '../src/server/boundary/transport/approval-judge.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   BrowserSessionRefreshBlockedError,
   isVerifyPathModifiedByRun,
@@ -42,13 +38,7 @@ import {
   type RefreshBrowserSessionOptions,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  assertOriginsWithinProjectScope,
-  buildPersonaSecretNeedles,
-  createBrowserSessionPersona,
-  createProjectPersona,
-  resolveRunPersonas,
-} from '../src/server/boundary/custody/vault.ts'
+import { assertOriginsWithinProjectScope, createBrowserSessionPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   HostMintedOracle,
   buildProofReceipt,
@@ -60,11 +50,6 @@ import {
 } from '../src/server/runtime/llm/provider-stream.ts'
 import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 import {
   scanSecurityOptional,
   writeRemovalOnlyBaseline,
@@ -121,32 +106,6 @@ function makeStubBrowser(capture: {
       close: async () => undefined,
     }
   }
-}
-
-function rpcCall(server: VerifyRpcServer, op: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: server.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: server.token,
-        [VERIFY_NONCE_HEADER]: server.nonce,
-      },
-    }, res => {
-      let data = ''
-      res.setEncoding('utf8')
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => {
-        try { resolvePromise(JSON.parse(data) as { ok: boolean; result?: unknown; error?: string }) } catch (err) { reject(err) }
-      })
-    })
-    req.on('error', reject)
-    req.end(body)
-  })
 }
 
 async function readStreamText(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -501,71 +460,6 @@ describe('R3-08 entry guard: provider-stream-sanitizer', () => {
     assert.equal(outText.includes(personaSecret), false, 'Inbound sanitizeProviderStream must scrub persona secret from delta text')
     assert.equal(outText.includes('event: response.output_text.delta'), true, 'SSE control line must remain intact')
     assert.equal(outText.includes('[persona:alice]'), true, 'Persona redaction placeholder must appear in sanitized frame')
-  })
-})
-
-// ============================================================================
-// 5. persona-secret-needles (VerifyRpcServer -> buildPersonaSecretNeedles)
-// ============================================================================
-describe('R3-08 entry guard: persona-secret-needles', () => {
-  test('production VerifyRpcServer redacts primary persona credentials built via buildPersonaSecretNeedles on live http.send', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-r3-08-needles-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const store = new Store(dir, { ftsMode: 'preview' })
-    t.after(() => store.close())
-
-    const primarySecret = 'ShortPass9!'
-    const target = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ echoed: `leaked=${primarySecret}` }))
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => { target.closeAllConnections(); target.close(() => r()) }))
-    await once(target, 'listening')
-    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-    const project = store.createProject({
-      requestId: randomUUID(),
-      name: 'R3-08 Needle Project',
-      seeds: [origin],
-      environment: 'local-lab',
-    })
-    const created = createProjectPersona(store, {
-      requestId: randomUUID(),
-      projectId: project.id,
-      handle: 'alice',
-      roleLabel: 'member',
-      authKind: 'bearer',
-      secret: primarySecret,
-      canaryMarkers: [],
-      originAllowlist: [origin],
-    })
-    const personas = resolveRunPersonas(store, project.id, [created.id])
-    const needles = buildPersonaSecretNeedles(personas)
-    assert.ok(needles.some(n => n.value === primarySecret), 'buildPersonaSecretNeedles must include primary credential')
-
-    const grant: Grant = {
-      canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-      audit: () => undefined,
-      allowLocalLab: true,
-      maxRpsPerOrigin: 100,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas,
-      secrets: needles,
-    }
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant,
-      runId: `run-r3-08-needle-${randomUUID().slice(0, 8)}`,
-      assignmentId: 'a-needle',
-      targetOrigins: [origin],
-    })
-    await rpc.start()
-    t.after(() => rpc.close())
-
-    const resp = await rpcCall(rpc, 'http.send', { path: '/echo', method: 'GET', persona: 'alice' })
-    assert.equal(resp.ok, true, `http.send failed: ${resp.error ?? ''}`)
-    assert.equal(JSON.stringify(resp).includes(primarySecret), false, 'VerifyRpcServer MUST scrub primary persona secret from RPC responses')
   })
 })
 

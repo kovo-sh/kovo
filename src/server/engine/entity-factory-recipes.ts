@@ -1,6 +1,6 @@
 /**
  * `RunEntityFactory` recipe learning (defensive control-vs-variant setup): every source a create recipe can come from
- * (lossless Plane-1 vault frames, Plane-2 catalog exemplars, untrusted Flash mint hints) and
+ * (lossless Plane-1 vault frames, untrusted Flash mint hints) and
  * the multi-recipe `RecipeBook` keyed by `(entityKind, recipeKey)`.
  *
  *   - Vault frames: only protocol MUTATIONS whose response names an entity id the request did not carry (whole-token
@@ -9,28 +9,25 @@
  *     action can never poison a kind's create slot.
  *   - Replayed headers keep protocol framing, tenant-context headers (rebound to the minting tenant at mint time) and a
  *     protocol-negotiated `Accept` (`text/x-component` for Next-Actions).
- *   - `RecipeBook`: up to `MAX_RECIPES_PER_KIND` recipes per kind, observed creates ahead of catalog exemplars ahead of
- *     explicit recipes; a vault frame replaces a lower-ranked recipe with the same `recipeKey`; overflow is counted.
+ *   - `RecipeBook`: up to `MAX_RECIPES_PER_KIND` recipes per kind, observed creates ahead of explicit recipes; a vault
+ *     frame replaces a lower-ranked recipe with the same `recipeKey`; overflow is counted.
  */
 import { ENTITY_FACTORY_MAX_LEAF_WALK_DEPTH } from '../core/budgets/run-safety-budgets-entity-factory.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { BidirectionalSlotCodec } from '../protocol/slot-codec.ts'
 import type { EntityRecipe } from './engine-types.ts'
 import {
-  exemplarBody,
   frameEntityKind,
   hasRequestEntityToken,
   isReadOnlyActionFrame,
   learnReadbackWire,
   parseJsonOrFlightBody,
-  protocolHeadersOf,
   protocolHeadersOfFrame,
   rankCanaryLeaves,
   type ReadbackWire,
   recordParseBodyTruncation,
 } from './entity-factory-polyglot.ts'
 import { inferEntityKindFromPath } from './persona-object-ledger.ts'
-import type { WireExemplar } from './wire-template-catalog.ts'
 
 // kovo-cap: physical:FACTORY_RECIPES_PER_KIND — create recipes retained per entity kind (each failed recipe costs bounded
 // setup sends at mint time); overflow is counted in `fixture.recipes_truncated`, never silent.
@@ -42,9 +39,8 @@ export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 30
 export const PARAM_SEG_RE = /^(?:\{[^}]+\}|:[A-Za-z_]\w*|\[[^\]]+\])$/
 const SOURCE_RANK: Readonly<Record<string, number>> = {
   observed_create: 0,
-  wire_exemplar: 1,
-  explicit: 2,
-  flash_mint_spec: 3,
+  explicit: 1,
+  flash_mint_spec: 2,
 }
 const codec = new BidirectionalSlotCodec()
 
@@ -56,19 +52,6 @@ export interface FlashMintSpec {
   readonly path: string
   readonly body: string
   readonly contentType?: string
-  readonly readbackPath?: string
-}
-/** A live create observed elsewhere in the run (host-private raw text; used only for passive echo equality). */
-export interface ObservedCreate {
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly status: number
-  readonly requestBody?: string
-  readonly responseBody?: string
-  readonly readbackBody?: string
-  readonly contentType?: string
-  readonly entityKind?: string
   readonly readbackPath?: string
 }
 /** A host-recorded exchange (`HostFactLog` fact shape) an observed create recipe can be learned from. */
@@ -233,41 +216,6 @@ export function recipeFromFrame(
   }
 }
 
-/** Multiplexed exemplars (GraphQL/tRPC/JSON-RPC) carry their canonical `opId` after `#` in `operationKey`. */
-function exemplarKind(ex: WireExemplar): string {
-  const hash = ex.operationKey?.indexOf('#') ?? -1
-  const opId = hash >= 0 ? ex.operationKey!.slice(hash + 1) : undefined
-  return inferEntityKindFromPath(ex.pathTemplate, opId)
-}
-
-export function recipeFromExemplar(
-  ex: WireExemplar,
-  all: readonly WireExemplar[],
-): WireRecipe | null {
-  const sk = ex.redactedBodySkeleton
-  if (!CREATE_METHODS.has(ex.method)) return null
-  if (!(ok2xx(ex.responseStatus) || REDIRECT_STATUSES.has(ex.responseStatus))) return null
-  const wire = sk ? exemplarBody(sk, ex.protocolHeaders.contentType) : null
-  if (!sk || !wire) return null
-  const wireHeaders = protocolHeadersOf(ex.protocolHeaders)
-  const child = hasChildRead(
-    ex.pathTemplate,
-    all.filter(r => r.origin === ex.origin && ok2xx(r.responseStatus)),
-  )
-  const base = pathOnly(ex.path).replace(/\/+$/, '')
-  return {
-    entityKind: exemplarKind(ex),
-    origin: ex.origin,
-    method: ex.method,
-    path: ex.path,
-    source: 'wire_exemplar',
-    ...wire,
-    recipeKey: ex.operationKey ?? `${ex.method} ${ex.pathTemplate}`,
-    ...(wireHeaders ? { wireHeaders } : {}),
-    ...(child ? { readbackPath: `${base}/${ID_PLACEHOLDER}` } : {}),
-  }
-}
-
 export function recipeFromMintSpec(spec: FlashMintSpec): EntityRecipe | null {
   const parsed = parseJsonOrFlightBody(spec.body),
     method = spec.method.trim().toUpperCase()
@@ -289,39 +237,6 @@ export function recipeFromMintSpec(spec: FlashMintSpec): EntityRecipe | null {
     source: 'flash_mint_spec',
     ...(spec.contentType ? { contentType: spec.contentType } : {}),
     ...(spec.readbackPath ? { readbackPath: spec.readbackPath } : {}),
-  }
-}
-
-/** Passive slot discovery recipe (JSON request leaf echoed in the create response / readback). */
-export function recipeFromObservedCreate(
-  obs: ObservedCreate,
-  known: ReadonlySet<string>,
-): EntityRecipe | null {
-  const method = obs.method.trim().toUpperCase(),
-    body = parseJsonOrFlightBody(obs.requestBody)
-  if (!CREATE_METHODS.has(method) || body === undefined) return null
-  if (!ok2xx(obs.status) && !REDIRECT_STATUSES.has(obs.status)) return null
-  const echoed = new Set(
-    jsonLeaves(parseJsonOrFlightBody(obs.responseBody)).map(l => String(l.value)),
-  )
-  const readText = obs.readbackBody ?? ''
-  const slot = jsonLeaves(body).find(
-    l =>
-      typeof l.value === 'string' &&
-      l.value.length >= 3 &&
-      !known.has(l.value) &&
-      (echoed.has(l.value) || readText.includes(l.value)),
-  )
-  return {
-    entityKind: obs.entityKind ? kindOf(obs.entityKind) : inferEntityKindFromPath(obs.path),
-    origin: lower(obs.origin),
-    method,
-    path: obs.path,
-    bodyTemplate: body,
-    source: 'observed_create',
-    ...(slot ? { canarySlot: slot.pointer } : {}),
-    ...(obs.contentType ? { contentType: obs.contentType } : {}),
-    ...(obs.readbackPath ? { readbackPath: obs.readbackPath } : {}),
   }
 }
 
@@ -372,12 +287,9 @@ export class RecipeBook {
 
   /**
    * Add `recipe` (`replace`: a same-key recipe of a LOWER source rank, or of the same rank but less complete, is
-   * replaced; `force`: any same-key recipe is replaced). Returns true when the book changed and the recipe is retained.
+   * replaced). Returns true when the book changed and the recipe is retained.
    */
-  put(
-    recipe: WireRecipe,
-    opts: { readonly replace?: boolean; readonly force?: boolean } = {},
-  ): boolean {
+  put(recipe: WireRecipe, opts: { readonly replace?: boolean } = {}): boolean {
     const list = [...(this.byKind.get(recipe.entityKind) ?? [])]
     const key = recipeKeyOf(recipe)
     const at = list.findIndex(r => recipeKeyOf(r) === key)
@@ -386,8 +298,7 @@ export class RecipeBook {
       const better =
         rankOf(recipe) < rankOf(prior) ||
         (rankOf(recipe) === rankOf(prior) && completenessOf(recipe) > completenessOf(prior))
-      const replaceable = opts.force || (opts.replace && better)
-      if (!replaceable) return false
+      if (!(opts.replace && better)) return false
       list.splice(at, 1)
     }
     list.push(recipe)

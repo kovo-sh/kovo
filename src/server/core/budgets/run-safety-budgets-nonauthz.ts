@@ -10,35 +10,6 @@ export const OOB_PERSONA_HINT_BUDGETS = Object.freeze({
 } as const)
 
 /**
- * C27 W0D zero-dependency archive fixtures (binary ZIP/TAR upload canaries):
- * `maxEntries` / `maxTotalBytes` / `maxEntryBytes` bound one built archive (memory + target parser load);
- * an over-cap archive is never silently clipped — `buildCanaryZip` / `buildCanaryTar` count the dropped
- * entries/bytes in `omitted` and the upload choreography emits them in `verify.upload_browser_exec.evaluated`.
- * `maxNameChars` / `maxPathDepth` bound each relative entry path (no absolute / traversal entries).
- */
-export const ARCHIVE_FIXTURE_BUDGETS = Object.freeze({
-  maxEntries: 16,
-  maxEntryBytes: 128 * 1024,
-  maxTotalBytes: 256 * 1024,
-  maxNameChars: 200,
-  maxPathDepth: 8,
-} as const)
-
-/**
- * C27 W0D real Playwright upload→render custody choreography ceilings: bindings/assets observed per run
- * (`maxBindingWitnesses`, evicted witnesses are counted in the emitted event), rendered body chars inspected
- * (`maxRenderBodyChars`) and the per-run sink nonce alphabet/length (`minNonceChars` / `maxNonceChars`).
- * Hitting a bound truncates explicitly in the `verify.upload_browser_exec.evaluated` payload.
- */
-export const UPLOAD_BROWSER_CHOREO_BUDGETS = Object.freeze({
-  maxAssets: 5,
-  maxBindingWitnesses: 64,
-  maxRenderBodyChars: 256 * 1024,
-  minNonceChars: 22,
-  maxNonceChars: 128,
-} as const)
-
-/**
  * `anti_abuse_parity` burst floor: the fewest distinct invalid guesses a burst must carry before "no throttle /
  * lockout / challenge observed" means anything. The kernel oracle (`kernel/oracles/anti-abuse-parity.ts`) cannot
  * value-import outside the kernel manifest, so it holds a literal mirror pinned to this value by
@@ -63,3 +34,9 @@ export const ANTI_ABUSE_LATENCY_ESCALATION = Object.freeze({
  * (kernel files may value-import only kernel members); re-exported here so the non-authz budget group stays complete.
  */
 export { RESPONSE_DIFF_MAX_TOKENS } from '../text/unicode-tokens.ts'
+
+/**
+ * Proof-script diagnostic: the response body preview a `kovo.adopt` refusal of a non-2xx / non-JSON source
+ * carries (`adopt_unusable_response`). Never silent: the refusal states the full body length beside the clipped preview (`first N of M chars`).
+ */
+export const ADOPT_RESPONSE_SNIPPET_MAX_CHARS = 160

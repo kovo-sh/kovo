@@ -1,28 +1,21 @@
 /**
  * C15 split of `src/server/run-actor.ts` — the per-run Tier 3 approval & park/resume coordinator core:
- * approval-gated broker groups / race bursts, judge + human approval-card waits, approval-blocked
- * assignment termination and orphaned-waiter reconciliation. The concrete `RunTier3ApprovalCoordinator`
- * (`run-actor.ts`) extends this base with the synchronized batch path, settled-worker reconciliation,
- * and the single direct approval-row write (`settlePendingApprovalRequest`).
+ * judge + human approval-card waits, approval-blocked assignment termination and orphaned-waiter
+ * reconciliation. The concrete `RunTier3ApprovalCoordinator` (`run-actor.ts`) extends this base with
+ * settled-worker reconciliation and the single direct approval-row write (`settlePendingApprovalRequest`).
  */
 import { and, eq } from 'drizzle-orm'
 import {
   evaluateTier3Approval,
   type Tier3ApprovalEvaluation,
 } from '../boundary/transport/approval-judge.ts'
-import {
-  BrokerApprovalRequired,
-  BrokerDenied,
-  type BrokerHttpRequest,
-} from '../boundary/transport/broker.ts'
-import type { BrokerRaceBurstResult, Grant } from '../boundary/transport/broker.ts'
+import { BrokerDenied } from '../boundary/transport/broker.ts'
 import type { ExecActiveJob, ExecTier3ApprovalInput } from './exec-exchange.ts'
-import { BudgetExceededError } from '../runtime/llm/provider.ts'
 import type { NamedSecret } from '../redact.ts'
 import { findings } from '../storage/schema.ts'
 import type { Assignment, Run } from '../store.ts'
 import { computeApprovalHeadersDigest } from '../approval-pattern.ts'
-import { planTier3ApprovalTargets, registerStateChangeGrant } from '../tier3-approval.ts'
+import { registerStateChangeGrant } from '../tier3-approval.ts'
 import type { Tier3ApprovalCoordinatorHost } from './run-actor-types.ts'
 import {
   buildWorkerApprovalRequestFacts,
@@ -31,15 +24,10 @@ import {
 import {
   awaitTier3ApprovalDecision,
   tier3ApprovalKey,
-  tier3BatchTargetPreview,
   tier3EvaluationCardFields,
-  tier3HumanDenialMessage,
   tier3JudgeFactFields,
   tier3JudgeRunBindings,
-  tier3TargetRationale,
-  toTier3GroupGrant,
   type Tier3ApprovalDecision,
-  type Tier3GroupGrant,
 } from './run-actor-approvals.ts'
 
 export abstract class RunTier3ApprovalCoordinatorBase {
@@ -51,259 +39,11 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     this.host = host
   }
 
-  async executeApprovedBrokerGroup<T>(
-    job: ExecActiveJob,
-    requests: BrokerHttpRequest[],
-    signal: AbortSignal,
-    options: {
-      isRaceBurst: boolean
-      rationale: string
-      requestPreview: string
-      denyLabel: string
-      secrets: readonly NamedSecret[]
-      execute: () => Promise<T>
-    },
-  ): Promise<T> {
-    const run = this.host.check(job)
-    if (options.isRaceBurst) {
-      const phaseRemaining = this.host.phaseRequestRemaining(run)
-      if (phaseRemaining !== null && requests.length > phaseRemaining) {
-        throw new BudgetExceededError('Race burst would exceed the agent request budget.')
-      }
-    }
-    const approvalPlan = planTier3ApprovalTargets(run, requests, {
-      isRaceBurst: options.isRaceBurst,
-      assignmentId: job.assignment.id,
-    })
-    try {
-      return await options.execute()
-    } catch (err) {
-      if (!(err instanceof BrokerApprovalRequired)) throw err
-      const distinctTargets = approvalPlan.targets
-      const multiTarget = distinctTargets.length > 1
-      const project = this.host.storage.project(run.projectId)
-      const judgeBindings = tier3JudgeRunBindings(this.host.storage, run, project.environment)
-      const approvedGrants: Tier3GroupGrant[] = []
-      const escalatedTargets: Array<{
-        target: (typeof distinctTargets)[number]
-        idx: number
-        evaluation: Awaited<ReturnType<typeof evaluateTier3Approval>>
-      }> = []
-
-      for (let idx = 0; idx < distinctTargets.length; idx += 1) {
-        const target = distinctTargets[idx]!
-        const facts = buildWorkerApprovalRequestFacts(run, {
-          origin: target.origin,
-          method: target.method,
-          pathAndQuery: target.pathAndQuery,
-          personaHandle: target.personaHandle,
-          bodyPreview: target.bodyPreview,
-          headers: target.headers,
-          hasMultipart: target.hasMultipart,
-          isRaceBurst: options.isRaceBurst,
-          hasCompressedBody: target.hasCompressedBody,
-        })
-        const evaluation = await evaluateTier3Approval({
-          policy: run.approvalPolicy ?? 'auto_review',
-          origin: target.origin,
-          method: target.method,
-          pathAndQuery: target.pathAndQuery,
-          scopeRevision: run.scopeRevision,
-          personaHandle: target.personaHandle,
-          rationale: tier3TargetRationale(options.rationale, idx, distinctTargets.length, target),
-          bodyPreview: target.bodyPreview,
-          headers: target.headers,
-          isRaceBurst: options.isRaceBurst,
-          ...tier3JudgeFactFields(facts),
-          ...judgeBindings,
-          signal,
-          secrets: options.secrets,
-        })
-        if (evaluation.decision === 'approve' || evaluation.decision === 'deny') {
-          const approved = evaluation.decision === 'approve'
-          this.host.storage.recordAutoApprovalDecision(run, job.assignment, {
-            origin: target.origin,
-            method: target.method,
-            pathAndQuery: target.pathAndQuery,
-            personaHandle: target.personaHandle,
-            rationale: tier3TargetRationale(options.rationale, idx, distinctTargets.length, target),
-            requestPreview: options.requestPreview,
-            ...tier3EvaluationCardFields(evaluation, facts.hostFloor),
-            secrets: options.secrets,
-            decision: approved ? 'approved' : 'denied',
-            decidedBy: resolveAutoApprovalDecidedBy(evaluation),
-          })
-          if (!approved) {
-            throw new BrokerDenied(
-              `Tier 3 Safety Judge denied ${options.denyLabel} probe: ${evaluation.reason}`,
-            )
-          }
-          approvedGrants.push(toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id))
-        } else {
-          escalatedTargets.push({ target, idx, evaluation })
-        }
-      }
-
-      const canCombineHomogeneousBatch =
-        !options.isRaceBurst &&
-        escalatedTargets.length > 1 &&
-        escalatedTargets.every(
-          item =>
-            item.target.method.toUpperCase() === escalatedTargets[0]!.target.method.toUpperCase() &&
-            item.evaluation.riskLevel === escalatedTargets[0]!.evaluation.riskLevel,
-        )
-
-      if (canCombineHomogeneousBatch) {
-        const primary = escalatedTargets[0]!
-        const human = await this.waitForHumanTier3Card(
-          job,
-          run,
-          {
-            origin: primary.target.origin,
-            method: primary.target.method,
-            pathAndQuery: primary.target.pathAndQuery,
-            personaHandle: primary.target.personaHandle,
-            rationale: options.rationale,
-            requestPreview: options.requestPreview,
-            bodyPreview: primary.target.bodyPreview,
-            isRaceBurst: false,
-            ...tier3EvaluationCardFields(primary.evaluation, null),
-            secrets: options.secrets,
-          },
-          signal,
-        )
-        if (!human.approved) {
-          throw new BrokerDenied(tier3HumanDenialMessage(options.denyLabel, human.deniedReason))
-        }
-        for (const { target } of escalatedTargets) {
-          approvedGrants.push(toTier3GroupGrant(target, false, job.assignment.id, human.approvalId))
-        }
-      } else {
-        for (const { target, idx, evaluation } of escalatedTargets) {
-          // If an earlier card in this batch granted a durable lease, delegate eligibility to the
-          // single authoritative `leaseAuthorizes` -> `evaluateLeaseEligibility` path (R4-H-1).
-          const canReuseDurableLease =
-            project.environment !== 'local-lab' &&
-            evaluation.stage !== 'hard_escalation' &&
-            evaluation.riskLevel !== 'high' &&
-            this.host.storage.leaseAuthorizes(
-              run.id,
-              target.origin,
-              target.method,
-              target.pathAndQuery,
-              target.personaHandle,
-              {
-                body: target.bodyPreview ?? null,
-                headers: target.headers,
-                hasMultipart: target.hasMultipart,
-                isRaceBurst: options.isRaceBurst,
-                riskLevel: evaluation.riskLevel,
-                environmentMode: run.environmentMode,
-              },
-            )
-          if (canReuseDurableLease) {
-            this.host.storage.recordAutoApprovalDecision(run, job.assignment, {
-              origin: target.origin,
-              method: target.method,
-              pathAndQuery: target.pathAndQuery,
-              personaHandle: target.personaHandle,
-              rationale: tier3TargetRationale(
-                options.rationale,
-                idx,
-                distinctTargets.length,
-                target,
-              ),
-              requestPreview: options.requestPreview,
-              riskLevel: evaluation.riskLevel,
-              policyNote: 'Authorized by active durable operator approval lease.',
-              secrets: options.secrets,
-              decision: 'approved',
-              decidedBy: 'auto-review:rule',
-            })
-            approvedGrants.push(toTier3GroupGrant(target, false, job.assignment.id))
-            continue
-          }
-          const targetPreview = multiTarget
-            ? tier3BatchTargetPreview(target, idx, distinctTargets.length, requests.length)
-            : options.requestPreview
-          const human = await this.waitForHumanTier3Card(
-            job,
-            run,
-            {
-              origin: target.origin,
-              method: target.method,
-              pathAndQuery: target.pathAndQuery,
-              personaHandle: target.personaHandle,
-              rationale: tier3TargetRationale(
-                options.rationale,
-                idx,
-                distinctTargets.length,
-                target,
-              ),
-              requestPreview: targetPreview,
-              bodyPreview: target.bodyPreview,
-              isRaceBurst: options.isRaceBurst,
-              ...tier3EvaluationCardFields(evaluation, null),
-              secrets: options.secrets,
-            },
-            signal,
-          )
-          if (!human.approved) {
-            throw new BrokerDenied(tier3HumanDenialMessage(options.denyLabel, human.deniedReason))
-          }
-          approvedGrants.push(
-            toTier3GroupGrant(target, options.isRaceBurst, job.assignment.id, human.approvalId),
-          )
-        }
-      }
-
-      const freshRun = this.host.check(job)
-      for (const grantTarget of approvedGrants) {
-        registerStateChangeGrant(
-          this.host.stateChangeApprovals,
-          this.host.burstApprovalInstances,
-          freshRun,
-          grantTarget,
-        )
-      }
-      return await options.execute()
-    }
-  }
-
-  executeApprovedRaceBurst(
-    job: ExecActiveJob,
-    requests: BrokerHttpRequest[],
-    grant: Grant,
-    signal: AbortSignal,
-    options: {
-      stepTitle: string
-      rationale?: string
-      secrets: readonly NamedSecret[]
-      execute?: () => Promise<BrokerRaceBurstResult>
-    },
-  ): Promise<BrokerRaceBurstResult> {
-    return this.executeApprovedBrokerGroup(job, requests, signal, {
-      isRaceBurst: true,
-      rationale:
-        options.rationale ??
-        `Tier 3 concurrent race burst (${requests.length}x) during step "${options.stepTitle}"`,
-      requestPreview: JSON.stringify({ count: requests.length, sample: requests[0] }, null, 2),
-      denyLabel: 'race-burst',
-      secrets: options.secrets,
-      execute:
-        options.execute ?? (() => this.host.broker.executeRaceBurst(requests, grant, signal)),
-    })
-  }
-
   async waitForTier3Approval(
     job: ExecActiveJob,
-    input: ExecTier3ApprovalInput & { deferGrant?: boolean },
+    input: ExecTier3ApprovalInput,
     signal: AbortSignal,
-  ): Promise<{
-    approved: boolean
-    deniedReason?: string
-    grantTarget?: Tier3GroupGrant
-  }> {
+  ): Promise<{ approved: boolean; deniedReason?: string }> {
     const run = this.host.check(job)
     const project = this.host.storage.project(run.projectId)
     if (run.capabilityTier < 3) {
@@ -346,25 +86,31 @@ export abstract class RunTier3ApprovalCoordinatorBase {
       secrets: input.secrets,
     })
 
-    const grantTarget = (approvalId?: string) => ({
-      origin: input.origin,
-      method: input.method,
-      pathAndQuery: input.pathAndQuery,
-      personaHandle: input.personaHandle ?? null,
-      bodyHash: input.bodyHash,
-      bodyPreview: input.bodyPreview ?? null,
-      ...(input.headers !== undefined ? { headers: input.headers } : {}),
-      headersDigest: computeApprovalHeadersDigest(input.headers),
-      hasMultipart: facts.hasMultipart,
-      multipartKind: facts.multipartKind,
-      hasCompressedBody: facts.hasCompressedBody,
-      hasMethodOverride: facts.hasMethodOverride,
-      isRaceBurst: input.isRaceBurst,
-      isRceProof: input.isRceProof,
-      assignmentId: job.assignment.id,
-      ...(approvalId ? { approvalId } : {}),
-      instances: input.approvalInstances,
-    })
+    const registerGrant = (approvalId?: string) =>
+      registerStateChangeGrant(
+        this.host.stateChangeApprovals,
+        this.host.burstApprovalInstances,
+        run,
+        {
+          origin: input.origin,
+          method: input.method,
+          pathAndQuery: input.pathAndQuery,
+          personaHandle: input.personaHandle ?? null,
+          bodyHash: input.bodyHash,
+          bodyPreview: input.bodyPreview ?? null,
+          ...(input.headers !== undefined ? { headers: input.headers } : {}),
+          headersDigest: computeApprovalHeadersDigest(input.headers),
+          hasMultipart: facts.hasMultipart,
+          multipartKind: facts.multipartKind,
+          hasCompressedBody: facts.hasCompressedBody,
+          hasMethodOverride: facts.hasMethodOverride,
+          isRaceBurst: input.isRaceBurst,
+          isRceProof: input.isRceProof,
+          assignmentId: job.assignment.id,
+          ...(approvalId ? { approvalId } : {}),
+          instances: input.approvalInstances,
+        },
+      )
 
     if (evaluation.decision === 'approve' || evaluation.decision === 'deny') {
       const approved = evaluation.decision === 'approve'
@@ -381,16 +127,8 @@ export abstract class RunTier3ApprovalCoordinatorBase {
         decidedBy: resolveAutoApprovalDecidedBy(evaluation),
       })
       if (!approved) return { approved: false, deniedReason: evaluation.reason }
-      const targetGrant = grantTarget()
-      if (!input.deferGrant) {
-        registerStateChangeGrant(
-          this.host.stateChangeApprovals,
-          this.host.burstApprovalInstances,
-          run,
-          targetGrant,
-        )
-      }
-      return { approved: true, grantTarget: targetGrant }
+      registerGrant()
+      return { approved: true }
     }
 
     const human = await this.waitForHumanTier3Card(
@@ -417,16 +155,8 @@ export abstract class RunTier3ApprovalCoordinatorBase {
         ...(human.deniedReason ? { deniedReason: human.deniedReason } : {}),
       }
     }
-    const targetGrant = grantTarget(human.approvalId)
-    if (!input.deferGrant) {
-      registerStateChangeGrant(
-        this.host.stateChangeApprovals,
-        this.host.burstApprovalInstances,
-        run,
-        targetGrant,
-      )
-    }
-    return { approved: true, grantTarget: targetGrant }
+    registerGrant(human.approvalId)
+    return { approved: true }
   }
 
   private async waitForHumanTier3Card(

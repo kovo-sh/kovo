@@ -60,13 +60,6 @@ export function hasCompressedContentEncoding(headers: Record<string, string> | u
   return ce !== '' && !/^identity$/i.test(ce)
 }
 
-/** True when a Content-Type header declares multipart (malformed boundary included). */
-export function hasDeclaredMultipartContentType(
-  headers: Record<string, string> | undefined,
-): boolean {
-  return /^\s*multipart\//i.test(headerLookup(headers, 'content-type') ?? '')
-}
-
 /**
  * Compatibility wrapper: read-only GraphQL classification lives in `scope-policy.ts` so the
  * environment contract, broker and browser all agree on what a verified read-only query is.

@@ -5,68 +5,39 @@ import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog.tsx'
 import { Input } from '../ui/input.tsx'
+import { copyText } from '../ui/state-panel.tsx'
 
 export interface DevicesSessionModalProps {
   open?: boolean
   onClose: () => void
 }
 
+/** Subset of `/_kovo/auth/pairing-link` (scripts/serve.ts) the modal renders. */
 interface PairingLinkResponse {
   url: string
   expiresAt: string
-  ttlSeconds: number
 }
 
+/** Subset of `/_kovo/auth/status` (scripts/serve.ts) the modal renders; the server owns loopback detection. */
 interface AuthStatusResponse {
   authenticated: boolean
-  origin: string
   loopbackOnly: boolean
-  publicOriginConfigured: boolean
-  activePairingLinks: number
   pairingTtlSeconds: number
 }
 
 type SessionState = 'loading' | 'active' | 'expired' | 'unavailable'
 
-function isLoopbackUrl(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase()
-    return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1'
-  } catch {
-    return false
-  }
-}
-
 const SVG_ICON_CLASS =
   'block shrink-0 fill-none stroke-current [stroke-width:1.5] [stroke-linecap:round] [stroke-linejoin:round]'
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    return false
-  }
-}
 
 async function readAuthError(response: Response, fallback: string): Promise<string> {
   if (response.status === 401) return 'Local session expired. Open Kovo using the startup login URL.'
   if (response.status === 404) return 'Local session controls are only available when running the local server.'
-  try {
-    const contentType = response.headers.get('content-type') ?? ''
-    if (contentType.includes('application/json')) {
-      const body = await response.json() as { error?: string }
-      if (body.error) return body.error
-    } else {
-      const text = (await response.text()).trim()
-      if (text) return text
-    }
-  } catch {
-    // Fall back to default message
-  }
-  return fallback
+  // Only the server's `{ error }` JSON is shown; any other body (e.g. a proxy's HTML page) gets the fallback.
+  if (!(response.headers.get('content-type') ?? '').includes('application/json')) return fallback
+  const body: unknown = await response.json().catch(() => null)
+  const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
+  return typeof error === 'string' && error ? error : fallback
 }
 
 function formatCountdown(totalSeconds: number): string {
@@ -76,10 +47,16 @@ function formatCountdown(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
-function resolveExpiryMs(link: PairingLinkResponse, mintedAtMs: number): number {
+/** Fail closed: a link without a parseable server expiry renders as already expired. */
+function resolveExpiryMs(link: PairingLinkResponse): number {
   const parsed = Date.parse(link.expiresAt)
-  if (Number.isFinite(parsed)) return parsed
-  return mintedAtMs + (link.ttlSeconds > 0 ? link.ttlSeconds : 300) * 1000
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** Pairing-link lifetime copy from the server's `pairingTtlSeconds` ("5 minutes", "90 seconds"). */
+function formatPairingLifetime(ttlSeconds: number): string {
+  const [n, unit] = ttlSeconds > 0 && ttlSeconds % 60 === 0 ? [ttlSeconds / 60, 'minute'] : [ttlSeconds, 'second']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
 export function DevicesIcon({ className }: { className?: string }) {
@@ -249,10 +226,9 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
       const mintedAt = Date.now()
       setSessionState('active')
       setPairingLink(data)
-      setExpiresAtMs(resolveExpiryMs(data, mintedAt))
+      setExpiresAtMs(resolveExpiryMs(data))
       setNowMs(mintedAt)
-      setAuthStatus(prev => (prev ? { ...prev, activePairingLinks: prev.activePairingLinks + 1 } : prev))
-      const copied = await copyTextToClipboard(data.url)
+      const copied = await copyText(data.url)
       if (copied) {
         markCopied()
       } else {
@@ -268,24 +244,13 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
   async function handleCopyExisting() {
     if (!pairingLink) return
     setErrorMessage('')
-    const copied = await copyTextToClipboard(pairingLink.url)
-    if (copied) {
+    if (await copyText(pairingLink.url)) {
       markCopied()
       return
     }
     urlInputRef.current?.focus()
     urlInputRef.current?.select()
-    let execCopied = false
-    try {
-      execCopied = typeof document !== 'undefined' && document.execCommand('copy')
-    } catch {
-      execCopied = false
-    }
-    if (execCopied) {
-      markCopied()
-    } else {
-      setCopyState('fallback')
-    }
+    setCopyState('fallback')
   }
 
   async function handleRotateSession() {
@@ -308,7 +273,6 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
       setPairingLink(null)
       setExpiresAtMs(null)
       setCopyState('idle')
-      setAuthStatus(prev => (prev ? { ...prev, activePairingLinks: 0 } : prev))
       setStatusMessage('All other devices have been signed out and pending pairing links cleared. This browser stays signed in.')
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Could not sign out other devices.')
@@ -321,10 +285,7 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
   const isExpired = Boolean(pairingLink) && remainingSeconds <= 0
   const isExpiringSoon = Boolean(pairingLink) && remainingSeconds > 0 && remainingSeconds <= 60
   const controlsDisabled = busy || sessionState === 'expired' || sessionState === 'unavailable'
-  const pairingLoopbackOnly = Boolean(
-    (pairingLink && isLoopbackUrl(pairingLink.url)) ||
-    (!pairingLink && authStatus?.loopbackOnly),
-  )
+  const pairingLoopbackOnly = authStatus?.loopbackOnly === true
 
   const badgeProps: { variant: 'ok' | 'danger' | 'warn' | 'neutral'; dotClass: string; label: string } =
     sessionState === 'active'
@@ -386,7 +347,8 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
                   Pair another device
                 </h3>
                 <p className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
-                  Create a single-use 5-minute link to open Kovo on another browser or phone.
+                  {/* Static copy: status-dependent words here re-wrap the paragraph and shift the centered dialog. */}
+                  Create a single-use link to open Kovo on another browser or phone.
                 </p>
               </div>
             </div>
@@ -408,6 +370,12 @@ export function DevicesSessionModal({ open = true, onClose }: DevicesSessionModa
                 >
                   {pairingPending ? 'Generating link…' : 'Generate pairing link'}
                 </Button>
+                {/* Single-line hint inside the fixed-height button row: the loaded lifetime never changes the height. */}
+                {authStatus ? (
+                  <span className="min-w-0 truncate text-[12px] leading-[18px] text-fg-subtle">
+                    Expires after {formatPairingLifetime(authStatus.pairingTtlSeconds)}
+                  </span>
+                ) : null}
               </div>
             ) : (
               <div className="flex flex-col gap-[9px] rounded-[9px] border border-line-2 bg-sunk p-3">

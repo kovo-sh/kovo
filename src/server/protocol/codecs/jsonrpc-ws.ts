@@ -264,18 +264,47 @@ function parseJsonFrame(text: string | undefined): unknown {
 const isWsFramesEnvelope = (v: unknown): v is WsFramesEnvelope =>
   isRecord(v) && Array.isArray(v.frames) && v.frames.length > 0 && Object.keys(v).length === 1
 
+/** Separator of the raw recorded WS body: one direction's frame texts in order, newline-joined. */
+const WS_FRAME_JOIN = '\n'
+
+/** The raw recorded body of one WS direction (both recorders): frame texts newline-joined, in order. */
+export function joinWsFrameTexts(texts: readonly string[]): string {
+  return texts.join(WS_FRAME_JOIN)
+}
+
+/** Inverse of {@link joinWsFrameTexts} for a body without its frame array (at most `limit` parts). */
+export function splitWsFrameText(text: string, limit: number): string[] {
+  return text.split(WS_FRAME_JOIN, limit)
+}
+
+/**
+ * Raw per-frame texts of a WS direction that is not all JSON: the `{ textFrames: [...] }` envelope (>= 1 string frame,
+ * no other member), else `null`. Frame boundaries ride in the array, never in a newline a frame may itself contain.
+ */
+export function wsTextFramesOf(v: unknown): readonly string[] | null {
+  if (!isRecord(v) || Object.keys(v).length !== 1 || !Array.isArray(v.textFrames)) return null
+  const frames: readonly unknown[] = v.textFrames
+  return frames.length > 0 && frames.every(f => typeof f === 'string') ? (frames as string[]) : null
+}
+
 /**
  * The ONE multi-frame WebSocket wire encoding (`kovo.ws` recorder and every decoder agree on it). One direction's frame
  * texts: a lone JSON frame -> its value. Otherwise, when every frame is one JSON document or a run of newline-delimited
  * JSON lines -> `{ frames: [...] }` (per message / line, in order: separate messages, never one joined document). Any
- * non-JSON frame or line -> `undefined`.
+ * other direction whose newline-joined body would hide frame boundaries (several frames, or a lone frame carrying its
+ * own newline) -> `{ textFrames: [...] }` (every raw frame text, in order; {@link wsTextFramesOf}); a lone newline-free
+ * non-JSON frame -> `undefined` (its raw text is unambiguous).
  */
 export function encodeWsFramesJson(texts: readonly string[]): unknown {
   if (texts.length === 0) return undefined
   if (texts.length === 1) {
     const lone = parseJsonFrame(texts[0])
-    if (lone !== undefined) return lone
+    // A lone frame shaped like the text envelope stays its own raw frame: the encoding is injective.
+    if (lone !== undefined)
+      return wsTextFramesOf(lone) === null ? lone : { textFrames: [texts[0]!] }
   }
+  const ambiguousJoin = texts.length > 1 || texts[0]!.includes(WS_FRAME_JOIN)
+  const notAllJson = ambiguousJoin ? { textFrames: [...texts] } : undefined
   const values: unknown[] = []
   for (const text of texts) {
     const whole = parseJsonFrame(text)
@@ -284,14 +313,20 @@ export function encodeWsFramesJson(texts: readonly string[]): unknown {
       continue
     }
     const lines = text.split('\n').filter(line => line.trim().length > 0)
-    if (lines.length === 0) return undefined
+    if (lines.length === 0) return notAllJson
     for (const line of lines) {
       const value = parseJsonFrame(line)
-      if (value === undefined) return undefined
+      if (value === undefined) return notAllJson
       values.push(value)
     }
   }
   return { frames: values }
+}
+
+/** Newline-joined text of a `{ textFrames }` direction: this codec reads it exactly as the raw recorded body. */
+function joinedTextFrames(json: unknown): string | null {
+  const texts = wsTextFramesOf(json)
+  return texts === null ? null : joinWsFrameTexts(texts)
 }
 
 /**
@@ -314,7 +349,10 @@ const escFrameOpId = (opId: string): string => opId.replaceAll('\\', '\\\\').rep
  * index. `msg:[` is no single-frame opId and every `,` inside a frame opId is escaped, so a single JSON-RPC batch frame
  * (`[a, "msg:b"]`) never aliases the conversation `[[a], {type:"b"}]`, nor one frame split differently another.
  */
-export function decodeWsRequest(req: ProtocolRequestView): CodecRequestMatch {
+export function decodeWsRequest(wire: ProtocolRequestView): CodecRequestMatch {
+  const joined = joinedTextFrames(wire.bodyJson)
+  const req =
+    joined === null ? wire : { ...wire, bodyText: joined, bodyJson: parseJsonLoose(joined) }
   const frames = wsFramesOf(req.bodyJson, req.bodyText)
   if (frames === null) return decodeWsFrame(req)
   const { bodyText: _joined, ...view } = req
@@ -392,7 +430,9 @@ function payloadErrorHit(frame: Record<string, unknown>): ReturnType<typeof wors
 }
 
 /** Classify a WebSocket reply (single frame, multi-frame envelope, or a rejected handshake), fail-closed. */
-export function decodeWsResponse(res: ProtocolResponseView): CodecResponseDecode {
+export function decodeWsResponse(wire: ProtocolResponseView): CodecResponseDecode {
+  const joined = joinedTextFrames(wire.json)
+  const res = joined === null ? wire : { ...wire, bodyText: joined, json: parseJsonLoose(joined) }
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
   if (res.status !== 101 && (res.status < 200 || res.status >= 300)) {

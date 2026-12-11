@@ -84,7 +84,7 @@ export function main(argv = process.argv.slice(2), deps = {}) {
   const { clusters, jobs, ratchets } = built.summary
   stdout.write(
     `kovo-dispatch-greening: clusters=${clusters} jobs=${jobs} ratchets=${ratchets.join(',') || '-'} ` +
-      `dag=${out}\n  next: node scripts/kovo-dispatch.mjs --dag ${out} --auto-merge --dry-run\n`,
+      `dag=${out}\n  next: node scripts/kovo-dispatch.mjs --dag ${out} --dry-run\n`,
   )
   return 0
 }

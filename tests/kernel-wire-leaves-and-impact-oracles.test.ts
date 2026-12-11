@@ -21,9 +21,7 @@ import {
 } from '../src/server/kernel/oracles/header-contract.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  createHostRevocationWitness,
   evaluateTemporalRevocation,
-  type RevocationClaims,
   type TemporalRevocationInput,
 } from '../src/server/kernel/oracles/temporal-revocation.ts'
 import {
@@ -38,6 +36,8 @@ import {
   extractWireLeafSet,
   exchangeSurface,
   extractWireLeaves,
+  isAnonymousExchange,
+  privateWireLeaves,
   sealWitnessedWireExchange,
   walkJsonLeaves,
   witnessedExchangeError,
@@ -59,15 +59,13 @@ const T = 'https://app.target.test',
 
 /**
  * Replace every JSON `witness` handle with a symbol-branded host witness (`null` leaves the record unwitnessed): exchange
- * records are host-sealed, revocation attestations go through `createHostRevocationWitness`.
+ * records are host-sealed.
  */
 function brand<V>(v: V): V {
   if (Array.isArray(v)) return v.map(brand) as V
   if (!v || typeof v !== 'object') return v
   const out: Record<string, unknown> = {}
   const id = (v as Record<string, unknown>).witness
-  if (typeof id === 'string' && 'revocationEventId' in v)
-    return createHostRevocationWitness(id, v as unknown as RevocationClaims) as V
   for (const [k, x] of Object.entries(v)) {
     if (k === 'witness') {
       if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
@@ -260,7 +258,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
     ])
   })
 
-  it('XML / SVG text + attributes; DOCTYPE entities are never expanded (no XXE)', () => {
+  it('XML / SVG text + attributes; DOCTYPE internal subsets fail closed (no XXE)', () => {
     const xml =
       '<?xml version="1.0"?><!-- c --><root id="r&amp;1"><item>a &lt;b&gt; &#65;</item><item><![CDATA[x<y]]></item><e/></root>'
     assert.deepEqual(pairs(extractWireLeaves({ body: xml, contentType: 'application/xml' })), [
@@ -269,9 +267,8 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
       'xml:/root/item=x<y',
     ])
     const xxe = '<!DOCTYPE r [<!ENTITY e SYSTEM "file:///etc/hostname">]><r>&e;</r>'
-    assert.deepEqual(pairs(extractWireLeaves({ body: xxe, contentType: 'text/xml' })), [
-      'xml:/r=&e;',
-    ])
+    const xxeSet = extractWireLeafSet({ body: xxe, contentType: 'text/xml' })
+    assert.deepEqual([xxeSet.bodyFormat, xxeSet.leaves.length], ['opaque', 0])
     assert.deepEqual(
       pairs(
         extractWireLeaves({
@@ -585,58 +582,34 @@ describe('header contract oracle edge cases', () => {
 describe('temporal revocation oracle edge cases', () => {
   const auth = { authorization: 'Bearer t' }
   const notes = '{"notes":[{"body":"private plan v7"}]}'
+  const bound = { principal: 'v', credentialFingerprint: 'fp-t', requestHeaders: auth }
+  const effect = (afterStatus = 401) => ({
+    before: xch('eb', 3, '/api/profile', 200, { ...bound, responseBody: '{"name":"v"}' }),
+    after: xch('ea', 5, '/api/profile', afterStatus, { ...bound, responseBody: '{"error":"x"}' }),
+  })
   const input = (o: Partial<TemporalRevocationInput> = {}): TemporalRevocationInput => ({
     mode: 'same_surface_reuse',
-    revocationKind: 'role_downgrade',
+    revocationKind: 'logout',
     revokedCredentialFingerprint: 'fp-t',
-    baselineAuthRead: xch('b', 2, '/api/admin/notes', 200, {
-      principal: 'v',
-      credentialFingerprint: 'fp-t',
-      requestHeaders: auth,
-      responseBody: notes,
-    }),
-    revocationEvent: xch('r', 3, '/api/members/v/role', 200, {
-      method: 'PATCH',
-      principal: 'owner',
-      credentialFingerprint: 'fp-owner',
-    }),
-    postRevokeReplay: xch('p', 4, '/api/admin/notes', 200, {
-      principal: 'v',
-      credentialFingerprint: 'fp-t',
-      requestHeaders: auth,
-      responseBody: notes,
-    }),
+    baselineAuthRead: xch('b', 2, '/api/admin/notes', 200, { ...bound, responseBody: notes }),
+    revocationEvent: xch('r', 4, '/api/logout', 204, { ...bound, method: 'POST' }),
+    postRevokeReplay: xch('p', 6, '/api/admin/notes', 200, { ...bound, responseBody: notes }),
     anonControl: xch('a', 1, '/api/admin/notes', 401, { responseBody: '{"error":"x"}' }),
-    downgradedRoleControl: xch('d', 5, '/api/admin/notes', 403, {
-      principal: 'v',
-      credentialFingerprint: 'fp-fresh',
-      responseBody: '{"error":"forbidden"}',
-    }),
-    revocationWitness: createHostRevocationWitness('rw', {
-      revocationEventId: 'r',
-      revokedCredentialFingerprint: 'fp-t',
-      principal: 'v',
-    }),
+    revocationEffect: effect(),
     ...o,
   })
-  it('role_downgrade confirms only when a fresh downgraded credential is refused the same leaf', () => {
+  it('confirms only with a host-witnessed 401 effect; role_downgrade is no longer a revocation kind', () => {
     assert.equal(evaluateTemporalRevocation(input()).confirmed, true)
-    assert.equal(
-      evaluateTemporalRevocation(input({ downgradedRoleControl: null })).rejectedBy,
-      'downgraded_role_control_missing',
-    )
-    const entitled = xch('d', 5, '/api/admin/notes', 200, {
-      principal: 'v',
-      credentialFingerprint: 'fp-fresh',
-      responseBody: notes,
-    })
-    assert.equal(
-      evaluateTemporalRevocation(input({ downgradedRoleControl: entitled })).rejectedBy,
-      'downgraded_role_still_entitled',
-    )
+    for (const [o, code] of [
+      [{ revocationEffect: null }, 'revocation_effect_unwitnessed'],
+      [{ revocationEffect: effect(403) }, 'revocation_effect_unwitnessed'],
+      [{ revocationKind: 'role_downgrade' as 'logout' }, 'unknown_revocation_kind'],
+    ] as const) {
+      assert.equal(evaluateTemporalRevocation(input(o)).rejectedBy, code, JSON.stringify(o))
+    }
   })
   it('a replay with a different credential header or principal never binds to the revoked credential', () => {
-    const swapped = xch('p', 4, '/api/admin/notes', 200, {
+    const swapped = xch('p', 6, '/api/admin/notes', 200, {
       principal: 'v',
       credentialFingerprint: 'fp-t',
       requestHeaders: { authorization: 'Bearer other' },
@@ -882,61 +855,133 @@ describe('witnessed exchange hardening (BH6-C23)', () => {
     )
   })
 
-  it('a revocation attestation binds event, credential and principal into the host brand', () => {
-    const claims = { revocationEventId: 'r', revokedCredentialFingerprint: 'fp-t', principal: 'v' }
-    const witness = createHostRevocationWitness('rw2', claims)
-    assert.ok(Object.isFrozen(witness))
-    assert.throws(
-      () => createHostRevocationWitness('rw3', { ...claims, principal: ' ' }),
-      TypeError,
-    )
+  it('a retired host revocation attestation never substitutes for a witnessed revocation effect', () => {
     const auth = { authorization: 'Bearer t' }
     const notes = '{"notes":[{"body":"private plan v7"}]}'
+    const bound = { principal: 'v', credentialFingerprint: 'fp-t', requestHeaders: auth }
     const base: TemporalRevocationInput = {
       mode: 'same_surface_reuse',
       revocationKind: 'logout',
       revokedCredentialFingerprint: 'fp-t',
-      baselineAuthRead: xch('b', 2, '/api/notes', 200, {
-        principal: 'v',
-        credentialFingerprint: 'fp-t',
-        requestHeaders: auth,
-        responseBody: notes,
-      }),
-      revocationEvent: xch('r', 3, '/api/logout', 204, {
-        method: 'POST',
-        principal: 'v',
-        credentialFingerprint: 'fp-t',
-        requestHeaders: auth,
-      }),
-      postRevokeReplay: xch('p', 4, '/api/notes', 200, {
-        principal: 'v',
-        credentialFingerprint: 'fp-t',
-        requestHeaders: auth,
-        responseBody: notes,
-      }),
+      baselineAuthRead: xch('b', 2, '/api/notes', 200, { ...bound, responseBody: notes }),
+      revocationEvent: xch('r', 3, '/api/logout', 204, { ...bound, method: 'POST' }),
+      postRevokeReplay: xch('p', 4, '/api/notes', 200, { ...bound, responseBody: notes }),
       anonControl: xch('a', 1, '/api/notes', 401, { responseBody: '{"error":"x"}' }),
     }
-    assert.equal(
-      evaluateTemporalRevocation({ ...base, revocationWitness: witness }).confirmed,
-      true,
-    )
-    assert.equal(
-      evaluateTemporalRevocation(base).rejectedBy,
-      'revocation_effect_unwitnessed',
-      'caller label alone',
-    )
-    for (const forged of [
-      { ...witness, revokedCredentialFingerprint: 'fp-other' },
-      { ...witness, principal: 'someone' },
-      { ...witness, revocationEventId: 'b' },
-      { ...claims, hostWitness: createHostVerifiedExchangeWitness('rw4') },
-      { ...witness, hostWitness: w('b') },
-    ]) {
+    const attestation = {
+      revocationEventId: 'r',
+      revokedCredentialFingerprint: 'fp-t',
+      principal: 'v',
+      hostWitness: createHostVerifiedExchangeWitness('rw'),
+    }
+    for (const kind of ['logout', 'token_revoke', 'password_reset'] as const) {
+      const legacy = { ...base, revocationKind: kind, revocationWitness: attestation }
       assert.equal(
-        evaluateTemporalRevocation({ ...base, revocationWitness: forged }).rejectedBy,
+        evaluateTemporalRevocation(legacy as TemporalRevocationInput).rejectedBy,
         'revocation_effect_unwitnessed',
-        JSON.stringify(forged),
+        kind,
       )
     }
+  })
+})
+
+describe('private-leaf diff canonicalization (@kernel)', () => {
+  const victim = (o: Partial<WitnessedWireExchange> = {}): WitnessedWireExchange =>
+    xch('pv', 2, '/api/me', 200, {
+      principal: 'victim',
+      credentialFingerprint: 'fp',
+      requestHeaders: { authorization: 'Basic eDp5' },
+      responseBody: '{"email":"alice@corp.test"}',
+      ...o,
+    })
+  const anon401 = xch('pa', 1, '/api/me', 401, { responseBody: '{"error":"no"}' })
+  const priv = (v: WitnessedWireExchange, a: WitnessedWireExchange = anon401): string[] =>
+    pairs(privateWireLeaves(v, a).leaves)
+
+  it('clean twin: a value the request never carries and the control never shows stays private', () => {
+    assert.deepEqual(priv(victim()), ['json:$.email=alice@corp.test'])
+    assert.deepEqual(priv(victim({ path: '/api/me?q=other+words&bad=%E0%A4%A' })), [
+      'json:$.email=alice@corp.test',
+    ])
+  })
+
+  it('values echoed from the request in any percent / plus / body-codec form are never private', () => {
+    // One malformed escape elsewhere in the query must not hide a per-component-encoded echo.
+    assert.deepEqual(priv(victim({ path: '/api/me?bad=%E0%A4%A&echo=alice%40corp.test' })), [])
+    const spaced = { responseBody: '{"name":"alice smith"}' }
+    assert.deepEqual(priv(victim({ ...spaced, path: '/api/me?q=alice+smith' })), [])
+    assert.deepEqual(priv(victim({ ...spaced, path: '/api/me?q=other+smith' })), [
+      'json:$.name=alice smith',
+    ])
+    // JSON-escaped and form-encoded request bodies echo their decoded value.
+    assert.deepEqual(priv(victim({ requestBody: '{"q":"alice\\u0040corp.test"}' })), [])
+    assert.deepEqual(
+      priv(
+        victim({
+          requestBody: 'q=alice%40corp.test',
+          requestHeaders: {
+            authorization: 'Basic eDp5',
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        }),
+      ),
+      [],
+    )
+    // Percent-encoded cookie / header values are echoes too.
+    assert.deepEqual(
+      priv(
+        victim({ requestHeaders: { authorization: 'Basic eDp5', cookie: 'e=alice%40corp.test' } }),
+      ),
+      [],
+    )
+  })
+
+  it('a request that decodes truncated makes the echo check unprovable (fail closed)', () => {
+    const r = privateWireLeaves(
+      victim({ requestHeaders: { authorization: 'Basic eDp5', 'x-n': 5 as unknown as string } }),
+      anon401,
+    )
+    assert.deepEqual([r.reason, r.leaves.length], ['request_leaves_truncated', 0])
+  })
+
+  it('a public copy inside a decoded control leaf (escaped / entity form) is never private', () => {
+    const anon200 = (responseBody: string) => xch('pa2', 1, '/api/me', 200, { responseBody })
+    assert.deepEqual(priv(victim(), anon200('{"msg":"owner: alice\\u0040corp.test"}')), [])
+    assert.deepEqual(priv(victim(), anon200('<r><owner>alice&#64;corp.test</owner></r>')), [])
+    assert.deepEqual(priv(victim(), anon200('{"msg":"owner: someone else"}')), [
+      'json:$.email=alice@corp.test',
+    ])
+  })
+
+  it('every shared credential header (and malformed headers) disqualifies an anonymous control', () => {
+    assert.equal(isAnonymousExchange(anon401), true)
+    for (const h of ['proxy-authorization', 'x-api-key', 'x-auth-token'])
+      assert.equal(
+        isAnonymousExchange(reseal(anon401, { requestHeaders: { [h]: 'k1' } })),
+        false,
+        h,
+      )
+    assert.equal(
+      isAnonymousExchange(reseal(anon401, { requestHeaders: { 'x-k': 5 as unknown as string } })),
+      false,
+    )
+    const cors: HeaderContractInput = {
+      mode: 'cors_credentialed_read',
+      canaryOrigin: C,
+      victimRead: victim({
+        requestHeaders: { origin: C, authorization: 'Basic eDp5' },
+        responseHeaders: {
+          'access-control-allow-origin': C,
+          'access-control-allow-credentials': 'true',
+        },
+      }),
+      anonControl: anon401,
+    }
+    assert.equal(evaluateHeaderContract(cors).confirmed, true, 'clean twin confirms')
+    const keyed = {
+      ...cors,
+      anonControl: reseal(anon401, { requestHeaders: { 'x-api-key': 'k1' } }),
+    }
+    assert.equal(evaluateHeaderContract(keyed).rejectedBy, 'cors_anon_control_not_anonymous')
   })
 })

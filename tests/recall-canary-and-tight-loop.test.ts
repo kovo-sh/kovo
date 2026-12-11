@@ -881,6 +881,10 @@ describe('runTightLoop (injected step runner)', () => {
       assert.equal(r.fixDispatches, 0)
       assert.ok(!calls.includes('fix'))
       assert.ok(!r.kernelReview.suggestedCommand.includes('--auto-merge'))
+      assert.ok(
+        r.kernelReview.suggestedCommand.includes('--hold'),
+        'auto-merge is the default: hold explicitly',
+      )
     }
   })
 

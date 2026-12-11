@@ -14,7 +14,6 @@ import { describe, test } from 'node:test'
 import { scanStatusLiterals } from '../scripts/check-status-literals.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { isHttp2xx, isHttpAuthDenied, isHttpDeniedOrNotFound, isNotFoundOutcome } from '../src/server/kernel/fact-graph/predicates.ts'
-import { isSuccessStatus } from '../src/server/kernel/floor/recipe-verdicts.ts'
 import {
   foldOutcome, foldStatus, isUnauthenticatedDenialReason, outcomeHttpStatus, outcomeIsAblationDenial, outcomeIsAuthDenial,
   outcomeIsClientRejection, outcomeIsDeniedOrNotFound, outcomeIsMalformedRefusal, outcomeIsOk, outcomeIsRedirect, outcomeIsRefusalControl,
@@ -89,7 +88,6 @@ describe('legacy-equivalence: rebound kernel predicates preserve the exact retir
       const o = foldStatus(s)
       assert.equal(isHttp2xx(s), legacy.is2xx(s), 'isHttp2xx')
       assert.equal(outcomeIsOk(o), legacy.is2xx(s), 'outcomeIsOk')
-      assert.equal(isSuccessStatus(s ?? null), legacy.is2xx(s), 'recipe isSuccessStatus')
       assert.equal(isHttpAuthDenied(s), legacy.authDenied(s), 'isHttpAuthDenied')
       assert.equal(outcomeIsAuthDenial(o), legacy.authDenied(s), 'outcomeIsAuthDenial')
       assert.equal(isHttpDeniedOrNotFound(s), legacy.deniedOrNotFound(s), 'isHttpDeniedOrNotFound')
@@ -184,7 +182,7 @@ describe('structured unauthenticated-vs-forbidden denial reasons', () => {
   const CODEC_REASONS = [
     'UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED', 'NOT_AUTHENTICATED',
     'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'INSUFFICIENT_PERMISSIONS', 'SESSION_EXPIRED',
-    'http_401', 'http_403', 'code_401', 'code_403', 'status_401', 'status_403', 'trpc_-32001', 'trpc_-32003', 'auth_redirect', 'rsc_auth_denial',
+    'http_401', 'http_403', 'code_401', 'code_403', 'status_401', 'status_403', 'trpc_UNAUTHORIZED', 'trpc_FORBIDDEN', 'auth_redirect', 'rsc_auth_denial',
     'message', 'graphql_error', 'rpc_error', 'ws_error', 'envelope', 'unauthorized', 'auth.login', 'error:forbidden', '',
   ]
   /**

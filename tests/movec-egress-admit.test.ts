@@ -46,14 +46,8 @@ import {
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import type { Run } from '../src/server/store.ts'
-import {
-  bindBatchApprovalDecision,
-  planTier3ApprovalTargets,
-  registerBatchStateChangeGrants,
-  registerStateChangeGrant,
-  verifyBatchApprovalBinding,
-} from '../src/server/tier3-approval.ts'
-import type { BatchTargetAuditEntry, BurstApprovalInstances } from '../src/server/tier3-approval.ts'
+import { registerStateChangeGrant } from '../src/server/tier3-approval.ts'
+import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
@@ -199,7 +193,7 @@ test('R2-H-1: derived staging_isolated never auto-approves override carriers or 
         body: '{"status":"archived"}',
       },
       tag,
-      { ignoreHostInjectedHeaders: true },
+      { ignoreHostInjected: true },
     ),
     false,
   )
@@ -431,10 +425,10 @@ test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrid
 })
 
 // ============================================================================
-// 3. H-4: Headers digest in fingerprint/groupKeyOf, batch targetsHash & per-target audit
+// 3. H-4: Headers digest in fingerprint & malformed-multipart pattern refusal
 // ============================================================================
 
-test('H-4: headers digest & multipartKind bind fingerprints/groups, and batch binding hashes ALL targets with per-target audit', () => {
+test('H-4: headers digest binds fingerprints and operator patterns refuse malformed multipart', () => {
   // 1. Canonical headers digest is case- and order-insensitive, but distinct on different values
   assert.equal(
     computeApprovalHeadersDigest({ 'X-Role': 'viewer', 'Content-Type': 'application/json' }),
@@ -479,18 +473,7 @@ test('H-4: headers digest & multipartKind bind fingerprints/groups, and batch bi
     true,
   )
 
-  // 2. Grouping separates plain vs compressed AND well-formed vs malformed multipart
-  const splitPlan = planTier3ApprovalTargets(run, [
-    { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/upload', headers: { 'content-type': 'multipart/form-data; boundary=abc' }, body: 'ok' },
-    { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/upload', headers: { 'content-type': 'multipart/form-data' }, body: 'ok' },
-    { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', headers: { 'content-type': 'application/json' }, body: '{"a":1}' },
-    { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, body: '{"a":1}' },
-  ])
-  assert.equal(splitPlan.targets.length, 4)
-  assert.equal(splitPlan.targets[0]!.multipartKind, 'multipart')
-  assert.equal(splitPlan.targets[1]!.multipartKind, 'malformed_multipart')
-
-  // Operator pattern must NOT approve malformed multipart when headers are passed in context
+  // 2. Operator pattern must NOT approve malformed multipart when headers are passed in context
   const uploadPattern = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/upload' }]
   assert.equal(
     authorizeStateChange({
@@ -502,44 +485,6 @@ test('H-4: headers digest & multipartKind bind fingerprints/groups, and batch bi
     }).approved,
     false,
   )
-
-  // 3. Batch decision binding hashes ALL targets (never target[0] alone) and audits per target
-  const batchPlanA = planTier3ApprovalTargets(run, [
-    { origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/items/1', headers: { 'x-tag': 'a' } },
-    { origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/items/2', headers: { 'x-tag': 'b' } },
-  ])
-  const batchPlanTampered = planTier3ApprovalTargets(run, [
-    { origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/items/1', headers: { 'x-tag': 'a' } },
-    { origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/items/999', headers: { 'x-tag': 'b' } },
-  ])
-  assert.notEqual(batchPlanA.targetsHash, batchPlanTampered.targetsHash)
-
-  const binding = bindBatchApprovalDecision(batchPlanA, {
-    approvalId: 'apr-batch-1',
-    runId: run.id,
-    assignmentId: 'asg-1',
-    decision: 'approved',
-    decidedBy: 'operator',
-  })
-  assert.equal(binding.auditEntries.length, 2)
-  assert.equal(binding.auditEntries[0]!.pathAndQuery, '/api/items/1')
-  assert.equal(binding.auditEntries[1]!.pathAndQuery, '/api/items/2')
-  assert.equal(verifyBatchApprovalBinding(binding, batchPlanA.targets), true)
-  assert.equal(verifyBatchApprovalBinding(binding, batchPlanTampered.targets), false)
-
-  // Tampered sibling fails closed before registering any grant
-  assert.throws(
-    () => registerBatchStateChangeGrants(ledger, burst, run, batchPlanTampered.targets, binding),
-    /binding mismatch/i,
-  )
-
-  // Legitimate binding emits per-target audit rows & grants every target
-  const audited: BatchTargetAuditEntry[] = []
-  registerBatchStateChangeGrants(ledger, burst, run, batchPlanA.targets, binding, {
-    onAudit: entry => audited.push(entry),
-  })
-  assert.equal(audited.length, 2)
-  assert.deepEqual(audited.map(a => a.pathAndQuery), ['/api/items/1', '/api/items/2'])
 })
 
 // ============================================================================

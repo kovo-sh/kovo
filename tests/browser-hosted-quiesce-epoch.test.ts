@@ -1,23 +1,17 @@
 /**
- * C47-MWPI W1-S2b (SE-06) Rung-1 guards (< 5s, no Docker / Chromium):
+ * C47-MWPI W1-S2b (SE-06) Rung-1 guard (< 5s, no Docker / Chromium):
  *   - the WireTap clears a cookie the broker jar just deleted from the mirrored Playwright context;
- *   - a persona auth-epoch rotation on the run-keyed custody feed retires pooled contexts (idle: closed; leased:
- *     `clearCookies()` now, retired on release) and the next visit mints a context under the new epoch key;
- *   - `seededPoolKey` carries the auth epoch after `::seed:` so stale-seed retirement covers auth rotation.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { seededPoolKey } from '../src/server/boundary/browser/session-seed.ts'
 import {
   interceptBrowserRequest,
   jarDeletedMirrorCookieNames,
   type WireTapRoute,
   type WireTapSite,
+  HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import type {
   BrokerExchangeResult,
   RequestBroker,
@@ -95,6 +89,7 @@ describe('SE-06 WireTap jar-deleted cookie sync', () => {
       pageOrigin: origin,
       persona: 'member',
       brokerScope: { runId: 'se06-run' },
+      quiesceOf: HOP_LEASE_ONLY,
       secrets: [],
       timeoutMs: 2_000,
       signal: AbortSignal.timeout(4_000),
@@ -119,145 +114,5 @@ describe('SE-06 WireTap jar-deleted cookie sync', () => {
     assert.equal(fulfilled, 1)
     assert.deepEqual(cleared, [{ name: 'xsrf' }], 'jar-deleted cookie cleared from the page')
     assert.deepEqual(added, ['theme'], 'live jar cookie still mirrored')
-  })
-})
-
-describe('SE-06 pooled auth epoch rotation', () => {
-  test('seededPoolKey: auth epoch rides after ::seed: so stale-seed retirement covers it', () => {
-    const base = 'run-1::persona:member::https://app.fixture.test'
-    const k0 = seededPoolKey(base, null, 'https://app.fixture.test', 0).key
-    const k1 = seededPoolKey(base, null, 'https://app.fixture.test', 1).key
-    assert.notEqual(k0, k1)
-    const prefix = (key: string) => key.slice(0, key.lastIndexOf('::seed:') + '::seed:'.length)
-    assert.equal(prefix(k0), prefix(k1))
-    assert.match(k1, /:auth:1$/)
-  })
-
-  test('a custody heal retires idle + leased contexts and the next visit uses the new epoch', async t => {
-    const ORIGIN = 'https://app.fixture.test'
-    const runId = 'se06-pool-run'
-    const contexts: FakeContext[] = []
-    let onEvaluate: (() => void) | null = null
-    class FakePage {
-      on(): void {}
-      async goto(): Promise<{ status(): number }> {
-        return { status: () => 200 }
-      }
-      async waitForTimeout(): Promise<void> {}
-      async waitForLoadState(): Promise<void> {}
-      url(): string {
-        return `${ORIGIN}/app`
-      }
-      async title(): Promise<string> {
-        return 'fixture'
-      }
-      async evaluate<T>(): Promise<T> {
-        onEvaluate?.()
-        return {
-          domHtml: '<html></html>',
-          links: [],
-          forms: [],
-          cookieNames: [],
-          localStorageKeys: [],
-          sessionStorageKeys: [],
-          postMessageListeners: {
-            count: 0,
-            hasOnMessage: false,
-            handlers: [],
-            observedEvents: 0,
-            canaryHandledWithoutOriginCheck: false,
-          },
-        } as T
-      }
-      async close(): Promise<void> {}
-    }
-    class FakeContext {
-      closed = false
-      clears = 0
-      async addInitScript(): Promise<void> {}
-      async route(): Promise<void> {}
-      async newPage(): Promise<FakePage> {
-        return new FakePage()
-      }
-      async clearCookies(): Promise<void> {
-        this.clears += 1
-      }
-      async close(): Promise<void> {
-        this.closed = true
-      }
-    }
-    const fakeBrowser = {
-      isConnected: () => true,
-      on: () => undefined,
-      off: () => undefined,
-      newContext: async () => {
-        const context = new FakeContext()
-        contexts.push(context)
-        return context
-      },
-      close: async () => undefined,
-    }
-    const scoped = new ScopedBrowser(
-      {
-        sessionCookiesForBrowser: () => [],
-        getRegisteredSecrets: () => [],
-        getStorage: () => undefined,
-      } as unknown as RequestBroker,
-      {
-        captureWebSockets: false,
-        launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike,
-      },
-    )
-    t.after(() => scoped.close())
-    const grant = makeLabGrant(ORIGIN, { tier: 2, allowLocalLab: false })
-    const visit = () =>
-      scoped.visitPages(
-        [
-          {
-            origin: ORIGIN,
-            pathAndQuery: '/app',
-            runId,
-            persona: 'member',
-            waitForNetworkIdle: false,
-          },
-        ],
-        grant,
-        AbortSignal.timeout(4_000),
-      )
-    const heal = (generation: number) =>
-      personaAuthHealthFeed.publish(runId, {
-        kind: 'healed',
-        persona: 'member',
-        generation,
-        via: 'remint',
-      })
-
-    await visit()
-    assert.equal(contexts.length, 1)
-    heal(1)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    assert.equal(contexts[0]!.closed, true, 'idle context minted under epoch 0 is retired')
-
-    // Rotation while leased: cookies cleared at once, context retired when the lease releases.
-    onEvaluate = () => {
-      onEvaluate = null
-      heal(2)
-    }
-    await visit()
-    assert.equal(contexts.length, 2, 'epoch-1 visit minted a fresh context')
-    assert.equal(contexts[1]!.clears, 1, 'leased context cleared its mirrored cookies on rotation')
-    await new Promise<void>(resolve => setImmediate(resolve))
-    assert.equal(contexts[1]!.closed, true, 'leased context retired on release')
-    heal(2)
-    await visit()
-    assert.equal(
-      contexts.length,
-      3,
-      'epoch-2 visit minted a fresh context; a replayed generation is ignored',
-    )
-
-    await scoped.releaseRun(runId)
-    const epochs = (scoped as unknown as { runAuthEpochs: Map<string, unknown> }).runAuthEpochs
-    assert.equal(epochs.size, 0, 'releaseRun drops the run subscription (R7)')
   })
 })

@@ -43,7 +43,7 @@ import {
 import { evaluateScopeRequest, isRouteDenylisted, routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import { responseSimilarity } from '../src/server/probes/context.ts'
+import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   exportRunReceiptBundle,
   getReceiptSigningPublicKey,
@@ -293,7 +293,7 @@ describe('admission, broker, and transport audit fixes', () => {
     assert.equal(accepted.allowed, true)
 
     await assert.rejects(WebSocketSession.connect(new URL(`${APP_ORIGIN}/socket`), PUBLIC_ADDRESS, {
-      egress: { proxy: null, mtls: null },
+      egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024,
       subprotocols: ['chat\r\nInjected: yes'],
     }), TransportConfigError)
   })
@@ -651,7 +651,11 @@ describe('admission, broker, and transport audit fixes', () => {
     try {
       await assert.rejects(WebSocketSession.connect(new URL(`http://127.0.0.1:${port}/socket`), {
         address: '127.0.0.1', family: 4,
-      }, { egress: { proxy: null, mtls: null }, subprotocols: ['chat\r\nX-Injected: yes'] }), TransportConfigError)
+      }, {
+        egress: { proxy: null, mtls: null },
+        maxBufferedBytes: 64 * 1024,
+        subprotocols: ['chat\r\nX-Injected: yes'],
+      }), TransportConfigError)
       await new Promise(resolve => setImmediate(resolve))
       assert.equal(sockets.size, 0)
     } finally {

@@ -324,7 +324,7 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
     }
   })
 
-  it('routes sqli_error through the dispatcher and confirms an error-surfacing false arm', () => {
+  it('rejects an error-only sqli_error differential through the dispatcher', () => {
     const err = { error: 'query failed' }
     const req = queryDiffCustodyRequest({
       vulnClass: queryDiffVulnClassOf('sqli_error'),
@@ -332,7 +332,7 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
     })
     assert.ok(req)
     const out = dispatchNonAuthzCustody(req)
-    assert.equal(out.reasonCode, 'confirmed')
+    assert.equal(out.reasonCode, 'error_only_evidence')
     // The same arms under the old boolean mapping are (correctly) a server-error false arm, not a predicate flip.
     const asBoolean = evaluateQueryDifferentialOracle({
       ...(req.input as QueryDiffInput),

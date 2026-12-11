@@ -1,8 +1,8 @@
 /**
  * kovo-dispatch dependency-DAG runner (`--dag <dag.json>`) + hot-resume merge repair (`--auto-repair <N>`).
  *
- * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `autoMerge?`
- * (per-job override of `--auto-merge`) and `cmd?` (a local post-dependency shell command instead of a
+ * DAG: a JSON array of `--batch` jobs plus `id?` (default: stream), `dependsOn?: string[]`, `hold?` /
+ * `autoMerge?` (per-job override of the auto-merge default; kovo-dispatch-auto-merge.mts) and `cmd?` (a local post-dependency shell command instead of a
  * worker). Validated up front (missing reference / cycle fail fast). `runDag()` launches every ready
  * node the moment its upstreams succeed (no wave barriers); a failure skips only its transitive
  * dependents (`skipped-upstream-failed`) while independent branches finish.
@@ -34,14 +34,14 @@ import {
   ABORT_EXIT_CODE,
   BLOCKED_RED_MAIN,
   KovoDispatchUsageError,
-  classifyMergeFailure,
+  classifyMergeResult,
   extractMergeErrorSummary,
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
 import {
   finalExitCode,
   formatSummary,
-  runDeferredMerges,
+  runRepairMerge,
   runPreGateOxfmtAll,
 } from './kovo-dispatch-results.mjs'
 import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
@@ -54,9 +54,17 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
-import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
-import { isCodexModel } from './dispatch-codex.mjs'
+import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
+import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
+import {
+  UNRELATED_GATE_FLAKE,
+  branchFilesFrom,
+  remergeUnrelatedFlake,
+} from './kovo-dispatch-unrelated-flake.mts'
+import { isLocalCliModel } from './dispatch-agy.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
+import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
+import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import {
@@ -69,7 +77,6 @@ export {
   DAG_LEASE_LEDGER_FILES,
   auditLeaseFiles,
   auditNodeLease,
-  branchLeaseRange,
   branchTouchedFiles,
 } from './kovo-dispatch-dag-lease.mjs'
 
@@ -83,7 +90,7 @@ const CMD_KILL_GRACE_MS = 3000
 export const DEFAULT_AUTO_REPAIR = 2
 export const MAX_AUTO_REPAIR = 10
 export { REPAIR_BASE_REF, buildRepairPrompt }
-const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'cmd', 'lease', 'allowLedgers'])
+const DAG_KEYS = new Set(['id', 'dependsOn', 'autoMerge', 'hold', 'cmd', 'lease', 'allowLedgers'])
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
 const REBASE_ONLY = new Set(['conflict', 'base-moved'])
@@ -116,9 +123,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
   if (!Array.isArray(dependsOn) || dependsOn.some(d => typeof d !== 'string' || !d)) {
     throw new UsageError(`${where}: dependsOn must be an array of job ids`)
   }
-  if (raw.autoMerge !== undefined && typeof raw.autoMerge !== 'boolean') {
-    throw new UsageError(`${where}: autoMerge must be a boolean`)
-  }
+  const autoMerge = resolveDagNodeAutoMerge(raw, where, UsageError)
   if (raw.allowLedgers !== undefined && typeof raw.allowLedgers !== 'boolean') {
     throw new UsageError(`${where}: allowLedgers must be a boolean`)
   }
@@ -130,7 +135,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     }
     if (
       Object.keys(jobFields).some(k => !LABEL_KEYS.includes(k)) ||
-      raw.autoMerge !== undefined ||
+      autoMerge !== undefined ||
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined
     ) {
@@ -156,7 +161,7 @@ function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
     id,
     kind: 'job',
     job,
-    autoMerge: raw.autoMerge,
+    autoMerge,
     dependsOn: deps,
     ...(lease ? { lease } : {}),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
@@ -372,6 +377,7 @@ export function rebaseStreamOntoMain({
   baseSha,
   env,
   git,
+  say,
   spawnSync = nodeSpawnSync,
 }) {
   if (!existsSync(worktree)) {
@@ -389,7 +395,11 @@ export function rebaseStreamOntoMain({
     const r = git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])
     return r.code === 0 ? String(r.stdout).trim() : null
   }
-  if (git(worktree, ['rebase', REPAIR_BASE_REF]).code === 0) {
+  // A stale index.lock (crashed git) fails the rebase; clear it only when provably dead, else stop loudly.
+  const lock = preflightIndexLock({ worktree, git, say })
+  if (!lock.ok) return { ok: false, conflict: false, note: `rebase not attempted: ${lock.reason}` }
+  const rebased = git(worktree, ['rebase', REPAIR_BASE_REF])
+  if (rebased.code === 0) {
     return { ok: true, conflict: false, note: `rebased onto ${REPAIR_BASE_REF}`, head: headOf() }
   }
   const unmerged = git(worktree, ['diff', '--name-only', '--diff-filter=U']).stdout
@@ -405,7 +415,7 @@ export function rebaseStreamOntoMain({
     : {
         ok: false,
         conflict: false,
-        note: `rebase onto ${REPAIR_BASE_REF} failed (dirty worktree?); aborted`,
+        note: `rebase onto ${REPAIR_BASE_REF} failed; aborted: ${String(rebased.stderr ?? '').slice(0, 300)}`,
       }
 }
 
@@ -417,10 +427,11 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, say = () => {} },
+  { attempts, rebase, remerge, redispatch, reformat, kernelScope, branchFiles, say = () => {} },
 ) {
   let current = row
   let repaired = 0
+  let flakeRemerged = false
   let opusRepairs = 0
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
   let tier = { model: row.model ?? null, effort: row.effort ?? null }
@@ -428,7 +439,15 @@ export async function runAutoRepair(
   let fingerprint = escalate.repairFailureFingerprint(row)
   for (let k = 1; k <= attempts; k++) {
     const text = current.merge?.summary || current.merge?.line || ''
-    const verdict = classifyMergeFailure(text)
+    const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
+    if (verdict.reason === UNRELATED_GATE_FLAKE) {
+      const next = await remergeUnrelatedFlake(row, verdict, { again: flakeRemerged, remerge, say })
+      flakeRemerged = true
+      current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
+      if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
+      continue
+    }
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
     const opus = p0.length > 0 && opusRepairs < Math.min(attempts, MAX_OPUS_REVIEW_REPAIRS)
     if (!verdict.repairable && !opus) {
@@ -447,6 +466,11 @@ export async function runAutoRepair(
     repaired = k
     if (opus) opusRepairs += 1
     const rb = await rebase(row)
+    if (!rb.ok && !rb.conflict) {
+      // Never repair, re-merge or re-gate on the pre-rebase tree: a non-conflict rebase failure is a hard stop.
+      say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=rebase-failed (${rb.note})`)
+      break
+    }
     const fmt = verdict.reason === FORMAT_REASON && rb.ok ? await reformat(row) : null
     if (fmt) {
       const why = fmt.reason ? ` reason=${fmt.reason}` : ''
@@ -481,7 +505,7 @@ export async function runAutoRepair(
       previous,
       current: fingerprint,
       attemptDiff,
-      isCodexModel,
+      isCodexModel: isLocalCliModel, // codex / agy repairs escalate to Opus
     })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
@@ -530,11 +554,12 @@ export async function repairMergeFailedRow(row, deps) {
       baseSha,
       env,
       git,
+      say,
     })
     return lastRebase
   }
-  const remerge = async ({ requireBatch = false } = {}) => {
-    const merged = await runDeferredMerges([row.branch], {
+  const remerge = async (_row, { requireBatch = false } = {}) => {
+    const m = await runRepairMerge(row.branch, {
       repoRoot,
       lockDir: plan.mergeLock,
       env,
@@ -542,7 +567,6 @@ export async function repairMergeFailedRow(row, deps) {
       ...mergeDeps,
       requireBatch,
     })
-    const m = merged[row.branch] ?? { exit: 1, line: 'merge: no result' }
     return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
   }
   const tipOf = () => {
@@ -569,7 +593,8 @@ export async function repairMergeFailedRow(row, deps) {
         mode: 'implement',
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
-        ...(effort && !isCodexModel(model) ? { effort } : {}),
+        ...(effort && !isLocalCliModel(model) ? { effort } : {}),
+        ...(job?.allowGeminiImplement && model === row.model ? { allowGeminiImplement: true } : {}),
         ...(job?.serviceTier && model === row.model ? { serviceTier: job.serviceTier } : {}),
       },
     ]
@@ -599,7 +624,7 @@ export async function repairMergeFailedRow(row, deps) {
       )
       return { exit: 1, detail: 'repair-no-advance', merge: null }
     }
-    return remerge({ requireBatch: true })
+    return remerge(row, { requireBatch: true })
   }
   // $0 deterministic oxfmt on the rebased local worktree (the same PRE_GATE_OXFMT as job-done; no LLM).
   const reformat = async () =>
@@ -614,7 +639,18 @@ export async function repairMergeFailedRow(row, deps) {
     )
   try {
     const start = { ...row, effort: row.effort ?? job?.effort ?? null }
-    return await runAutoRepair(start, { attempts, rebase, remerge, redispatch, reformat, say })
+    const kernelScope = branchKernelScope({ repoRoot, branch: row.branch, baseSha, say })
+    const touched = () => branchTouchedFiles({ repoRoot, baseSha, branch: row.branch })
+    return await runAutoRepair(start, {
+      attempts,
+      rebase,
+      remerge,
+      redispatch,
+      reformat,
+      kernelScope,
+      branchFiles: () => branchFilesFrom(touched()),
+      say,
+    })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -795,7 +831,10 @@ export async function runDagDispatch(opts, host) {
     }
     stdout.write(formatSummary(rows, exitCode))
     const detail = rows[0]?.detail ?? null
-    const audit = exitCode === 0 ? auditNodeLease(node, plan, host.leaseTouchedFiles) : null
+    const audit =
+      exitCode === 0
+        ? auditNodeLease(node, plan, host.leaseTouchedFiles, host.dagLeaseLedger)
+        : null
     if (audit && !audit.ok) say(`[kovo-dispatch] DAG_LEASE_VIOLATION id=${node.id} ${audit.note}`)
     if (audit && !audit.ok) return { exit: 1, repaired: rows[0]?.repaired ?? 0, detail: audit.note }
     return { exit: exitCode, repaired: rows[0]?.repaired ?? 0, detail }

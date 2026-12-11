@@ -7,9 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import type { SwarmSessionRole } from '../src/server/engine/coding-swarm/root-session.ts'
 import {
   buildWorkerSystemPrompt,
+  SESSION_OPENING_TAIL,
   sessionKindOf,
   WORKER_WORKFLOW_LINE,
   type WorkerPromptRuntime,
@@ -56,4 +58,22 @@ test('a verify child keeps the child_verify prompt with its run-facts oracle lin
 
 test('the Root routes to the root head', () => {
   assert.equal(sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }), 'root')
+})
+
+test('the opening tail follows the session kind: only live sessions are pointed at kovo-run', () => {
+  assert.equal(SESSION_OPENING_TAIL[sessionKindOf(child('audit'))].includes('kovo-run'), false)
+  assert.match(SESSION_OPENING_TAIL[sessionKindOf(child('verify'))], /kovo-run --prove/)
+  assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
+  assert.match(SESSION_OPENING_TAIL.root, /several spawn_worker calls in one turn/)
+})
+
+test('the audit scope lives once, in the child_audit head (never repeated in the Root-written brief)', () => {
+  const brief = renderRootWorkerBrief('w1', {
+    mode: 'audit',
+    area: 'src/api',
+    brief: 'read handlers',
+  })
+  assert.equal(brief, '[root brief for w1 — mode audit, area src/api]\nread handlers')
+  const head = promptFor(child('audit'))
+  assert.equal(`${head}\n${brief}`.split('Target egress is disabled').length - 1, 1)
 })

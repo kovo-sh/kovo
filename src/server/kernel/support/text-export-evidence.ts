@@ -343,6 +343,45 @@ function parseStructuredTextExport(body: string | undefined): StructuredTextExpo
 /** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
 const exclusionProbe = (v: string): string => v.trim().toLowerCase()
 
+/** Whole decoded non-path request values: query values, non-auth header values, form / JSON body leaves. */
+function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
+  const vals: string[] = []
+  const raw = x.pathAndQuery ?? ''
+  const qIdx = raw.indexOf('?')
+  if (qIdx >= 0)
+    for (const [, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) vals.push(v)
+  for (const [k, v] of Object.entries(x.requestHeaders ?? {}))
+    if (!AUTH_HEADER_RE.test(k.trim())) vals.push(v)
+  if (x.requestJson === undefined && x.requestBody)
+    for (const [, v] of new URLSearchParams(x.requestBody)) vals.push(v)
+  for (const stack: unknown[] = [x.requestJson]; stack.length > 0;) {
+    const v = stack.pop()
+    if (typeof v === 'string' || typeof v === 'number') vals.push(String(v))
+    else if (v && typeof v === 'object') for (const c of Object.values(v)) stack.push(c)
+  }
+  return new Set(vals.map(exclusionProbe).filter(v => v.length >= 2))
+}
+
+/**
+ * Values the attacker's own session obtained upstream (whole tokens of upstream response bodies and request path
+ * segments, e.g. an attacker-owned job / object id). An owner read replaying one is request-determined.
+ */
+function attackerObtainedTokens(
+  upstream: readonly TextExportExchangeView[],
+  term: TextExportExchangeView,
+): Set<string> {
+  const out = new Set<string>()
+  for (const u of upstream) {
+    if (u === term) continue
+    const hay = buildHaystack([u.body ?? '', (u.pathAndQuery ?? u.route ?? '').split('?', 1)[0]!])
+    for (const t of hay.split(/[^a-z0-9_.~-]+/)) {
+      const tok = t.replace(/^\.+|\.+$/g, '')
+      if (tok.length >= 2) out.add(tok)
+    }
+  }
+  return out
+}
+
 /** Schema-bound records of a 2xx, non-JSON, non-HTML structured-text exchange (null when ineligible). */
 function structuredTextExportOf(x: TextExportExchangeView): StructuredTextExport | null {
   if (x.json !== undefined || typeof x.status !== 'number' || x.status < 200 || x.status > 299)
@@ -373,10 +412,13 @@ function isOwnerCorroborated(
   swappedForeign: ReadonlySet<string>,
   ownTenants: ReadonlySet<string>,
   canon: (t: string) => string,
+  upstream: readonly TextExportExchangeView[],
 ): boolean {
   const method = (term.method ?? '').trim().toUpperCase()
   const termActor = extractActorProfile(term, canon)
   const termCreds = queryCredentialValues(term)
+  const obtained = attackerObtainedTokens(upstream, term)
+  const replayable = [...nonPathRequestValues(term)].filter(v => obtained.has(v))
   const ownerRecords: Set<string>[] = []
   for (const o of corroboration) {
     if (o === term || o.cleanSession === false || o.arm === 'control' || o.arm === 'cleanup')
@@ -398,6 +440,9 @@ function isOwnerCorroborated(
     // Independent owner read: replaying own-tenant (attacker) request inputs reproduces a request-determined denial row.
     const oToks = nonPathRequestHaystack(o).split(/[^a-z0-9_-]+/)
     if (oToks.some(t => t && (ownTenants.has(t) || ownTenants.has(canon(t))))) continue
+    // Nor replay an attacker-obtained terminal input (attacker-owned object id): its denial row is request-determined.
+    const oVals = nonPathRequestValues(o)
+    if (replayable.some(v => oVals.has(v))) continue
     const oExport = structuredTextExportOf(o)
     if (!oExport || oExport.format !== termExport.format || oExport.schema !== termExport.schema)
       continue
@@ -683,7 +728,16 @@ export function hasOwnTenantTextBaselineDifferential(
     )
     return (
       hasNovel &&
-      isOwnerCorroborated(term, termExport, tSegs, corroboration, swappedForeign, ownTenants, canon)
+      isOwnerCorroborated(
+        term,
+        termExport,
+        tSegs,
+        corroboration,
+        swappedForeign,
+        ownTenants,
+        canon,
+        upstream,
+      )
     )
   })
 }

@@ -266,10 +266,8 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
   const captchaManager = new PersonaAuthManager({
     resolveHost: async () => [publicAddr.address],
     fetchImpl: async () => new Response(JSON.stringify({
-      errors: [{
-        code: 'captcha_invalid',
-        message: 'CAPTCHA verification failed (Cloudflare Turnstile challenges.cloudflare.com required)',
-      }],
+      error: 'captcha_required',
+      message: 'CAPTCHA verification failed (Cloudflare Turnstile challenges.cloudflare.com required)',
     }), { status: 400, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(
@@ -281,7 +279,7 @@ test('JSON adapter immediately refuses CAPTCHA / Cloudflare Turnstile and MFA wi
   const mfaManager = new PersonaAuthManager({
     resolveHost: async () => [publicAddr.address],
     fetchImpl: async () => new Response(JSON.stringify({
-      response: { status: 'needs_second_factor' },
+      ok: false, error: 'needs_second_factor',
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
   })
   await assert.rejects(

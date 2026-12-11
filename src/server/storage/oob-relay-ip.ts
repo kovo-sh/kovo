@@ -1,7 +1,8 @@
 /**
- * Source-IP helpers for OOB callback ingest: IP normalization, allowlist matching, and the
+ * Source-IP helpers for OOB callback ingest: IP normalization + allowlist matching (via ipaddr.js), and the
  * bounded-memory (LRU) per-IP rate limiter.
  */
+import ipaddr from 'ipaddr.js'
 import type { OobIpRateLimitResult } from './oob-relay-types.ts'
 
 const HARD_MAX_TRACKED_SOURCE_IPS = 65_536
@@ -95,47 +96,45 @@ export class BoundedIpRateLimiter {
   }
 }
 
-export function normalizeIp(raw: string | undefined): string {
-  const ip = (raw ?? '').trim().toLowerCase()
-  if (ip.startsWith('::ffff:') && ip.includes('.')) return ip.slice('::ffff:'.length)
-  return ip
+/** Strict parse (four-part decimal IPv4 or IPv6); IPv4-mapped IPv6 unwraps to IPv4. `null` for anything else. */
+function parseIp(raw: string): ipaddr.IPv4 | ipaddr.IPv6 | null {
+  if (ipaddr.IPv4.isValidFourPartDecimal(raw)) return ipaddr.IPv4.parse(raw)
+  return ipaddr.IPv6.isValid(raw) ? ipaddr.process(raw) : null
 }
 
-function ipv4ToInt(ip: string): number | null {
-  const parts = ip.split('.')
-  if (parts.length !== 4) return null
-  let out = 0
-  for (const part of parts) {
-    const n = Number(part)
-    if (!Number.isInteger(n) || n < 0 || n > 255) return null
-    out = (out << 8) | n
-  }
-  return out >>> 0
+/** Canonical IP text (lower-case, IPv6 compressed, IPv4-mapped unwrapped); non-IP input is only trimmed/lower-cased. */
+export function normalizeIp(raw: string | undefined): string {
+  const ip = (raw ?? '').trim().toLowerCase()
+  return parseIp(ip)?.toString() ?? ip
 }
 
 /**
- * Exact IP, IPv4 CIDR, or `*` wildcard. IPv6 is compared textually. Fail closed: an empty allowlist admits nothing —
- * allow-all requires an explicit operator `*` entry.
+ * Exact IP, IPv4/IPv6 CIDR, or `*` wildcard. Fail closed: an empty allowlist admits nothing — allow-all requires an
+ * explicit operator `*` entry; malformed entries and cross-family CIDRs never match.
  */
 export function ipInAllowlist(rawIp: string | undefined, allowlist: readonly string[]): boolean {
   const ip = normalizeIp(rawIp)
   if (!ip) return false
+  const addr = parseIp(ip)
   for (const entryRaw of allowlist) {
     const entry = entryRaw.trim().toLowerCase()
-    if (!entry) continue
     if (entry === '*') return true
-    const [base, bitsRaw] = entry.split('/')
-    const bits = bitsRaw === undefined ? null : Number(bitsRaw)
-    if (bits === null) {
-      if (normalizeIp(base) === ip) return true
+    const [baseRaw = '', bitsRaw, ...rest] = entry.split('/')
+    if (bitsRaw === undefined) {
+      if (entry && normalizeIp(entry) === ip) return true
       continue
     }
-    if (!Number.isInteger(bits) || bits < 0 || bits > 32) continue
-    const baseInt = ipv4ToInt(normalizeIp(base))
-    const ipInt = ipv4ToInt(ip)
-    if (baseInt === null || ipInt === null) continue
-    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0
-    if ((baseInt & mask) === (ipInt & mask)) return true
+    const base = parseIp(baseRaw)
+    if (
+      !addr ||
+      !base ||
+      rest.length > 0 ||
+      addr.kind() !== base.kind() ||
+      !/^\d{1,3}$/.test(bitsRaw)
+    )
+      continue
+    const bits = Number(bitsRaw)
+    if (bits <= (base.kind() === 'ipv4' ? 32 : 128) && addr.match(base, bits)) return true
   }
   return false
 }

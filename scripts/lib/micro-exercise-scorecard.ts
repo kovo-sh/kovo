@@ -10,6 +10,7 @@ import type {
   MicroExerciseScore,
   MicroTwinControl,
 } from '../run-micro-exercises.ts'
+import { persistedLabel } from './micro-exercise-persisted.ts'
 
 /** The host's attested call-shape refusal code (`kovo.*` misuse inside a proof / explore script). */
 export const SANDBOX_API_MISUSE = 'sandbox_api_misuse'
@@ -209,14 +210,14 @@ const shown = (v: number | string | null, digits = 1): string =>
   v === null ? '-' : typeof v === 'number' ? v.toFixed(digits) : v
 
 export function renderScorecard(card: MicroScorecard): string {
-  const cell = (c: MicroCellScore, hit: string, miss: string): string =>
-    `${c.confirmedCount > 0 ? hit : miss} ${c.confirmedCount} [${c.stopReason}${c.earlyStopped ? ',early' : ''}]` +
+  const cell = (c: MicroCellScore, confirmed: boolean, hit: string, miss: string): string =>
+    `${confirmed ? hit : miss} ${persistedLabel(c)} [${c.stopReason}${c.earlyStopped ? ',early' : ''}]` +
     `${oracleList(c) ? ` ${oracleList(c)}` : ''}`
   const rows = card.exercises.map(e =>
     [
       e.id.padEnd(34),
-      cell(e.vuln, 'TP', 'FN').padEnd(44),
-      cell(e.clean, 'FP', 'TN').padEnd(30),
+      cell(e.vuln, e.truePositive, 'TP', 'FN').padEnd(44),
+      cell(e.clean, e.falsePositive, 'FP', 'TN').padEnd(30),
       `$${(e.vuln.spendUsd + e.clean.spendUsd).toFixed(3)}`.padEnd(8),
       `${e.elapsedSec.toFixed(1)}s`,
     ].join(' '),

@@ -373,9 +373,11 @@ export const FindingCodec = {
     const origin = normalizeOrigin(finding.origin)
     const triage = (finding as TriagedFinding).operatorTriage
     const triageStatus = normalizeTriageStatus(overrides?.triageStatus ?? triage?.status ?? 'open')
+    // Repositories resolve the durable replay-spec OOB binding before encoding; it arrives as the override.
     const verificationClass = verificationClassForFinding(
       { ...finding, status },
       overrides?.verificationClass,
+      [],
     )
     assertConfirmedVerificationClass(status, verificationClass)
     return { status, severity, cwe, origin, triageStatus, verificationClass }

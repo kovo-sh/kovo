@@ -14,9 +14,8 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import {
   ALLOWED_MINT_KINDS,
+  buildProveDialectsCatalog,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
 } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import {
   CANONICAL_PROVE_ORACLES,
@@ -98,7 +97,7 @@ describe('required oracles are routable and documented', () => {
       assert.match(path!, /^\/(?:srv\/)?fixture-[a-d]\b/, `${name} neutral route ${path}`)
   }
 
-  it('xss_* are one registry route settled by browser_exec (no side table); browser_exec itself is no name', () => {
+  it('xss_* are one registry route settled by browser_exec (no side table); browser_exec is no oracle name, only a mint', () => {
     for (const name of ['xss_stored', 'xss_reflected', 'XSS_DOM ']) {
       const route = resolveOracleRoute(name)!
       assert.equal(route.canonical, 'xss_stored', name)
@@ -108,7 +107,11 @@ describe('required oracles are routable and documented', () => {
     assert.deepEqual(resolveOracleRoute('xss_stored')!.aliases, ['xss_reflected', 'xss_dom'])
     assert.ok(CANONICAL_PROVE_ORACLES.includes('xss_stored'))
     assert.equal(resolveOracleRoute('browser_exec'), null)
-    assert.ok(!Object.hasOwn(SDK_MINT_SPECS, 'browserExecNonce'))
+    // The sink nonce is a host-tracked handle mint, never a catalog dialect premise (no side route).
+    const nonce = SDK_MINT_SPECS.browserExecNonce
+    assert.equal(nonce.returns, 'handle')
+    assert.equal(nonce.dialectPremise, false)
+    assert.ok(!ALLOWED_MINT_KINDS.has('browserExecNonce'))
   })
 
   it('settledKernelClass reads mode, then oracle name, then registry modes; fails closed outside the domain', () => {
@@ -150,18 +153,19 @@ describe('required oracles are routable and documented', () => {
     }
   })
 
-  it('a mint-free dialect still needs an anonymous denied control', () => {
-    const row = {
-      id: 'x',
-      oracle: 'auth_bypass',
-      mode: 'm',
-      mintKinds: [],
-      requiresAnonControl: false,
-    }
+  it('a mint-free dialect still needs an anonymous denied control or a host witness', () => {
+    const [spec] = ROUTE_ORACLE_SPECS
+    assert.ok(spec?.modes[0])
+    const bare = { ...spec.modes[0], requiredMints: [], requiresAnonControl: false }
     assert.throws(
-      () => parseProveDialectsCatalog({ schema: PROVE_DIALECTS_SCHEMA, dialects: [row] }),
+      () =>
+        buildProveDialectsCatalog([{ ...spec, modes: [{ ...bare, requiresHostWitness: false }] }]),
       /anonymous denied control/,
     )
+    const witnessed = buildProveDialectsCatalog([
+      { ...spec, modes: [{ ...bare, requiresHostWitness: true }] },
+    ])
+    assert.equal(witnessed.dialects[0]?.requiresHostWitness, true)
   })
 
   it('not-routable hint names the closest route with its registry contract', () => {

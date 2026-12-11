@@ -1,11 +1,9 @@
 /**
- * fx-1: `RunScope` LIFO teardown for browsers and worker sessions + worker-side `ast-grep` / `sg`.
+ * fx-1: `RunScope` LIFO teardown for worker sessions + worker-side `ast-grep` / `sg`.
  *
- *  1. `ScopedBrowser[Symbol.asyncDispose]` delegates to `close()` exactly once (concurrent / repeated disposals share one
- *     promise) and tears down a launched (fake) Chromium in LIFO order with other run resources, even when the body throws.
- *  2. `LinuxWorkerBackend` session handles implement `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use`
+ *  1. `LinuxWorkerBackend` session handles implement `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use`
  *     reaps the worker container (hermetic fake docker + spawner) when the scope body throws.
- *  3. `worker/bridge.ts` registers read-only `ast-grep` / `sg` just-bash commands confined to `/repos`, refusing
+ *  2. `worker/bridge.ts` registers read-only `ast-grep` / `sg` just-bash commands confined to `/repos`, refusing
  *     rewrite / interactive flags, write subcommands, and out-of-repo paths.
  */
 import assert from 'node:assert/strict'
@@ -18,8 +16,6 @@ import { pathToFileURL } from 'node:url'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import { RunScope } from '../src/server/core/fx/index.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LinuxWorkerBackend, type DockerRunner, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { astGrepInvocationViolation, createAstGrepCommands, WORKER_AST_GREP_COMMANDS } from '../worker/bridge.ts'
 
@@ -34,45 +30,6 @@ interface JustBashModule {
 }
 const loadJustBash = async (): Promise<JustBashModule> =>
   await import(pathToFileURL(join(REPO_ROOT, 'worker/node_modules/just-bash/dist/bundle/index.js')).href) as JustBashModule
-
-describe('fx-1 ScopedBrowser asyncDispose', () => {
-  it('disposes once (idempotent) and closes the pooled Chromium LIFO even when the body throws', async () => {
-    const order: string[] = []
-    let browserCloses = 0
-    const fakeChromium = {
-      isConnected: () => browserCloses === 0,
-      newContext: async () => { throw new Error('not used') },
-      close: async () => { browserCloses += 1; order.push('chromium') },
-    }
-    const browser = new ScopedBrowser({} as unknown as RequestBroker, { launchBrowser: async () => fakeChromium as never })
-    // Launch the pooled Chromium through the private lazy launcher (no page visit / proxy needed).
-    await (browser as unknown as { ensurePoolBrowser(): Promise<unknown> }).ensurePoolBrowser()
-    assert.equal(browser.getPoolStats().launches, 1)
-
-    await assert.rejects(RunScope.run(async scope => {
-      scope.defer(() => { order.push('opened-first') })
-      scope.use(browser)
-      scope.defer(() => { order.push('opened-last') })
-      throw new Error('run body failed')
-    }), /run body failed/)
-    assert.deepEqual(order, ['opened-last', 'chromium', 'opened-first'], 'LIFO teardown around the browser')
-
-    await Promise.all([browser[Symbol.asyncDispose](), browser[Symbol.asyncDispose]()])
-    assert.equal(browserCloses, 1, 'repeated / concurrent disposals share one close()')
-  })
-
-  it('supports `await using` and a never-launched browser disposes cleanly', async () => {
-    let closes = 0
-    const browser = new ScopedBrowser({} as unknown as RequestBroker)
-    const realClose = browser.close.bind(browser)
-    browser.close = async () => { closes += 1; await realClose() }
-    {
-      await using scoped = browser
-      assert.equal(scoped.getPoolStats().launches, 0)
-    }
-    assert.equal(closes, 1)
-  })
-})
 
 function hermeticDocker() {
   const states = new Map<string, string>()

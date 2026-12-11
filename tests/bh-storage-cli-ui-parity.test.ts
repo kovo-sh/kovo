@@ -2,7 +2,7 @@
  * Storage integrity + CLI / MCP / report / UI projection parity:
  *   1. `needs_review` survives insert, finding JSON updates, operator triage and a stale-trigger reopen (never `pending`);
  *   2. both CLIs gate CI on the emitted SARIF, so triage `false_positive` exits 0 and `severityOverride` is honored;
- *   3. MCP default listing drops superseded + operator-suppressed rows;
+ *   3. MCP default listing (server `runData` projection) drops superseded + operator-suppressed rows;
  *   4. report rows persist unmerged (read-time chain dedup respects per-row triage), one triage-precedence rule,
  *      uncapped `taintedFactIds`, `goalRevision` + `sourceOrigins` / `assetId` on run-detail findings;
  *   5. a notes-only save on a Gate-6 `withheld` patch keeps it `withheld`; patch runs refuse suppressed findings.
@@ -21,6 +21,7 @@ import {
   resolveSavedReportTriage,
   runTaintedFactIds,
 } from '../src/findings-view.ts'
+import { attachFindingProjections } from '../src/server/app/rpc/run-projection.ts'
 import { patchApprovalRisk } from '../src/components/run/views/finding-proof-model.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
@@ -184,20 +185,15 @@ test('both CLIs gate on the emitted SARIF: false_positive exits 0, severityOverr
 })
 
 test('MCP default listing excludes superseded and operator-suppressed rows', () => {
-  const base = { status: 'confirmed', severity: 'high' }
-  assert.equal(fixPrompt.isReportableFinding(base), true)
-  assert.equal(fixPrompt.isReportableFinding({ ...base, supersededByFindingId: 'x' }), false)
+  const base = { id: 'f', origin: ORIGIN, status: 'confirmed', severity: 'high' }
+  const reportable = (row: Record<string, unknown>) =>
+    fixPrompt.isReportableFinding(attachFindingProjections([row as unknown as Finding], {}, [])[0])
+  assert.equal(reportable(base), true)
+  assert.equal(reportable({ ...base, supersededByFindingId: 'x' }), false)
   for (const status of ['false_positive', 'accepted_risk']) {
-    assert.equal(
-      fixPrompt.isReportableFinding({ ...base, operatorTriage: { status } }),
-      false,
-      status,
-    )
+    assert.equal(reportable({ ...base, operatorTriage: { status } }), false, status)
   }
-  assert.equal(
-    fixPrompt.isReportableFinding({ ...base, operatorTriage: { status: 'confirmed_by_operator' } }),
-    true,
-  )
+  assert.equal(reportable({ ...base, operatorTriage: { status: 'confirmed_by_operator' } }), true)
 })
 
 test('report rows persist unmerged; triage on one chain duplicate never hides its group', async t => {

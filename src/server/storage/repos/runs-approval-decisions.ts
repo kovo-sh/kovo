@@ -61,60 +61,68 @@ export function recordAutoApprovalAudit(
   assignment: Assignment,
   input: AutoApprovalDecisionInput,
 ): ApprovalRequestWithAudit {
-  const secrets = input.secrets ?? []
-  const now = Date.now()
-  const row = host.session.db
-    .insert(tables.approvalRequests)
-    .values({
-      id: randomUUID(),
-      runId: run.id,
-      assignmentId: assignment.id,
-      scopeRevision: run.scopeRevision,
-      origin: input.origin,
-      method: input.method.toUpperCase(),
-      pathAndQuery: redact(input.pathAndQuery, secrets),
-      personaHandle: input.personaHandle ?? null,
-      rationale: redact(input.rationale, secrets),
-      requestPreview: redact(input.requestPreview, secrets),
-      status: input.decision,
-      decidedBy: input.decidedBy,
-      decidedAt: now,
-      policyNote: redact(input.policyNote, secrets),
-      riskLevel: input.riskLevel,
-      expiresAt: now + (input.expiresInMs ?? 15 * 60_000),
-      createdAt: now,
-    })
-    .returning()
-    .get()
-  const audit = host.writeApprovalAuditColumns(row.id, {
-    originalJudgeDecision: input.originalJudgeDecision ?? null,
-    originalRiskLevel: input.originalRiskLevel ?? null,
-    hostFloor: input.hostFloor ?? null,
-    failSafeReason: input.failSafeReason ?? null,
-  })
-  const kind = input.decision === 'approved' ? 'approval.auto_approved' : 'approval.auto_denied'
-  const verb = input.decision === 'approved' ? 'auto-approved' : 'auto-denied'
-  host.session.event(
-    run.id,
-    kind,
-    `Tier 3 probe ${verb} (${input.decidedBy}) for ${row.method} ${row.origin}${row.pathAndQuery.slice(0, 80)}.`,
-    {
-      approvalId: row.id,
-      assignmentId: assignment.id,
-      origin: row.origin,
-      method: row.method,
-      decidedBy: row.decidedBy,
-      riskLevel: row.riskLevel,
-      policyNote: row.policyNote,
-      ...(audit.originalJudgeDecision !== null
-        ? { originalJudgeDecision: audit.originalJudgeDecision }
-        : {}),
-      ...(audit.originalRiskLevel !== null ? { originalRiskLevel: audit.originalRiskLevel } : {}),
-      ...(audit.hostFloor !== null ? { hostFloor: audit.hostFloor } : {}),
-      ...(audit.failSafeReason !== null ? { failSafeReason: audit.failSafeReason } : {}),
+  // Insert + audit columns + event commit atomically: no half-audited auto-decision row survives a throw.
+  return host.session.transaction(
+    () => {
+      const secrets = input.secrets ?? []
+      const now = Date.now()
+      const row = host.session.db
+        .insert(tables.approvalRequests)
+        .values({
+          id: randomUUID(),
+          runId: run.id,
+          assignmentId: assignment.id,
+          scopeRevision: run.scopeRevision,
+          origin: input.origin,
+          method: input.method.toUpperCase(),
+          pathAndQuery: redact(input.pathAndQuery, secrets),
+          personaHandle: input.personaHandle ?? null,
+          rationale: redact(input.rationale, secrets),
+          requestPreview: redact(input.requestPreview, secrets),
+          status: input.decision,
+          decidedBy: input.decidedBy,
+          decidedAt: now,
+          policyNote: redact(input.policyNote, secrets),
+          riskLevel: input.riskLevel,
+          expiresAt: now + (input.expiresInMs ?? 15 * 60_000),
+          createdAt: now,
+        })
+        .returning()
+        .get()
+      const audit = host.writeApprovalAuditColumns(row.id, {
+        originalJudgeDecision: input.originalJudgeDecision ?? null,
+        originalRiskLevel: input.originalRiskLevel ?? null,
+        hostFloor: input.hostFloor ?? null,
+        failSafeReason: input.failSafeReason ?? null,
+      })
+      const kind = input.decision === 'approved' ? 'approval.auto_approved' : 'approval.auto_denied'
+      const verb = input.decision === 'approved' ? 'auto-approved' : 'auto-denied'
+      host.session.event(
+        run.id,
+        kind,
+        `Tier 3 probe ${verb} (${input.decidedBy}) for ${row.method} ${row.origin}${row.pathAndQuery.slice(0, 80)}.`,
+        {
+          approvalId: row.id,
+          assignmentId: assignment.id,
+          origin: row.origin,
+          method: row.method,
+          decidedBy: row.decidedBy,
+          riskLevel: row.riskLevel,
+          policyNote: row.policyNote,
+          ...(audit.originalJudgeDecision !== null
+            ? { originalJudgeDecision: audit.originalJudgeDecision }
+            : {}),
+          ...(audit.originalRiskLevel !== null
+            ? { originalRiskLevel: audit.originalRiskLevel }
+            : {}),
+          ...(audit.hostFloor !== null ? { hostFloor: audit.hostFloor } : {}),
+          ...(audit.failSafeReason !== null ? { failSafeReason: audit.failSafeReason } : {}),
+        },
+      )
+      return { ...row, ...audit }
     },
+    { behavior: 'immediate' },
   )
-  return { ...row, ...audit }
 }
 
 type ApprovalLeaseOptions = {
@@ -140,7 +148,10 @@ export class StaleApprovalScopeError extends Error {
  * status in a fresh transaction (the throwing transaction rolled the in-tx cancel back) before
  * rethrowing, so a stale card never stays `pending` forever. Wrap the OUTERMOST transaction.
  */
-export function commitStaleApprovalCancelOnThrow<T>(host: RunsFacadeHost, fn: () => T): T {
+export function commitStaleApprovalCancelOnThrow<T>(
+  host: Pick<RunsFacadeHost, 'session' | 'run' | 'getApprovalRequest'>,
+  fn: () => T,
+): T {
   try {
     return fn()
   } catch (err) {
@@ -149,7 +160,10 @@ export function commitStaleApprovalCancelOnThrow<T>(host: RunsFacadeHost, fn: ()
   }
 }
 
-function cancelStaleScopeApproval(host: RunsFacadeHost, stale: StaleApprovalScopeError): void {
+function cancelStaleScopeApproval(
+  host: Pick<RunsFacadeHost, 'session' | 'run' | 'getApprovalRequest'>,
+  stale: StaleApprovalScopeError,
+): void {
   host.session.transaction(
     () => {
       const currentRun = host.run(stale.runId)
@@ -201,41 +215,6 @@ function decideApprovalRequestInTx(
       if (decision === 'denied')
         return denyApproval(host, currentRun, existing, approvalId, now, scope)
 
-      // Explicit `once` scope: approves ONLY this exact request via the 60s one-shot ledger — NO durable lease.
-      if (scope === 'once') {
-        const onceNote = 'Approved once by operator (single request only; no durable lease).'
-        const updated = host.session.db
-          .update(tables.approvalRequests)
-          .set({
-            status: 'approved',
-            decidedBy: 'operator',
-            decidedAt: now,
-            policyNote: existing.policyNote ? `${existing.policyNote} ${onceNote}` : onceNote,
-          })
-          .where(eq(tables.approvalRequests.id, approvalId))
-          .returning()
-          .get()!
-        host.session.event(
-          currentRun.id,
-          'approval.decided',
-          `Tier 3 request approved once for ${updated.method} ${updated.origin}.`,
-          {
-            approvalId: updated.id,
-            assignmentId: updated.assignmentId,
-            decision: 'approved',
-            decidedBy: 'operator',
-            scope: 'once',
-          },
-        )
-        host.session.message(
-          currentRun.id,
-          currentRun.coordinatorId,
-          'kovo',
-          `Tier 3 request approved once: ${updated.method} ${updated.origin}${updated.pathAndQuery}`,
-        )
-        return updated
-      }
-
       // Explicit `route` scope: route lease + projected approved endpoint patterns + bulk resolve matching pending cards.
       if (scope === 'route') {
         const updated = host.applyRouteOrPrefixApproval(currentRun, existing, {
@@ -276,13 +255,25 @@ function decideApprovalRequestInTx(
         )
       }
 
-      // Legacy unscoped `decide_approval(..., 'approved')` — preserves exact backwards compatibility.
+      // `once` approves ONLY this exact request via the 60s one-shot ledger (NO durable lease). Legacy
+      // unscoped approve adds a route lease only when the card is eligible (fail closed otherwise).
+      const leaseWithheld =
+        scope === 'once' ? null : grantUnscopedRouteLease(host, currentRun, existing, leaseOptions)
+      const label = scope === 'once' ? ' once' : ''
+      const note =
+        scope === 'once'
+          ? 'Approved once by operator (single request only; no durable lease).'
+          : leaseWithheld &&
+            `Approved by operator for this request only; no route lease (${leaseWithheld})`
       const updated = host.session.db
         .update(tables.approvalRequests)
         .set({
           status: 'approved',
           decidedBy: 'operator',
           decidedAt: now,
+          ...(note
+            ? { policyNote: existing.policyNote ? `${existing.policyNote} ${note}` : note }
+            : {}),
         })
         .where(eq(tables.approvalRequests.id, approvalId))
         .returning()
@@ -290,38 +281,64 @@ function decideApprovalRequestInTx(
       host.session.event(
         currentRun.id,
         'approval.decided',
-        `Tier 3 request approved for ${updated.method} ${updated.origin}.`,
+        `Tier 3 request approved${label} for ${updated.method} ${updated.origin}.`,
         {
           approvalId: updated.id,
           assignmentId: updated.assignmentId,
           decision: 'approved',
           decidedBy: 'operator',
+          ...(scope === 'once' ? { scope } : {}),
+          ...(leaseWithheld ? { leaseWithheldReason: leaseWithheld } : {}),
         },
       )
-      host.grantApprovalLease(currentRun, {
-        origin: updated.origin,
-        method: updated.method,
-        pathAndQuery: updated.pathAndQuery,
-        leaseScope: 'route',
-        personaHandle: updated.personaHandle,
-        crossPersona: Boolean(leaseOptions?.crossPersona),
-        sourceApprovalId: updated.id,
-        createdBy: 'operator',
-        ...(leaseOptions?.expiresInMs !== undefined
-          ? { expiresInMs: leaseOptions.expiresInMs }
-          : {}),
-        ...(leaseOptions?.maxUses !== undefined ? { maxUses: leaseOptions.maxUses } : {}),
-      })
       host.session.message(
         currentRun.id,
         currentRun.coordinatorId,
         'kovo',
-        `Tier 3 request approved: ${updated.method} ${updated.origin}${updated.pathAndQuery}`,
+        `Tier 3 request approved${label}: ${updated.method} ${updated.origin}${updated.pathAndQuery}`,
       )
       return updated
     },
     { behavior: 'immediate' },
   )
+}
+
+/**
+ * Route lease for the unscoped approve paths (`decide_approval` without a scope, `approveAllPending`).
+ * Fails closed: `prod_readonly`, DELETE / structural, and high-risk cards are approved for the exact
+ * request only and never mint a reusable lease. Returns the withheld reason, or `null` when granted.
+ */
+export function grantUnscopedRouteLease(
+  host: Pick<RunsFacadeHost, 'grantApprovalLease'>,
+  run: Run,
+  card: ApprovalRequest,
+  leaseOptions: ApprovalLeaseOptions = {},
+): string | null {
+  const check =
+    card.riskLevel === 'high'
+      ? { eligible: false, reason: 'high-risk requests need an explicit route scope' }
+      : evaluateLeaseEligibility({
+          scope: 'route',
+          origin: card.origin,
+          method: card.method,
+          pathAndQuery: card.pathAndQuery,
+          riskLevel: card.riskLevel,
+          environmentMode: run.environmentMode,
+        })
+  if (!check.eligible) return check.reason ?? 'request is not lease-eligible'
+  host.grantApprovalLease(run, {
+    origin: card.origin,
+    method: card.method,
+    pathAndQuery: card.pathAndQuery,
+    leaseScope: 'route',
+    personaHandle: card.personaHandle,
+    crossPersona: Boolean(leaseOptions.crossPersona),
+    sourceApprovalId: card.id,
+    createdBy: 'operator',
+    ...(leaseOptions.expiresInMs !== undefined ? { expiresInMs: leaseOptions.expiresInMs } : {}),
+    ...(leaseOptions.maxUses !== undefined ? { maxUses: leaseOptions.maxUses } : {}),
+  })
+  return null
 }
 
 /** `decideApproval` deny branch; `route` scope also denies duplicate pending cards for the same route. */

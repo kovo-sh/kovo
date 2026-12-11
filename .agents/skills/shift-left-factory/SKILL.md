@@ -48,10 +48,10 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
    real-process loopback guard in `worker-gate` (over `127.0.0.1`, never mock-only stubs), `0.0%` clean-twin FP,
    targeted tests, and `bash scripts/worker-gate.sh --preflight`.
 3. **Hard governance & routing boundaries:**
-   - **Standard non-kernel, non-harness, non-agent-doc fixes:**
-     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --auto-merge --auto-repair 2`
-   - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind `--auto-merge`; route strictly through R3-05 `--kernel-review` ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)).
-   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-edit or auto-dispatch changes to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps; record `open` and emit ONE human-only `<pino-action>` card with no `recommended` option.
+   - **Standard non-kernel, non-agent-doc fixes (including Law-preserving harness bug fixes):**
+     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --auto-repair 2` (auto-merges by default; pass `--hold` for staged or held branches).
+   - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind-land; route strictly through R3-05 `--allow-kernel --kernel-review` (or stage with `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md).
+   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-edit or auto-dispatch edits to the Harness Design Laws themselves, changes that introduce/expand/weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating, or proposed non-budget caps; record `open` and emit ONE human-only `<pino-action>` card with no `recommended` option. Bug fixes, governor/parser fixes, and deleting dead KV middleware/cages that keep all six Laws intact may auto-dispatch normally.
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to a dedicated Gemini Neon worker ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - **Telemetry privacy boundary ([`.agents/rules/telemetry-privacy.md`](../../rules/telemetry-privacy.md)):** report-only unless routed to the telemetry owner with `tests/telemetry-privacy.test.ts` green.
 

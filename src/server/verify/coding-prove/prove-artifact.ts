@@ -11,11 +11,8 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  DEFAULT_PROVE_DIALECTS_CATALOG,
-  type CodingProvePersonaInfo,
-  type ProveDialectsCatalog,
-} from './prove-host.ts'
+import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
+import type { CodingProvePersonaInfo } from './prove-host.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 
 export const PROVE_ARTIFACT_VERSION = 1
@@ -70,15 +67,11 @@ function sha256Hex(text: string): string {
 }
 
 /** The catalog dialects the oracle route + mode settle through (route-canonical match; mode-exact when given). */
-function proveArtifactMintSpecs(
-  oracle: string,
-  mode: string | null,
-  catalog: ProveDialectsCatalog = DEFAULT_PROVE_DIALECTS_CATALOG,
-): ProveArtifactMintSpec[] {
+function proveArtifactMintSpecs(oracle: string, mode: string | null): ProveArtifactMintSpec[] {
   const route = resolveOracleRoute(oracle)
   if (!route) return []
   const effectiveMode = mode ?? route.defaultMode ?? null
-  return catalog.dialects
+  return DEFAULT_PROVE_DIALECTS_CATALOG.dialects
     .filter(d => resolveOracleRoute(d.oracle)?.canonical === route.canonical)
     .filter(d => effectiveMode === null || d.mode === effectiveMode)
     .map(d => ({ dialectId: d.id, mintKinds: [...d.mintKinds] }))
@@ -90,7 +83,6 @@ export function buildPersistedProveArtifact(input: {
   readonly targetOrigin: string
   readonly personas: readonly CodingProvePersonaInfo[]
   readonly createdAt: number
-  readonly catalog?: ProveDialectsCatalog
 }): PersistedProveArtifact {
   const { proof } = input
   const mode = proof.mode ?? null
@@ -101,7 +93,7 @@ export function buildPersistedProveArtifact(input: {
     scriptSource: proof.script,
     scriptSha256: sha256Hex(proof.script),
     args: proof.args ? { ...proof.args } : null,
-    mintSpecs: proveArtifactMintSpecs(proof.oracle, mode, input.catalog),
+    mintSpecs: proveArtifactMintSpecs(proof.oracle, mode),
     targetOrigin: input.targetOrigin,
     targetPath: proof.targetPath ?? null,
     roleBindings: {

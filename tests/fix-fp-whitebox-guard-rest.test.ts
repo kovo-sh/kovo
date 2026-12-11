@@ -14,7 +14,7 @@ import {
   classRoutePrefix, decoratorRoutePath, isOptOutGuard, nonRestrictiveRoleCheck, stripOptOutGuards, unanchoredRouteHint, UNRESOLVED_ROUTE_PREFIX,
 } from '../src/server/discovery/audit/policy-callee-guards.ts'
 import { extractPolicyModel, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 
 function modelOf(files: Readonly<Record<string, string>>): PolicyModel {
   const index = {

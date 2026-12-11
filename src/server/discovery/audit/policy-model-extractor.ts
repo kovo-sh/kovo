@@ -28,7 +28,7 @@ import { canonicalRoleOperationKey } from './policy-schema-premises.ts' // C25: 
 import { BOOLEAN_FLAG_READ_RE, booleanFlagGuardPart, extractSchemaRolePremises, readOpenApiSpecFiles, serverActionNameBinder, serverActionOperationHint, type NextServerActionBinding, type SchemaRoleTools } from './policy-schema-premises.ts'
 export { bindServerActionsToPolicyLeads, type NextServerActionBinding } from './policy-schema-premises.ts'
 import { builderGuardHits, collectBuilderGuardRoles } from './policy-builder-guards.ts' // `role_procedure`: structural `.use()` builders
-import { residualDenyText, type RoleLadder } from './sink-callgraph-binder.ts' // C21 privilege-tier lattice
+import { residualDenyText, type RoleLadder } from './privilege-tier-lattice.ts' // C21 privilege-tier lattice
 import { collectTrpcRouterKeys } from './trpc-router-keys.ts' // split-file tRPC router keys
 import { collectCallArgRoleGuards } from './policy-call-arg-guards.ts' // multi-line role-set call arguments (Next.js / tRPC)
 import { callArgAllowSet } from './policy-role-sets.ts' // role allow sets: every token privileged, else no role
@@ -38,13 +38,13 @@ import { JAVA_RAILS_PREFILTER_RE, javaMethodOverridesClassSecurity, javaRailsGua
 import { createPolicyRoleIndex, declaresPolicyClass, isPolicyClassName, isSelfScopePolicyMethod } from './policy-class-scope.ts' // class-scoped policy keys + self_scope
 import { collectRoutes, resKey, ROUTE_FILE_RE, trpcRouterDirInfo } from './policy-surface-cohorts.ts'
 import { extractSurfaceCohortLeads, type GuardStrengthTier, type RouteEntry, type SurfaceCohortUnit } from './policy-surface-cohorts.ts'
-export type { GuardStrengthTier, SurfaceCohortLead } from './policy-surface-cohorts.ts'
+export type { GuardStrengthTier } from './policy-surface-cohorts.ts'
 import type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, PolicyGuardKind, PolicyLanguage, PolicyModel } from './policy-model-types.ts'
 import type { Guard, ParsedFile, PolicyRule, PolicyScope, ResourcePolicySummary, Unit } from './policy-model-types.ts'
 export type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, PolicyGuardKind, PolicyLanguage } from './policy-model-types.ts'
 export type { PolicyModel, PolicyRule, PolicyScope, ResourcePolicySummary } from './policy-model-types.ts'
 import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-unit-parse.ts' // handler units, route hints, class guards
-import { emptyTierCounts, fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
+import { fnv, guardStrengthTierOf, hasAuthnMarker } from './policy-guard-tiers.ts' // guard-strength tiers + lead ids
 // ---- role vocabulary ------------------------------------------------------------------------------------------
 
 /** Canonical role ladder (most privileged first); `roleHierarchy` is the observed subset in this order. */
@@ -263,7 +263,10 @@ export function extractPolicyModel(input: {
   const env = input.env ?? process.env, overrides = input.limits ? { overrides: input.limits } : {}
   const lim = withUnifiedPolicyWalk(resolvePolicyModelScanBudget({ env, ...overrides }), env, input.limits?.maxFiles)
   const index = input.index ?? (input.repoRoot ? buildPolicySourceIndex(input.repoRoot, lim.walk) : undefined)
-  if (!index) return { rules: [], roleHierarchy: [], resourcePolicies: [], missingGuardLeads: [], rolePremises: [], guardLevelLeads: [], guardTierCounts: emptyTierCounts(), truncated: false, filesScanned: 0 }
+  if (!index) {
+    return { rules: [], roleHierarchy: [], resourcePolicies: [], missingGuardLeads: [], rolePremises: [], guardLevelLeads: [],
+      truncated: false, filesScanned: 0 }
+  }
   const parsed: ParsedFile[] = [], routes = new Map<string, RouteEntry<Guard>[]>()
   let truncated = index.truncated
   const trpcKeys = collectTrpcRouterKeys(index.files)
@@ -445,7 +448,7 @@ export function extractPolicyModel(input: {
   // v11 recall leads: tier every handler; weakly guarded sensitive handlers (incl. privileged reads) become upstream leads.
   // Ranked BEFORE the finite cap: weak handlers in files that already carry a verified guard premise (sibling-bearing
   // resolvers / controllers, the highest-signal BFLA candidates) first, so walk order never truncates them away.
-  const guardTierCounts = emptyTierCounts(), leadIds = new Set(missingGuardLeads.map(l => `${l.file}:${l.line}`))
+  const leadIds = new Set(missingGuardLeads.map(l => `${l.file}:${l.line}`))
   const premiseFiles = new Set(rolePremises.filter(p => p.kind !== 'sibling_handler_premise').map(p => p.file))
   const schemaGuarded = ownSchemaPremiseMatcher(rolePremises, privRoles), cutScan = () => { truncated = true }
   const rankedLeads: [GuardLevelLead[], GuardLevelLead[]] = [[], []], unguardedOps = new Set<string>()
@@ -460,7 +463,6 @@ export function extractPolicyModel(input: {
     for (const u of hs) {
       const guardTier = schemaGuarded(u) ? 'role_perm' : guardStrengthTierOf(privRoles, u.guards) // own declarative policy premise
       const tier: GuardStrengthTier = guardTier === 'none' && hasAuthnMarker(AUTHN_MARKER_RE, linesOf(u.file), u) ? 'authn_only' : guardTier
-      guardTierCounts[tier] += 1
       const read = !isMutation(u) && (verbOf(u.name) === 'read' || /^GET |#gql:query:/.test(u.routeHint ?? '')) // cohort projection:
       if (!u.ambiguous) cohortUnits.push({ ...u, line: u.start, read, tier: u.denySignal && tier === 'none' ? 'weak_perm' : tier,
         guardRoles: u.guards.map(g => g.roles).filter(r => r.length > 0) })
@@ -474,7 +476,7 @@ export function extractPolicyModel(input: {
       rankedLeads[premiseFiles.has(u.file) ? 0 : 1].push(levelLead(u, tier, sensitivity))
     }
   }
-  const cohort = extractSurfaceCohortLeads(cohortUnits, { leadId: fnv, linesOf, maxLeads: lim.maxGuardLevelLeads })
+  const cohort = extractSurfaceCohortLeads(cohortUnits, { linesOf, maxLeads: lim.maxGuardLevelLeads })
   if (cohort.truncated) truncated = true
   // Advisory cohort leads drive the guard-level ranking (never `rolePremises` / `missingGuardLeads`): cohort-flagged
   // handlers rank first, and one the sensitivity grammar skipped joins (divergence: own tier; amplification: weak_perm).
@@ -505,6 +507,6 @@ export function extractPolicyModel(input: {
   }
   return {
     rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => ROLE_RANK.includes(r))), resourcePolicies, missingGuardLeads, rolePremises,
-    guardLevelLeads, guardTierCounts, truncated, filesScanned: index.files.length, unguardedOperations, cohortLeads: cohort.leads,
+    guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations,
   }
 }

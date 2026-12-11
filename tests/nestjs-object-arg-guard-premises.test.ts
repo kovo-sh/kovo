@@ -25,13 +25,6 @@ import {
   attestSiblingRolePremise,
   resolveVerifiedRolePremise,
 } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import {
-  resolveHostRolePremises,
-  type HostPremisesResolvedEvent,
-} from '../src/server/engine/tools/verify-finding-premises.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { IntraTenantRolePremise } from '../src/server/kernel/index.ts'
-import type { WitnessReplayRound } from '../src/server/verify/compiler/trace-witness-plan.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -262,35 +255,6 @@ test('negative (0 FP): opt-out guards and a guard body not on disk bind nothing'
   assert.deepEqual(adminHints(modelOf(noBody)), [], 'unresolved guard body never restricts (C6-P1)')
 })
 
-// ---- verify_finding host premises (refs on disk) --------------------------------------------------------------
-
-function roundWith(path: string, query: string): WitnessReplayRound {
-  const factLog = new HostFactLog()
-  factLog.recordExchange({
-    exchangeId: 'probe_0',
-    origin: 'http://app.test',
-    method: 'POST',
-    pathAndQuery: path,
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json' },
-    rawRequestBody: JSON.stringify({ query, variables: {} }),
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: '{"data":{}}',
-    actor: 'member',
-  })
-  return {
-    round: 0,
-    factLog,
-    mintLedger: [],
-    victimCanary: 'canary',
-    mutationCanary: null,
-    arms: { attacker_probe: 'probe_0' },
-    hops: [],
-    capabilities: [],
-    reboundEntityIds: 0,
-  }
-}
-
 function withRepo<T>(fn: (root: string) => T): T {
   const root = mkdtempSync(join(tmpdir(), 'kovo-nest-objarg-'))
   try {
@@ -304,35 +268,6 @@ function withRepo<T>(fn: (root: string) => T): T {
   }
 }
 
-const replayOf = (query: string) => ({
-  operationKey: 'POST /metadata',
-  rounds: [roundWith('/metadata', query)],
-})
-const CREATE_API_KEY = 'mutation CreateApiKey { createApiKey(input: {}) { id } }'
-const FIND_VIEWS = 'query FindManyViews { findManyViews { id } }'
-
-function resolveWith(
-  repoRoot: string,
-  query: string,
-  oracle: string,
-  hostRolePremises: readonly IntraTenantRolePremise[] = [],
-) {
-  const events: HostPremisesResolvedEvent[] = []
-  const deps = {
-    repoRoot,
-    hostRolePremises,
-    emit: (e: { type: string }) => {
-      if (e.type === 'swarm.verify_finding.host_premises_resolved')
-        events.push(e as HostPremisesResolvedEvent)
-    },
-  }
-  const refs = {
-    handlerRef: 'POST /metadata#gql:mutation:createApiKey',
-    siblingRef: 'NoSuchSiblingResolver',
-  }
-  return { out: resolveHostRolePremises(refs, deps, replayOf(query), oracle), events }
-}
-
 test('a /metadata#gql: handler ref matches the /graphql handler in sibling attestation', () => {
   withRepo(root => {
     const res = attestSiblingRolePremise(
@@ -342,48 +277,5 @@ test('a /metadata#gql: handler ref matches the /graphql handler in sibling attes
     )
     assert.equal(res.attested, false)
     assert.notEqual(res.attested ? '' : res.reason, 'handler_not_found')
-  })
-})
-
-test('cited refs that fail to attest on an RBAC oracle fall back to the operation verified premise', () => {
-  withRepo(root => {
-    for (const oracle of ['intra_tenant_rbac_bfla', 'bfla']) {
-      const { out, events } = resolveWith(root, CREATE_API_KEY, oracle)
-      assert.equal(events.length, 1, oracle)
-      assert.equal(events[0]!.resolved, true, oracle)
-      assert.ok(out.premises.length > 0, oracle)
-      assert.ok(
-        out.premises.every(p => p.operationKey === 'POST /metadata#gql:mutation:createApiKey'),
-      )
-      assert.ok(
-        out.premises.some(p => 'requiredRole' in p && p.requiredRole === 'admin'),
-        oracle,
-      )
-    }
-  })
-})
-
-test('negative (0 FP): reads, non-RBAC oracles, and an operation with an existing premise never take the fallback', () => {
-  withRepo(root => {
-    const query = resolveWith(root, FIND_VIEWS, 'intra_tenant_rbac_bfla')
-    assert.equal(query.events.length, 0, 'query')
-    assert.equal(query.out.premises.length, 0, 'query')
-    const idor = resolveWith(root, CREATE_API_KEY, 'idor')
-    assert.equal(idor.events.length, 0, 'idor')
-    assert.equal(idor.out.premises.length, 0, 'idor')
-    const existing = {
-      kind: 'whitebox_guard',
-      hostVerified: true,
-      operationKey: 'POST /metadata#gql:mutation:createApiKey',
-      requiredRole: 'owner',
-      scope: 'target',
-      file: 'x.ts',
-      line: 1,
-      symbol: 'x',
-      guardPattern: 'x',
-    } as unknown as IntraTenantRolePremise
-    const pre = resolveWith(root, CREATE_API_KEY, 'intra_tenant_rbac_bfla', [existing])
-    assert.equal(pre.events.length, 0, 'existing premise')
-    assert.deepEqual(pre.out.premises, [existing])
   })
 })

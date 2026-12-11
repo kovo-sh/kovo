@@ -32,6 +32,7 @@ import {
   type OriginRole,
 } from '../../core/scope/policy.ts'
 import type { ApprovalRequest, Run } from '../store-session.ts'
+import { StaleApprovalScopeError } from './runs-approval-decisions.ts'
 import { RunsExchangesRepository } from './runs-exchanges.ts'
 
 export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
@@ -132,13 +133,14 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
   /**
    * Compute server-side blast-radius previews across all 4 approval scopes (`once`, `route`,
    * `prefix`, `host_nondestructive`) against the run's real discovered endpoint inventory and
-   * active pending approval queue (R2-09).
+   * active pending approval queue (R2-09). Each preview carries the exact `pendingApprovalIds` its
+   * scope would also resolve, so the queue never re-derives sibling matching client-side.
    */
   previewApprovalBlastRadius(
     runId: string,
     approvalId: string,
     options: { crossPersona?: boolean } = {},
-  ): Record<ApprovalScope, ApprovalBlastRadiusPreview> {
+  ): Record<ApprovalScope, ApprovalBlastRadiusPreview & { pendingApprovalIds: string[] }> {
     const run = this.run(runId)
     const ap = this.getApprovalRequest(runId, approvalId)
     const now = Date.now()
@@ -230,15 +232,17 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
         routeMatches.push(label)
       }
     }
-    const routePendingExtra = otherPending.filter(
-      req =>
-        req.method.trim().toUpperCase() === upperMethod &&
-        normalizeApprovalPathPattern(req.pathAndQuery, { source: 'card_path' }) === routePattern,
-    ).length
+    const routePendingIds = otherPending
+      .filter(
+        req =>
+          req.method.trim().toUpperCase() === upperMethod &&
+          normalizeApprovalPathPattern(req.pathAndQuery, { source: 'card_path' }) === routePattern,
+      )
+      .map(req => req.id)
 
     // Prefix scope matches
     const prefixMatches: string[] = []
-    let prefixPendingExtra = 0
+    let prefixPendingIds: string[] = []
     if (prefixPattern && isPrefixApprovalPattern(prefixPattern)) {
       const prefixBase = prefixPattern.slice(0, -3)
       const prefixSeen = new Set<string>()
@@ -282,38 +286,40 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
           prefixMatches.push(label)
         }
       }
-      prefixPendingExtra = otherPending.filter(
-        req =>
-          req.method.trim().toUpperCase() === upperMethod &&
-          evaluateLeaseEligibility({
-            scope: 'prefix',
-            origin: req.origin,
-            method: req.method,
-            pathAndQuery: req.pathAndQuery,
-            routePattern: prefixPattern,
-            riskLevel: req.riskLevel,
-            environmentMode: run.environmentMode,
-          }).eligible &&
-          Boolean(
-            matchesApprovedEndpointPattern(
-              { origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery },
-              [
-                {
-                  origin: ap.origin,
-                  method: upperMethod,
-                  pathPattern: prefixPattern,
-                  source: 'operator_explicit',
-                },
-              ],
-              { environmentMode: run.environmentMode },
+      prefixPendingIds = otherPending
+        .filter(
+          req =>
+            req.method.trim().toUpperCase() === upperMethod &&
+            evaluateLeaseEligibility({
+              scope: 'prefix',
+              origin: req.origin,
+              method: req.method,
+              pathAndQuery: req.pathAndQuery,
+              routePattern: prefixPattern,
+              riskLevel: req.riskLevel,
+              environmentMode: run.environmentMode,
+            }).eligible &&
+            Boolean(
+              matchesApprovedEndpointPattern(
+                { origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery },
+                [
+                  {
+                    origin: ap.origin,
+                    method: upperMethod,
+                    pathPattern: prefixPattern,
+                    source: 'operator_explicit',
+                  },
+                ],
+                { environmentMode: run.environmentMode },
+              ),
             ),
-          ),
-      ).length
+        )
+        .map(req => req.id)
     }
 
     // Host non-destructive scope matches
     const hostMatches: string[] = []
-    let hostPendingExtra = 0
+    let hostPendingIds: string[] = []
     if (hostEligible) {
       const hostSeen = new Set<string>()
       for (const ep of inventoryRows) {
@@ -334,17 +340,19 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
           hostMatches.push(label)
         }
       }
-      hostPendingExtra = otherPending.filter(
-        req =>
-          evaluateLeaseEligibility({
-            scope: 'host_nondestructive',
-            origin: req.origin,
-            method: req.method,
-            pathAndQuery: req.pathAndQuery,
-            riskLevel: req.riskLevel,
-            environmentMode: run.environmentMode,
-          }).eligible,
-      ).length
+      hostPendingIds = otherPending
+        .filter(
+          req =>
+            evaluateLeaseEligibility({
+              scope: 'host_nondestructive',
+              origin: req.origin,
+              method: req.method,
+              pathAndQuery: req.pathAndQuery,
+              riskLevel: req.riskLevel,
+              environmentMode: run.environmentMode,
+            }).eligible,
+        )
+        .map(req => req.id)
     }
 
     return {
@@ -357,6 +365,7 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
         matchingRouteCount: 1,
         sampleRoutes: [formatRoute(upperMethod, routePattern || ap.pathAndQuery)],
         pendingApprovalCount: 1,
+        pendingApprovalIds: [],
         defaultTtlMs: null,
         defaultMaxUses: null,
         personaHandle: cardPersona,
@@ -371,7 +380,8 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
         ineligibleReason: routeEligibility.eligible ? null : (routeEligibility.reason ?? null),
         matchingRouteCount: routeMatches.length,
         sampleRoutes: routeMatches.slice(0, SAMPLE_LIMIT),
-        pendingApprovalCount: 1 + routePendingExtra,
+        pendingApprovalCount: 1 + routePendingIds.length,
+        pendingApprovalIds: routePendingIds,
         defaultTtlMs: DEFAULT_APPROVAL_LEASE_TTL_MS,
         defaultMaxUses: defaultMaxUsesForLeaseScope('route'),
         personaHandle: cardPersona,
@@ -389,7 +399,8 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
             'Prefix leases require at least two concrete non-high-risk prefix segments.'),
         matchingRouteCount: prefixMatches.length,
         sampleRoutes: prefixMatches.slice(0, SAMPLE_LIMIT),
-        pendingApprovalCount: prefixPattern ? 1 + prefixPendingExtra : 0,
+        pendingApprovalCount: prefixPattern ? 1 + prefixPendingIds.length : 0,
+        pendingApprovalIds: prefixPendingIds,
         defaultTtlMs: DEFAULT_APPROVAL_LEASE_TTL_MS,
         defaultMaxUses: defaultMaxUsesForLeaseScope('prefix'),
         personaHandle: cardPersona,
@@ -407,7 +418,8 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
             'Host non-destructive leases exclude high-risk, external-mutation, and glob routes.'),
         matchingRouteCount: hostMatches.length,
         sampleRoutes: hostMatches.slice(0, SAMPLE_LIMIT),
-        pendingApprovalCount: hostEligible ? 1 + hostPendingExtra : 0,
+        pendingApprovalCount: hostEligible ? 1 + hostPendingIds.length : 0,
+        pendingApprovalIds: hostPendingIds,
         defaultTtlMs: DEFAULT_APPROVAL_LEASE_TTL_MS,
         defaultMaxUses: defaultMaxUsesForLeaseScope('host_nondestructive'),
         personaHandle: cardPersona,
@@ -438,14 +450,9 @@ export abstract class RunsSurfaceRepository extends RunsExchangesRepository {
     const existingPersona = existing.personaHandle?.trim() || null
     let updated = existing
     if (existing.status === 'pending') {
-      if (existing.scopeRevision !== currentRun.scopeRevision) {
-        this.session.db
-          .update(tables.approvalRequests)
-          .set({ status: 'canceled', decidedAt: now })
-          .where(eq(tables.approvalRequests.id, existing.id))
-          .run()
-        throw new Error('Scope changed before this approval could be decided.')
-      }
+      // Callers wrap the outermost tx in `commitStaleApprovalCancelOnThrow`, which commits the cancel.
+      if (existing.scopeRevision !== currentRun.scopeRevision)
+        throw new StaleApprovalScopeError(currentRun.id, existing.id)
       const scopeNote =
         mode === 'prefix'
           ? `Approved by operator with prefix pattern ${existing.method.toUpperCase()} ${opts.prefixPattern}.`

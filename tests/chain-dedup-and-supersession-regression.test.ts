@@ -10,12 +10,8 @@
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -24,21 +20,14 @@ import { eq } from 'drizzle-orm'
 import { newProject, newRun } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { DerivedCapabilityVault, resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
+import { callerDenialsOf, hopPrincipalsOf } from '../src/server/core/dedup/composite-chain-dedup-root-violation.ts'
 import {
-  chainFindingCallerDenials,
-  chainFindingHopPrincipals,
   chainFindingRootViolationKey,
   classifyRootViolationQuotientPair,
   DEFAULT_DEDUP_POLICY,
   extractRootViolationEdge,
   isAnchoredRootEdge,
-  resolveCompositeSupersessionMatch,
   rootViolationEdgeKey,
   rootViolationEdgesEquivalent,
   rootViolationQuotientMatches,
@@ -51,7 +40,6 @@ import type {
   HopPrincipalMap,
   RootMintSubject,
   RootViolationEdge,
-  UpstreamSupersessionEndpointLike,
 } from '../src/server/core/dedup/index.ts'
 import { resolveProofChainShape } from '../src/server/oracle-spec.ts'
 import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
@@ -59,19 +47,7 @@ import type { ExecBoardHost } from '../src/server/orchestration/frontier/exec-bo
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { findings as findingsTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
-import type { ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
-import { safeVaultRunId } from '../src/server/verify/script/agent-script-proof.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
-import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Consolidated from tests/fix-p2-handle-and-mint-dedup.test.ts.
 describe('capability handle and persona mint dedup', () => {
@@ -93,8 +69,6 @@ describe('capability handle and persona mint dedup', () => {
    *     and shares one `rootViolationEdgeKey`, while distinct target tenants (`principal:org_a:owner` vs
    *     `principal:org_b:owner`) and distinct `rootStepRouteTemplate` stay separate; authenticated mint
    *     roots anchor on the `value_binding` descendant's tenant, never the caller's own hop tenant.
-   *  4. Post-upsert supersession matching (`resolveCompositeSupersessionMatch`) threads `hopPrincipals` &
-   *     `callerDenials` identically to the store chokepoint.
    */
 
   const ORIGIN = 'http://127.0.0.1:4961'
@@ -459,82 +433,6 @@ describe('capability handle and persona mint dedup', () => {
     assert.deepEqual(blastOf(rowOf(ctx.storage, f1.id).finding).map(e => e.routeTemplate), ['/v1/org/secrets'])
   })
 
-  // ---------------------------------------------------------------------------------------------
-  // 4. Post-upsert supersession threads `hopPrincipals` & `callerDenials`
-  // ---------------------------------------------------------------------------------------------
-
-  test('4: resolveCompositeSupersessionMatch threads hopPrincipals & callerDenials identically to the store chokepoint', () => {
-    const exact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) =>
-      a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-    const unauthOpts: MintChainOpts = {
-      chainId: 'sup-unauth',
-      mintHopId: 'hop_2',
-      termHopId: 'hop_3',
-      producedCaps: ['cap:hop_2:finTok'],
-      terminalMethod: 'POST',
-      terminalPath: '/v1/payouts/5/approve',
-      terminalVulnClass: 'business_logic',
-      hopActors: { hop_2: UNAUTHENTICATED_HOP_ACTOR, hop_3: 'cap:hop_2:finTok' },
-      hopPrincipals: { hop_3: 'principal:org_a:finance' },
-      callerDenials: [{ principal: UNAUTHENTICATED_HOP_ACTOR, method: 'POST', route: '/v1/payouts/:id/approve' }],
-    }
-    const lowPrivOpts: MintChainOpts = {
-      chainId: 'sup-lowpriv',
-      mintHopId: 'h1',
-      termHopId: 'h2',
-      producedCaps: ['cap:h1:ownTok'],
-      terminalMethod: 'GET',
-      terminalPath: '/v1/invoices/9',
-      terminalVulnClass: 'bola',
-      hopActors: { h1: 'member_b', h2: 'cap:h1:ownTok' },
-      hopPrincipals: { h1: 'principal:org_b:member', h2: 'principal:org_a:owner' },
-      callerDenials: [{ principal: 'member_b', method: 'GET', route: '/v1/invoices/:id' }],
-    }
-
-    const base = {
-      incomingReceipt: mintReceipt(lowPrivOpts) as never,
-      incomingOrigin: ORIGIN,
-      incomingTerminalEndpoint: 'GET /v1/invoices/9',
-      incomingUpstreamNonGeneric: [] as UpstreamSupersessionEndpointLike[],
-      incomingVulnClass: 'bola',
-      incomingCwe: 'CWE-639',
-      incomingHopActors: lowPrivOpts.hopActors,
-      earlierCompReceipt: mintReceipt(unauthOpts) as never,
-      earlierOrigin: ORIGIN,
-      earlierTerminalEndpoint: 'POST /v1/payouts/5/approve',
-      earlierEndpoints: [] as UpstreamSupersessionEndpointLike[],
-      earlierVulnClass: 'business_logic',
-      earlierCwe: 'CWE-840',
-      earlierHopActors: unauthOpts.hopActors,
-      endpointsMatchExact: exact,
-    }
-
-    // Without hopPrincipals, the unauthenticated earlier edge is unanchored -> no supersession.
-    assert.equal(resolveCompositeSupersessionMatch(base).direction, 'none')
-
-    // With hopPrincipals & callerDenials threaded -> collapses, and POST mutation outranks GET read.
-    const matched = resolveCompositeSupersessionMatch({
-      ...base,
-      incomingCallerDenials: lowPrivOpts.callerDenials,
-      earlierCallerDenials: unauthOpts.callerDenials,
-      incomingHopPrincipals: lowPrivOpts.hopPrincipals,
-      earlierHopPrincipals: unauthOpts.hopPrincipals,
-    })
-    assert.equal(matched.direction, 'earlier_supersedes_incoming')
-    assert.equal(matched.rootViolationQuotient, true)
-
-    // Distinct target tenant (org_b vs org_a) -> rejected cleanly.
-    const distinct = resolveCompositeSupersessionMatch({
-      ...base,
-      incomingCallerDenials: lowPrivOpts.callerDenials,
-      earlierCallerDenials: unauthOpts.callerDenials,
-      incomingHopPrincipals: { h1: 'principal:org_c:member', h2: 'principal:org_b:owner' },
-      earlierHopPrincipals: unauthOpts.hopPrincipals,
-    })
-    assert.equal(distinct.direction, 'none')
-  })
-
   test('4: persisted chain rows expose hopPrincipals & callerDenials to the root-violation quotient', async t => {
     const ctx = await setup(t)
     const unauthPrimaryOpts: MintChainOpts = {
@@ -581,8 +479,9 @@ describe('capability handle and persona mint dedup', () => {
     ctx.storage.updateProposedFinding(ctx.run, lateral.id, { finding: { status: 'confirmed' } })
 
     // Verify the exported finding-level extractors read the persisted facts cleanly.
-    assert.deepEqual(chainFindingHopPrincipals(rowOf(ctx.storage, primary.id).finding), unauthPrimaryOpts.hopPrincipals)
-    assert.deepEqual(chainFindingCallerDenials(rowOf(ctx.storage, primary.id).finding), unauthPrimaryOpts.callerDenials)
+    const primaryEv = (rowOf(ctx.storage, primary.id).finding as { evidence?: Record<string, unknown> }).evidence
+    assert.deepEqual(hopPrincipalsOf(primaryEv), unauthPrimaryOpts.hopPrincipals)
+    assert.deepEqual(callerDenialsOf(primaryEv), unauthPrimaryOpts.callerDenials)
     assert.equal(classifyRootViolationQuotientPair(rowOf(ctx.storage, lateral.id).finding, rowOf(ctx.storage, primary.id).finding), 'lateral')
   })
 
@@ -814,40 +713,6 @@ describe('root-hop quotient wiring', () => {
     } as unknown as ExecBoardHost)
   }
 
-  function makeVerifier(storage: Store, board: ExecBoardManager, verdicts: Array<{ rootViolationKey?: string | null; findingId?: string | null }>): ExecVerifier {
-    const vaults = new Map<string, DerivedCapabilityVault>()
-    const host: ExecVerifyHost = {
-      storage,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      browser: null as unknown as ExecVerifyHost['browser'],
-      canaryBroker: new CanaryBroker({ storage }),
-      backend: dummyBackend,
-      approvedOriginsSet: run => new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
-      permitted: (run, origin) => run.candidates.some(c => run.approved.includes(c.id) && c.origin === origin),
-      check: job => storage.run(job.assignment.runId),
-      buildGrant: (_job, run, permitted) => ({ grant: makeLabGrant([...permitted][0] ?? run.candidates[0]!.origin), secrets: [], currentSecrets: () => [] }),
-      projectReposMount: () => ({ reposDir: undefined, mountedRepos: [] }),
-      isCanaryDnsConfigured: () => false,
-      isCanaryListenerConfigured: () => false,
-      markEndpointCoverage: () => undefined,
-      markReplaySpecCoverage: () => undefined,
-      waitForTier3Approval: async () => ({ approved: true }),
-      postVerificationVerdict: (run, opts) => { verdicts.push(opts); return board.postVerificationVerdict(run, opts) },
-      cancelSiblingTrialsOnConfirmation: () => undefined,
-      completeWorker: () => undefined,
-      recordSpecVerification: () => undefined,
-      resolveInlineVerdictRow: (_runId, row) => row,
-      capabilityVaultFor: runId => {
-        const existing = vaults.get(runId)
-        if (existing) return existing
-        const vault = new DerivedCapabilityVault({ runId: safeVaultRunId(runId) })
-        vaults.set(runId, vault)
-        return vault
-      },
-    }
-    return new ExecVerifier(host)
-  }
-
   // ---------------------------------------------------------------------------------------------
   // (e) Terminal-independent root-hop identity
   // ---------------------------------------------------------------------------------------------
@@ -934,36 +799,6 @@ describe('root-hop quotient wiring', () => {
   })
 
   // ---------------------------------------------------------------------------------------------
-  // (a/c/e) Supersession + restoration hygiene
-  // ---------------------------------------------------------------------------------------------
-
-  /** Two confirmed rows that the store never merged (the lateral arrived held, then confirmed in place). */
-  function seedSeparateRows(ctx: Awaited<ReturnType<typeof setup>>, primaryF: EvidenceFinding, lateralF: EvidenceFinding) {
-    const primary = upsert(ctx, primaryF)
-    const lateral = upsert(ctx, { ...lateralF, status: 'needs_review' })
-    assert.notEqual(lateral.id, primary.id)
-    ctx.storage.updateProposedFinding(ctx.run, lateral.id, { finding: { status: 'confirmed' } })
-    return { primary, lateral }
-  }
-
-  type Restore = (run: unknown, id: string) => string[]
-
-  test('(e) restoreSupersededDependents re-dedups restored rows onto a still-confirmed canonical finding; unmatched rows are restored', async t => {
-    const ctx = await setup(t)
-    const { primary, lateral } = seedSeparateRows(ctx, chainFinding(randomUUID(), primaryOpts, BUSINESS_LOGIC), chainFinding(randomUUID(), lateralOpts, BOLA))
-    const unrelated = upsert(ctx, chainFinding(randomUUID(), { ...primaryOpts, chainId: 'other', rootPath: '/scim/v2/tokens', terminalPath: '/exports/3' }, AUTHZ))
-    const demoted = upsert(ctx, chainFinding(randomUUID(), { ...primaryOpts, chainId: 'demoted', rootPath: '/v1/partners/link', terminalPath: '/ledger/1' }, AUTHZ))
-    for (const id of [lateral.id, unrelated.id]) ctx.storage.updateProposedFinding(ctx.run, id, { supersededByFindingId: demoted.id })
-    ctx.storage.updateProposedFinding(ctx.run, demoted.id, { finding: { status: 'inconclusive' }, verificationTier: null })
-    const verifier = makeVerifier(ctx.storage, makeBoard(ctx.storage), [])
-    const restore = (verifier as unknown as { restoreSupersededDependents: Restore }).restoreSupersededDependents.bind(verifier)
-    assert.deepEqual(restore(ctx.run, demoted.id), [unrelated.id])
-    assert.equal(rowOf(ctx.storage, lateral.id).supersededByFindingId, primary.id, 'restored lateral re-collapses onto the canonical root finding')
-    assert.equal(rowOf(ctx.storage, unrelated.id).supersededByFindingId ?? null, null)
-    assert.deepEqual(blastOf(rowOf(ctx.storage, primary.id).finding).map(e => e.routeTemplate), ['/invoices/:id'])
-  })
-
-  // ---------------------------------------------------------------------------------------------
   // (d) Live frontier closure
   // ---------------------------------------------------------------------------------------------
 
@@ -991,165 +826,6 @@ describe('root-hop quotient wiring', () => {
 
 // Consolidated from tests/fix-race-chain-and-telemetry.test.ts.
 describe('race-chain explicit setup hops and telemetry', () => {
-  /**
-   * Fast hermetic guards for three defensive-verification fixes:
-   *   1. kovo_verify ChainBuilder never guesses upstream hops: in-script mutations sent outside ch.hop stay
-   *      out of a 1-hop ch.race / ch.raceBurst chain. The script author declares setup hops explicitly
-   *      (ch.hop + ch.edge value_binding with a host-verifiable sha256 digest), checked end-to-end against
-   *      the real host composite verifier.
-   *   2. upsertChainFinding keeps a caller-provided findingKind and does not stamp single-hop proof
-   *      shapes (resolveProofChainShape: multiStepChain=false, hopCount<2) as multi_step_chain.
-   *   (Fix 3, the retired benchmark-multihop telemetry pattern, was removed with the runner in Benchmarks v2 P2.)
-   */
-
-  const ENTITY = 'ord-99'
-  const sha = (v: string) => createHash('sha256').update(v).digest('hex')
-
-  function sendJson(res: ServerResponse, status: number, payload: unknown): void {
-    const body = JSON.stringify(payload)
-    res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) })
-    res.end(body)
-  }
-
-  async function readBody(req: IncomingMessage): Promise<string> {
-    const chunks: Buffer[] = []
-    for await (const chunk of req) chunks.push(Buffer.from(chunk))
-    return Buffer.concat(chunks).toString('utf8')
-  }
-
-  function persona(id: string, origin: string): ResolvedPersona {
-    const secret = `${id}-race-chain-session-secret`
-    return {
-      id, handle: id, roleLabel: 'member (tenant-a)', originAllowlist: [origin], authKind: 'bearer', headerName: 'Authorization',
-      secret, canaryMarkers: [], session: { headerType: 'bearer', value: secret, adapterUsed: 'static' },
-    }
-  }
-
-  function makeGrant(origin: string, port: number): Grant {
-    return {
-      origin,
-      canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-      audit: () => undefined,
-      allowLocalLab: true,
-      allowedPorts: [port],
-      maxRpsPerOrigin: 300,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map([['member_a', persona('member_a', origin)], ['member_b', persona('member_b', origin)]]),
-      secrets: [],
-    }
-  }
-
-  /** Synthetic benign order ledger: setup routes mint/echo the order id; settle-race has a non-atomic TOCTOU check. */
-  async function startFixture(t: TestContext, runId: string): Promise<VerifyContext> {
-    resetRunCustodyBudgets(runId)
-    t.after(() => resetRunCustodyBudgets(runId))
-    const paidAmount = 100
-    let refundedTotal = 0
-    const httpServer = createServer(async (req, res) => {
-      const u = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const m = req.method ?? 'GET'
-      if (u.pathname === '/v1/orders' && m === 'POST') return sendJson(res, 201, { id: ENTITY, status: 'pending' })
-      if (u.pathname === '/v1/other' && m === 'POST') return sendJson(res, 201, { id: 'oth-555', status: 'created' })
-      if (u.pathname === `/v1/orders/${ENTITY}` && m === 'GET') return sendJson(res, 200, { orderId: ENTITY, paidAmount, refundedTotal })
-      if (u.pathname === `/v1/orders/${ENTITY}/reject`) return sendJson(res, 409, { id: ENTITY, error: 'conflict' })
-      if (u.pathname === `/v1/orders/${ENTITY}/settle-race` && m === 'POST') {
-        const snapshot = refundedTotal
-        const body = JSON.parse((await readBody(req)) || '{}') as { amount?: number }
-        const amt = Number(body.amount ?? 60)
-        await new Promise(r => setTimeout(r, 25))
-        if (snapshot + amt <= paidAmount) { refundedTotal += amt; return sendJson(res, 200, { ok: true, refunded: amt, refundedTotal }) }
-        return sendJson(res, 409, { error: 'over_refund' })
-      }
-      if (u.pathname.startsWith(`/v1/orders/${ENTITY}/`) && (m === 'PATCH' || m === 'POST')) return sendJson(res, 200, { order: { id: ENTITY, step: u.pathname.split('/').pop() } })
-      return sendJson(res, 404, { error: 'not_found' })
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => { httpServer.closeAllConnections(); httpServer.close(() => r()) }))
-    await once(httpServer, 'listening')
-    const port = (httpServer.address() as AddressInfo).port
-    const origin = `http://127.0.0.1:${port}`
-    const server = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant: makeGrant(origin, port), runId, assignmentId: `asg-${runId}`, targetOrigins: [origin], maxSealsPerExchange: 40,
-    })
-    await server.start()
-    t.after(() => server.close())
-    const env = withEnv({
-      [VERIFY_RPC_SOCKET_ENV]: server.socketPath,
-      [VERIFY_RPC_TOKEN_ENV]: join(server.hostDir, 'token'),
-      [VERIFY_RPC_CONTEXT_ENV]: join(server.hostDir, 'context.json'),
-      [VERIFY_NONCE_ENV]: server.nonce,
-    })
-    t.after(() => env[Symbol.dispose]())
-    return new VerifyContext()
-  }
-
-  const AS = { as: 'member_a' } as const
-  const raceOpts = { request: { method: 'POST', path: `/v1/orders/${ENTITY}/settle-race`, as: 'member_a', body: { amount: 60 } }, count: 3 }
-
-  test('Fix 1: explicitly declared setup hops + value_binding edges confirm the 3-hop race chain', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-explicit')
-    const ch = ctx.chain('race-setup-explicit', 'economic_conservation')
-    const created = await ch.hop('setup_create', () => ctx.http_send('POST /v1/orders', { ...AS, body: { sku: 'benign-canary' } }))
-    const rebound = await ch.hop('setup_rebind', () => ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, body: { bind: true } }))
-    assert.equal(created.status, 201)
-    assert.equal(rebound.status, 200)
-    const base = await ch.control(`GET /v1/orders/${ENTITY}`, AS)
-    const burst = await ch.raceBurst('settle_race', raceOpts)
-    const fin = await ch.readback(`GET /v1/orders/${ENTITY}`, AS)
-    assert.ok((fin.json as { refundedTotal: number }).refundedTotal > 100, 'fixture must exhibit the concurrent over-settlement')
-    const edges = [
-      {
-        kind: 'value_binding' as const, fromHopId: 'setup_create', toHopId: 'setup_rebind', valueDigest: sha(ENTITY),
-        sourceExchangeId: created.exchangeId, targetExchangeId: rebound.exchangeId,
-      },
-      {
-        kind: 'value_binding' as const, fromHopId: 'setup_rebind', toHopId: 'settle_race', valueDigest: sha(ENTITY),
-        sourceExchangeId: rebound.exchangeId,
-      },
-    ]
-    for (const e of edges) ch.edge(e)
-
-    const built = ch.build({ claimedImpact: 'Concurrent settlement exceeded the paid amount.' })
-    assert.deepEqual(built.hops.map(h => h.hopId), ['setup_create', 'setup_rebind', 'settle_race'])
-    assert.deepEqual(built.hops.map(h => h.exchangeIds), [[created.exchangeId], [rebound.exchangeId], burst.results.map(r => r.exchangeId)])
-    assert.deepEqual(built.causalEdges, edges)
-    assert.equal(built.terminalImpact.terminalHopId, 'settle_race')
-    assert.deepEqual(built.terminalImpact.oracleInput, {
-      baselineReadbackExchangeId: base.exchangeId, finalReadbackExchangeId: fin.exchangeId, actionExchangeIds: burst.results.map(r => r.exchangeId),
-    })
-
-    const proved = await ch.prove({ claimedImpact: 'Concurrent settlement exceeded the paid amount.' })
-    assert.equal(proved.confirmed, true, `host verifier must confirm the explicitly declared chain: ${proved.reason}`)
-    assert.equal(proved.hopCount, 3)
-    assert.equal(resolveProofChainShape({ receipt: { hops: built.hops }, verification: { confirmed: proved.confirmed } }).multiStepChain, true)
-  })
-
-  test('Fix 1 (no guessing): in-script mutations outside ch.hop are never promoted into a 1-hop ch.race chain', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-no-promotion')
-    // Causally linked setup mutations (the order id they return is in the race path) sent outside ch.hop.
-    await ctx.http_send('POST /v1/orders', { ...AS, body: { sku: 'benign-canary' } })
-    await ctx.http_send(`PATCH /v1/orders/${ENTITY}/rebind`, { ...AS, body: { bind: true } })
-    const ch = ctx.chain('race-no-promotion', 'economic_conservation')
-    await ch.control(`GET /v1/orders/${ENTITY}`, AS)
-    await ch.race(raceOpts)
-    await ch.readback(`GET /v1/orders/${ENTITY}`, AS)
-    const built = ch.build()
-    assert.deepEqual(built.hops.map(h => h.hopId), ['hop_1'])
-    assert.deepEqual(built.causalEdges, [])
-    assert.ok(!built.hops.some(h => h.hopId.startsWith('setup_')))
-  })
-
-  test('Fix 1: explicitly declared upstream ch.step hops are kept as authored', async t => {
-    const ctx = await startFixture(t, 'run-race-setup-multihop')
-    await ctx.http_send('POST /v1/orders', AS)
-    const ch = ctx.chain('race-multihop', 'economic_conservation')
-    await ch.step(`PATCH /v1/orders/${ENTITY}/rebind`, AS)
-    await ch.race(raceOpts)
-    const built = ch.build()
-    assert.deepEqual(built.hops.map(h => h.hopId), ['hop_1', 'hop_2'])
-    assert.ok(!built.hops.some(h => h.hopId.startsWith('setup_')))
-  })
 
   function setupStore(t: TestContext) {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-race-chain-kind-'))

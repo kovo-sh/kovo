@@ -22,8 +22,8 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
-  confirmedOperationKeyOf,
   evaluateLeadAdmission,
+  type ConfirmedLeadOperation,
   type LeadCandidate,
 } from '../src/server/verify/leads/lead-admission.ts'
 import {
@@ -264,8 +264,8 @@ function candidate(over: Partial<LeadCandidate> = {}): LeadCandidate {
     ...over,
   }
 }
-const admit = (c: LeadCandidate, confirmed: readonly string[] = []) =>
-  evaluateLeadAdmission({ candidate: c, confirmedOperationKeys: new Set(confirmed) })
+const admit = (c: LeadCandidate, confirmedOperations: readonly ConfirmedLeadOperation[] = []) =>
+  evaluateLeadAdmission({ candidate: c, confirmedOperations })
 const dropReason = (c: LeadCandidate): string => {
   const d = admit(c)
   assert.equal(d.admitted, false)
@@ -522,7 +522,7 @@ test('hard drops: flash-suppliable, glue, integrity, refuted, bare shared anchor
   }
   assert.equal(dropReason(candidate({ ...rich, probeExchangeId: null })), 'host_probe_missing')
   assert.equal(dropReason(candidate({ ...rich, probeExchangeId: 'ghost' })), 'host_probe_missing')
-  const confirmed = admit(candidate(rich), [confirmedOperationKeyOf(ORIGIN, OP)])
+  const confirmed = admit(candidate(rich), [{ origin: ORIGIN, operationKey: OP }])
   assert.equal(!confirmed.admitted && confirmed.dropReason, 'operation_already_confirmed')
 })
 
@@ -647,13 +647,6 @@ test('escrow: silent collection, 1-per-key dedup, confirmed suppression, exculpa
   confirmed.observeRejection(good)
   confirmed.observeConfirmed(ORIGIN, OP)
   assert.equal(confirmed.flush().length, 0)
-  const confirmedViaDeps = createReviewLeadEscrow()
-  confirmedViaDeps.observeRejection(good)
-  assert.equal(
-    confirmedViaDeps.flush({ confirmedOperationKeys: [confirmedOperationKeyOf(ORIGIN, OP)] })
-      .length,
-    0,
-  )
 
   const poisonEvents: ReviewLeadEscrowEvent[] = []
   const poisoned = createReviewLeadEscrow({ onEvent: e => poisonEvents.push(e) })
@@ -665,10 +658,6 @@ test('escrow: silent collection, 1-per-key dedup, confirmed suppression, exculpa
     poisonEvents.map(e => e.type),
     ['v9.lead.refuted'],
   )
-  const explicit = createReviewLeadEscrow()
-  explicit.observeRejection(good)
-  explicit.exculpatoryPoison(good)
-  assert.equal(explicit.flush().length, 0)
 
   const capped: ReviewLeadEscrowEvent[] = []
   const ceiling = createReviewLeadEscrow({ maxLeads: 1, onEvent: e => capped.push(e) })
@@ -682,6 +671,34 @@ test('escrow: silent collection, 1-per-key dedup, confirmed suppression, exculpa
   const evaluated = capped.filter(e => e.type === 'v9.lead.evaluated')
   assert.equal(evaluated.length, 2)
   assert.ok(evaluated.every(e => e.type === 'v9.lead.evaluated' && e.reasonCodeClassified))
+})
+
+test('escrow: a candidate covered by a confirmed template never consumes a lead slot (C2-8 SG-2)', () => {
+  const good = candidate({ exchanges: [PROBE, ANON_DENIED, VIEWER_403] })
+  const onOp = (operationKey: string): LeadCandidate => ({
+    ...good,
+    operationKey,
+    exchanges: good.exchanges.map(e => ({ ...e, operationKey })),
+  })
+  const covered = onOp('POST /api/orgs/org-a/api-keys/rotate')
+  const free = onOp('POST /api/projects/p-1/rotate')
+  assert.equal(admit(covered).admitted, true, 'the covered candidate is admissible on its own')
+  const events: ReviewLeadEscrowEvent[] = []
+  const escrow = createReviewLeadEscrow({ maxLeads: 1, onEvent: e => events.push(e) })
+  escrow.observeRejection(covered)
+  escrow.observeRejection(free)
+  escrow.observeConfirmed(ORIGIN, 'POST /api/orgs/:id/api-keys/rotate')
+  const leads = escrow.flush()
+  assert.deepEqual(
+    leads.map(l => l.operationKey),
+    [free.operationKey],
+  )
+  assert.equal(events.filter(e => e.type === 'v9.lead.truncated').length, 0)
+  assert.ok(
+    events.some(
+      e => e.type === 'v9.lead.evaluated' && e.dropReason === 'operation_already_confirmed',
+    ),
+  )
 })
 
 test('a VerificationLead is never assignable to a Finding and carries no severity / replay spec / tier', () => {

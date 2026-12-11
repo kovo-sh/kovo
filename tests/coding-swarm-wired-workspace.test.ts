@@ -141,6 +141,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     deadlineMs: nowMs + 60_000,
     maxDurationMs: 60_000,
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
       personas: new Map([['victim', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },

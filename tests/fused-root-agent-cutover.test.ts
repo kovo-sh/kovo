@@ -104,6 +104,7 @@ function runtime(llm: SwarmLlmPort) {
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,
@@ -233,7 +234,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
     assert.ok(
       appended(rootTurns, 1).endsWith(
-        'active_children=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
+        'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) tier0_open=0 source_modules=0/0',
       ),
     )
@@ -310,6 +311,18 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const w1 = seen.filter(s => s.id === 'w1')
     assert.match(appended(w1, 1), /kovo-run: this audit-mode worker has no target egress/)
     assert.deepEqual(toolNames(w1[0]!.req), ['bash'], 'a child is offered exactly [bash]')
+    const [w1System, w1Opening] = w1[0]!.req.messages.map(m => m.content ?? '')
+    assert.ok(
+      w1System!.startsWith('You are a source audit worker'),
+      'audit child: child_audit head',
+    )
+    assert.doesNotMatch(
+      w1Opening!,
+      /probe live with kovo-run|kovo-run --prove|resolve the live surface with kovo-run/,
+      'audit opening never instructs kovo-run',
+    )
+    const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
+    assert.match(w2Opening, /probe live with kovo-run/, 'verify child keeps the live opening tail')
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),
       'w2 read the Root message in the same session',
@@ -324,7 +337,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         key,
         tier,
         outcome: 'open',
-        kind: 'route_ir',
+        kind: 'blackbox_frontier',
         handlerRef: null,
         attempts: 0,
       }) as unknown as CoverageObligation
@@ -378,6 +391,7 @@ function orchestrator(f: {
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
+    unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
       tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
         method: 'GET',
@@ -385,7 +399,6 @@ function orchestrator(f: {
         oracleFamily: 'idor',
         handlerRef: null,
       })),
-      unprobedSinkLeads: [],
     }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
     spendUsd: () => f.spendUsd ?? 0.5,
@@ -420,7 +433,7 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'left=$1.50 (75%) / 500s active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+      'left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4',
     )
     const first = await finish()
@@ -428,7 +441,7 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
     assert.equal(
       first.kind === 'output' ? first.text : '',
       '[host facts] finish_scan not applied yet (one reflection per run): spend=$0.50/$2.00 ' +
-        'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+        'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
         '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
         '[host facts] the next finish_scan call with an explicit disposition is accepted.',

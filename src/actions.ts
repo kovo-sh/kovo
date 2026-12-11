@@ -20,7 +20,7 @@ import {
   newRun,
   personaLoginConfigSchema,
   projectAsset,
-  providerSettings,
+  providerSettingsInput,
   runCommand,
   shortText,
   updatePersona as updatePersonaSchema,
@@ -43,14 +43,12 @@ export const workspaceData = createServerFn({ method: 'GET' })
 
 // --- Model Profiles (Multi-Profile Failover Pool) ---
 
-export const modelData = createServerFn({ method: 'GET' }).handler(() => modelsRpc.modelData())
-
 export const listModels = createServerFn({ method: 'GET' }).handler(() => modelsRpc.listModels())
 
-export const testModel = createServerFn({ method: 'POST' }).validator(providerSettings)
+export const testModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
   .handler(({ data }) => modelsRpc.testModel(actionContext(), data))
 
-export const saveModel = createServerFn({ method: 'POST' }).validator(providerSettings)
+export const saveModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
   .handler(({ data }) => modelsRpc.saveModel(actionContext(), data))
 
 export const toggleModelProfile = createServerFn({ method: 'POST' })
@@ -172,10 +170,6 @@ export const importProjectAccessPolicy = createServerFn({ method: 'POST' }).vali
 export const importSpec = createServerFn({ method: 'POST' }).validator(importProjectSpec)
   .handler(({ data }) => projectsRpc.importSpec(actionContext(), data))
 
-export const readProjectSpec = createServerFn({ method: 'GET' })
-  .validator(z.object({ projectId: id, specId: id }))
-  .handler(({ data }) => projectsRpc.readProjectSpec(actionContext(), data))
-
 export const removeProjectSpec = createServerFn({ method: 'POST' })
   .validator(z.object({ requestId: id, projectId: id, specId: id }))
   .handler(({ data }) => projectsRpc.removeProjectSpec(actionContext(), data))
@@ -220,10 +214,6 @@ export const syncGithubRepositories = createServerFn({ method: 'POST' })
   }))
   .handler(({ data }) => githubRpc.syncGithubRepositories(actionContext(), data))
 
-export const listPersonas = createServerFn({ method: 'GET' })
-  .validator(z.object({ projectId: id }))
-  .handler(({ data }) => personasRpc.listPersonas(actionContext(), data))
-
 export const registerPersona = createServerFn({ method: 'POST' }).validator(createPersona)
   .handler(({ data }) => personasRpc.registerPersona(actionContext(), data))
 
@@ -262,15 +252,6 @@ export const readRunEventsPage = createServerFn({ method: 'GET' })
     limit: z.number().int().min(1).max(1000).optional(),
   }))
   .handler(({ data }) => runProjectionRpc.readRunEventsPage(actionContext(), data))
-
-export const readRunDetailSlice = createServerFn({ method: 'GET' })
-  .validator(z.object({
-    runId: id,
-    section: z.enum(['exchanges', 'messages', 'facts', 'evidence', 'endpoints', 'boardMessages']),
-    offset: z.number().int().min(0).default(0),
-    limit: z.number().int().min(1).max(1000).default(200),
-  }))
-  .handler(({ data }) => runProjectionRpc.readRunDetailSlice(actionContext(), data))
 
 // Run workspace shell: the run switcher (every run in the workspace, newest first, with
 // project names) and true totals for lists the run detail caps (exchanges, events).
@@ -332,6 +313,10 @@ export const readGraphDigest = createServerFn({ method: 'GET' })
 export const downloadReportMarkdown = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id }))
   .handler(({ data }) => reportsRpc.downloadReportMarkdown(actionContext(), data))
+
+export const exportReportTextAction = createServerFn({ method: 'GET' })
+  .validator(z.object({ runId: id, reportId: id }))
+  .handler(({ data }) => reportsRpc.exportReportText(actionContext(), data))
 
 export const exportSarifAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id.optional() }))

@@ -18,7 +18,7 @@
  * Each tick spawns at most `SPAWN_BURST_PER_NODE` jobs per eligible node.
  *
  * Merge modes for `implement`: inline (default; `kovo-dispatch --auto-merge --auto-repair 2`) or
- * `--decoupled-merge` (no `--auto-merge`: workers commit on `agents/<stream>` and
+ * `--decoupled-merge` (`--hold`: workers commit on `agents/<stream>` and
  * exit; a clean exit becomes `ready_to_merge`, which KEEPS its file lease until the merge sweeper
  * lands it and marks it `merged`).
  *
@@ -80,6 +80,8 @@ const LOCK_RETRY_MS = 50
 const LOCK_WAIT_MS = 10_000
 
 const fail = (message, exitCode = 1) => Object.assign(new Error(message), { exitCode })
+/** Queue JSON / schema corruption: the one tick error the continuous `run` loop never retries (exit 2). */
+const corruptQueue = message => Object.assign(fail(message, 2), { queueCorrupt: true })
 const log = line => process.stdout.write(`[recall-feeder] ${line}\n`)
 const writeJson = obj => process.stdout.write(`${JSON.stringify(obj)}\n`)
 
@@ -154,12 +156,12 @@ export function readQueue(path) {
   try {
     q = JSON.parse(fs.readFileSync(path, 'utf8'))
   } catch (err) {
-    throw fail(`queue ${path} is not valid JSON: ${err.message}`, 2)
+    throw corruptQueue(`queue ${path} is not valid JSON: ${err.message}`)
   }
   const aimdOk =
     q?.aimdState == null || (typeof q.aimdState === 'object' && !Array.isArray(q.aimdState))
   const ok = q?.version === QUEUE_VERSION && Array.isArray(q.items) && aimdOk
-  if (!ok) throw fail(`queue ${path} has unsupported schema`, 2)
+  if (!ok) throw corruptQueue(`queue ${path} has unsupported schema`)
   return q
 }
 
@@ -442,6 +444,8 @@ export function dispatchArgs(item) {
   // Decoupled merge: the worker only commits on agents/<stream>; the merge sweeper lands it later.
   if (item.mode === 'implement' && item.mergeMode !== 'decoupled')
     args.push('--auto-merge', '--auto-repair', '2')
+  // kovo-dispatch auto-merges implement jobs by default: decoupled items must opt out explicitly.
+  else if (item.mode === 'implement') args.push('--hold')
   if (item.kernelReview) args.push('--kernel-review')
   args.push('--timeout-sec', String(item.timeoutSec))
   return args
@@ -688,11 +692,23 @@ function runLoop(o, tickOpts) {
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  // A transient tick error (queue-lock wait, git / PSI probe) is logged and retried next interval; only a corrupt
+  // queue stops the continuous feeder (exit 2), since every later tick would fail the same way.
   const loop = () => {
     if (stopped) return
-    const r = runTick(tickOpts)
-    printTick(r, { json: o.json, state })
-    if (o.stopWhenEmpty && r.counts.queued === 0 && r.counts.running === 0) return stop()
+    try {
+      const r = runTick(tickOpts)
+      printTick(r, { json: o.json, state })
+      if (o.stopWhenEmpty && r.counts.queued === 0 && r.counts.running === 0) return stop()
+    } catch (err) {
+      if (err?.queueCorrupt) {
+        stop()
+        process.stderr.write(`[recall-feeder] ${err.message}\n`)
+        process.exitCode = err.exitCode
+        return
+      }
+      log(`TICK_ERROR ${err?.message ?? err}`)
+    }
     timer = setTimeout(loop, (o.intervalSec ?? DEFAULTS.intervalSec) * 1000)
   }
   loop()

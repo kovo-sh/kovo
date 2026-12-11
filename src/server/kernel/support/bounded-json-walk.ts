@@ -34,10 +34,13 @@ export interface BoundedJsonVisitor {
   readonly onEntry: (key: string, value: unknown) => JsonEntryDecision
   /** `true` prunes a whole object (its entries are neither visited nor counted). */
   readonly skipObject: (obj: Record<string, unknown>) => boolean
+  /** Post-order: after every entry of an unpruned object was walked (never once the walk has stopped). */
+  readonly onObjectEnd: (obj: Record<string, unknown>) => void
 }
 
 const descendAll = (): JsonEntryDecision => 'descend'
 const keepObject = (): boolean => false
+const noObjectEnd = (): void => undefined
 
 /** Leaf-only visitor: every entry descends, no object is pruned. */
 export const leafVisitor = (
@@ -47,6 +50,7 @@ export const leafVisitor = (
   onLeaf,
   onEntry: overrides.onEntry ?? descendAll,
   skipObject: overrides.skipObject ?? keepObject,
+  onObjectEnd: overrides.onObjectEnd ?? noObjectEnd,
 })
 
 /** Walk `root` depth-first in insertion order within the registered node / depth budget. */
@@ -94,6 +98,7 @@ export function walkJsonBounded(root: unknown, visitor: BoundedJsonVisitor): Bou
       }
       if (decision === 'descend') visit(v, depth + 1, k)
     }
+    if (!stopped()) visitor.onObjectEnd(obj)
   }
   if (spend()) visit(root, 0, '')
   return st.ceiling

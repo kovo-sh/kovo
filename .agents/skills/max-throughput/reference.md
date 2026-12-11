@@ -57,7 +57,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 ## 4. Anti-Debt Wave Execution Details
 
 1. **Owners in first manifest:** every Seam-Edge row's _Owning Stream_ is a `stream` in `kovo-dispatch.mjs --dag` (`promptFile` names owned Edge IDs, live-trace counter `> 0`, and legacy paths deleted).
-2. **Batch-merge, never serial:** `node scripts/merge-batch.mjs <b1> <b2> … --base agents/<wave>-int --remote-gate auto` (omit `--base` for `main`; dispatch int-branch waves without `--auto-merge`).
+2. **Batch-merge, never serial:** `node scripts/merge-batch.mjs <b1> <b2> … --base agents/<wave>-int --remote-gate auto` (omit `--base` for `main`; pass `--hold` / per-job `"hold": true` when dispatching staged int-branch waves that should not auto-merge straight to `main`).
 3. **Certify & audit in parallel:** once int tree is green, launch live-trace loopback + `verify-flip-gates.sh` Layer 1/2 on `kovo-worker-1` **simultaneously** with the ~3m 4-lens seam-audit batch (2 `opus` + 2 `fable`, `--mode research`).
 4. **Land and delete in one merge:** merge int branch ON to `main` via `merge-batch.mjs` with all legacy paths deleted.
 

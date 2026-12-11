@@ -105,6 +105,19 @@ export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): Repair
   return claimHandle(stream)
 }
 
+/**
+ * Silent claim probe -> `{ claim }` when taken (re-entrant), else `{ owner }` (the live holder's pid). Used by
+ * the pre-placement resume checkpoint so it never commits into a worktree another live session owns.
+ */
+export function probeRepairClaim(
+  stream: string,
+  deps: Omit<ClaimDeps, 'say'> = {},
+): { readonly claim: RepairClaim } | { readonly owner: string } {
+  const claim = acquireRepairClaim(stream, { ...deps, say: () => {} })
+  if (claim) return { claim }
+  return { owner: repairClaimOwner(repairClaimPath(stream, deps.env ?? process.env)) }
+}
+
 /** Run `fn` under the stream's claim -> `{ owned: true }` (skipped) or `{ owned: false, value }`. */
 export async function withRepairClaim<T>(
   stream: string,

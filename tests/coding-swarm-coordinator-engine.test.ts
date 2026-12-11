@@ -30,7 +30,7 @@ import {
   codingSwarmEngine,
   type CoordinatorEngineResult,
 } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type { RootWorkerMode } from '../src/server/engine/coding-swarm/root-tool-surface.ts'
+import type { RootWorkerMode } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   COORDINATOR_BOARD_ID,
@@ -170,6 +170,7 @@ function runtime(llm: SwarmLlmPort | null) {
       factLogCount: () => 0,
     },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,
@@ -254,7 +255,7 @@ function pool(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     signal: controller.signal,
     admitTurn: () => !controller.signal.aborted,
     budgetUsd: 50,
-    deadlineMs: null,
+    deadlineMs: () => null,
     contextWindow: WINDOW,
     toolOutputMaxBytes: 64_000,
     scratchRoot: tempDir('kovo-c43-pool-'),
@@ -477,11 +478,12 @@ describe('coding-swarm-coordinator engine', () => {
     const degraded = runtime(degradedLlm.port)
     await runEngine({ ...degraded.rt, repo }, 2)
     assert.equal(degraded.counters.get('session.advisory_stage.degraded'), 1)
-    // BB + WB parity: the opening cites the run-shared wire index frame count (never parsed into the surface).
-    assert.equal(degraded.counters.get('coding_swarm.opening.wire_index_frames'), 0)
+    // BB + WB parity: the opening cites the run-shared wire index path; its frame count is a settlement fact only.
+    assert.equal(degraded.counters.get('coding_swarm.opening.wire_index_frames'), undefined)
+    assert.equal(degraded.counters.get('host_summary.wire_index_frames'), 0)
     assert.match(
       opening(degradedLlm.seen),
-      /Run-shared wire index: \S+wire-index\.jsonl — 0 browser frame\(s\) so far/,
+      /Run-shared wire index: \S+wire-index\.jsonl \(every worker's browser rounds append frames/,
     )
     assert.doesNotMatch(
       opening(degradedLlm.seen),
@@ -510,12 +512,14 @@ describe('coding-swarm-coordinator engine', () => {
       undefined,
       'advisory /surface/ templates present',
     )
-    assert.match(opening(routedLlm.seen), /Run-shared wire index: .* — 0 browser frame\(s\) so far/)
+    assert.match(opening(routedLlm.seen), /Run-shared wire index: \S+wire-index\.jsonl \(/)
+    // 0-byte Turn-0 prefix: the digest is a disk pointer only, never inlined.
     assert.match(
       opening(routedLlm.seen),
-      /Repository topology \(\$0 digest; full doc \S+\):\n[^]*routes\/teams\.ts/,
+      /Repository topology \(\$0 digest, on disk, not inlined\): \S+repo-tree\.md/,
     )
-    assert.ok((routed.counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0)
+    assert.equal(opening(routedLlm.seen).includes('routes/teams.ts'), false)
+    assert.equal(routed.counters.get('coding_swarm.opening.repo_topology_bytes'), 0)
   })
 
   it('(f) finish_scan gets one raw-fact reflection while a child is active, then is accepted', async () => {
@@ -525,7 +529,10 @@ describe('coding-swarm-coordinator engine', () => {
         if (turn === 0) return reply('spawn', [spawn('verify', 'src/items', 'reads')])
         if (turn === 1) return reply('finish?', [finish('early')])
         assert.match(lastTool(req), /finish_scan not applied yet/)
-        assert.match(lastTool(req), /active_children=1 max_children=1 proves_run=0/)
+        assert.match(
+          lastTool(req),
+          /active_children=1 idle_worker_slots=0 max_children=1 proves_run=0/,
+        )
         hold.resolve()
         return reply('finish', [finish('done')])
       }

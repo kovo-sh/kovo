@@ -12,8 +12,7 @@
  * (`registerRunDisposer`).
  */
 import { createHash } from 'node:crypto'
-import { decodeMultipartEnvelope } from '../../protocol/index.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { decodeMultipartEnvelope, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { ArgSlot, ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { mintOperationKey } from '../../protocol/operation-key.ts'
 import { redact } from '../../redact.ts'

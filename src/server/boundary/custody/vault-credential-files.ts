@@ -6,8 +6,6 @@ import {
   type MintedPersonaSession,
   normalizePersonaBundle,
   type PersonaCredentialFrame,
-  type PersonaStorageSnapshot,
-  storageHydrationScript,
 } from './vault-bundle.ts'
 
 export const maxScrubHistoryEntries = 64
@@ -205,67 +203,4 @@ export function buildPersonaHeader(
   }
   if (!frame || !Object.keys(frame.headers).length) return null
   return frame.headers
-}
-
-/**
- * Browser-facing attachment for one origin: Playwright-compatible cookie records (with
- * `httpOnly`/`secure`/`sameSite` preserved), request headers for API calls, and the storage
- * snapshot to hydrate via `storageHydrationScript()`. Returns null outside the allowlist.
- */
-export interface PersonaBrowserAttachment {
-  origin: string
-  headers: Record<string, string>
-  cookies: Array<{
-    name: string
-    value: string
-    domain: string
-    path: string
-    httpOnly: boolean
-    secure: boolean
-    sameSite?: 'Strict' | 'Lax' | 'None'
-    expires?: number
-  }>
-  storage: PersonaStorageSnapshot | null
-  initScript: string | null
-}
-
-export function buildPersonaBrowserAttachment(
-  persona: ResolvedPersona,
-  origin: string,
-): PersonaBrowserAttachment | null {
-  if (!persona.originAllowlist.includes(origin)) return null
-  let frame: PersonaCredentialFrame | null
-  if (persona.authKind === 'login') {
-    frame = frameForSessionOrigin(
-      refreshPersonaSession(persona),
-      persona.originAllowlist,
-      origin,
-      persona.headerName,
-    )
-  } else {
-    frame = staticPersonaFrame(persona, refreshPersonaSecret(persona))
-  }
-  if (!frame) return null
-  let secureByOrigin = true
-  try {
-    secureByOrigin = new URL(origin).protocol === 'https:'
-  } catch {
-    secureByOrigin = true
-  }
-  return {
-    origin,
-    headers: frame.headers,
-    cookies: frame.cookies.map(cookie => ({
-      name: cookie.name,
-      value: cookie.value,
-      domain: cookie.domain,
-      path: cookie.path,
-      httpOnly: cookie.httpOnly === true,
-      secure: cookie.secure === true || secureByOrigin,
-      ...(cookie.sameSite ? { sameSite: cookie.sameSite } : {}),
-      ...(cookie.expires ? { expires: cookie.expires } : {}),
-    })),
-    storage: frame.storage,
-    initScript: storageHydrationScript(frame.storage),
-  }
 }

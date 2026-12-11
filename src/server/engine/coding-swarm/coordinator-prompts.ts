@@ -2,8 +2,9 @@
  * Universal Root Agent prompts (C47-MWPI W1-S4 cutover of the C43 Coordinator prompts): pure renders of raw host facts.
  *
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the host floor
- *     result, the resolved sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the run-shared
- *     wire index, the compact `$0` repo topology digest (white-box) and the live-wire-scout pass the Root opens with.
+ *     result, the resolved sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared
+ *     plane pointers the Root slices into parallel worker areas, the run-shared wire index, the compact `$0` repo
+ *     topology digest (white-box) and the live-wire-scout pass its first fan-out carries.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (`audit`: zero target egress; `verify`: live proof through the broker). Briefs carry only the assignment: the
  *     goal and workflow line already sit in the worker system prompt.
@@ -47,36 +48,52 @@ export interface RootBriefFacts {
   readonly floorSummary: string
   /** Resolved sub-worker ceiling (`0` = solo Root: `spawn_worker` stays offered and is refused). */
   readonly maxChildren: number
-  /** Model-visible path of the run-shared wire index and the frames recorded in it at boot. */
-  readonly wireIndex: { readonly path: string; readonly frames: number }
-  /** White-box `$0` repo topology digest, bounded inline (`null` = black-box: no repository). */
-  readonly repoTopology: { readonly text: string; readonly path: string } | null
+  /** Model-visible path of the run-shared wire index (its frame count is a settlement fact, never a Turn-0 one). */
+  readonly wireIndex: { readonly path: string }
+  /** White-box `$0` repo topology digest as a disk pointer only, 0 bytes inline (`null` = black-box: no repository). */
+  readonly repoTopology: { readonly path: string } | null
 }
 
 /**
- * The live-wire-scout pass the Root opens with: one universal browser + bundle round over the live target so the
- * run-shared wire index and page-bundle archive are populated for every sub-worker (no framework knowledge: the model
- * chooses the pages; the host only records what the browser and fetches saw).
+ * The live-wire-scout pass the Root's first fan-out carries: one universal browser + bundle round over the live target
+ * (run by a verify sub-worker; by the Root itself only at `max_children=0`) so the run-shared wire index and
+ * page-bundle archive are populated for every worker (no framework knowledge: the model chooses the pages; the host
+ * only records what the browser and fetches saw).
  */
 export const LIVE_WIRE_SCOUT_LINE =
-  'Live wire scout first: one kovo-run round that loads the target in kovo.browser (as each configured persona you ' +
-  'need) and kovo.fetchPageBundles on the pages it reaches, so every browser frame lands in ' +
-  '/kovo-shared/wire-index.jsonl and every fetched bundle in /kovo-shared/bundles/ for all sub-workers; then rg / jq ' +
-  'those files instead of re-fetching them.'
+  'Live wire scout in your first fan-out: one verify worker (or you, only when max_children=0) runs a kovo-run ' +
+  'round that loads the target in kovo.browser (as each configured persona needed) and kovo.fetchPageBundles on the ' +
+  'pages it reaches, so every browser frame lands in /kovo-shared/wire-index.jsonl and every fetched bundle in ' +
+  '/kovo-shared/bundles/ for all workers; then rg / jq those files instead of re-fetching them.'
+
+/** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds the repo topology docs). */
+function planePointersLine(whitebox: boolean): string {
+  const docs = whitebox
+    ? '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, /kovo-shared/surface/'
+    : '/kovo-shared/surface/'
+  return (
+    `Shared plane pointers: ${docs}, /kovo-shared/observed-surface.jsonl — hand each worker its slice ` +
+    '(paths / route families) in its brief so it reads them itself instead of you reading them turn by turn.'
+  )
+}
 
 /** The Root's assignment: one reviewer of the whole target that may delegate leased areas to sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
-    `[root brief] You are the Root on ${f.target}: inspect, probe and prove directly across the whole authorized ` +
-      'target. Delegate an area with spawn_worker when a parallel sub-worker adds depth (audit: source only, no ' +
-      'target egress; verify: live proof); their reports arrive through wait_for_workers.',
+    `[root brief] You are the Root on ${f.target}: split the whole authorized target into disjoint leased areas ` +
+      'and fan them out at once — several spawn_worker calls in ONE turn launch concurrently (verify, the default: ' +
+      'source reading plus live probes and kernel proofs; audit, opt-in only for a pure-static dive: source only, no target ' +
+      'egress, no proofs); their reports arrive through wait_for_workers, message_worker steers a running worker.',
     targetModeLine(f.targetMode),
     `Host deterministic floor (already ran): ${f.floorSummary}`,
-    `Sub-workers: max_children=${f.maxChildren} (spawn_worker is refused with raw host facts when no slot is free).`,
-    `Run-shared wire index: ${f.wireIndex.path} — ${f.wireIndex.frames} browser frame(s) so far (every worker's ` +
-      'rounds append to it; jq / rg it any time).',
+    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
+      'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
+      'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',
+    planePointersLine(f.repoTopology !== null),
+    `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
+      'any time).',
     f.repoTopology
-      ? `Repository topology ($0 digest; full doc ${f.repoTopology.path}):\n${f.repoTopology.text}`
+      ? `Repository topology ($0 digest, on disk, not inlined): ${f.repoTopology.path} — rg / sed -n it to slice areas.`
       : '',
     LIVE_WIRE_SCOUT_LINE,
   ]
@@ -89,12 +106,7 @@ export function renderRootWorkerBrief(
   workerId: string,
   spec: { readonly mode: RootWorkerMode; readonly area: string; readonly brief: string },
 ): string {
-  const head = `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]`
-  const auditScope =
-    'Review the source for the assigned area and report concrete leads. Target egress is disabled.'
-  return spec.mode === 'audit'
-    ? [head, spec.brief, auditScope].join('\n')
-    : [head, spec.brief].join('\n')
+  return `[root brief for ${workerId} — mode ${spec.mode}, area ${spec.area}]\n${spec.brief}`
 }
 
 // ---- Narration-only Root turn ----

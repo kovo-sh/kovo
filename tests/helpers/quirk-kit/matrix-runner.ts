@@ -275,7 +275,11 @@ export interface ShardSpec {
    * blocks the request path it needs). A row never selects both sides.
    */
   readonly conflicts: readonly (readonly [LevelRef, LevelRef])[]
-  /** Wall-clock ceiling for the whole shard (planning + every cell). */
+  /**
+   * CPU-time ceiling (user + system) for the whole shard (planning + every cell). CPU, not wall clock: a saturated
+   * host stretches wall time without any matrix regression, and intentional waits (OOB drains) burn no CPU. Real hangs
+   * stay caught by the test timeout.
+   */
   readonly budgetMs: number
 }
 
@@ -534,8 +538,76 @@ interface ShardReport {
   readonly cells: readonly MatrixCellResult[]
   readonly invalid: readonly string[]
   readonly ratchet: OpenFnRatchetReport
+  readonly cost: ShardCost
+}
+
+/** What a shard run spent: CPU (user + system, this process plus reaped children) and wall clock, in milliseconds. */
+export interface ShardCost {
+  readonly cpuMs: number
   readonly wallMs: number
 }
+
+/** Linux `/proc` reports child CPU in `USER_HZ` ticks, a fixed 100 Hz kernel ABI on every architecture. */
+const PROC_TICKS_PER_SEC = 100
+
+/**
+ * CPU (user + system, ms) of every child this process has reaped, read from `/proc/self/stat` `cutime + cstime`. Those
+ * fields include each waited-for child's own reaped descendants, so a real-process test that spawns `node script.ts`
+ * and awaits its `close` sees the whole process tree's CPU. Fails loudly off Linux rather than under-reporting.
+ */
+function reapedChildCpuMs(): number {
+  const stat = readFileSync('/proc/self/stat', 'utf8')
+  // `comm` (field 2) may contain spaces and parens; the fixed-position fields start after its LAST `)`, at field 3.
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+  const cutime = Number(fields[16 - 3])
+  const cstime = Number(fields[17 - 3])
+  if (!Number.isFinite(cutime) || !Number.isFinite(cstime))
+    throw new Error(`unparseable /proc/self/stat child CPU fields: ${stat}`)
+  return ((cutime + cstime) * 1000) / PROC_TICKS_PER_SEC
+}
+
+/**
+ * Run `work` and measure its CPU and wall time. CPU is `process.cpuUsage()` (all threads of this process) plus the CPU
+ * of children reaped while `work` ran, so both in-process work (quirk shards spawn no child processes) and real-process
+ * harnesses (a spawned CLI awaited to exit) are measured completely. A saturated host stretches wall time, not CPU.
+ */
+export async function measureShardCost<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; cost: ShardCost }> {
+  const wallStart = performance.now()
+  const cpuStart = process.cpuUsage()
+  const childStart = reapedChildCpuMs()
+  const result = await work()
+  const cpu = process.cpuUsage(cpuStart)
+  const childMs = reapedChildCpuMs() - childStart
+  return {
+    result,
+    cost: {
+      cpuMs: (cpu.user + cpu.system) / 1000 + childMs,
+      wallMs: performance.now() - wallStart,
+    },
+  }
+}
+
+/** The budget gate: CPU time against `budgetMs`; wall time is reported, never asserted. */
+export function checkShardBudget(
+  cost: ShardCost,
+  budgetMs: number,
+): { readonly ok: boolean; readonly message: string } {
+  const ok = cost.cpuMs <= budgetMs
+  const message =
+    `cpu ${Math.round(cost.cpuMs)}ms ${ok ? '<=' : '>'} ${budgetMs}ms budget ` +
+    `(wall ${Math.round(cost.wallMs)}ms, not asserted)`
+  return { ok, message }
+}
+
+/**
+ * Wall-clock hang guard for a `before()` hook that does a whole suite's work. node:test applies the runner's per-case
+ * `--test-timeout` (25s in `run-fast-tests`) to hooks too, so a loaded host cancelled the shard's `before()` mid-run
+ * even though no cell hung. An explicit hook timeout overrides that default; the runner's per-file kill stays the
+ * outer bound. This is never a performance gate — `checkShardBudget` is.
+ */
+export const SUITE_HOOK_HANG_GUARD_MS = 180_000
 
 function loadKnownOpenFn(shard: string) {
   const all = parseKnownOpenFn(JSON.parse(readFileSync(KNOWN_OPEN_FN_PATH, 'utf8')))
@@ -543,7 +615,11 @@ function loadKnownOpenFn(shard: string) {
 }
 
 async function runShard(pool: SeamPool, spec: ShardSpec): Promise<ShardReport> {
-  const started = performance.now()
+  const { result, cost } = await measureShardCost(() => runShardWork(pool, spec))
+  return { ...result, cost }
+}
+
+async function runShardWork(pool: SeamPool, spec: ShardSpec): Promise<Omit<ShardReport, 'cost'>> {
   const plan = planShard(spec)
   const invalid: string[] = []
   const jobs = plan.rows.flatMap(row =>
@@ -559,7 +635,7 @@ async function runShard(pool: SeamPool, spec: ShardSpec): Promise<ShardReport> {
     loadKnownOpenFn(spec.name),
     cells.map(c => c.outcome),
   )
-  return { plan, cells, invalid, ratchet, wallMs: performance.now() - started }
+  return { plan, cells, invalid, ratchet }
 }
 
 /** One line per cell for failure messages. */
@@ -597,18 +673,21 @@ function applyMatrixEnv(): void {
 /**
  * Register a shard's suite: one seam pool, ONE run of every twin, then the gates — coverage certificate, zero invalid
  * cells, non-vacuous 0-FP clean twins (zero waivers), host-persisted confirmations agree with the prove verdict, the
- * exact-set open-FN ratchet, the wall-clock budget, and no TCP handle outliving the pool.
+ * exact-set open-FN ratchet, the CPU-time budget, and no TCP handle outliving the pool.
  */
 export function defineShardSuite(spec: ShardSpec): void {
   let pool: SeamPool
   let baseline: ReadonlyMap<string, number>
   let report: ShardReport
-  before(async () => {
-    applyMatrixEnv()
-    baseline = tcpHandleCounts()
-    pool = await createSeamPool()
-    report = await runShard(pool, spec)
-  })
+  before(
+    async () => {
+      applyMatrixEnv()
+      baseline = tcpHandleCounts()
+      pool = await createSeamPool()
+      report = await runShard(pool, spec)
+    },
+    { timeout: SUITE_HOOK_HANG_GUARD_MS },
+  )
   after(async () => {
     await pool?.dispose()
     assert.deepEqual(await settledTcpHandleLeaks(baseline), {}, 'no TCP handle outlives the pool')
@@ -657,16 +736,14 @@ export function defineShardSuite(spec: ShardSpec): void {
       assert.equal(report.ratchet.ok, true, `${msg}\n${describeCells(report.cells)}`)
     })
 
-    it(`finishes inside its ${spec.budgetMs}ms budget`, t => {
+    it(`finishes inside its ${spec.budgetMs}ms CPU-time budget`, t => {
       const confirmed = report.cells.filter(c => c.outcome.confirmed).length
+      const budget = checkShardBudget(report.cost, spec.budgetMs)
       t.diagnostic(
         `${spec.name}: ${report.plan.rows.length} rows / ${report.cells.length} cells, ` +
-          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${Math.round(report.wallMs)}ms`,
+          `${confirmed} confirmed, ${report.ratchet.knownOpen} known-open FN, ${budget.message}`,
       )
-      assert.ok(
-        report.wallMs <= spec.budgetMs,
-        `${Math.round(report.wallMs)}ms > ${spec.budgetMs}ms`,
-      )
+      assert.ok(budget.ok, budget.message)
     })
   })
 }

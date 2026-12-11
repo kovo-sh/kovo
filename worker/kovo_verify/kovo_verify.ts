@@ -118,7 +118,7 @@ function parseSealSelector(s: string): Record<string, unknown> { const t = s.tri
 function parseJsonSafe(body: unknown): unknown { if (typeof body !== 'string') return null; const c = body.replace(/^\uFEFF/, '').trim(); if (!c) return null; try { return JSON.parse(c) } catch { return null } } /** SSE body (`text/event-stream`, or empty mediaType with `data:` lines) → bounded JSON `data:` frames in order; null when not SSE. */ function parseSseJsonFrames(body: unknown, mediaType: unknown): unknown[] | null { const mt = String(mediaType ?? '').split(';', 1)[0]!.trim(); if (typeof body !== 'string' || (!/^text\/event-stream$/i.test(mt) && (mt || !/^data:/m.test(body)))) return null; const out: unknown[] = []; for (const block of body.replace(/^\uFEFF/, '').slice(0, 524_288).split(/(?:\r?\n){2,}/).slice(0, 2048)) { if (out.length >= 512) break; const d = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n').trim(); if (d && d !== '[DONE]' && d.length <= 65_536) try { out.push(JSON.parse(d)) } catch { /* non-JSON frame */ } } return out }
 export function hydrateExchange(raw: HttpExchange): HttpExchange { if (!raw || typeof raw !== 'object') return raw; const body = typeof raw.body === 'string' ? raw.body : '', parsed = raw.json != null ? raw.json : parseJsonSafe(body), frames = parsed == null ? parseSseJsonFrames(body, raw.mediaType) : null; return { ...raw, body, text: body, json: parsed, data: parsed, ...(frames?.length ? { sseFrames: frames } : {}), headers: raw.headers && typeof raw.headers === 'object' ? raw.headers : {} } }
 function hydrateFields<T extends Record<string, unknown>>(res: T, keys: readonly string[]): T { const out: Record<string, unknown> = { ...res }; for (const k of keys) { const v = out[k]; if (v && typeof v === 'object' && !Array.isArray(v) && 'exchangeId' in (v as Record<string, unknown>)) out[k] = hydrateExchange(v as HttpExchange) }; return out as T }
-/** Handle string, or the documented string `handle` field (sealed result / spec); anything else is returned unchanged (never guessed). */
+/** Handle string, or the documented string `handle` field (same rule as the host-run rpc-contract crypto normalizers); else unchanged. */
 export function unwrapCapabilityHandle(val: unknown): unknown { if (typeof val === 'string') return val.trim() || val
   const h = val && typeof val === 'object' && !Array.isArray(val) ? (val as { handle?: unknown }).handle : undefined
   return typeof h === 'string' && h.trim() ? h.trim() : val }
@@ -227,9 +227,11 @@ export function normalizeCompositeReceipt(receipt: unknown, defaultOrigin: strin
   })
   const rawEdges = Array.isArray(rec.causalEdges) ? rec.causalEdges : Array.isArray(rec.edges) ? rec.edges : undefined
   // value_binding edges carry an explicit capabilityHandle or valueDigest; a missing one is never inferred from hops — the
-  // host contract rejects it with a WorkerRpcContractError naming the field.
+  // host composite receipt schema rejects it, naming the field.
   const causalEdges = rawEdges?.map((ed, idx) => normalizeEdgeRecord(ed, idx))
-  let ti = rec.terminalImpact && typeof rec.terminalImpact === 'object' && !Array.isArray(rec.terminalImpact) ? mapFields(rec.terminalImpact as Record<string, unknown>, { terminalExchangeId: normExRef, modeAFailureExchangeId: normExRef, preChainControlExchangeIds: normExList, postChainReadbackExchangeIds: normExList }) : rec.terminalImpact
+  const tiIds = { terminalExchangeId: normExRef, modeAFailureExchangeId: normExRef, preChainControlExchangeIds: normExList,
+    postChainReadbackExchangeIds: normExList, textExportCorroborationExchangeIds: normExList }, rawTi = rec.terminalImpact
+  let ti = rawTi && typeof rawTi === 'object' && !Array.isArray(rawTi) ? mapFields(rawTi as Record<string, unknown>, tiIds) : rawTi
   if (topCtrl !== undefined && ti && typeof ti === 'object' && !Array.isArray(ti)) {
     const merged: string[] = []; for (const id of [...extractExchangeIds((ti as Record<string, unknown>).preChainControlExchangeIds as ExchangeRef[] | undefined), ...extractExchangeIds(topCtrl as ExchangeRef | ExchangeRef[])]) pushUnique(merged, id)
     if (merged.length) ti = { ...(ti as Record<string, unknown>), preChainControlExchangeIds: merged } }
@@ -406,7 +408,7 @@ export class ChainBuilder {
     this.recordRefs(preControl, opts.control); this.recordRefs(preControl, opts.controlExchanges); this.recordRefs(preControl, opts.preChainControlExchangeIds)
     for (const id of this.readbackIds) pushUnique(postReadback, id); this.recordRefs(postReadback, opts.readback); this.recordRefs(postReadback, opts.postChainReadbackExchangeIds)
     const terminalExchangeId = extractExchangeIds(opts.terminalExchangeId)[0] ?? extractExchangeIds(opts.terminalExchange)[0], modeAFailureExchangeId = extractExchangeIds(opts.modeAFailureExchangeId)[0] ?? extractExchangeIds(opts.modeAFailureExchange)[0]
-    const normCls = this.terminalVulnClass.trim().toLowerCase()
+    const normCls = this.terminalVulnClass.trim().toLowerCase(), corrob = extractExchangeIds(opts.corroboration)
     // Explicit oracleInput pass-through; the only auto-fill is the role-tagged state_delta_and_conservation primitive.
     const sd = this.roleTaggedStateDelta(opts.oracleInput, activeHops, preControl, postReadback)
     const raceSd = !opts.oracleInput && this.raceActionIds.length > 0 && !!sd.baselineReadbackExchangeId && !!sd.finalReadbackExchangeId
@@ -418,6 +420,7 @@ export class ChainBuilder {
       terminalImpact: { terminalHopId: finalTermHopId, claimedImpact: opts.claimedImpact ?? opts.summary ?? termHop.claimedDelta,
         ...(terminalExchangeId ? { terminalExchangeId } : {}), ...(preControl.length ? { preChainControlExchangeIds: preControl } : {}),
         ...(postReadback.length ? { postChainReadbackExchangeIds: postReadback } : {}), ...(modeAFailureExchangeId ? { modeAFailureExchangeId } : {}),
+        ...(corrob.length ? { textExportCorroborationExchangeIds: corrob } : {}),
         ...(opts.oracleFamily ? { oracleFamily: opts.oracleFamily } : {}), ...(oracleInput ? { oracleInput } : {}), ...(opts.proofReceipt ? { proofReceipt: opts.proofReceipt } : {}),
       } } }
   get lastOrphanHint(): string | undefined { return this._orphanHint }; async prove(opts: ChainProveOptions = {}): Promise<CompositeVerificationResult> { const built = this.build(opts, true), pre = this.ctx._preflightComposite(built); if (pre) return pre; const res = await this.ctx.prove_composite(built); return !res.confirmed && this._orphanHint && !res.reason.includes('disconnected hop') ? { ...res, reason: `${res.reason} | ${this._orphanHint}` } : res }
@@ -507,7 +510,7 @@ export class VerifyContext {
     this.transport = { socketPath: process.env.KOVO_RPC_SOCKET ?? '/kovo-rpc/verify.sock', token: readFileSync(process.env.KOVO_RPC_TOKEN_FILE ?? '/kovo-rpc/token', 'utf8').trim(), nonce: this.nonce }
     const push = <T extends VerifyClaim>(claim: T): T => { this.claims.push(claim); return claim }
     const expectations: Expectations = {
-      status: (ex, expected, message) => push({ kind: 'status', exchangeId: ex.exchangeId, expected, ...(message ? { message } : {}) }), statusNot: (ex, unexpected, message) => push({ kind: 'status', exchangeId: ex.exchangeId, expected: [200, 201, 202, 204, 301, 302, 400, 401, 403, 404, 405].filter(c => c !== unexpected), ...(message ? { message } : {}) }),
+      status: (ex, expected, message) => push({ kind: 'status', exchangeId: ex.exchangeId, expected, ...(message ? { message } : {}) }),
       header: (ex, name, expected, message) => push({ kind: 'header', exchangeId: ex.exchangeId, name, ...(typeof expected === 'string' ? { equals: expected } : (expected ?? {})), ...(message ? { message } : {}) }),
       bodyContains: (ex, text, message) => push({ kind: 'body_contains', exchangeId: ex.exchangeId, text, ...(message ? { message } : {}) }), bodyAbsent: (ex, text, message) => push({ kind: 'body_contains', exchangeId: ex.exchangeId, text, absent: true, ...(message ? { message } : {}) }),
       jsonPath: (ex, path, expected, message) => push({ kind: 'jsonpath', exchangeId: ex.exchangeId, path, ...(expected === undefined ? { exists: true } : { equals: expected }), ...(message ? { message } : {}) }), css: (ex, selector, expected, message) => push({ kind: 'css', exchangeId: ex.exchangeId, selector, ...(expected ?? {}), ...(message ? { message } : {}) }),

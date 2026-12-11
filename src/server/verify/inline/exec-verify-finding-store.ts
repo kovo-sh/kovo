@@ -8,6 +8,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Candidate, Finding, InlineVerifyFeedback, VerificationTier } from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { replaySpecOobSubscriptionIds } from '../../core/ports/store-primitives.ts'
 import { planRestoredChainRededup } from '../../core/dedup/index.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
 import type { buildOobReceipt, verifyReceipt } from '../../proof-receipt.ts'
@@ -233,24 +234,15 @@ export function findOobMatchingReplaySpec(
     const specRecord = row.spec as Record<string, unknown>
     const specOrigin = typeof row.spec.origin === 'string' ? normalizeOrigin(row.spec.origin) : ''
     if (specOrigin && specOrigin !== targetOrigin) return false
-    if (
-      typeof specRecord.oobSubscriptionId === 'string' &&
-      specRecord.oobSubscriptionId === input.subscriptionId
-    ) {
-      return true
-    }
+    if (replaySpecOobSubscriptionIds(row.spec).includes(input.subscriptionId)) return true
     const recipe = specRecord.recipe as { args?: Record<string, unknown> } | undefined
     const recipeArgs = recipe && typeof recipe === 'object' ? recipe.args : undefined
-    if (recipeArgs && typeof recipeArgs === 'object') {
-      if (
-        recipeArgs.oobSubscriptionId === input.subscriptionId ||
-        recipeArgs.subscriptionId === input.subscriptionId
-      ) {
-        return true
-      }
-      if (recipeArgs.carrierExchangeId === input.carrierExchangeId) {
-        return true
-      }
+    if (
+      recipeArgs &&
+      typeof recipeArgs === 'object' &&
+      recipeArgs.carrierExchangeId === input.carrierExchangeId
+    ) {
+      return true
     }
     const agentScript = persistedAgentScriptOf(row.spec)
     if (agentScript?.envelope.exchangeIds.includes(input.carrierExchangeId)) {

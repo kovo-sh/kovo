@@ -95,7 +95,8 @@ describe('storage-maintenance facade surface', () => {
 
   test('empty orphan report is a fresh zeroed object per call', () => {
     const first = reports.emptyOrphanSweepReport()
-    assert.ok(Object.values(first).every(value => value === 0))
+    assert.ok(Object.values(first).every(value => value === 0 || value === false))
+    assert.equal(first.walkTruncated, false)
     first.scratchFilesDeleted = 9
     assert.equal(reports.emptyOrphanSweepReport().scratchFilesDeleted, 0)
   })

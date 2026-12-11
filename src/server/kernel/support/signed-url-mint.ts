@@ -20,12 +20,11 @@ import {
   normalizeOriginKey,
   requestPlaneParityGap,
 } from './signed-url-exchange.ts'
-import {
-  WRITE_ROUTE_HINT_RE,
-  type SignedUrlMintAssessment,
-  type SignedUrlMintContext,
-  type SignedUrlMintExchange,
-  type SignedUrlMintVariant,
+import type {
+  SignedUrlMintAssessment,
+  SignedUrlMintContext,
+  SignedUrlMintExchange,
+  SignedUrlMintVariant,
 } from './signed-url-parse.ts'
 import { assessKeyTraversalVariant } from './signed-url-traversal.ts'
 
@@ -224,11 +223,12 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must be anonymous.',
     )
   }
-  if (canonicalExchangeBody(control) !== canonicalExchangeBody(probe)) {
+  const ctlBody = canonicalExchangeBody(control)
+  if (ctlBody === null || ctlBody !== canonicalExchangeBody(probe)) {
     return fail(
       'signed_url_control_body_mismatch',
       ['same_body_negative_control'],
-      'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must use the same route and request body as the probe.',
+      'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must use the same route and request body as the probe (bodies nested past the canonicalization depth ceiling fail closed).',
     )
   }
   const parityGap = requestPlaneParityGap(control, probe)
@@ -256,7 +256,7 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
   }
   const isMutatingRoute =
     (prbMethod === 'POST' || prbMethod === 'PUT' || prbMethod === 'PATCH') &&
-    (probeExtracted.hasWriteEnvelopeHint || WRITE_ROUTE_HINT_RE.test(prbRoute))
+    probeExtracted.hasWriteEnvelopeHint
   const writeUrl = nonEchoedProbeUrls.find(u => u.writeCapable || isMutatingRoute)
   if (!writeUrl) {
     return fail(

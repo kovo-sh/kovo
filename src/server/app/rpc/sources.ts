@@ -13,6 +13,7 @@ import {
 import type { GithubSyncOptions, UnlinkMountedRepoResult } from '../../remediation/github-repo-sync.ts'
 import { purgeRepoDerivedSpecs, resyncProjectRepo as resyncLinkedRepo } from '../../remediation/project-repo-resync.ts'
 import * as tables from '../../storage/schema.ts'
+import { redactProjectSpecContent } from '../../storage/store-projects-core.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 
@@ -82,7 +83,7 @@ export function updateProjectSpecInStore(
     if (!cleanName) {
       throw new Error('Spec name is required.')
     }
-    const cleanContent = redact(input.content)
+    const cleanContent = redactProjectSpecContent(input.content)
 
     const collision = db.db
       .select({ id: tables.projectSpecs.id })

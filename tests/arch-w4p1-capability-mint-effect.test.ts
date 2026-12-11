@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   classifyTerminalEffect,
+  SENSITIVE_DATA_KEY_RE,
   type EffectClassification,
   type EffectClassificationInput,
 } from '../src/server/kernel/oracles/effect-typing.ts'
@@ -271,4 +272,43 @@ test('W4P1-8: grantScope never masks victim records/unknown fields, fake status 
     assertFailClosed(post('/api/v1/invites', JSON.parse(raw) as unknown), `case-variant proto ${raw}`)
   }
   assertFailClosed(post('/api/v1/invites', { token: 't-1', sym: Symbol('x') }), 'symbol value fails closed')
+})
+
+test('W4P1-9a: a protected leaf beside allowlisted grant metadata is exfiltration; caller-self and bare grant reads stay mint-only', () => {
+  const grant = { policy: { id: 'pol-1', scopes: ['records:read'] } }
+  const foreign = get('/api/v1/policies/pol-1', { ...grant, owner: 'victim@org-b.example' }, CALLER)
+  assert.equal(foreign.kind, 'protected_data_exfiltration', foreign.reason)
+  assert.equal(foreign.signals.allowlistedGrantShape, false)
+  // Clean twins: the caller's own identity and a bare grant read never become a protected effect.
+  const self = get('/api/v1/policies/pol-1', { ...grant, owner: 'caller@org-a.example' }, CALLER)
+  assert.equal(self.kind, 'capability_mint_only', self.reason)
+  assert.equal(self.signals.allowlistedGrantShape, true)
+  assert.equal(get('/api/v1/policies/pol-1', grant, CALLER).kind, 'capability_mint_only')
+})
+
+test('W4P1-9b: mint readback keeps content/identity leaves (birth_date, login) while volatile drift still matches', () => {
+  const template = { id: 'rt-1', scopes: ['records:read'], name: 'Ops' }
+  const mint = { json: { template }, status: 201, method: 'POST', route: '/api/v1/access/role-templates' }
+  const rb = (json: unknown): EffectClassification => get('/api/v1/access/role-templates/rt-1', json, { mintRecords: [mint] })
+  for (const extra of [{ birth_date: '1980-02-03' }, { login: 'victim-b' }]) {
+    const res = rb({ id: 'rt-1', scopes: ['records:read'], ...extra })
+    assert.equal(res.kind, 'protected_data_exfiltration', `${JSON.stringify(extra)}: ${res.reason}`)
+  }
+  const clean = rb({ id: 'rt-1', scopes: ['records:read'], name: 'Ops', updated_at: '2026-11-30T00:00:00Z', last_seen: 'x' })
+  assert.equal(clean.kind, 'capability_mint_only', clean.reason)
+  assert.equal(clean.reason, 'cited_capability_mint_readback')
+})
+
+test('W4P1-9c: sensitive-data keys match whole snake tokens only (clean twin: discarded_at / scorecard_id grant reads)', () => {
+  for (const k of ['cardNumber', 'card_last4', 'balance_cents', 'apiKey', 'passwordHash', 'amount2', 'SSN', 'private-key'])
+    assert.equal(SENSITIVE_DATA_KEY_RE.test(k), true, k)
+  for (const k of ['discarded_at', 'scorecard_id', 'wildcard', 'accredited_at', 'pricing_tier'])
+    assert.equal(SENSITIVE_DATA_KEY_RE.test(k), false, k)
+  for (const extra of [{ discarded_at: '2026-11-29T10:00:00Z' }, { scorecard_id: 'sc-1' }]) {
+    const res = get('/api/v1/grants/g-1', { grant: { id: 'g-1', scopes: ['records:read'], ...extra } }, CALLER)
+    assert.equal(res.kind, 'capability_mint_only', `${JSON.stringify(extra)}: ${res.reason}`)
+    assert.equal(res.isProtectedEffect, false)
+  }
+  const tp = get('/api/v1/grants/g-1', { grant: { id: 'g-1', scopes: ['records:read'], cardLast4: '4242' } }, CALLER)
+  assert.equal(tp.kind, 'protected_data_exfiltration', tp.reason)
 })

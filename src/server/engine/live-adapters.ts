@@ -5,6 +5,9 @@
  */
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
+import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import { type NamedSecret, redact } from '../redact.ts'
+import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
@@ -15,14 +18,18 @@ import {
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
 import type { Run, Store } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
-import { createHostFactLog } from '../verify/compiler/trace-to-kernel.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
+import {
+  createHostFactLog,
+  createSessionLeadTap,
+  seedHostMintLedgerFromGrant,
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { bindLiveSeamBrowser } from './live-seam-browser.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/prove-oob-custody.ts'
-import { seedHostMintLedgerFromGrant } from '../verify/inline/live-tenancy-verifier.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
-import type { V9Option7ExecutionSeam } from './index.ts'
+import type { V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
   computeV9DeadlineMs,
@@ -60,18 +67,19 @@ import {
 } from './live-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import { bindCodeAuditorReasoningPool } from './swarm-impact-rank.ts'
-import type {
-  NonProbeArm,
-  Option7PreSwarmHandoff,
-  Option7RunResult,
-} from './engine-contracts.ts'
+import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { resolveV9RepoDir } from './multirepo-layout.ts'
 import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool.ts'
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
-import { createSessionLeadTap } from './verify-reject-leads.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import {
+  assertNever,
+  createStallCreditedRunTimeHorizon,
+  type RunLlmBinding,
+} from './coding-swarm/seam-contracts.ts'
+import { swarmRunFailureSettlement, type SwarmRunFailureSettlement } from './coding-swarm/run-failure-settlement.ts'
 
 export {
   bootstrapV9Routes,
@@ -114,6 +122,9 @@ export {
   type V9PriorQuarantine,
 } from './live-seam-helpers.ts'
 
+/** An engine failure as `finalizeRun` settles it: its message and typed settlement. */
+interface SeamRunFailure { readonly error: string; readonly settlement: SwarmRunFailureSettlement }
+
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
 export function assertV9ModelConfigured(
@@ -135,54 +146,52 @@ export function assertV9ModelConfigured(
   throw new Error(message)
 }
 
-/** Finished pre-swarm `$0` stage handoff. */
-interface LiveSeamHandoff {
-  readonly preSwarm?: Option7PreSwarmHandoff
-  readonly executed?: readonly RecordedRequestExchange[]
-}
+/**
+ * How the live seam serves its LLM port (the `live` / `disabled_no_llm` members of the canonical `RunLlmBinding`):
+ * `live` binds the run's tactical provider pool (fail fast without one); `disabled_no_llm` binds none, so the coding
+ * swarm runs its deterministic `coding-prove` floor only (`--no-llm`, zero model profiles).
+ */
+export type LiveSeamLlmBinding = Extract<RunLlmBinding, { readonly kind: 'live' | 'disabled_no_llm' }>
+
+/** The live binding: the strict default every agentic seam root builds with (it asserts a tactical profile). */
+const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
+
+type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
 /**
- * Build the live C17 Swarm execution seam over the shared `RunSession` (and its ONE `SessionStaticSurface`). `handoff`
- * is the session's finished pre-swarm `$0` stage: its frozen result and the exchanges it sent (they close coverage with
- * the swarm's own).
+ * Build the live C17 Swarm execution seam over the shared `RunSession` (and its ONE `SessionStaticSurface`). `llm`
+ * selects the seam's LLM port; every other host port (broker transport, kernel custody, fact log, shell pool, browser)
+ * is identical across `live` and `disabled_no_llm`.
  */
-export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandoff = {}): V9Option7ExecutionSeam {
+export function buildV9LiveSeam(
+  session: LiveRunSession,
+  llm: LiveSeamLlmBinding = LIVE_LLM_BINDING,
+): V9Option7ExecutionSeam {
   const { graph: host, run, assignment, metrics, deadlineMs, maxDurationMs, grant, secrets, principals } = session
   const { personaLedger, wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
-  assertV9ModelConfigured(host.storage, run, host.profiles)
-  const { pool, reasoningGov } = bindCodeAuditorReasoningPool(host.profiles, run, maxDurationMs, metrics, resolveProfilePoolForRole)
-  const recordedExchanges: RecordedRequestExchange[] = [...(handoff.executed ?? [])]
+  const onEvent: SeamEventSink = (kind, message, detail) => {
+    if (isSeamCounter(kind)) host.trace.count(kind)
+    try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
+  }
+  // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
+  const horizon = createStallCreditedRunTimeHorizon({ baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal })
+  const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
+  const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
   const hostMintLedger = seedHostMintLedgerFromGrant(grant.personas)
-  const factLog = createHostFactLog()
-  const credentialProvenance = host.credentialProvenance
+  // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
+  const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
   const egress: V9EgressCtx = {
     host, run, assignmentId: assignment.id, grant, secrets, metrics, recordedExchanges, exchangeMeta,
-    nonProbeArms, principalTiers, deadlineMs, breaker, factLog, personaLedger, wireCatalog, hostMintLedger, credentialProvenance,
+    nonProbeArms, principalTiers, breaker, factLog, personaLedger, wireCatalog, hostMintLedger,
     liveRoleDenialLedger: session.liveRoleDenialLedger,
+    get deadlineMs() { return horizon.deadlineMs }, // live: broker run-limit checks honor the stall credit too
   }
   const v9Transport = createV9BrokerTransport(egress)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
-  const v9TurnDriver = reasoningGov.wrap((k, m, d) => onEvent(k, m, d), createV9TurnDriver({
-    storage: host.storage, signal: host.signal, run, pool, secrets, metrics, deadlineMs, maxDurationMs,
-    turnTimeouts: host.config.turnTimeouts, ...reasoningGov.driverDeps,
-    checkRunLimit: () => checkRunLimit(host, run.id, metrics, deadlineMs),
-    assertRunLimit: () => assertRunLimit(host, run.id, metrics, deadlineMs),
-  }))
-  const onEvent = (kind: string, message: string, detail: Record<string, unknown>): void => {
-    if (isSeamCounter(kind)) host.trace.count(kind)
-    try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
-  }
-  // C22: ONE pool-minimum runtime policy sizes every worker's ContextCompactor, prefix and tool-result budgets.
-  const poolMinContextWindow = resolvePoolMinContextWindow(pool)
-  const runtimePolicy = resolveProviderRuntimePolicy(pool[0], { role: 'tactical', purpose: 'worker', poolMinContextWindow })
-  const contextBudget = resolveSwarmContextBudget(runtimePolicy.contextBudget)
-  onEvent('llm.runtime_profile.resolved', `LLM runtime profile resolved (${runtimePolicy.model}, window ${contextBudget.effectiveContextWindow})`, {
-    model: runtimePolicy.model, cacheStrategy: runtimePolicy.cacheStrategy, poolSize: pool.length, ...contextBudget,
-  })
   const leadTap = createSessionLeadTap(session, recordedExchanges, onEvent) // C19 W1 silent rejection tap
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend
@@ -201,10 +210,12 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
 
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
 
-  const finalizeRun = (result: Option7RunResult | null, failedError?: string): void => {
-    const turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
+  const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+    const failedError = failure?.error, turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
-    const markComplete = !failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress
+    // A provider outage before any verdict settles `failed`, whatever ran before it (`run-failure-settlement.ts`).
+    const outage = failure?.settlement.kind === 'provider_outage_no_progress'
+    const markComplete = !outage && (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     const outcome = !failedError
@@ -229,12 +240,13 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
   }
 
   return {
-    storage: host.storage, v9Transport,
-    v9Llm: { turnDriver: v9TurnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow },
+    storage: host.storage, v9Transport, v9Llm,
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
-    browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins]), // real rendered visits (`rt.browser`)
+    // Real rendered visits (`rt.browser`); each visit exchange persists through the run's canonical exchange recorder.
+    browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], exchange =>
+      host.exchangeRecorder.record({ assignmentId: assignment.id, exchange, secrets, attribution: { workerId: assignment.id } }).id),
     v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
-    wireCatalog, frontierStore: host.frontierStore, ...(handoff.preSwarm ? { preSwarm: handoff.preSwarm } : {}),
+    wireCatalog, frontierStore: host.frontierStore,
     swarmRuntime: {
       factLog,
       workerShellPool,
@@ -245,18 +257,95 @@ export function buildV9LiveSeam(session: LiveRunSession, handoff: LiveSeamHandof
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       leadTap, // rejected proof rounds -> review leads (same tap as verify_finding rejections)
+      persistSwarmLead: bindSwarmLeadPersistence(host.storage, run, secrets), // worker source leads -> board_messages
       oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0]), // real kovo.mint('oobCanary')
       persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
         host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
       // Terminal file-boundary / account-takeover prove receipts persist directly (no verify_finding oracle re-settles them).
       persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink: findingSink, factLog, secrets }),
     },
-    principals, signal: host.signal, deadlineMs, onEvent,
+    principals, signal: host.signal, horizon, onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => { try { host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted }) } catch { /* ignore */ } },
-    onComplete: result => finalizeRun(result),
-    onError: err => finalizeRun(null, err instanceof Error ? err.message : String(err)),
+    onComplete: result => finalizeRun(result, null),
+    onError: err =>
+      finalizeRun(null, { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) }),
+  }
+}
+
+/** The seam's LLM port per binding (`disabled_no_llm`: no port, so the engine runs its deterministic floor only). */
+function bindLiveSeamLlm(
+  binding: LiveSeamLlmBinding,
+  session: LiveRunSession,
+  horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>,
+  onEvent: SeamEventSink,
+): V9SeamLlm | null {
+  switch (binding.kind) {
+    case 'live':
+      return bindLiveTurnDriver(session, horizon, onEvent)
+    case 'disabled_no_llm':
+      return null
+    default:
+      return assertNever(binding, 'LiveSeamLlmBinding')
+  }
+}
+
+/** The run's ONE governed turn driver over its tactical pool (fails fast without an enabled tactical profile). */
+function bindLiveTurnDriver(
+  session: LiveRunSession,
+  horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>,
+  onEvent: SeamEventSink,
+): V9SeamLlm {
+  const { graph: host, run, metrics, maxDurationMs, secrets } = session
+  assertV9ModelConfigured(host.storage, run, host.profiles)
+  const { pool, reasoningGov } = bindCodeAuditorReasoningPool(host.profiles, run, maxDurationMs, metrics, resolveProfilePoolForRole)
+  const turnDriver = reasoningGov.wrap(onEvent, createV9TurnDriver({
+    storage: host.storage, signal: host.signal, run, pool, secrets, metrics, horizon, maxDurationMs,
+    turnTimeouts: host.config.turnTimeouts, ...reasoningGov.driverDeps,
+    checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
+    assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
+  }))
+  // C22: ONE pool-minimum runtime policy sizes every worker's ContextCompactor, prefix and tool-result budgets.
+  const poolMinContextWindow = resolvePoolMinContextWindow(pool)
+  const runtimePolicy = resolveProviderRuntimePolicy(pool[0], { role: 'tactical', purpose: 'worker', poolMinContextWindow })
+  const contextBudget = resolveSwarmContextBudget(runtimePolicy.contextBudget)
+  const ctxWindow = contextBudget.effectiveContextWindow
+  onEvent('llm.runtime_profile.resolved', `LLM runtime profile resolved (${runtimePolicy.model}, window ${ctxWindow})`, {
+    model: runtimePolicy.model, cacheStrategy: runtimePolicy.cacheStrategy, poolSize: pool.length, ...contextBudget,
+  })
+  return { turnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow }
+}
+
+/**
+ * Worker source leads (`kovo-board lead` posts, child final replies) -> the run's durable `board_messages` at emission
+ * time: worker strings are redacted raw, then encoded as inert HTML text, then re-scrubbed by the storage's own custody
+ * (`postBoardMessage(run, input, secrets)`) before the row is written. A system-authored `lead` post with no mentions
+ * (worker text never pings roster handles).
+ */
+export function bindSwarmLeadPersistence(
+  storage: Pick<Store, 'postBoardMessage'>,
+  run: Run,
+  secrets: readonly NamedSecret[],
+): (lead: RuntimeSourceLead) => void {
+  return lead => {
+    // Worker strings may quote markup excerpts (`<form>`, `<script>`): encode them as inert text so the board's raw-markup
+    // rejection never drops a lead. Redact the RAW text first — the heuristic key/value credential shapes key on raw
+    // quotes, which encoding turns into entities (`postBoardMessage` re-scrubs the encoded body).
+    const inert = (value: string): string => encodeInertHtmlText(redact(value, secrets))
+    const target = lead.targetArea === null ? '' : ` -> ${inert(lead.targetArea)}`
+    const header = `[${lead.source} ${lead.workerId} (${lead.mode}) @ ${inert(lead.area)}${target}]`
+    storage.postBoardMessage(
+      run,
+      {
+        authorHandle: 'system',
+        authorRole: 'system',
+        kind: 'lead',
+        mentions: [],
+        body: `${header}\n${inert(lead.text)}`,
+      },
+      secrets,
+    )
   }
 }
 

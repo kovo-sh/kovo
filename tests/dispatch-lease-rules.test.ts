@@ -209,7 +209,7 @@ if (name === 'claude') {
 `
   for (const name of ['claude', 'codex']) writeFileSync(join(bin, name), shim, { mode: 0o755 })
 
-  const output = dispatch(repo, ['--dag', dag, '--pool', 'local'], {
+  const output = dispatch(repo, ['--dag', dag, '--pool', 'local', '--hold'], {
     PATH: `${bin}:${process.env.PATH}`,
     CI: 'true',
     KOVO_COMPUTE_POOL: '[{"name":"local","reserveRamGb":0,"reserveCoresRatio":0}]',

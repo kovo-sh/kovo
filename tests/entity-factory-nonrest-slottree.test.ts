@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { WorldSetupRequest, WorldSetupResponse } from '../src/server/engine/engine-types.ts'
 import { RunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { buildPersonaRoleContext } from '../src/server/verify/inline/choreograph-primitives.ts'
-import { isEnumRoleBody, withEnumRole } from '../src/server/verify/inline/choreograph-readback.ts'
-import { rewriteTenantContext } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const ORIGIN = 'http://app.test'
 const VICTIM = 'org-a:owner'
@@ -17,8 +13,6 @@ const BOUNDARY = 'capturedBoundary42'
 const rid = (p: string): string => `${p}${randomBytes(5).toString('hex')}1`
 const CREATE_GADGET =
   'mutation CreateGadget($input: GadgetInput!) { createGadget(input: $input) { id title } }'
-const LIST_GADGETS = 'query ListGadgets { gadgets { id } }'
-const BROKEN_LIST = 'query BrokenGadgets { brokenGadgets { id } }'
 
 interface Row {
   readonly id: string
@@ -64,14 +58,6 @@ function makeApp() {
       const env = JSON.parse(req.body ?? '{}') as {
         query: string
         variables?: { input?: Record<string, string> }
-      }
-      if (env.query.includes('brokenGadgets')) {
-        // 200 error envelope that still leaks per-persona opaque ids: only the semantic (I3) check can reject it.
-        const ids = [...gadgets.values()].filter(g => g.owner === who).map(g => g.id)
-        return reply(200, {
-          errors: [{ message: 'resolver failure', path: ['brokenGadgets'], extensions: { ids } }],
-          data: null,
-        })
       }
       const own = [...gadgets.values()].filter(g => g.owner === who)
       if (env.query.includes('gadgets {'))
@@ -159,12 +145,11 @@ function setup(runId: string) {
   const registry = new RunCanaryRegistry(runId)
   const deps = {
     ledger: world.ledger,
-    catalog: world.catalog,
     transport: app.transport,
     allowedOrigins: [ORIGIN],
   }
   const factory = registry.createFactory(deps)
-  assert.equal(factory.learnFromCatalog(), 3)
+  assert.equal(factory.learnFromVault(world.catalog.vault), 3)
   return { app, ...world, registry, factory }
 }
 
@@ -173,7 +158,7 @@ test('C16 factory: GraphQL-variables create mints; foreign FK in variables rebou
   const recipe = factory.recipeFor('gadget') as
     | { bodyTemplate?: unknown; source: string }
     | undefined
-  assert.equal(recipe?.source, 'wire_exemplar')
+  assert.equal(recipe?.source, 'observed_create')
   assert.equal(
     recipe?.bodyTemplate,
     undefined,
@@ -237,56 +222,6 @@ test('C16 factory: multipart create mints via one multi-slot reflection probe (b
   assert.equal(factory.recipeFor('doc')?.canarySlot, 'body.caption')
 })
 
-test('C16 factory: harvestBaselinePair forwards list body + headers and rejects a 200 GraphQL errors[] list (clean twin)', async () => {
-  const { app, factory, registry } = setup('run-bl')
-  const victimMint = await factory.mintAndBind(VICTIM, 'gadget', 'victim_seed', 'plan-v')
-  assert.ok(victimMint.ok, JSON.stringify(victimMint))
-  assert.ok((await factory.mintAndBind(ATTACKER, 'gadget', 'attacker_mutation', 'plan-a')).ok)
-  const headers = { 'content-type': 'application/json', 'x-kovo-qa': 'list' }
-  const body = JSON.stringify({ query: LIST_GADGETS })
-  const listOp = {
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    body,
-    headers,
-    entityKind: 'gadget',
-  }
-  const before = app.sent.length
-  const ok = await factory.harvestBaselinePair(VICTIM, ATTACKER, listOp, 'plan-bl')
-  assert.ok(ok.ok, JSON.stringify(ok))
-  assert.equal(ok.baseline.victimBaselineId, victimMint.handle.entityId)
-  const lists = app.sent.slice(before)
-  assert.deepEqual(
-    lists.map(r => r.principalId),
-    [VICTIM, ATTACKER],
-  )
-  for (const r of lists) {
-    assert.equal(r.body, listOp.body)
-    assert.equal(r.headers['x-kovo-qa'], 'list')
-    assert.equal(r.headers['content-type'], 'application/json')
-  }
-  assert.equal(registry.scopedLedger('plan-bl').baselines.length, 1)
-  const twin = await factory.harvestBaselinePair(
-    VICTIM,
-    ATTACKER,
-    { ...listOp, body: JSON.stringify({ query: BROKEN_LIST }) },
-    'plan-twin',
-  )
-  assert.deepEqual(twin, { ok: false, reasonCode: 'list_failed', status: 200 })
-  assert.equal(registry.scopedLedger('plan-twin').baselines.length, 0)
-  // Object bodies are JSON-encoded with a JSON content-type when the op names none.
-  const objOp = {
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    body: { query: LIST_GADGETS },
-    entityKind: 'gadget',
-  }
-  assert.ok((await factory.harvestBaselinePair(VICTIM, ATTACKER, objOp)).ok)
-  assert.equal(app.sent.at(-1)?.headers['content-type'], 'application/json')
-})
-
 test('C16 factory: a 200 GraphQL errors[] create is create_failed, never a minted entity', async () => {
   const { factory, victimHangar } = setup('run-gql-err')
   const wireBody = JSON.stringify({
@@ -348,98 +283,4 @@ test('C16 factory: JSON-body regression — wire bytes, headers and JSON-pointer
     'content-type': 'application/json',
   })
   assert.equal(factory.recipeFor('widget')?.canarySlot, '/outer/label')
-})
-
-test('C16 choreo: rewriteTenantContext patches GraphQL inline args, form-urlencoded and multipart via SlotTree', () => {
-  const gqlBody = JSON.stringify({
-    query: 'query Q { items(orgId: "org_alpha_11", filter: "open") { id } }',
-  })
-  const gqlOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/graphql',
-      headers: { 'content-type': 'application/json', 'x-org-id': 'org_alpha_11' },
-      body: gqlBody,
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.equal(
-    JSON.parse(gqlOut.body ?? '{}').query,
-    'query Q { items(orgId: "org_beta_22", filter: "open") { id } }',
-  )
-  assert.equal(gqlOut.headers?.['x-org-id'], 'org_beta_22')
-
-  const formOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/forms/items',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'orgId=org_alpha_11&label=keep',
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.equal(formOut.body, 'orgId=org_beta_22&label=keep')
-
-  const mpBody =
-    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="orgId"\r\n\r\norg_alpha_11\r\n` +
-    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="label"\r\n\r\nkeep\r\n` +
-    `--${BOUNDARY}--\r\n`
-  const mpOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/uploads/items',
-      headers: { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
-      body: mpBody,
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.deepEqual(multipartFields(mpOut.body ?? ''), { orgId: 'org_beta_22', label: 'keep' })
-  assert.ok((mpOut.body ?? '').endsWith(`--${BOUNDARY}--\r\n`))
-})
-
-test('C16 choreo: isEnumRoleBody matches live peer roles (including opaque non-English roles) with zero wordlist', () => {
-  const personas = new Map<string, ResolvedPersona>([
-    [
-      'org_a_gold',
-      {
-        handle: 'org_a_gold',
-        tenantRef: 'org-a',
-        privilege: 'tier_gold',
-        roleLabel: 'tier_gold',
-      } as unknown as ResolvedPersona,
-    ],
-    [
-      'org_a_bronze',
-      {
-        handle: 'org_a_bronze',
-        tenantRef: 'org-a',
-        privilege: 'tier_bronze',
-        roleLabel: 'tier_bronze',
-      } as unknown as ResolvedPersona,
-    ],
-  ])
-  const roleCtx = buildPersonaRoleContext(personas, 'org_a_bronze')
-  assert.equal(roleCtx.callerRole, 'tier_bronze')
-  assert.equal(roleCtx.primaryPrivilegedRole, 'tier_gold')
-  const privReq = {
-    role: 'probe' as const,
-    origin: ORIGIN,
-    method: 'PATCH',
-    path: '/api/accounts/acc_01/tier',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ accessLevel: 'tier_gold' }),
-  }
-  assert.equal(isEnumRoleBody(privReq, roleCtx), true)
-  const demoted = withEnumRole(privReq, roleCtx, roleCtx.callerRole!)
-  assert.equal(JSON.parse(demoted.body ?? '{}').accessLevel, 'tier_bronze')
-  assert.equal(isEnumRoleBody(demoted, roleCtx), false)
 })

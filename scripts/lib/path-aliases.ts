@@ -466,21 +466,27 @@ function parseDiagnosticsOf(sf: ts.SourceFile): readonly ts.Diagnostic[] {
   return (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
 }
 
-/** Detailed pure re-export shim inspection (fail closed on any non-re-export content). */
+const rejectShim = (reason: string): ReexportShimInspection => ({ ok: false, reason, specifiers: [] })
+
+/** Detailed pure re-export shim inspection of a file on disk (fail closed on any non-re-export content). */
 export function inspectReexportShim(filePath: string): ReexportShimInspection {
-  const reject = (reason: string): ReexportShimInspection => ({ ok: false, reason, specifiers: [] })
-  if (!existsSync(filePath)) return reject('file does not exist')
+  if (!existsSync(filePath)) return rejectShim('file does not exist')
   let text: string
   try {
-    if (!statSync(filePath).isFile()) return reject('not a regular file')
+    if (!statSync(filePath).isFile()) return rejectShim('not a regular file')
     text = readFileSync(filePath, 'utf8')
   } catch (err) {
-    return reject(`unreadable: ${(err as Error).message}`)
+    return rejectShim(`unreadable: ${(err as Error).message}`)
   }
+  return inspectReexportShimSource(text, filePath)
+}
+
+/** The single pure re-export shim parser (also behind `ts-imports.ts` `reexportShimSpecifiers`). */
+export function inspectReexportShimSource(text: string, filePath = 'module.ts'): ReexportShimInspection {
   const sf = parseTs(filePath, text)
   const diags = parseDiagnosticsOf(sf)
   if (diags.length > 0) {
-    return reject(`syntax error: ${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')}`)
+    return rejectShim(`syntax error: ${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')}`)
   }
   const specifiers: string[] = []
   let inPrologue = true
@@ -489,15 +495,15 @@ export function inspectReexportShim(filePath: string): ReexportShimInspection {
     if (inPrologue && ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) continue
     inPrologue = false
     if (!ts.isExportDeclaration(stmt)) {
-      return reject(`line ${line}: non-re-export statement (${ts.SyntaxKind[stmt.kind]})`)
+      return rejectShim(`line ${line}: non-re-export statement (${ts.SyntaxKind[stmt.kind]})`)
     }
     if (!stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) {
-      return reject(`line ${line}: local export without a string-literal 'from' module specifier`)
+      return rejectShim(`line ${line}: local export without a string-literal 'from' module specifier`)
     }
-    if (stmt.attributes) return reject(`line ${line}: import attributes are not allowed in a shim`)
+    if (stmt.attributes) return rejectShim(`line ${line}: import attributes are not allowed in a shim`)
     specifiers.push(stmt.moduleSpecifier.text)
   }
-  if (specifiers.length === 0) return reject('no re-export statements (empty shim)')
+  if (specifiers.length === 0) return rejectShim('no re-export statements (empty shim)')
   return { ok: true, reason: null, specifiers }
 }
 

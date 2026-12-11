@@ -34,11 +34,8 @@ import type { LedgerRow } from '../scripts/bench-ledger.ts'
 import { normFStatus } from '../src/components/run/meta.ts'
 import { DEFAULT_PROVIDER } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
-import type { AgentScriptProofEnvelope, DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LAB_LABELS } from '../src/server/lab-proxy.ts'
 import type { DockerRunner as LabDockerRunner } from '../src/server/lab-proxy.ts'
 import {
@@ -74,7 +71,6 @@ import {
   classifyOwnerLiveness,
   LinuxWorkerBackend,
   prepareSessionScratchDir,
-  resolveDoodMountArg,
   stageReadableReposTree,
   WarmWorkerPool,
   WORKER_OWNER_PID_LABEL,
@@ -84,38 +80,28 @@ import {
   WORKER_SESSION_LABEL,
   workerContainerCreateArgs,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type { DockerRunner, WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { canaries, findings, modelProfiles } from '../src/server/storage/schema.ts'
+import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { findings, modelProfiles } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { ReplaySpecRow } from '../src/server/store.ts'
 import {
   bindConfirmedFindingIdentity,
   buildReplayFindingPatch,
   cweFamilyForReceiptClass,
-  ExecVerifier,
   findOobMatchingReplaySpec,
   isSensitiveRepoEntry,
   isSensitiveRepoRelativePath,
-  probeCanaryClass,
 } from '../src/server/verify/inline/exec-verify.ts'
-import type { ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
 import type { ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
 import {
   VERIFY_RPC_CONTAINER_DIR,
   VERIFY_RPC_CONTEXT_ENV,
   VERIFY_RPC_SOCKET_ENV,
   VERIFY_RPC_TOKEN_ENV,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import {
-  buildCompositeVerifyOptionsFromGrant,
-  PERSISTED_SCRIPT_INTEGRITY_ERROR,
-  resolveVerifyRpcHostDir,
-  retestPersistedAgentScript,
-  safeVaultRunId,
-  verifyPersistedScriptIntegrity,
-} from '../src/server/verify/script/agent-script-proof.ts'
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -747,81 +733,6 @@ describe('R2-WS15 verify UX and script integrity', () => {
     return { dir, storage }
   }
 
-  function makeDummyBackend(onOpenSession?: () => void): WorkerBackend {
-    return {
-      async run() {
-        return { exitCode: 0, stdout: '', stderr: '', outputs: {}, durationMs: 1, timedOut: false }
-      },
-      async verifyStaticAst() {
-        return {
-          verified: false,
-          engine: 'ast-grep',
-          repo: 'app',
-          file: 'src/a.ts',
-          startLine: 1,
-          endLine: 1,
-          matchedLines: [],
-          codeExcerpt: '',
-          matchCount: 0,
-          durationMs: 1,
-        }
-      },
-      async openSession() {
-        onOpenSession?.()
-        throw new Error('openSession should not have been called')
-      },
-    }
-  }
-
-  function makeExecVerifier(
-    storage: Store,
-    opts: {
-      backend?: WorkerBackend
-      canaryBroker?: CanaryBroker
-      vault?: DerivedCapabilityVault
-    } = {},
-  ) {
-    const broker = new RequestBroker()
-    const canaryBroker = opts.canaryBroker ?? new CanaryBroker({ storage })
-    const backend = opts.backend ?? makeDummyBackend()
-    const vaults = new Map<string, DerivedCapabilityVault>()
-    const vaultFor = (runId: string): DerivedCapabilityVault => {
-      const existing = vaults.get(runId)
-      if (existing) return existing
-      const vault = new DerivedCapabilityVault({ runId: safeVaultRunId(runId) })
-      vaults.set(runId, vault)
-      return vault
-    }
-    const host: ExecVerifyHost = {
-      storage,
-      broker,
-      browser: null as unknown as ExecVerifyHost['browser'],
-      canaryBroker,
-      backend,
-      approvedOriginsSet: run => new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
-      permitted: (run, origin) => run.candidates.some(c => run.approved.includes(c.id) && c.origin === origin),
-      check: job => storage.run(job.assignment.runId),
-      buildGrant: (_job, run, permitted) => ({
-        grant: makeLabGrant([...permitted][0] ?? run.candidates[0]!.origin),
-        secrets: [],
-        currentSecrets: () => [],
-      }),
-      projectReposMount: () => ({ reposDir: undefined, mountedRepos: [] }),
-      isCanaryDnsConfigured: () => false,
-      isCanaryListenerConfigured: () => false,
-      markEndpointCoverage: () => undefined,
-      markReplaySpecCoverage: () => undefined,
-      waitForTier3Approval: async () => ({ approved: true }),
-      postVerificationVerdict: () => null,
-      cancelSiblingTrialsOnConfirmation: () => undefined,
-      completeWorker: () => undefined,
-      recordSpecVerification: () => undefined,
-      resolveInlineVerdictRow: (_runId, row) => row,
-      capabilityVaultFor: runId => opts.vault ?? vaultFor(runId),
-    }
-    return new ExecVerifier(host)
-  }
-
   function makeHttpChainSpec(origin: string, overrides: Partial<Extract<DeclarativeReplaySpec, { kind: 'http_chain' }>> = {}): Extract<DeclarativeReplaySpec, { kind: 'http_chain' }> {
     return {
       version: 1,
@@ -854,52 +765,6 @@ describe('R2-WS15 verify UX and script integrity', () => {
       ...overrides,
     }
   }
-
-  // ============================================================================
-  // 1. R2-H-16: Non-destructive script persistence & SHA-256 integrity check
-  // ============================================================================
-
-  test('R2-H-16: retestPersistedAgentScript returns inconclusive (never fixed/dismissed) on SHA-256 mismatch', async () => {
-    const origin = 'http://127.0.0.1:4511'
-    let openSessionCalled = false
-    const backend = makeDummyBackend(() => { openSessionCalled = true })
-    const broker = new RequestBroker()
-
-    const originalScript = 'const tok = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiYWRtaW4ifQ."; export default async () => {};'
-    const originalSha = createHash('sha256').update(originalScript).digest('hex')
-    const redactedCorruptedScript = 'const tok = "[redacted]"; export default async () => {};'
-
-    const tamperedEnvelope: AgentScriptProofEnvelope = {
-      kind: 'agent_script',
-      runtime: 'ts',
-      script: redactedCorruptedScript,
-      scriptSha256: originalSha,
-      verdict: 'confirmed',
-      vulnClass: 'jwt_forgery',
-      exchangeIds: ['ex-1'],
-      transcriptDigests: ['b'.repeat(64)],
-      confirmedAt: Date.now(),
-    }
-
-    const check = verifyPersistedScriptIntegrity(tamperedEnvelope, originalSha)
-    assert.equal(check.ok, false)
-    if (!check.ok) assert.equal(check.reason, PERSISTED_SCRIPT_INTEGRITY_ERROR)
-
-    // 1) Retest path MUST return `inconclusive`, NEVER `fixed` or `dismissed`, and never open a worker session.
-    const retest = await retestPersistedAgentScript(tamperedEnvelope, {
-      spec: makeHttpChainSpec(origin),
-      broker,
-      grant: makeLabGrant(origin),
-      backend,
-      signal: new AbortController().signal,
-      origin,
-    })
-    assert.equal(retest.verdict, 'inconclusive')
-    assert.equal(retest.replay.verdict, 'inconclusive')
-    assert.equal(openSessionCalled, false)
-    assert.match(retest.replay.outcome.reason ?? '', /SHA-256 mismatch/i)
-
-  })
 
   // ============================================================================
   // 2. R2-H-14 / H-18: CWE receipt binding, class drift, OOB structured selection, store chokepoint
@@ -1091,124 +956,6 @@ describe('R2-WS15 verify UX and script integrity', () => {
     const dbRow = storage.db.select().from(findings).all().find(f => f.id === confirmedId)
     assert.equal(dbRow?.fingerprintHash, origFp)
     assert.equal(dbRow?.replaySpecId, confirmedSpec.id)
-  })
-
-  // ============================================================================
-  // 3. H-20: Run-scoped late OOB carrier map (request-side only, rejects echo-only)
-  // ============================================================================
-
-  test('H-20: ExecVerifier OOB carrier map fails closed on late blind prove.oob callbacks, rejects echo-only carriers', async (t) => {
-    const origin = 'http://127.0.0.1:4514'
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab', tier: 3 })
-    const run = storage.run(runId)
-    const asset = run.candidates[0]!
-    const assignment = storage.makeWorker(run, 'verification', asset, 'Verifier', 'OOB late promotion')
-    const canaryBroker = new CanaryBroker({ storage })
-    const verifier = makeExecVerifier(storage, { canaryBroker })
-
-    assert.deepEqual(probeCanaryClass(`ssrf:prove_oob (${origin})`), { vulnClass: 'ssrf', origin, param: null })
-
-    const token = 'oobtok1234567890abcdef'
-    const canaryId = randomUUID()
-    storage.db.insert(canaries).values({
-      id: canaryId,
-      runId: run.id,
-      assignmentId: assignment.id,
-      token,
-      purpose: `ssrf:prove_oob (${origin})`,
-      createdAt: Date.now(),
-    }).run()
-
-    // Echo-only carrier (token only in responseBody, not in path/headers/requestBody) MUST be rejected.
-    verifier.recordOobCarrier(run.id, token, {
-      exchangeId: 'ex-echo-only',
-      origin,
-      method: 'GET',
-      pathAndQuery: '/api/echo',
-      status: 200,
-      personaHandle: null,
-      assignmentId: assignment.id,
-      reqHeaders: {},
-      respHeaders: {},
-      requestBody: '',
-      responseBody: `reflected ${token}`,
-    })
-    assert.equal(verifier.getOobCarrier(run.id, token), undefined, 'echo-only carrier must not be stored')
-
-    // Real request-side carrier (token in requestBody) IS recorded even without a SQLite broker_exchanges row.
-    verifier.recordOobCarrier(run.id, token, {
-      exchangeId: 'ex-prove-oob-1',
-      origin,
-      method: 'POST',
-      pathAndQuery: '/api/webhooks/test',
-      status: 202,
-      personaHandle: 'member_a',
-      assignmentId: assignment.id,
-      reqHeaders: { 'content-type': 'application/json' },
-      respHeaders: {},
-      requestBody: JSON.stringify({ url: `http://127.0.0.1:9999/c/${token}` }),
-      responseBody: '{"queued":true}',
-    })
-    assert.ok(verifier.getOobCarrier(run.id, token))
-
-    const subId = `sub-${randomUUID()}`
-    const converted = verifier.convertOobPromotions(run.id, [{
-      stage: 'late',
-      latencyMs: 12_500,
-      subscription: {
-        id: subId,
-        runId: run.id,
-        canaryId,
-        token,
-        artifact: 'ssrf:prove_oob',
-        status: 'promoted',
-        immediateMs: 3_000,
-        windowMs: 60_000,
-        createdAt: Date.now() - 15_000,
-        expiresAt: Date.now() + 45_000,
-        promotedAt: Date.now(),
-        callbackId: 'cb-1',
-      },
-      callback: {
-        callbackId: 'cb-1',
-        token,
-        canaryId,
-        protocol: 'http',
-        method: 'GET',
-        path: `/c/${token}`,
-        remoteAddress: '127.0.0.1',
-        headers: {},
-        receivedAt: Date.now(),
-      },
-    } as unknown as ReturnType<CanaryBroker['promoteLate']>[number]])
-
-    // R3-05: a late blind external callback has no K4 boundary tier (secret readback / internal IMDS), so the
-    // single-hop `oob` receipt fails closed (`oob_external_blind_webhook_only`) and never becomes a finding.
-    assert.equal(converted, 0)
-    const promoted = storage.db.select().from(findings).all().find(f => f.runId === run.id && f.finding.cwe === 'CWE-918')
-    assert.equal(promoted, undefined, 'a blind late OOB callback must not promote into a confirmed CWE-918 finding')
-  })
-
-  // ============================================================================
-  // 4. R2-H-22: DooD RPC scratch dir staging via prepareSessionScratchDir(sid, 'rpc')
-  // ============================================================================
-
-  test('R2-H-22: resolveVerifyRpcHostDir stages under per-session scratch rpc subdir so resolveDoodMountArg succeeds', (t) => {
-    const scratchDir = makeTempDir('dood-scratch', t)
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      KOVO_CONTAINER_SCRATCH_DIR: scratchDir,
-      KOVO_WORKER_SCRATCH_VOLUME: 'kovo_worker_scratch',
-    }
-    const rpcDir = resolveVerifyRpcHostDir('assign-42', 1, env)
-    assert.ok(rpcDir, 'DooD mode must return a staged scratch directory')
-    assert.ok(rpcDir.startsWith(scratchDir + '/'), `expected rpcDir under ${scratchDir}, got ${rpcDir}`)
-    assert.ok(rpcDir.endsWith('/rpc'), `expected rpcDir to use per-session /rpc subdir, got ${rpcDir}`)
-    assert.ok(!rpcDir.startsWith('/dev/shm'), 'DooD RPC dir must never use /dev/shm')
-
-    const mountArg = resolveDoodMountArg(rpcDir, '/run/kovo-verify', { env })
-    assert.match(mountArg, /^type=volume,source=kovo_worker_scratch,target=\/run\/kovo-verify,volume-subpath=[^,]+\/rpc$/)
   })
 
   // ============================================================================
@@ -1807,80 +1554,5 @@ describe('R2-WS18 DooD worker and repo staging', () => {
       (err: unknown) => /invariant\.confirmation_evidence/.test(String((err as Error)?.message ?? ''))
         || /invariant\.confirmation_evidence/.test(String((err as { cause?: Error })?.cause?.message ?? '')),
     )
-  })
-
-  // ============================================================================
-  // 5. consent.tsx PSL-backed registrableApex & rankScopeAssets (zero Node builtins)
-  // ============================================================================
-
-  test('consent.tsx uses browser-safe PSL registrableApex & rankScopeAssets with zero Node builtins', async () => {
-    const consentPath = join(import.meta.dirname, '..', 'src', 'components', 'run', 'views', 'consent-scope-model.ts')
-    const consentSrc = readFileSync(consentPath, 'utf8')
-    assert.doesNotMatch(consentSrc, /from\s+['"]node:/, 'consent.tsx must never import Node builtins')
-
-    // Transpile the pure PSL + ranking portion of consent.tsx cleanly without React/router runtime.
-    const pslBlockEnd = consentSrc.indexOf('/** Hosts and default selection')
-    assert.ok(pslBlockEnd > 0)
-    const pslListSrc = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'public-suffix-list.ts'), 'utf8')
-    const slice = consentSrc
-      .slice(consentSrc.indexOf('const PSL_RULES'), pslBlockEnd)
-      .replaceAll('export function ', 'function ')
-      .replaceAll('export const ', 'const ')
-    const combinedTs = `${pslListSrc}\n${slice}`
-    const js = ts.transpileModule(combinedTs, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    }).outputText
-    const fn = new Function(
-      `${js.replace(/^export /gm, '')}\nreturn { registrableApex, isMultiTenantPublicSuffix, rankScopeAssets, defaultScopeAssetIds };`,
-    )
-    const mod = fn() as {
-      registrableApex: (s: string) => string | null
-      isMultiTenantPublicSuffix: (h: string) => boolean
-      rankScopeAssets: (assets: unknown[], seeds: string[], opts?: { maxAssets?: number }) => Array<{ asset: { id: string } }>
-      defaultScopeAssetIds: (
-        run: { scopeRevision: number; approved: string[]; candidates: Array<{ id: string; origin: string; source?: string; thirdParty: boolean; includeSubdomains?: boolean; dnsSource?: unknown }> },
-        projectDefaultScope: string[],
-        options?: { includeSubdomainOrigins?: string[]; maxAutoSelect?: number },
-      ) => string[]
-    }
-
-    assert.equal(mod.registrableApex('https://api.acme.co.uk:8443/v1'), 'acme.co.uk')
-    assert.equal(mod.registrableApex('https://sub.my-app.vercel.app'), 'my-app.vercel.app')
-    assert.equal(mod.registrableApex('co.uk'), null)
-    assert.equal(mod.registrableApex('vercel.app'), null)
-    assert.equal(mod.isMultiTenantPublicSuffix('evil-other.vercel.app'), true)
-    assert.equal(mod.isMultiTenantPublicSuffix('api.acme.co.uk'), false)
-
-    // Shared PaaS tenant isolation (R2-H-5 / R3-H-8): vercel.app refuses auto-admit anchor so only seed stays checked!
-    const pickedPaas = mod.defaultScopeAssetIds(
-      {
-        scopeRevision: 0,
-        approved: [],
-        candidates: [
-          { id: 'seed-paas', origin: 'https://my-app.vercel.app', source: 'Project seed', thirdParty: false, includeSubdomains: true },
-          { id: 'sub-own', origin: 'https://api.my-app.vercel.app', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
-          { id: 'sibling-paas', origin: 'https://other-tenant.vercel.app', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
-        ],
-      },
-      [],
-      { includeSubdomainOrigins: ['https://my-app.vercel.app'] },
-    )
-    assert.deepEqual(pickedPaas, ['seed-paas'])
-
-    // Multi-part ccTLD (.co.uk) includeSubdomains on apex seed selects api.acme.co.uk, not unrelated co.uk!
-    const pickedUk = mod.defaultScopeAssetIds(
-      {
-        scopeRevision: 0,
-        approved: [],
-        candidates: [
-          { id: 'seed-uk', origin: 'https://acme.co.uk', source: 'Project seed', thirdParty: false, includeSubdomains: true },
-          { id: 'api-uk', origin: 'https://api.acme.co.uk', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
-          { id: 'other-uk', origin: 'https://evil.co.uk', source: 'subdomain_discovery', thirdParty: false, dnsSource: {} },
-        ],
-      },
-      [],
-      { includeSubdomainOrigins: ['https://acme.co.uk'] },
-    )
-    assert.deepEqual(pickedUk, ['seed-uk', 'api-uk'])
   })
 })

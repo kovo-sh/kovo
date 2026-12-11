@@ -219,7 +219,6 @@ test('GraphQL createCompany { id } (no echo) learns a by-id query readback and m
   assert.equal(env.query, READ_COMPANY, 'readback query text replayed verbatim')
   assert.equal(env.variables.id, out.handle.entityId, 'id variable rebound to the minted entity')
   assert.equal(h.ledger.query({ ownerPersona: ALICE, entityKind: 'company' }).length, 1)
-  assert.ok(h.factory.isAttested('company'))
 })
 
 test('GraphQL createPerson echoes via variables.input and mints without a readback on /metadata too', async () => {
@@ -278,7 +277,6 @@ test('clean twin: a 200 GraphQL errors[] readback that echoes the canary never a
   const out = await h.factory.mintAndBind(ALICE, 'company', 'victim_seed', 'plan-company')
   assert.ok(!out.ok)
   assert.equal(out.reasonCode, 'canary_unattested')
-  assert.equal(h.factory.isAttested('company'), false)
 })
 
 test('clean twin: a different-kind read is never used as the readback (no cross-kind attestation)', async () => {

@@ -1,38 +1,15 @@
 /**
- * Call-guard slicer + validator false-dominance: structural resource-binding gates (principal x caller target, never
- * input / schema validators), caller-chosen disjunctive `OR` / `??` predicates by AST taint provenance (never identifier
- * vocabulary) over upward guard bodies, parameter-lineage intersection, and 4-hop cross-package sink reach.
+ * Validator false-dominance: structural resource-binding gates (principal x caller target, never input / schema
+ * validators) and entry caller-taint seeding by AST provenance (never identifier vocabulary).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import ts from 'typescript'
-import { SINK_CALLGRAPH_REACH_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-sink-scan.ts'
-import {
-  analyzeGuardAndWherePredicates,
-  reachGuardBodies,
-} from '../src/server/discovery/audit/guard-predicate-ast.ts'
 import {
   callerParamNames,
   denyGateShape,
 } from '../src/server/discovery/audit/privilege-tier-lattice.ts'
-import { buildSinkCallGraph } from '../src/server/discovery/audit/sink-callgraph-binder.ts'
 
-const roots: string[] = []
-after(() => {
-  for (const r of roots) rmSync(r, { recursive: true, force: true })
-})
-const writeRepo = (files: Readonly<Record<string, string>>): string => {
-  const root = mkdtempSync(join(tmpdir(), 'call-guard-slicer-'))
-  roots.push(root)
-  for (const [rel, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), text)
-  }
-  return root
-}
 const parse = (body: string): ts.SourceFile =>
   ts.createSourceFile(
     'gate.ts',
@@ -144,25 +121,6 @@ describe('validator false-dominance: resource binding needs principal x caller t
       true,
     )
   })
-  it('parameter lineage: membership on input.organizationId never joins input.environmentId', () => {
-    const report = (gateArg: string) => {
-      const sf = parse(
-        `await checkMembership(ctx.user.id, ${gateArg})\n` +
-          'return db.webhook.findUnique({ where: { id: input.environmentId } })',
-      )
-      const tainted = new Set(['input'])
-      return analyzeGuardAndWherePredicates({
-        scopes: [{ node: sf, tainted }],
-        sink: { node: callIn(sf, 'db.webhook.findUnique'), tainted },
-      })
-    }
-    const disjoint = report('input.organizationId')
-    assert.equal(disjoint.lineageBoundGates, 0)
-    assert.equal(disjoint.unjoinedGates, 1)
-    // Positive twin: the gate binds the sink's own lineage (or its whole-object prefix).
-    assert.equal(report('input.environmentId').lineageBoundGates, 1)
-    assert.equal(report('input').lineageBoundGates, 1)
-  })
 })
 
 describe('entry caller taint seeding (structural, zero parameter-name vocabulary)', () => {
@@ -178,142 +136,5 @@ describe('entry caller taint seeding (structural, zero parameter-name vocabulary
   it('positional / container-free parameters are caller data whatever they are named (R2)', () => {
     assert.deepEqual(params('function h(session, ctx, res) {}'), [['session'], ['ctx'], ['res']])
     assert.deepEqual(params('function h({ ctx, session }) {}'), [['ctx', 'session']])
-  })
-})
-
-const disjunctive = (text: string, tainted?: ReadonlySet<string>): boolean => {
-  const sf = ts.createSourceFile('p.ts', `(${text})`, ts.ScriptTarget.Latest, true)
-  return analyzeGuardAndWherePredicates({ scopes: [{ node: sf, tainted }] }).disjunctive.length > 0
-}
-
-describe('disjunctive OR-branch analyzer (AST taint provenance, zero name vocabulary)', () => {
-  it('flags OR arms / nullish fallbacks reading caller input with no context binding', () => {
-    const where = 'db.doc.findMany({ where: { OR: [{ userId }, { teamId }] } })'
-    assert.equal(disjunctive(where, new Set(['userId', 'teamId'])), true)
-    assert.equal(disjunctive(where, new Set(['teamId'])), true) // the untainted `userId` arm is context
-    const inFn = (e: string): string => `function h(input, ctx) { return ${e} }`
-    assert.equal(
-      disjunctive(inFn('({ teamId: input.teamId ?? ctx.teamId })'), new Set(['input'])),
-      true,
-    )
-    // Fail-closed: no taint, no principal side, so a nullish fallback is never classified as mixed.
-    assert.equal(disjunctive(inFn('({ teamId: input.teamId ?? ctx.teamId })')), false)
-    assert.equal(
-      disjunctive('({ where: { $or: [{ ownerId: ctx.user.id }, { id: input.id }] } })'),
-      true,
-    )
-    assert.equal(
-      disjunctive('repo.find({ where: [{ id: input.id }, { ownerId: ctx.user.id }] })'),
-      true,
-    )
-  })
-  it('clean twins: conjunctive scope, context-pinned / static arms and unknown provenance stay suppressed', () => {
-    assert.equal(
-      disjunctive('db.doc.findFirst({ where: { AND: [{ id, organizationId }] } })'),
-      false,
-    )
-    const pinned =
-      '({ where: { OR: [{ ownerId: ctx.user.id }, { members: { some: { userId: ctx.user.id } } }] } })'
-    assert.equal(disjunctive(pinned), false)
-    assert.equal(
-      disjunctive('({ where: { OR: [{ userId }, { isPublic: true }] } })', new Set()),
-      false,
-    )
-    // Bare names with no taint: provenance unknown, never guessed from the identifier (`userId` / `teamId`).
-    assert.equal(disjunctive('db.doc.findMany({ where: { OR: [{ userId }, { teamId }] } })'), false)
-    assert.equal(disjunctive('if (!a || !b) throw new Error()'), false)
-  })
-  it('a request-envelope member (`req.user.id` beside `req.body`) binds the arm to context', () => {
-    const fn = (arm: string): string =>
-      `function h(req) { const b = req.body; return db.doc.findMany({ where: { OR: [{ ownerId: req.user.id }, ${arm}] } }) }`
-    const tainted = new Set(['req', 'b'])
-    assert.equal(disjunctive(fn('{ teamId: req.body.teamId }'), tainted), true)
-    assert.equal(
-      disjunctive(fn('{ sharedWith: { some: { userId: req.user.id } } }'), tainted),
-      false,
-    )
-  })
-  it('reaches guard bodies upward: inline middleware, named middleware, guard-class canActivate', () => {
-    const sf = ts.createSourceFile(
-      'guards.ts',
-      'const isMember = async ({ ctx, input, next }) => { const m = await db.member.findFirst({ where: { OR: ' +
-        '[{ userId: ctx.user.id }, { teamId: input.teamId }] } }); if (!m) throw new Error(); return next() }\n' +
-        'class TeamGuard { canActivate(c) { return c.switchToHttp().getRequest().user != null } }',
-      ts.ScriptTarget.Latest,
-      true,
-    )
-    const decl = (name: string): ts.FunctionLikeDeclaration[] => {
-      const out: ts.FunctionLikeDeclaration[] = []
-      const visit = (n: ts.Node): void => {
-        if (
-          ts.isVariableDeclaration(n) &&
-          n.name.getText(sf) === name &&
-          n.initializer &&
-          ts.isArrowFunction(n.initializer)
-        )
-          out.push(n.initializer)
-        if (ts.isMethodDeclaration(n) && n.name.getText(sf) === name) out.push(n)
-        ts.forEachChild(n, visit)
-      }
-      visit(sf)
-      return out
-    }
-    const bodies = reachGuardBodies(
-      ['isMember', 'UseGuards(TeamGuard)', 'async ({ next }) => next()'],
-      (ident, member) => decl(member ?? ident),
-    )
-    assert.equal(bodies.length, 3)
-    const report = analyzeGuardAndWherePredicates({ scopes: bodies.map(node => ({ node })) })
-    assert.deepEqual(
-      report.disjunctive.map(d => d.kind),
-      ['or_array'],
-    )
-  })
-})
-
-describe('4-hop cross-package sink reach', () => {
-  const repo = writeRepo({
-    'package.json': '{"name":"root","private":true}',
-    'packages/data/package.json': '{"name":"@mono/data"}',
-    'apps/api/src/routes.ts':
-      "import * as controller from './controller'\n" +
-      '// route handler\n' +
-      'export async function handler(req: any) { return controller.remove(req.params.id) }\n',
-    'apps/api/src/controller.ts':
-      "import { removeWebhook } from './service'\n" +
-      'export async function remove(id: string) { return removeWebhook(id) }\n',
-    'apps/api/src/service.ts':
-      "import { deleteRow } from './helper'\n" +
-      'export async function removeWebhook(webhookId: string) { return deleteRow({ webhookId }) }\n',
-    'apps/api/src/helper.ts':
-      "import { purge } from '@mono/data'\n" +
-      'export async function deleteRow({ webhookId }: { webhookId: string }) { return purge(webhookId) }\n',
-    'packages/data/src/index.ts':
-      'declare const prisma: any\n' +
-      'export async function purge(rowId: string) { return prisma.webhook.delete({ where: { id: rowId } }) }\n',
-  })
-  it('walks route -> controller -> service -> helper -> ORM package with caller taint', () => {
-    const rels = [
-      'apps/api/src/routes.ts',
-      'apps/api/src/controller.ts',
-      'apps/api/src/service.ts',
-      'apps/api/src/helper.ts',
-      'packages/data/src/index.ts',
-    ]
-    const files = rels.map(rel => ({
-      rel,
-      text: ts.sys.readFile(join(repo, rel)) ?? '',
-    }))
-    const g = buildSinkCallGraph(repo, files)
-    const entry = g.entryFunctionAt('apps/api/src/routes.ts', 3)
-    assert.ok(entry)
-    const reached = g.reach('apps/api/src/routes.ts', entry.node, entry.name)
-    assert.equal(SINK_CALLGRAPH_REACH_BUDGETS.maxDepth, 5)
-    const sink = reached.find(r => r.file === 'packages/data/src/index.ts')
-    assert.ok(sink, `reached: ${reached.map(r => `${r.file}@${r.depth}`).join(', ')}`)
-    assert.equal(sink.depth, 4)
-    assert.ok(sink.tainted.has('rowId'))
-    assert.equal(g.fanoutTruncatedEntries(), 0)
-    assert.deepEqual(g.guardPredicates('apps/api/src/routes.ts', [], reached).disjunctive, [])
   })
 })

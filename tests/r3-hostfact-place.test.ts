@@ -22,13 +22,8 @@
  *            `HostFactLog` facts (`buildHostFactLog` and `fromTranscriptStore`).
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import test from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, WireCredentialProvenance } from '../src/server/boundary/transport/broker.ts'
-import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
+import type { WireCredentialProvenance } from '../src/server/boundary/transport/broker.ts'
 import {
   HostFactLog,
   VAULT_SCRUBBED_TOKEN_RE,
@@ -39,101 +34,21 @@ import {
   extractSameSiteFromHeaders,
   hasVaultScrubbedRequestPlane,
   hasVaultScrubbedToken,
+  parseBodyFromCarrierText,
   parseSetCookieSameSiteMap,
 } from '../src/server/host-fact-log.ts'
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  HostMintedOracle,
-  buildAgentScriptReceipt,
-  buildProofReceipt,
-  isCrossSiteSendableCsrfRequest,
-  verifyReceipt,
-} from '../src/server/proof-receipt.ts'
+import { HostMintedOracle, buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
 import {
   TranscriptStore,
   evaluateClaims,
   sameSiteFromRecord,
 } from '../src/server/verify-claims.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:4100'
-
-interface RpcResp {
-  ok: boolean
-  result?: unknown
-  error?: string
-}
-
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown> = {},
-): Promise<RpcResp> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: server.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: server.token,
-        [VERIFY_NONCE_HEADER]: server.nonce,
-      },
-    }, (res) => {
-      let data = ''
-      res.setEncoding('utf8')
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => {
-        try { resolve(JSON.parse(data) as RpcResp) } catch (err) { reject(err) }
-      })
-    })
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-function makePersona(
-  handle: string,
-  roleLabel: string,
-  secret: string,
-  origin: string,
-  authKind: 'bearer' | 'cookie' | 'header' = 'bearer',
-  headerName: string | null = null,
-): ResolvedPersona {
-  return {
-    id: handle,
-    handle,
-    roleLabel,
-    originAllowlist: [origin],
-    authKind,
-    headerName: headerName ?? (authKind === 'bearer' ? 'Authorization' : authKind === 'header' ? 'X-API-Key' : null),
-    secret,
-    canaryMarkers: [],
-    session: { headerType: authKind, value: secret, adapterUsed: 'static' },
-  }
-}
-
-function makeGrant(origin: string, personas: ResolvedPersona[] = []): Grant {
-  return {
-    canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-    audit: () => undefined,
-    allowLocalLab: true,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map(personas.map(p => [p.handle, p])),
-    secrets: [],
-  }
-}
 
 function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'route' | 'status'>): ImpactStep {
   return {
@@ -141,285 +56,6 @@ function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
     ...overrides,
   }
 }
-
-// ============================================================================
-// 1. R3-H-5: End-to-end VerifyRpcServer + HostFactLog + proof-receipt CSRF guard
-// ============================================================================
-
-test('R3-H-5: bearer persona + worker-chosen cookie capability named after SameSite=None cookie is NOT pure cookie and NEVER confirms CSRF', async (t) => {
-  const runId = 'run-r3-h5-csrf-e2e'
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  const BEARER_SECRET = 'bearer_api_token_88442211'
-  const COOKIE_PERSONA_SECRET = 'sid=cookie_user_session_775533'
-  let profileEmail = 'old@acme.example'
-
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c as Buffer))
-    req.on('end', () => {
-      const rawBody = Buffer.concat(chunks).toString('utf8')
-      // Anonymous CDN / LB endpoint setting an unrelated SameSite=None cookie
-      if (url.pathname === '/api/cdn-ping') {
-        res.writeHead(200, {
-          'content-type': 'application/json',
-          'set-cookie': 'cdn_route=edge-42; Path=/; SameSite=None',
-        })
-        res.end(JSON.stringify({ ok: true, junkVal: 'sealed_junk_val_9911' }))
-        return
-      }
-      // Authenticated cookie persona endpoint setting its own sid SameSite=None cookie
-      if (url.pathname === '/api/cookie-profile') {
-        if (req.method === 'GET') {
-          res.writeHead(200, {
-            'content-type': 'application/json',
-            'set-cookie': `${COOKIE_PERSONA_SECRET}; Path=/; SameSite=None`,
-          })
-          res.end(JSON.stringify({ email: profileEmail }))
-          return
-        }
-        if (req.method === 'POST') {
-          const m = /email=([^&]+)/.exec(rawBody)
-          if (m?.[1]) profileEmail = decodeURIComponent(m[1])
-          res.writeHead(200, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ email: profileEmail }))
-          return
-        }
-      }
-      // Bearer API profile mutation endpoint (accepts form-encoded body for the attack test)
-      if (url.pathname === '/api/profile') {
-        if (req.method === 'GET') {
-          res.writeHead(200, {
-            'content-type': 'application/json',
-            'set-cookie': 'cdn_route=edge-42; Path=/; SameSite=None',
-          })
-          res.end(JSON.stringify({ email: profileEmail }))
-          return
-        }
-        if (req.method === 'POST') {
-          const m = /email=([^&]+)/.exec(rawBody)
-          if (m?.[1]) profileEmail = decodeURIComponent(m[1])
-          res.writeHead(200, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ email: profileEmail }))
-          return
-        }
-      }
-      res.writeHead(404)
-      res.end('not found')
-    })
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => target.close(() => r())))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const grant = makeGrant(origin, [
-    makePersona('alice_bearer', 'member (acme)', BEARER_SECRET, origin, 'bearer', 'Authorization'),
-    makePersona('bob_cookie', 'member (acme)', COOKIE_PERSONA_SECRET, origin, 'cookie', null),
-  ])
-  const rpc = new VerifyRpcServer({ broker: new RequestBroker(), grant, runId, assignmentId: 'a-h5', targetOrigins: [origin] })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  // 1) Seed SameSite=None cdn_route cookie into the jar and emit a value the worker seals
-  const ping = await rpcCall(rpc, 'http.send', { path: '/api/cdn-ping', method: 'GET', persona: 'alice_bearer', session: 'jar-csrf', sessionGroupRole: 'probe' })
-  assert.equal(ping.ok, true)
-  const seal = await rpcCall(rpc, 'capability.seal', {
-    exchangeId: (ping.result as { exchangeId: string }).exchangeId,
-    hopReceiptId: '1',
-    slot: 'junk_ck',
-    jsonPath: '$.junkVal',
-  })
-  assert.equal(seal.ok, true)
-  const capHandle = (seal.result as { handle: string }).handle
-
-  // 2) Attack Variant A: bearer persona + session-jar SameSite=None cookie (`cdn_route`) on form-encoded foreign-Origin write
-  const preA = await rpcCall(rpc, 'http.send', { path: '/api/profile', method: 'GET', persona: 'alice_bearer', session: 'jar-csrf', sessionGroupRole: 'control' })
-  const prbA = await rpcCall(rpc, 'http.send', {
-    path: '/api/profile',
-    method: 'POST',
-    persona: 'alice_bearer',
-    session: 'jar-csrf',
-    sessionGroupRole: 'probe',
-    headers: { origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'email=pwned-a@evil.example',
-  })
-  const postA = await rpcCall(rpc, 'http.send', { path: '/api/profile', method: 'GET', persona: 'alice_bearer', session: 'jar-csrf', sessionGroupRole: 'control' })
-  assert.equal(preA.ok && prbA.ok && postA.ok, true)
-  const preAId = (preA.result as { exchangeId: string }).exchangeId
-  const prbAId = (prbA.result as { exchangeId: string }).exchangeId
-  const postAId = (postA.result as { exchangeId: string }).exchangeId
-
-  // 3) Attack Variant B: bearer persona + worker-chosen cookie capability named `cdn_route` (matching the SameSite=None cookie!)
-  profileEmail = 'old-b@acme.example'
-  const preB = await rpcCall(rpc, 'http.send', { path: '/api/profile', method: 'GET', persona: 'alice_bearer', sessionGroupRole: 'control' })
-  const prbB = await rpcCall(rpc, 'http.send', {
-    path: '/api/profile',
-    method: 'POST',
-    persona: 'alice_bearer',
-    sessionGroupRole: 'probe',
-    headers: {
-      origin: 'https://evil.example',
-      'content-type': 'application/x-www-form-urlencoded',
-      Cookie: `cdn_route=${capHandle}`,
-    },
-    body: 'email=pwned-b@evil.example',
-  })
-  const postB = await rpcCall(rpc, 'http.send', { path: '/api/profile', method: 'GET', persona: 'alice_bearer', sessionGroupRole: 'control' })
-  assert.equal(preB.ok && prbB.ok && postB.ok, true)
-  const preBId = (preB.result as { exchangeId: string }).exchangeId
-  const prbBId = (prbB.result as { exchangeId: string }).exchangeId
-  const postBId = (postB.result as { exchangeId: string }).exchangeId
-
-  // 4) Verify through BOTH HostFactLog projections (`buildHostFactLog` and `fromTranscriptStore`)
-  const signed = rpc.buildHostSignedTranscript()
-  const logs = [
-    HostFactLog.fromTranscript(signed),
-    HostFactLog.fromTranscriptStore(rpc.transcript, { hostTranscript: signed }),
-  ]
-  for (const log of logs) {
-    // Variant A: mixed bearer + jar cookie -> NOT pure cookie, NOT sendable, CSRF NOT confirmed
-    const factA = log.getExchange(prbAId)!
-    assert.equal(factA.credentialPlacement?.mixed, true, 'bearer + session-jar cookie must be marked mixed=true')
-    assert.equal(factA.credentialPlacement?.personaAuthKind, 'bearer')
-    assert.equal(factA.ambientAuth, 'bearer')
-    assert.equal(factA.credentialPlacement?.authenticatingCookieName ?? null, null)
-    assert.equal(log.resolveSameSite(prbAId), null)
-
-    const builtA = buildAgentScriptReceipt({
-      origin,
-      title: 'Forged CSRF on bearer + jar cookie',
-      exchanges: [],
-      factLog: log,
-      claims: [{ kind: 'impact', impactClass: 'csrf', vulnClass: 'csrf', beforeExchangeId: preAId, probeExchangeId: prbAId, afterExchangeId: postAId }],
-    })!
-    const entryA = builtA.transcript.entries!.find(e => e.exchangeId === prbAId)!
-    assert.equal(isCrossSiteSendableCsrfRequest(entryA.step, origin, entryA).sendable, false)
-    assert.equal(verifyReceipt(builtA.receipt, builtA.transcript).confirmed, false, 'bearer + jar SameSite=None cookie MUST NOT confirm CSRF')
-
-    // Variant B: worker-chosen cookie capability named after SameSite=None cdn_route -> NOT bound, NOT sendable, CSRF NOT confirmed
-    const factB = log.getExchange(prbBId)!
-    assert.equal(factB.credentialPlacement?.authenticatingCookieName ?? null, null, 'worker-chosen capability cookie name must NEVER bind authenticatingCookieName')
-    assert.deepEqual(factB.credentialPlacement?.vaultCookieNames ?? [], [])
-    assert.notEqual(log.resolveSameSite(prbBId), 'None', 'worker-chosen capability cookie must NEVER inherit SameSite=None from cdn_route')
-
-    const builtB = buildAgentScriptReceipt({
-      origin,
-      title: 'Forged CSRF via worker-chosen cookie capability',
-      exchanges: [],
-      factLog: log,
-      claims: [{ kind: 'impact', impactClass: 'csrf', vulnClass: 'csrf', beforeExchangeId: preBId, probeExchangeId: prbBId, afterExchangeId: postBId }],
-    })!
-    const entryB = builtB.transcript.entries!.find(e => e.exchangeId === prbBId)!
-    assert.equal(isCrossSiteSendableCsrfRequest(entryB.step, origin, entryB).sendable, false)
-    assert.equal(verifyReceipt(builtB.receipt, builtB.transcript).confirmed, false, 'worker-chosen capability cookie MUST NOT confirm CSRF')
-  }
-
-  // 5) Direct wire-provenance check (the exact R3-H-5 audit repro where `Cookie` previously disabled `useWireFallback`)
-  const wireWithAuth: WireCredentialProvenance = {
-    authenticated: true,
-    source: 'persona_vault',
-    sources: ['persona_vault'],
-    personaHandle: 'alice_bearer',
-    session: null,
-    headerNames: ['authorization', 'cookie'],
-    cookieNames: ['cdn_route'],
-    vaultCookieNames: [],
-    jarCookieNames: [],
-    vaultHeaderNames: ['authorization'],
-    callerAuthHeaderNames: [],
-    authMutated: false,
-  }
-  const derived = deriveCredentialPlacement({ Cookie: 'cdn_route=[injected]' }, undefined, wireWithAuth)
-  assert.equal(derived.mixed, true, 'wire provenance with authorization + Cookie MUST set mixed=true (never disabled by Cookie)')
-  assert.notEqual(derived.personaAuthKind, 'cookie')
-  assert.equal(derived.authenticatingCookieName ?? null, null)
-  assert.notEqual(deriveAmbientAuthFromHeaders({ Cookie: 'cdn_route=[injected]' }, undefined, derived), 'cookie')
-  assert.equal(
-    isCrossSiteSendableCsrfRequest(
-      mkStep({
-        id: 'x',
-        arm: 'probe',
-        method: 'POST',
-        route: '/api/profile',
-        status: 200,
-        actor: { handle: 'alice_bearer', role: 'member', tenant: 'acme', auth: 'cookie', sameSite: 'None' },
-        requestHeaders: { Cookie: 'cdn_route=[injected]', origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' },
-      }),
-      origin,
-      {
-        exchangeId: 'x',
-        step: mkStep({ id: 'x', arm: 'probe', method: 'POST', route: '/api/profile', status: 200 }),
-        wireCredentialProvenance: wireWithAuth,
-      },
-    ).sendable,
-    false,
-    'isCrossSiteSendableCsrfRequest must reject when wireCredentialProvenance carries authorization',
-  )
-
-  // 6) Positive control: genuine pure-cookie persona (`bob_cookie`) stamps pure-cookie placement (`sid`),
-  //    and with host-observed bound SameSite=None on `sid` confirms CSRF.
-  profileEmail = 'old-cookie@acme.example'
-  const preC = await rpcCall(rpc, 'http.send', { path: '/api/cookie-profile', method: 'GET', persona: 'bob_cookie', sessionGroupRole: 'control' })
-  const prbC = await rpcCall(rpc, 'http.send', {
-    path: '/api/cookie-profile',
-    method: 'POST',
-    persona: 'bob_cookie',
-    sessionGroupRole: 'probe',
-    headers: { origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'email=pwned-cookie@evil.example',
-  })
-  const postC = await rpcCall(rpc, 'http.send', { path: '/api/cookie-profile', method: 'GET', persona: 'bob_cookie', sessionGroupRole: 'control' })
-  assert.equal(preC.ok && prbC.ok && postC.ok, true)
-  const logC = rpc.buildHostFactLog()
-  const preCId = (preC.result as { exchangeId: string }).exchangeId
-  const prbCId = (prbC.result as { exchangeId: string }).exchangeId
-  const postCId = (postC.result as { exchangeId: string }).exchangeId
-  assert.equal(logC.getExchange(prbCId)?.credentialPlacement?.mixed, false)
-  assert.equal(logC.getExchange(prbCId)?.credentialPlacement?.personaAuthKind, 'cookie')
-  assert.equal(logC.getExchange(prbCId)?.credentialPlacement?.authenticatingCookieName, 'sid')
-  assert.equal(logC.getExchange(prbCId)?.ambientAuth, 'cookie')
-  // With broker-redacted Set-Cookie on responseHeaders, unknown SameSite fails closed to Lax:
-  assert.equal(logC.resolveSameSite(prbCId), 'Lax')
-
-  // With host-observed Set-Cookie for bob_cookie's own bound `sid` cookie (SameSite=None), CSRF confirms:
-  const boundCsrfLog = new HostFactLog()
-  const prbCFact = logC.getExchange(prbCId)!
-  const preCFact = logC.getExchange(preCId)!
-  const postCFact = logC.getExchange(postCId)!
-  boundCsrfLog.recordExchange({
-    seq: 1, exchangeId: 'c-pre', method: 'GET', origin, pathAndQuery: '/api/cookie-profile', status: 200,
-    actor: preCFact.actor, actorRoleLabel: preCFact.actorRoleLabel,
-    credentialPlacement: preCFact.credentialPlacement, wireCredentialProvenance: preCFact.wireCredentialProvenance,
-    responseHeaders: { 'set-cookie': 'sid=cookie_user_session_775533; Path=/; SameSite=None' },
-    rawResponseBody: preCFact.rawResponseBody,
-  })
-  boundCsrfLog.recordExchange({
-    seq: 2, exchangeId: 'c-prb', method: 'POST', origin, pathAndQuery: '/api/cookie-profile', status: 200,
-    actor: prbCFact.actor, actorRoleLabel: prbCFact.actorRoleLabel,
-    requestHeaders: prbCFact.requestHeaders, rawRequestBody: prbCFact.rawRequestBody,
-    credentialPlacement: prbCFact.credentialPlacement, wireCredentialProvenance: prbCFact.wireCredentialProvenance,
-    rawResponseBody: prbCFact.rawResponseBody,
-  })
-  boundCsrfLog.recordExchange({
-    seq: 3, exchangeId: 'c-post', method: 'GET', origin, pathAndQuery: '/api/cookie-profile', status: 200,
-    actor: postCFact.actor, actorRoleLabel: postCFact.actorRoleLabel,
-    credentialPlacement: postCFact.credentialPlacement, wireCredentialProvenance: postCFact.wireCredentialProvenance,
-    rawResponseBody: postCFact.rawResponseBody,
-  })
-  assert.equal(boundCsrfLog.resolveSameSite('c-prb'), 'None')
-  const builtC = buildAgentScriptReceipt({
-    origin,
-    title: 'Genuine pure-cookie SameSite=None CSRF',
-    exchanges: [],
-    factLog: boundCsrfLog,
-    claims: [{ kind: 'impact', impactClass: 'csrf', vulnClass: 'csrf', beforeExchangeId: 'c-pre', probeExchangeId: 'c-prb', afterExchangeId: 'c-post' }],
-  })!
-  const entryC = builtC.transcript.entries!.find(e => e.exchangeId === 'c-prb')!
-  assert.equal(isCrossSiteSendableCsrfRequest(entryC.step, origin, entryC).sendable, true)
-  assert.equal(verifyReceipt(builtC.receipt, builtC.transcript).confirmed, true, 'pure-cookie SameSite=None form CSRF must still confirm')
-})
 
 // ============================================================================
 // 2. R3-H-5: Unbound SameSite=None on unrelated CDN / anonymous cookie rejected
@@ -520,7 +156,26 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
     response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
     body: '{}',
   })
-  assert.equal(sameSiteFromRecord(cookieRec), 'Lax', 'sameSiteFromRecord must bind to sid (Lax) and ignore leading cdn_lb SameSite=None')
+  // R3-05 custody binding: two wire cookies with no vault/jar custody are ambiguous -> no SameSite (never cdn_lb's None).
+  assert.equal(sameSiteFromRecord(cookieRec), null, 'custody-ambiguous cookie pair must never bind a SameSite by cookie name')
+  const loneRec = store.record({
+    op: 'http',
+    startedAt: 1020,
+    durationMs: 5,
+    request: {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: '/profile',
+      headers: { cookie: 'sid=real_sess_1' },
+      bodyBytes: 0,
+      bodySha256: 'a',
+      personaHandle: 'alice',
+      nonce: 'n1',
+    },
+    response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
+    body: '{}',
+  })
+  assert.equal(sameSiteFromRecord(loneRec), 'Lax', 'must bind to the lone sid (Lax) and ignore leading cdn_lb SameSite=None')
 })
 
 // ============================================================================
@@ -694,183 +349,6 @@ test('R3-C-4: integer-coercion boolean triangle fails closed in statusDifferenti
 })
 
 // ============================================================================
-// 5. H-14: wireCredentialProvenance + session-jar identity actively enforced in auth_bypass
-// ============================================================================
-
-test('H-14: VerifyRpcServer -> HostFactLog preserves session-jar identity and proof-receipt auth_bypass actively enforces wireCredentialProvenance', async (t) => {
-  const runId = 'run-r3-h14-auth-bypass'
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/api/login') {
-      res.writeHead(200, {
-        'content-type': 'application/json',
-        'set-cookie': 'app_sid=real_logged_in_session_5544; Path=/; HttpOnly',
-      })
-      res.end(JSON.stringify({ ok: true, user: 'alice' }))
-      return
-    }
-    if (url.pathname === '/api/admin/vault') {
-      const cookie = String(req.headers.cookie ?? '')
-      if (cookie.includes('app_sid=real_logged_in_session_5544')) {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ accountId: 'acct-99', email: 'admin@acme.example', apiPlan: 'enterprise' }))
-        return
-      }
-      res.writeHead(401, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: 'unauthorized' }))
-      return
-    }
-    res.writeHead(404)
-    res.end('not found')
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => target.close(() => r())))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const rpc = new VerifyRpcServer({ broker: new RequestBroker(), grant: makeGrant(origin), runId, assignmentId: 'a-h14', targetOrigins: [origin] })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  // 1) Populate session jar via login
-  const login = await rpcCall(rpc, 'http.send', { path: '/api/login', method: 'POST', session: 'jar-auth-1', sessionGroupRole: 'setup' })
-  assert.equal(login.ok, true)
-
-  // 2) Unauthenticated control -> 401
-  const ctl = await rpcCall(rpc, 'http.send', { path: '/api/admin/vault', method: 'GET', sessionGroupRole: 'control' })
-  assert.equal(ctl.ok, true)
-  const ctlId = (ctl.result as { exchangeId: string }).exchangeId
-
-  // 3) Probe carries the logged-in session jar (`jar-auth-1`) + a decoy bypass header (`X-Forwarded-For: 127.0.0.1`).
-  //    Because RequestBroker injects the jar cookie on the wire, requestMeta.headers has NO Cookie header!
-  const prb = await rpcCall(rpc, 'http.send', {
-    path: '/api/admin/vault',
-    method: 'GET',
-    session: 'jar-auth-1',
-    sessionGroupRole: 'probe',
-    headers: { 'X-Forwarded-For': '127.0.0.1' },
-  })
-  assert.equal(prb.ok, true)
-  const prbId = (prb.result as { exchangeId: string }).exchangeId
-
-  // 4) Both HostFactLog projections preserve sessionId AND wireCredentialProvenance!
-  const signed = rpc.buildHostSignedTranscript()
-  const logs = [
-    HostFactLog.fromTranscript(signed),
-    HostFactLog.fromTranscriptStore(rpc.transcript, { hostTranscript: signed }),
-  ]
-  for (const log of logs) {
-    const prbFact = log.getExchange(prbId)!
-    assert.equal(prbFact.sessionId, 'jar-auth-1', 'verify-path HostFactLog fact must preserve session-jar identity from wireCredentialProvenance')
-    assert.equal(prbFact.wireCredentialProvenance?.session, 'jar-auth-1')
-    assert.ok(prbFact.wireCredentialProvenance?.sources.includes('session_jar'))
-    assert.ok(prbFact.wireCredentialProvenance?.jarCookieNames.includes('app_sid'))
-
-    const receipt = buildProofReceipt({
-      vulnClass: 'auth_bypass',
-      target: { origin, method: 'GET', pathAndQuery: '/api/admin/vault' },
-      exchangeIds: [ctlId, prbId],
-      claimedDelta: 'Attempted auth_bypass forgery using logged-in session jar + decoy X-Forwarded-For.',
-    })
-    const transcript = log.toReceiptTranscript()
-    const verdict = verifyReceipt(receipt, transcript)
-    assert.equal(verdict.confirmed, false, 'session-jar authenticated probe with decoy header MUST NOT confirm auth_bypass')
-
-    // 5) Prove wireCredentialProvenance ITSELF is actively enforced (even if sessionId & Cookie header are absent!)
-    const strippedTranscript = {
-      ...transcript,
-      entries: transcript.entries!.map(e => ({
-        ...e,
-        sessionId: undefined,
-        step: {
-          ...e.step,
-          actor: { ...e.step.actor, handle: null, auth: 'unknown' as const },
-          requestHeaders: (e.exchangeId === prbId ? { 'x-forwarded-for': '127.0.0.1' } : {}) as Record<string, string>,
-        },
-      })),
-    }
-    const wireOnlyVerdict = verifyReceipt(receipt, strippedTranscript)
-    assert.equal(wireOnlyVerdict.confirmed, false, 'signed wireCredentialProvenance alone MUST block session_jar auth_bypass forgery')
-    assert.match(wireOnlyVerdict.reason, /wire credential provenance|session-jar|session jar/i)
-  }
-
-  // 6) Unit check: persona_vault wire provenance on probe (lacking on control) is rejected even without actor.handle
-  const vaultBypassReceipt = buildProofReceipt({
-    vulnClass: 'auth_bypass',
-    target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/admin/vault' },
-    exchangeIds: ['vc', 'vp'],
-    claimedDelta: 'Attempted auth_bypass via persona_vault wire provenance.',
-  })
-  const vaultVerdict = verifyReceipt(vaultBypassReceipt, {
-    entries: [
-      {
-        exchangeId: 'vc',
-        origin: ORIGIN,
-        wireCredentialProvenance: {
-          authenticated: false, source: 'none', sources: [], personaHandle: null, session: null,
-          headerNames: [], cookieNames: [], vaultCookieNames: [], jarCookieNames: [], vaultHeaderNames: [], callerAuthHeaderNames: [], authMutated: false,
-        },
-        step: mkStep({ id: 'vc', arm: 'control', method: 'GET', route: '/api/admin/vault', status: 401, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null }, body: '{"error":"unauthorized"}' }),
-      },
-      {
-        exchangeId: 'vp',
-        origin: ORIGIN,
-        wireCredentialProvenance: {
-          authenticated: true, source: 'persona_vault', sources: ['persona_vault'], personaHandle: 'alice', session: null,
-          headerNames: ['authorization'], cookieNames: [], vaultCookieNames: [], jarCookieNames: [], vaultHeaderNames: ['authorization'], callerAuthHeaderNames: [], authMutated: false,
-        },
-        step: mkStep({
-          id: 'vp', arm: 'probe', method: 'GET', route: '/api/admin/vault', status: 200,
-          actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          requestHeaders: { 'x-forwarded-for': '127.0.0.1' },
-          body: '{"accountId":"acct-99","email":"admin@acme.example"}',
-        }),
-      },
-    ],
-  })
-  assert.equal(vaultVerdict.confirmed, false, 'persona_vault wire provenance on probe must reject auth_bypass')
-  assert.match(vaultVerdict.reason, /wire credential provenance|persona-vault/i)
-
-  // 7) Positive control: genuine caller_self_minted forged JWT auth_bypass still confirms!
-  const genuineReceipt = buildProofReceipt({
-    vulnClass: 'auth_bypass',
-    target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/admin/vault' },
-    exchangeIds: ['gc', 'gp'],
-    claimedDelta: 'Genuine forged alg:none JWT bypassed 401 gate.',
-  })
-  const genuineVerdict = verifyReceipt(genuineReceipt, {
-    entries: [
-      {
-        exchangeId: 'gc',
-        origin: ORIGIN,
-        wireCredentialProvenance: {
-          authenticated: false, source: 'none', sources: [], personaHandle: null, session: null,
-          headerNames: [], cookieNames: [], vaultCookieNames: [], jarCookieNames: [], vaultHeaderNames: [], callerAuthHeaderNames: [], authMutated: false,
-        },
-        step: mkStep({ id: 'gc', arm: 'control', method: 'GET', route: '/api/admin/vault', status: 401, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null }, body: '{"error":"unauthorized"}' }),
-      },
-      {
-        exchangeId: 'gp',
-        origin: ORIGIN,
-        wireCredentialProvenance: {
-          authenticated: true, source: 'caller_self_minted', sources: ['caller_self_minted'], personaHandle: null, session: null,
-          headerNames: ['authorization'], cookieNames: [], vaultCookieNames: [], jarCookieNames: [], vaultHeaderNames: [], callerAuthHeaderNames: ['authorization'], authMutated: false,
-        },
-        step: mkStep({
-          id: 'gp', arm: 'probe', method: 'GET', route: '/api/admin/vault', status: 200,
-          actor: { handle: null, role: null, tenant: null, auth: 'bearer', sameSite: null },
-          requestHeaders: { authorization: 'Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJhZG1pbiJ9.' },
-          body: '{"accountId":"acct-99","email":"admin@acme.example"}',
-        }),
-      },
-    ],
-  })
-  assert.equal(genuineVerdict.confirmed, true, 'genuine caller_self_minted forged JWT auth_bypass must confirm')
-})
-
-// ============================================================================
 // 6. Cut C5j: Object.hasOwn prototype guards, duplicate/non-string headers, crypto-forgery parity
 // ============================================================================
 
@@ -1013,4 +491,90 @@ test('Cut C5j: Object.hasOwn guards prototype keys, duplicate/non-string headers
     body: '{"ok":true}',
   })
   assert.equal(deriveRecordAuthMeta(wsProbeRec, [wsSeedRec, wsProbeRec]).sameSite, null)
+})
+
+// ============================================================================
+// BL-Final-A W0B (R3-05): custody-bound auth cookie, no bare-handle role, shared credential headers,
+// exact carrier inverse
+// ============================================================================
+
+const vaultWire = (vaultCookieNames: string[]): WireCredentialProvenance => ({
+  authenticated: true,
+  source: 'persona_vault',
+  sources: ['persona_vault'],
+  personaHandle: 'p1',
+  session: null,
+  headerNames: ['cookie'],
+  cookieNames: vaultCookieNames,
+  vaultCookieNames,
+  jarCookieNames: [],
+  vaultHeaderNames: [],
+  callerAuthHeaderNames: [],
+  authMutated: false,
+})
+
+test('W0B: authenticating cookie binds by vault custody, never by cookie-name spelling', () => {
+  const lone = deriveCredentialPlacement({ cookie: 'session=1; zq9=opaque' }, undefined, vaultWire(['zq9']))
+  assert.equal(lone.authenticatingCookieName, 'zq9', 'the lone vault cookie binds even beside a session-named wire cookie')
+  const pair = deriveCredentialPlacement({ cookie: 'sid=a; zq9=b' }, undefined, vaultWire(['sid', 'zq9']))
+  assert.equal(pair.authenticatingCookieName, null, 'two custody cookies are ambiguous and fail closed')
+  const legacy = deriveCredentialPlacement({ cookie: 'theme=dark; sid=abc' })
+  assert.equal(legacy.authenticatingCookieName, null, 'unbound wire cookies never bind by name')
+
+  // Explicit null binding never falls back to a jar-name guess for the recorded SameSite.
+  const log = new HostFactLog()
+  const fact = log.recordExchange({
+    exchangeId: 'w0b-ss', method: 'POST', origin: ORIGIN, pathAndQuery: '/api/p', status: 200, actor: 'p1',
+    requestHeaders: { cookie: 'sid=a' },
+    responseHeaders: { 'set-cookie': 'sid=a; Path=/; SameSite=None' },
+    credentialPlacement: { personaAuthKind: 'cookie', mixed: false, authenticatingCookieName: null, jarCookieNames: ['sid'] },
+  })
+  assert.notEqual(fact.sameSite, 'None')
+})
+
+test('W0B: a bare persona handle never mints a role; explicit label syntax still parses', () => {
+  const log = new HostFactLog()
+  const bare = log.recordExchange({ exchangeId: 'w0b-bare', method: 'GET', origin: ORIGIN, pathAndQuery: '/', status: 200, actor: 'admin' })
+  assert.equal(bare.actorRole, null)
+  const labelled = log.recordExchange({
+    exchangeId: 'w0b-lbl', method: 'GET', origin: ORIGIN, pathAndQuery: '/', status: 200, actor: 'admin@acme',
+  })
+  assert.equal(labelled.actorRole, 'admin')
+  assert.equal(labelled.actorTenant, 'acme')
+})
+
+test('W0B: credential placement and ambient auth share the CREDENTIAL_HEADERS vocabulary', () => {
+  const p = deriveCredentialPlacement({ 'X-Access-Token': 't1' })
+  assert.equal(p.personaAuthKind, 'header')
+  assert.deepEqual(p.wireAuthHeaders, ['x-access-token'])
+  assert.equal(deriveAmbientAuthFromHeaders({ 'x-session-token': 't2' }), 'header')
+  assert.equal(deriveAmbientAuthFromHeaders({ 'x-request-id': 'r' }), 'unknown')
+})
+
+test('W0B: parseBodyFromCarrierText is the exact inverse of both carrier encodings', () => {
+  const log = new HostFactLog()
+  const body = '  Note: kept\n/leading-slash line\n\ntrailer  '
+  const headers = { 'content-type': 'text/plain', 'x-a': '1' }
+  const fact = log.recordExchange({
+    exchangeId: 'w0b-car', method: 'POST', origin: ORIGIN, pathAndQuery: '/api/n', status: 200,
+    requestHeaders: headers, rawRequestBody: body, rawResponseBody: '{"ok":true}',
+  })
+  assert.equal(parseBodyFromCarrierText(fact.carrierText, fact.requestHeaders, fact.rawResponseBody), body)
+  const rpcCarrier = ['/api/n', 'content-type: text/plain', 'x-a: 1', body].join('\n')
+  assert.equal(parseBodyFromCarrierText(rpcCarrier, headers, null), body)
+  assert.equal(parseBodyFromCarrierText(['/api/n', 'content-type: text/plain', 'x-a: 1', ''].join('\n'), headers), null)
+  // Header block that does not match the recorded headers, or response bytes in the body, fail closed.
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\n{"x-a":"2"}\n${body}`, headers), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n{"ok":true}`, null, '{"ok":true}'), null)
+  assert.equal(parseBodyFromCarrierText('POST /api/n\nreq=1', null, '{"ok":true}'), 'req=1')
+})
+
+test('W0B review: response bytes joined by any whitespace never become the parsed request body', () => {
+  const resp = '{"ok":true,"token":"oob-w0b-1"}'
+  // Legacy appended carrier with a trailing newline / indented response line still fails closed.
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n${resp}\n`, null, resp), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\nreq=1\n  ${resp}  `, null, `${resp}\n`), null)
+  assert.equal(parseBodyFromCarrierText(`POST /api/n\n${resp}\n\n`, null, resp), null)
+  // A request body that merely ends with the response text glued to other bytes is kept.
+  assert.equal(parseBodyFromCarrierText('POST /api/n\nid=1', null, '1'), 'id=1')
 })

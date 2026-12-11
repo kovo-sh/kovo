@@ -4,8 +4,8 @@
  *
  * Hydrates from:
  *   1. `Store.listResourceSamples(runId)` (`resource-harvest.ts`),
- *   2. captured browser `WireTemplateCatalog` exemplars, and
- *   3. live 200/201 HTTP responses (GraphQL, batched tRPC/SuperJSON, REST) at arbitrary nesting depth.
+ *   2. Plane-1 `CapturedWireVault` frames (`ingestCapturedFrame`; status-gated, the ONE wire feed), and
+ *   3. live 2xx HTTP responses (GraphQL, batched tRPC/SuperJSON, REST) at arbitrary nesting depth.
  *
  * Strict privacy invariant: never stores credentials, tokens, cookies, API keys, or secrets.
  */
@@ -26,7 +26,6 @@ import {
   type TenantHeaderSource,
 } from './persona-tenant-headers.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
-import type { WireExemplar } from './wire-template-catalog.ts'
 
 export type { ObservedTenantHeader, TenantHeaderSource }
 
@@ -440,43 +439,6 @@ export class PersonaObjectLedger {
         ...(isMut ? { sampleMutateTemplate: template } : { sampleReadTemplate: template }),
       }, secrets)
       if (inserted) added += 1
-    }
-    return added
-  }
-
-  /** Hydrate extracted entity IDs and observed tenant-context headers from captured browser `WireTemplateCatalog` exemplars. */
-  hydrateFromWireExemplars(
-    exemplars: readonly (WireExemplar & { readonly requestHeaders?: Readonly<Record<string, string>> })[],
-    secrets: readonly NamedSecret[] = [],
-  ): number {
-    let added = 0
-    for (const ex of exemplars) {
-      const ownerPersona = ex.personaLabel?.trim() || 'browser'
-      if (ex.requestHeaders) {
-        this.recordObservedTenantHeaders(ownerPersona, ex.requestHeaders, { secrets, source: 'wire_exemplar' })
-      }
-      if (ex.protocolHeaders && typeof ex.protocolHeaders === 'object') {
-        this.recordObservedTenantHeaders(ownerPersona, ex.protocolHeaders as Readonly<Record<string, unknown>>, { secrets, source: 'wire_exemplar' })
-      }
-      if (!ex.extractedEntityIds || ex.extractedEntityIds.length === 0) continue
-      const { tenant, role } = parsePersonaIdentity(ownerPersona, this.personaMeta)
-      const method = ex.method.toUpperCase()
-      const template = normalizeSampleTemplate(method, ex.path)
-      const isMut = MUTATING_METHODS.has(method)
-      for (const id of ex.extractedEntityIds) {
-        const inserted = this.record({
-          resourceId: id.resourceId,
-          entityKind: id.entityKind,
-          ownerPersona,
-          tenant,
-          role,
-          fieldName: id.fieldName,
-          mintSource: 'browser',
-          origin: ex.origin.toLowerCase(),
-          ...(isMut ? { sampleMutateTemplate: template } : { sampleReadTemplate: template }),
-        }, secrets)
-        if (inserted) added += 1
-      }
     }
     return added
   }

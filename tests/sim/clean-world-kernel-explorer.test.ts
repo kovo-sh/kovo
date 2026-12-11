@@ -147,7 +147,9 @@ const TRANSITIONS: Readonly<Record<string, (w: World, r: Rng) => void>> = {
     const token = w.current.get(who)!.access
     w.call(who, 'GET', path)
     w.call(null, 'GET', path)
+    w.call(who, 'GET', '/api/account/security') // witnessed revocation effect: same binding, other surface
     w.call(who, 'POST', '/api/auth/logout')
+    w.call(who, 'GET', '/api/account/security', { token })
     w.call(who, 'GET', path, { token })
   },
   refreshRotation: (w, r) => {

@@ -1,11 +1,11 @@
 /**
  * Remediation gates use native parsers and typed envelopes only: Gate-1 static checks never re-lex Rust / Ruby with a
- * hand-written delimiter table, the patch author's reply is decoded as strict JSON, the focused-file reader reports
+ * hand-written delimiter table and never false-green a language without a host-local parser, the patch author's reply is decoded as strict JSON, the focused-file reader reports
  * exactly the lines it returns, and every Gate-6 baseline caller (explicit included) passes the GET/HEAD +
  * grant-read-scope + credential-strip envelope.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -76,7 +76,7 @@ function fileDiff(file: string, before: string, after: string): string {
   ].join('\n')
 }
 
-test('valid Rust lifetimes and Ruby # comments pass Gate-1 static validation', async t => {
+test('valid Rust lifetimes and Ruby # comments never false-red the static AST and never false-green Gate 1', async t => {
   const repoRoot = tempDir(t, 'repo')
   mkdirSync(join(repoRoot, 'src'), { recursive: true })
   mkdirSync(join(repoRoot, 'app'), { recursive: true })
@@ -94,14 +94,80 @@ test('valid Rust lifetimes and Ruby # comments pass Gate-1 static validation', a
     fixAfter: '    xs.first().map(|s| s.as_str())',
     codeLocations: [{ repo: 'svc', file: 'src/lib.rs', startLine: 2, endLine: 2 }],
   })
-  assert.equal(res.applicable, true, res.error ?? '')
-  assert.equal(res.error, undefined)
-  assert.equal(res.syntaxCheck.kind, 'passed')
+  assert.equal(res.applicable, true)
   assert.deepEqual([...res.filesModified].sort(), ['app/items.rb', 'src/lib.rs'])
+  // No host-local Rust/Ruby parser and no repo build command: unverified, never `passed`.
+  assert.equal(res.syntaxCheck.kind, 'toolchain_unavailable')
+  const reason = res.syntaxCheck.kind === 'toolchain_unavailable' ? res.syntaxCheck.reason : ''
+  assert.match(reason, /rs:src\/lib\.rs/)
+  assert.match(reason, /rb:app\/items\.rb/)
+  assert.match(reason, /supply a repo build\/test command/)
+  assert.match(res.error ?? '', /refusing false-green pass/)
+  // The structural static check itself stays clean (no hand-written delimiter lexer false-red).
   assert.deepEqual(verifyStaticAstPostPatch(repoRoot, ['src/lib.rs', 'app/items.rb']), {
     ok: true,
     issues: [],
   })
+})
+
+test('Gate 1 fails closed for every language without a host-local parser when no build command is given', async t => {
+  for (const file of [
+    'src/index.php',
+    'src/Items.cs',
+    'src/items.c',
+    'src/Main.scala',
+    'Gemfile',
+  ]) {
+    const repoRoot = tempDir(t, 'unlisted')
+    mkdirSync(join(repoRoot, 'src'), { recursive: true })
+    writeFileSync(join(repoRoot, file), 'line one\nline two\n')
+    const res = await verifyPatchApplicability({
+      registryPolicy: 'offline_only',
+      repoRoot,
+      repo: 'svc',
+      diff: fileDiff(file, 'line one\nline two\n', 'line one\nline 2\n'),
+      fixBefore: 'line two',
+      fixAfter: 'line 2',
+      codeLocations: [{ repo: 'svc', file, startLine: 2, endLine: 2 }],
+    })
+    assert.equal(res.applicable, true, file)
+    assert.equal(res.syntaxCheck.kind, 'toolchain_unavailable', `${file} must never report passed`)
+    assert.match(res.error ?? '', /refusing false-green pass/, file)
+  }
+})
+
+test('Gate 1 stages the patched repo copy on the disk-backed Kovo scratch root, not os.tmpdir()', async t => {
+  const repoRoot = tempDir(t, 'stage-repo')
+  writeFileSync(join(repoRoot, 'cfg.json'), '{"a": 1}\n')
+  const params = {
+    registryPolicy: 'offline_only' as const,
+    repoRoot,
+    repo: 'svc',
+    diff: fileDiff('cfg.json', '{"a": 1}\n', '{"a": 2}\n'),
+    fixBefore: '{"a": 1}',
+    fixAfter: '{"a": 2}',
+    codeLocations: [{ repo: 'svc', file: 'cfg.json', startLine: 1, endLine: 1 }],
+  }
+  const prev = process.env.KOVO_TMPDIR
+  t.after(() => {
+    if (prev === undefined) delete process.env.KOVO_TMPDIR
+    else process.env.KOVO_TMPDIR = prev
+  })
+  const scratchRoot = join(tempDir(t, 'scratch'), 'kovo-tmp')
+  process.env.KOVO_TMPDIR = scratchRoot
+  const res = await verifyPatchApplicability(params)
+  assert.equal(res.syntaxCheck.kind, 'passed', res.error ?? '')
+  assert.equal(
+    existsSync(scratchRoot),
+    true,
+    'Gate 1 must resolve its staging root via KOVO_TMPDIR',
+  )
+  assert.deepEqual(readdirSync(scratchRoot), [], 'staged copy is removed after validation')
+
+  const blocker = join(tempDir(t, 'blocked'), 'not-a-dir')
+  writeFileSync(blocker, '')
+  process.env.KOVO_TMPDIR = join(blocker, 'sub')
+  await assert.rejects(() => verifyPatchApplicability(params), /Kovo scratch directory/)
 })
 
 test('static gate keeps native TS / JSON parsers and structural conflict-hunk detection', t => {

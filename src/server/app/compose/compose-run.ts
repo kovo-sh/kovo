@@ -1,8 +1,8 @@
 /**
  * Council 15 C15-2A per-run composition root.
  *
- * `composeRun(deps, run)` builds the ONE frozen, zero-optional `RunGraph` for a run: a single
- * `CredentialProvenanceStore`, a single `RunCanaryRegistry` bound to `run.id` (never detached), a single
+ * `composeRun(deps, run)` builds the ONE frozen, zero-optional `RunGraph` for a run:
+ * a single `RunCanaryRegistry` bound to `run.id` (never detached), a single
  * `OriginBudgetBreaker` (the run's one per-origin breaker), a single `PersonaObjectLedger`, the durable asset `FrontierStore`
  * descriptor, the run's ONE `FindingSink` slot + `ExchangeRecorder`, the run's ONE Plane-1 `CapturedWireVault`
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
@@ -12,7 +12,6 @@ import type { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import { CredentialProvenanceStore } from '../../core/auth/credential-provenance.ts'
 import { createRunScopePort, createSeamTrace } from '../../core/ports/run-graph.ts'
 import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
 import { getRunCanaryRegistry } from '../../engine/entity-factory.ts'
@@ -124,8 +123,6 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     trace.count('seam.canary.detached')
     throw new Error(`composeRun: canary registry for run ${runId} is detached.`)
   }
-  const credentialProvenance = new CredentialProvenanceStore()
-  trace.count('seam.credprov.instances')
   const { storage } = deps
   // Torn down with the run's catalog (`releaseV9RunWorldState` / the `v9-wire-template-catalog` run disposer).
   const capturedWireVault = resolveRunCapturedWireVault(runId)
@@ -148,7 +145,6 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     priorQuarantine: deps.priorQuarantine ?? (() => []),
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
     canaryRegistry,
-    credentialProvenance,
     originBudgetBreaker: new OriginBudgetBreaker(resolveHostTimeoutConfig(deps.hostTimeouts)),
     personaLedger: new PersonaObjectLedger(),
     frontierStore: { db: storage.client, runId },

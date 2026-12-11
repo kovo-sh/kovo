@@ -371,6 +371,9 @@ function wellFormedExchange(ex: unknown): ex is ComputeExprExchange {
  */
 const CALCULATOR_GRAMMAR_RE = /^(?:[\sA-Za-z0-9+\-*/%^().,=!]|\\[bfnrt/]|\\u[\dA-Fa-f]{4})*$/
 
+/** Stored-mode field edges: JSON string quote, form/query pair separator, key/value separator. */
+const FIELD_EDGES = ['"', '&', '=']
+
 const ARITHMETIC_LITERAL_RE = /^[\s0-9.,+\-*/%^()]*$/
 /** The control witnesses a text-rendering slot: a non-arithmetic literal is rendered verbatim, not evaluated. */
 const controlRendersLiteral = (ctl: ComputeExprControl): boolean =>
@@ -379,11 +382,17 @@ const controlRendersLiteral = (ctl: ComputeExprControl): boolean =>
 
 /**
  * Per plane and decode depth: the wrapper a challenge adds around its expression inside the control literal's slot
- * (bounded by the chars framing the literal in the control), so unrelated per-request noise never counts.
+ * (bounded by the chars framing the literal in the control), so unrelated per-request noise never counts. `stored`:
+ * every plane carrying the expression must wrap it inside its own field (`"` / `&` / `=` bounded), since the host
+ * renders the inert literal inside the same wrapper and sibling fields / decoy planes are never the evaluated value.
  */
-function addsCodeSyntax(c: ComputeExprChallenge, ctl: ComputeExprControl): boolean {
+function addsCodeSyntax(
+  c: Pick<ComputeExprChallenge, 'expr' | 'exchange'>,
+  ctl: ComputeExprControl,
+  stored = false,
+): boolean {
   const ctlPlanes = requestPlanes(ctl.exchange)
-  return requestPlanes(c.exchange).some((plane, i) => {
+  const wraps = (plane: string, i: number): boolean => {
     const ctlViews = echoViews(ctlPlanes[i] ?? '')
     const views = echoViews(plane)
     const pairs: [string, string][] = [
@@ -394,14 +403,23 @@ function addsCodeSyntax(c: ComputeExprChallenge, ctl: ComputeExprControl): boole
       const lat = ctlText.indexOf(ctl.literal)
       const at = chal.indexOf(c.expr)
       if (lat < 0 || at < 0) return false
+      const after = at + c.expr.length
+      if (stored) {
+        const ends = FIELD_EDGES.map(d => chal.indexOf(d, after)).filter(e => e >= 0)
+        const start = Math.max(...FIELD_EDGES.map(d => chal.lastIndexOf(d, at - 1))) + 1
+        return !CALCULATOR_GRAMMAR_RE.test(chal.slice(start, Math.min(chal.length, ...ends)))
+      }
       const open = ctlText[lat - 1]
       const close = ctlText[lat + ctl.literal.length]
       const start = open === undefined ? 0 : chal.lastIndexOf(open, at - 1) + 1
-      const end = close === undefined ? chal.length : chal.indexOf(close, at + c.expr.length)
+      const end = close === undefined ? chal.length : chal.indexOf(close, after)
       if ((open !== undefined && (at === 0 || start === 0)) || end < 0) return false
       return !CALCULATOR_GRAMMAR_RE.test(chal.slice(start, end))
     })
-  })
+  }
+  const planes = requestPlanes(c.exchange)
+  if (!stored) return planes.some(wraps)
+  return planes.every((p, i) => !echoViews(p).some(v => v.includes(c.expr)) || wraps(p, i))
 }
 
 /** Structural challenge check; returns a reject code or `null`. */
@@ -616,5 +634,12 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   if (solved.length === 0) return no('challenge_unsolved', A.evalExchange)
   if (solved.length === 1)
     return no('single_challenge_only', (solved[0] === A ? B : A).evalExchange)
+  // A stored formula/calculator cell evaluates bare arithmetic by design and renders an inert literal verbatim, so
+  // stored mode has no text-slot exemption: each store must wrap its expression in non-calculator syntax.
+  const ctlSlot: ComputeExprControl = { literal: C.literal, exchange: C.storeExchange }
+  const calc = [A, B].find(
+    c => !addsCodeSyntax({ expr: c.expr, exchange: c.storeExchange }, ctlSlot, true),
+  )
+  if (calc) return no('bare_arithmetic_expression', calc.storeExchange)
   return verdict('confirmed', B.evalExchange.exchangeId, vc)
 }

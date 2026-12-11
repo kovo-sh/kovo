@@ -3,8 +3,8 @@
  * W4-C1 — Tier-A kernel purity & I/O extraction (behavioral suite, no source-text reads).
  *
  *  1. `NonceLedger` is a pure synchronous kernel over an injected persistence port + clock.
- *  2. `SqliteNonceLedgerPersistence` (`storage/repos/nonces.ts`) keeps cited-only persistence,
- *     restart re-verification, `deleteRun`, and owner-wired per-run disposal.
+ *  2. The persistence port keeps cited-only persistence, restart re-verification, `deleteRun`,
+ *     and owner-wired per-run disposal.
  *  3. `evaluatePolicyJudge` performs zero I/O: requested repo slices without a loader fail closed;
  *     preloaded slices are integrity-checked before they can count as proof.
  *  4. `verify/policy-loader.ts` owns confinement, AST comment stripping, and repo-backed evaluation.
@@ -15,15 +15,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { sha256Hex, signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import {
-  NonceLedger,
-  type NonceLedgerPersistence,
-  type NonceStamp,
-  type PersistedNonceStampRecord,
-} from '../src/server/nonce-ledger.ts'
+import { NonceLedger, type NonceStamp } from '../src/server/nonce-ledger.ts'
 import {
   isObjectScopedRequest,
   resolvePersonaIdentity,
@@ -31,41 +25,17 @@ import {
 } from '../src/server/oracle-invariants.ts'
 import { evaluatePolicyJudge, type ConfinedRepoSlice, type PolicyJudgeLlmRequest } from '../src/server/policy-judge.ts'
 import { registerRunDisposer, runAllRunDisposers } from '../src/server/run-disposers.ts'
-import { SqliteNonceLedgerPersistence } from '../src/server/storage/repos/nonces.ts'
 import {
   assertConfinedRepoPath,
   loadConfinedRepoSlice,
   stripSourceCommentsAst,
   withConfinedPolicyJudgeRepoLoader,
 } from '../src/server/verify/policy-loader.ts'
+import { InMemoryNonceStore } from './helpers/in-memory-nonce-persistence.ts'
 
 const ORIGIN = 'https://app.example.test'
 
 /* ───────────────────────── 1. Pure NonceLedger over an in-memory port ───────────────────────── */
-
-/** Pure in-memory `NonceLedgerPersistence` that records every call (zero DB / filesystem I/O). */
-class InMemoryNonceStore implements NonceLedgerPersistence {
-  readonly keys = new Map<string, { keyHex: string; createdAtMs: number }>()
-  readonly stamps = new Map<string, PersistedNonceStampRecord>()
-  readonly calls: string[] = []
-  saveRunKeyIfAbsent(runId: string, keyHex: string, createdAtMs: number): void {
-    this.calls.push(`saveRunKeyIfAbsent:${runId}`)
-    if (!this.keys.has(runId)) this.keys.set(runId, { keyHex, createdAtMs })
-  }
-  loadRunKey(runId: string): string | null { return this.keys.get(runId)?.keyHex ?? null }
-  saveCitedStamp(record: PersistedNonceStampRecord): void {
-    this.calls.push(`saveCitedStamp:${record.stamp.stampId}`)
-    this.stamps.set(record.stamp.stampId, record)
-  }
-  loadCitedStamp(stampId: string): PersistedNonceStampRecord | null { return this.stamps.get(stampId) ?? null }
-  listCitedStampsForRun(runId: string): readonly PersistedNonceStampRecord[] {
-    return [...this.stamps.values()].filter(r => r.stamp.runId === runId)
-  }
-  deleteRun(runId: string): void {
-    this.keys.delete(runId)
-    for (const [id, r] of this.stamps) if (r.stamp.runId === runId) this.stamps.delete(id)
-  }
-}
 
 const probeBinding = { runId: 'run-pure', oracleId: 'timing' as const, armRole: 'probe', origin: ORIGIN, method: 'GET', route: '/api/report', param: 'q' }
 const probeExpected = { runId: 'run-pure', oracleId: 'timing' as const, armRole: 'probe', origin: ORIGIN, method: 'GET', route: '/api/report', param: 'q' }
@@ -130,48 +100,66 @@ test('W4-C1: NonceLedger default clock is deterministic and independent ledgers 
   assert.equal(a.verifyStamp(stampA, probeExpected), null, 'disposed run keys/stamps no longer verify')
 })
 
-/* ───────────────────────── 2. SQLite adapter in storage/repos/nonces.ts ───────────────────────── */
+test('W4-C1: NonceLedger in-memory ceiling evicts only uncited stamps; cited stamps stay verifiable', () => {
+  const CEILING = 4096 // MAX_IN_MEMORY_STAMPS_PER_RUN (module-private kernel ceiling)
+  const ledger = new NonceLedger()
+  const cited = ledger.mintStamp(probeBinding, { challengeId: 'cited' }, { stampId: 'cited' })
+  const child = ledger.bindStampToExchange(cited, 'ex-cited')
+  assert.ok(child)
+  assert.equal(ledger.citeStamp(cited), true)
+  assert.equal(ledger.citeStamp(child), true)
+  // Identical re-mint of the cited deterministic child must not downgrade it to evictable.
+  assert.equal(ledger.bindStampToExchange(cited, 'ex-cited')?.mac, child.mac)
+  const firstUncited = ledger.mintStamp(probeBinding, { challengeId: 'u-0' }, { stampId: 'u-0' })
+  for (let i = 1; i <= CEILING; i += 1) {
+    ledger.mintStamp(probeBinding, { challengeId: `u-${i}` }, { stampId: `u-${i}` })
+  }
+  assert.equal(ledger.inMemoryStampCount('run-pure'), CEILING, 'ceiling still bounds the run map')
+  assert.equal(ledger.verifyStamp(cited, probeExpected)?.stampId, 'cited', 'cited root survives eviction')
+  assert.equal(
+    ledger.verifyStamp(child, { ...probeExpected, exchangeId: 'ex-cited' })?.stampId,
+    'cited@ex-cited',
+    'cited child survives eviction',
+  )
+  assert.equal(ledger.verifyStamp(firstUncited, probeExpected), null, 'oldest uncited stamp is evicted')
+  const newest = ledger.mintStamp(probeBinding, { challengeId: 'newest' }, { stampId: 'newest' })
+  assert.equal(ledger.verifyStamp(newest, probeExpected)?.stampId, 'newest', 'fresh mint is never self-evicted')
+})
 
-test('W4-C1: SqliteNonceLedgerPersistence keeps cited-only persistence, restart re-verification, deleteRun, and owner-wired disposal', () => {
-  const db = new DatabaseSync(':memory:')
+/* ───────────────────────── 2. Persistence port: restart, deleteRun, owner-wired disposal ───────────────────────── */
+
+test('W4-C1: NonceLedger persistence port keeps cited-only persistence, restart re-verification, deleteRun, and owner-wired disposal', () => {
+  const persistence = new InMemoryNonceStore()
+  assert.equal(persistence.loadRunKey('run-port'), null)
+  assert.equal(persistence.loadCitedStamp('missing'), null)
+  assert.deepEqual(persistence.listCitedStampsForRun('run-port'), [])
+
+  const ledger = new NonceLedger({ persistence, now: () => 42 })
+  const unregister = registerRunDisposer('w4c1-test:nonce-ledger', runId => ledger.disposeRun(runId))
   try {
-    const tableCount = (): number => Number((db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name LIKE 'nonce_ledger_%'").get() as { n: number }).n)
-    const persistence = new SqliteNonceLedgerPersistence(db)
-    assert.equal(persistence.loadRunKey('run-sql'), null)
-    assert.equal(persistence.loadCitedStamp('missing'), null)
-    assert.deepEqual(persistence.listCitedStampsForRun('run-sql'), [])
-    assert.equal(tableCount(), 0, 'reads before any cited write never create tables (lazy DDL)')
+    const hot = ledger.mintStamp({ ...probeBinding, runId: 'run-port' }, { challengeId: 'hot' }, { stampId: 'hot' })
+    const cited = ledger.mintStamp({ ...probeBinding, runId: 'run-port' }, { challengeId: 'cited' }, { stampId: 'cited' })
+    assert.deepEqual(persistence.calls, [], 'hot-path mints never write the persistence port')
+    assert.equal(ledger.citeStamp(cited), true)
+    assert.deepEqual(persistence.listCitedStampsForRun('run-port').map(r => r.stamp.stampId), ['cited'], 'only cited stamps persist')
+    assert.equal(persistence.listCitedStampsForRun('run-port')[0]!.citedAtMs, 42)
 
-    const ledger = new NonceLedger({ persistence, now: () => 42 })
-    const unregister = registerRunDisposer('w4c1-test:nonce-ledger', runId => ledger.disposeRun(runId))
-    try {
-      const hot = ledger.mintStamp({ ...probeBinding, runId: 'run-sql' }, { challengeId: 'hot' }, { stampId: 'hot' })
-      const cited = ledger.mintStamp({ ...probeBinding, runId: 'run-sql' }, { challengeId: 'cited' }, { stampId: 'cited' })
-      assert.equal(tableCount(), 0, 'hot-path mints never write SQLite')
-      assert.equal(ledger.citeStamp(cited), true)
-      assert.equal(tableCount(), 2)
-      assert.deepEqual(persistence.listCitedStampsForRun('run-sql').map(r => r.stamp.stampId), ['cited'], 'only cited stamps persist')
-      assert.equal(persistence.listCitedStampsForRun('run-sql')[0]!.citedAtMs, 42)
+    const restarted = new NonceLedger({ persistence })
+    const expected = { ...probeExpected, runId: 'run-port' }
+    assert.equal(restarted.verifyStamp(cited, expected)?.stampId, 'cited', 'cited stamp re-verifies after restart')
+    assert.equal(restarted.verifyStamp(hot, expected), null, 'uncited hot-path stamp is gone after restart')
 
-      const restarted = new NonceLedger({ persistence: new SqliteNonceLedgerPersistence(db) })
-      const expected = { ...probeExpected, runId: 'run-sql' }
-      assert.equal(restarted.verifyStamp(cited, expected)?.stampId, 'cited', 'cited stamp re-verifies after restart')
-      assert.equal(restarted.verifyStamp(hot, expected), null, 'uncited hot-path stamp is gone after restart')
+    assert.equal(ledger.inMemoryStampCount('run-port'), 2)
+    const drained = runAllRunDisposers('run-port')
+    assert.equal(drained.errors.length, 0)
+    assert.equal(ledger.inMemoryStampCount('run-port'), 0, 'owner-registered disposer clears per-run memory')
 
-      assert.equal(ledger.inMemoryStampCount('run-sql'), 2)
-      const drained = runAllRunDisposers('run-sql')
-      assert.equal(drained.errors.length, 0)
-      assert.equal(ledger.inMemoryStampCount('run-sql'), 0, 'owner-registered disposer clears per-run memory')
-
-      persistence.deleteRun('run-sql')
-      assert.deepEqual(persistence.listCitedStampsForRun('run-sql'), [])
-      assert.equal(persistence.loadRunKey('run-sql'), null)
-      assert.equal(new NonceLedger({ persistence }).verifyStamp(cited, expected), null, 'deleted runs never re-verify')
-    } finally {
-      unregister()
-    }
+    persistence.deleteRun('run-port')
+    assert.deepEqual(persistence.listCitedStampsForRun('run-port'), [])
+    assert.equal(persistence.loadRunKey('run-port'), null)
+    assert.equal(new NonceLedger({ persistence }).verifyStamp(cited, expected), null, 'deleted runs never re-verify')
   } finally {
-    db.close()
+    unregister()
   }
 })
 

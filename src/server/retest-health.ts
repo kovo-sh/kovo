@@ -10,7 +10,8 @@
  *     `'probe_unhealthy'`, and `'baseline_unhealthy'` MUST ALWAYS map to `'inconclusive'`
  *     — NEVER `'dismissed'` or `'fixed'`.
  */
-import { decodeProtocolResponse, semanticHttpStatus, type ProtocolRequestInput, type ProtocolTransport } from './protocol/operation-ir.ts'
+import { semanticHttpStatus } from './protocol/investigator-status.ts'
+import { decodeProtocolResponse, type ProtocolRequestInput, type ProtocolTransport } from './protocol/operation-ir.ts'
 import type { ScriptProofExchange } from './proof-receipt.ts'
 import { resolveRetestClassBoundary } from './retest-class-boundary.ts'
 import {

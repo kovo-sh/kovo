@@ -3,9 +3,8 @@
  * 10-class non-authz positive + clean-twin loopback suite (`0` FP) for the C13 custody dispatcher.
  *
  * One hermetic 127.0.0.1 server exposes a VULNERABLE route family (`/v/...`) and a structurally identical
- * CLEAN-TWIN family (`/c/...`). Every class drives real HTTP exchanges through the live seams
- * (`prove.injection` / `prove.boolean_or_timing_diff`) or the `non-authz-dispatch.ts` request builders, and the
- * pure kernel oracles decide: vulnerable twins must confirm, clean twins must reject. The browser class uses a
+ * CLEAN-TWIN family (`/c/...`). Every class drives real HTTP exchanges through the
+ * `non-authz-dispatch.ts` request builders, and the pure kernel oracles decide: vulnerable twins must confirm, clean twins must reject. The browser class uses a
  * hermetic host-sink simulator (no Chromium): the "browser" fires the isolated sink binding only when the
  * response renders the sink-call element unescaped.
  */
@@ -14,12 +13,6 @@ import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import {
-  handleProveDifferential,
-  handleProveInjection,
-  type ProveHandlerHost,
-} from '../src/server/verify-prove-handlers.ts'
-import type { ProveHttpExchangeResult } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   dispatchNonAuthzCustody,
   timingDoseCustodyRequest,
@@ -289,49 +282,6 @@ async function send(
   }
 }
 
-/** Live `ProveHandlerHost` over the loopback recorder (the seams under test mint, stamp and decide). */
-function loopbackProveHost(): ProveHandlerHost {
-  return {
-    runId: RUN_ID,
-    get transcript() {
-      return transcript
-    },
-    defaultOrigin: ORIGIN,
-    canaryBroker: undefined,
-    scrubRecord: <T>(v: T): T => v,
-    runOob: async () => ({}),
-    runRace: async () => ({}),
-    async runHttpExchange(args, _nonce, stamps): Promise<ProveHttpExchangeResult> {
-      const s = await send(String(args.method ?? 'GET').toUpperCase(), String(args.path ?? '/'))
-      if (stamps?.hostExpressionChallenge || stamps?.hostBooleanPair) {
-        transcript.updateHostStamps(s.exchangeId, {
-          ...(stamps.hostExpressionChallenge
-            ? { hostExpressionChallenge: stamps.hostExpressionChallenge }
-            : {}),
-          ...(stamps.hostBooleanPair ? { hostBooleanPair: stamps.hostBooleanPair } : {}),
-        })
-      }
-      return {
-        exchangeId: s.exchangeId,
-        status: s.status,
-        method: s.method,
-        pathAndQuery: s.pathAndQuery,
-        headers: s.headers,
-        body: s.body,
-        bodyPreview: s.body.slice(0, 200),
-        bodyBytes: Buffer.byteLength(s.body),
-        bodySha256: '1'.repeat(64),
-        durationMs: s.durationMs,
-        personaHandle: null,
-      }
-    },
-  }
-}
-
-const verdictOf = (
-  r: unknown,
-): { ok: boolean; kernelCustody: NonAuthzCustodyOutcome | undefined } =>
-  r as { ok: boolean; kernelCustody: NonAuthzCustodyOutcome | undefined }
 const protocolArm = (s: Sent, extra: Record<string, unknown> = {}) => ({
   exchangeId: s.exchangeId,
   seq: s.seq,
@@ -364,57 +314,7 @@ const expectTwin = (
   assert.equal(o.confirmed, fam === 'v', `${label}/${fam}: ${o.family}:${o.reasonCode}`)
 }
 
-describe('non-authz 10-class twins: compute / query / timing / oob / browser (@kernel)', () => {
-  for (const [label, family, probe, control] of [
-    ['ssti', 'ssti', 'render?tpl={{expr}}', 'render?tpl=guest'],
-    ['cmdi', 'cmdi', 'ping?host=localhost;{{expr}}', 'ping?host=localhost'],
-  ] as const) {
-    it(`${label}: prove.injection -> compute_expr confirms only the evaluating twin`, async () => {
-      for (const fam of FAMILIES) {
-        const res = verdictOf(
-          await handleProveInjection(
-            loopbackProveHost(),
-            {
-              expressionFamily: family,
-              control: { path: `/${fam}/${control}` },
-              probe: { path: `/${fam}/${probe}` },
-            },
-            'n',
-          ),
-        )
-        expectTwin(fam, res.kernelCustody, label)
-        assert.equal(res.ok, fam === 'v')
-      }
-    })
-  }
-
-  it('sqli_boolean: prove.boolean_or_timing_diff -> query_differential gates the host-minted pair', async () => {
-    for (const fam of FAMILIES) {
-      const res = verdictOf(
-        await handleProveDifferential(
-          loopbackProveHost(),
-          {
-            mode: 'boolean',
-            booleanBase: '1',
-            // Explicit style: both twins run fresh host rounds so the kernel adjudicates each (no style-probe splice).
-            booleanStyle: 'numeric',
-            rounds: 2,
-            baseline: { path: `/${fam}/items?id={{boolBase}}` },
-            control: { path: `/${fam}/items?id={{boolTrue}}` },
-            variant: { path: `/${fam}/items?id={{boolFalse}}` },
-          },
-          'n',
-        ),
-      )
-      expectTwin(fam, res.kernelCustody, 'sqli_boolean')
-      assert.equal(
-        res.ok,
-        fam === 'v',
-        JSON.stringify((res as { missingEvidence?: unknown }).missingEvidence),
-      )
-    }
-  })
-
+describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
   it('blind_time_sqli: interleaved multi-dose trials -> timing_dose confirms only the sleeping twin', async () => {
     const doses = [0, 0.05, 0.1]
     const order = [0, 1, 2, 2, 0, 1, 1, 2, 0, 0, 2, 1, 2, 1, 0, 1, 0, 2]

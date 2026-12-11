@@ -2,9 +2,6 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { cn } from '../../lib/cn.ts'
 
 export const DropdownMenu = MenuPrimitive.Root
-export const DropdownMenuGroup = MenuPrimitive.Group
-export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup
-export const DropdownMenuSubmenu = MenuPrimitive.SubmenuRoot
 
 export function DropdownMenuTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" className={className} {...props} />
@@ -57,34 +54,6 @@ export function DropdownMenuItem({ variant = 'default', className, ...props }: M
   )
 }
 
-export function DropdownMenuLabel({ className, ...props }: MenuPrimitive.GroupLabel.Props) {
-  return (
-    <MenuPrimitive.GroupLabel
-      data-slot="dropdown-menu-label"
-      className={cn('px-2 pb-[3px] pt-[5px] text-[11px] font-medium text-fg-subtle', className)}
-      {...props}
-    />
-  )
-}
-
 export function DropdownMenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
   return <MenuPrimitive.Separator data-slot="dropdown-menu-separator" className={cn('my-1 h-px bg-line', className)} {...props} />
-}
-
-export function DropdownMenuRadioItem({ children, className, ...props }: MenuPrimitive.RadioItem.Props) {
-  return (
-    <MenuPrimitive.RadioItem
-      data-slot="dropdown-menu-radio-item"
-      className={cn(
-        'flex cursor-pointer select-none items-center justify-between gap-4 rounded-control px-[9px] py-1.5 font-sans text-[12.5px] text-fg outline-none',
-        'data-[highlighted]:bg-hover data-[disabled]:cursor-default data-[disabled]:opacity-50',
-        className,
-      )}
-      closeOnClick
-      {...props}
-    >
-      {children}
-      <MenuPrimitive.RadioItemIndicator data-slot="dropdown-menu-radio-item-indicator" aria-hidden="true">✓</MenuPrimitive.RadioItemIndicator>
-    </MenuPrimitive.RadioItem>
-  )
 }

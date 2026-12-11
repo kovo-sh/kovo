@@ -7,7 +7,6 @@
  *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch), and vault
  *   domain cookies (leading `.` stripped) re-dotted only for strict subdomains of the cookie domain.
  */
-import { createHash } from 'node:crypto'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { BrowserSeedCookie, BrowserSessionBundle } from './scoped-browser.ts'
 
@@ -80,24 +79,6 @@ export function filterCookiesForOrigin(
     }
     return targetHost === rawDomain
   })
-}
-
-/** Stable, non-secret fingerprint of a storage seed script (`none` when there is nothing to seed). */
-export function storageSeedFingerprint(seedScript: string | null): string {
-  if (!seedScript) return 'none'
-  return createHash('sha256').update(seedScript).digest('hex').slice(0, 16)
-}
-
-/**
- * Pooled-context key `<baseKey>::seed:<fingerprint>:auth:<authEpoch>` plus the storage seed script baked into that
- * context. The persona's auth epoch (custody heal generation) sits after `::seed:`, so a rotation yields a fresh key
- * and `retireStaleSeedRuntimes` retires every context (cookies + storage) minted under the superseded epoch.
- */
-export function seededPoolKey(
-  baseKey: string, bundle: BrowserSessionBundle | null, origin: string, authEpoch: number,
-): { key: string; storageSeed: string | null } {
-  const storageSeed = seedStorageInitScript(bundle, origin)
-  return { key: `${baseKey}::seed:${storageSeedFingerprint(storageSeed)}:auth:${authEpoch}`, storageSeed }
 }
 
 /**

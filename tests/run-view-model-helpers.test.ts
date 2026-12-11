@@ -200,7 +200,7 @@ describe('[U4] one run vocabulary: mode × lifecycle × phase', () => {
   it('collapses every run status onto six lifecycles with label, tone and icon', () => {
     const expected: Record<string, string> = {
       running: 'running', waiting: 'awaiting_approval', paused: 'paused', budget_paused: 'paused',
-      complete: 'complete', failed: 'failed', stopped: 'stopped', queued: 'paused', completed: 'complete', canceled: 'stopped',
+      complete: 'complete', failed: 'failed', stopped: 'stopped', queued: 'awaiting_approval', completed: 'complete', canceled: 'stopped',
     }
     for (const [status, lc] of Object.entries(expected)) assert.equal(runLifecycleOf(status), lc, status)
     assert.deepEqual(RUN_LIFECYCLES.map(lc => runLifecycleMeta[lc].label), ['Running', 'Paused', 'Awaiting approval', 'Complete', 'Failed', 'Stopped'])

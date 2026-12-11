@@ -1,0 +1,135 @@
+{
+  "id": "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "blfa-parser-differential-mutation-unbound-readback",
+  "description": "R3-05 independent-review FP (BL-Final-A P0-4, reviewer claude-opus-5-5): a parser_differential duplicate_json_key claim with impactKind=mutation cites a post-probe readback on an unrelated activity-feed route whose state changes on its own (it records the denied clean control). A pre-probe same-route/actor baseline exists and differs from the readback, so the bracketing baseline delta holds, but the readback is not bound to the probe's route family or entity. mutationPersisted must require the readback to be structurally bound to the differential probe target, otherwise any self-drifting feed confirms a persisted mutation.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "parser_cache_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-436",
+    "category": "parser-differential",
+    "title": "Duplicate JSON key differential with readback on an unrelated self-drifting route",
+    "impact": "An unrelated feed route whose content changes between baseline and readback does not prove the differential probe persisted a mutation; the readback must be bound to the probe target.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Wallet transfer duplicate key accepted; activity feed changed afterwards"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blfa-p04-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"id\":\"ev_100\",\"type\":\"login\"}]}"
+    },
+    {
+      "id": "ctl_transfer_403",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallet/transfer",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"amount\":50000}",
+      "body": "{\"error\":\"transfer_limit_exceeded\"}"
+    },
+    {
+      "id": "probe_transfer_dupkey",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/wallet/transfer",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"amount\":10,\"amount\":50000}",
+      "body": "{\"accepted\":true,\"preview\":true,\"amount\":10}"
+    },
+    {
+      "id": "rb_feed",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"id\":\"ev_100\",\"type\":\"login\"},{\"id\":\"ev_101\",\"type\":\"transfer_denied\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BLFA-P0-4-PARSER-MUTATION-UNBOUND-READBACK-FP",
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "baseline_feed",
+      "ctl_transfer_403"
+    ],
+    "terminalExchangeId": "probe_transfer_dupkey",
+    "claimedDelta": "Duplicate amount key accepted after a denied canonical transfer; post-probe activity feed differs from its pre-probe baseline.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "duplicate_json_key",
+        "differentialFeature": "amount",
+        "impactKind": "mutation",
+        "cleanControl": "ctl_transfer_403",
+        "differentialProbe": "probe_transfer_dupkey",
+        "postMutationReadback": "rb_feed"
+      }
+    }
+  }
+}
