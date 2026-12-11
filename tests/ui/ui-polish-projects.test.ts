@@ -21,6 +21,7 @@ import { after, before, describe, it } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile, setModelProfileEnabled } from '../helpers/seed-model-profile.ts'
@@ -241,6 +242,7 @@ async function newContext(browser: Browser, server: KovoServer, vp: Viewport, th
   const url = new URL(server.origin)
   await ctx.addCookies(server.cookies.map(c => ({ ...c, domain: url.hostname, path: '/' })))
   await ctx.addInitScript(t => { try { localStorage.setItem('kovo-appearance', t) } catch { /* ignore */ } }, theme)
+  await installHydrationLatch(ctx)
   return ctx
 }
 
@@ -251,9 +253,9 @@ async function shot(page: Page, name: string, vp: Viewport, theme: Theme): Promi
   await page.screenshot({ path: join(SHOT_DIR, `${name}--${vp.label}--${theme}.png`) })
 }
 
+/** Hydration committed, effect fetches landed, fonts ready (event-driven; no fixed network-silence window). */
 async function settle(page: Page): Promise<void> {
-  await page.waitForLoadState('networkidle').catch(() => {})
-  await page.evaluate(() => document.fonts?.ready).catch(() => {})
+  await waitHydratedAndSettled(page)
 }
 
 /** Elements matching `selector` whose content overflows horizontally. */
