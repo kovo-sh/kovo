@@ -4,8 +4,6 @@
  * (`seam-runtime-bridge.ts`) binds the engine's `KovoScanRuntime` ports to the run's broker, kernel, `FindingSink`,
  * durable transcript and worker shell pool; this module owns the lifecycle and the Layer 1/2 event contract:
  *
- *   - the engine runs, then the concurrent pre-swarm stage is awaited (`preSwarm.settled()`; a crashed stage fails
- *     the run, as `settle` does for the default swarm);
  *   - resources close BEFORE completion is reported (durable transcript flushed + closed, sandbox turns aborted, the
  *     seam's worker shell pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
  *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
@@ -22,7 +20,6 @@
  *     meanwhile (`v9.option7.counters_checkpoint`) so a killed run keeps them.
  */
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
-import { isPreSwarmHandle } from '../engine-contracts.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import { codingSwarmEngine } from './coordinator-engine.ts'
 import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
@@ -56,22 +53,6 @@ interface EngineRunOutcome {
   readonly roleCost: SwarmRoleCost
 }
 
-/** Await the concurrent pre-swarm stage (never rejects); a crashed stage is rethrown so the run fails closed. */
-async function settlePreSwarm(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
-  if (!isPreSwarmHandle(seam.preSwarm)) return
-  const outcome = await seam.preSwarm.settled()
-  if (outcome.ok) return
-  seam.storage.event(
-    runId,
-    'v9.option7.pre_swarm_failed',
-    `Pre-swarm stage failed: ${seamFailureMessage(outcome.error)}`,
-    {},
-  )
-  throw outcome.error instanceof Error
-    ? outcome.error
-    : new Error(seamFailureMessage(outcome.error))
-}
-
 /** Close the seam-owned resources (worker shell pool); a close failure is reported, never swallowed. */
 async function closeSeamResources(seam: V9Option7ExecutionSeam, runId: string): Promise<void> {
   const closers: [string, (() => Promise<void>) | undefined][] = [
@@ -100,7 +81,6 @@ async function runEngineBody(
   diag: EngineFailureDiagnostics,
 ): Promise<EngineRunOutcome> {
   let bridge: SeamRuntimeBridge | null = null
-  let preSwarmAwaited = false
   const roleMeter = createSwarmRoleMeter()
   try {
     bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
@@ -113,16 +93,12 @@ async function runEngineBody(
     const { llm } = bridge.runtime
     const runtime = llm ? { ...bridge.runtime, llm: roleMeter.wrap(llm) } : bridge.runtime
     const result = await engine.run(runtime, bridge.config)
-    preSwarmAwaited = true
-    await settlePreSwarm(seam, run.id)
     return { result, snapshot: await bridge.close(), roleCost: roleMeter.snapshot() }
   } catch (err) {
     diag.snapshot = bridge?.snapshot() ?? null
     diag.roleCost = roleMeter.snapshot()
     throw err
   } finally {
-    // The concurrent stage must settle before the resources it shares close (it never rejects).
-    if (!preSwarmAwaited && isPreSwarmHandle(seam.preSwarm)) await seam.preSwarm.settled()
     await bridge?.close()
     await closeSeamResources(seam, run.id)
   }

@@ -25,7 +25,6 @@ import {
   attachRawCapture,
   type EngineHttpRequest,
   type EngineHttpResponse,
-  type PreSwarmHandle,
 } from '../src/server/engine/engine-contracts.ts'
 import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam, V9SeamLlm } from '../src/server/engine/index.ts'
@@ -79,7 +78,6 @@ interface HarnessOptions {
   readonly transport?: (req: EngineHttpRequest, n: number) => Promise<EngineHttpResponse>
   readonly quarantined?: ReadonlySet<string>
   readonly pool?: WorkerShellPool
-  readonly preSwarm?: PreSwarmHandle
   readonly ws?: (
     persona: string | null,
     req: BrokerWebsocketRequest,
@@ -224,7 +222,6 @@ function harness(opts: HarnessOptions = {}): Harness {
       ...(opts.pool ? { workerShellPool: opts.pool } : {}),
       closeWorkerShellPool: async () => void h.order.push('closeWorkerShellPool'),
     },
-    ...(opts.preSwarm ? { preSwarm: opts.preSwarm } : {}),
     ...(opts.frontierStore ? { frontierStore: opts.frontierStore } : {}),
     transcript: { directory: dir, sessionId: 'session-1' },
     onTurn: (record: { turnsExecuted: number }) => void h.turns.push(record.turnsExecuted),
@@ -785,28 +782,8 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       }
     },
   })
-  const preSwarm = (
-    order: string[],
-    outcome: Awaited<ReturnType<PreSwarmHandle['settled']>>,
-  ): PreSwarmHandle => ({
-    kind: 'stream',
-    settled: async () => {
-      await new Promise(r => setTimeout(r, 5))
-      order.push('preSwarm.settled')
-      return outcome
-    },
-    subscribeConfirmed: () => () => undefined,
-    settle: async () => ({ handoff: null }),
-  })
-
-  it('awaits preSwarm.settled, closes resources, then emits v9.option7.completed and seam.onComplete', async () => {
-    const order: string[] = []
-    const h = harness({
-      preSwarm: preSwarm(order, {
-        ok: true,
-        handoff: { matrixSweep: null, confirmed: [] },
-      }),
-    })
+  it('closes resources, then emits v9.option7.completed and seam.onComplete', async () => {
+    const h = harness()
     const ok = await runCodingSwarmOnSeam(
       h.seam,
       { id: 'run-1' },
@@ -823,7 +800,6 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       }),
     )
     assert.equal(ok, true)
-    assert.deepEqual(order, ['preSwarm.settled'])
     const completed = h.events.find(e => e.kind === 'v9.option7.completed')!
     const swarm = completed.detail['swarm'] as Record<string, unknown>
     assert.equal(swarm['turnsUsed'], 1)
@@ -932,14 +908,8 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     assert.deepEqual(unbound(bound), [])
   })
 
-  it('emits v9.option7.failed and seam.onError on engine failure or a crashed pre-swarm stage', async () => {
-    const order: string[] = []
-    const h = harness({
-      preSwarm: preSwarm(order, {
-        ok: true,
-        handoff: { matrixSweep: null, confirmed: [] },
-      }),
-    })
+  it('emits v9.option7.failed and seam.onError on engine failure', async () => {
+    const h = harness()
     const ok = await runCodingSwarmOnSeam(
       h.seam,
       { id: 'run-1' },
@@ -948,11 +918,6 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       }),
     )
     assert.equal(ok, false)
-    assert.deepEqual(
-      order,
-      ['preSwarm.settled'],
-      'the concurrent stage settles before resources close',
-    )
     assert.match(
       String(h.events.find(e => e.kind === 'v9.option7.failed')?.detail['error']),
       /engine exploded/,
@@ -962,20 +927,6 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       ['closeWorkerShellPool', 'onError'],
     )
     assert.equal(h.completed, undefined)
-
-    const crashed = harness({
-      preSwarm: preSwarm([], { ok: false, error: new Error('stage crashed') }),
-    })
-    assert.equal(
-      await runCodingSwarmOnSeam(
-        crashed.seam,
-        { id: 'run-2' },
-        engine(async () => undefined),
-      ),
-      false,
-    )
-    assert.ok(crashed.events.some(e => e.kind === 'v9.option7.pre_swarm_failed'))
-    assert.match(String((crashed.failed as Error).message), /stage crashed/)
   })
 
   it('fails fast on a seam that cannot back the production ports', async () => {

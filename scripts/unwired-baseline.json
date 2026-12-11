@@ -75,19 +75,6 @@
     "src/server/discovery/audit/sibling-premise-eligibility.ts::routerSiblingPremiseEligible",
     "src/server/discovery/audit/sibling-role-attestation.ts::attestSiblingRolePremise",
     "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
-    "src/server/engine/finding-narrative.ts::UNAUTHENTICATED_PROOF_VULN_CLASS",
-    "src/server/engine/finding-narrative.ts::brokerExchangeRowInput",
-    "src/server/engine/finding-narrative.ts::clampAtBoundary",
-    "src/server/engine/finding-narrative.ts::classifyKernelActors",
-    "src/server/engine/finding-narrative.ts::composeKernelFindingNarrative",
-    "src/server/engine/finding-narrative.ts::isAuthzVulnClass",
-    "src/server/engine/finding-narrative.ts::kernelFindingVulnClass",
-    "src/server/engine/finding-narrative.ts::kernelReceiptShape",
-    "src/server/engine/finding-narrative.ts::linkReceiptExchangeIds",
-    "src/server/engine/finding-narrative.ts::replayStepRoles",
-    "src/server/engine/finding-narrative.ts::replayTranscriptExchangesOf",
-    "src/server/engine/finding-narrative.ts::sentenceCase",
-    "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/seed-surface.ts::armedRunSeedSurface",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
@@ -258,12 +245,6 @@
       "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
       "owner": "c23-w0-dead-corroborator-purge",
       "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
       "expires": "2026-12-19"
     },
     {
@@ -529,78 +510,6 @@
       "owner": "c52-w2-delete-sink-compiler",
       "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::brokerExchangeRowInput",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::clampAtBoundary",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::classifyKernelActors",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::composeKernelFindingNarrative",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::isAuthzVulnClass",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::kernelFindingVulnClass",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::kernelReceiptShape",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::linkReceiptExchangeIds",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::replayStepRoles",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::replayTranscriptExchangesOf",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::sentenceCase",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/engine/finding-narrative.ts::UNAUTHENTICATED_PROOF_VULN_CLASS",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",

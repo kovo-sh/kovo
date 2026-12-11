@@ -5,7 +5,7 @@
  * exchange text out of Kovo:
  *   1. server redactor (`redactForExport`, `redactHeaders`, `redactJsonValueForExport`) + the browser-safe shared module;
  *   2. SARIF 2.1.0 export (`buildSarifLog`);
- *   3. v9 kernel narratives (`composeKernelFindingNarrative`, `brokerExchangeRowInput`);
+ *   3. write-time exchange row fields (`redact` path/body, `redactHeaders` header maps);
  *   4. UI proof model (`redactSecretText`, `redactPromptText`, `redactHeaders`, `buildFindingFixPrompt`) and the
  *      cURL clipboard pipeline (`formatExchangeAsCurl` over a server-stored exchange + UI-redacted headers);
  *   5. report summary (`reportHighlights().priority.label`);
@@ -39,7 +39,6 @@ import {
   redact, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText, redactSignedUrlQueryParams,
 } from '../src/server/redact.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
-import { brokerExchangeRowInput, composeKernelFindingNarrative } from '../src/server/engine/finding-narrative.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -135,8 +134,6 @@ describe('redaction parity: one adversarial vector, every surface', () => {
     // A minted presigned URL inside a stored JSON response body survives byte-for-byte.
     const minted = JSON.stringify({ uploadUrl: `https://bucket.s3.example.test${SIGNED_PATH.replace(/&access_token=[^&]+/, '')}`, expiresIn: 900 })
     assert.equal(redact(minted), minted)
-    const row = brokerExchangeRowInput({ exchangeId: 'gx-0', origin: 'https://storage.example.test', method: 'POST', pathAndQuery: '/presign', status: 200, body: minted })
-    assert.equal(row.body, minted, 'recordExchange input keeps the minted signature for the oracle')
     // The same stored text is fully scrubbed on every way out.
     assertBenignIntact('redactSignedUrlQueryParams(redact)', assertNoSecrets('redactSignedUrlQueryParams(redact)', redactSignedUrlQueryParams(stored)))
     assert.equal(redactForExport(stored), redactForExport(VECTOR), 'export redaction of stored text equals export redaction of the raw text')
@@ -189,21 +186,14 @@ describe('redaction parity: one adversarial vector, every surface', () => {
     assert.ok(text.includes('page=2') && text.includes('limit=20'), 'benign query params survive SARIF export')
   })
 
-  it('3. v9 kernel narrative and replayed exchange rows', () => {
-    const story = composeKernelFindingNarrative({
-      vulnClass: 'bola',
-      attribution: { label: `object access via ${S.stripe}`, impact: `Impact: Cookie: session=${S.cookie}`, remediation: `Revoke ${S.ghp}; Authorization: Bearer ${S.bearer}` },
-      method: 'GET', path: `/api/v1/items/${S.jwt}?access_token=${S.accessToken}`,
-      hopActors: ['user_a', 'user_b'], hopCount: 2,
-    })
-    assertNoSecrets('composeKernelFindingNarrative', story)
-
-    const row = brokerExchangeRowInput({
-      exchangeId: 'gx-1', origin: 'https://storage.example.test', method: 'post', pathAndQuery: SIGNED_PATH, status: 200,
-      requestHeaders: HEADERS, responseHeaders: { 'Set-Cookie': `sid=${S.setCookie}`, 'X-Debug': S.jwt }, body: VECTOR,
-    })
-    // Write-time row (`recordExchange` input): signed-URL params kept for the oracle, every other credential scrubbed.
-    const rowText = assertNoSecrets('brokerExchangeRowInput', row, SIGNED_URL_QUERY_SECRETS)
+  it('3. write-time exchange row fields keep signed-URL params and scrub every other credential', () => {
+    const row = {
+      pathAndQuery: redact(SIGNED_PATH),
+      reqHeaders: redactHeaders({ ...HEADERS }),
+      respHeaders: redactHeaders({ 'Set-Cookie': `sid=${S.setCookie}`, 'X-Debug': S.jwt }),
+      body: redact(VECTOR),
+    }
+    const rowText = assertNoSecrets('exchange row fields', row, SIGNED_URL_QUERY_SECRETS)
     assert.ok(row.pathAndQuery.startsWith('/upload/report.zip?') && rowText.includes('page=2'), 'route and benign params survive')
     assert.ok(row.pathAndQuery.includes(`X-Amz-Signature=${S.amzSigQuery}`), 'stored path keeps the signature for the oracle')
   })
@@ -225,7 +215,7 @@ describe('redaction parity: one adversarial vector, every surface', () => {
 
     // `redactedCurlFor`: server-stored exchange (signed-URL params kept at write) + UI-redacted request headers;
     // `formatExchangeAsCurl` scrubs the signed-URL params on the way to the clipboard.
-    const stored = brokerExchangeRowInput({ exchangeId: 'gx-2', origin: 'https://storage.example.test', method: 'POST', pathAndQuery: redact(SIGNED_PATH), status: 200, requestHeaders: HEADERS })
+    const stored = { method: 'POST', origin: 'https://storage.example.test', pathAndQuery: redact(redact(SIGNED_PATH)) }
     assert.ok(stored.pathAndQuery.includes(S.amzSigQuery), 'stored exchange keeps the signature')
     const clip = formatExchangeAsCurl({ method: stored.method, origin: stored.origin, pathAndQuery: stored.pathAndQuery, reqHeaders: uiRedactHeaders(HEADERS), personaHandle: 'user_a' })
     assert.ok(assertNoSecrets('redactedCurlFor pipeline', clip).includes('page=2'))

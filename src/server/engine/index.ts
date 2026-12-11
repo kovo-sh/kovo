@@ -16,10 +16,8 @@ import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
 import type {
   Option7HttpTransport,
-  Option7PreSwarmHandoff,
   Option7RunResult,
   Option7TurnDriver,
-  PreSwarmHandle,
 } from './engine-contracts.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
@@ -81,11 +79,6 @@ export interface V9Option7ExecutionSeam {
   readonly browser: ScopedBrowserRuntime | null
   readonly wireCatalog?: WireTemplateCatalog | null
   readonly frontierStore?: AssetFrontierStoreOptions
-  /**
-   * C24 pre-swarm `$0` Autorize / matrix-sweep stage: a frozen result, or the live concurrent-stage handle (agentic
-   * `RunSession`) + the run's Plane-1 captured wire (`RunSession` / `RunGraph`).
-   */
-  readonly preSwarm?: Option7PreSwarmHandoff | PreSwarmHandle | null
   readonly onEvent?: (kind: string, message: string, detail: Record<string, unknown>) => void
   readonly v9RepoDir?: string | null
   readonly routes?: readonly GridRoute[]

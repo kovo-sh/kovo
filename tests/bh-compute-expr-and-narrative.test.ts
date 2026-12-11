@@ -1,7 +1,6 @@
 /**
  * Bug-hunt fixes: evaluated-expression receipts match the kernel `compute_expr` bar, NoSQL boolean receipts keep their
- * class, finding narratives never swap attacker/victim, flow_canary KIS keeps raw custody, and typed
- * GraphQL / login-redirect denials count as auth-bypass controls.
+ * class, flow_canary KIS keeps raw custody, and typed GraphQL / login-redirect denials count as auth-bypass controls.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -9,10 +8,6 @@ import { readFileSync } from 'node:fs'
 import test, { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  composeKernelFindingNarrative,
-  type ReplayTranscriptExchange,
-} from '../src/server/engine/finding-narrative.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { createKernel, type HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import {
@@ -237,53 +232,6 @@ test('BH2-08: a NoSQL boolean differential keeps vulnClass nosqli under the same
   assert.equal(of({ vulnClass: 'nosqli' }), 'nosqli')
   assert.equal(of({ vulnClass: 'nosql_injection' }), 'nosqli')
   assert.equal(of({}), 'sqli', 'unlabelled boolean differentials stay sqli')
-})
-
-// ------------------------------------------------------------------------------------------------
-// BH2-04: narrative attacker/victim attribution
-// ------------------------------------------------------------------------------------------------
-
-test('BH2-04: a victim after-readback cited after the probe never becomes the attacker', () => {
-  const ex = (
-    exchangeId: string,
-    personaHandle: string,
-    sessionRole: 'probe' | 'control',
-    method = 'DELETE',
-    path = '/api/projects/p_9',
-  ): ReplayTranscriptExchange => ({
-    exchangeId,
-    origin: ORIGIN,
-    method,
-    pathAndQuery: path,
-    status: 200,
-    personaHandle,
-    sessionRole,
-  })
-  const exchanges = [
-    ex('priv', 'org_admin', 'control'),
-    ex('probe', 'org_viewer', 'probe'),
-    ex('after', 'org_owner', 'control', 'GET'),
-  ]
-  const story = composeKernelFindingNarrative({
-    vulnClass: 'bfla',
-    attribution: {
-      label: 'broken function level authorization',
-      impact: 'A low role can delete projects.',
-      remediation: 'Check roles.',
-    },
-    method: 'DELETE',
-    path: '/api/projects/p_9',
-    hopActors: exchanges.map(e => e.personaHandle),
-    hopCount: 1,
-    exchanges,
-  })
-  assert.equal(story.actorMode, 'cross_account')
-  assert.match(story.reason, /signed in as org_viewer/, story.reason)
-  assert.doesNotMatch(
-    story.reason,
-    /signed in as org_owner/,
-    'the after-readback persona is never the attacker',
-  )
 })
 
 // ------------------------------------------------------------------------------------------------

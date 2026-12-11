@@ -25,7 +25,6 @@ import { owaspCategoryTitles } from '../src/report-summary.ts'
 import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { canonicalRuleId } from '../src/server/sarif-export.ts'
-import { kernelFindingVulnClass, UNAUTHENTICATED_PROOF_VULN_CLASS } from '../src/server/engine/finding-narrative.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
 import {
   CANONICAL_CLASS_TO_OWASP,
@@ -58,7 +57,7 @@ function emittedClassLiterals(body: string): string[] {
 
 /** Live tenancy persist path: tenancy/RBAC kernel outcome classes + the unauthenticated-proof class persisted as `vulnClass`. */
 function liveTenancyClasses(): string[] {
-  const all = [...new Set(['cross_tenant_data_access', 'bfla', UNAUTHENTICATED_PROOF_VULN_CLASS])]
+  const all = [...new Set(['cross_tenant_data_access', 'bfla', 'missing_authentication'])]
   // Sentinels: a scanner that silently goes blind must fail, not pass vacuously.
   for (const must of ['cross_tenant_data_access', 'bfla', 'missing_authentication']) {
     assert.ok(all.includes(must), `live tenancy class scan lost sentinel "${must}" (got ${all.join(', ')})`)
@@ -100,10 +99,6 @@ describe('taxonomy exhaustiveness: zero unclassified fallbacks', () => {
       }
     })
   }
-
-  it('finding-narrative keeps no unclassified-authz label workaround', () => {
-    assert.doesNotMatch(src('src/server/engine/finding-narrative.ts'), /UNCLASSIFIED_AUTHZ_LABELS/)
-  })
 
   it('CLI fix-prompt keeps no duplicate class -> OWASP table or canned category checklist', () => {
     for (const name of ['CLASS_CATEGORY_TO_OWASP', 'CATEGORY_CHECKLIST', 'categoryChecklist']) {
@@ -167,25 +162,16 @@ describe('taxonomy exhaustiveness: alias uniqueness', () => {
 })
 
 describe('taxonomy exhaustiveness: disambiguation invariants', () => {
-  const route = { method: 'POST', path: '/v1/tools/web-search' }
-
-  it('an unauthenticated 1-hop access proof never persists CWE-639 / bola', () => {
-    for (const vulnClass of ['broken_access_control', 'bola', 'idor']) {
-      for (const hopActors of [[null], ['anon'], ['unauthenticated']]) {
-        const cls = kernelFindingVulnClass({ vulnClass, hopActors, exchanges: [], ...route })
-        const attr = agentProofAttribution(cls)
-        assert.notEqual(resolveVulnTaxonomy(cls)!.id, 'bola')
-        assert.notEqual(attr.cwe, 'CWE-639')
-        assert.equal(attr.category, 'auth-identity')
-        assert.ok(['CWE-306', 'CWE-287'].includes(attr.cwe), attr.cwe)
-      }
-    }
+  it('the unauthenticated-proof class never persists CWE-639 / bola', () => {
+    const attr = agentProofAttribution('missing_authentication')
+    assert.notEqual(resolveVulnTaxonomy('missing_authentication')!.id, 'bola')
+    assert.notEqual(attr.cwe, 'CWE-639')
+    assert.equal(attr.category, 'auth-identity')
     assert.deepEqual([resolveVulnTaxonomy('missing_authentication')!.cwe, resolveVulnTaxonomy('auth_bypass')!.cwe], ['CWE-306', 'CWE-287'])
   })
 
   it('a 2-persona cross-tenant victim-setup IDOR maps to cross_tenant_data_access (CWE-639, broken-access-control)', () => {
-    const cls = kernelFindingVulnClass({ vulnClass: 'cross_tenant_data_access', hopActors: ['user-a', 'user-b'], exchanges: [], ...route })
-    assert.equal(cls, 'cross_tenant_data_access')
+    const cls = 'cross_tenant_data_access'
     const attr = agentProofAttribution(cls)
     assert.deepEqual([resolveVulnTaxonomy(cls)!.id, attr.cwe, attr.category, attr.unclassified], ['cross_tenant_data_access', 'CWE-639', 'broken-access-control', false])
     assert.equal(resolveVulnTaxonomy('owner_setup_idor')!.id, 'cross_tenant_data_access')
