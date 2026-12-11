@@ -339,6 +339,18 @@ describe('bench-trajectory-digest failed / partial runs', () => {
     ) as TrajectoryOverview
     assert.equal(overview.hostSummaryMissing, 0)
     assert.equal(overview.runs[0]?.outcome, 'failed')
+    assert.deepEqual(overview.sdkFriction.failedRuns, {
+      total: 1,
+      byReason: [{ reason: 'root_failed', count: 1, sampleTurns: ['acme'] }],
+    })
+    assert.deepEqual(
+      overview.sdkFriction.proveResult.byReason.map(c => [c.reason, c.count]),
+      [
+        ['prove_refused', 1],
+        ['prove_result_filtered', 1],
+      ],
+    )
+    assert.match(md.stdout, /- failedRuns \(1\): root_failed: 1 \[acme\]/)
     for (const text of [md.stdout, timeline, JSON.stringify(overview)])
       assert.ok(!text.includes(SECRET))
   })
