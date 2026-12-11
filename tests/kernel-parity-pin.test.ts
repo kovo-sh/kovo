@@ -443,6 +443,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
     victimCanary: 'kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735',
   },
+  'r3-05-tenancy-created-id-write-foreign-record-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-opus-bypass-r3-innermost-object-binding-fp': {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
   },

@@ -314,3 +314,184 @@ test('R3-05 W10 bypass pins: bearer-key and foreign-parent-id setups reject on t
     assert.equal(twin.confirmed, true, `${id} created-id twin: ${twin.reason}`)
   }
 })
+
+const MUTATION = 'kovo_tc_8d1f4b2a6c9e47035b8a2d6f1e3c9b47'
+const CREATED_UID = 'f7Qa2c9X'
+interface MutShape {
+  readonly mode?: 'write' | 'delete'
+  readonly createResponse?: unknown
+  readonly path?: string
+  readonly beforePath?: string
+  readonly beforeMethod?: string
+  readonly before?: unknown
+  readonly after?: unknown
+  readonly afterStatus?: number
+  readonly anonStatus?: number
+  readonly mintPersona?: string
+}
+/** Victim non-echoing create -> before-read -> cross-tenant write/delete + anon control (delete: anon first) -> after-read. */
+function mutationInput(s: MutShape = {}): TenancyCanaryInput {
+  const mode = s.mode ?? 'write',
+    path = s.path ?? `/api/folders/${CREATED_UID}`
+  const setup = ex(
+    'setup',
+    1,
+    s.mintPersona ? { ...OWNER, persona: s.mintPersona } : OWNER,
+    'POST',
+    '/api/folders',
+    201,
+    s.createResponse ?? { id: 3, uid: CREATED_UID },
+    { title: CANARY },
+  )
+  const beforePath = s.beforePath ?? path
+  const before = ex(
+    'before',
+    2,
+    OWNER,
+    s.beforeMethod ?? 'GET',
+    beforePath,
+    200,
+    s.before ?? { uid: CREATED_UID, title: CANARY },
+  )
+  const probe =
+    mode === 'write'
+      ? ex(
+          'probe',
+          mode === 'write' ? 3 : 4,
+          MEMBER,
+          'PUT',
+          path,
+          200,
+          { ok: true },
+          { title: MUTATION },
+        )
+      : ex('probe', 4, MEMBER, 'DELETE', path, 200, { message: 'deleted' })
+  const anonStatus = s.anonStatus ?? 401
+  const anon = ex(
+    'anon',
+    mode === 'write' ? 4 : 3,
+    null,
+    mode === 'write' ? 'PUT' : 'DELETE',
+    path,
+    anonStatus,
+    anonStatus === 200 ? { ok: true } : { error: 'unauthorized' },
+    mode === 'write' ? { title: 'dark' } : undefined,
+  )
+  const afterBody =
+    s.after ?? (mode === 'write' ? { uid: CREATED_UID, title: MUTATION } : { message: 'not found' })
+  const after = ex(
+    'after',
+    5,
+    OWNER,
+    'GET',
+    beforePath,
+    s.afterStatus ?? (mode === 'write' ? 200 : 404),
+    afterBody,
+  )
+  return {
+    priorRunGrants: [],
+    mode,
+    victimCanary: CANARY,
+    ...(mode === 'write' ? { mutationCanary: MUTATION } : {}),
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: OWNER.persona,
+        ownerTenant: OWNER.tenant,
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+      ...(mode === 'write'
+        ? [
+            {
+              canary: MUTATION,
+              ownerPersona: MEMBER.persona,
+              ownerTenant: MEMBER.tenant,
+              purpose: 'attacker_mutation' as const,
+              mintedInExchangeId: 'probe',
+            },
+          ]
+        : []),
+    ],
+    beforeReadExchange: before,
+    probeExchange: probe,
+    afterReadExchange: after,
+    anonExchanges: [anon],
+    transcript: [setup, anon],
+  }
+}
+
+test('created id write/delete: non-echoing create confirms a cross-tenant write and delete on the created uid', () => {
+  for (const mode of ['write', 'delete'] as const) {
+    const v = evaluateTenancyCanary(mutationInput({ mode }))
+    assert.equal(v.confirmed, true, `${mode}: ${v.reason}`)
+    assert.equal(v.mode, mode)
+  }
+  const grouped = evaluateTenancyCanary(
+    mutationInput({
+      createResponse: { folderUid: CREATED_UID },
+      before: { folderUid: CREATED_UID, title: CANARY },
+      after: { folderUid: CREATED_UID, title: MUTATION },
+    }),
+  )
+  assert.equal(grouped.confirmed, true, grouped.reason)
+})
+
+test('created id write/delete clean twins: a caller-scoped handler never confirms', () => {
+  const write = evaluateTenancyCanary(mutationInput({ after: { uid: CREATED_UID, title: CANARY } }))
+  assert.equal(write.rejectedBy, 'mutation_canary_not_in_bound_object', write.reason)
+  const foreignRecord = evaluateTenancyCanary(
+    mutationInput({ after: { uid: 'Zr81kqP0', title: MUTATION } }),
+  )
+  assert.equal(
+    foreignRecord.rejectedBy,
+    'mutation_canary_not_in_bound_object',
+    foreignRecord.reason,
+  )
+  const del = evaluateTenancyCanary(
+    mutationInput({ mode: 'delete', afterStatus: 200, after: { uid: CREATED_UID, title: CANARY } }),
+  )
+  assert.equal(del.rejectedBy, 'victim_canary_not_deleted', del.reason)
+  const pub = evaluateTenancyCanary(mutationInput({ anonStatus: 200 }))
+  assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
+})
+
+test('created id write/delete: collection, mismatched, foreign-principal and ambiguous targets stay unbound', () => {
+  const twins: readonly [string, MutShape][] = [
+    [
+      'collection-level write',
+      { path: '/api/folders', before: [{ uid: CREATED_UID, title: CANARY }] },
+    ],
+    [
+      'mismatched id',
+      { path: '/api/folders/Zr81kqP0', before: { uid: 'Zr81kqP0', title: CANARY } },
+    ],
+    [
+      'superstring segment',
+      { path: `/api/folders/${CREATED_UID}x`, before: { uid: `${CREATED_UID}x`, title: CANARY } },
+    ],
+    ['prefix segment', { path: '/api/folders/f7Qa', before: { uid: 'f7Qa', title: CANARY } }],
+    ['dot segment', { path: `/api/folders/x/../${CREATED_UID}` }],
+    ['query-scoped path', { path: `/api/folders/${CREATED_UID}?format=json` }],
+    ['nested item under the created object', { path: `/api/folders/${CREATED_UID}/items/9` }],
+    ['before-read on another path', { beforePath: `/api/folders/${CREATED_UID}/meta` }],
+    ['before-read is a mutation', { beforeMethod: 'PUT' }],
+    ['before-read lacks a root id', { before: { title: CANARY } }],
+    [
+      'before-read root id conflicts',
+      { before: { uid: 'Zr81kqP0', folderUid: CREATED_UID, title: CANARY } },
+    ],
+    ['same-tenant peer created it', { mintPersona: 'owner_a2' }],
+    [
+      'bearer-key create',
+      { createResponse: { key: CREATED_UID }, before: { key: CREATED_UID, title: CANARY } },
+    ],
+  ]
+  for (const mode of ['write', 'delete'] as const) {
+    for (const [label, shape] of twins) {
+      const v = evaluateTenancyCanary(mutationInput({ ...shape, mode }))
+      assert.equal(v.confirmed, false, `${mode} ${label}`)
+      assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${mode} ${label}: ${v.reason}`)
+    }
+  }
+})

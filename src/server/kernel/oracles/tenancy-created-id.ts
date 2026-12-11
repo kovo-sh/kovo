@@ -179,3 +179,84 @@ export function createdParentSubresourceId(
     ? id
     : null
 }
+
+const isIdScalar = (v: unknown): v is string | number =>
+  typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))
+/**
+ * Root-level created-object record carrying `id` and `canary`: a plain JSON object whose own `id|uid|uuid` scalar (or, only when the
+ * record has none, a `<collection>` + `id|uid|uuid` scalar) equals `id`, with `canary` in its stripped data subtree. Callers have
+ * already required `fact` to be an ok, non-denied outcome (`tenancy_canary` anchor / after-read gates).
+ */
+function createdRecordHolds(
+  mintFact: FactExchange,
+  fact: FactExchange,
+  id: string,
+  canary: string,
+): boolean {
+  const keys = createdIdKeys(pathSegments(mintFact.pathTemplate).at(-1)),
+    r = stripErrorSubtrees(responseLeaf(fact))
+  if (!keys || !isRec(r)) return false
+  const own = Object.entries(r).filter(([k, v]) => keys.has(normKey(k)) && isIdScalar(v)),
+    plain = own.filter(([k]) => ID_SUFFIXES.includes(normKey(k)))
+  return (
+    (plain.length > 0 ? plain : own).some(([, v]) => String(v).trim() === id) &&
+    subtreeContainsCanary(r, canary)
+  )
+}
+/** A bound W10 created-object id; `holds` checks a readback record is that created object carrying a canary. */
+export interface CreatedObjectBinding {
+  readonly id: string
+  readonly holds: (fact: FactExchange, id: string, canary: string) => boolean
+}
+/**
+ * R3-05 W10 created-object binding of the victim mint for `tenancy_canary`. `read`: the mint is the anchor create and the id is
+ * `createdObjectIdForProbe`. `write`/`delete`: the victim before-read and the cross-tenant probe must address that created object
+ * itself: one shared query-free path whose LAST segment (and only occurrence) is the id, directly after the created collection
+ * segment; the mint is the same persona + tenant as the before-read and precedes it; the before-read is a read whose root record
+ * carries the id and the victim canary (`createdRecordHolds`). Sub-resource tails stay on `createdParentSubresourceId`. Callers
+ * exclude peer / unauthenticated claims; every later `tenancy_canary` gate still runs on the bound id.
+ */
+export function createdObjectBinding(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: {
+    readonly mode: string
+    readonly victimCanary: string
+    readonly probeExchange: OracleExchangeLike
+    readonly beforeReadExchange?: OracleExchangeLike
+  },
+): CreatedObjectBinding | null {
+  const { beforeReadExchange: b, probeExchange: p } = w
+  const mf = graph.exchangesById.get(mintKey),
+    pf = graph.exchangesById.get(oracleFactId(p))
+  if (!mf || !pf) return null
+  const bound = (id: string | null): CreatedObjectBinding | null =>
+    id === null
+      ? null
+      : { id, holds: (f, fid, canary) => fid === id && createdRecordHolds(mf, f, id, canary) }
+  if (w.mode === 'read') return bound(createdObjectIdForProbe(mf, p, pf, w.victimCanary))
+  const bf = b && graph.exchangesById.get(oracleFactId(b))
+  if (
+    (w.mode !== 'write' && w.mode !== 'delete') ||
+    !b ||
+    !bf ||
+    normStr(mf.actorPersona) !== normStr(bf.actorPersona) ||
+    normStr(mf.tenant) !== normStr(bf.tenant) ||
+    !(mf.seq < bf.seq) ||
+    !bf.isReadOperation ||
+    b.path !== p.path ||
+    /[?#]/.test(p.path) ||
+    [b, p].some(x => Object.keys(x.query ?? {}).length > 0)
+  )
+    return null
+  const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary),
+    segs = pathSegments(p.path)
+  return bound(
+    id &&
+      segs.indexOf(id) === segs.length - 1 &&
+      targetsExactObject(b, id, bf, true) &&
+      createdRecordHolds(mf, bf, id, w.victimCanary)
+      ? id
+      : null,
+  )
+}

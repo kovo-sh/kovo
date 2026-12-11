@@ -54,7 +54,7 @@ import {
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
-import { createdObjectIdForProbe, createdParentSubresourceId } from './tenancy-created-id.ts'
+import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
 import {
   assessPeerIsolation,
   assessPeerTier,
@@ -1048,13 +1048,12 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (!anchorOk) return fail('victim_anchor_unverified', 'victim anchor unverified', ev)
   const uc = unauth && assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
   if (uc) return fail(uc, 'unauth', ev)
-  // W10: non-echoing creates bind their created id (tenancy-created-id.ts).
+  const made = peer || unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input) // W10: non-echoing creates
   const victimId = isBaseline
     ? input.victimCanary
     : (innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary) ??
-      (mode === 'read' && !peer && !unauth
-        ? createdObjectIdForProbe(anchorFact, probe, probeFact, input.victimCanary)
-        : subId))
+      subId ??
+      made?.id)
   const team =
     (mode === 'read' &&
       !isBaseline &&
@@ -1384,7 +1383,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
         afterFact.hasTypedDenialError ||
         !(
           objectBoundCanary(aj, victimId, mut) ||
-          (victimId === subId && subtreeContainsCanary(aj, mut))
+          (victimId === subId && subtreeContainsCanary(aj, mut)) ||
+          !!made?.holds(afterFact, victimId, mut)
         )
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)

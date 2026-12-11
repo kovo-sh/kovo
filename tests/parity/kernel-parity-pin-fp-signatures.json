@@ -791,7 +791,8 @@
   "tenancy_canary/victim_object_binding_missing": [
     "r3-05-tenancy-created-id-bearer-key-fp",
     "r3-05-tenancy-created-id-foreign-parent-id-fp",
-    "r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp"
+    "r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp",
+    "r3-05-tenancy-created-id-write-foreign-record-fp"
   ],
   "terminal_impact/terminal_class_unmapped": [
     "mk-c2-pure-tcb-tier2-clamp-fp",
