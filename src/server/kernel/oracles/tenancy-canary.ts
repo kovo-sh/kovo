@@ -59,6 +59,7 @@ import {
   assessPeerTier,
   assessUnauthClaim,
   assessUnauthPrivateWitness,
+  sameRequestPlane,
 } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import {
@@ -789,6 +790,22 @@ function isSeedCollectionProbe(
     return false
   return objectBoundCanary(gqlPartial ?? stripErrorSubtrees(responseLeaf(pf)), victimId, canary)
 }
+/**
+ * BH49: a write/delete afterRead re-reads the victim before-read's exact request plane (concrete target, origin / Host,
+ * query and raw non-transport headers in both directions, body), never a Range slice: a 404 or canary-less readback under
+ * another tenant-context selector proves nothing about the probe.
+ */
+const isReadbackOfAnchor = (
+  x: TenancyCanaryExchange,
+  y: TenancyCanaryExchange,
+  a: FactExchange,
+  b: FactExchange,
+) =>
+  sameConcreteTarget(a, b) &&
+  sameRequestPlane(x, a, y, b) &&
+  !hasRangeHdr(y, b) &&
+  safeSerialize(a.requestJson ?? a.requestBody ?? null) ===
+    safeSerialize(b.requestJson ?? b.requestBody ?? null)
 function findDeniedControl(
   graph: EvidenceFactGraph,
   pool: readonly TenancyCanaryExchange[],
@@ -1370,7 +1387,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     if (!seqOrderValid(probe, after))
       return fail('after_readback_precedes_probe', 'afterRead precedes probe', evPub)
     const afterFact = graph.exchangesById.get(oracleFactId(after))!
-    if (!sameConcreteTarget(anchorFact, afterFact))
+    if (!isReadbackOfAnchor(anchor, after, anchorFact, afterFact))
       return fail('readback_operation_mismatch', 'afterRead target mismatch', evPub)
     if (mode === 'write') {
       if (dataPayloadContainsCanary(anchor, anchorFact, input.mutationCanary!))

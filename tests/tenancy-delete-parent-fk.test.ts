@@ -526,7 +526,8 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
     const v = verdictOf(
       deleteInput({ before: credBefore, after: emptyRead(body, { requestHeaders: {} }) }),
     )
-    assert.equal(v.rejectedBy, 'victim_canary_not_deleted', JSON.stringify(body))
+    // BH49: a credential dropped from the afterRead breaks request-plane parity with the before-read.
+    assert.equal(v.rejectedBy, 'readback_operation_mismatch', JSON.stringify(body))
   }
   const uncred404 = verdictOf(
     deleteInput({
@@ -534,5 +535,5 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
       after: emptyRead({ error: 'not_found' }, { status: 404, requestHeaders: {} }),
     }),
   )
-  assert.equal(uncred404.rejectedBy, 'victim_canary_not_deleted')
+  assert.equal(uncred404.rejectedBy, 'readback_operation_mismatch')
 })

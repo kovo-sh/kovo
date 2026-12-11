@@ -796,7 +796,9 @@
     "v10-tenancy-canary-r305-peer-baseline-nested-aux-array-masks-total-fp",
     "v10-tenancy-canary-r305b-peer-baseline-deep-totalcount-sibling-rows-fp",
     "v10-tenancy-canary-r305c-peer-baseline-pagination-past-depth-ceiling-fp",
-    "v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp"
+    "v10-tenancy-canary-r305d-peer-baseline-jsonapi-meta-page-total-fp",
+    "bh49-fp-tenancy-peer-baseline-sibling-parent",
+    "bh49-review-fp-tenancy-peer-baseline-sibling-ancestor"
   ],
   "tenancy_canary/missing_same_object_anon_control": [
     "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
@@ -1109,5 +1111,13 @@
   ],
   "proof_receipt/webhook:oracle_disagreement": [
     "bh48-webhook-control-only-query-param-fp"
+  ],
+  "tenancy_canary/readback_operation_mismatch": [
+    "bh49-fp-tenancy-delete-readback-selector-header-swap",
+    "bh49-review-fp-tenancy-delete-readback-cookie-selector-swap",
+    "bh49-review-fp-tenancy-delete-readback-case-variant-duplicate-selector",
+    "bh49-review-fp-tenancy-delete-readback-host-selector-drift",
+    "bh49-review2-fp-tenancy-delete-readback-accept-version-drift",
+    "bh49-review3-fp-tenancy-delete-readback-accept-language-drift"
   ]
 }
