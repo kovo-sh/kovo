@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "missing-auth-upload-persisted",
-  "description": "CWE-306 auth-state differential (Documenso upload-pdf shape): an authenticated owner and a credential-free anonymous caller both persist new DocumentData ids on the same POST, while a same-verb sibling in the /api/files namespace denies the anonymous caller 401.",
+  "description": "CWE-306 auth-state differential (Documenso upload-pdf shape): an authenticated owner and a credential-free anonymous caller both persist new DocumentData ids on the same POST, while a same-verb sibling in the /api/files namespace denies the anonymous caller 401, and a host-attested authenticated replay of that same sibling request is served 2xx (the 401 is auth-dependent, not a namespace-wide refusal).",
   "covers": {
     "files": [
       "src/server/kernel/support/missing-authentication.ts",
@@ -66,6 +66,43 @@
       "body": "{\"error\":\"Unauthorized\"}",
       "requestJson": {
         "fileName": "a.pdf"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files/presigned-post-url",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://storage.example.invalid/upload\"}",
+      "requestJson": {
+        "fileName": "a.pdf"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
       }
     },
     {

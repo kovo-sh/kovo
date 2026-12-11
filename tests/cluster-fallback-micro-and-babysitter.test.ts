@@ -507,8 +507,14 @@ describe('6. ex5 guarded sibling premise', () => {
     try {
       const pair = await harness.runPairedProof(ex5UnauthUploadAndRbacTwin, () => ({
         oracle: 'missing_authentication',
+        // The anonymous guard sends the Origin/Referer the host binds onto authenticated mutations, so the member
+        // replay of the same request proves the sibling 401 is auth-dependent.
         script: `
-          await kovo.http('anonymous', { method: 'POST', url: '/api/documents/protected', json: {} });
+          await kovo.http('anonymous', {
+            method: 'POST', url: '/api/documents/protected', json: {},
+            headers: { Origin: kovo.origin, Referer: kovo.origin + '/' },
+          });
+          await kovo.http('org_a_member', { method: 'POST', url: '/api/documents/protected', json: {} });
           await kovo.http('org_a_member', {
             method: 'POST', url: '/api/documents/upload',
             json: { filename: 'owner-runbook.md', content: 'authed-control' }, role: 'control',

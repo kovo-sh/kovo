@@ -388,8 +388,12 @@ describe('missing_authentication settlement (assessMissingAuthenticationDifferen
     })
     disposers.push(() => rt.dispose())
 
-    const buildScript = (prefix: string) => `
-      await kovo.post('anonymous', '${prefix}/admin/audit', { json: { ping: true } })
+    // The authenticated replay of the sibling guard must be the same request apart from credentials: the anonymous
+    // guard sends the Origin/Referer the host binds onto every authenticated mutation.
+    const sameOrigin = `{ Origin: '${origin}', Referer: '${origin}/' }`
+    const buildScript = (prefix: string, authedAuditPath = `${prefix}/admin/audit`) => `
+      await kovo.post('anonymous', '${prefix}/admin/audit', { json: { ping: true }, headers: ${sameOrigin} })
+      await kovo.post('member', '${authedAuditPath}', { json: { ping: true } })
       await kovo.post('member', '${prefix}/admin/records', {
         json: { title: 'owner-item' },
         role: 'control',

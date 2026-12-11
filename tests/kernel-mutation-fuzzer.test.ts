@@ -17,7 +17,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
@@ -41,6 +41,7 @@ interface Exchange {
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
   consumedCapabilities?: string[]; oobToken?: string; oobHit?: boolean
   executedSentinels?: string[]
+  wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
@@ -105,6 +106,7 @@ function claimsConfirmed(c: Case): boolean {
       durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
       request: {
         ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
         origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
         bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody), personaHandle: persona?.handle ?? null, sessionRole: ex.arm,
         actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null), nonce: 'parity-nonce',
@@ -154,6 +156,7 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
       actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (p?.roleLabel ?? null),
       ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
       ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
+      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
     }
     return { ...entry, hostSignature: signHostRecord(entry, SIGNING_KEY) }
   })

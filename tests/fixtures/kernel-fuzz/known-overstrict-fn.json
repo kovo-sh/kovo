@@ -20,11 +20,6 @@
       "cell": "signed_url_upload_policy:sibling_download_descriptor",
       "reasonCode": "signed_url_readonly_get_method",
       "ticket": "R3-05 burndown: an unrelated nested download {method: GET} descriptor vetoes the PUT upload mint"
-    },
-    {
-      "cell": "missing_authentication:guard_login_redirect",
-      "reasonCode": "missing_non_public_premise",
-      "ticket": "R3-05 burndown: sibling guard 307 -> /login is not accepted as a credential-free denial (only 401/403)"
     }
   ]
 }

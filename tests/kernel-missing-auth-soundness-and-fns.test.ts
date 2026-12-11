@@ -63,6 +63,17 @@ const WIRE = {
 const attest = (e: ReturnType<typeof entry>, wire: Record<string, unknown> = {}) =>
   ({ ...e, wireCredentialProvenance: { ...WIRE, ...wire } }) as ReturnType<typeof entry>
 const guard401 = () => entry('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING })
+/** Host-attested authenticated replay of the guard's request: proves the sibling denial is auth-dependent. */
+const witness = (pathAndQuery = SIBLING, status = 200, extra: Record<string, unknown> = {}) =>
+  attest(
+    entry(
+      'gw',
+      'setup',
+      status,
+      '{"url":"https://s.example.invalid/u"}',
+      authed({ pathAndQuery, ...extra }),
+    ),
+  )
 const bounce = (status: number, location: string) =>
   entry('g', 'setup', status, '', {
     pathAndQuery: SIBLING,
@@ -86,9 +97,10 @@ function assess(
 }
 
 describe('missing_authentication kernel soundness and FN fixes', () => {
-  test('baseline: 401 sibling guard confirms', () => {
-    const r = assess([guard401()])
+  test('baseline: auth-dependent 401 sibling guard confirms; an unwitnessed 401 is no premise', () => {
+    const r = assess([guard401(), witness()])
     assert.equal(r.confirmed, true, r.reason)
+    assert.equal(assess([guard401()]).rejectedBy, 'missing_non_public_premise')
   })
 
   test('anonymous account enrollment / sign-in / health routes never confirm (clean twin)', () => {
@@ -128,7 +140,10 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
     assert.equal(ext.rejectedBy, 'credential_lifecycle')
     // A non-enrollment route in the same namespace still confirms (no over-broad substring match).
     const twin = assess(
-      [entry('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: '/api/auth/change-email' })],
+      [
+        entry('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: '/api/auth/change-email' }),
+        witness('/api/auth/change-email'),
+      ],
       '/api/auth/avatar-uploads',
     )
     assert.equal(twin.confirmed, true, twin.reason)
@@ -140,12 +155,13 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       traceparent: TRACEPARENT,
       tracestate: 'rojo=00f067aa0ba902b7,congo=t61rcWkgMzE',
     }
-    const r = assess([guard401()], ROUTE, { requestHeaders: headers })
+    const r = assess([guard401(), witness()], ROUTE, { requestHeaders: headers })
     assert.equal(r.confirmed, true, r.reason)
     // The same trace id on the authenticated control is transport, not a principal credential.
     const shared = assessMissingAuthenticationDifferential({
       entries: [
         guard401(),
+        witness(),
         entry(
           'c',
           'control',
@@ -453,5 +469,96 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       )
       assert.equal(r.rejectedBy, 'credential_lifecycle', route)
     }
+  })
+  /**
+   * A credential-free 401/403 on a sibling is a non-public premise only when an authenticated replay of that same
+   * request is served 2xx: a license / feature / closed-state 403 that blocks every caller proves nothing. Neutral
+   * path segments prove no wordlist is involved.
+   */
+  describe('sibling 401/403 premise requires an authenticated same-request 2xx (differential)', () => {
+    const at = (seg: string) => ({
+      route: `/api/v1/${seg}/env_A/items`,
+      sibling: `/api/v1/${seg}/env_A/settings`,
+    })
+    const run = (
+      seg: string,
+      authedStatus: number | null,
+      witnessExtra: Record<string, unknown> = {},
+    ) => {
+      const { route, sibling } = at(seg)
+      const anon403 = entry('g', 'setup', 403, '{"error":"forbidden"}', { pathAndQuery: sibling })
+      const replay =
+        authedStatus === null
+          ? []
+          : [
+              attest(
+                entry(
+                  'gw',
+                  'setup',
+                  authedStatus,
+                  authedStatus === 403 ? '{"error":"forbidden"}' : '{"saved":true}',
+                  authed({ pathAndQuery: sibling, ...witnessExtra }),
+                ),
+              ),
+            ]
+      return assess([anon403, ...replay], route)
+    }
+
+    test('clean twin: sibling 403 to the anonymous AND the authenticated caller -> REJECTED', () => {
+      for (const authedStatus of [403, null]) {
+        const r = run('zq', authedStatus)
+        assert.equal(r.confirmed, false, `${authedStatus}: ${r.reason}`)
+        assert.equal(r.rejectedBy, 'missing_non_public_premise', `${authedStatus}`)
+      }
+    })
+
+    test('true positive: authenticated sibling replay served 2xx -> CONFIRMED', () => {
+      const r = run('zq', 200)
+      assert.equal(r.confirmed, true, r.reason)
+      assert.equal(r.evidence.siblingGuardStatus, 403)
+      assert.equal(r.evidence.siblingGuardExchangeId, 'g')
+    })
+
+    test('near-miss: authenticated 2xx on a different body, query or non-volatile header -> REJECTED', () => {
+      const { sibling } = at('zq')
+      const cases: Array<[string, Record<string, unknown>]> = [
+        ['body', { requestBody: '{"plan":"other"}' }],
+        ['query', { pathAndQuery: `${sibling}?view=other` }],
+        [
+          'content-type',
+          {
+            requestHeaders: {
+              'content-type': 'application/x-www-form-urlencoded',
+              authorization: 'Bearer tok-alice-0123456789',
+            },
+          },
+        ],
+      ]
+      for (const [name, extra] of cases) {
+        const r = run('zq', 200, extra)
+        assert.equal(r.confirmed, false, name)
+        assert.equal(r.rejectedBy, 'missing_non_public_premise', name)
+      }
+    })
+
+    test('rename invariance: the premise verdict never depends on a namespace segment name', () => {
+      const ref = { clean: run('zq', 403), tp: run('zq', 200) }
+      for (const seg of ['client', 'forms']) {
+        const clean = run(seg, 403),
+          tp = run(seg, 200)
+        assert.deepEqual(
+          [clean.confirmed, clean.rejectedBy],
+          [ref.clean.confirmed, ref.clean.rejectedBy],
+          seg,
+        )
+        assert.deepEqual([tp.confirmed, tp.rejectedBy], [ref.tp.confirmed, ref.tp.rejectedBy], seg)
+      }
+      // `/public/` is the pre-existing share-link surface gate, which runs before (and never reaches) the premise.
+      for (const status of [403, 200]) {
+        const r = run('public', status)
+        assert.equal(r.confirmed, false, `${status}`)
+        assert.equal(r.rejectedBy, 'credential_lifecycle', `${status}`)
+      }
+    })
   })
 })

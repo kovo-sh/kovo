@@ -22,7 +22,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import {
   buildEvidenceFactGraph,
   evaluateIntraTenantRbac,
@@ -73,6 +73,7 @@ interface Exchange {
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
   consumedCapabilities?: string[]; actorCapability?: string
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
+  wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
@@ -212,7 +213,8 @@ function legacyClaimsConfirmed(c: CorpusCase): boolean {
         bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody),
         personaHandle: cap?.handle ?? persona?.handle ?? null, sessionRole: ex.arm,
         actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
-        ...(cap ? { actorTenant: cap.tenant } : {}), ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}), nonce: 'parity-nonce',
+        ...(cap ? { actorTenant: cap.tenant } : {}), ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}), nonce: 'parity-nonce',
       },
       response: {
         status: ex.status, headers: fillAll(ex.responseHeaders, vars), bodyBytes: Buffer.byteLength(body, 'utf8'),

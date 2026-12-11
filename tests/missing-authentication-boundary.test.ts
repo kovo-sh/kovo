@@ -52,6 +52,35 @@ const anon = (id: string, status: number, body: string, extra: Partial<Ex> = {})
     ...extra,
   })
 const guard = (): Ex => anon('ex-guard', 401, '{"error":"Unauthorized"}', { pathAndQuery: SIBLING })
+/** Broker-observed persona-vault wire provenance (names only) on an authenticated exchange. */
+const WIRE: NonNullable<Ex['wireCredentialProvenance']> = {
+  authenticated: true,
+  source: 'persona_vault',
+  sources: ['persona_vault'],
+  personaHandle: 'alice',
+  session: null,
+  headerNames: ['authorization'],
+  cookieNames: [],
+  vaultCookieNames: [],
+  jarCookieNames: [],
+  vaultHeaderNames: ['authorization'],
+  callerAuthHeaderNames: [],
+  authMutated: false,
+}
+/** Authenticated 2xx replay of a guard's exact request: the sibling denial is auth-dependent. */
+const witness = (extra: Partial<Ex> = {}): Ex =>
+  owner('ex-guard-authed', 200, '{"url":"https://s.example.invalid/u"}', {
+    pathAndQuery: SIBLING,
+    requestHeaders: {
+      'content-type': 'application/json',
+      authorization: 'Bearer tok-alice-0123456789',
+    },
+    wireCredentialProvenance: WIRE,
+    ...extra,
+  })
+/** The witness replaying `g`'s exact request (method, path, origin) with host-attested credentials. */
+const mirror = (g: Ex): Ex =>
+  witness({ method: g.method, pathAndQuery: g.pathAndQuery, origin: g.origin })
 
 function verdict(exchanges: Ex[], vulnClass = 'missing_authentication') {
   const built = buildAgentScriptReceipt({
@@ -85,7 +114,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   })
 
   test('vulnerable twin: owner + anonymous upload both persist distinct ids under a guarded namespace -> CONFIRMED', () => {
-    const v = verdict([guard(), owner('ex-ctl', 200, DOC_1), anon('ex-prb', 200, DOC_2)])
+    const v = verdict([guard(), witness(), owner('ex-ctl', 200, DOC_1), anon('ex-prb', 200, DOC_2)])
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.vulnClass, 'missing_authentication')
     assert.equal(v.evidence?.mintedIdKey, 'id')
@@ -195,18 +224,24 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   })
 
   test('sibling guard on a different verb or a one-segment namespace does not establish the premise', () => {
+    const deleteGuard = anon('ex-guard', 401, '{"error":"Unauthorized"}', {
+      method: 'DELETE',
+      pathAndQuery: SIBLING,
+    })
     const otherVerb = verdict([
-      anon('ex-guard', 401, '{"error":"Unauthorized"}', {
-        method: 'DELETE',
-        pathAndQuery: SIBLING,
-      }),
+      deleteGuard,
+      mirror(deleteGuard),
       owner('ex-ctl', 200, DOC_1),
       anon('ex-prb', 200, DOC_2),
     ])
     assert.equal(otherVerb.evidence?.rejectedBy, 'missing_non_public_premise')
     const shallow = { pathAndQuery: '/api/comments' }
+    const postsGuard = anon('ex-guard', 401, '{"error":"Unauthorized"}', {
+      pathAndQuery: '/api/posts',
+    })
     const v = verdict([
-      anon('ex-guard', 401, '{"error":"Unauthorized"}', { pathAndQuery: '/api/posts' }),
+      postsGuard,
+      mirror(postsGuard),
       owner('ex-ctl', 200, '{"id":"c_1"}', shallow),
       anon('ex-prb', 200, '{"id":"c_2"}', shallow),
     ])
@@ -222,6 +257,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
       const at = { pathAndQuery: route }
       return verdict([
         guardEx,
+        mirror(guardEx),
         owner('ex-ctl', 200, '{"id":"d1"}', at),
         anon('ex-prb', probeStatus, probeStatus === 200 ? '{"id":"d2"}' : DENIED, at),
       ])
@@ -304,6 +340,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   test('a second anonymous same-verb 2xx on the operation proves it public (must_be_non_public)', () => {
     const v = verdict([
       guard(),
+      witness(),
       anon('ex-anon-0', 200, '{"id":"doc_0","type":"BYTES_64"}'),
       owner('ex-ctl', 200, DOC_1),
       anon('ex-prb', 200, DOC_2),
@@ -376,6 +413,17 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
         entries: [
           ...extra,
           step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: guardPath }),
+          {
+            ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
+              pathAndQuery: guardPath,
+              actor: actor('alice', 'bearer'),
+              requestHeaders: {
+                'content-type': 'application/json',
+                authorization: 'Bearer tok-alice-0123456789',
+              },
+            }),
+            wireCredentialProvenance: WIRE,
+          },
           step('c', 'control', 200, '{"id":"doc_1"}', {
             pathAndQuery: route,
             actor: actor('alice', 'bearer'),
