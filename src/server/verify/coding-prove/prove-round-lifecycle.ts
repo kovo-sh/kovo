@@ -6,10 +6,14 @@
  *
  * Every grace wait is bounded by the round's own `timeoutMs` (a structural bound, no extra magic
  * constant): a round can therefore hold its lease for at most a small multiple of its own timeout, and
- * every bound that is hit emits a `coding_prove.*` counter instead of failing silently.
+ * every bound that is hit emits a `coding_prove.*` counter instead of failing silently. Each phase arms the
+ * round's ONE {@link ProveRoundClock}, which also bounds every drain of the realm's own microtask queue (a
+ * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
+ * round queues behind a foreign origin quiesce hold.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
+import { callInRealm, type ProveRoundClock, settleFromRealm } from './prove-realm-microtasks.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
@@ -69,11 +73,18 @@ async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> 
   }
 }
 
+/** The realm a round's script runs in and the round clock bounding it. */
+export interface DrivenRealm {
+  readonly realm: Context
+  readonly clock: ProveRoundClock
+}
+
 /**
  * Run the round's script (`start` may throw synchronously, e.g. the VM's own sync timeout) and wait for
- * every adopted host operation. On any timeout the round's `abort` signal fires, and in-flight host
- * operations are drained (bounded by `timeoutMs`) before the timeout error propagates — so no brokered
- * write is still on the wire when deferred cleanups run or the write lease is released.
+ * every adopted host operation, under the round clock (`driven`) armed with `timeoutMs`. On any timeout the round's
+ * `abort` signal fires, and in-flight host operations are drained (bounded by `timeoutMs`) before the timeout
+ * error propagates — so no brokered write is still on the wire when deferred cleanups run or the write lease
+ * is released.
  */
 export async function runRoundScriptWithTimeout(opts: {
   readonly round: 1 | 2
@@ -81,22 +92,28 @@ export async function runRoundScriptWithTimeout(opts: {
   readonly start: () => unknown
   readonly scope: Pick<VmRejectionScope, 'drain'>
   readonly abort: AbortController
+  readonly driven: DrivenRealm
   readonly onCounter: Counter
 }): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const run = Promise.resolve(opts.start()).then(() => opts.scope.drain())
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(
-          new ProveSandboxTimeoutError(
-            `Verification script round ${opts.round} exceeded ${opts.timeoutMs}ms timeout`,
-          ),
-        )
-      }, opts.timeoutMs)
+  const { realm, clock } = opts.driven
+  // Armed BEFORE the script starts: a hop the script's synchronous part issues may already queue for a lease.
+  const timeout = new Promise<never>((_resolve, reject) => {
+    clock.arm(opts.timeoutMs, cause => {
+      if (cause === 'realm_microtasks') opts.onCounter?.('coding_prove.realm_microtasks_timeout')
+      reject(
+        new ProveSandboxTimeoutError(
+          `Verification script round ${opts.round} exceeded ${opts.timeoutMs}ms timeout`,
+        ),
+      )
     })
+  })
+  // Observed by the race below; a synchronous `start` throw ends the clock before it can ever reject.
+  timeout.catch(noop)
+  try {
+    const run = settleFromRealm(realm, opts.start()).then(() => opts.scope.drain())
     await Promise.race([run, timeout])
   } catch (err) {
+    clock.end()
     if (isProveTimeoutError(err)) {
       opts.abort.abort(err)
       opts.onCounter?.('coding_prove.timeout_aborted_inflight')
@@ -106,7 +123,7 @@ export async function runRoundScriptWithTimeout(opts: {
     }
     throw err
   } finally {
-    if (timer !== undefined) clearTimeout(timer)
+    clock.end()
   }
 }
 
@@ -160,18 +177,25 @@ export async function runHostSettlementPhase<T>(settle: () => Promise<T>): Promi
  * Run `kovo.defer` cleanups (LIFO), bounded as a whole by `graceMs`; errors never mask the verdict.
  * Cleanups run under their OWN signal (never a re-armed script signal), which is aborted once the
  * cleanup phase ends so straggling cleanup work cannot send after the round's lease is released.
+ * A script cleanup runs as a job of its realm's queue, inside a drain bounded by the re-armed round clock.
  */
 export async function runDeferredCleanups(
   deferred: readonly (() => unknown)[],
   graceMs: number,
   onCounter: Counter,
+  driven: DrivenRealm,
 ): Promise<void> {
   if (deferred.length === 0) return
   const cleanupAbort = new AbortController()
+  driven.clock.arm(graceMs, cause => {
+    if (cause === 'realm_microtasks') onCounter?.('coding_prove.deferred_cleanup_realm_timeout')
+  })
   const all = (async () => {
     for (const cleanup of [...deferred].reverse()) {
       try {
-        await cleanupSignalStore.run(cleanupAbort.signal, () => Promise.resolve().then(cleanup))
+        await cleanupSignalStore.run(cleanupAbort.signal, () =>
+          callInRealm(driven.realm, cleanup, []),
+        )
       } catch {
         onCounter?.('coding_prove.deferred_cleanup_error')
       }
@@ -182,6 +206,7 @@ export async function runDeferredCleanups(
       onCounter?.('coding_prove.deferred_cleanup_grace_exceeded')
     }
   } finally {
+    driven.clock.end()
     cleanupAbort.abort(new Error('deferred cleanup phase ended'))
   }
 }

@@ -37,6 +37,7 @@ import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const AUTH_SENTINEL = 'tok-sentinel-auth-5f0c9a7e31d4'
 const COOKIE_SENTINEL = 'sid-sentinel-cookie-8b2e6d4c90aa'
@@ -109,6 +110,7 @@ function openRound() {
     const vmContext = createContext({ kovo: { http, ...(io.state ? { state: io.state } : {}) } })
     return {
       vmContext,
+      clock: new ProveRoundClock(),
       scope: openVmRejectionScope(vmContext),
       roundAbort: new AbortController(),
       deferred: [],

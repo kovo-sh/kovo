@@ -15,10 +15,13 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import {
   buildProveSandboxGlobals,
   normalizeProveHttpCall,
-  PROVE_SANDBOX_CONTEXT_OPTIONS,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  PROVE_SANDBOX_CONTEXT_OPTIONS,
+  ProveRoundClock,
+} from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 const ESCAPE_FLAG = '__kovoRealmEscape'
@@ -83,7 +86,11 @@ describe('S0 sandbox realm purity', () => {
   const deferred: (() => unknown)[] = []
 
   function realm() {
-    const sandbox = buildProveSandboxGlobals(fakeKovo, Object.freeze({ log: () => undefined }))
+    const sandbox = buildProveSandboxGlobals(
+      fakeKovo,
+      Object.freeze({ log: () => undefined }),
+      new ProveRoundClock(),
+    )
     // The host re-contextifies with the same strict options; an already-contextified sandbox is returned as-is.
     return createContext(sandbox, PROVE_SANDBOX_CONTEXT_OPTIONS)
   }

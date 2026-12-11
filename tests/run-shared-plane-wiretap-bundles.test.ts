@@ -38,6 +38,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const APP = 'https://app.example'
 const PERSONA_NEEDLE = 'kovo-persona-canary-c44a7e'
@@ -181,6 +182,7 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       })
       return {
         vmContext,
+        clock: new ProveRoundClock(),
         scope: openVmRejectionScope(vmContext),
         roundAbort: new AbortController(),
         deferred: [],

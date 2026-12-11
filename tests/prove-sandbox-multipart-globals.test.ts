@@ -16,6 +16,10 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  ProveRoundClock,
+  settleFromRealm,
+} from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 const ESCAPE_FLAG = '__kovoBinaryRealmEscape'
@@ -29,7 +33,11 @@ interface Sent {
 
 function realm() {
   const kovo = Object.freeze({ http: async () => Object.freeze({ status: 200 }) })
-  return buildProveSandboxGlobals(kovo, Object.freeze({ log: () => undefined }))
+  return buildProveSandboxGlobals(
+    kovo,
+    Object.freeze({ log: () => undefined }),
+    new ProveRoundClock(),
+  )
 }
 
 function hostWith(sent: Sent[], byteBodies: boolean) {
@@ -60,7 +68,10 @@ function headerOf(req: Sent, name: string): string | undefined {
 
 describe('prove sandbox binary / multipart globals', () => {
   it('builds FormData + File([Buffer]) + Uint8Array; forbidden host globals stay unreachable', async () => {
-    const out = (await new Script(`(async () => {
+    const ctx = realm()
+    const out = (await settleFromRealm(
+      ctx,
+      new Script(`(async () => {
       const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
       const buf = Buffer.from('hello', 'utf8')
       const file = new File([buf, bytes], 'pic.png', { type: 'IMAGE/PNG' })
@@ -76,7 +87,8 @@ describe('prove sandbox binary / multipart globals', () => {
         fd.get('raw').name, [...fd.keys()].join(','), fd.has('caption'),
         typeof process, typeof require, typeof fs, typeof child_process, typeof module, typeof fetch,
       ].join('|')
-    })()`).runInContext(realm())) as string
+    })()`).runInContext(ctx),
+    )) as string
     assert.equal(
       out,
       'true|true|aGVsbG8=|hi|68656c6c6f6162|2|true|pic.png|image/png|9|hello|raw.bin|caption,file,raw|true|' +

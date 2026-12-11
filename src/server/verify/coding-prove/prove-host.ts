@@ -204,7 +204,10 @@ export class CodingProveHost {
       )
     } finally {
       // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
-      await runDeferredCleanups(state.deferred, timeoutMs, this.core.onCounter)
+      await runDeferredCleanups(state.deferred, timeoutMs, this.core.onCounter, {
+        realm: vmContext,
+        clock: state.clock,
+      })
       // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
       // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
       await closeAndDrainScope(scope, timeoutMs, this.core.onCounter)
@@ -234,6 +237,7 @@ export class CodingProveHost {
         start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
         scope,
         abort: roundAbort,
+        driven: { realm: vmContext, clock: state.clock },
         onCounter: this.core.onCounter,
       })
       const floating = scope.unhandled()
@@ -400,6 +404,7 @@ export class CodingProveHost {
         session = state.session
         return {
           vmContext,
+          clock: state.clock,
           scope,
           roundAbort,
           deferred: state.deferred,
