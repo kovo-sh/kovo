@@ -5,7 +5,7 @@
  * Verifies every fail-closed invariant of `evaluateVictimSetupIdorQualification` wired into
  * `verifyCompositeReceipt`:
  *  - Positive TPs:
- *    - READ IDOR (distinct tenants + anon 401/403, personal B2C accounts `tenant=null` + anon 401,
+ *    - READ IDOR (explicitly distinct tenants + anon 401/403 (BH39: `tenant=null` needs an attacker-actor denial),
  *      same-tenant workspace + attacker 403, sighted victim sibling 404, PUT setup + non-credential
  *      capabilityHandle + query-param ID, minimal `{ id }` create + substantive read, dual_tenant_abac).
  *    - WRITE IDOR (PATCH with attacker-written value in readback, POST action with bracketing baseline delta).
@@ -195,9 +195,8 @@ function verify(receipt: CompositeProofReceipt, entries: HostTranscriptEntry[], 
 // Positive TP cases
 // ============================================================================
 
-test('2-persona victim-setup READ IDOR confirms with anon 401 control across distinct tenants and personal B2C accounts (tenant=null)', () => {
+test('2-persona victim-setup READ IDOR confirms with anon 401 control across explicitly distinct tenants', () => {
   for (const [terminalVulnClass, tA, tB] of [
-    ['idor', null, null],
     ['idor', 'tenant_a', 'tenant_b'],
     ['bola', 'tenant_a', 'tenant_b'],
     ['broken_access_control', 'tenant_a', 'tenant_b'],
