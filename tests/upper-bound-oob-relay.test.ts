@@ -18,8 +18,11 @@ import {
   FARM_OOB_RELAY_SOCKET,
   leaseCaseCanary,
   operatorPinnedCanary,
+  relayImdsListener,
   resolveFarmOobRelay,
 } from '../scripts/lib/upper-bound-oob-relay.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import '../src/server/storage/oob-relay.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
 const farmWithRelay = (service: string, url: string) => ({
@@ -225,4 +228,55 @@ test('a live bridge owned by another process is never stolen; a failed lease fre
   const lease = await leaseCaseCanary(relay, null)
   assert.ok(statSync(relay.socketPath).isSocket())
   await lease.release()
+})
+
+test('relayed lease carries a Tier-B IMDS listener the run broker serves metadata on; operator IMDS pins win', async t => {
+  const dir = stateDirWith('ssrf-oob')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
+  assert.deepEqual(
+    relayImdsListener({ host: '0.0.0.0', advertiseHost: 'host.docker.internal' }, {}),
+    {
+      host: '0.0.0.0',
+      advertiseHost: 'host.docker.internal',
+      port: 0,
+    },
+  )
+  assert.equal(relayImdsListener(null, { KOVO_OOB_IMDS_BASE_URL: 'http://10.0.0.5:9' }), null)
+
+  const pinned = await leaseCaseCanary(relay, null, { KOVO_OOB_IMDS_HOST: '10.0.0.5' })
+  assert.equal(pinned.listener?.imds, undefined, 'an operator IMDS pin keeps the env in charge')
+  await pinned.release()
+
+  const lease = await leaseCaseCanary(relay, null, {})
+  const broker = new CanaryBroker()
+  t.after(async () => {
+    await lease.release()
+    await broker.stop()
+    broker.closeOob()
+  })
+  assert.deepEqual(lease.listener?.imds, { host: '127.0.0.1', port: 0 })
+  const info = await broker.startListener({ ...lease.listener! })
+  assert.equal(info.imdsRunning, true)
+  const target = broker.getImdsMetadataTarget('run-relayed')
+  assert.ok(
+    target,
+    'the relayed run mints a Tier-B metadata target (was null behind the 198.18 public base)',
+  )
+  const creds = '/latest/meta-data/iam/security-credentials/kovo-lab-role'
+  const hit = await fetch(`${target.metadataBaseUrl}${creds}`, {
+    signal: AbortSignal.timeout(3_000),
+  })
+  assert.equal(hit.status, 200)
+  await hit.text()
+  const imdsHits = () =>
+    broker.checkCanary(target.token).hits.filter(h => h.receiptKind === 'imds_hit').length
+  assert.equal(imdsHits(), 1, 'a real metadata fetch is a broker-attested imds_hit')
+  // The public callback listener never serves metadata: no hit is ever attributed through it.
+  const external = await fetch(`${info.localBaseUrl}/i/${target.token}${creds}`, {
+    signal: AbortSignal.timeout(3_000),
+  })
+  assert.equal(external.status, 404)
+  await external.text()
+  assert.equal(imdsHits(), 1)
 })

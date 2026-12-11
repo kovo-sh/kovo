@@ -21,6 +21,7 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { recordWsConversationFact } from './prove-ws-fact.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -504,6 +505,9 @@ function recordWebsocketExchange(
     usedHandles: [...usedHandles],
   }
   state.exchanges.push(recorded)
+  // The run fact log bounds every proof window by `seq`: an unrecorded WS member would fail it as `origin_unquiesced`.
+  const factLog = evidenceFactLog(core.evidence)
+  if (factLog) recordWsConversationFact(factLog, recorded, res.durationMs)
   return recorded
 }
 
