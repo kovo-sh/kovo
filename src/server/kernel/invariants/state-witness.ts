@@ -778,11 +778,13 @@ function isReadbackOnTerminalObject(
  * C-BIND-2C: a post-mutation readback witnesses the terminal only through a host-observed relation to it: object binding
  * on the terminal's addressed object (`isReadbackOnTerminalObject`, the readback half of the `bindEvidence` `delta`
  * dimension), a same-route pre-terminal baseline delta (looser than `bindEvidence` `delta`, which also needs object
- * binding: the economic families witness a balance read this way and verify it in their own oracle), a capability the
- * terminal emitted and the readback consumed, the same principal's denied -> granted flip on the readback's exact
- * request, or the terminal's own protocol-decoded response returning the readback's identified flat record (every scalar
- * entry of it is an entry of one identified flat terminal record) carrying a `[key, value]` entry the terminal's request
- * wrote, so shared response metadata never binds.
+ * binding: the economic families witness a balance read this way and verify it in their own oracle), the same
+ * principal's denied -> granted flip on the readback's exact request, or the terminal's own protocol-decoded response
+ * returning the readback's identified flat record (every scalar entry of it is an entry of one identified flat terminal
+ * record) carrying a `[key, value]` entry the terminal's request wrote, so shared response metadata never binds. A
+ * capability the terminal emitted and the readback consumed is no relation on its own: any token the ack returned (a
+ * rotated CSRF value) can be sealed and presented on an unrelated public feed, so it binds only through the relations
+ * above.
  */
 function isReadbackBoundToTerminal(
   rb: HydratableEntry,
@@ -790,11 +792,9 @@ function isReadbackBoundToTerminal(
   entriesById: ReadonlyMap<string, HydratableEntry>,
   isCrossTenantCls: boolean,
 ): boolean {
-  const emitted = new Set(termEx.emittedCapabilities ?? [])
   if (
     isReadbackOnTerminalObject(rb, termEx, entriesById) ||
     hasBracketingBaselineDelta(rb, termEx, entriesById) ||
-    (rb.consumedCapabilities ?? []).some(cap => emitted.has(cap)) ||
     deniedBeforeTerminal(rb, termEx, entriesById, isCrossTenantCls)
   )
     return true

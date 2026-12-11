@@ -560,11 +560,12 @@ describe('post-mutation readback must be bound to the terminal object', () => {
       'rb',
       'same-route pre-terminal baseline delta',
     )
-    const t = { ...term, emittedCapabilities: ['cap:session'] }
+    // R3-05: a token the ack returned (sealed, then presented on an unrelated public feed) is no relation on its own.
+    const t = { ...term, emittedCapabilities: ['cap:csrf'] }
     assert.equal(
-      select({ ...activity(), consumedCapabilities: ['cap:session'] }, t),
-      'rb',
-      'capability lineage',
+      select({ ...activity(), consumedCapabilities: ['cap:csrf'] }, t),
+      null,
+      'capability lineage alone never binds an unrelated feed',
     )
     const denied = { ...activity(50), exchangeId: 'pre', step: { ...activity().step, status: 403 } }
     const grant = {
