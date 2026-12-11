@@ -223,7 +223,7 @@ describe('lease-bound admission never widens its lease (docs-only Gemini impleme
     assert.doesNotMatch(h.err, /DAG_LEASE_OVERRUN_REFUSED|DAG_LEASE_VIOLATION/)
   })
 
-  it('--target-branch and the post-run audit apply the same rule', () => {
+  it('--target-branch and the post-run audit apply the same rule', async () => {
     const planJob = {
       ...{ stream: 'fx', branch: 'agents/fx', mode: 'implement', model: 'neon' },
       ...{ allowGeminiImplement: true, lease: DOCS },
@@ -232,10 +232,10 @@ describe('lease-bound admission never widens its lease (docs-only Gemini impleme
     const plan = { repoRoot: tmp, baseSha: 'b', targetBranch: { ref: 'int/x' }, jobs: [planJob] }
     const lines: string[] = []
     const row = { stream: 'fx', branch: 'agents/fx', exit: 0 }
-    const refused = leaseLib.refuseOutOfLeaseLanding(row, planJob, plan, {
-      say: (l: string) => lines.push(l),
-      touchedFiles: touched,
-    })
+    const gate = { say: (l: string) => lines.push(l), touchedFiles: touched }
+    const refused = await leaseLib.landWithLeaseGate(row, planJob, plan, gate, () =>
+      assert.fail('an out-of-lease branch never reaches its landing primitive'),
+    )
     assert.equal(refused.exit, 1)
     assert.match(lines.join('\n'), /DAG_LEASE_OVERRUN_REFUSED job=fx reason=admission_bound_lease/)
     const ledger = createDagLeaseLedger()
