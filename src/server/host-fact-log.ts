@@ -1052,6 +1052,31 @@ export interface HostExchangeCapabilityFlow {
   readonly cryptoAttestations: readonly HostCryptoAttestation[]
 }
 
+/**
+ * An exchange id names ONE observed exchange: re-recording it with the same wire content is idempotent, but a collision
+ * carrying a different exchange throws instead of silently resolving the newcomer to the earlier, unrelated fact.
+ */
+function assertSameExchangeContent(
+  existing: Readonly<HostExchangeFact>,
+  input: HostExchangeFactInput,
+): Readonly<HostExchangeFact> {
+  const text = (v: unknown): string | null => (v != null ? String(v) : null)
+  const differs = Object.entries({
+    method: [existing.method, (input.method || 'GET').toUpperCase()],
+    origin: [existing.origin, input.origin || ''],
+    pathAndQuery: [existing.pathAndQuery, input.pathAndQuery || '/'],
+    status: [existing.status ?? null, input.status ?? null],
+    rawRequestBody: [text(existing.rawRequestBody), text(input.rawRequestBody)],
+    rawResponseBody: [text(existing.rawResponseBody), text(input.rawResponseBody)],
+    actor: [existing.actor ?? null, input.actor ?? null],
+  }).filter(([, [was, now]]) => !Object.is(was, now))
+  if (differs.length === 0) return existing
+  const fields = differs.map(([k]) => k).join(',')
+  throw new Error(
+    `HostFactLog.recordExchange: exchange id collision ${existing.exchangeId} (${fields} differ)`,
+  )
+}
+
 function recordOnce<T extends { readonly id: string }>(
   map: Map<string, T>,
   frozen: T,
@@ -1106,11 +1131,11 @@ export class HostFactLog {
     for (const fact of this.exchanges.values()) assertCleanKernelRequestPlane(fact, 'HostFactLog')
   }
 
-  /** Record one immutable host-observed exchange. Duplicate exchangeIds are rejected (append-only). */
+  /** Record one immutable host-observed exchange: an identical re-record is idempotent, a content collision throws. */
   recordExchange(input: HostExchangeFactInput): Readonly<HostExchangeFact> {
     const exchangeId = mintExchangeId(input.exchangeId)
     const existing = this.exchanges.get(exchangeId)
-    if (existing) return existing
+    if (existing) return assertSameExchangeContent(existing, input)
     const seq =
       typeof input.seq === 'number' && Number.isFinite(input.seq)
         ? ((this.nextSeq = Math.max(this.nextSeq, input.seq)), input.seq)

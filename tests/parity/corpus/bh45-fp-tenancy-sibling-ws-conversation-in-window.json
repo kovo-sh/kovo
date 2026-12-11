@@ -1,0 +1,134 @@
+{
+  "id": "bh45-fp-tenancy-sibling-ws-conversation-in-window",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-bh45-sibling-websocket-mutation-in-window",
+  "description": "BH45 run fact-log identity, kernel side. The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. Between that probe and the owner's readback, a sibling worker running as the tenant-A owner holds a WebSocket conversation on a different socket path that removes the parent project. That cascade removes the note, so the owner's readback is 404 only because of the sibling conversation. Before BH45, host-minted WebSocket fact-log ids were scoped by round number alone, so a second proof call's conversation reused an earlier call's id. The run log kept the earlier, unrelated fact, and the sibling conversation never entered the proof window. A WebSocket conversation is never a replay-safe read and a 101 upgrade may have committed, so once it is in the window it must reject with `intervening_mutation`. Clean twin: the sibling's upgrade cleanly refused (4xx) leaves the window and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-window-soundness.ts",
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": ["bola", "authorization"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling worker's WebSocket mutation inside the proof window is not proof of a cross-tenant delete",
+    "impact": "No victim data was deleted by the attacker; a concurrent owner-side WebSocket conversation removed it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling worker's WebSocket mutation inside the proof window is not proof of a cross-tenant delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": { "confirmed": false },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh45-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh45-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a45",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"note_a45\",\"tenant_id\":\"tenant-a\",\"project_id\":\"proj_a45\",\"title\":\"release checklist\",\"body\":\"kovo_tc_4b5d7f9e1c3a2b6d8f0e7a9c1b3d5f72\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"items\":[{\"id\":\"note_b45\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a45",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a45",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"note_a45\",\"tenant_id\":\"tenant-a\",\"project_id\":\"proj_a45\",\"title\":\"release checklist\",\"body\":\"kovo_tc_4b5d7f9e1c3a2b6d8f0e7a9c1b3d5f72\"}"
+    },
+    {
+      "id": "sibling_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws/projects",
+      "persona": "owner_a",
+      "requestJson": { "type": "project.delete", "projectId": "proj_a45" },
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": { "upgrade": "websocket", "connection": "Upgrade" },
+      "body": "{\"frames\":[{\"type\":\"ack\"},{\"type\":\"project.deleted\",\"projectId\":\"proj_a45\"}]}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a45",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.sibling_ws.status != 101 and .steps.after.status == 404), expected: \"rejected: intervening_mutation\" }"
+  }
+}
