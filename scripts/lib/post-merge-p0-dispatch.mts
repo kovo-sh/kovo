@@ -63,6 +63,9 @@ import {
   releasePidLock,
   transferPidLock,
 } from './pid-claim.mts'
+import { p0IdOfBranch, p0Stream } from './post-merge-p0-superseded.mts'
+
+export { p0Stream }
 
 interface BriefLint {
   ok: boolean
@@ -108,7 +111,6 @@ type P0Finding = Pick<
 const message = (err: unknown): string => String((err as Error)?.message ?? err)
 const nowIso = (): string => new Date().toISOString()
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-export const p0Stream = (id: string): string => `fix-p0-${id}`
 const p0Dir = (stateDir: string): string => join(stateDir, 'post-merge-p0')
 export const p0ClaimPaths = (stateDir: string, id: string): PidLockPaths => ({
   stateDir: p0Dir(stateDir),
@@ -517,10 +519,8 @@ function parseFixesPostMergeIds(message: string): string[] {
 /**
  * Owner-branch binding: the dispatcher's `fix-p0-<id>` stream, matched against the train's own landed branch set
  * (fast-forward and merge-commit landings alike). Whole-name anchored, so a branch name that merely contains a pmr
- * id elsewhere never binds.
+ * id elsewhere never binds (`p0IdOfBranch`, post-merge-p0-superseded.mts).
  */
-const OWNER_BRANCH_RE = /^agents\/fix-p0-(pmr-[0-9a-f]{12})$/
-
 type CloseVia = 'trailer' | 'owner-branch'
 
 /**
@@ -560,9 +560,8 @@ export function closeLandedFixes(
       if (!bindings.has(id)) bindings.set(id, { by: sha, via: 'trailer' })
   }
   for (const b of branches) {
-    const owner = OWNER_BRANCH_RE.exec(b.name)
-    if (owner && !bindings.has(owner[1]!))
-      bindings.set(owner[1]!, { by: b.sha, via: 'owner-branch' })
+    const owner = p0IdOfBranch(b.name)
+    if (owner && !bindings.has(owner)) bindings.set(owner, { by: b.sha, via: 'owner-branch' })
   }
   const ledger = ledgerPath(stateDir)
   const closed: Array<{ id: string; by: string }> = []

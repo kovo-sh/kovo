@@ -896,6 +896,8 @@ export function collectStatus(opts) {
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt,
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
+    // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
+    superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
     stall,
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
@@ -916,6 +918,7 @@ function printStatus(s) {
   lines.push(t
     ? `  last_train:          ${t.finishedAt} status=${t.status} merged=${names(t.merged)} failed=${names(t.failed)} conflict=${names(t.conflict)}`
     : '  last_train:          -')
+  lines.push(`  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`)
   lines.push(...p0StatusLines(s.postMergeP0), `  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s))
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)

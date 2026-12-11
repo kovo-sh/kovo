@@ -62,6 +62,7 @@ import * as size from './merge-train-batch-size.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
+import { dropSupersededP0Tickets } from './post-merge-p0-superseded.mts'
 import {
   isMergeStatus,
   LANDED_STATUSES,
@@ -271,6 +272,7 @@ export function enqueueBranch(
  * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * A ready critical ticket is claimed ALONE (merge-train-priority.mts lane rules). Returns copies of the claims.
+ * A queued `fix-p0-<id>` ticket whose P0 closed meanwhile is settled SUPERSEDED, never claimed.
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -278,10 +280,12 @@ export function dequeueReadyBatch({
   claimant = process.pid,
   now = Date.now,
   soloSlots = null,
+  env = process.env,
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
     for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
+    for (const line of dropSupersededP0Tickets(q.entries, env, at)) log(line) // closed P0 fix-forwards
     const queued = q.entries
       .filter(e => e.state === 'queued')
       .sort((a, b) => String(a.enqueuedAt).localeCompare(String(b.enqueuedAt)))

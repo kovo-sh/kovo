@@ -7,9 +7,11 @@
  * child that died with an empty summary) is only a logged WAITING progress line: the queue still owns the
  * ticket and a later sweep lands or fails it. No sweep is kicked while the red lock is present.
  *
- * Exit invariant: exit 0 <=> the ticket reached `landed`. When the deadline passes with the ticket still
- * queued / in flight the branch is NOT on main, so the wait returns STILL_QUEUED with exit 1: DAG dependents
- * never start from a main without it and merge-stream.sh never reports it landed. Auto-repair skips it by its
+ * Exit invariant: exit 0 <=> the ticket reached `landed`, or `superseded` (a `fix-p0-<id>` ticket the train
+ * dropped because its P0 closed elsewhere: post-merge-p0-superseded.mts; the stream stops cleanly).
+ * When the deadline passes with the ticket still queued / in flight the branch is NOT on main, so the wait
+ * returns STILL_QUEUED with exit 1: DAG dependents never start from a main without it and merge-stream.sh
+ * never reports it landed. Auto-repair skips it by its
  * distinct row detail (kovo-dispatch-results.mjs mergeFailureDetail), never re-dispatching a queued branch.
  */
 import { MERGE_STATUS } from './merge-status.mts'
@@ -84,6 +86,9 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
         ticket.reason,
         ticket.logPath,
       )
+    if (ticket.state === 'superseded')
+      // closed P0 fix-forward dropped by the train: clean, non-failing stop
+      return deps.outcome(branch, ticket.status ?? 'SUPERSEDED', 0, ticket.reason)
     if (!LIVE_STATES.has(ticket.state))
       return deps.outcome(branch, 'UNRESOLVED', 1, `unknown ticket state ${ticket.state}`)
     const red = deps.redLock()

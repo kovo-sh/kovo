@@ -34,7 +34,7 @@ export declare function redLockFields(diag: {
 export interface MergeTrainTicket {
   readonly branch: string
   readonly sha: string
-  readonly state: 'queued' | 'in_flight' | 'landed' | 'failed'
+  readonly state: 'queued' | 'in_flight' | 'landed' | 'failed' | 'superseded'
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
 export declare function readQueue(file?: string): {
