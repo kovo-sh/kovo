@@ -14,6 +14,7 @@ import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import { redact, type NamedSecret } from '../redact.ts'
+import { decodePathSegment } from '../resource-harvest.ts'
 
 export type TenantHeaderSource = 'observed_header' | 'wire_exemplar'
 
@@ -291,14 +292,6 @@ export function extractRedirectPathEntities(input: {
     i += 1
   }
   return out
-}
-
-function decodePathSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
 }
 
 export interface CapturedFrameIngestCallbacks {

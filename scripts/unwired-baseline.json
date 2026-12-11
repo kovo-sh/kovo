@@ -62,7 +62,6 @@
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-    "src/server/core/http/hop-by-hop.ts::HOP_BY_HOP_HEADERS",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
@@ -462,12 +461,6 @@
       "key": "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/http/hop-by-hop.ts::HOP_BY_HOP_HEADERS",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
