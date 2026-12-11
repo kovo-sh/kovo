@@ -40,19 +40,35 @@ describe('SwarmBoard shared facts', () => {
   it('exact-scrubs vault values, dedups exact text and delivers to siblings only', () => {
     const { board: b, mirrored, counters } = factBoundBoard({ secrets: VAULT })
     assert.equal(counters.get('board.vault_scrubber_exact_values'), 1)
-    const posted = runKovoBoardCommand(b, 'w1', ['fact', 'login', 'uses', 'hunter2-persona-pass'], undefined)
+    const posted = runKovoBoardCommand(
+      b,
+      'w1',
+      ['fact', 'login', 'uses', 'hunter2-persona-pass'],
+      undefined,
+    )
     assert.equal(posted.exitCode, 0, posted.text)
     assert.match(posted.text, /^posted fact #1 .*shared-facts\.jsonl/)
-    const again = runKovoBoardCommand(b, 'w1', ['fact', 'login uses hunter2-persona-pass'], undefined)
+    const again = runKovoBoardCommand(
+      b,
+      'w1',
+      ['fact', 'login uses hunter2-persona-pass'],
+      undefined,
+    )
     assert.match(again.text, /already on the board/)
     assert.equal(counters.get('board.fact_duplicate'), 1)
     assert.equal(counters.get('board.fact_posted'), 1)
     const line = '#1 fact (w1) login uses [persona:alice:secret]'
     assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [line])
-    assert.deepEqual(mirrored, [{ seq: 1, workerId: 'w1', text: 'login uses [persona:alice:secret]' }])
+    assert.deepEqual(mirrored, [
+      { seq: 1, workerId: 'w1', text: 'login uses [persona:alice:secret]' },
+    ])
     assert.deepEqual(b.readScopedDeltaFor('w2', 0).events.map(renderSwarmBoardEvent), [line])
     assert.equal(counters.get('board.fact_delivered'), 1)
-    assert.deepEqual(b.readScopedDeltaFor('w1', 0).events, [], 'the poster never re-reads its own fact')
+    assert.deepEqual(
+      b.readScopedDeltaFor('w1', 0).events,
+      [],
+      'the poster never re-reads its own fact',
+    )
     const [e] = b.readDeltaSince(0).events
     assert.ok(e?.kind === 'note' && e.audience === 'fact', 'a fact is never a lead')
     b.dispose()
@@ -62,7 +78,11 @@ describe('SwarmBoard shared facts', () => {
     const hostDir = mkdtempSync(join(tmpdir(), 'shared-facts-'))
     try {
       const mirror = new SharedFactMirror(VAULT)
-      mirror.append({ seq: 1, workerId: 'w1', text: 'early token ghp_abcdefghijklmnopqrstuvwxyz0123456789' })
+      mirror.append({
+        seq: 1,
+        workerId: 'w1',
+        text: 'early token ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+      })
       mirror.bindPlane({ hostDir, mountedAt: hostDir })
       mirror.append({ seq: 2, workerId: 'w2', text: 'pass hunter2-persona-pass' })
       const rows = readFileSync(join(hostDir, SHARED_FACTS_FILE), 'utf8')
