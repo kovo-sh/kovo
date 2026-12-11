@@ -387,6 +387,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-run-wide-sibling-invite-grant-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['invite'], seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },
+  // R3-05 review (W4-03): an org-scoped invite carrying an incidental attested sibling id is tenant-wide, still vetoes.
+  'r305-w4-body-bound-sibling-org-invite-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'invite'],
+    seq: { entitled: 1, sibling_read: 2, invite: 3, prb: 4, denied: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },

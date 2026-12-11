@@ -184,8 +184,18 @@ const siblingAt = (ctx: ScopeCtx, v: string, i: number): boolean =>
     const s = segsOf(x.path)
     return s[i] === v && ctx.probeSegs.slice(0, i).every((p, k) => s[k] === p)
   })
-/** W4-03: every request id is an unlinked attested sibling of the proof object or a prober-unlinked recipient. */
-function bodyBoundSibling(r: ReadonlySet<string>, ids: readonly string[], ctx: ScopeCtx): boolean {
+/**
+ * W4-03: every request id is an unlinked attested sibling of the proof object or a prober-unlinked recipient, and the
+ * grant route sits directly under the probe's own template prefix (R3-05 review: an org-scoped route such as
+ * `<prefix>/org/invites` carrying an incidental sibling id is tenant-wide, never object-scoped).
+ */
+function bodyBoundSibling(
+  segs: readonly string[],
+  r: ReadonlySet<string>,
+  ids: readonly string[],
+  ctx: ScopeCtx,
+): boolean {
+  if (!segs.slice(0, -1).every((s, k) => s === ctx.probeSegs[k])) return false
   const at = ctx.probeSegs.flatMap((s, i) => (idSeg(s) ? [i] : []))
   if (at.some(i => r.has(ctx.probeSegs[i]!)) || (ctx.prober.length > 0 && r.has(ctx.prober)))
     return false
@@ -233,7 +243,7 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
     )
     return reaches && (openGrant || ids.length === 0 || recipientUnattested())
   }
-  if (j < 0 && r !== null && !publicIntent && bodyBoundSibling(r, ids, ctx)) return false
+  if (j < 0 && r !== null && !publicIntent && bodyBoundSibling(segs, r, ids, ctx)) return false
   if (openGrant || !ctx.proberForeign || r === null) return true
   if (j === segs.length - 1 && j >= 0) {
     return (
@@ -257,6 +267,7 @@ const isExchangeLike = (x: unknown): x is OracleExchangeLike =>
 type ScopeInput = {
   readonly priorRunGrants?: readonly OracleExchangeLike[]
   readonly probeExchange: OracleExchangeLike
+  readonly victimSetupExchange?: OracleExchangeLike
 }
 const proofPool = (i: ScopeInput): OracleExchangeLike[] =>
   Object.entries(i)
@@ -306,8 +317,10 @@ export function windowGrantVetoes(
     (fp !== null && ex.credentialFingerprint === fp)
   )
     return true
+  // R3-05 review: the victim setup describes the proof object itself (parent / container links), so it stays proof.
   const pool = proofPool(i),
-    pre = (x: OracleExchangeLike): boolean => typeof x.seq === 'number' && x.seq < a
+    pre = (x: OracleExchangeLike): boolean =>
+      x !== i.victimSetupExchange && typeof x.seq === 'number' && x.seq < a
   const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)]
   return grantReachesProof(
     ex,

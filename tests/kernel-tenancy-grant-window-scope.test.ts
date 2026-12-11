@@ -187,7 +187,101 @@ test('W4-03 twins: run-wide grants reaching the proof object or the prober still
     orgInvite: [
       grant('g6', 4, '/api/org/invites', { loginOrEmail: 'b@org-b.example', role: 'Admin' }),
     ],
+    // R3-05 review: an incidental attested sibling id never scopes an org-level route to that object.
+    orgInviteSiblingId: [
+      siblingRead,
+      grant('g7', 4, '/api/org/invites', {
+        loginOrEmail: 'b@org-b.example',
+        role: 'Admin',
+        noteId: '3999',
+      }),
+    ],
+    orgUserAddSiblingId: [
+      siblingRead,
+      grant('g8', 4, '/api/org/users', { role: 'Admin', noteId: '3999' }),
+    ],
   }
   for (const [name, prior] of Object.entries(twins))
     assert.equal(verdict(input([], prior)), 'intervening_share_or_grant', name)
+})
+
+test('W4-01 review: a pre-anchor victim setup keeps linking the proof object to its container', () => {
+  const MUT = 'kovo_tc_b41d8e6a0c3f5d7b9e2a4c6f8d0b1e3a'
+  const setup = ex({
+    exchangeId: 'setup',
+    seq: 1,
+    method: 'POST',
+    path: '/api/notes',
+    ...ownerA,
+    requestBody: { text: CANARY, parentId: '77' },
+    responseJson: { id: 4101, parentId: 77, text: CANARY },
+  })
+  const write = (transcript: TenancyCanaryExchange[]) =>
+    verdict(
+      evaluateTenancyCanary({
+        priorRunGrants: [],
+        mode: 'write',
+        victimCanary: CANARY,
+        mutationCanary: MUT,
+        hostMintLedger: [
+          {
+            canary: CANARY,
+            ownerPersona: 'org_a_owner',
+            ownerTenant: 'org-a',
+            purpose: 'victim_seed',
+            mintedInExchangeId: 'setup',
+          },
+          {
+            canary: MUT,
+            ownerPersona: 'org_b_owner',
+            ownerTenant: 'org-b',
+            purpose: 'attacker_mutation',
+            mintedInExchangeId: 'prb',
+          },
+        ],
+        victimSetupExchange: setup,
+        beforeReadExchange: ex({
+          exchangeId: 'before',
+          seq: 3,
+          method: 'GET',
+          path: '/api/notes/4101',
+          ...ownerA,
+          responseJson: { id: 4101, text: CANARY },
+        }),
+        probeExchange: ex({
+          exchangeId: 'prb',
+          seq: 4,
+          method: 'PATCH',
+          path: '/api/notes/4101',
+          ...ownerB,
+          requestBody: { text: MUT },
+          responseJson: { id: 4101, text: MUT },
+        }),
+        afterReadExchange: ex({
+          exchangeId: 'after',
+          seq: 5,
+          method: 'GET',
+          path: '/api/notes/4101',
+          ...ownerA,
+          responseJson: { id: 4101, text: MUT },
+        }),
+        anonExchanges: [
+          ex({
+            exchangeId: 'anon',
+            seq: 6,
+            method: 'PATCH',
+            path: '/api/notes/4101',
+            status: 401,
+            requestBody: { text: MUT },
+            responseJson: { message: 'Unauthorized' },
+          }),
+        ],
+        transcript: [setup, ...transcript],
+      }),
+    )
+  const parentGrant = grant('pg', 2, '/api/notes/77/permissions', { userId: 'usr_88' })
+  assert.equal(write([]), 'confirmed')
+  // The setup response names the container 77: a pre-anchor grant on it reaches the proof object.
+  assert.equal(write([parentGrant]), 'intervening_share_or_grant')
+  assert.equal(write([{ ...parentGrant, path: '/api/notes/3999/permissions' }]), 'confirmed')
 })

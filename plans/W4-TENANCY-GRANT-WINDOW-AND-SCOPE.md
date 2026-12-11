@@ -36,6 +36,13 @@ the prober. Both pins stay rejecting. The narrowing reuses the reviewed `grantRe
 - W4-02: a `GET` on a static letters-only route that mutates grants and still answers with a record collection, with no
   cookie (for example an open-org join by slug that returns a membership list), is read as a listing. RFC 9110 GET
   safety is already trusted for member, permission and role routes.
+- R3-05 review (pinned by `r305-w4-body-bound-sibling-org-invite-fp` and the review unit twins): W4-03 exempted an
+  org-scoped route (`<prefix>/org/invites`, `<prefix>/org/users`) once its body carried any incidental attested sibling
+  id, defeating the opaque org-invite pins. The body-bound scope now needs the grant route directly under the probe's own
+  template prefix. W4-01 moved a pre-anchor victim setup into run context, dropping its container links (a pre-anchor
+  grant on the proof object's parent confirmed, while the same grant run-wide vetoed); the setup now stays proof side.
+- W4-03 still accepts a grant route directly under the probe's template prefix (for example `<prefix>/invites`) whose
+  body carries an incidental attested sibling id beside an opaque recipient, like a path-bound sibling grant.
 - W4-03 inherits the path-bound sibling residuals of R305-GRANT-03. One is same-collection nesting. Another is a
   principal-typed proof object whose sibling id is the prober itself: the host does not stamp prober identity.
 - `tenancy-secondary-fk.ts` (`secondary_fk_write`) has the same anchor-less window loop. It was outside this lease and
