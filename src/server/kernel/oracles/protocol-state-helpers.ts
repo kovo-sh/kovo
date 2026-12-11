@@ -327,13 +327,21 @@ const foldedForms = (s: string): string[] | null => {
     return null
   }
 }
+/** Wire field per lower-cased name: case-variant keys combine in record order (RFC 9110 5.3), never last-wins. */
+function wireFields(ex: ProbeWrite): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [k, x] of Object.entries(ex.requestHeaders ?? {})) {
+    const n = k.toLowerCase()
+    const prev = out.get(n)
+    out.set(n, prev === undefined ? String(x) : `${prev}, ${String(x)}`)
+  }
+  return out
+}
 /** Header names + values the after-readback adds or changes vs the before-readback; null when one is undecodable. */
 function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] | null {
-  const lc = (ex: ProbeWrite) =>
-    Object.entries(ex.requestHeaders ?? {}).map(([k, x]) => [k.toLowerCase(), String(x)] as const)
-  const prior = new Map(lc(before))
+  const prior = wireFields(before)
   const out: string[] = []
-  for (const [k, x] of lc(after)) {
+  for (const [k, x] of wireFields(after)) {
     if (prior.get(k) === x) continue
     for (const t of [k, x]) {
       const forms = foldedForms(t)

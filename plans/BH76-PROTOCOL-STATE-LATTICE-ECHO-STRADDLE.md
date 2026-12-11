@@ -50,3 +50,10 @@
   `foldedForms` now also folds JSON string escapes (on the raw and percent-decoded forms) before matching. Pin:
   `c13-fp-protocol-bh76-review4-json-escaped-header-echo` (3 FP variants confirm before, reject after; plain and
   rotated-JSON-cookie clean twins still confirm). Residuals unchanged: base64 / double-percent header carriers.
+
+- R3-05 review 5: the shared-header exemption folded request header names into a last-wins map, so a
+  before-readback recording two case-variant keys for one header (one combined wire field; a first-value reader did
+  not reflect the marker) let an after-readback sending only the marker under that name read as shared and confirm.
+  Header identity is now the combined wire field per lower-cased name (RFC 9110 5.3). Pin:
+  `c13-fp-protocol-bh76-review5-case-variant-header-echo` (combined-before FP confirms before, rejects after;
+  plain, identical case-variant and case-respelled clean twins still confirm).
