@@ -202,6 +202,13 @@ export abstract class ProjectsRepositoryCore {
     })
   }
 
+  /**
+   * Insert or replace one project spec keyed by `(projectId, name)`. The name is an identity key
+   * (repo-derived specs are `<owner>/<repo>:<path>`, matched verbatim by `purgeProjectSpecsByPrefix`),
+   * so it is stored verbatim and never passed through `redact()`; only the stored content is redacted.
+   * Lookup + insert/update run in one IMMEDIATE transaction so a concurrent writer on another
+   * connection can neither interleave a duplicate row nor have its write silently lost.
+   */
   upsertProjectSpecRaw(
     projectId: string,
     input: {
@@ -211,54 +218,60 @@ export abstract class ProjectsRepositoryCore {
       content: string
     },
   ): ProjectSpec {
-    this.project(projectId)
-    const cleanName = redact(input.name)
+    const name = input.name
     const cleanContent = redactProjectSpecContent(input.content)
-    const existing = this.session.db
-      .select()
-      .from(tables.projectSpecs)
-      .where(
-        and(eq(tables.projectSpecs.projectId, projectId), eq(tables.projectSpecs.name, cleanName)),
-      )
-      .get()
-    if (existing) {
-      const updated = this.session.db
-        .update(tables.projectSpecs)
-        .set({
-          kind: input.kind,
-          origin: input.origin ?? null,
-          content: cleanContent,
-          createdAt: Date.now(),
+    return this.session.transaction(
+      () => {
+        this.project(projectId)
+        const existing = this.session.db
+          .select({ id: tables.projectSpecs.id })
+          .from(tables.projectSpecs)
+          .where(
+            and(eq(tables.projectSpecs.projectId, projectId), eq(tables.projectSpecs.name, name)),
+          )
+          .get()
+        if (existing) {
+          const updated = this.session.db
+            .update(tables.projectSpecs)
+            .set({
+              kind: input.kind,
+              origin: input.origin ?? null,
+              content: cleanContent,
+              createdAt: Date.now(),
+            })
+            .where(eq(tables.projectSpecs.id, existing.id))
+            .returning()
+            .get()
+          if (!updated) throw new Error(`Project spec ${existing.id} vanished during upsert.`)
+          this.session.event(null, 'spec.updated', `Updated project spec ${name}.`, {
+            projectId,
+            specId: updated.id,
+            kind: updated.kind,
+          })
+          return updated
+        }
+        const created = this.session.db
+          .insert(tables.projectSpecs)
+          .values({
+            id: randomUUID(),
+            projectId,
+            name,
+            kind: input.kind,
+            origin: input.origin ?? null,
+            content: cleanContent,
+            createdAt: Date.now(),
+          })
+          .returning()
+          .get()
+        this.session.event(null, 'spec.imported', `Imported project spec ${name}.`, {
+          projectId,
+          specId: created.id,
+          kind: created.kind,
         })
-        .where(eq(tables.projectSpecs.id, existing.id))
-        .returning()
-        .get()!
-      this.session.event(null, 'spec.updated', `Updated project spec ${cleanName}.`, {
-        projectId,
-        specId: updated.id,
-        kind: updated.kind,
-      })
-      return updated
-    }
-    const created = this.session.db
-      .insert(tables.projectSpecs)
-      .values({
-        id: randomUUID(),
-        projectId,
-        name: cleanName,
-        kind: input.kind,
-        origin: input.origin ?? null,
-        content: cleanContent,
-        createdAt: Date.now(),
-      })
-      .returning()
-      .get()
-    this.session.event(null, 'spec.imported', `Imported project spec ${cleanName}.`, {
-      projectId,
-      specId: created.id,
-      kind: created.kind,
-    })
-    return created
+        return created
+      },
+      { behavior: 'immediate' },
+    )
   }
 
   /** Delete repo-derived specs (`<namePrefix>*`) for a project, keeping `keepNames`. Returns the removed count. */
