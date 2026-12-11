@@ -29,7 +29,7 @@ Proactive bitter-lesson kernel deletion in `src/server/verify-claims.ts` (bl-cor
 
 ## Soundness (strict 0.0% FP)
 
-- The prose fallback could only make a self-labelled, untyped finding *stricter*: injection prose forced
+- The prose fallback could only make a self-labelled, untyped finding _stricter_: injection prose forced
   `effClaimed = 'injection'`. The worker writes the title itself, so this was never a security boundary. A worker
   can already pick neutral prose, and `tests/path-parity.test.ts` pins that every `*-fp` case rejects under the
   untyped `other` permutation and the neutral `adversarial_title` permutation. After this change the `free_text`
