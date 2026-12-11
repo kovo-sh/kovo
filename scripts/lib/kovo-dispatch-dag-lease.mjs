@@ -12,13 +12,16 @@
  * Auto-maintained ledgers (`DAG_LEASE_LEDGER_FILES`) are allowed outside the lease by default (reported as
  * `ledgers`); pass `allowLedgers: false` for strict mode. Other out-of-lease edits fail, except a main merge-train
  * landing whose PRE_ENQUEUE_CHECK passed and whose overrun is zero-kernel, agent-doc-free and collides with no
- * sibling DAG node (dispatch-lease-overrun.mts): that one logs DAG_LEASE_OVERRUN_AUTO_ENQUEUED and lands.
+ * sibling DAG node (dispatch-lease-overrun.mts): that one logs DAG_LEASE_OVERRUN_AUTO_ENQUEUED and lands. A job
+ * admitted by its lease shape (dispatch-agy `leaseBoundAdmission`) never overruns it: DAG_LEASE_OVERRUN_REFUSED
+ * reason=admission_bound_lease at landing, and the post-run audit never honors a ledger entry for it.
  */
 
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { kernelLaneFilesTouched, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
-import { classifyLeaseOverrun } from './dispatch-lease-overrun.mts'
+import { LEASE_OVERRUN_REASON, classifyLeaseOverrun } from './dispatch-lease-overrun.mts'
+import { leaseBoundAdmission } from './dispatch-agy.mts'
 
 export const DAG_LEASE_DEFAULT_TARGET = 'main'
 /** Auto-refreshed ledgers a job may rewrite outside its lease (allowed unless `allowLedgers: false`). */
@@ -99,19 +102,24 @@ export function auditNodeLease(node, plan, touchedFiles = branchTouchedFiles, le
     { repoRoot: plan?.repoRoot, baseSha: plan?.baseSha, branch, targetRef },
     touchedFiles,
   )
-  // An overrun the pre-landing gate auto-enqueued (exactly these files) is not re-failed after landing.
-  if (!verdict.ok && ledger?.covers(node.job.stream, verdict.outOfLease))
+  // An overrun the pre-landing gate auto-enqueued (exactly these files) is not re-failed after landing,
+  // unless the node's admission was bound to its lease shape (never widened, whatever the ledger says).
+  const bound = leaseBoundAdmission(node.job, node.lease)
+  if (!verdict.ok && !bound && ledger?.covers(node.job.stream, verdict.outOfLease))
     return { ...verdict, ok: true, note: null }
   return verdict
 }
 
 /**
- * Zero-kernel overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts). `overrun`:
+ * Overrun check for a pre-landing verdict (see dispatch-lease-overrun.mts). A lease-bound admission is refused
+ * first, at EVERY landing site (main train, `--target-branch`), as `admission_bound_lease`. Otherwise `overrun`:
  * `{ dag, ledger }` from a `--dag` run whose PRE_ENQUEUE_CHECK passed; absent -> no overrun is accepted.
  */
 function overrunClass(row, planJob, plan, verdict, overrun) {
-  if (!overrun?.ledger || !Array.isArray(overrun.dag) || verdict.outOfLease.length === 0)
-    return null
+  if (verdict.outOfLease.length === 0) return null // unreadable history: the verdict note already fails closed
+  if (leaseBoundAdmission(planJob, planJob.lease))
+    return { ok: false, reasons: [LEASE_OVERRUN_REASON.admissionBound] }
+  if (!overrun?.ledger || !Array.isArray(overrun.dag)) return null
   let kernelFiles
   try {
     kernelFiles = kernelLaneFilesTouched(verdict.outOfLease, loadKernelManifest(plan.repoRoot))
@@ -160,6 +168,13 @@ export function refuseOutOfLeaseLanding(
     return null
   }
   const reason = cls ? ` reason=${cls.reasons.join(',')}` : ''
+  const bound = LEASE_OVERRUN_REASON.admissionBound
+  if (cls?.reasons.includes(bound)) {
+    const extra = verdict.outOfLease.length
+    say(
+      `[kovo-dispatch] DAG_LEASE_OVERRUN_REFUSED job=${row.stream} reason=${bound} extra=${extra}`,
+    )
+  }
   say(
     `[kovo-dispatch] DAG_LEASE_VIOLATION job=${row.stream} branch=${row.branch} (preserved; not landed)${reason} ${verdict.note}`,
   )
