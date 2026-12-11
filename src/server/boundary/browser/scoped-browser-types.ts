@@ -215,8 +215,13 @@ export interface BrowserExecutionAttestation {
   callbackCount: number
   /** Rejected/forged callback attempts (wrong nonce, missing nonce, cross-origin frame, etc.). */
   rejectedAttempts: number
-  /** Verified sink/execution tags reported through the host-attested binding callback. */
+  /** Distinct verified sink/execution tags reported through the host-attested binding callback, up to the ceiling. */
   attestedSinks: string[]
+  /**
+   * Verified callbacks whose not-yet-recorded sink tag arrived after `attestedSinks` hit the attestor's registered
+   * ceiling (`HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags`) and was dropped; `0` when nothing was clipped.
+   */
+  sinkTagsOmitted: number
   /**
    * Origin of the first verified callback that carried one (its executing-context `runtimeOrigin` when attested,
    * else its URL-derived origin); `attestedAt` is that SAME callback's clock whenever this is non-null.

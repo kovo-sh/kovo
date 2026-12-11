@@ -122,6 +122,7 @@ function attestation(): BrowserExecutionAttestation {
     callbackCount: 0,
     rejectedAttempts: 0,
     attestedSinks: [],
+    sinkTagsOmitted: 0,
     frameOrigin: null,
     attestedAt: null,
   }

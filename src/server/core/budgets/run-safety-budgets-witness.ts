@@ -22,8 +22,9 @@ export const LIVE_ROLE_DENIAL_LEDGER_BUDGETS = Object.freeze({
 /**
  * Host C-8 execution attestor (`src/server/boundary/browser/scoped-browser.ts`) per-visit OOM ceilings: distinct
  * attested sink tags (`maxSinkTags`) and verified `(frameUrl, runtimeOrigin)` callback tuples (`maxCallbackTuples`).
- * `callbackCount` keeps counting past the tuple ceiling, and the grant projection (`scoped-browser-grant.ts`) emits the
- * overflow as `scoped_browser.attestation_callbacks_truncated` — never a silent clip.
+ * `callbackCount` keeps counting past the tuple ceiling and `sinkTagsOmitted` counts new tags dropped past the tag
+ * ceiling; the grant projection (`scoped-browser-grant.ts`) emits them as `scoped_browser.attestation_callbacks_truncated`
+ * and `scoped_browser.attestation_sink_tags_truncated` — never a silent clip.
  */
 export const HOST_EXECUTION_ATTESTATION_BUDGETS = Object.freeze({
   maxSinkTags: 32,

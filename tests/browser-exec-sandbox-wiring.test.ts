@@ -111,6 +111,7 @@ function driver(): BrowserHandle {
               callbackCount: ok,
               rejectedAttempts: calls.length - ok,
               attestedSinks: [],
+              sinkTagsOmitted: 0,
               frameOrigin: ok > 0 ? req.origin : null,
               attestedAt: ok > 0 ? Date.now() : null,
             },

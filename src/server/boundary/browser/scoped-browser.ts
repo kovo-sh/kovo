@@ -249,6 +249,7 @@ export function createHostExecutionAttestor(options: {
   let frameOrigin: string | null = null
   let attestedAt: number | null = null
   const attestedSinks: string[] = []
+  let sinkTagsOmitted = 0
   const callbacks: BrowserAttestedCallback[] = []
 
   const nonceMatches = (rawNonce: unknown): boolean =>
@@ -285,9 +286,9 @@ export function createHostExecutionAttestor(options: {
     const sinkTag = typeof rawSink === 'string' && ATTESTATION_SINK_TAG_RE.test(rawSink)
       ? rawSink
       : 'binding:attested'
-    const sinkRoom = attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags
-    if (sinkRoom && !attestedSinks.includes(sinkTag)) {
-      attestedSinks.push(sinkTag)
+    if (!attestedSinks.includes(sinkTag)) {
+      if (attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags) attestedSinks.push(sinkTag)
+      else sinkTagsOmitted += 1
     }
     return { attested: true }
   }
@@ -299,6 +300,7 @@ export function createHostExecutionAttestor(options: {
     callbackCount,
     rejectedAttempts,
     attestedSinks: [...attestedSinks],
+    sinkTagsOmitted,
     frameOrigin,
     attestedAt,
     callbacks: callbacks.map(c => ({ ...c })),
