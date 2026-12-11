@@ -8,8 +8,12 @@
  * so nobody can steer a repo into `train` without the salt. The salt is read from the env only and is
  * never printed, stored, or hashed into the manifest.
  *
- * Firewall (fail-closed): offline code-review audits (gap-analysis / fix-diff authoring) refuse any
- * `held_out_*` repo and any repo not yet in the manifest; a held-out repo can only be promoted to
+ * Firewall (fail-closed, one predicate `isHeldOutRepo`): a repo is held out when it is not in the manifest,
+ * sits in a `held_out_*` cohort, or is the clean twin of a held-out repo (a vulnerable / clean-twin pair is
+ * split as ONE unit: the twin inherits its member's held-out status and `wasHeldOut` provenance; twins of
+ * twins are refused). Run labels resolve through `resolveLabelCohort`: an unmatched or ambiguous label is
+ * held out. Offline code-review audits (gap-analysis / fix-diff authoring) refuse every held-out repo; a
+ * held-out repo can only be promoted to
  * `graduated_eval`, never re-pinned into `train` / `clean_twin`. Held-out provenance is permanent: any
  * repo ever assigned/pinned held-out carries `wasHeldOut: true` across every later pin, and neither it
  * nor any `graduated_eval` repo can be demoted into `train` / `clean_twin`.
@@ -45,7 +49,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,99}(?:\/[a-z0-9][a-z0-9_.-]{0,99})?$/
 const STATE_DIR = process.env.KOVO_STATE_DIR || join(homedir(), '.config', 'kovo')
 const DEFAULT_MANIFEST = join(STATE_DIR, 'oss-corpus-manifest.json')
 
-export const isHeldOut = cohort => HELD_OUT_COHORTS.has(cohort)
+const isHeldOut = cohort => HELD_OUT_COHORTS.has(cohort)
 /** Cohorts a held-out (or graduated) repo must never be (re-)pinned into. */
 const TRAINING_COHORTS = new Set(['train', 'clean_twin'])
 /** Permanent held-out provenance: currently held-out, or marked as ever held-out. */
@@ -88,6 +92,7 @@ export function loadManifest(path) {
       throw fail(`corrupt corpus manifest: repo ${normalizeSlug(slug)} has no valid cohort`, 2)
     if ('wasHeldOut' in entry && entry.wasHeldOut !== true)
       throw fail(`corrupt corpus manifest: repo ${normalizeSlug(slug)} has invalid wasHeldOut`, 2)
+    if ('cleanTwinOf' in entry) entry.cleanTwinOf = normalizeSlug(entry.cleanTwinOf)
     if (isHeldOut(entry.cohort)) entry.wasHeldOut = true
   }
   const pct = raw.heldOutPct
@@ -119,21 +124,24 @@ export function assignRepo(
 ) {
   const slug = normalizeSlug(rawSlug)
   const existing = manifest.repos[slug]
-  if (existing) return { slug, ...existing, created: false }
+  if (existing) return { slug, ...existing, heldOut: isHeldOutRepo(manifest, slug), created: false }
   let cohort
+  let member = null
   if (cleanTwinOf) {
-    const twin = manifest.repos[normalizeSlug(cleanTwinOf)]
-    if (!twin) throw fail('--clean-twin-of: the vulnerable twin must be assigned first')
+    member = manifest.repos[normalizeSlug(cleanTwinOf)]
+    if (!member) throw fail('--clean-twin-of: the vulnerable twin must be assigned first')
+    if (member.cohort === 'clean_twin' || 'cleanTwinOf' in member)
+      throw fail('--clean-twin-of: the vulnerable member must not itself be a clean twin')
     cohort = 'clean_twin'
   } else {
     const heldOut = saltedBucket(slug, requireSalt(env)) < manifest.heldOutPct
     cohort = heldOut ? (cve ? 'held_out_cve' : 'held_out_sealed') : 'train'
   }
   const entry = { cohort, assignedAt: new Date().toISOString() }
-  if (isHeldOut(cohort)) entry.wasHeldOut = true
+  if (isHeldOut(cohort) || hasHeldOutProvenance(member)) entry.wasHeldOut = true
   if (cleanTwinOf) entry.cleanTwinOf = normalizeSlug(cleanTwinOf)
   manifest.repos[slug] = entry
-  return { slug, ...entry, created: true }
+  return { slug, ...entry, heldOut: isHeldOutRepo(manifest, slug), created: true }
 }
 
 /**
@@ -155,20 +163,40 @@ export function pinCohort(manifest, rawSlug, cohort) {
   return { slug, ...entry }
 }
 
-/** Cohort of a run label via exact slug / repo-name join; `null` when unmanaged or ambiguous. */
-export function cohortForLabel(manifest, label) {
-  const key = String(label).toLowerCase()
-  const hits = Object.entries(manifest.repos).filter(([slug]) => repoLabelKeys(slug).includes(key))
-  return hits.length === 1 ? hits[0][1].cohort : null
+/**
+ * THE authoritative held-out predicate (fail-closed): unknown repos, `held_out_*` repos, and clean twins whose
+ * vulnerable member is held out, unknown, or itself a twin are all held out.
+ */
+export function isHeldOutRepo(manifest, rawSlug) {
+  const entry = manifest.repos[normalizeSlug(rawSlug)]
+  if (!entry || isHeldOut(entry.cohort)) return true
+  if (!('cleanTwinOf' in entry)) return false
+  const member = manifest.repos[entry.cleanTwinOf]
+  return !member || 'cleanTwinOf' in member || isHeldOut(member.cohort)
 }
 
-/** Fail-closed guard for offline code-review audits: unknown or held-out repos are refused. */
+/**
+ * Run label -> `{ cohort, heldOut }` via exact slug / repo-name join (no substring matching). Fail-closed: an
+ * unmatched or ambiguous label (several slugs share the key) is `{ cohort: null, heldOut: true }`.
+ */
+export function resolveLabelCohort(manifest, label) {
+  const key = String(label).toLowerCase()
+  const hits = Object.keys(manifest.repos).filter(slug => repoLabelKeys(slug).includes(key))
+  if (hits.length !== 1) return { cohort: null, heldOut: true }
+  return { cohort: manifest.repos[hits[0]].cohort, heldOut: isHeldOutRepo(manifest, hits[0]) }
+}
+
+/** Fail-closed guard for offline code-review audits: every `isHeldOutRepo` repo is refused. */
 export function assertOfflineAuditAllowed(manifest, rawSlug) {
   const slug = normalizeSlug(rawSlug)
   const entry = manifest.repos[slug]
   if (!entry) throw fail(`cohort firewall: repo is not in the corpus manifest (assign it first)`)
-  if (isHeldOut(entry.cohort))
-    throw fail(`cohort firewall: offline audit refused for ${entry.cohort} repos`)
+  if (isHeldOutRepo(manifest, slug))
+    throw fail(
+      isHeldOut(entry.cohort)
+        ? `cohort firewall: offline audit refused for ${entry.cohort} repos`
+        : `cohort firewall: offline audit refused for the clean twin of a held-out repo`,
+    )
   return { slug, cohort: entry.cohort }
 }
 
