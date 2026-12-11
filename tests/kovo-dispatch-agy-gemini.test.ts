@@ -231,7 +231,11 @@ describe('agy model resolution + argv', () => {
     assert.deepEqual(ok, { text: 'A', tokens: { in: 1, out: null }, error: null })
     assert.equal(agy.parseAgyJsonOutput('[{"type":"init"},{"result":"B"}]').text, 'B')
     const failed = agy.parseAgyJsonOutput('{"is_error":true,"result":"quota exceeded\\nmore"}')
-    assert.deepEqual(failed, { text: null, tokens: { in: null, out: null }, error: 'quota exceeded' })
+    assert.deepEqual(failed, {
+      text: null,
+      tokens: { in: null, out: null },
+      error: 'quota exceeded',
+    })
     assert.equal(agy.parseAgyJsonOutput('not json').error, 'agy-unparseable-output')
     assert.equal(agy.parseAgyJsonOutput('').error, 'agy-empty-output')
   })
@@ -315,10 +319,18 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-fast,sol-6/)
     const partial = { ...HANDOFF, codexAttempts: [attempt('sol-fast'), attempt('sol-6', 0)] }
     writeFileSync(join(wt, '.kovo-handoff.json'), JSON.stringify(partial))
-    assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-6/, 'a clean rung is no failure')
+    assert.match(
+      String(refuse({}, wt)),
+      /codex-attempts-missing:sol-6/,
+      'a clean rung is no failure',
+    )
     const forged = { ...HANDOFF, codexAttempts: [{ model: 'sol-fast' }, attempt('sol-6')] }
     writeFileSync(join(wt, '.kovo-handoff.json'), JSON.stringify(forged))
-    assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-fast/, 'malformed entries drop')
+    assert.match(
+      String(refuse({}, wt)),
+      /codex-attempts-missing:sol-fast/,
+      'malformed entries drop',
+    )
     writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
     assert.equal(refuse({}, wt), null)
     assert.equal(refuse({ model: 'carbon' }, wt), null)
@@ -345,7 +357,10 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     assert.match(String(research), /^GEMINI_RESEARCH_OPT_IN_REQUIRED: g: .*--allow-gemini-research/)
     assert.match(String(research), /--model opus \| fable \| sol/)
     assert.equal(refuse({ mode: 'research', allowGeminiResearch: true }, wt), null)
-    assert.match(String(refuse({ mode: 'ops' }, wt)), /^GEMINI_OPS_OPT_IN_REQUIRED: .*--allow-gemini-ops/)
+    assert.match(
+      String(refuse({ mode: 'ops' }, wt)),
+      /^GEMINI_OPS_OPT_IN_REQUIRED: .*--allow-gemini-ops/,
+    )
     assert.match(String(refuse({ mode: 'ops', allowGeminiResearch: true }, wt)), /GEMINI_OPS_OPT/)
     assert.equal(refuse({ mode: 'ops', allowGeminiOps: true }, wt), null)
     assert.equal(agy.localCliModeError('neon', 'review'), agy.AGY_REVIEW_FORBIDDEN)
@@ -367,7 +382,10 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     ]
     const refused = cli([...args, '--dry-run'], repo, env)
     assert.equal(refused.code, 2, refused.stdout)
-    assert.match(refused.stderr, /GEMINI_LADDER_SKIP_REFUSED: gem-impl: --mode implement --model neon/)
+    assert.match(
+      refused.stderr,
+      /GEMINI_LADDER_SKIP_REFUSED: gem-impl: --mode implement --model neon/,
+    )
     const live = cli(args, repo, env)
     assert.equal(live.code, 2, live.stdout)
     const flagOnly = cli([...args, '--allow-gemini-implement', '--dry-run'], repo, env)
@@ -414,7 +432,10 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     const base = ['--stream', 'dry-check', '--prompt-file', brief, '--model', 'neon', '--dry-run']
     const research = cli([...base, '--mode', 'research'], repo, env)
     assert.equal(research.code, 2, research.stdout)
-    assert.match(research.stderr, /GEMINI_RESEARCH_OPT_IN_REQUIRED: dry-check: .*--allow-gemini-research/)
+    assert.match(
+      research.stderr,
+      /GEMINI_RESEARCH_OPT_IN_REQUIRED: dry-check: .*--allow-gemini-research/,
+    )
     const researchOk = cli([...base, '--mode', 'research', '--allow-gemini-research'], repo, env)
     assert.equal(researchOk.code, 0, researchOk.stderr)
     const ops = cli([...base, '--mode', 'ops', '--allow-gemini-research'], repo, env)
@@ -424,7 +445,15 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     const review = cli([...base, '--mode', 'review', '--allow-gemini-research'], repo, env)
     assert.equal(review.code, 2, review.stdout)
     assert.ok(review.stderr.includes(agy.AGY_REVIEW_FORBIDDEN), review.stderr)
-    const opus = ['--stream', 'dry-check', '--prompt-file', brief, '--mode', 'research', '--dry-run']
+    const opus = [
+      '--stream',
+      'dry-check',
+      '--prompt-file',
+      brief,
+      '--mode',
+      'research',
+      '--dry-run',
+    ]
     assert.equal(cli(opus, repo, env).code, 0, 'Claude research needs no opt-in')
   })
 })
@@ -559,7 +588,11 @@ describe('real-process kovo-dispatch + stub agy', () => {
       'research',
     ]
     const remoteEnv = { ...env, KOVO_COMPUTE_POOL: 'local,kw-a', KOVO_SSH_BIN: ssh }
-    const r = cli([...args, '--allow-gemini-research', '--out', out, '--pool', 'remote'], repo, remoteEnv)
+    const r = cli(
+      [...args, '--allow-gemini-research', '--out', out, '--pool', 'remote'],
+      repo,
+      remoteEnv,
+    )
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
     assert.match(r.stderr, /AGY_LOCAL_ONLY job=gem-rr model=neon requested_pool=remote node=local/)
     assert.equal(flagValue(calls()[0].argv, '--mode'), 'plan')

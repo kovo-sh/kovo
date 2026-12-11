@@ -465,7 +465,8 @@ describe('escalation walker (in-process, scripted executor)', () => {
     writeFileSync(path, JSON.stringify(stop))
     const lines: string[] = []
     const seen: string[] = []
-    const failed = '[dispatch-codex] DONE status=error exit=1 backend=codex reason=codex-turn-failed'
+    const failed =
+      '[dispatch-codex] DONE status=error exit=1 backend=codex reason=codex-turn-failed'
     const run = esc.createAutoEscalation({
       execute: async (_plan, opts) => {
         const job = opts.jobs[0]

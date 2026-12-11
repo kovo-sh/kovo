@@ -188,7 +188,9 @@ type GeminiJob = { stream: string; mode: string; model: string } & {
 export type CodexAttempt = Readonly<{ model: string; exit: number; reason: string; ts: string }>
 
 /** The defined Gemini opt-in keys of a raw job / DAG entry (normalizeJob passthrough). */
-export function pickGeminiOptIns(raw: Record<string, unknown>): Partial<Record<GeminiOptInKey, unknown>> {
+export function pickGeminiOptIns(
+  raw: Record<string, unknown>,
+): Partial<Record<GeminiOptInKey, unknown>> {
   return Object.fromEntries(
     Object.values(GEMINI_OPT_IN_KEYS)
       .filter(k => raw[k] !== undefined)
@@ -229,7 +231,9 @@ export function codexLadderProof(worktree: string): { ok: true } | { ok: false; 
   const missing = GEMINI_PREREQ_CODEX_RUNGS.filter(
     m => !attempts.some(a => a.model === m && a.exit !== 0),
   )
-  return missing.length ? { ok: false, why: `codex-attempts-missing:${missing.join(',')}` } : { ok: true }
+  return missing.length
+    ? { ok: false, why: `codex-attempts-missing:${missing.join(',')}` }
+    : { ok: true }
 }
 
 const OPT_IN_GATES: Readonly<Record<string, { key: GeminiOptInKey; flag: string; code: string }>> =
@@ -267,7 +271,8 @@ export function geminiDispatchRefusal(
   }
   if (job.mode !== 'implement') return null // review: agyModeError (AGY_REVIEW_FORBIDDEN)
   const docsOnly = Boolean(lease?.length) && (lease ?? []).every(isAgentDocPath)
-  if (job.allowGeminiImplement === true && docsOnly && isGeminiAgentDocsAuthor(job.model)) return null
+  if (job.allowGeminiImplement === true && docsOnly && isGeminiAgentDocsAuthor(job.model))
+    return null
   const proof = codexLadderProof(worktree)
   if (proof.ok) return null
   return (
@@ -386,7 +391,10 @@ export function agyTokenUsage(doc: Record<string, unknown>): AgyTokens {
   const models = isObj(doc.stats) && isObj(doc.stats.models) ? Object.values(doc.stats.models) : []
   const tokens = models.map(x => (isObj(x) && isObj(x.tokens) ? x.tokens : {}))
   if (!tokens.length) return NO_TOKENS
-  return { in: sum(tokens.map(t => count(t.prompt))), out: sum(tokens.map(t => count(t.candidates))) }
+  return {
+    in: sum(tokens.map(t => count(t.prompt))),
+    out: sum(tokens.map(t => count(t.candidates))),
+  }
 }
 
 /**

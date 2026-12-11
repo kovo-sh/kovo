@@ -54,7 +54,10 @@ export function checkAgentDocsCommitRange({
 
 /** Reject non-Neon implement leases over agent docs (`isDocsAuthor(job.model)`: the job's model may edit them). */
 export function assertAgentDocsDispatchLeases(
-  nodes: readonly { job?: { mode: string; stream: string; model: string }; lease?: readonly string[] }[],
+  nodes: readonly {
+    job?: { mode: string; stream: string; model: string }
+    lease?: readonly string[]
+  }[],
   overlaps: (left: string, right: string) => boolean,
   UsageError: new (message: string) => Error,
   isDocsAuthor: (model: string) => boolean,

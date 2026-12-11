@@ -258,12 +258,18 @@ export function appendCodexAttempt(
     raw = readFileSync(path, 'utf8')
   } catch (err) {
     const code = (err as { code?: string }).code
-    return { recorded: false, why: code === 'ENOENT' ? 'handoff-missing' : `handoff-unreadable:${code}` }
+    return {
+      recorded: false,
+      why: code === 'ENOENT' ? 'handoff-missing' : `handoff-unreadable:${code}`,
+    }
   }
   const handoff = parseHandoffRecord(raw)
   if (!handoff.ok) return { recorded: false, why: handoff.why }
   const attempts = [...parseCodexAttempts(handoff.record[CODEX_ATTEMPTS_KEY]), attempt]
-  writeFileSync(path, `${JSON.stringify({ ...handoff.record, [CODEX_ATTEMPTS_KEY]: attempts }, null, 2)}\n`)
+  writeFileSync(
+    path,
+    `${JSON.stringify({ ...handoff.record, [CODEX_ATTEMPTS_KEY]: attempts }, null, 2)}\n`,
+  )
   return { recorded: true }
 }
 
@@ -374,7 +380,8 @@ export function createAutoEscalation(host: EscalationHost): Execute {
         handoffVerdict: verdictOf(currentPlan),
         logText,
       })
-      if (isCodexRung(tier.model) && current.exit !== 0) recordCodexAttempt(tier, current, currentPlan, trigger)
+      if (isCodexRung(tier.model) && current.exit !== 0)
+        recordCodexAttempt(tier, current, currentPlan, trigger)
       if (trigger.kind === 'none') break
       if (job.mode !== 'implement' && trigger.kind !== 'fall-forward') break // review: the cyber hop only
       if (trigger.kind === 'auth-missing') {
