@@ -133,19 +133,21 @@ function loadLedger(path: string): Ledger | null {
   if (!existsSync(path)) return null
   let raw: Json
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8')) as Json
+    raw = (JSON.parse(readFileSync(path, 'utf8')) ?? {}) as Json
   } catch (err) {
     throw fail(`corrupt ledger ${path}: ${(err as Error).message} (fix it or re-run --init)`, 2)
   }
-  const gate = raw.gate as GateMedians | undefined
-  const ok =
-    typeof raw.lastAuditedSha === 'string' &&
-    isTimings(raw.timings) &&
-    typeof gate?.logs === 'number' &&
-    isTimings(gate.medians)
-  if (!ok)
+  const { lastAuditedSha, auditedAt, timings, gate } = raw
+  const { logs, medians } = (gate ?? {}) as Json // shape-checked below
+  if (
+    typeof lastAuditedSha !== 'string' ||
+    !isTimings(timings) ||
+    typeof logs !== 'number' ||
+    !isTimings(medians)
+  ) {
     throw fail(`corrupt ledger ${path}: needs lastAuditedSha, timings, gate (re-run --init)`, 2)
-  return raw as unknown as Ledger
+  }
+  return { lastAuditedSha, auditedAt: String(auditedAt), timings, gate: { logs, medians } }
 }
 
 function snapshot(o: { repo: string; ledgerPath: string; sha: string; action: string }): Json {

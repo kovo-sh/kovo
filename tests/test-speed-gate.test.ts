@@ -111,6 +111,10 @@ describe('test-speed diff gate (real process)', { concurrency: true }, () => {
     assert.equal(bad.status, 2)
     assert.match(bad.stderr, /corrupt ledger/)
     assert.equal(readFileSync(s.ledger, 'utf8'), '{corrupt')
+    for (const shape of ['null', '{"lastAuditedSha":"abc","timings":{}}']) {
+      writeFileSync(s.ledger, shape)
+      assert.equal(s.run().status, 2, shape)
+    }
     assert.equal(s.run('--init', 'nope').status, 1)
   })
 
