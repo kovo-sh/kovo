@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync as gitSpawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,9 +19,21 @@ const results = await load('../scripts/lib/kovo-dispatch-results.mjs')
 const dispatch = await load('../scripts/kovo-dispatch.mjs')
 const { KERNEL_REVIEW_FAILED, KERNEL_REVIEW_MODEL, buildKernelReviewPrompt, kernelFilesTouched } =
   kernelReview
-const { parseKernelManifest, runKernelReviewChain } = kernelReview
+const { branchFixesTrailers, parseKernelManifest, runKernelReviewChain } = kernelReview
 const { PRE_GATE_OXFMT_MSG, runJobDone, runPreGateOxfmtAll } = results
 const { parseDispatchArgs, runKovoDispatch } = dispatch
+
+const GIT_FIXTURE_ENV: NodeJS.ProcessEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+)
+Object.assign(GIT_FIXTURE_ENV, {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+})
 
 const TRACKED = [
   'src/server/proof-receipt.ts',
@@ -121,6 +134,7 @@ describe('kernel review chain', () => {
       stream: 's1',
       branch: 'agents/s1',
       kernelFiles: [KERNEL_FILE],
+      fixesTrailers: [],
     })
     for (const s of [
       KERNEL_FILE,
@@ -133,8 +147,61 @@ describe('kernel review chain', () => {
     assert.ok(p.includes(`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>`))
     assert.ok(p.includes(`Author-model: ${KERNEL_REVIEW_MODEL}`))
     assert.throws(() =>
-      buildKernelReviewPrompt({ stream: 's1', branch: 'agents/s1', kernelFiles: [] }),
+      buildKernelReviewPrompt({
+        stream: 's1',
+        branch: 'agents/s1',
+        kernelFiles: [],
+        fixesTrailers: [],
+      }),
     )
+    assert.throws(
+      () =>
+        buildKernelReviewPrompt({ stream: 's1', branch: 'agents/s1', kernelFiles: [KERNEL_FILE] }),
+      /fixesTrailers/,
+    )
+  })
+
+  test('brief carries the branch Fixes trailers (or the no-audit-ID wording) + provenance validate step', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'krv-fixes-'))
+    const git = (...a: string[]) => {
+      const r = gitSpawn('git', ['-C', repo, ...a], { encoding: 'utf8', env: GIT_FIXTURE_ENV })
+      assert.equal(r.status, 0, r.stderr)
+      return r.stdout.trim()
+    }
+    try {
+      git('init', '-q', '-b', 'main')
+      git('commit', '-q', '--allow-empty', '-m', 'base')
+      git('checkout', '-q', '-b', 'agents/s1')
+      const body = 'fix(kernel): bind control\n\nbody text Fixes: NOT-A-TRAILER\n\nFixes: BH40-01\n'
+      git('commit', '-q', '--allow-empty', '-m', body)
+      git('commit', '-q', '--allow-empty', '-m', 'test: pin\n\nFixes: BH40-01\nFixes: R3-05\n')
+      assert.deepEqual(branchFixesTrailers(repo, 'agents/s1'), ['BH40-01', 'R3-05'])
+      git('checkout', '-q', '-b', 'agents/bare', 'main')
+      git('commit', '-q', '--allow-empty', '-m', 'feat: x')
+      assert.deepEqual(branchFixesTrailers(repo, 'agents/bare'), [])
+      assert.equal(branchFixesTrailers(repo, 'agents/missing'), null)
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+    const base = { stream: 's1', branch: 'agents/s1', kernelFiles: [KERNEL_FILE] }
+    const withFixes = buildKernelReviewPrompt({ ...base, fixesTrailers: ['BH40-01', 'R3-05'] })
+    for (const s of ['`Fixes: BH40-01`', '`Fixes: R3-05`', 'VERBATIM on EVERY review commit'])
+      assert.ok(withFixes.includes(s), s)
+    const bare = buildKernelReviewPrompt({ ...base, fixesTrailers: [] })
+    assert.ok(bare.includes('do NOT put audit IDs such as `R3-05` in the commit subject'), bare)
+    assert.doesNotMatch(bare, /^\s+`Fixes: /m)
+    for (const p of [withFixes, bare])
+      assert.ok(
+        p.includes('node --experimental-strip-types scripts/check-fix-provenance.ts --base main'),
+      )
+  })
+
+  test('chain fails closed when the branch Fixes trailers cannot be read', () => {
+    const f = fakeSpawn(`${KERNEL_FILE}\n`, /\blog\b/)
+    const r = runKernelReviewChain(job, deps(f.spawnSync))
+    assert.deepEqual([r.ok, r.detail], [false, KERNEL_REVIEW_FAILED])
+    assert.match(r.reason, /cannot read Fixes trailers/)
+    assert.ok(!f.calls.some(c => c.includes('scripts/dispatch-worker.mjs')), 'no reviewer spawned')
   })
 
   const deps = (spawnSync: unknown) => ({
