@@ -221,6 +221,32 @@ export function touchesProbeObject(
   )
 }
 
+/** A write into `target`'s parent collection: the collection route itself or any route below it (siblings included). */
+function writesParentCollection(control: RecordStep, target: RecordStep): boolean {
+  const [c, t] = [control, target].map(s => normalizedReadTarget(s).split('?')[0] ?? '')
+  const parent = t!.slice(0, Math.max(t!.lastIndexOf('/'), 0))
+  return parent !== '' && (c === parent || !!c?.startsWith(`${parent}/`))
+}
+
+/**
+ * R3-05 review 19: a late control write whose bracket spans the probe confounds when it may touch the probe object
+ * (`touchesProbeObject`) OR writes into the probe object's parent collection: an opaque bulk action
+ * (`POST /c/close-stale {olderThanDays}`) can change the object server-side with neither its id nor the value on the wire.
+ * A write outside the collection (a session refresh, a re-login) stays no confounder.
+ */
+export function mayChangeProbeObject(
+  control: RecordStep & { readonly requestBody?: string },
+  probe: RecordStep,
+  read: RecordStep,
+  values: readonly string[],
+): boolean {
+  return (
+    touchesProbeObject(control, probe, read, values) ||
+    writesParentCollection(control, probe) ||
+    (isActedOnItem(probe, read) && writesParentCollection(control, read))
+  )
+}
+
 /** A bracket delta changed or added a path to exactly the value the probe readback serves there (`landed`: the view). */
 export function landsProbeValue(
   bracket: { readonly changed: readonly string[]; readonly added: readonly string[] },

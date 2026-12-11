@@ -988,3 +988,25 @@ describe('R3-05 resume 2: mass assignment matches request fields against the rec
     assert.equal(shifted.satisfied, false, shifted.reason)
   })
 })
+
+describe('findPersistence: a late control write into the probe collection spanning the probe confounds', () => {
+  const opaque = (mid: boolean) =>
+    authz([
+      st('login', 'control', 'POST', '/api/login', B, 200, { ok: true }, { user: 'b' }),
+      st('before', 'control', 'GET', ORDER, B, 200, order),
+      st('ctl', 'control', 'POST', '/api/orders/close-stale', B, 200, { ok: true }, { days: 30 }),
+      ...(mid ? [st('mid', 'control', 'GET', ORDER, B, 200, order)] : []),
+      st('prb', 'probe', 'PATCH', ORDER, A, 200, { ok: true }, { note: 'second' }),
+      st('after', 'control', 'GET', ORDER, B, 200, { ...order, note: 'second' }),
+    ])
+
+  test('R3-05 review 19: an opaque bulk action naming neither the id nor the value is a confounder', () => {
+    const r = opaque(false)
+    assert.equal(r.evidence.persisted, false, r.reason)
+    assert.equal(r.satisfied, false, r.reason)
+  })
+
+  test('clean twin: a probe-object readback between the bulk action and the probe separates it', () => {
+    assert.equal(opaque(true).evidence.persisted, true, opaque(true).reason)
+  })
+})

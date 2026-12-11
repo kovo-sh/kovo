@@ -47,6 +47,7 @@ import { evaluateOriginParity, isPreCreationNonexistenceControl } from './v8-ora
 import {
   baseConfounderFloor,
   landsProbeValue,
+  mayChangeProbeObject,
   probeRecord,
   probeView,
   readBindsProbe,
@@ -1064,9 +1065,8 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
       'no pre-mutation readback exists; a mutation response echo cannot prove persistence',
     )
   // Control writes before `read` (`late`: past the baseline) confound: a late probe-target write a removal; a bound bracket
-  // landing the probe value (first or late writes; spanning the probe: first, or late ones touching its object); a late
-  // one at/below it.
-  // Base's veto stays as a floor on every persisted exit (`ok`).
+  // landing the probe value (first or late writes; spanning the probe: first, or late ones that may change its object or
+  // write into its collection); a late one at/below it. Base's veto stays as a floor on every persisted exit (`ok`).
   const late = (c: ImpactStep) => steps.indexOf(c) > steps.indexOf(before),
     writes = (read: ImpactStep) => steps.slice(0, steps.indexOf(read)).filter(isControlWrite),
     conf =
@@ -1117,7 +1117,7 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
         ca = bound.find(r => steps.indexOf(r) > steps.indexOf(control)),
         carries = late(control) && requestCarriesValue(control, values),
         first = control === writes(after)[0],
-        span = first || (late(control) && touchesProbeObject(control, probe, after, values))
+        span = first || (late(control) && mayChangeProbeObject(control, probe, after, values))
       const cd =
         cb && ca && (first || late(control)) && (span || pre(cb) === pre(ca))
           ? stateDelta(view(cb), view(ca), ca.status)
