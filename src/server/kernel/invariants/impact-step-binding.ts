@@ -123,7 +123,7 @@ export function credentialsHeldOrMinted(
 }
 
 /** A post-mutation readback is a 2xx read; a 404/410 counts only after a DELETE (an error envelope is no record). */
-export function isAdmissibleReadback(read: BindingStep, probeIsDelete: boolean): boolean {
+function isAdmissibleReadback(read: BindingStep, probeIsDelete: boolean): boolean {
   const outcome = foldStatus(read.status)
   return outcomeIsOk(outcome) || (probeIsDelete && outcomeIsNotFound(outcome))
 }
@@ -160,7 +160,7 @@ export function boundReadbackPair<S extends BindingStep>(
 }
 
 /** True when the probe creates a new collection member (POST with no id-like final segment). */
-export function isCreateShapedProbe(step: Pick<BindingStep, 'method' | 'route'>): boolean {
+function isCreateShapedProbe(step: Pick<BindingStep, 'method' | 'route'>): boolean {
   if ((step.method ?? '').toUpperCase() !== 'POST') return false
   const last = (step.route ?? '').replace(/\/+$/, '').split('/').filter(Boolean).pop() ?? ''
   return !/\d/.test(last)
