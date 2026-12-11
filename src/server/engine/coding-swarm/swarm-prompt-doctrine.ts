@@ -201,13 +201,21 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 }
 
 /**
+ * C54 M5 board visibility (opening tail, never the static head: the head SHA pins stay put): a `fact` is appended to
+ * every sibling worker's scoped board view (live siblings and later spawns alike), a `note` reaches the Root only.
+ */
+const BOARD_VISIBILITY_LINE =
+  'Share a reusable discovery with kovo-board fact: it is appended to every sibling worker (live and later ' +
+  'spawns); kovo-board note reaches the Root only.'
+
+/**
  * The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). The Root
  * opens by slicing the shared plane pointers into disjoint areas and fanning them out in one turn.
  */
 const LIVE_OPENING_TAIL =
   'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
   'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
-  'are exhausted.'
+  `are exhausted. ${BOARD_VISIBILITY_LINE}`
 const ROOT_OPENING_TAIL =
   'Slice the target from your brief and the shared plane pointers (/kovo-shared/repo-tree.md, ' +
   '/kovo-shared/repo-files.txt, /kovo-shared/surface/, observed-surface.jsonl) into disjoint areas and fan them ' +
@@ -217,7 +225,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
   root: ROOT_OPENING_TAIL,
   child_audit:
     'Orient from your brief and the run-shared plane, read the source for your area, and reply without a tool ' +
-    'call once its concrete leads are posted.',
+    `call once its concrete leads are posted. ${BOARD_VISIBILITY_LINE}`,
   child_verify: LIVE_OPENING_TAIL,
 }
 

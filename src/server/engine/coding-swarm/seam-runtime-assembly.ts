@@ -34,7 +34,7 @@ import { HostQuarantinedError } from '../../boundary/transport/origin-budget-bre
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
-import { projectExactScrubbedWireView, wireCustodyOf } from '../live-wire-body.ts'
+import { projectExactScrubbedWireView } from '../live-wire-body.ts'
 import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
@@ -167,7 +167,6 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     status: view.status,
     headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },
     body: view.bodyText ?? '',
-    ...wireCustodyOf(view),
   }
 }
 

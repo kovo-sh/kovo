@@ -12,7 +12,12 @@ import {
   cookieHeaderPairs,
   createSecretNeedleBuilder,
 } from '../boundary/custody/vault-secret-needles.ts'
-import type { BrokerHttpRequest, BrokerMultipartPart, Grant } from '../boundary/transport/broker.ts'
+import type {
+  BrokerExchangeResult,
+  BrokerHttpRequest,
+  BrokerMultipartPart,
+  Grant,
+} from '../boundary/transport/broker.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   attachRawCapture,
@@ -145,14 +150,16 @@ export function projectExactScrubbedWireView(res: EngineHttpResponse): EngineHtt
 }
 
 /** M1/M3 broker wire custody of one response: body truncation, clean-binary bytes, raw `Location` count, header clip. */
-export type WireCustodyFields = Pick<
-  EngineHttpResponse,
-  'bodyTruncated' | 'rawResponseBodyBase64' | 'locationCount' | 'headerTruncated'
+export type WireCustodyFields = Partial<
+  Pick<
+    BrokerExchangeResult,
+    'bodyTruncated' | 'rawResponseBodyBase64' | 'locationCount' | 'headerTruncated'
+  >
 >
 
 /**
- * The shared projection of broker wire custody onto every downstream view (engine response, host fact, runtime
- * response): only the fields the broker attested are carried, never defaulted, so absence stays distinguishable.
+ * The projection of broker wire custody onto the host exchange fact: only the fields the broker attested are carried,
+ * never defaulted, so absence stays distinguishable.
  */
 export function wireCustodyOf(src: WireCustodyFields): WireCustodyFields {
   return {

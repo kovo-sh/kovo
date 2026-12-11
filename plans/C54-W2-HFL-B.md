@@ -2,8 +2,9 @@
 
 - Date: 2026-12-11
 - Stream: `c54-w2-hfl-b` (Council `c54-oss-0day-oracles` Wave 2, M1 & M3, Seam Edge E2 upstream half)
-- Scope: `src/server/host-fact-log.ts` (`HostExchangeFact`, `HostFactLog.recordExchange`), fed by `live-egress.ts`
-  and projected onto `RuntimeHttpResponse` by `seam-runtime-assembly.ts` through the shared `wireCustodyOf`.
+- Scope: `src/server/host-fact-log.ts` (`HostExchangeFact`, `HostFactLog.recordExchange`), fed from the broker result
+  by `live-egress.ts` through `wireCustodyOf`. The engine response carries only `bodyTruncated`
+  (post-merge review pmr-bae8c08802db retired the hollow engine-contract threading).
 - Framing: defensive verification-kernel QA. Host facts carry the broker-attested custody fields verbatim. A malformed
   custody shape fails closed before recording.
 
@@ -16,6 +17,6 @@
 
 ## Follow-ups
 
-- Downstream E2 half: `CodingProveHost` (`prove-host-dispatch.ts`) should read `RuntimeHttpResponse.rawResponseBodyBase64`
-  / `locationCount` / `headerTruncated` into recorded round exchanges and the K1 wire seal. Once it does, retire the
+- Downstream E2 half: `CodingProveHost` (`prove-host-dispatch.ts`) should read the custody fields from the host fact
+  (not the engine/runtime response) into recorded round exchanges and the K1 wire seal. Once it does, retire the
   `x-kovo-truncated` header mark in favour of the typed `bodyTruncated`.

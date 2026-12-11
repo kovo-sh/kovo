@@ -51,14 +51,6 @@ export interface RuntimeHttpResponse {
   readonly status: number
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
-  /** True when the broker cut the body at its response-size cap (absent when the transport did not attest it). */
-  readonly bodyTruncated?: boolean
-  /** M1: broker-scrubbed canonical base64 of exact non-UTF-8 response bytes (absent on UTF-8 / fail-closed bodies). */
-  readonly rawResponseBodyBase64?: string
-  /** M3: raw `Location` header lines on the wire, before parser dedupe (absent when no reader attested them). */
-  readonly locationCount?: number
-  /** True when a response header value exceeded the broker header ceiling (`headers` carries it clipped). */
-  readonly headerTruncated?: boolean
 }
 
 /** A broker-observed wire template (method + path template); never carries credential values. */
