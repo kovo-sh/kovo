@@ -260,8 +260,6 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // Cut C2 ejected non-verdict proposers/runners/judges from the pure confirmation kernel; historical parity
   // corpus entries citing them remain valid while every live manifest file still requires corpus coverage.
   const C2_EJECTED_KERNEL_FILES: ReadonlySet<string> = new Set([
-    'src/server/policy-judge.ts',
-    'src/server/verify-fix-predicate.ts',
     'src/server/verify-prove-handlers.ts',
     'src/server/retest-health.ts',
     'src/server/retry-governor.ts',
@@ -283,6 +281,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/kernel/oracles/rotated-artifact-replay.ts',
     // BL-DELETE-DUAL-PRINCIPAL-BINDING: unregistered K4 dual-principal binding oracle (facade-only binding).
     'src/server/kernel/oracles/dual-principal-binding.ts',
+    // BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE: C2-ejected Tier-2 judge + 0-LLM Verify Fix predicate had zero
+    // production producers (no `policyJudge` / `compileFixPredicate` wiring) and were deleted outright.
+    'src/server/policy-judge.ts',
+    'src/server/verify-fix-predicate.ts',
   ])
 
   const coveredKernelFiles = new Set<string>()

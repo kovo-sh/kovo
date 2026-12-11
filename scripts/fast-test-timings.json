@@ -2,7 +2,6 @@
  "version": 1,
  "files": {
   "tests/a2-universal-primitives.test.ts": 400,
-  "tests/a3-policy-judge-and-verify-fix.test.ts": 200,
   "tests/accel-merge-sync.test.ts": 2100,
   "tests/accel-v2-ci-and-timing.test.ts": 100,
   "tests/accel-v2-dispatch.test.ts": 100,
@@ -956,7 +955,6 @@
   "tests/reporting-and-scoring-contracts.test.ts": 600,
   "tests/request-admission-module-split.test.ts": 100,
   "tests/request-admission.test.ts": 300,
-  "tests/retest-class-boundary-and-suspect-dedupe.test.ts": 100,
   "tests/retire-arena-no-fake-host.test.ts": 3700,
   "tests/retire-arena-s1-run-cell-parity.test.ts": 1300,
   "tests/retired-verify-rpc-worker.test.ts": 100,
@@ -1318,7 +1316,6 @@
   "tests/verify-4mode-and-3oracles.test.ts": 700,
   "tests/verify-custody-lease-concurrency.test.ts": 100,
   "tests/verify-finding-cam-anchor-wiring.test.ts": 300,
-  "tests/verify-fix-predicate.test.ts": 100,
   "tests/verify-flip-gates-parallel.test.ts": 9400,
   "tests/verify-opkey-and-canary-mint.test.ts": 400,
   "tests/verify-reject-premise-coverage-repl-wiring.test.ts": 300,

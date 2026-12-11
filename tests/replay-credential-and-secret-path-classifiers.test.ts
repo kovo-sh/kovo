@@ -11,7 +11,6 @@ import { after, describe, test } from 'node:test'
 import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
 import { isSensitiveRepoPath } from '../src/server/core/repo-sensitive-filter.ts'
 import { loadJailedSourceLines } from '../src/server/engine/source-tools.ts'
-import { assertConfinedRepoPath } from '../src/server/verify/policy-loader.ts'
 
 describe('one secret-path classifier', () => {
   const secret = [
@@ -57,14 +56,12 @@ describe('one secret-path classifier', () => {
     writeFileSync(join(root, rel), 'x = 1\n')
   }
 
-  test('source tools and the policy loader refuse credential-store files and key stores', () => {
+  test('source tools refuse credential-store files and key stores', () => {
     for (const rel of files.slice(0, 4)) {
       const res = loadJailedSourceLines(root, rel)
       assert.equal(res.ok, false, rel)
       assert.equal(res.ok ? '' : res.errorCode, 'SECRET_PATH', rel)
-      assert.throws(() => assertConfinedRepoPath(root, rel), /repo_path_secret/, rel)
     }
     assert.equal(loadJailedSourceLines(root, 'src/app.ts').ok, true)
-    assert.doesNotThrow(() => assertConfinedRepoPath(root, 'src/app.ts'))
   })
 })

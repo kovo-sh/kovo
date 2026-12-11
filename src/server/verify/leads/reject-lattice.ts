@@ -235,7 +235,6 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
  * `KERNEL_CODE_CLASS` must have a live `src/` emitter (reverse totality pinned in tests/reject-lattice-live-emitters). */
 const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   verify_backend_unavailable: G,
-  claims_missing: G,
   selector_undecodable: G,
   // A terminal prove round settled with no bound host fact log: host wiring, never a kernel refutation.
   fact_log_unbound: G,

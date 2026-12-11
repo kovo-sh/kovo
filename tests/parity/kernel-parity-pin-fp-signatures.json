@@ -1021,7 +1021,10 @@
     "wbcp-role-mint-token-endpoint-only-fp",
     "wbcp-signed-download-forged-sig-control-fp",
     "wbcp-upstream-role-mutation-credential-terminal-fp",
-    "xhigh-kernel-refused-mutation-unanchored-readback-fp"
+    "xhigh-kernel-refused-mutation-unanchored-readback-fp",
+    "r305-retired-fix-predicate-multihop-zero-control-terminal-fp",
+    "r305-retired-judge-multihop-nonseparating-control-fp",
+    "r305-retired-tier2-sync-own-tenant-flip-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"

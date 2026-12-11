@@ -30,17 +30,6 @@ export function canGeneratePatch(f: Pick<FindingRow, 'status' | 'codeLocations'>
   )
 }
 
-/** SHA-256 of the 0-LLM Verify Fix predicate compiled at confirmation (persisted inside `proof_receipt` JSON), if any. */
-export function compiledPredicateShaOf(proofReceipt: unknown): string | null {
-  const compiled =
-    proofReceipt && typeof proofReceipt === 'object'
-      ? (proofReceipt as { compiledPredicate?: { predicateSha256?: unknown } | null })
-          .compiledPredicate
-      : null
-  return typeof compiled?.predicateSha256 === 'string' && compiled.predicateSha256
-    ? compiled.predicateSha256
-    : null
-}
 export const TIER_L: Record<string, string> = {
   runtime_confirmed: 'Runtime confirmed',
   static_verified: 'Static advisory',

@@ -5,8 +5,8 @@
  * Verifies:
  *   1. `isJobOrHandleStub` rejects GET 200 queued/pending job-envelope stubs (closing the Mode-B
  *      one-shot replay FP) while accepting substantive domain records.
- *   2. `policy-judge.ts` is structurally clamped to `needs_review` | `rejected` (`confirmed: false`
- *      always), and `TerminalOracleRegistry` clamps even a rogue injected evaluator.
+ *   2. `TerminalOracleRegistry` never upgrades an unmodeled composite (the Tier-2 policy judge is deleted;
+ *      no `verdict` / `policyJudgeDecision` / `compiledPredicate` side channel survives on the result).
  *   3. `hydrateCryptoScope` derives `persistedImpact` & `targetTenant` ONLY from a host-verified,
  *      target-bound, non-stub, non-masked `verifiedPostMutationReadbackId` (requiring a bracketing
  *      baseline delta or in-chain newly created entity when the replay response is a stub/thin ack).
@@ -27,7 +27,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
@@ -134,23 +133,9 @@ test('Cut C2 #1 (S7/S9): isJobOrHandleStub rejects queued/running/nested/camelCa
   assert.equal(resUnbound.failedStage, 'replay_mode')
 })
 
-test('Cut C2 #2: policy-judge.ts and TerminalOracleRegistry structurally clamp Tier-2 skeptic to needs_review (never confirmed)', () => {
+test('Cut C2 #2: TerminalOracleRegistry never upgrades an unmodeled composite and carries no Tier-2 / predicate side channel', () => {
   const ctrl = signedEntry('pj-ctrl', 'GET', '/api/docs/42', 403, 'control', { error: 'forbidden' }, { timestampMs: 1_000 })
   const probe = signedEntry('pj-probe', 'GET', '/api/docs/42', 200, 'probe', { id: 42, owner: 'tenant-b', title: 'Secret' }, { timestampMs: 2_000 })
-  const d = evaluatePolicyJudge({
-    vulnClass: 'idor',
-    exchanges: [ctrl, probe],
-    signingKey: SIGNING_KEY,
-    llmCall: () => ({ verdict: 'confirmed', reason: 'looks valid' }),
-    refusalControl: { kind: 'boundary_flip_403_200', controlExchangeIds: ['pj-ctrl'], probeExchangeId: 'pj-probe' },
-  })
-  assert.equal(d.confirmed, false)
-  assert.equal(d.verdict, 'needs_review')
-  assert.equal(d.llmVerdict, 'confirmed')
-  assert.match(d.reason, /^tier2_clamped_needs_review:/)
-
-  // The reject-side Tier-2 re-judge is retired: TerminalOracleRegistry never invokes even a rogue injected policyJudgeEvaluator.
-  let rogueCalls = 0
   const reg = new TerminalOracleRegistry()
   const factLog = HostFactLog.fromTranscript({ entries: [ctrl, probe] })
   const rogueReceipt: CompositeProofReceipt = {
@@ -178,28 +163,12 @@ test('Cut C2 #2: policy-judge.ts and TerminalOracleRegistry structurally clamp T
     },
     replayMode: 'fresh_clean_replay',
   }
-  const out = reg.evaluate(factLog, { kind: 'composite', receipt: rogueReceipt }, {
-    signingKey: SIGNING_KEY,
-    policyJudgeEvaluator: () => (rogueCalls += 1, {
-      tier: 2,
-      verdict: 'confirmed' as unknown as 'needs_review',
-      confirmed: true as unknown as false,
-      mode: 'llm_skeptic',
-      llmVerdict: 'confirmed',
-      downgradedNoRepoRule: false,
-      signaturesVerified: true,
-      citedExchangeIds: ['pj-ctrl', 'pj-probe'],
-      maskedFacts: [],
-      verifiedRepoSlices: [],
-      rejectedRepoSlices: [],
-      verifiedRefusalControl: { kind: 'boundary_flip_403_200', controlExchangeIds: ['pj-ctrl'], probeExchangeId: 'pj-probe', controlStatuses: [403], probeStatus: 200, route: '/api/docs/42' },
-      reason: 'rogue_upgrade',
-    }),
-  })
-  assert.equal(out.confirmed, false, 'TerminalOracleRegistry must structurally prevent Tier-2 upgrade to confirmed: true')
-  assert.equal(rogueCalls, 0, 'a rejected composite is final: no reject-side Tier-2 re-judge')
-  assert.equal(out.policyJudgeDecision, undefined)
-  assert.equal(out.verdict, undefined)
+  const out = reg.evaluate(factLog, { kind: 'composite', receipt: rogueReceipt }, { signingKey: SIGNING_KEY })
+  assert.equal(out.confirmed, false, 'an unmodeled composite is final: no Tier-2 upgrade to confirmed: true')
+  for (const retired of ['policyJudgeDecision', 'verdict', 'compiledPredicate']) {
+    assert.equal(retired in out, false, `retired side channel must not ride on the result: ${retired}`)
+    assert.equal(out.composite ? retired in out.composite : false, false, `retired composite side channel: ${retired}`)
+  }
 })
 
 test('Cut C2 #3 (B1/S8): hydrateCryptoScope requires target-bound non-stub readback for persistedImpact and ignores worker targetTenant selection', () => {

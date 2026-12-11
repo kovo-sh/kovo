@@ -31,14 +31,7 @@ import { FindingCodec } from '../src/server/core/dedup/finding-codec.ts'
 import { assessBooleanDifferential } from '../src/server/proof-kernel/boolean-differential.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
-import { classifyAgentScriptOracleFailure } from '../src/server/retest-health.ts'
-import {
-  deriveBooleanRemediationCode,
-  deriveImpactRemediationCode,
-  isPositiveRemediationOracleCode,
-  isTypedOracleRemediationCode,
-} from '../src/server/retry-governor.ts'
-import type { OracleFailureCode } from '../src/server/retry-governor.ts'
+import { deriveBooleanRemediationCode, deriveImpactRemediationCode } from '../src/server/retry-governor.ts'
 import {
   deriveRunActivity,
   isRunDeleteBlocked,
@@ -74,9 +67,7 @@ describe('typed failure codes and transport retry helpers', () => {
    * Covers:
    *   2. Persisted typed `failureKind` next to `lastError` in `model-settings.ts` — truncated/redacted
    *      auth & quota outages keep their typed kind even when `lastError` prose is unclassifiable.
-   *   3. Fail-safe default in `agent-script-proof.ts` / `classifyAgentScriptOracleFailure` —
-   *      unrecognized/unhealthy/empty-claim failures fail closed to inconclusive, NEVER `fixed`.
-   *   4. Typed `OracleFailureCode` remediation predicates and real typed codes from `proof-receipt.ts`.
+   *   4. Real typed `OracleFailureCode` values from `proof-receipt.ts` (decoys never emit a positive remediation code).
    *   5. Zero `RetryGovernor` symbols in `retry-backoff.ts` (the unused governor was deleted) and
    *      transport retry eligibility/backoff.
    *   6. TypeScript AST decision-module prose-regex guard (zero regexes over `reason`,
@@ -132,27 +123,10 @@ describe('typed failure codes and transport retry helpers', () => {
   })
 
   // ============================================================================
-  // 4. Typed OracleFailureCode remediation predicates
+  // 4. Typed OracleFailureCode values emitted by proof-receipt.ts
   // ============================================================================
 
-  test('R3-14.4: typed OracleFailureCode remediation predicates and proof-receipt emits real typed codes', () => {
-    const typedPairs: ReadonlyArray<{
-      recipeId: 'boolean_or_timing' | 'persisted_mutation' | 'conserved_balance'
-      rule: 'boolean' | 'timing' | 'impact' | 'conserved_balance'
-      code: OracleFailureCode
-      oldProse: string
-    }> = [
-      { recipeId: 'boolean_or_timing', rule: 'boolean', code: 'remediation_boolean_no_delta', oldProse: 'no structural response change' },
-      { recipeId: 'boolean_or_timing', rule: 'timing', code: 'remediation_timing_no_separation', oldProse: 'not distinguishable delay' },
-      { recipeId: 'persisted_mutation', rule: 'impact', code: 'remediation_mutation_idempotent', oldProse: 'identical to the baseline (idempotent no-op)' },
-      { recipeId: 'conserved_balance', rule: 'conserved_balance', code: 'remediation_balance_conserved', oldProse: 'balance conserved within balance' },
-    ]
-
-    for (const pair of typedPairs) {
-      assert.equal(isTypedOracleRemediationCode(pair.recipeId, pair.rule, pair.code), true)
-      assert.equal(isPositiveRemediationOracleCode(pair.code), true)
-    }
-
+  test('R3-14.4: proof-receipt emits real typed OracleFailureCode values', () => {
     // F3: Real host proof-receipt.ts verifyReceipt emits closed-union top-level failureCode!
     const cleanBolaVer = verifyReceipt(
       {
@@ -195,7 +169,7 @@ describe('typed failure codes and transport retry helpers', () => {
     assert.equal(stubVer.failureCode, 'oracle_disagreement')
 
     // R3-05 re-review (#1378) 4 rejecting regression cases:
-    // (a) Probe 404 decoy -> failureCode must NOT be positive; classifier returns inconclusive.
+    // (a) Probe 404 decoy -> failureCode must NOT be positive.
     const decoy404Ver = verifyReceipt(
       {
         vulnClass: 'bola',
@@ -215,21 +189,6 @@ describe('typed failure codes and transport retry helpers', () => {
     )
     assert.equal(decoy404Ver.confirmed, false)
     assert.equal(decoy404Ver.failureCode, 'oracle_disagreement')
-    assert.equal(isPositiveRemediationOracleCode(decoy404Ver.failureCode), false)
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: decoy404Ver.failureCode, rejectedByReceipt: true,
-        attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [
-          { exchangeId: 'ctl', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 200, body: '{}', sessionRole: 'control', personaHandle: 'owner_a' },
-          { exchangeId: 'prb404', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 404, body: '{}', sessionRole: 'probe', personaHandle: 'member_b' },
-        ],
-        vulnClass: 'bola',
-      }),
-      'receipt_unbuildable',
-      '404 decoy probe must stay inconclusive, never claim_not_reproduced',
-    )
 
     // (b) 202 job-stub mutation with identical readbacks -> failureCode must NOT be positive!
     const jobStub202Ver = verifyReceipt(
@@ -251,22 +210,6 @@ describe('typed failure codes and transport retry helpers', () => {
     )
     assert.equal(jobStub202Ver.confirmed, false)
     assert.equal(jobStub202Ver.failureCode, 'oracle_disagreement')
-    assert.equal(isPositiveRemediationOracleCode(jobStub202Ver.failureCode), false)
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: jobStub202Ver.failureCode, rejectedByReceipt: true,
-        attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [
-          { exchangeId: 'r1', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/profile', status: 200, body: '{"role":"member"}', sessionRole: 'control', personaHandle: 'member_a' },
-          { exchangeId: 'mut202', origin: ORIGIN, method: 'PATCH', pathAndQuery: '/api/profile', status: 202, body: '{"jobId":"job_99","status":"queued"}', sessionRole: 'probe', personaHandle: 'member_a' },
-          { exchangeId: 'r2', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/profile', status: 200, body: '{"role":"member"}', sessionRole: 'control', personaHandle: 'member_a' },
-        ],
-        vulnClass: 'mass_assignment',
-      }),
-      'receipt_unbuildable',
-      '202 job-stub mutation must stay inconclusive, never claim_not_reproduced',
-    )
 
     // (c) Echoed-only Boolean differential -> failureCode must NOT be positive!
     const echoedBool = assessBooleanDifferential({
@@ -288,20 +231,6 @@ describe('typed failure codes and transport retry helpers', () => {
     assert.equal((echoedBool.evidence as { echoedOnly?: boolean }).echoedOnly, true, 'assessBooleanDifferential must mark echoed reflection as echoedOnly=true')
     const echoedCode = deriveBooleanRemediationCode(echoedBool.evidence as Record<string, unknown>)
     assert.equal(echoedCode, 'oracle_disagreement', 'echoed-only boolean reflection must never emit positive remediation code')
-    assert.equal(isPositiveRemediationOracleCode(echoedCode), false)
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: echoedCode, rejectedByReceipt: true,
-        attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [
-          { exchangeId: 'c1', origin: ORIGIN, method: 'GET', pathAndQuery: '/search?q=item', status: 200, body: '{}', sessionRole: 'control' },
-          { exchangeId: 'p1', origin: ORIGIN, method: 'GET', pathAndQuery: '/search?q=item', status: 200, body: '{}', sessionRole: 'probe' },
-        ],
-        vulnClass: 'sqli',
-      }),
-      'receipt_unbuildable',
-    )
     // Contrast: genuine identical-response boolean remediation (no reflection, empty changedPaths) DOES emit positive code.
     const cleanRemediatedBool = assessBooleanDifferential({
       param: 'q',
@@ -327,21 +256,6 @@ describe('typed failure codes and transport retry helpers', () => {
       { arm: 'probe', method: 'GET', status: 403, route: '/api/invoices/inv_1', actor: { handle: 'member_b', tenant: 'tenant-b' } },
     ])
     assert.equal(anonControlCode, 'oracle_disagreement', 'anonymous control with authenticated probe must never emit positive remediation code')
-    assert.equal(isPositiveRemediationOracleCode(anonControlCode), false)
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: anonControlCode, rejectedByReceipt: true,
-        attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [
-          { exchangeId: 'ctl', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 200, body: '{}', sessionRole: 'control' },
-          { exchangeId: 'prb', origin: ORIGIN, method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 403, body: '{}', sessionRole: 'probe', personaHandle: 'member_b' },
-        ],
-        vulnClass: 'bola',
-      }),
-      'receipt_unbuildable',
-      'anonymous control rejection must stay inconclusive, never claim_not_reproduced',
-    )
   })
 
   // ============================================================================

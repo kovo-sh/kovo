@@ -11,7 +11,6 @@ import type {
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { SecretMatch } from '../redact.ts'
 import type { EnvironmentMode } from '../core/scope/policy.ts'
-import type { CompiledVerifyFixPredicate } from '../verify-fix-predicate.ts'
 import { brokerExchangeAttributionColumns } from './broker-exchange-attribution.ts'
 
 export const workspaces = sqliteTable('workspaces', {
@@ -366,8 +365,6 @@ export interface ReplayProofReceiptRow {
     observed: string
     expected: string
   }
-  /** A3: 0-LLM Verify Fix predicate compiled at confirmation (stored in the `proof_receipt` JSON; no migration). */
-  compiledPredicate?: CompiledVerifyFixPredicate | null
 }
 
 export const replaySpecs = sqliteTable('replay_specs', {

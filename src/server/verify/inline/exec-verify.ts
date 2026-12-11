@@ -280,7 +280,7 @@ export function serializeCompositeProofReceiptRow(
   return {
     ...base,
     compositeReceipt: comp,
-    compositeVerification: compVer, ...(compVer.compiledPredicate ? { compiledPredicate: compVer.compiledPredicate } : {}),
+    compositeVerification: compVer,
     hopActors,
   }
 }

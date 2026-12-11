@@ -419,7 +419,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "ed73298e257366711e7af593fde23501d9c5ebc642f79dc416438167f6ec27b8"
+      "astFingerprint": "eb9c082736b77740b97d3caa73818fa14dcbf71aa189f99fb4f69106b06a10dd"
     },
     {
       "from": "src/server/experiments/coding-swarm-minimal/worker-loop.ts",

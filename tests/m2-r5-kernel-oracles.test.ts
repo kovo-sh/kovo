@@ -31,10 +31,10 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { resolveCompositeTerminalContract } from '../src/server/oracle-spec.ts'
-import { extractLedgerBalanceMap, selectVerifiedPostMutationReadback } from '../src/server/own-org-terminal-guard.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { evaluateDualTenantAbac, isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
-import { hydrateV8OracleInput, type HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
+import { selectVerifiedPostMutationReadback } from '../src/server/kernel/invariants/state-witness.ts'
+import { extractLedgerBalanceMap, hydrateV8OracleInput, type HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

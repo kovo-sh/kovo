@@ -36,7 +36,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
-import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
@@ -1301,22 +1300,20 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
       )
     }
 
-    // A5: a host-wired Tier-2 evaluator never flips a decided Tier-1 rejection, and no Verify Fix predicate is compiled
-    // from it. The reject-side Tier-2 re-judge is retired: a rejected composite is final and the evaluator is never invoked.
+    // A5: a decided Tier-1 rejection is final. The Tier-2 policy judge and Verify Fix predicate compiler are deleted,
+    // so the historical `tier2Judge` fixtures pin that the registry verdict and rejection code stand on their own.
     if (c.composite?.tier2Judge) {
       const judge = c.composite.tier2Judge
-      let judgeCalls = 0
       const regRes = defaultTerminalOracleRegistry.evaluate(HostFactLog.fromTranscript(transcript), { kind: 'composite', receipt }, {
         signingKey: SIGNING_KEY,
         ...(options.attackerPersonas ? { attackerPersonas: options.attackerPersonas } : {}),
-        policyJudgeEvaluator: input => (judgeCalls += 1, evaluatePolicyJudge({ ...input, refusalControl: judge.refusalControl, llmCall: () => ({ verdict: judge.skepticVerdict }) })),
       })
       assert.equal(regRes.confirmed, c.expected.confirmed, `Tier-2 registry mismatch on ${c.id}: ${regRes.reason}`)
-      assert.equal(regRes.compiledPredicate, undefined, `${c.id}: no Verify Fix predicate may compile from a rejected verdict`)
       const wantRejectedBy = judge.expectedRejectedBy ?? 'terminal_impact_unproven'
       if (!c.expected.confirmed) assert.equal(regRes.composite?.rejectedBy, wantRejectedBy, `${c.id}: Tier-1 rejection must stay ${wantRejectedBy}`)
-      assert.equal(judgeCalls, 0, `${c.id}: the retired reject-side Tier-2 re-judge must never be invoked`)
-      assert.equal(regRes.policyJudgeDecision, undefined, `${c.id}: no Tier-2 decision rides on a Tier-1 rejection`)
+      for (const retired of ['policyJudgeDecision', 'verdict', 'compiledPredicate']) {
+        assert.equal(retired in regRes, false, `${c.id}: retired side channel must not ride on the result: ${retired}`)
+      }
     }
 
     // Assert BOTH TP and FP verdicts across ALL 6 label permutations in evaluateClaims(composite_receipt)!
