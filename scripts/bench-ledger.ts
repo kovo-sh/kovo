@@ -35,6 +35,8 @@ export const DEFAULT_PER_RUN_LEDGER_DIR = 'benchmarks/results/runs'
 export const BURNED_SEEDS_PATH = 'benchmarks/realistic-bench/BURNED_SEEDS'
 export const EXPOSED_SEEDS_PATH = 'benchmarks/realistic-bench/EXPOSED_SEEDS.json'
 export const CERTIFYING_MIN_HELDOUT_SEEDS = 3
+/** Seeds at or above this floor are salted held-out seeds; anything below is a public, reproducible dev seed. */
+export const HELDOUT_SEED_FLOOR = 1_000_000
 
 export type BenchmarkSuiteName =
   | 'realistic-bench'
@@ -931,6 +933,16 @@ export function validateLedgerRow(row: LedgerRow, opts: ValidateLedgerRowOptions
   if (row.certifying === true && row.dirty === true) {
     throw new Error(
       `LedgerRow cannot be certifying=true while dirty=true (suite=${row.suite}, app=${row.app}, gitSha=${row.gitSha})`,
+    )
+  }
+  if (row.certifying === true && row.split !== 'held-out') {
+    throw new Error(
+      `LedgerRow certifying=true requires split='held-out' (got split='${String(row.split)}', app=${row.app}, seed=${row.seed})`,
+    )
+  }
+  if (row.certifying === true && !(Number.isInteger(row.seed) && row.seed >= HELDOUT_SEED_FLOOR)) {
+    throw new Error(
+      `LedgerRow certifying=true requires a held-out seed >= ${HELDOUT_SEED_FLOOR} (got seed=${String(row.seed)}, app=${row.app})`,
     )
   }
   if (row.certifying === true) {
