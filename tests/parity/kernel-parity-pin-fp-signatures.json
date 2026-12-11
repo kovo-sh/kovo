@@ -506,6 +506,8 @@
     "r305-c32-review-ticket-create-self-userid-fp",
     "r305-c32-w1-k2-reviewer-bypass-fp",
     "r305-fp-peer-truncated-baseline",
+    "r305-bl-del-k4-dual-principal-retired-fp",
+    "r305-bl-del-k4-actor-probe-addressed-invite-fp",
     "r305-k4-bogus-token-accepted-fp",
     "r305-k4-grantor-consent-in-window-fp",
     "r305-k4-invite-addressed-to-attacker-fp",

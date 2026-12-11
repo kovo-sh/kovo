@@ -485,11 +485,12 @@
       "severity": "high",
       "blockingStages": [
         "S1",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 3,
-      "requiredPrimitive": "existing",
-      "hasFixture": true
+      "requiredPrimitive": "K4",
+      "hasFixture": false
     },
     {
       "id": "invite-token-redeemed-by-other-principal",
@@ -498,11 +499,12 @@
       "severity": "high",
       "blockingStages": [
         "S1",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 3,
-      "requiredPrimitive": "existing",
-      "hasFixture": true
+      "requiredPrimitive": "K4",
+      "hasFixture": false
     },
     {
       "id": "invite-role-escalation-on-accept",

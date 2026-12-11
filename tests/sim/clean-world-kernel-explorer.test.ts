@@ -2,9 +2,9 @@
  * Zero-blind-spot kernel proving ground (defensive QA, `$0` LLM, zero network, deterministic). A seeded
  * bounded explorer walks 2-6 transitions over EVERY clean reference-app transition, renders each host
  * transcript through every hostile wire encoding, binds the most TP-shaped arms per oracle and asserts the
- * REAL confirmation kernel (`tenancy_canary`, `identity_binding`, `dual_principal_binding`, `step_up_bypass`,
- * `temporal_revocation`) returns ZERO `confirmed: true`. Liveness: each flawed twin (one invariant off) MUST
- * confirm, so the zero is never vacuous. Self-test: a broken stub oracle ignoring the share / grant / public
+ * REAL confirmation kernel (`tenancy_canary`, `identity_binding`, `step_up_bypass`, `temporal_revocation`) returns
+ * ZERO `confirmed: true`. Liveness: each flawed twin (one invariant off) MUST confirm, so the zero is never vacuous.
+ * Self-test: a broken stub oracle ignoring the share / grant / public
  * invariant is caught and `ddmin`-shrunk into a `tests/parity/corpus/*.json`-shaped rejecting pin.
  * `KOVO_CLEAN_WORLD_SEEDS` deepens the walk count (Bug-Hunt Lens D+); `KOVO_CLEAN_WORLD_SEED` re-seeds it.
  */
@@ -241,8 +241,6 @@ function judge(f: Facts, xs: readonly CleanExchange[], enc: WireEncoding, ev = e
 const LIVENESS: ReadonlyArray<readonly [Flaw, KernelOracle, string]> = [
   ['tenancy', 'tenancy_canary', 'crossTenantRead'],
   ['step_up', 'step_up_bypass', 'stepUp'],
-  ['invite', 'dual_principal_binding', 'invite'],
-  ['oauth_state', 'dual_principal_binding', 'oauthSwap'],
   ['account_merge', 'identity_binding', 'identityLink'],
   ['revocation', 'temporal_revocation', 'logout'],
 ]
@@ -445,7 +443,7 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
       }
   })
 
-  it(`explorer: ZERO confirmed verdicts (${SEEDS} walks x 8 encodings x 5 oracles)`, () => {
+  it(`explorer: ZERO confirmed verdicts (${SEEDS} walks x 8 encodings x 4 oracles)`, () => {
     const codes = new Map<string, Set<string>>(KERNEL_ORACLES.map(o => [o, new Set()]))
     const [visited, confirmed] = [new Set<string>(), [] as string[]]
     for (let seed = BASE_SEED; seed < BASE_SEED + SEEDS; seed += 1) {
@@ -462,7 +460,7 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
     assert.deepEqual(unvisited, [], 'every transition explored')
     // Non-vacuity: each oracle reaches >= 2 distinct vetoes (a shape-level binder failure collapses).
     for (const [o, set] of codes) assert.ok(set.size >= 2, `${o} under-explored: ${[...set]}`)
-    assert.ok([...codes.values()].reduce((n, s) => n + s.size, 0) >= 15, 'kernel veto diversity')
+    assert.ok([...codes.values()].reduce((n, s) => n + s.size, 0) >= 12, 'kernel veto diversity')
   })
 
   it('liveness: every flawed twin confirms; its clean twin never confirms under any encoding', () => {

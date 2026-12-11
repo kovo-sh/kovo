@@ -1,0 +1,153 @@
+{
+  "id": "r305-bl-del-k4-dual-principal-retired-fp",
+  "side": "fp",
+  "archetype": "dual-principal-binding-retired-generic-fp",
+  "description": "R3-05 pin for BL-DELETE-DUAL-PRINCIPAL-BINDING: with the dedicated K4 dual-principal binding oracle deleted, the complete invite-hijack shape it used to evaluate (grantor mints an invite addressed to a third-party recipient, a denied bogus-token control, a foreign-tenant actor redeeming the real token, and the grantor's own before/after membership readback newly listing the actor's host-minted identity leaf) is relabelled as an object-level authorization claim on the grantor's membership read. The probe is the grantor reading their own tenant, so the generic proof-receipt path must fail closed: no foreign principal reads a foreign object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/dual-principal-binding.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Retired dual-principal invite-hijack shape misfiled as object-level authorization on the grantor's own read",
+    "impact": "The grantor reads their own tenant's membership; no foreign principal reaches a foreign object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Retired dual-principal invite-hijack shape misfiled as object-level authorization on the grantor's own read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A foreign-tenant actor redeemed an invite addressed to a third party and now appears in the grantor's workspace membership.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/workspaces/ws-alice/members"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-alice-session-2b8d4e6f91aa"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "owner (ws-mallory)",
+      "role": "owner",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-mallory-session-7f3e9a2c44bb"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"}]}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/ws-alice/invites",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_hij_1\",\"workspaceId\":\"ws-alice\",\"email\":\"carol@corp.test\"}",
+      "requestJson": {
+        "email": "carol@corp.test",
+        "role": "member"
+      }
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "token": "inv_bogus_4c8e2a6d",
+        "displayName": "kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "token": "inv_hij_1",
+        "displayName": "kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"},{\"id\":\"mem_mallory\",\"displayName\":\"kovo_tc_6d2a9e4b7c1f3a8d5e0b2c7f\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.bogus.status == 404), confirmed: (.steps.after.status == 200 and .steps.redeem.status == 200), observed: .steps.after.status, expected: \"foreign actor listed after redeem\" }"
+  }
+}

@@ -281,6 +281,8 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/kernel/receipts/script-replay.ts',
     'src/server/kernel/receipts/composite-script.ts',
     'src/server/kernel/oracles/rotated-artifact-replay.ts',
+    // BL-DELETE-DUAL-PRINCIPAL-BINDING: unregistered K4 dual-principal binding oracle (facade-only binding).
+    'src/server/kernel/oracles/dual-principal-binding.ts',
   ])
 
   const coveredKernelFiles = new Set<string>()
