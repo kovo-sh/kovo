@@ -501,7 +501,11 @@ function foldTrajectory(
         const parsed = parseCodingSwarmCommand(call.args.command, stdin, 'transcript')
         const v =
           parsed.kind === 'builtin' && parsed.builtin === 'kovo-run'
-            ? classifyKovoRunCall(parsed.argv, parsed.pipeTail !== undefined, call.result)
+            ? classifyKovoRunCall(
+                parsed.argv,
+                parsed.pipeTail === undefined ? null : parsed.pipeArgv,
+                call.result,
+              )
             : null
         const turnId = `${base.actor}#${fmt(row.turn)}`
         friction.observe({

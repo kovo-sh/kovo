@@ -46,6 +46,7 @@ import {
   type ProveOracleDescriptor,
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
+import { v8DryRunSettlementGaps } from './prove-dry-run-settlement-gaps.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
 import {
@@ -703,14 +704,15 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
   const settlement =
     resolveOracleRoute(input.oracle)?.settlement ??
     (v8FamilySpecOf(input.oracle) === null ? null : 'v8_family')
-  if (settlement === null || modes.length === 0) {
-    return {
-      ready: true,
-      lines: [`${input.oracle}: no registry role contract; preflight passed`],
-      expectedRoles: null,
-    }
-  }
   const { facts } = scanScript(input.script)
+  const settlementGaps = v8DryRunSettlementGaps(input, facts.roleTags)
+  if (settlement === null || modes.length === 0) {
+    const lines =
+      settlementGaps.length > 0
+        ? settlementGaps
+        : [`${input.oracle}: no registry role contract; preflight passed`]
+    return { ready: settlementGaps.length === 0, lines, expectedRoles: null }
+  }
   const argKeys = new Set(Object.keys(input.args ?? {}))
   const rows = modes.map(m => {
     const roles = contractItemsOf(
@@ -736,8 +738,8 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
   })
   const best = [...rows].sort((a, b) => a.gaps - b.gaps)[0]!
   return {
-    ready: best.gaps === 0,
-    lines: rows.map(r => r.line),
+    ready: best.gaps === 0 && settlementGaps.length === 0,
+    lines: [...settlementGaps, ...rows.map(r => r.line)],
     expectedRoles: {
       settlement,
       required: [...best.m.requiredRoles],

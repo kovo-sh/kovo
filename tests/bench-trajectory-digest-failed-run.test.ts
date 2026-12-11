@@ -2,6 +2,8 @@
  * bench-trajectory-digest.mts on failed / partial runs (Gate-2 autopsy regressions):
  *   1. a `v9.option7.failed` run reports `outcome: failed` + its concrete stop reason (never `stop: -` / `complete`);
  *   2. `[pipefail]`-suffixed piped `--prove` results and exit-0 `--prove <o> --help` are never `prove_result_unparsed`;
+ *      a filtered verdict keeps its actual settlement code (jq field paths, surviving JSON members) and an exit-0
+ *      settling `--prove` stays confirmed;
  *   3. verdict rows carrying only the host settlement `mode` keep floor / agent_prove attribution (never `untagged`).
  * Real temp SQLite fixtures; tool results are produced by the host's own dispatcher (`dispatchCodingSwarmToolCall`
  * pipefail) and help renderer (`kovoRunHelpOf`), never paraphrased; the CLI is spawned end to end.
@@ -23,7 +25,7 @@ import {
   extractRunTrajectoryDigest,
   type TrajectoryOverview,
 } from '../scripts/bench-trajectory-digest.mts'
-import { runOutcomeOf } from '../scripts/lib/bench-trajectory-classify.mts'
+import { classifyKovoRunCall, runOutcomeOf } from '../scripts/lib/bench-trajectory-classify.mts'
 
 const SCRIPT = join(
   resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -37,6 +39,8 @@ const SECRET = 'Bearer sk-live-canary-9f8e7d6c5b4a'
 const RUN_ID = 'run-f'
 const T0 = 1_800_000_000_000
 const ORACLE = 'intra_tenant_rbac'
+const verdictText = (o: Record<string, unknown>): string =>
+  JSON.stringify({ oracle: ORACLE, ...o }, null, 2)
 
 after(() => rmSync(ROOT, { recursive: true, force: true }))
 
@@ -210,7 +214,7 @@ async function fixture(): Promise<{ runsDir: string; dbPath: string }> {
       actor: 'w1',
       atMs: 3_000,
       calls: [
-        // `| jq .reasonCode`: the verdict object was filtered away; the exit still names a settled rejection.
+        // `| jq .reasonCode`: the verdict object was filtered away; the jq field path maps the line back onto it.
         {
           command: `kovo-run --prove ${ORACLE} --from r1 | jq .reasonCode`,
           result: await hostBash(
@@ -281,11 +285,88 @@ describe('bench-trajectory-digest failed / partial runs', () => {
       proves.map(m => [m.code, m.exit, m.confirmed, m.oracle]),
       [
         ['victim_anchor_unverified', 1, false, ORACLE],
-        ['prove_result_filtered', 1, false, ORACLE],
+        ['victim_anchor_unverified', 1, false, ORACLE],
         ['prove_refused', 2, false, ORACLE],
         [null, 0, true, ORACLE],
       ],
     )
+  })
+
+  it('keeps the actual settlement code of a piped / filtered --prove result', () => {
+    const argv = ['--prove', ORACLE, '--from', 'r1']
+    const note = '\n[pipefail] kovo-run exited 1; its full output is in last-run.out'
+    const classify = (pipe: readonly string[] | null, body: string, exit = 1) => {
+      const v = classifyKovoRunCall(argv, pipe, { exit, body })
+      assert.ok(v.kind === 'prove')
+      return [v.reasonCode, v.confirmed, v.oracle, v.settles]
+    }
+    const code = 'victim_anchor_unverified'
+    const rejected = verdictText({
+      confirmed: false,
+      failedStage: 'oracle',
+      reasonCode: code,
+      hint: 'h',
+    })
+    // jq field-path lists map each output line back onto its member (`-r` prints strings raw).
+    assert.deepEqual(classify(['jq', '-r', '.reasonCode'], `${code}${note}`), [
+      code,
+      false,
+      null,
+      true,
+    ])
+    assert.deepEqual(
+      classify(
+        ['jq', '-c', '.confirmed, .oracle, .reasonCode'],
+        `false\n"${ORACLE}"\n"${code}"${note}`,
+      ),
+      [code, false, ORACLE, true],
+    )
+    // Surviving pretty-JSON members (`head`, `rg`) or a compact line cut short keep the code too.
+    const head = rejected.split('\n').slice(0, 5).join('\n')
+    assert.deepEqual(classify(['head', '-5'], `${head}${note}`), [code, false, ORACLE, true])
+    const cut = JSON.stringify(JSON.parse(rejected)).slice(0, -10)
+    assert.deepEqual(classify(null, cut), [code, false, ORACLE, true])
+    // An escaped key inside a string value is never read as a member.
+    const nested = `{"hint": "see \\"reasonCode\\": \\"spoofed\\"" ...`
+    assert.deepEqual(classify(['head', '-1'], `${nested}${note}`), [
+      'prove_result_filtered',
+      false,
+      null,
+      true,
+    ])
+    // A program that is not a plain field-path list, or a line-count mismatch, is never guessed.
+    assert.deepEqual(classify(['jq', '-r', '.hint | length'], `1${note}`), [
+      'prove_result_filtered',
+      false,
+      null,
+      true,
+    ])
+    assert.deepEqual(classify(['jq', '.reasonCode, .oracle'], `"${code}"${note}`), [
+      'prove_result_filtered',
+      false,
+      null,
+      true,
+    ])
+    // Exit 0 on a settling --prove is the kernel's confirmation, even when the filter erased the verdict.
+    assert.deepEqual(classify(['jq', '-r', '.reasonCode'], 'null', 0), [null, true, null, true])
+    assert.deepEqual(classify(['jq', '.receiptId'], '"r-1"', 0), [null, true, null, true])
+    // ... but never for a dry run, a usage refusal or a filtered `confirmed: false`.
+    const dry = classifyKovoRunCall([...argv, '--dry-run'], ['jq', '.ready'], {
+      exit: 0,
+      body: 'true',
+    })
+    assert.ok(dry.kind === 'prove' && !dry.confirmed && !dry.settles)
+    const usage = classifyKovoRunCall(argv, ['head', '-2'], {
+      exit: 0,
+      body: '{\n  "usageError": "x",',
+    })
+    assert.ok(usage.kind === 'prove' && !usage.confirmed && !usage.settles)
+    assert.deepEqual(classify(['jq', '.confirmed'], 'false', 0), [
+      'prove_result_filtered',
+      false,
+      null,
+      true,
+    ])
   })
 
   it('attributes mode-only verdict rows to floor / agent_prove; only tag-and-mode-less rows are untagged', async () => {
@@ -345,10 +426,7 @@ describe('bench-trajectory-digest failed / partial runs', () => {
     })
     assert.deepEqual(
       overview.sdkFriction.proveResult.byReason.map(c => [c.reason, c.count]),
-      [
-        ['prove_refused', 1],
-        ['prove_result_filtered', 1],
-      ],
+      [['prove_refused', 1]],
     )
     assert.match(md.stdout, /- failedRuns \(1\): root_failed: 1 \[acme\]/)
     for (const text of [md.stdout, timeline, JSON.stringify(overview)])

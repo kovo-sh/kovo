@@ -91,6 +91,52 @@ describe('kovo.ws untilFirstNext', () => {
     assert.deepEqual(plan.sendMessages, [JSON.stringify(subscribe('subscribe'))])
   })
 
+  it('an omitted protocol defaults to graphql-transport-ws; an explicit protocol stays authoritative', () => {
+    for (const protocol of [undefined, '', '  ']) {
+      const plan = planProveWebsocket(
+        {
+          url: '/graphql',
+          ...(protocol === undefined ? {} : { protocol }),
+          subscribeMessage: subscribe('subscribe'),
+          untilFirstNext: true,
+        },
+        scope,
+        t => t,
+      )
+      assert.equal(plan.graphqlSubscription?.dialect, 'graphql-ws', `protocol ${String(protocol)}`)
+      assert.equal(plan.subprotocols, undefined)
+    }
+    // The default dialect speaks `subscribe` frames: a legacy `start` frame needs the explicit legacy protocol.
+    assert.throws(
+      () =>
+        planProveWebsocket(
+          { url: '/graphql', subscribeMessage: subscribe('start'), untilFirstNext: true },
+          scope,
+          t => t,
+        ),
+      (e: unknown) => e instanceof ProveWsRequestError && /graphql-transport-ws/.test(e.message),
+    )
+    const explicit = planProveWebsocket(
+      {
+        url: '/graphql',
+        protocol: 'graphql-ws',
+        subscribeMessage: subscribe('start'),
+        untilFirstNext: true,
+      },
+      scope,
+      t => t,
+    )
+    assert.equal(explicit.graphqlSubscription?.dialect, 'subscriptions-transport-ws')
+    // Without untilFirstNext an omitted protocol stays an offer-free raw socket (no default injected).
+    const raw = planProveWebsocket(
+      { url: '/graphql', subscribeMessage: subscribe('subscribe') },
+      scope,
+      t => t,
+    )
+    assert.equal(raw.subprotocols, undefined)
+    assert.equal(raw.graphqlSubscription, undefined)
+  })
+
   it('rejects a non-boolean untilFirstNext and unplannable conversations (fail closed)', () => {
     for (const bad of ['true', 1, null]) {
       assert.throws(

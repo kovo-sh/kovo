@@ -49,7 +49,8 @@ export interface CodingProveWsInput {
   readonly role?: string
   /**
    * Stop the GraphQL-over-WS subscription after its first delivered `next` (broker sends the client `complete`).
-   * Requires `protocol` = a GraphQL-over-WS subprotocol and one script-composed `subscribeMessage` frame.
+   * Needs one script-composed `subscribeMessage` frame; `protocol` (a GraphQL-over-WS subprotocol) defaults to
+   * `graphql-transport-ws` when omitted.
    */
   readonly untilFirstNext?: boolean
   readonly timeoutMs?: number
@@ -197,17 +198,22 @@ function wsInvalid(message: string): ProveWsRequestError {
   return new ProveWsRequestError('invalid_request', `kovo.ws: ${message}`)
 }
 
+/** The dialect an `untilFirstNext` call without an explicit `protocol` speaks (`graphql-transport-ws` on the wire). */
+const UNTIL_FIRST_NEXT_DEFAULT_DIALECT: GraphqlWsDialect = 'graphql-ws'
+
 /**
  * `untilFirstNext: true` -> the broker GraphQL-over-WS conversation (`graphqlSubscription`), which alone can stop
- * after the first `next`. Nothing is guessed: the dialect is the one whose wire subprotocol equals the script's
- * `protocol`, and the payload is lifted from the script's own subscribe frame, whose `type` must be the dialect's
- * subscribe type. A script `initMessage` (`connection_init`) rides as the init payload; `messages[]` fail closed.
+ * after the first `next`. The dialect is the one whose wire subprotocol equals the script's `protocol`; an omitted /
+ * blank `protocol` defaults to `graphql-transport-ws` (an explicit one is authoritative). The payload is lifted from
+ * the script's own subscribe frame, whose `type` must be the dialect's subscribe type. A script `initMessage`
+ * (`connection_init`) rides as the init payload; `messages[]` fail closed.
  */
 function untilFirstNextPlanOf(
   input: CodingProveWsInput,
   resolve: (text: string) => string,
 ): GraphqlWsSubscriptionPlan {
-  const protocol = typeof input.protocol === 'string' ? input.protocol.trim() : ''
+  const explicit = typeof input.protocol === 'string' ? input.protocol.trim() : ''
+  const protocol = explicit || graphqlWsSubprotocol(UNTIL_FIRST_NEXT_DEFAULT_DIALECT)
   const dialect = GRAPHQL_WS_DIALECTS.find(d => graphqlWsSubprotocol(d) === protocol)
   if (dialect === undefined) {
     const offered = GRAPHQL_WS_DIALECTS.map(graphqlWsSubprotocol).join(' | ')

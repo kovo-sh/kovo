@@ -6,7 +6,8 @@
  *     the typed failure settlement, else the error class), never `stop: -` or the `runs.status` column's `complete`;
  *   - `classifyKovoRunCall`: registry `--help` (zero requests) is never a prove attempt; a piped `--prove` result has
  *     the host's trailing `[pipefail]` note stripped before parsing, and an unparseable body is classified by the
- *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed`; a
+ *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed` unless
+ *     a settlement member (`"reasonCode": ...`) survived the filter, which keeps the actual code; a
  *     `--dry-run` (static preflight only) or a CLI usage refusal (the `usageError` document) never `settles`;
  *   - `settlementSourceOf`: a verdict row's `source` tag, else its host settlement `mode` (rows written before the
  *     tag), so floor vs `agent_prove` attribution never collapses to `untagged` when the host recorded it.
@@ -149,6 +150,61 @@ function parseObject(raw: string): Row | null {
   }
 }
 
+/**
+ * Settlement members a filter let through when the body is no longer one JSON object: `head` / `rg` lines of the
+ * host's pretty JSON, a `--compact` line or a jq sub-object cut short. The FIRST occurrence of each member wins (the
+ * host renders `confirmed` / `oracle` / `failedStage` / `reasonCode` before every free-text field); an escaped key
+ * inside a string value (`\"reasonCode\"`) never matches. `null` = no settlement member survived.
+ */
+const SETTLEMENT_MEMBER_RE =
+  /"(confirmed|oracle|failedStage|reasonCode|usageError)"\s*:\s*("(?:[^"\\\n]|\\.)*"|true|false|null)/g
+
+function settlementMembersOf(body: string, pipeArgv: readonly string[] | null): Row | null {
+  const out: Row = jqFieldPathMembersOf(body, pipeArgv) ?? {}
+  for (const [, key, value] of body.matchAll(SETTLEMENT_MEMBER_RE))
+    if (!Object.hasOwn(out, key!)) out[key!] = JSON.parse(value!) as unknown
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/** One jq field path (`.reasonCode`, `."reasonCode"`) and the short flags that keep one output line per value. */
+const JQ_FIELD_PATH_RE = /^\.(?:([A-Za-z_]\w*)|"([A-Za-z_]\w*)")$/
+const JQ_LINE_FLAGS_RE = /^-[rcMCSae]+$/
+
+/**
+ * `jq [-r|-c] '.a, .b'` (a comma list of top-level field paths): one output line per selected member, in program
+ * order, so each line maps back onto its member (`-r` prints strings raw). Any other filter, or a line count that
+ * does not match the program (a multi-line value), is `null`: nothing is guessed.
+ */
+function jqFieldPathMembersOf(body: string, pipeArgv: readonly string[] | null): Row | null {
+  if (pipeArgv === null || pipeArgv[0] !== 'jq' || pipeArgv.length < 2) return null
+  const flags = pipeArgv.slice(1, -1)
+  if (!flags.every(f => JQ_LINE_FLAGS_RE.test(f))) return null
+  const fields = pipeArgv
+    .at(-1)!
+    .split(',')
+    .map(p => JQ_FIELD_PATH_RE.exec(p.trim()))
+  const lines = body.length > 0 ? body.split('\n') : []
+  if (fields.some(m => m === null) || lines.length !== fields.length) return null
+  const raw = flags.some(f => f.includes('r'))
+  const out: Row = {}
+  for (const [i, m] of fields.entries()) {
+    const value = jsonValueOf(lines[i]!)
+    if (value === undefined && !raw) return null
+    out[(m![1] ?? m![2])!] = value === undefined ? lines[i] : value
+  }
+  return out
+}
+
+/** A line's JSON value, `undefined` when it is not JSON (a `-r` raw string). */
+function jsonValueOf(line: string): unknown {
+  try {
+    return JSON.parse(line) as unknown
+  } catch (err) {
+    if (err instanceof SyntaxError) return undefined
+    throw err
+  }
+}
+
 /** Code of an unparseable `--prove` body, from the host's `KOVO_RUN_EXIT` taxonomy before the generic fallback. */
 function unparsedProveCode(exit: number | null, piped: boolean): string {
   if (exit === KOVO_RUN_EXIT.refused) return 'prove_refused'
@@ -160,7 +216,8 @@ function unparsedProveCode(exit: number | null, piped: boolean): string {
 /** One `kovo-run` call: registry help, explore, or a `--prove` call with its kernel verdict (trace dropped). */
 export function classifyKovoRunCall(
   argv: readonly string[],
-  piped: boolean,
+  /** The validated stdin filter the output was piped through (`pipeArgv`); `null` = unpiped. */
+  pipeArgv: readonly string[] | null,
   result: KovoRunResult | null,
 ): KovoRunCallClass {
   if (kovoRunHelpOf(argv) !== null) return { kind: 'help' }
@@ -173,15 +230,12 @@ export function classifyKovoRunCall(
     const reasonCode = 'prove_result_missing'
     return { kind: 'prove', confirmed: false, oracle: null, reasonCode, settles: cliSettles }
   }
-  const parsed = parseObject(stripPipefailNote(result.body).trim())
-  if (!parsed)
-    return {
-      kind: 'prove',
-      confirmed: false,
-      oracle: null,
-      reasonCode: unparsedProveCode(result.exit, piped),
-      settles: cliSettles,
-    }
+  const body = stripPipefailNote(result.body).trim()
+  const parsed = parseObject(body)
+  if (!parsed) {
+    const members = settlementMembersOf(body, pipeArgv)
+    return filteredProveCall(members, result.exit, pipeArgv !== null, cliSettles)
+  }
   const confirmed = parsed.confirmed === true
   return {
     kind: 'prove',
@@ -189,6 +243,29 @@ export function classifyKovoRunCall(
     oracle: parsed.oracle,
     reasonCode: confirmed ? null : (parsed.reasonCode ?? parsed.failedStage ?? 'uncoded'),
     settles: cliSettles && typeof parsed.usageError !== 'string',
+  }
+}
+
+/**
+ * A `--prove` whose body no longer parses (a pipe filter, a truncated transcript): the surviving settlement members
+ * keep the actual code, and the host's exit taxonomy keeps the verdict — exit `ok` on a settling call is a confirmed
+ * kernel verdict (a dry run / usage refusal never settles), so a filtered-away confirmation is never counted rejected.
+ */
+function filteredProveCall(
+  members: Row | null,
+  exit: number | null,
+  piped: boolean,
+  cliSettles: boolean,
+): KovoRunCallClass {
+  const settles = cliSettles && typeof members?.usageError !== 'string'
+  const confirmed = settles && exit === KOVO_RUN_EXIT.ok && members?.confirmed !== false
+  const code = members?.reasonCode ?? members?.failedStage ?? unparsedProveCode(exit, piped)
+  return {
+    kind: 'prove',
+    confirmed,
+    oracle: members?.oracle ?? null,
+    reasonCode: confirmed ? null : code,
+    settles,
   }
 }
 

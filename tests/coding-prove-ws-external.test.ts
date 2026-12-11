@@ -344,7 +344,7 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
       sendMessages: ['{"type":"connection_init"}'],
     },
   )
-  // untilFirstNext rides only the broker GraphQL-over-WS conversation: without a GraphQL subprotocol it fails closed.
+  // untilFirstNext rides only the broker GraphQL-over-WS conversation: without a subscribe frame it fails closed.
   assert.throws(
     () => planProveWebsocket({ url: '/graphql', untilFirstNext: true }, scope, t => t),
     (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
