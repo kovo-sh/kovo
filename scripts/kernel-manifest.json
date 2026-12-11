@@ -30,6 +30,7 @@
     "src/server/kernel/invariants/crypto-forgery.ts",
     "src/server/kernel/invariants/impact-step-binding.ts",
     "src/server/kernel/invariants/index.ts",
+    "src/server/kernel/invariants/readback-record-binding.ts",
     "src/server/kernel/invariants/state-witness.ts",
     "src/server/kernel/invariants/victim-setup-idor.ts",
     "src/server/kernel/oracles/anti-abuse-parity.ts",
@@ -573,8 +574,10 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
@@ -682,6 +685,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -701,6 +705,20 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/invariants/readback-record-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -730,6 +748,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",

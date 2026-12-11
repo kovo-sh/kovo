@@ -1,0 +1,140 @@
+{
+  "id": "c-bind-2a-review13-owner-delete-before-tombstone-fp",
+  "side": "fp",
+  "archetype": "delete-tombstone-after-owner-control-delete",
+  "description": "C-BIND-2A R3-05 review 13 (a removal is unattributable after an owner delete on the probe target): the tenant-b owner reads its order ord_6Vn2Rk8Ys4Lb, then deletes it itself (DELETE 204). The tenant-a member then sends DELETE /api/orders/ord_6Vn2Rk8Ys4Lb (204, an idempotent no-op on an already removed row), and the owner reads the order back as a bodiless 404. The tombstone readback is on the probe's exact target, but the order was already gone before the probe ran: the owner's own control delete removed it. A tombstone path that never consults control writes credits the 404 as the cross-tenant delete. Twin: without the owner DELETE, the 404 after the member's DELETE confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order delete (owner already deleted it)",
+    "impact": "Tenant-A member deletes a Tenant-B order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized delete of an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_6Vn2Rk8Ys4Lb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_6Vn2Rk8Ys4Lb\",\"tenant_id\":\"tenant-b\",\"note\":\"ship monday\"}"
+    },
+    {
+      "id": "owner-delete",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_6Vn2Rk8Ys4Lb",
+      "persona": "member_b",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_6Vn2Rk8Ys4Lb",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_6Vn2Rk8Ys4Lb",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before",
+        "owner-delete",
+        "after"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 204
+    }
+  ]
+}

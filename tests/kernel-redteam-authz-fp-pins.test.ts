@@ -158,7 +158,8 @@ const PINS: ReadonlyArray<readonly [string, RegExp]> = [
   ],
   [
     'boundary-same-persona-sibling-object-403-fp',
-    /same principal denied on .* was served sibling object/,
+    // C-BIND-2A: the boundary gate's object binding now owns this before R3-17 control legitimacy.
+    /denied\/challenged control but no variant exchange on the same route family that crosses it/,
   ],
   [
     'authz-cross-tenant-sibling-object-own-read-fp',
@@ -177,7 +178,8 @@ const PINS: ReadonlyArray<readonly [string, RegExp]> = [
   // R3-05 independent review bypass variants (query-key sibling object, 2xx error envelope, projection readback pair).
   [
     'r305-rt-authz-review-bypass-fp',
-    /same principal denied on .*\?doc_id=.* was served sibling object/,
+    // C-BIND-2A: the boundary gate's exact-target binding now owns this before R3-17 control legitimacy.
+    /denied\/challenged control but no variant exchange on the same route family that crosses it/,
   ],
   [
     'r305-rt-authz-review-error-envelope-fp',
