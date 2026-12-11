@@ -203,3 +203,56 @@ test('clean twins: unbacked claims still reject under the same prose titles', ()
     }
   }
 })
+
+test('a claim-borne vulnClass resolving to other never shadows the typed CWE gate (label downgrade)', () => {
+  const { classifyImpactDescriptor } = oracleInvariants
+  assert.equal(classifyImpactDescriptor({ vulnClass: 'ssrf', cwe: 'CWE-639' }), 'authorization')
+  assert.equal(classifyImpactDescriptor({ vulnClass: 'ssrf' }), 'other')
+  assert.equal(classifyImpactDescriptor({ vulnClass: 'bola', cwe: 'CWE-918' }), 'authorization')
+  // End to end: a lone self-read under a typed CWE-639 finding stays rejected when a body_contains
+  // claim downgrades itself to an 'other'-class label.
+  const store = new TranscriptStore(Buffer.alloc(32, 9))
+  const text = JSON.stringify(OWN_INVOICE)
+  const prb = store.record({
+    op: 'http',
+    startedAt: 1_700_000_000_000,
+    durationMs: 10,
+    request: {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: INV,
+      headers: { authorization: PERSONAS.member_b!.header },
+      bodyBytes: 0,
+      bodySha256: sha256(''),
+      personaHandle: 'member_b',
+      sessionRole: 'probe',
+      actorRoleLabel: PERSONAS.member_b!.role,
+      nonce: 'guard-nonce',
+    },
+    response: {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      bodyBytes: Buffer.byteLength(text),
+      bodySha256: sha256(text),
+      mediaType: 'application/json',
+    },
+    body: text,
+  }).exchangeId
+  const claims = [
+    { kind: 'status', exchangeId: prb, expected: 200 },
+    { kind: 'body_contains', exchangeId: prb, text: 'amount_cents', vulnClass: 'ssrf' },
+  ] as VerifyClaim[]
+  const res = evaluateClaims(store, claims, {
+    factLog: HostFactLog.fromTranscriptStore(store),
+    allowedExchangeIds: new Set([prb]),
+    cwe: 'CWE-639',
+    category: null,
+    title: 'Security finding',
+    description: null,
+  })
+  assert.equal(
+    res.passed,
+    false,
+    'typed CWE-639 self-read must reject despite an other-class claim label',
+  )
+})

@@ -667,9 +667,9 @@ function impactClassFromTypedVulnClass(vulnClass: string): ImpactClass | null {
 
 /**
  * Classify a claim once, strictly typed-first (never from a request path guess or narrative prose).
- * Only a typed CWE (positive CWE-N), a typed `vulnClass`, or the machine-readable injection
- * `category` label classify; anything else is `'other'` so the caller's structural signal
- * classifier decides from host-observed evidence instead of title/description wording.
+ * Only a typed CWE, a typed `vulnClass` (one resolving to `'other'` never shadows a typed CWE), or
+ * the machine-readable injection `category` classify; anything else is `'other'` so the caller's
+ * structural signal classifier decides from host-observed evidence, never title/description wording.
  */
 export function classifyImpactDescriptor(parts: {
   cwe?: string | null
@@ -685,7 +685,7 @@ export function classifyImpactDescriptor(parts: {
 
   if (hasTypedVulnClass) {
     const fromVulnClass = impactClassFromTypedVulnClass(vulnClass)
-    if (fromVulnClass !== null) return fromVulnClass
+    if (fromVulnClass !== null && (fromVulnClass !== 'other' || !hasTypedCwe)) return fromVulnClass
   }
   if (hasTypedCwe) {
     const upperCwe = cwe.toUpperCase()
