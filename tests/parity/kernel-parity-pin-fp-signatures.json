@@ -670,6 +670,7 @@
     "r305-sl2-oob-tier-stamped-after-signing-fp"
   ],
   "replay_mode/-": [
+    "bh54-mode-b-unrelated-409-failure-fp",
     "mk-c2-job-stub-replay-fp"
   ],
   "schema/-": [
@@ -856,6 +857,8 @@
     "bh44-review-refused-write-before-own-write-readback-fp",
     "bh50-gql-readback-other-operation-baseline-fp",
     "bh50-gql-zero-delta-reworded-baseline-fp",
+    "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
+    "bh54-role-mint-graphql-foreign-operation-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "blk-p1-r305b-padded-body-reflected-tenant-fp",

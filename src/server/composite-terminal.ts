@@ -1552,9 +1552,43 @@ function isProtectedEffectExercise(
       c.cleanSession !== false &&
       originsAgree(c, rb) &&
       epKeyOf(c, cs!) === key &&
+      protocolOperationsAgree(decodeEntryRequest(c), decodeEntryRequest(rb), c, rb) &&
       p.sameActor(c, rb)
     )
   })
+}
+
+const capSetKey = (e: Entry): string => [...new Set(e.consumedCapabilities ?? [])].sort().join('\n')
+/**
+ * BH54: a Mode-B Mode-A failure is a later clean-session Mode-A replay of every terminal probe's own operation, target
+ * and principal (same actor, or for a persona-less capability-derived probe the same host-tracked consumed capabilities).
+ */
+export const isBoundModeAReplay = (
+  f: Entry,
+  anchors: readonly (Entry | undefined)[],
+  sameActor: (a: Entry, b: Entry) => boolean,
+): boolean => {
+  const as = anchors.filter((a): a is Entry => Boolean(a) && a!.exchangeId !== f.exchangeId)
+  return (
+    f.replayAttempt === 'mode_a' &&
+    f.cleanSession === true &&
+    as.length > 0 &&
+    as.every(
+      a =>
+        isStrictlyAfter(f, a) &&
+        originsAgree(f, a) &&
+        f.step.method.trim().toUpperCase() === a.step.method.trim().toUpperCase() &&
+        protocolOperationsAgree(decodeEntryRequest(f), decodeEntryRequest(a), f, a) &&
+        cleanExactPath(rawPath(f)) === cleanExactPath(rawPath(a)) &&
+        canonicalNonAuthQuery(rawPath(f)) === canonicalNonAuthQuery(rawPath(a)) &&
+        (!a.entityId?.trim() || entryMatchesEntity(f, a.entityId.trim())) &&
+        (sameActor(f, a) ||
+          (!f.actorPersona &&
+            !a.actorPersona &&
+            capSetKey(a) !== '' &&
+            capSetKey(f) === capSetKey(a))),
+    )
+  )
 }
 
 const observedReadKey = (e: Entry, recId: string): string | null => {
