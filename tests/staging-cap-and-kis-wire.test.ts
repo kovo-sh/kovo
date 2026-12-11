@@ -14,12 +14,14 @@ import {
   createKernel, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRbacVerdict,
 } from '../src/server/kernel/index.ts'
 import { DEFAULT_MAX_PROJECT_DISK_BYTES, DEFAULT_MAX_REPO_DISK_BYTES } from '../src/server/remediation/github-repo-sync.ts'
+import { isSensitiveCredentialKey } from '../src/server/redact.ts'
 import { DEFAULT_MAX_STAGE_BYTES } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   liveKernelKisTaps, type V11KisPersistResult, type V11KisSink,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
-  hydrateIntraTenantRbacInput, parseKernelInputSnapshot, type KisStoreLike,
+  hydrateIntraTenantRbacInput, type KernelInputSnapshotV1, parseKernelInputSnapshot, sanitizeKernelInputSnapshot,
+  type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 
@@ -134,4 +136,20 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   assert.ok(warnings.some(w => w.startsWith('KOVO_KIS_PERSIST:') && w.includes('persist_failed')), warnings.join('\n'))
   assert.ok(warnings.some(w => w.startsWith('KOVO_KIS_PERSIST:') && w.includes('RangeError')), warnings.join('\n'))
   assert.ok(warnings.every(w => !w.includes('database is locked')), 'raw error messages stay out of warnings')
+})
+
+test('KIS fingerprinting reads the canonical credential-key predicate (covers every key the retired fork matched)', () => {
+  const keys = [
+    'password', 'passwd', 'pass', 'pwd', 'secret', 'client_secret', 'token', 'access_token', 'refresh_token', 'id_token',
+    'api_key', 'apikey', 'authorization', 'cookie', 'session_id', 'sessionid', 'otp', 'private_key', 'PWD', 'OTP',
+  ]
+  const requestBody = Object.fromEntries([...keys, 'tenant', 'email'].map(k => [k, `v_${k}_plain`]))
+  const snap = {
+    canaries: [], claims: {}, policyPremise: null, verdict: { reason: '' }, facts: [{ path: '/x', requestBody }],
+  } as unknown as KernelInputSnapshotV1
+  const body = sanitizeKernelInputSnapshot(snap).facts[0]!.requestBody as Record<string, string>
+  for (const k of keys) assert.ok(body[k]!.startsWith('kis-fp:'), `${k} -> ${body[k]}`)
+  assert.equal(body.tenant, 'v_tenant_plain')
+  assert.equal(body.email, 'v_email_plain')
+  for (const k of ['client_secret', 'session_id', 'api_key']) assert.equal(isSensitiveCredentialKey(k), true, k)
 })

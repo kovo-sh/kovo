@@ -21,6 +21,7 @@ const FACADE_RUNTIME_EXPORTS = [
   'buildSecretEncodingVariants',
   'compileSecretMatcher',
   'isSafeMetadataPath',
+  'isSensitiveCredentialKey',
   'isSyntheticProbeSentinelValue',
   'isZdrModeEnabled',
   'redact',

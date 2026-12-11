@@ -1,5 +1,6 @@
 import { SECRET_QUERY_PARAM_RE } from '../secret-redaction.ts'
-import { redact, SENSITIVE_HTTP_HEADER_RE } from './redact.ts'
+import { isRedactionCandidateHeader } from './core/http/credential-headers.ts'
+import { isSensitiveCredentialKey, redact } from './redact.ts'
 
 export const QA_ANOMALIES_MAX_ENTRIES = 200
 
@@ -52,13 +53,14 @@ const MAX_DETAIL_KEYS = 24
 const MAX_DETAIL_ARRAY_LEN = 16
 
 /**
- * Keys whose values may hold cookies, auth headers, tokens, secrets, or raw HTTP bodies.
+ * Detail-key omission beyond the canonical credential-key predicate (`isSensitiveCredentialKey`) and the redaction
+ * header projection (`isRedactionCandidateHeader`): raw HTTP body/header/HTML/payload carriers, plus the credential
+ * carriers those anchored predicates only match as whole keys (`cookies`, `passwordHash`, `storageState`, `jwt`, ...).
  * Any matching key is omitted completely from sanitized anomaly `detail` payloads.
  */
 const DISALLOWED_DETAIL_KEY_RE =
-  /cookie|set[-_]?cookie|authorization|proxy[-_]?authorization|auth[-_]?header|token|jwt|secret|password|passwd|api[-_]?key|credential|session[-_]?(?:id|key|cookie|token|state)|storage[-_]?state|bootstrap|private[-_]?key|csrf|xsrf|headers?|req[-_]?headers?|resp[-_]?headers?|request[-_]?headers?|response[-_]?headers?|body|raw[-_]?body|http[-_]?body|request[-_]?body|response[-_]?body|body[-_]?preview|html|raw[-_]?html|payload/i
+  /headers?|body|html|payload|cookie|password|passwd|credential|jwt|storage[-_]?state|bootstrap|private[-_]?key/i
 
-const INLINE_AUTH_OR_COOKIE_RE = /\b(?:cookie|set-cookie2?|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token)\s*[:=]\s*[^\n\r;,]*/gi
 /**
  * Anomaly-only query parameters on top of the canonical `SECRET_QUERY_PARAM_RE` (signed-URL signatures, `client_secret`,
  * tokens, …): one-time OAuth `code` / CAS `ticket`, bootstrap links, and raw `jwt` values never reach an anomaly summary.
@@ -84,7 +86,6 @@ function stripSensitiveSubstrings(raw: string): string {
   }
   out = out.replace(SECRET_QUERY_PARAM_RE, (_m: string, lead: string, name: string) => `${lead}${name}=[redacted]`)
   out = out.replace(ANOMALY_EXTRA_QUERY_SECRET_RE, '$1[redacted]')
-  out = out.replace(INLINE_AUTH_OR_COOKIE_RE, '[redacted]')
   out = redact(out)
   return normalizeControlChars(out)
 }
@@ -122,8 +123,7 @@ function sanitizeSummary(raw: string): string {
 function isDisallowedKey(key: string): boolean {
   const trimmed = key.trim()
   if (!trimmed) return true
-  if (SENSITIVE_HTTP_HEADER_RE.test(trimmed)) return true
-  return DISALLOWED_DETAIL_KEY_RE.test(trimmed)
+  return isSensitiveCredentialKey(trimmed) || isRedactionCandidateHeader(trimmed) || DISALLOWED_DETAIL_KEY_RE.test(trimmed)
 }
 
 function sanitizeDetailValue(value: unknown, depth: number, seen: WeakSet<object>): unknown {

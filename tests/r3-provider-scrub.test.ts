@@ -39,7 +39,7 @@ import {
   scrubOutboundProviderRequest,
   verifyOutboundProviderRequestIntegrity,
 } from '../src/server/runtime/llm/provider-stream.ts'
-import type { NamedSecret } from '../src/server/redact.ts'
+import { isSensitiveCredentialKey, type NamedSecret } from '../src/server/redact.ts'
 
 function responsesTextTurn(text: string): string {
   const item = {
@@ -671,6 +671,17 @@ describe('R3-H-10: Outbound provider request scrubber preserves protocol fields 
     assert.equal(Object.prototype.hasOwnProperty.call(outInput, '__proto__'), true)
     assert.deepEqual(outInput['__proto__'], { nested: 'proto:[persona:np:secret]' })
     assert.equal(({} as Record<string, unknown>).nested, undefined, 'Object.prototype must never be polluted')
+  })
+})
+
+describe('R3-H-10: inbound frame credential-field scrub reads the canonical key predicate', () => {
+  test('isSensitiveCredentialKey covers every field name the retired provider-stream fork matched', () => {
+    for (const name of [
+      'authorization', 'Proxy-Authorization', 'cookie', 'set-cookie', 'password', 'api_key', 'api-key', 'apikey',
+      'token', 'session_id', 'session-key', 'client_secret', 'client-secret', 'service_role_key',
+    ]) assert.equal(isSensitiveCredentialKey(name), true, name)
+    for (const name of ['input_tokens', 'output_tokens', 'role', 'type', 'status', 'call_id', 'id', 'signature', 'model'])
+      assert.equal(isSensitiveCredentialKey(name), false, name)
   })
 })
 

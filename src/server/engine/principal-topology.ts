@@ -17,6 +17,7 @@
 
 import { parsePersonaIdentity } from './persona-object-ledger.ts'
 import { canonicalRole, rankRole } from '../core/auth/persona-rank.ts'
+import { isRealTenant } from '../core/auth/unauthenticated-persona.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 
 /** A typed principal node. `tenant` must already be normalized and authoritative; the graph never parses `id`. */
@@ -101,20 +102,7 @@ export interface BuildPrincipalTopologyOptions<P> {
   readonly parents?: Readonly<Record<string, string | null | undefined>>
 }
 
-/** Normalization-layer sentinels for "no tenant" (not tenant preferences). */
-const NON_TENANT_SENTINELS: ReadonlySet<string> = new Set([
-  '',
-  'public',
-  'unresolved',
-  'anon',
-  'anonymous',
-])
-
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-
-export function isRealTenant(tenant: string | null | undefined): boolean {
-  return typeof tenant === 'string' && !NON_TENANT_SENTINELS.has(tenant.trim().toLowerCase())
-}
 
 function ancestorChain(tenant: string, parentOf: ReadonlyMap<string, string>): string[] {
   const chain: string[] = [],
