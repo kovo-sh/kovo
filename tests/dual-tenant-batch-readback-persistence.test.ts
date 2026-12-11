@@ -10,6 +10,7 @@ import { signHostRecord, type HostTranscriptEntry } from '../src/server/composit
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
+import { batchRecordSliceFp } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 
 const SIGNING_KEY = 'bh38-batch-readback-signing-key-0123456789abcdef'
@@ -168,4 +169,16 @@ test('clean twin: a bound, bracketed foreign-record delta after the batch still 
   assert.equal(persisted(entries), true)
   const res = evaluate(entries)
   assert.equal(res.confirmed, true, res.reason)
+})
+
+test('a slice naming another batch id below any fixed depth still yields no fingerprint (uncapped scan)', () => {
+  let deep: unknown = 'sec_own_1'
+  for (let i = 0; i < 40; i++) deep = { ref: deep }
+  const rec = { id: 'sec_foreign_2', label: 'x', meta: deep }
+  const rb = entry('bh38-deep', 'control', 'GET', 200, '/api/v1/secrets', 3_000, {
+    json: { items: [rec] },
+  })
+  const fp = batchRecordSliceFp('sec_foreign_2', ['sec_foreign_2', 'sec_own_1'])
+  assert.equal(fp(rb), null)
+  assert.notEqual(batchRecordSliceFp('sec_foreign_2', ['sec_foreign_2', 'sec_other_9'])(rb), null)
 })

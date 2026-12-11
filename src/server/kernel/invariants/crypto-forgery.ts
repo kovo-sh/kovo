@@ -317,13 +317,21 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 /** State-slice fingerprint for baseline bracketing (default: whole readback body). */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step.json, e.step.body)
-const refsAnyId = (n: unknown, ids: ReadonlySet<string>, d = 0): boolean =>
-  typeof n === 'string' || typeof n === 'number'
-    ? ids.has(String(n).trim().toLowerCase())
-    : d < 32 &&
-      n !== null &&
-      typeof n === 'object' &&
-      Object.values(n).some(v => refsAnyId(v, ids, d + 1))
+/** Whole-tree scan (iterative, uncapped; cycle-safe) — a truncated scan would read as "no other id" and fail open. */
+function refsAnyId(root: unknown, ids: ReadonlySet<string>): boolean {
+  const stack: unknown[] = [root],
+    seen = new Set<object>()
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string' || typeof n === 'number') {
+      if (ids.has(String(n).trim().toLowerCase())) return true
+    } else if (n !== null && typeof n === 'object' && !seen.has(n)) {
+      seen.add(n)
+      for (const v of Object.values(n)) stack.push(v)
+    }
+  }
+  return false
+}
 /**
  * BH38-R: `fid`'s record slice of a readback; null (no delta, fail closed) when that slice also names another batch
  * id (e.g. an own record linking `fid` under a reference key), so a legitimate own-record write never masquerades.
