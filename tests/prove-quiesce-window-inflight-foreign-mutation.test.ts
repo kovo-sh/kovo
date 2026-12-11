@@ -228,6 +228,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     const log = new HostFactLog()
     hop(log, 'a1', 'POST', '/api/items')
     const sibling = originDispatchLedgerOf(log).dispatch(`${ORIGIN}/`, 'DELETE')
+    sibling.admitted() // the quiesce barrier admitted the hop: bytes may have reached the target
     sibling.settle() // the broker threw: no fact, the mutation may still have committed
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(proveOriginQuiesceWindow(recorded(log), round, round))

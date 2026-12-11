@@ -120,6 +120,8 @@ export interface BrokerHttpRequest {
    * (never self-deadlock); omitted = a short per-hop `PASSIVE_READ` / `EXPLORE_MUTATION` lease.
    */
   leaseToken?: string
+  /** Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire). */
+  onQuiesceAdmitted?: () => void
   runId?: string
   assignmentId?: string
   scopeRevision?: number
