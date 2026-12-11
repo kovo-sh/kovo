@@ -30,3 +30,50 @@
   write reflection (`readbackReflectsNewAttackerWrite`). That helper is private to `victim-setup-idor.ts` (BH39 lease)
   and is key-name based. Follow-up: once BH39 exports a framework-agnostic write-reflection predicate, compose it into
   `isBoundReadbackDelta` as the no-baseline arm and route `selectVerifiedPostMutationReadback` through it.
+- Resume (pre-merge diff review, 2 P0s): the own-record-link guard in `batchRecordSliceFp` took its "other batch ids"
+  from agent-supplied `requestedIds`, which the hydrator cut at 32 entries and filtered below `MIN_TOKEN_LEN`, and an
+  absent list fell back to `[]`. Any of the three turned the guard off. The id set now comes from the batch's own wire
+  request (`wireBatchIds`: the union of every JSON list, record list, id-keyed map or query multi-value that carries
+  the foreign id). It fails closed (no slice, no delta) when the foreign id sits in no list, a list member is not a
+  scalar id, or the own record id is not listed. Ids match as whole scalars, so there is no length floor, and there is
+  no entry cap; the invented 32-entry `requestedIds` cap is deleted. Pins (FP side, each confirms on the pre-resume
+  branch): `bh38r-batch-own-link-33rd-id-fp`, `bh38r-batch-own-link-unlisted-id-fp`,
+  `bh38r-batch-own-link-short-id-fp`; unit pins in `tests/dual-tenant-batch-readback-persistence.test.ts`. A fully
+  omitted `requestedIds` already rejects at the oracle (`batch_missing_own_and_foreign_ids`); the guard no longer
+  reads it. Independent R3-05 re-review found two more own-link shapes that the id set alone cannot see: an id-keyed
+  readback map (the linking record's id is only its map key, outside the slice) and a linking record listed in a
+  sibling wire list. The slice is now also null when the foreign id occurs anywhere in the readback outside the
+  located slice (values and object keys, uncapped whole-tree count), and the other-id scan counts object keys too.
+  Reviewer pins: `bh38r-review-batch-own-link-map-key-fp`, `bh38r-review-batch-own-link-sibling-list-fp`. A second
+  re-review showed exclusion alone cannot work when the clean app filters the foreign record out of the readback (the
+  linking own record is then the only place the foreign id occurs). A third re-review showed structural container
+  parity (records sharing a key) and any-segment path addressing are both foolable by link records. Without a key-name
+  wordlist a body cannot distinguish an identity key from a link key, so the slice is now positively identified only by
+  host-recorded addressing (`addressesBatchRecord`): the readback path ends in the foreign id directly under the batch's
+  collection (the batch path or its parent), and the foreign id occurs exactly once in that readback. Pins:
+  `bh38r-review2-batch-own-link-{map-key,cascade}-foreign-filtered-fp`,
+  `bh38r-review3-batch-own-link-{sibling-link-foreign-filtered,path-addressed}-fp`. Accepted FN: list, map and
+  sub-resource readbacks (and single-record reads with an embedded back-reference) yield no delta; the agent issues a
+  single-record readback instead. A fourth re-review showed an embedded sub-record (a read-time summary of a linking
+  own record, named by a secondary handle) inside the addressed foreign record changing with the batch. The slice
+  fingerprint now covers only the record's top-level scalar members, so nested changes are not a foreign delta (fail
+  closed). Pins: `bh38r-review4-batch-own-link-embedded-{name,id}-backref-fp`. A fifth re-review showed a derived
+  top-level field (a count of consuming records) changing as a side effect of the own-record write. The slice state is
+  now write reflection only (`wirePairs`): the record's top-level members whose key and value the batch wire request
+  wrote, so only the batch's own write landing on the foreign record is a delta. Pins:
+  `bh38r-review5-batch-own-link-derived-{top-scalar,nested-aggregate}-fp`. A sixth re-review showed the located
+  record could be an embedded summary carrying the foreign id when the addressed record does not echo its own id; the
+  slice must now be the readback's root record or its sole wrapped member. Pins:
+  `bh38r-review6-batch-own-link-embedded-fk-no-self-id-fp`, `bh38r-review6-batch-same-value-own-only-write-reflection-fp`.
+  Accepted FN: a detail read that does not echo the foreign id at its root. Accepted FN: a foreign write whose response
+  key differs from the request key. Residuals: an app that serves a different record at the foreign record's own URL,
+  and a side effect that moves a foreign field away from exactly the batch-written value.
+- Resume review rounds 7-8: the write-reflection filter now needs a scalar member value, which closes a literal
+  `"null"` string collision with non-scalar members (`bh38r-review7-batch-null-token-nonscalar-reflection-fp`,
+  `bh38r-review7-batch-sole-wrapper-nested-link-summary-fp`, `bh38r-review8-batch-setup-request-echo-derived-count-fp`).
+  OPEN (round 8, not signed off): write reflection cannot tell an applied batch member from one the clean app ignores.
+  An agent-synthesized batch that also carries an ignored member equal to the post value of a foreign top-level
+  scalar that changes for unrelated reasons (a derived count, a read counter, an async lifecycle state) still
+  confirms. Closing it needs applied-write evidence, e.g. a bracketed same-pair delta on the own record's
+  single-record readback. That is new oracle-input plumbing (hydrator, SDK and prompt contract), or else a human
+  sign-off as a residual.

@@ -175,10 +175,147 @@ test('a slice naming another batch id below any fixed depth still yields no fing
   let deep: unknown = 'sec_own_1'
   for (let i = 0; i < 40; i++) deep = { ref: deep }
   const rec = { id: 'sec_foreign_2', label: 'x', meta: deep }
-  const rb = entry('bh38-deep', 'control', 'GET', 200, '/api/v1/secrets', 3_000, {
-    json: { items: [rec] },
-  })
-  const fp = batchRecordSliceFp('sec_foreign_2', ['sec_foreign_2', 'sec_own_1'])
+  const rb = entry('bh38-deep', 'control', 'GET', 200, FOREIGN, 3_000, { json: rec })
+  const fp = batchRecordSliceFp('sec_foreign_2', 'sec_own_1', batch)
   assert.equal(fp(rb), null)
-  assert.notEqual(batchRecordSliceFp('sec_foreign_2', ['sec_foreign_2', 'sec_other_9'])(rb), null)
+  const other = entry('bh38-b9', 'probe', 'PATCH', 200, '/api/v1/secrets', 2_000, {
+    requestJson: { ids: ['sec_other_9', 'sec_foreign_2'] },
+  })
+  assert.notEqual(batchRecordSliceFp('sec_foreign_2', 'sec_other_9', other)(rb), null)
+})
+
+// BH38-R2: the guard's id set comes from the batch's own wire request; an underivable or partial list fails closed.
+// Path-addressed single-record reads, so only the wire-id guard can reject a linking record.
+const linked = (ownId: string, label: string) =>
+  entry('bh38-lk', 'control', 'GET', 200, FOREIGN, 3_000, {
+    json: { id: ownId, linkedSecretId: 'sec_foreign_2', label },
+  })
+const wire = (requestJson: unknown, pathAndQuery = '/api/v1/secrets') =>
+  entry('bh38-w', 'probe', 'PATCH', 200, pathAndQuery, 2_000, { requestJson })
+
+test('own-link guard sees every wire batch id: no entry cap, no length floor, query lists too', () => {
+  const control = wire({ ids: ['sec_own_1', 'sec_foreign_2'] })
+  assert.notEqual(
+    batchRecordSliceFp('sec_foreign_2', 'sec_own_1', control)(linked('sec_own_33', 'x')),
+    null,
+  )
+  const ids = [
+    'sec_own_1',
+    'sec_foreign_2',
+    ...Array.from({ length: 30 }, (_, i) => `sec_f${i}`),
+    'sec_own_33',
+  ]
+  assert.equal(
+    batchRecordSliceFp('sec_foreign_2', 'sec_own_1', wire({ ids }))(linked('sec_own_33', 'x')),
+    null,
+  )
+  const short = wire({ ids: ['sec_own_1', 'sec_foreign_2', 'x9'] })
+  assert.equal(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', short)(linked('x9', 'x')), null)
+  const recs = wire({ ops: [{ id: 'sec_own_1' }, { id: 'sec_foreign_2' }, { id: 7 }] })
+  assert.equal(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', recs)(linked('7', 'x')), null)
+  const q = wire(undefined, '/api/v1/secrets?ids[]=sec_own_1&ids[]=sec_foreign_2&ids[]=x9')
+  assert.equal(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', q)(linked('x9', 'x')), null)
+})
+
+test('an underivable or partial wire id list yields no slice (fail closed)', () => {
+  const plain = entry('bh38-p', 'control', 'GET', 200, FOREIGN, 3_000, { json: before })
+  for (const req of [
+    undefined,
+    { id: 'sec_foreign_2' },
+    { ids: ['sec_foreign_2'], own: 'sec_own_1' },
+  ]) {
+    assert.equal(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', wire(req))(plain), null)
+  }
+  const mixed = wire({ ids: ['sec_own_1', 'sec_foreign_2', { nested: 'sec_own_3' }] })
+  assert.equal(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', mixed)(plain), null)
+  assert.notEqual(batchRecordSliceFp('sec_foreign_2', 'sec_own_1', batch)(plain), null)
+})
+
+test('only a single-record read of the foreign id under the batch collection identifies the slice', () => {
+  const list = (label: string) => ({
+    items: [
+      { id: 'sec_own_1', tenantId: 'org-a', label },
+      { ...before, label },
+    ],
+  })
+  const at = (id: string, ts: number, path: string, json: unknown) =>
+    entry(id, 'control', 'GET', 200, path, ts, { actor: VICTIM, json })
+  const L = '/api/v1/secrets?ids=sec_own_1,sec_foreign_2'
+  // Accepted FN: a list readback cannot tell the foreign record's identity key from a link key, so it fails closed.
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, L, list('original')),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, L, list('x')),
+    ]),
+    false,
+  )
+  // A caller-owned sub-resource addressed by the foreign id is not the foreign record.
+  const S = '/api/v1/secrets/sec_own_1/links/sec_foreign_2'
+  const link = (label: string) => ({ linkedSecretId: 'sec_foreign_2', tenantId: 'org-a', label })
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, S, link('original')),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, S, link('x')),
+    ]),
+    false,
+  )
+  // Foreign id also referenced elsewhere in a single-record read: ambiguous, no slice.
+  const amb = (label: string) => ({
+    ...before,
+    label,
+    related: [{ id: 'sec_own_9', parent: 'sec_foreign_2' }],
+  })
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, FOREIGN, amb('original')),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, FOREIGN, amb('x')),
+    ]),
+    false,
+  )
+  // Only top-level scalars are the foreign record's state: an embedded own-record summary change is no delta.
+  const emb = (label: string) => ({
+    ...before,
+    usedBy: [{ name: 'deploy-key', tenantId: 'org-a', label }],
+  })
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, FOREIGN, emb('original')),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, FOREIGN, emb('x')),
+    ]),
+    false,
+  )
+  // Write reflection only: a derived top-level field changing as a side effect of the own write is no delta.
+  const cnt = (n: number) => ({ ...before, consumerCount: n })
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, FOREIGN, cnt(2)),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, FOREIGN, cnt(1)),
+    ]),
+    false,
+  )
+  // The slice is the addressed root record: an embedded summary carrying the foreign id is never the slice.
+  const nid = (label: string) => ({
+    tenantId: 'org-b',
+    label: 'original',
+    usedBy: [{ secretId: 'sec_foreign_2', name: 'deploy-key', label }],
+  })
+  assert.equal(
+    persisted([
+      at('bh38-l0', 500, FOREIGN, nid('staged')),
+      ctrl,
+      batch,
+      at('bh38-rb', 3_000, FOREIGN, nid('rotated')),
+    ]),
+    false,
+  )
 })

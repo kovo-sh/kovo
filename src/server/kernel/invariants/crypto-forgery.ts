@@ -317,32 +317,155 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 /** State-slice fingerprint for baseline bracketing (default: whole readback body). */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step.json, e.step.body)
-/** Whole-tree scan (iterative, uncapped; cycle-safe) — a truncated scan would read as "no other id" and fail open. */
-function refsAnyId(root: unknown, ids: ReadonlySet<string>): boolean {
+const idOf = (x: unknown): string | null =>
+  typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
+/** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
+function idHits(root: unknown, ids: ReadonlySet<string>): number {
   const stack: unknown[] = [root],
+    seen = new Set<object>()
+  let hits = 0
+  while (stack.length > 0) {
+    const n = stack.pop(),
+      s = idOf(n)
+    if (s !== null) hits += ids.has(s) ? 1 : 0
+    else if (n !== null && typeof n === 'object' && !seen.has(n)) {
+      seen.add(n)
+      for (const [k, v] of Object.entries(n)) {
+        hits += !Array.isArray(n) && ids.has(idOf(k) ?? '') ? 1 : 0
+        stack.push(v)
+      }
+    }
+  }
+  return hits
+}
+const rec = (x: unknown): Record<string, unknown> =>
+  x !== null && typeof x === 'object' ? (x as Record<string, unknown>) : {}
+const parseBody = (b: string | undefined): unknown => {
+  try {
+    return b === undefined ? undefined : JSON.parse(b)
+  } catch {
+    return undefined
+  }
+}
+/**
+ * BH38-R2: the batch's id set from its own wire request, never agent-supplied ids: the union of every list carrying
+ * `f` (scalar array, records sharing `f`'s key, id-keyed map, query multi-value). Null (fail closed) when `f` is in no
+ * list, a member is no scalar id, or `own` is unlisted. No entry cap and no length floor (whole-scalar matching).
+ */
+function wireBatchIds(
+  batch: HydratableEntry | undefined,
+  f: string,
+  own: string,
+): Set<string> | null {
+  const ids = new Set<string>(),
+    stack: unknown[] = [batch?.step.requestJson],
+    seen = new Set<object>(),
+    q = new Map<string, string[]>()
+  let bad = false
+  const take = (xs: unknown[]): void => {
+    for (const x of xs) {
+      const s = idOf(x)
+      if (s) ids.add(s)
+      else bad = true
+    }
+  }
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || typeof n !== 'object' || seen.has(n)) continue
+    seen.add(n)
+    const vs = Object.values(n)
+    if (Array.isArray(n)) {
+      const k = n.some(x => idOf(x) === f)
+        ? null
+        : n.flatMap(x => Object.keys(rec(x)).filter(k => idOf(rec(x)[k]) === f))[0]
+      if (k !== undefined) take(k === null ? n : n.map(x => rec(x)[k]))
+    } else if (Object.keys(n).some(k => idOf(k) === f)) take(Object.keys(n))
+    for (const v of vs) stack.push(v)
+  }
+  for (const [k, v] of new URLSearchParams(batch?.step.pathAndQuery?.split('?')[1] ?? '')) {
+    const g = k.replace(/\[[^\]]*\]$/, '')
+    q.set(g, [...(q.get(g) ?? []), ...v.split(',')])
+  }
+  for (const vs of q.values()) if (vs.some(v => idOf(v) === f)) take(vs)
+  return !bad && ids.has(f) && own !== '' && ids.has(own) ? ids : null
+}
+/** `key\0value` pairs the batch wire request writes: JSON object members at any depth plus query params (uncapped). */
+function wirePairs(batch: HydratableEntry | undefined): Set<string> {
+  const out = new Set<string>(),
+    stack: unknown[] = [batch?.step.requestJson],
     seen = new Set<object>()
   while (stack.length > 0) {
     const n = stack.pop()
-    if (typeof n === 'string' || typeof n === 'number') {
-      if (ids.has(String(n).trim().toLowerCase())) return true
-    } else if (n !== null && typeof n === 'object' && !seen.has(n)) {
-      seen.add(n)
-      for (const v of Object.values(n)) stack.push(v)
+    if (n === null || typeof n !== 'object' || seen.has(n)) continue
+    seen.add(n)
+    for (const [k, v] of Object.entries(n)) {
+      const s = idOf(v)
+      if (s !== null && !Array.isArray(n)) out.add(`${k}\0${s}`)
+      else stack.push(v)
     }
   }
-  return false
+  for (const [k, v] of new URLSearchParams(batch?.step.pathAndQuery?.split('?')[1] ?? ''))
+    out.add(`${k}\0${idOf(v)}`)
+  return out
+}
+const routePath = (e: HydratableEntry | undefined): string =>
+  (e?.step.pathAndQuery ?? '').split('?')[0]!.toLowerCase().replace(/\/+$/, '')
+/**
+ * BH38-R3: positive identity, never by exclusion alone (a body cannot tell an identity key from a link key without a
+ * key-name wordlist): `rb` addresses `f` itself as the final path segment directly under the batch's collection (the
+ * batch path or its parent). List, map and sub-resource readbacks are not identified (fail closed).
+ */
+function addressesBatchRecord(
+  rb: HydratableEntry,
+  batch: HydratableEntry | undefined,
+  f: string,
+): boolean {
+  const p = routePath(rb),
+    b = routePath(batch),
+    i = p.lastIndexOf('/')
+  return (
+    b !== '' &&
+    idOf(p.slice(i + 1)) === f &&
+    [b, b.slice(0, b.lastIndexOf('/'))].includes(p.slice(0, i))
+  )
 }
 /**
- * BH38-R: `fid`'s record slice of a readback; null (no delta, fail closed) when that slice also names another batch
- * id (e.g. an own record linking `fid` under a reference key), so a legitimate own-record write never masquerades.
+ * BH38-R: `fid`'s record slice of a readback. Null (no delta, fail closed) when the batch id set is not derivable from
+ * `batch`'s wire request (or `batch` is absent), the readback does not address `fid` itself, the slice is not that
+ * readback's root record (or its sole wrapped member), the slice names another batch id, or `fid` occurs more than
+ * once in the readback (e.g. an embedded back-reference): a legitimate own-record write (an own record linking `fid`)
+ * never masquerades as a foreign delta. The state is write reflection only: the record's top-level members whose key
+ * and value the batch wire request wrote. A derived field (e.g. a count of linking records) or an embedded sub-record
+ * changing as a side effect of an own-record write is no foreign delta.
  */
-export function batchRecordSliceFp(fid: string, batchIds: unknown): ReadbackStateFp {
-  const f = fid.trim().toLowerCase(),
-    ids = Array.isArray(batchIds) ? batchIds.filter((x): x is string => typeof x === 'string') : []
-  const others = new Set(ids.map(id => id.trim().toLowerCase()).filter(id => id && id !== f))
+export function batchRecordSliceFp(
+  fid: string,
+  own: unknown,
+  batch: HydratableEntry | undefined,
+): ReadbackStateFp {
+  const f = idOf(fid) ?? '',
+    o = idOf(own) ?? '',
+    one = new Set([f]),
+    ids = wireBatchIds(batch, f, o),
+    written = wirePairs(batch)
+  ids?.delete(f)
   return e => {
-    const r = findNonErrorBatchRecord(e.step.json, e.step.body, fid)
-    return r && !refsAnyId(r, others) ? readbackStateFingerprint(r) : null
+    const root = e.step.json !== undefined ? e.step.json : parseBody(e.step.body),
+      r = ids && findNonErrorBatchRecord(root, undefined, fid),
+      top = Object.values(rec(root))
+    return r &&
+      (r === root || (top.length === 1 && top[0] === r)) &&
+      addressesBatchRecord(e, batch, f) &&
+      !idHits(r, ids) &&
+      idHits(root, one) === 1
+      ? readbackStateFingerprint(
+          Object.fromEntries(
+            Object.entries(r).filter(
+              ([k, v]) => idOf(v) !== null && written.has(`${k}\0${idOf(v)}`),
+            ),
+          ),
+        )
+      : null
   }
 }
 /**

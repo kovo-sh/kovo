@@ -1801,7 +1801,6 @@ function hydrateDualTenant(h: HCtx): void {
             typeof x === 'string' && x.trim().length >= MIN_TOKEN_LEN && x.length <= 128,
         )
         .map(x => x.trim())
-        .slice(0, 32)
         .filter(id => entryReferencesToken(bE, id))
     }
     const fid0 = typeof out.foreignRecordId === 'string' ? out.foreignRecordId : ''
@@ -1821,6 +1820,7 @@ function hydrateDualTenant(h: HCtx): void {
     out.foreignDataObserved = Boolean(matched)
     const rbE = entryOf(h, 'postMutationReadback')
     // BH38: delta on the foreign record slice itself, bound to a mutating batch; presence alone never persists.
+    const sliceFp = batchRecordSliceFp(fid, out.ownRecordId, bE)
     if (mutRb)
       out.foreignMutationPersisted = Boolean(
         rbE &&
@@ -1828,7 +1828,7 @@ function hydrateDualTenant(h: HCtx): void {
         fid &&
         !stepReadsState(bE.step) &&
         !isHydratedStub(mutRb) &&
-        isBoundReadbackDelta(rbE, bE, h.idx.entriesById, batchRecordSliceFp(fid, out.requestedIds)),
+        isBoundReadbackDelta(rbE, bE, idx.entriesById, sliceFp),
       )
     const rFor = new Set<string>([
       ...(matched ? extractTenantMarkers(matched, undefined, true) : []),
