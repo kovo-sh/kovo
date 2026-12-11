@@ -336,7 +336,8 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
       { scriptGuardAnchor },
       { anchor: 'src/routes/teams.ts:5', scope: 'target' },
     )
-    assert.equal(conflict.out.reasonCode, 'guard_anchor_conflict')
+    assert.equal(conflict.out.reasonCode, 'invalid_whitebox_guard_premise')
+    assert.equal(conflict.out.failedStage, 'guard_anchor_conflict')
     assert.equal(conflict.premise, null)
   })
 
@@ -380,7 +381,8 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
         kovo.bind({ control: c, guardAnchor: 'src/routes/teams.ts:4' })`,
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'guard_anchor_unavailable', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
+    assert.equal(out.failedStage, 'guard_anchor_unavailable', JSON.stringify(out))
   })
 })
 
