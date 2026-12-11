@@ -7,7 +7,8 @@
  * closed), so `xss_stored` never confirms on a page whose stored content is escaped (0 FP). Clean-twin positive: a
  * session whose `navigate` steps stay on the stored-content page still confirms on the vulnerable twin.
  * The loopback "browser" follows `navigate` actions and attests like the C-8 binding: only an executing inline script
- * of the last navigated page presenting the armed nonce counts.
+ * of the last navigated page presenting the armed nonce counts. A verified callback whose executing-context origin
+ * the host never read (no `runtimeOrigin`) is no frame provenance: the vulnerable twin then fails closed.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -29,6 +30,8 @@ const BINDING = '__kovoAttestExecution'
 
 type Twin = 'vulnerable' | 'clean'
 let twin: Twin = 'clean'
+/** False = the loopback attestor's source frame exposes no `evaluate`: verified callbacks carry no runtime origin. */
+let runtimeOriginRead = true
 let origin = ''
 const comments = new Map<string, string>()
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -123,6 +126,12 @@ function driver(): BrowserHandle {
               attestedSinks: [],
               frameOrigin: ok > 0 ? req.origin : null,
               attestedAt: ok > 0 ? Date.now() : null,
+              // The host attestor's executing-context tuple per verified callback (Seam Edge E7).
+              callbacks: Array.from({ length: ok }, () => ({
+                frameUrl: page.url,
+                runtimeOrigin: runtimeOriginRead ? req.origin : null,
+                attestedAt: Date.now(),
+              })),
             },
           }
         : {}),
@@ -235,5 +244,23 @@ describe('kovo.browser.session custody records every navigated URL (browser_exec
     const fp = await prove(script)
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+  })
+  it('a verified callback without a host-read executing origin never confirms (fails closed, 0 FP)', async () => {
+    twin = 'vulnerable'
+    runtimeOriginRead = false
+    try {
+      const out = await prove(`${PLANT}
+        await kovo.browser.visit('bob', '/comments/' + planted, { attestationNonce: n, role: 'probe' })
+        await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(
+        String(out.reasonCode),
+        /browser_exec_callback_provenance_missing/,
+        JSON.stringify(out),
+      )
+    } finally {
+      runtimeOriginRead = true
+      twin = 'clean'
+    }
   })
 })
