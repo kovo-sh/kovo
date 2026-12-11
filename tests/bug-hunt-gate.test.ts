@@ -30,8 +30,13 @@ const gateMod = (await import(pathToFileURL(SCRIPT).href)) as {
   planDeltaShards: Fn
   LENSES: string[]
 }
-const ALL_OPUS = (): { lens: string; model: string }[] => LENSES.map(lens => ({ lens, model: 'opus' }))
-const TEST_EXCLUDES = [':(exclude)tests', ':(exclude,glob)**/tests/**', ':(exclude,glob)**/*.test.*']
+const ALL_OPUS = (): { lens: string; model: string }[] =>
+  LENSES.map(lens => ({ lens, model: 'opus' }))
+const TEST_EXCLUDES = [
+  ':(exclude)tests',
+  ':(exclude,glob)**/tests/**',
+  ':(exclude,glob)**/*.test.*',
+]
 const LENSES = [
   'storage-ui-mcp',
   'kernel-replay-narrative',
@@ -271,11 +276,22 @@ describe('bug-hunt diff gate', () => {
       },
       {
         shard: 'delta-2',
-        pathspec: [':(glob)scripts/*', ':(glob)src/server/*', 'scripts/lib', 'src/server/verify', ...TEST_EXCLUDES],
+        pathspec: [
+          ':(glob)scripts/*',
+          ':(glob)src/server/*',
+          'scripts/lib',
+          'src/server/verify',
+          ...TEST_EXCLUDES,
+        ],
         files: ['scripts/lib/l.mjs', 'scripts/t.mjs', 'src/server/verify/v.ts', 'src/server/x.ts'],
         loc: 400,
       },
-      { shard: 'delta-3', pathspec: ['worker/src', ...TEST_EXCLUDES], files: ['worker/src/w.ts'], loc: 10 },
+      {
+        shard: 'delta-3',
+        pathspec: ['worker/src', ...TEST_EXCLUDES],
+        files: ['worker/src/w.ts'],
+        loc: 10,
+      },
     ])
     // Each shard pathspec renders exactly its own files (no test churn, no sibling-shard overlap).
     for (const shard of out.deltaShards) {
@@ -286,7 +302,9 @@ describe('bug-hunt diff gate', () => {
 
   it('never plans more than four delta shards', () => {
     const dirs = 'abcdefghij'.split('')
-    const shards = gateMod.planDeltaShards(dirs.map(d => ({ file: `src/server/${d}/f.ts`, loc: 500 })))
+    const shards = gateMod.planDeltaShards(
+      dirs.map(d => ({ file: `src/server/${d}/f.ts`, loc: 500 })),
+    )
     // target = max(400, ceil(5000 / 4)) = 1250: three closed shards of 1500 + one 500 LOC remainder.
     assert.deepEqual(
       shards.map((x: { loc: number }) => x.loc),
@@ -295,7 +313,12 @@ describe('bug-hunt diff gate', () => {
     assert.equal(shards.flatMap((x: { files: string[] }) => x.files).length, 10)
     const small = gateMod.planDeltaShards([{ file: 'scripts/x.mjs', loc: 5 }])
     assert.deepEqual(small, [
-      { shard: 'delta-1', pathspec: [':(glob)scripts/*', ...TEST_EXCLUDES], files: ['scripts/x.mjs'], loc: 5 },
+      {
+        shard: 'delta-1',
+        pathspec: [':(glob)scripts/*', ...TEST_EXCLUDES],
+        files: ['scripts/x.mjs'],
+        loc: 5,
+      },
     ])
   })
 
@@ -315,25 +338,56 @@ describe('bug-hunt diff gate', () => {
     })
     const findings = {
       'BH-old': fixed('2026-11-30T00:00:00.000Z', 'P1', { file: 'src/server/a.ts' }),
-      'BH-new-p0': fixed('2026-12-03T00:00:00.000Z', 'P0', { file: 'src/server/b.ts', class: 'authz' }),
+      'BH-new-p0': fixed('2026-12-03T00:00:00.000Z', 'P0', {
+        file: 'src/server/b.ts',
+        class: 'authz',
+      }),
       'BH-new-p1': fixed('2026-12-02T00:00:00.000Z', 'P1', { file: 'scripts/c.mjs' }),
       'BH-new-p2': fixed('2026-12-02T00:00:00.000Z', 'P2', { file: 'src/d.ts' }),
       'BH-wontfix': { ...fixed('2026-12-02T00:00:00.000Z'), status: 'wont_fix', file: 'src/e.ts' },
-      'BH-legacy': { severity: 'P1', status: 'fixed', file: 'src/f.ts', class: 'leak', updatedAt: '2026-12-04T00:00:00.000Z' },
+      'BH-legacy': {
+        severity: 'P1',
+        status: 'fixed',
+        file: 'src/f.ts',
+        class: 'leak',
+        updatedAt: '2026-12-04T00:00:00.000Z',
+      },
     }
     const runs = [{ sha: base, previousSha: null, at: lastAuditAt }]
     mkdirSync(dirname(s.ledger), { recursive: true })
-    writeFileSync(s.ledger, JSON.stringify({ lastAuditedSha: base, rotationCursor: 0, runs, findings }))
+    writeFileSync(
+      s.ledger,
+      JSON.stringify({ lastAuditedSha: base, rotationCursor: 0, runs, findings }),
+    )
     s.commit({ 'src/big.ts': 300 }, 'big')
     const out = s.gate()
     assert.equal(out.action, 'RUN_FULL')
     assert.equal(out.siblingSweepsSince, lastAuditAt)
     assert.deepEqual(out.siblingSweeps, [
-      { fingerprint: 'BH-new-p1', file: 'scripts/c.mjs', class: 'race', fixedAt: '2026-12-02T00:00:00.000Z' },
-      { fingerprint: 'BH-new-p0', file: 'src/server/b.ts', class: 'authz', fixedAt: '2026-12-03T00:00:00.000Z' },
-      { fingerprint: 'BH-legacy', file: 'src/f.ts', class: 'leak', fixedAt: '2026-12-04T00:00:00.000Z' },
+      {
+        fingerprint: 'BH-new-p1',
+        file: 'scripts/c.mjs',
+        class: 'race',
+        fixedAt: '2026-12-02T00:00:00.000Z',
+      },
+      {
+        fingerprint: 'BH-new-p0',
+        file: 'src/server/b.ts',
+        class: 'authz',
+        fixedAt: '2026-12-03T00:00:00.000Z',
+      },
+      {
+        fingerprint: 'BH-legacy',
+        file: 'src/f.ts',
+        class: 'leak',
+        fixedAt: '2026-12-04T00:00:00.000Z',
+      },
     ])
-    assert.deepEqual(out.classFlushAlerts, [], 'class-flush output unchanged (all opened > 24h ago)')
+    assert.deepEqual(
+      out.classFlushAlerts,
+      [],
+      'class-flush output unchanged (all opened > 24h ago)',
+    )
 
     // A hand-written run without `at` falls back to the audited commit's committer time.
     const commitMs = Number(s.git('show', '-s', '--format=%ct', base)) * 1000

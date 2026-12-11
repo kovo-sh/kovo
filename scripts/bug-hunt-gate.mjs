@@ -110,7 +110,10 @@ function bucketOf(path) {
 const TEST_EXCLUDES = PRODUCTION_PATHSPEC.filter(p => p.startsWith(':(exclude'))
 
 /** Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. */
-function selectHotspotLenses(ledger, { count = HOTSPOT_LENS_COUNT, minP1s = HOTSPOT_MIN_P1S } = {}) {
+function selectHotspotLenses(
+  ledger,
+  { count = HOTSPOT_LENS_COUNT, minP1s = HOTSPOT_MIN_P1S } = {},
+) {
   const byBucket = new Map()
   for (const f of Object.values(ledger.findings)) {
     if (!isObj(f) || typeof f.file !== 'string' || !f.file.trim() || !isP0OrP1(f.severity)) continue
@@ -123,7 +126,11 @@ function selectHotspotLenses(ledger, { count = HOTSPOT_LENS_COUNT, minP1s = HOTS
     .filter(b => b.p1Count >= minP1s)
     .sort((a, b) => b.p1Count - a.p1Count || a.bucket.localeCompare(b.bucket))
     .slice(0, count)
-    .map(b => ({ lens: `hot-${b.bucket.replace(/[^A-Za-z0-9]+/g, '-')}`, paths: [b.spec], p1Count: b.p1Count }))
+    .map(b => ({
+      lens: `hot-${b.bucket.replace(/[^A-Za-z0-9]+/g, '-')}`,
+      paths: [b.spec],
+      p1Count: b.p1Count,
+    }))
 }
 
 /**
@@ -132,7 +139,10 @@ function selectHotspotLenses(ledger, { count = HOTSPOT_LENS_COUNT, minP1s = HOTS
  * (may be under `minLoc`). `maxShards` closed shards would already hold >= total LOC, so the remainder
  * only exists below that count and the plan never exceeds `maxShards`.
  */
-export function planDeltaShards(fileLocs, { minLoc = DELTA_SHARD_MIN_LOC, maxShards = DELTA_SHARD_COUNT } = {}) {
+export function planDeltaShards(
+  fileLocs,
+  { minLoc = DELTA_SHARD_MIN_LOC, maxShards = DELTA_SHARD_COUNT } = {},
+) {
   const buckets = new Map()
   for (const { file, loc } of fileLocs) {
     const { bucket, spec } = bucketOf(file)
@@ -143,7 +153,9 @@ export function planDeltaShards(fileLocs, { minLoc = DELTA_SHARD_MIN_LOC, maxSha
   }
   const total = [...buckets.values()].reduce((n, b) => n + b.loc, 0)
   const target = Math.max(minLoc, Math.ceil(total / maxShards))
-  const ordered = [...buckets.values()].sort((a, b) => b.loc - a.loc || a.bucket.localeCompare(b.bucket))
+  const ordered = [...buckets.values()].sort(
+    (a, b) => b.loc - a.loc || a.bucket.localeCompare(b.bucket),
+  )
   const shards = []
   let open = null
   for (const b of ordered) {
