@@ -257,6 +257,12 @@ export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
  */
 export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
 
+/**
+ * ZIP end-of-central-directory backward-scan window (PKWARE APPNOTE 4.3.16): the 22-byte minimum EOCD record plus the
+ * 65,535-byte maximum u16 archive comment. An EOCD signature absent from this tail means the bytes are not a ZIP archive.
+ */
+export const MAX_ZIP_EOCD_SCAN_BYTES = 22 + 65_535 // kovo-cap: physical: ZIP APPNOTE EOCD record + u16 comment ceiling
+
 // ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
 /** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */
 export const ORIGIN_QUIESCE_WAIT_MAX_MS = 180_000

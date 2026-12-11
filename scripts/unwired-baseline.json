@@ -65,6 +65,7 @@
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/retest-health.ts::observeRetestArm",
+    "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -322,6 +323,12 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
+      "owner": "c54-w0-zip-tax",
+      "ticket": "C54-K4-ZIP-EOCD-WIRING",
+      "expires": "2026-12-25"
     }
   ]
 }
