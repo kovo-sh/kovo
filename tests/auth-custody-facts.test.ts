@@ -15,7 +15,6 @@ import {
 } from '../src/server/core/budgets/run-safety-budgets-nonauthz.ts'
 import {
   AuthCustodyFactsError,
-  PROTOCOL_ERROR_CODES,
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
   matchAuthWireSink,
@@ -110,14 +109,16 @@ describe('freezeObservedAuthCustodyFacts', () => {
   })
 })
 
-describe('PROTOCOL_ERROR_CODES', () => {
-  it('is one frozen table of registered wire tokens (no prose)', () => {
-    assert.ok(Object.isFrozen(PROTOCOL_ERROR_CODES))
-    for (const codes of Object.values(PROTOCOL_ERROR_CODES)) {
-      assert.ok(Object.isFrozen(codes) && codes.length > 0)
-      for (const code of codes) {
-        assert.match(code, /^(?:[a-z_]+|urn:oasis:names:tc:SAML:2\.0:status:[A-Za-z]+)$/)
-      }
+describe('authorization-response error codes (RFC 6749 §4.1.2.1 + OIDC §3.1.2.6 only)', () => {
+  it('registers authorization-response errors and rejects token / bearer endpoint codes', () => {
+    assert.deepEqual(matchAuthWireSink(get('https://app.example.test/cb?error=login_required')), {
+      kind: 'oauth2_authorization_response',
+      outcome: 'error',
+      errorCode: 'login_required',
+      carrier: 'query',
+    })
+    for (const code of ['invalid_grant', 'invalid_token']) {
+      assert.equal(matchAuthWireSink(get(`https://app.example.test/cb?error=${code}`)), null)
     }
   })
 })

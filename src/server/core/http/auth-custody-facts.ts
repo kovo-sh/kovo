@@ -137,81 +137,26 @@ export function freezeObservedAuthCustodyFacts(
   })
 }
 
-/**
- * The one consolidated protocol error-code table (registered wire tokens only, never prose):
- * RFC 6749 §4.1.2.1 / §5.2, RFC 6750 §3.1, RFC 8628 §3.5, OIDC Core 1.0 §3.1.2.6, SAML 2.0 Core §3.2.2.2.
- */
-export const PROTOCOL_ERROR_CODES = Object.freeze({
-  rfc6749Authorization: Object.freeze([
-    'invalid_request',
-    'unauthorized_client',
-    'access_denied',
-    'unsupported_response_type',
-    'invalid_scope',
-    'server_error',
-    'temporarily_unavailable',
-  ]),
-  rfc6749Token: Object.freeze([
-    'invalid_request',
-    'invalid_client',
-    'invalid_grant',
-    'unauthorized_client',
-    'unsupported_grant_type',
-    'invalid_scope',
-  ]),
-  rfc6750Bearer: Object.freeze(['invalid_request', 'invalid_token', 'insufficient_scope']),
-  rfc8628Device: Object.freeze([
-    'authorization_pending',
-    'slow_down',
-    'access_denied',
-    'expired_token',
-  ]),
-  oidcAuthentication: Object.freeze([
-    'interaction_required',
-    'login_required',
-    'account_selection_required',
-    'consent_required',
-    'invalid_request_uri',
-    'invalid_request_object',
-    'request_not_supported',
-    'request_uri_not_supported',
-    'registration_not_supported',
-  ]),
-  saml2TopLevelStatus: Object.freeze(
-    ['Success', 'Requester', 'Responder', 'VersionMismatch'].map(
-      code => `urn:oasis:names:tc:SAML:2.0:status:${code}`,
-    ),
-  ),
-  saml2SecondLevelStatus: Object.freeze(
-    [
-      'AuthnFailed',
-      'InvalidAttrNameOrValue',
-      'InvalidNameIDPolicy',
-      'NoAuthnContext',
-      'NoAvailableIDP',
-      'NoPassive',
-      'NoSupportedIDP',
-      'PartialLogout',
-      'ProxyCountExceeded',
-      'RequestDenied',
-      'RequestUnsupported',
-      'RequestVersionDeprecated',
-      'RequestVersionTooHigh',
-      'RequestVersionTooLow',
-      'ResourceNotRecognized',
-      'TooManyResponses',
-      'UnknownAttrProfile',
-      'UnknownPrincipal',
-      'UnsupportedBinding',
-    ].map(code => `urn:oasis:names:tc:SAML:2.0:status:${code}`),
-  ),
-} as const)
-
-export type ProtocolErrorFamily = keyof typeof PROTOCOL_ERROR_CODES
-
-export function isProtocolErrorCode(family: ProtocolErrorFamily, code: string): boolean {
-  return PROTOCOL_ERROR_CODES[family].includes(code)
-}
+/** Registered authorization-response `error` wire tokens: RFC 6749 §4.1.2.1 + OIDC Core 1.0 §3.1.2.6. */
+// @syntactic-regex: rfc
+const AUTHORIZATION_RESPONSE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'invalid_request',
+  'unauthorized_client',
+  'access_denied',
+  'unsupported_response_type',
+  'invalid_scope',
+  'server_error',
+  'temporarily_unavailable',
+  'interaction_required',
+  'login_required',
+  'account_selection_required',
+  'consent_required',
+  'invalid_request_uri',
+  'invalid_request_object',
+  'request_not_supported',
+  'request_uri_not_supported',
+  'registration_not_supported',
+])
 
 /** OAuth Authorization Endpoint Response Types registry (RFC 6749 §3.1.1, OAuth 2.0 Multiple Response Types). */
 const RESPONSE_TYPE_TOKENS: ReadonlySet<string> = new Set(['code', 'token', 'id_token', 'none'])
@@ -285,10 +230,7 @@ function authorizationResponse(
 ): AuthWireSink | null {
   const error = single(params, 'error')
   if (error !== null) {
-    const registered =
-      isProtocolErrorCode('rfc6749Authorization', error) ||
-      isProtocolErrorCode('oidcAuthentication', error)
-    return registered
+    return AUTHORIZATION_RESPONSE_ERROR_CODES.has(error)
       ? { kind: 'oauth2_authorization_response', outcome: 'error', errorCode: error, carrier }
       : null
   }
