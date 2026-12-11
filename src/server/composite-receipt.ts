@@ -33,6 +33,7 @@ import {
   enforceAutoDagEdgesOnly,
   evaluateCompositeChainCompletenessGuard,
   isCredentialIssuanceSegments,
+  isCrossTenantClass,
 } from './kernel/support/conversion-guards.ts'
 import { foldStatus, outcomeIsAblationDenial } from './kernel/support/typed-outcome.ts'
 import { isMissingAuthenticationLabel } from './kernel/support/missing-authentication.ts'
@@ -463,10 +464,6 @@ export const resolveTranscriptReplayMode = (
 const CONSUMED_STATE_RES: readonly RegExp[] = Object.freeze([
   /\b(?:already[_\s-]?(?:consumed|redeemed|used|claimed|applied|settled)|token[_\s-]?(?:consumed|used|redeemed|spent)|one[_\s-]?time)\b/i,
   /\b(?:nonce[_\s-]?(?:used|replayed|consumed)|invite[_\s-]?(?:redeemed|consumed|used)|state[_\s-]?(?:consumed|exhausted|finalized))\b/i,
-])
-const CROSS_TENANT_CLASS_RES: readonly RegExp[] = Object.freeze([
-  /(?:dual|cross)_?tenant|tenant_?(?:isolation|bleed|leak|export)|abac/i,
-  /cache_?(?:bleed|poison|deception|diff|bypass)|export_?(?:bypass|leak|disclosure)|presign|cwe_?(?:444|639)|(?:^|_)(?:idor|bola)(?:_|$)/i,
 ])
 const AUTH_LOGIC_CLS_RES: readonly RegExp[] = Object.freeze([
   /(?:^|_)(?:auth|authentication|jwt|oauth|sso|token|session|stale|privilege)(?:_|$)/i,
@@ -1704,7 +1701,7 @@ function buildReceiptCtx(
       rawIn,
       inferV8OracleFamilyFromInput,
     ),
-    isCross: matchesAny(CROSS_TENANT_CLASS_RES, cls),
+    isCross: isCrossTenantClass(cls),
     isPrivEsc: PRIV_ESC_RE.test(cls),
     contract: resolveCompositeTerminalContract(
       cls,
