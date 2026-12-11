@@ -397,6 +397,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
     seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
   },
+  // BH43 R3-05: the embedded child's integer id collides with the note id; array elements stay sub-records.
+  'bh43-r305-tenancy-write-child-id-collision-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },

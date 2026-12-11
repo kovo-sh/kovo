@@ -25,3 +25,9 @@
 - Residual (outside the oracle): the generic proof-receipt `bola` path (`verifyReceipt`, persisted field delta)
   still confirms the child-create corpus transcript when it is fed as a plain receipt. The parity pin routes the case
   through `tenancy_canary` (`TENANCY_PINS`) and carries no `proofReceipt` block, so `path-parity` skips it.
+- R3-05 review (claude-opus-5-5): the id-based skip alone still confirmed three child-create shapes: a child whose
+  integer id collides with the parent id, an id-less child, and a child keyed by a non-`ID_KEY_RE` id (`questionId`). All
+  three sit as object elements of an array field, so `ownCanary` now treats object elements of arrays as sub-records.
+  Pins: corpus `bh43-r305-tenancy-write-child-id-collision-fp` (confirms before the review fix) and the array-child twin
+  in `tests/tenancy-canary-write-anon-control-subtree.test.ts`. Known residual: a same-id embedded child under a plain
+  object field (`latest: { id: <parent id>, ... }`) is structurally the same as a same-id wrapper and still confirms.

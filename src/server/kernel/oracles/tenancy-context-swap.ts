@@ -104,17 +104,19 @@ function innermostCanaryObject(node: unknown, canary: string, d = 0): CanaryObje
 }
 export const innermostCanaryObjectId = (node: unknown, canary: string): string | null =>
   innermostCanaryObject(node, canary)?.id ?? null
-/** BH43: canary on the record itself, never inside an embedded child record carrying a foreign id. */
+/** BH43: canary on the record itself, never inside an array element or an embedded record with a foreign id. */
 function ownCanary(node: unknown, id: string, canary: string, d: number): boolean {
   if (d > 8 || !node || typeof node !== 'object') return subtreeContainsCanary(node, canary, d)
+  const inArray = Array.isArray(node) // R3-05: array object elements are sub-records (id-less, odd-keyed, id-colliding)
   return Object.values(node).some(
     v =>
       !(
         v &&
         typeof v === 'object' &&
         !Array.isArray(v) &&
-        hasAnyRecordId(v as Record<string, unknown>) &&
-        !hasOwnId(v as Record<string, unknown>, id)
+        (inArray ||
+          (hasAnyRecordId(v as Record<string, unknown>) &&
+            !hasOwnId(v as Record<string, unknown>, id)))
       ) && ownCanary(v, id, canary, d + 1),
   )
 }

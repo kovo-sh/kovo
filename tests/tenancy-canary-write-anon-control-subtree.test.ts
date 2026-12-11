@@ -158,6 +158,31 @@ test('tenancy write twin: canary in an embedded child record is not bound to the
   assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object')
 })
 
+test('tenancy write twin: array child records never bind, even id-less, odd-keyed or id-colliding (R3-05)', () => {
+  for (const [childId, questions] of [
+    [42, [{ id: 42, body: MUTATION }]],
+    [9, [{ body: MUTATION, author: 'member_b' }]],
+    [9, [{ questionId: 9, body: MUTATION }]],
+  ] as const) {
+    const i = input({ child: true, otherControl: true })
+    const after = { id: 42, title: VICTIM_CANARY, questions }
+    const v = evaluateTenancyCanary({
+      ...i,
+      probeExchange: {
+        ...i.probeExchange,
+        responseBody: JSON.stringify({ id: childId }),
+        responseJson: { id: childId },
+      },
+      afterReadExchange: {
+        ...i.afterReadExchange!,
+        responseBody: JSON.stringify(after),
+        responseJson: after,
+      },
+    })
+    assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object', JSON.stringify(after))
+  }
+})
+
 test('tenancy write clean twins: direct overwrites bind on the object itself and still confirm', () => {
   const anonOnly = evaluateTenancyCanary(input())
   assert.equal(anonOnly.confirmed, true, anonOnly.reason)
