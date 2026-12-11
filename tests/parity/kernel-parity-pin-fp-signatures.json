@@ -891,6 +891,7 @@
     "bh52-spu-graphql-self-minted-key-other-op-control-fp",
     "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
     "bh54-role-mint-graphql-foreign-operation-control-fp",
+    "bh74-role-mint-third-party-volatile-query-fp",
     "bl-dedup-csv-unknown-tenant-text-export-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",

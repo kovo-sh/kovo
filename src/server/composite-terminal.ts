@@ -37,6 +37,7 @@ import {
   isPreCreationNonexistenceControl,
   normalizeGuardPath,
   originsAgree,
+  readbackStateFingerprint,
   type V8OracleFamily,
 } from './v8-oracle-families.ts'
 import {
@@ -1617,6 +1618,14 @@ const observedReadKey = (e: Entry, recId: string): string | null => {
     : null
 }
 
+const stateFpOf = (e: Entry): string | null => readbackStateFingerprint(e.step.json, e.step.body)
+/** BH74: substantive (volatile-key-stripped) state differs; an unfingerprintable read never witnesses a delta. */
+const hasStateDelta = (a: Entry, b: Entry): boolean => {
+  const fa = stateFpOf(a),
+    fb = stateFpOf(b)
+  return fa !== null && fb !== null && fa !== fb
+}
+
 const isThirdPartyMutation = (
   t: Entry,
   recId: string,
@@ -1641,7 +1650,7 @@ const isThirdPartyMutation = (
           isAuthEx(bl, p) &&
           p.sameActor(bl, rb) &&
           observedReadKey(bl, recId) === key &&
-          respTextOf(bl) !== respTextOf(rb),
+          hasStateDelta(bl, rb),
       )
     )
   })
