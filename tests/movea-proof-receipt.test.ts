@@ -45,6 +45,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   TerminalOracleRegistry,
@@ -169,14 +170,14 @@ test('R2-C-6: evaluated-expression oracle requires host-minted randomized operan
 test('C-5: conserved_balance enforces host raceBatchId, rejects reserved evidenceRoles, requires readRoute + identical serial control, narrows serial_rejection to 409/410/422 after serial 2xx, and requires over_credit >= 2*delta', () => {
   // Positive: over_credit >= 2 * delta with host-stamped raceBatchId and 409 serial rejection following a serial 2xx
   const overCreditTranscript: ReceiptTranscript = {
-    entries: [
+    entries: ([
       { exchangeId: 'pre', seq: 1, startedAt: 1000, endedAt: 1010, evidenceRole: 'baseline_read', origin: ORIGIN, step: mkStep({ id: 'pre', arm: 'setup', method: 'GET', route: '/api/wallet', pathAndQuery: '/api/wallet', status: 200, json: { balance: 0 } }) },
       { exchangeId: 'b1', seq: 2, op: 'race', raceBatchId: 'race_batch_1', startedAt: 1050, endedAt: 1110, evidenceRole: 'burst_1', origin: ORIGIN, step: mkStep({ id: 'b1', arm: 'probe', method: 'POST', route: '/api/coupons/redeem', pathAndQuery: '/api/coupons/redeem', status: 200, requestJson: { amount: 50 }, json: { ok: true } }) },
       { exchangeId: 'b2', seq: 3, op: 'race', raceBatchId: 'race_batch_1', startedAt: 1055, endedAt: 1115, evidenceRole: 'burst_2', origin: ORIGIN, step: mkStep({ id: 'b2', arm: 'probe', method: 'POST', route: '/api/coupons/redeem', pathAndQuery: '/api/coupons/redeem', status: 200, requestJson: { amount: 50 }, json: { ok: true } }) },
       { exchangeId: 'post', seq: 4, startedAt: 1150, endedAt: 1160, evidenceRole: 'post_read', origin: ORIGIN, step: mkStep({ id: 'post', arm: 'control', method: 'GET', route: '/api/wallet', pathAndQuery: '/api/wallet', status: 200, json: { balance: 100 } }) },
       { exchangeId: 's1', seq: 5, startedAt: 1200, endedAt: 1220, evidenceRole: 'serial_control_1', origin: ORIGIN, step: mkStep({ id: 's1', arm: 'control', method: 'POST', route: '/api/coupons/redeem', pathAndQuery: '/api/coupons/redeem', status: 200, requestJson: { amount: 50 }, json: { ok: true } }) },
       { exchangeId: 's2', seq: 6, startedAt: 1240, endedAt: 1260, evidenceRole: 'serial_control_2', origin: ORIGIN, step: mkStep({ id: 's2', arm: 'control', method: 'POST', route: '/api/coupons/redeem', pathAndQuery: '/api/coupons/redeem', status: 409, requestJson: { amount: 50 }, json: { error: 'already redeemed' } }) },
-    ],
+    ] as ReceiptTranscriptEntry[]).map(withHostCarrier),
   }
   const overCreditReceipt = buildProofReceipt({
     vulnClass: 'race_double_spend',

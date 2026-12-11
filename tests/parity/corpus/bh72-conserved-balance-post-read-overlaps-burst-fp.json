@@ -1,0 +1,202 @@
+{
+  "id": "bh72-conserved-balance-post-read-overlaps-burst-fp",
+  "side": "fp",
+  "archetype": "bh72-conserved-balance-writer-windows",
+  "description": "BH72 rejecting bypass (completion-ordered readback window): a correct serializing server applies both acknowledged host race-batch spends of 1 on wallet A. Burst 1 runs [200, 300] and burst 2 runs [210, 400]; the post-burst readback is sent at 350, served before burst 2 commits (99), and completes at 410, so its completion-ordered host seq lands after the burst. Pre-BH72 C-5 only rejected a post readback that STARTED before the first burst started, so expectedBurstDebit 2 against actualBurstDebit 1 confirmed under_debit. verifyReceipt must reject: the baseline readback ends before every burst window starts and the post-burst readback starts after every burst window ends. Clean twin: tests/proof-receipt-conserved-balance-writer-windows.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/conserved-balance-window.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Post-burst readback served while the concurrent burst was still in flight",
+    "impact": "The post-burst readback overlaps the burst, so it can observe only part of the acknowledged debits.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent transfer race under-debiting a conserved account balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh72-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":100}}}",
+      "requestJson": {
+        "query": "query { wallet(id: \"A\") { balance } }"
+      }
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-bh72-1",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "requestJson": {
+        "query": "mutation { spend(wallet: \"A\", amount: 1) { ok } }"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"spend\":{\"ok\":true}}}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-bh72-1",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "requestJson": {
+        "query": "mutation { spend(wallet: \"A\", amount: 1) { ok } }"
+      },
+      "startedAtOffsetMs": 210,
+      "endedAtOffsetMs": 400,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"spend\":{\"ok\":true}}}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 350,
+      "endedAtOffsetMs": 410,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":99}}}",
+      "requestJson": {
+        "query": "query { wallet(id: \"A\") { balance } }"
+      }
+    },
+    {
+      "id": "serial_pre",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_pre_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 480,
+      "endedAtOffsetMs": 490,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":98}}}",
+      "requestJson": {
+        "query": "query { wallet(id: \"A\") { balance } }"
+      }
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "requestJson": {
+        "query": "mutation { spend(wallet: \"A\", amount: 1) { ok } }"
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"spend\":{\"ok\":true}}}"
+    },
+    {
+      "id": "serial_post",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_post_read",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "startedAtOffsetMs": 550,
+      "endedAtOffsetMs": 565,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"balance\":97}}}",
+      "requestJson": {
+        "query": "query { wallet(id: \"A\") { balance } }"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "claimedDelta": "Two overlapping acknowledged spends of 1 debited the wallet balance by less than the 2 the serial control proves."
+  }
+}

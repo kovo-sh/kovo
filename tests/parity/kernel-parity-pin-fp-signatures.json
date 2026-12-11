@@ -274,6 +274,10 @@
   "proof_receipt/conserved_balance:oracle_disagreement": [
     "bh32-conserved-balance-cross-query-readback-fp",
     "bh63-conserved-balance-graphql-cross-wallet-readback-fp",
+    "bh72-conserved-balance-graphql-burst-other-wallet-fp",
+    "bh72-conserved-balance-post-read-overlaps-burst-fp",
+    "bh72-conserved-balance-unroled-writer-in-window-fp",
+    "bh72-review-conserved-balance-non2xx-serial-pre-gap-fp",
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
     "c13-fp-protocol-race-no-barrier-overlap",

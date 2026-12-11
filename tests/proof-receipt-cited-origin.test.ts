@@ -12,6 +12,7 @@ import {
   verifyReceipt,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { RoleName } from '../src/server/oracle-invariants.ts'
 
@@ -130,7 +131,8 @@ function verify(c: CorpusCase, originOf: (ex: CorpusExchange) => string) {
   })
   return verifyReceipt(receipt, {
     runId: 'cited-origin-run',
-    entries,
+    // Host carrier on request-bodied exchanges (request-key binding).
+    entries: entries.map(e => (e.step.requestJson === undefined ? e : withHostCarrier(e))),
     oobEvents: [],
     browserTraces: [],
   })
