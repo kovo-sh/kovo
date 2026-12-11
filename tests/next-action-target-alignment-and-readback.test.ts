@@ -12,7 +12,7 @@ import type { WorldSetupRequest, WorldSetupResponse } from '../src/server/engine
 import { RunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { isNestedUnderOwnIdObject } from '../src/server/engine/entity-factory-seed-leaves.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
-import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
+import { decodeWireEnvelope } from '../src/server/protocol/slot-codec.ts'
 
 const ORIGIN = 'http://wire.local'
 const json = (v: unknown): string => JSON.stringify(v)
@@ -21,19 +21,15 @@ const CHILD_PROSE = 'Much longer whitespace prompt string for the nested child q
 
 test('seed alignment: composite entity roots are not nested under an own-id object, the child prose is', () => {
   const body = { name: ROOT_LABEL, items: [{ id: 'q1', headline: { default: CHILD_PROSE } }] }
-  const tpl = decodeTemplate({
-    origin: ORIGIN,
+  const tree = decodeWireEnvelope({
     method: 'POST',
     path: '/api/entities',
     headers: { 'content-type': 'application/json' },
     body: json(body),
   })
-  const leaf = (p: string) => tpl.tree.leaves.find(l => l.path === p)!
-  assert.equal(
-    isNestedUnderOwnIdObject(leaf('body.items.0.headline.default'), tpl.tree.leaves),
-    true,
-  )
-  assert.equal(isNestedUnderOwnIdObject(leaf('body.name'), tpl.tree.leaves), false)
+  const leaf = (p: string) => tree.leaves.find(l => l.path === p)!
+  assert.equal(isNestedUnderOwnIdObject(leaf('body.items.0.headline.default'), tree.leaves), true)
+  assert.equal(isNestedUnderOwnIdObject(leaf('body.name'), tree.leaves), false)
 })
 
 test('entity factory binds the root entity id when the canary echoes in both root and a nested child', async () => {

@@ -108,7 +108,7 @@ function leafWriteValue(prev: unknown, next: unknown): unknown {
   return INT_LEXEME_RE.test(text) ? RAW_JSON.rawJSON(text) : next
 }
 
-function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown, inPlace: boolean): unknown {
+function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown): unknown {
   if (jsonPath.length === 0) return leafWriteValue(root, nextValue)
   const [head, ...rest] = jsonPath
   if (Array.isArray(root)) {
@@ -116,8 +116,8 @@ function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown, inP
     if (!Number.isInteger(idx) || idx < 0 || idx >= root.length) {
       throw new Error(`slot-codec: array index out of bounds at "${String(head)}"`)
     }
-    const copy = inPlace ? root : [...root]
-    copy[idx] = setJsonValue(copy[idx], rest, nextValue, inPlace)
+    const copy = [...root]
+    copy[idx] = setJsonValue(copy[idx], rest, nextValue)
     return copy
   }
   if (isPlainObj(root)) {
@@ -125,25 +125,21 @@ function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown, inP
     if (rest.length > 0 && !hasOwn(root, key)) {
       throw new Error(`slot-codec: missing intermediate object key "${key}"`)
     }
-    if (inPlace) {
-      defineOwn(root, key, setJsonValue(hasOwn(root, key) ? root[key] : undefined, rest, nextValue, true))
-      return root
-    }
     // Own-property copies: a sibling `__proto__` key is kept verbatim and no prototype is ever mutated.
     const copy: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(root)) defineOwn(copy, k, k === key ? setJsonValue(v, rest, nextValue, false) : v)
-    if (!hasOwn(root, key)) defineOwn(copy, key, setJsonValue(undefined, rest, nextValue, false))
+    for (const [k, v] of Object.entries(root)) defineOwn(copy, k, k === key ? setJsonValue(v, rest, nextValue) : v)
+    if (!hasOwn(root, key)) defineOwn(copy, key, setJsonValue(undefined, rest, nextValue))
     return copy
   }
   throw new Error(`slot-codec: cannot traverse non-container at "${String(head)}"`)
 }
 
 export function setJsonAtPath(root: unknown, jsonPath: JsonPath, nextValue: SlotValue): unknown {
-  return setJsonValue(root, jsonPath, nextValue, false)
+  return setJsonValue(root, jsonPath, nextValue)
 }
 
-/** Deep, own-property clone of a parsed JSON tree (lexemes are frozen and shared) for in-place batch patching. */
-export function cloneJsonTree(v: unknown): unknown {
+/** Deep, own-property clone of a parsed JSON tree (lexemes are frozen and shared). */
+function cloneJsonTree(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(cloneJsonTree)
   if (!isPlainObj(v)) return v
   const out: Record<string, unknown> = {}
@@ -194,11 +190,10 @@ function pruneSuperJsonMeta(meta: Record<string, unknown>, rel: JsonPath): Recor
   return out
 }
 
-/** How a JSON slot write is framed: Flight `$` escaping, SuperJSON `meta` hygiene, in-place (pre-cloned) roots. */
+/** How a JSON slot write is framed: Flight `$` escaping, SuperJSON `meta` hygiene. */
 export interface JsonSlotWriteMode {
   readonly flight?: boolean
   readonly superjson?: boolean
-  readonly inPlace?: boolean
 }
 
 /**
@@ -207,13 +202,13 @@ export interface JsonSlotWriteMode {
  */
 export function writeJsonSlot(root: unknown, jsonPath: JsonPath, value: SlotValue, mode: JsonSlotWriteMode = {}): unknown {
   const v = mode.flight && typeof value === 'string' && value.startsWith('$') ? `$${value}` : value
-  let next = setJsonValue(root, jsonPath, v, Boolean(mode.inPlace))
+  let next = setJsonValue(root, jsonPath, v)
   for (let i = 0; mode.superjson && i < jsonPath.length; i += 1) {
     const env = jsonPath[i] === 'json' ? getJsonAtPath(next, jsonPath.slice(0, i)) : undefined
     if (!isSuperJsonEnvelope(env)) continue
     if (isPlainObj(env.meta)) {
       const meta = pruneSuperJsonMeta(env.meta, jsonPath.slice(i + 1))
-      next = setJsonValue(next, [...jsonPath.slice(0, i), 'meta'], meta, Boolean(mode.inPlace))
+      next = setJsonValue(next, [...jsonPath.slice(0, i), 'meta'], meta)
     }
     break
   }
@@ -555,7 +550,7 @@ export function normalizeHeaderNameSet(names: Iterable<string> | undefined): Rea
   for (const n of names) { const t = n.trim().toLowerCase(); if (t) out.add(t) }
   return out.size > 0 ? out : undefined
 }
-export function isRfcImmutableHeader(name: string): boolean {
+function isRfcImmutableHeader(name: string): boolean {
   const lower = name.trim().toLowerCase()
   return RFC_IMMUTABLE_HEADERS.has(lower) || lower.startsWith('sec-')
 }
@@ -641,57 +636,4 @@ export function updateContentLengthHeader(headers: Readonly<Record<string, strin
   if (clKey && body === undefined) delete out[clKey]
   else if (clKey) out[clKey] = String(new TextEncoder().encode(body ?? '').byteLength)
   return out
-}
-
-/** Batch element `idx`; `void` when a numeric-keyed (or empty `{}`) batch omits an in-range void procedure input. */
-function extractBatchElement(root: unknown, idx: number): { found: boolean; item?: unknown; void?: boolean } {
-  if (Array.isArray(root)) return idx < root.length ? { found: true, item: root[idx] } : { found: false }
-  if (!isPlainObj(root) || !Object.keys(root).every(k => NUMERIC_KEY_RE.test(k))) return { found: false }
-  return hasOwn(root, String(idx)) ? { found: true, item: root[String(idx)] } : { found: false, void: true }
-}
-
-/** Project a batched tRPC / GraphQL / JSON-RPC envelope onto a single operation index (Invariant I5). */
-export function projectBatchToEnvelopeInput(tree: SlotTree, idx: number): WireEnvelopeInput | null {
-  if (!Number.isInteger(idx) || idx < 0) throw new Error(`slot-codec: batch_index_out_of_bounds (${String(idx)})`)
-  const f = tree.framing
-  if (tree.format === 'trpc-batch') {
-    const segs = [...f.rawPathSegments], procs = (segs[segs.length - 1] ?? '').split(',').filter(Boolean)
-    const proc = procs.length > 1 ? procs[idx] : idx === 0 ? procs[0] : undefined
-    if (!proc) throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) for tRPC batch`)
-    segs[segs.length - 1] = proc
-    const nextPathOnly = `/${segs.join('/')}`, keptQuery = f.queryEntries.filter(e => e.key !== 'batch')
-    if (tree.method === 'GET') {
-      const nextEntries = keptQuery.flatMap(e => {
-        if (e.key !== 'input' || e.jsonKind !== 'trpc' || e.jsonRoot === undefined) return [e]
-        const picked = extractBatchElement(e.jsonRoot, idx)
-        if (picked.void) return []
-        if (!picked.found) throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) for tRPC GET input`)
-        const serialized = JSON.stringify(picked.item)
-        return [{ ...e, value: serialized, rawValue: encodeURIComponent(serialized), hasEquals: true }]
-      })
-      const qs = serializeRawKvList(nextEntries)
-      return { method: 'GET', path: qs ? `${nextPathOnly}?${qs}` : nextPathOnly, headers: { ...tree.headers }, transport: 'trpc' }
-    }
-    const picked = extractBatchElement(f.jsonRoot, idx)
-    if (!picked.found && !picked.void && f.jsonRoot !== undefined) {
-      throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) for tRPC POST batch`)
-    }
-    const body = picked.found ? JSON.stringify(picked.item) : undefined
-    const qs = serializeRawKvList(keptQuery)
-    return {
-      method: tree.method, path: qs ? `${nextPathOnly}?${qs}` : nextPathOnly,
-      headers: updateContentLengthHeader(tree.headers, body), ...(body !== undefined ? { body } : {}), transport: 'trpc',
-    }
-  }
-  if ((tree.format === 'graphql-json' || tree.format === 'jsonrpc') && Array.isArray(f.jsonRoot)) {
-    const item = f.jsonRoot[idx]
-    if (idx >= f.jsonRoot.length || !isPlainObj(item)) throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) for ${tree.format} batch`)
-    const body = JSON.stringify(item)
-    return {
-      method: tree.method, path: tree.path, headers: updateContentLengthHeader(tree.headers, body), body,
-      transport: tree.format === 'jsonrpc' ? 'jsonrpc' : 'graphql',
-    }
-  }
-  if (idx === 0) return null
-  throw new Error(`slot-codec: batch_index_out_of_bounds (${idx}) on non-batch ${tree.format} envelope`)
 }

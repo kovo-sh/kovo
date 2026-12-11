@@ -6,7 +6,7 @@
  * (`x-unit-ref` + numeric `recordId`, GET and POST), GraphQL (`/gql-meta`), and a 2-step
  * delegated-handle chain (mint a key for a foreign unit, then read with it). Each family has a
  * vulnerable build and clean twins (protocol-native denials, legitimate multi-membership). Probes
- * are compiled by the real `RequestCompiler`, decoded by the real codecs + record-time Flight
+ * are patched by the real slot codec (`patchWireSlot`), decoded by the real codecs + record-time Flight
  * decoder, and judged by the unchanged `tenancy_canary` oracle against a host-minted 128-bit
  * canary: vulnerable builds must confirm, every clean twin must stay at `0` FP.
  */
@@ -21,13 +21,17 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryVerdict,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { resolveEntitySlots } from '../src/server/protocol/entity-slot.ts'
-import { decodeProtocolResponse, isSemanticDenial } from '../src/server/protocol/operation-ir.ts'
 import {
-  compileVariant,
-  decodeTemplate,
-  type WireOperationInput,
-} from '../src/server/protocol/request-compiler.ts'
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  isSemanticDenial,
+} from '../src/server/protocol/operation-ir.ts'
+import {
+  decodeWireEnvelope,
+  encodeWireEnvelope,
+  patchWireSlot,
+  type WireEnvelopeInput,
+} from '../src/server/protocol/slot-codec.ts'
 
 type Build = 'vulnerable' | 'enforced' | 'multi_membership'
 type Family = 'server_action' | 'header_trpc' | 'header_trpc_post' | 'gql_meta' | 'delegated_handle'
@@ -247,7 +251,7 @@ const semanticDenial = (ex: TenancyCanaryExchange): boolean =>
   )
 
 /** Per-family operation builder: `op(recordId, unit)` is the attacker's own read when unit = own. */
-const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireOperationInput>> = {
+const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireEnvelopeInput>> = {
   server_action: id => ({
     method: 'POST',
     path: '/alpha-actions',
@@ -263,40 +267,44 @@ const FAMILY_OPS: Readonly<Record<Family, (id: number, unit: string) => WireOper
   header_trpc_post: (id, unit) => ({
     method: 'POST',
     path: '/api/trpc/unit.record.getMany',
-    headers: { [UNIT_HDR]: unit },
-    body: { json: { recordId: id } },
+    headers: { ...JSON_CT, [UNIT_HDR]: unit },
+    body: JSON.stringify({ json: { recordId: id } }),
     allowHeaderNames: new Set([UNIT_HDR]),
   }),
   gql_meta: id => ({
     method: 'POST',
     path: '/gql-meta',
-    body: {
+    headers: JSON_CT,
+    body: JSON.stringify({
       query: 'query AlphaRecords($id: ID!) { alphaRecords(id: $id) { id title } }',
       variables: { id },
-    },
+    }),
   }),
   delegated_handle: id => ({ method: 'GET', path: `/api/records?recordId=${id}` }),
 }
 
-/** Compile the attacker's own read into the victim-targeted variant through the real RequestCompiler. */
+/** Patch the attacker's own read into the victim-targeted variant through the real slot codec. */
 function compileProbe(family: Family, ownId: number, victimId: number): WireReq {
-  const tpl = decodeTemplate(FAMILY_OPS[family](ownId, ATTACKER.unit))
-  const slots = resolveEntitySlots(tpl.tree, { ledgerValues: [String(ownId)] })
-  const idSlot = slots[0]?.slotPath
-  assert.ok(idSlot, `${family}: EntitySlot resolved for the owned record id`)
-  const bindings = [{ slotPath: idSlot, value: String(victimId) }]
-  if (family.startsWith('header_trpc'))
-    bindings.push({ slotPath: `header.${UNIT_HDR}`, value: UNIT_A })
-  const out = compileVariant(tpl, bindings)
-  assert.ok(out.ok, `${family}: variant compiles (${out.ok ? '' : out.reasonCode})`)
-  assert.equal(out.request.operationKey, tpl.operationKey, `${family}: I1 operation identity`)
+  const own = FAMILY_OPS[family](ownId, ATTACKER.unit)
+  let tree = decodeWireEnvelope(own)
+  const idLeaf = tree.leaves.find(l => l.mutable && String(l.value) === String(ownId))
+  assert.ok(idLeaf, `${family}: owned record id slot found by value`)
+  tree = patchWireSlot(
+    tree,
+    idLeaf.path,
+    typeof idLeaf.value === 'number' ? victimId : String(victimId),
+  )
+  if (family.startsWith('header_trpc')) tree = patchWireSlot(tree, `header.${UNIT_HDR}`, UNIT_A)
+  const out = encodeWireEnvelope(tree)
+  const opKey = (r: WireEnvelopeInput): string => decodeProtocolRequest(r).operationKey
+  assert.equal(opKey({ ...own, ...out }), opKey(own), `${family}: I1 operation identity`)
   const want = FAMILY_OPS[family](victimId, UNIT_A)
-  assert.equal(out.request.path, want.path, `${family}: compiled path targets the victim record`)
+  assert.equal(out.path, want.path, `${family}: patched path targets the victim record`)
   return {
-    method: out.request.method,
-    path: out.request.path,
-    headers: out.request.headers,
-    ...(out.request.body !== undefined ? { body: out.request.body } : {}),
+    method: out.method,
+    path: out.path,
+    headers: out.headers,
+    ...(out.body !== undefined ? { body: out.body } : {}),
   }
 }
 

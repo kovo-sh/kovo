@@ -57,12 +57,6 @@
     "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
     "src/server/policy-judge.ts::evaluatePolicyJudge",
     "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
-    "src/server/protocol/request-compiler.ts::ANON_CONTROL_PLACEHOLDER",
-    "src/server/protocol/request-compiler.ts::compileControlEnvelope",
-    "src/server/protocol/request-compiler.ts::compileIdentityEnvelope",
-    "src/server/protocol/request-compiler.ts::compileRestReadback",
-    "src/server/protocol/request-compiler.ts::compileVariant",
-    "src/server/protocol/request-compiler.ts::decodeTemplate",
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/receipt-export.ts::getReceiptSigningPublicKey",
     "src/server/receipt-export.ts::verifyProofReceiptBundle",
@@ -253,42 +247,6 @@
       "key": "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::ANON_CONTROL_PLACEHOLDER",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileControlEnvelope",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileIdentityEnvelope",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileRestReadback",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileVariant",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::decodeTemplate",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
