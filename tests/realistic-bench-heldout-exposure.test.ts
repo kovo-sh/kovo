@@ -199,23 +199,13 @@ describe('standalone realistic-bench held-out runs record exposure', { concurren
       )
       assert.notEqual(r.code, 0)
       assert.match(r.stderr, /do not derive from the smoke HMAC domain at indices 0\.\.4/)
-      assert.equal(existsSync(join(dir, 'out')), false, 'refused before the out dir / any cell')
+      assert.equal(
+        existsSync(join(dir, 'out')),
+        false,
+        'refused at parse, before the out dir / any cell',
+      )
     }
     assert.equal(existsSync(exposedPath), false)
-    assert.throws(
-      () =>
-        recordMatrixSeedExposure(
-          {
-            seeds: [certifySeed!.seed],
-            heldoutDraw: { domain: 'smoke', startIndex: 0, endIndex: 3 },
-            exposedSeedsPath: exposedPath,
-          },
-          'forged',
-          'sha',
-        ),
-      /KOVO_RB_HELDOUT_SALT/,
-      'an unverifiable (unsalted) smoke claim fails closed',
-    )
     const smokeDraw = { domain: 'smoke' as const, startIndex: 0, endIndex: 3 }
     assert.throws(
       () => assertSmokeDrawSeeds([certifySeed!.seed], smokeDraw, TEST_SALT),
@@ -233,8 +223,9 @@ describe('standalone realistic-bench held-out runs record exposure', { concurren
     const exposedSeedsPath = '/tmp/exposure-registry.json'
     const flagValue = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1]
     for (const domain of ['certify', 'smoke'] as const) {
+      const [smokeSeed] = listHeldoutSeedsWithIndices(1, TEST_SALT, { domain: 'smoke' })
       const args = parseMatrixArgs(
-        ['--no-llm', '--seeds', '1000043', '--exposed-seeds', exposedSeedsPath],
+        ['--no-llm', '--seeds', String(smokeSeed!.seed), '--exposed-seeds', exposedSeedsPath],
         {
           KOVO_RB_HELDOUT_SALT: TEST_SALT,
         },

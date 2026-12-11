@@ -14,6 +14,7 @@ import {
 } from '../src/server/execution.ts'
 import { DEFAULT_SNAPSHOT_MAX_AGE_MS } from '../src/server/run-snapshot.ts'
 import { DEFAULT_LEDGER_PATH, EXPOSED_SEEDS_PATH } from './bench-ledger.ts'
+import { assertSmokeDrawSeeds } from './lib/heldout-seed-exposure.ts'
 
 // In-run worker concurrency + OOB callback port wiring (formerly scripts/benchmark-env.ts).
 /**
@@ -560,6 +561,12 @@ export function parseRealisticArgs(
         `--heldout-smoke-draw must be <start>:<end> HMAC indices (got '${String(a['heldout-smoke-draw'])}')`,
       )
     heldoutSmokeDraw = { startIndex: Number(bounds[1]), endIndex: Number(bounds[2]) }
+    // The claim keeps seeds out of the certify registry, so verify it (salted re-derivation), never trust it.
+    try {
+      assertSmokeDrawSeeds(seeds, { domain: 'smoke', ...heldoutSmokeDraw }, salt)
+    } catch (error) {
+      fail((error as Error).message)
+    }
   }
   const exposedSeedsRaw = stringFlag(a, 'exposed-seeds')
   if (a['exposed-seeds'] === true) fail('--exposed-seeds requires a path argument')

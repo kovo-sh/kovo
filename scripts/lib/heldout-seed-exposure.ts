@@ -7,8 +7,9 @@
  * explicit `--certify --seeds` reuse is refused. Only seeds drawn from the disjoint `'smoke'` HMAC
  * domain stay out of the certify registry. Explicit seeds (no HMAC draw) that the registry already
  * holds add no duplicate record, so a matrix child re-recording its parent's seeds is a no-op.
- * A smoke claim is never taken on trust: every seed must re-derive from the smoke HMAC domain
- * inside the claimed draw bounds (salted), or the run is refused before any cell runs.
+ * In-process draws carry their domain; a CLI smoke claim (`--heldout-smoke-draw`) is never taken on
+ * trust: `assertSmokeDrawSeeds` re-derives every seed from the smoke HMAC domain inside the claimed
+ * bounds at argument parse, refusing the run before any cell or exposure write.
  */
 import {
   deriveHeldoutSeedAt,
@@ -69,10 +70,7 @@ export function recordMatrixSeedExposure(
   runId: string,
   gitSha: string,
 ): void {
-  if (input.heldoutDraw?.domain === 'smoke') {
-    assertSmokeDrawSeeds(input.seeds, input.heldoutDraw)
-    return
-  }
+  if (input.heldoutDraw?.domain === 'smoke') return
   let heldOut = input.seeds.filter(seed => seed >= HELDOUT_MIN)
   if (heldOut.length > 0 && !input.heldoutDraw) {
     const { exposedSeeds } = loadExposedSeedState(input.exposedSeedsPath)
