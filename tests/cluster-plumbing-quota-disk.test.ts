@@ -124,7 +124,8 @@ describe('disk + container Docker admission', () => {
     const d = pool.selectNode([low, ok], 'flash-scan')
     assert.equal(d.node, 'kovo-worker-2')
     assert.deepEqual(d.rejected, [{ node: 'kovo-worker-1', reason: 'disk_low' }])
-    assert.equal(pool.selectNode([low], 'docker-build').reason, 'no_eligible_node')
+    // disk_low clears once GC frees space: a transient refusal is a capacity wait, never a final no-node.
+    assert.equal(pool.selectNode([low], 'docker-build').reason, 'nodes_unavailable')
     assert.equal(
       pool.selectNode([low], 'coding-worker').node,
       'kovo-worker-1',
