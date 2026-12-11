@@ -551,13 +551,23 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
   return { request, cited: [before, benign, twinRead, denied, probe, after, granted], vulnClass }
 }
 
-/** In-session step-up effects the host custody adapter shapes directly (`session_elevation` adds login witnesses). */
+/** In-session step-up effects: every arm is the enrolled persona's own session, so persona custody is the credential. */
 const IN_SESSION_EFFECTS = [
   'factor_removal',
   'resource_deletion',
   'secret_rotation',
   'identity_rebind',
 ] as const satisfies readonly StepUpFactorBypassInput['effect'][]
+
+/**
+ * Login-stage elevation needs the credential the factor-less login minted, bound to the principal it resolves to. The
+ * host attests credential identity per persona (`credentialFingerprintOf`), so an enrolled principal's after readback
+ * always repeats its enrollment credential and the kernel's login-stage invariants can never hold on a host-shaped
+ * round. Settlement refuses the effect up front instead of shaping an unconfirmable kernel input (pmr-da5088bd3bea).
+ */
+const LOGIN_SESSION_CUSTODY_GAP =
+  "effect 'session_elevation' is not settleable: the host attests credential identity per persona, not the " +
+  'session a factor-less login mints, so it cannot prove the after readback rides a probe-minted credential'
 
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
@@ -578,15 +588,15 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
   const [wrong, unauth, before, probe, after] = facts
   if (!wrong || !unauth || !before || !probe || !after) return null
   const effect = stringParam(state, 'effect')
-  const login = effect === 'session_elevation'
+  if (effect === 'session_elevation')
+    return { reasonCode: 'missing_protocol_state_custody', gap: LOGIN_SESSION_CUSTODY_GAP }
   const inSession = IN_SESSION_EFFECTS.find(e => e === effect)
-  if (!login && !inSession) {
+  if (!inSession) {
     const want = [...IN_SESSION_EFFECTS, 'session_elevation'].join(', ')
     throw new ProtocolParamError(`effect ${JSON.stringify(effect)}: expected one of [${want}]`)
   }
   const request = stepUpBypassCustodyRequest({
-    // The host adapter shapes the shared arms; the login stage re-tags the effect below with its witnesses.
-    effect: inSession ?? 'factor_removal',
+    effect: inSession,
     statePath: pathArg(state, 'statePath'),
     wrongFactorControl: wrong,
     unauthControl: unauth,
@@ -596,37 +606,7 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
     transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
-  if (!login) return { request, cited: arms, vulnClass: 'auth_bypass' }
-
-  // Login-stage proof also needs the enrolled account and a readback after the wrong-factor denial.
-  // Resolve both from host-recorded role tags; the kernel owns the login-stage verdict invariants.
-  const enrollment = firstRoleArm(state.exchanges, contract, 'enrollmentWitness')
-  const wrongReadback = firstRoleArm(state.exchanges, contract, 'wrongFactorReadback')
-  if (!enrollment || !wrongReadback) {
-    return {
-      reasonCode: 'missing_protocol_state_custody',
-      gap: `session_elevation requires role:'${!enrollment ? 'enrollmentWitness' : 'wrongFactorReadback'}'`,
-    }
-  }
-  if (request.family !== 'protocol_state' || request.input.oracle !== 'step_up_bypass')
-    throw new TypeError('step-up custody adapter returned the wrong oracle')
-  const stepInput = request.input.input
-  const byId = (ex: RecordedRoundExchange) =>
-    stepInput.transcript.find(f => f?.exchangeId === ex.exchangeId) ?? null
-  const enrollmentWitness = byId(enrollment)
-  const wrongFactorReadback = byId(wrongReadback)
-  if (!enrollmentWitness || !wrongFactorReadback) return null
-  const settledInput: StepUpFactorBypassInput = {
-    ...stepInput,
-    effect: 'session_elevation',
-    enrollmentWitness,
-    wrongFactorReadback,
-  }
-  return {
-    request: { family: 'protocol_state', input: { oracle: 'step_up_bypass', input: settledInput } },
-    cited: [...arms, enrollment, wrongReadback],
-    vulnClass: 'auth_bypass',
-  }
+  return { request, cited: arms, vulnClass: 'auth_bypass' }
 }
 
 /** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */

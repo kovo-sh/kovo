@@ -274,6 +274,28 @@ function tag(viewport: Viewport, theme: Theme, extra = '') {
   return `${viewport.width}x${viewport.height}-${theme}${extra ? '-' + extra : ''}`
 }
 
+function combos(viewports: readonly Viewport[], themes: readonly Theme[]): { viewport: Viewport; theme: Theme }[] {
+  return viewports.flatMap(viewport => themes.map(theme => ({ viewport, theme })))
+}
+
+/**
+ * Await every task before reporting failures, so no combo keeps driving its page into the next test.
+ * Each task owns its own browser context (openPage), so concurrent combos share no page, focus or storage.
+ */
+async function allSettledOrThrow(tasks: readonly Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(tasks)).filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed.length === 1) throw failed[0]!.reason
+  if (failed.length > 1) {
+    const messages = failed.map(f => (f.reason instanceof Error ? f.reason.message : String(f.reason)))
+    throw new AggregateError(failed.map(f => f.reason), `${failed.length} parallel combos failed: ${messages.join(' | ')}`)
+  }
+}
+
+/** Run independent read-only combos concurrently, one isolated browser context each. */
+function inParallel<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {
+  return allSettledOrThrow(items.map(fn))
+}
+
 async function gotoApp(page: Page, path: string, ready: () => Promise<unknown>) {
   assert.ok(kovo)
   await page.goto(`${kovo.origin}${path}`, { waitUntil: 'domcontentloaded' })
@@ -455,51 +477,49 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
 
   it('sign-in page: cascade-proof dark polarity, AA contrast, phone fit, 16px input and app focus halo', async t => {
     if (!requireEnv(t)) return
-    for (const viewport of [DESKTOP, WIDE, PHONE]) {
-      for (const theme of THEMES) {
-        const { page, context } = await openPage({ viewport, theme, authenticated: false })
-        const res = await page.goto(kovo!.origin + '/', { waitUntil: 'domcontentloaded' })
-        assert.equal(res?.status(), 401)
-        const metrics = await page.evaluate(() => {
-          const card = document.querySelector('.card')!
-          const h1 = document.querySelector('h1')!
-          const pre = document.querySelector('pre')!
-          const button = document.querySelector('button')!
-          const input = document.querySelector('input')!
-          return {
-            cardBg: getComputedStyle(card).backgroundColor,
-            h1: window.__qa.textContrast(h1),
-            pre: window.__qa.textContrast(pre),
-            button: window.__qa.textContrast(button),
-            buttonVsCard: window.__qa.contrastOn(card, getComputedStyle(button).backgroundColor),
-            inputFont: getComputedStyle(input).fontSize,
-            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          }
-        })
-        const label = tag(viewport, theme, 'signin')
-        if (theme === 'dark') assert.notEqual(metrics.cardBg, 'rgb(255, 255, 255)', `${label}: dark card must not stay white`)
-        else assert.equal(metrics.cardBg, 'rgb(255, 255, 255)', `${label}: light card unchanged`)
-        assert.ok(metrics.h1 >= 4.5, `${label}: heading contrast ${metrics.h1.toFixed(2)}`)
-        assert.ok(metrics.pre >= 4.5, `${label}: recovery command contrast ${metrics.pre.toFixed(2)}`)
-        assert.ok(metrics.button >= 4.5, `${label}: CTA label contrast ${metrics.button.toFixed(2)}`)
-        assert.ok(metrics.buttonVsCard >= 3, `${label}: CTA fill reads as enabled (${metrics.buttonVsCard.toFixed(2)})`)
-        assert.equal(metrics.inputFont, '16px', `${label}: token input is 16px (no iOS zoom)`)
-        assert.ok(metrics.docOverflow <= 0, `${label}: horizontal overflow ${metrics.docOverflow}px`)
-        await assertInViewport(page.getByRole('button', { name: 'Sign in' }), viewport, `${label}: Sign in CTA`)
-        await page.locator('input').focus()
-        await page.keyboard.press('Shift+Tab')
-        await page.keyboard.press('Tab')
-        const ring = await page.locator('input').evaluate(el => getComputedStyle(el).boxShadow)
-        assert.match(ring, /rgba\((47, 95, 223|108, 147, 255)/, `${label}: accent focus halo`)
-        await shot(page, label)
-        await closePage(context)
-      }
-    }
+    await inParallel(combos([DESKTOP, WIDE, PHONE], THEMES), async ({ viewport, theme }) => {
+      const { page, context } = await openPage({ viewport, theme, authenticated: false })
+      const res = await page.goto(kovo!.origin + '/', { waitUntil: 'domcontentloaded' })
+      assert.equal(res?.status(), 401)
+      const metrics = await page.evaluate(() => {
+        const card = document.querySelector('.card')!
+        const h1 = document.querySelector('h1')!
+        const pre = document.querySelector('pre')!
+        const button = document.querySelector('button')!
+        const input = document.querySelector('input')!
+        return {
+          cardBg: getComputedStyle(card).backgroundColor,
+          h1: window.__qa.textContrast(h1),
+          pre: window.__qa.textContrast(pre),
+          button: window.__qa.textContrast(button),
+          buttonVsCard: window.__qa.contrastOn(card, getComputedStyle(button).backgroundColor),
+          inputFont: getComputedStyle(input).fontSize,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }
+      })
+      const label = tag(viewport, theme, 'signin')
+      if (theme === 'dark') assert.notEqual(metrics.cardBg, 'rgb(255, 255, 255)', `${label}: dark card must not stay white`)
+      else assert.equal(metrics.cardBg, 'rgb(255, 255, 255)', `${label}: light card unchanged`)
+      assert.ok(metrics.h1 >= 4.5, `${label}: heading contrast ${metrics.h1.toFixed(2)}`)
+      assert.ok(metrics.pre >= 4.5, `${label}: recovery command contrast ${metrics.pre.toFixed(2)}`)
+      assert.ok(metrics.button >= 4.5, `${label}: CTA label contrast ${metrics.button.toFixed(2)}`)
+      assert.ok(metrics.buttonVsCard >= 3, `${label}: CTA fill reads as enabled (${metrics.buttonVsCard.toFixed(2)})`)
+      assert.equal(metrics.inputFont, '16px', `${label}: token input is 16px (no iOS zoom)`)
+      assert.ok(metrics.docOverflow <= 0, `${label}: horizontal overflow ${metrics.docOverflow}px`)
+      await assertInViewport(page.getByRole('button', { name: 'Sign in' }), viewport, `${label}: Sign in CTA`)
+      await page.locator('input').focus()
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      const ring = await page.locator('input').evaluate(el => getComputedStyle(el).boxShadow)
+      assert.match(ring, /rgba\((47, 95, 223|108, 147, 255)/, `${label}: accent focus halo`)
+      await shot(page, label)
+      await closePage(context)
+    })
   })
 
   it('tokens: fg-subtle AA, checkbox border 3:1, status text on soft fills, accent focus ring, one easing curve', async t => {
     if (!requireEnv(t)) return
-    for (const theme of THEMES) {
+    await inParallel(THEMES, async theme => {
       const { page, context } = await openPage({ viewport: DESKTOP, theme })
       await gotoApp(page, '/settings', () => waitForSettingsTable(page))
       const probe = await page.evaluate(() => {
@@ -558,12 +578,12 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
       assert.equal(ring.offset, '2px')
       assert.ok(ring.ratio >= 3, `${theme}: focus ring contrast ${ring.ratio.toFixed(2)}`)
       await closePage(context)
-    }
+    })
   })
 
   it('reduced motion: overlays fade without travel, spinners breathe, loops stop; full motion keeps the scale', async t => {
     if (!requireEnv(t)) return
-    for (const motion of ['reduce', 'no-preference'] as Motion[]) {
+    await inParallel<Motion>(['reduce', 'no-preference'], async motion => {
       const { page, context } = await openPage({ viewport: DESKTOP, motion })
       await gotoApp(page, projectPath, () => page.getByRole('button', { name: 'New run' }).waitFor({ state: 'visible', timeout: 15_000 }))
       await page.getByRole('button', { name: 'New run' }).click()
@@ -610,7 +630,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
       await page.keyboard.press('Escape')
       await popup.waitFor({ state: 'detached', timeout: 5_000 })
       await closePage(context)
-    }
+    })
   })
 
   it('dialog timing: pointer modals fade 150ms in and exit faster; the New run sheet animates its Advanced panel', async t => {
@@ -653,102 +673,105 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
 
   it('⌘K palette and ? help sheet: instant, bounded workspace chip, stable height, focus on the sheet, dark edge', async t => {
     if (!requireEnv(t)) return
-    for (const theme of THEMES) {
-      const { page, context } = await openPage({ viewport: DESKTOP, theme })
+    await allSettledOrThrow([
+      inParallel(THEMES, async theme => {
+        const { page, context } = await openPage({ viewport: DESKTOP, theme })
+        await gotoApp(page, '/settings', () => waitForSettingsTable(page))
+        const popup = await pressPaletteShortcut(page)
+        await popup.waitFor({ state: 'visible' })
+        const firstFrame = await popup.evaluate(el => ({
+          opacity: getComputedStyle(el).opacity,
+          animations: document.getAnimations().filter(a => {
+            const target = (a.effect as KeyframeEffect | null)?.target
+            return target instanceof Element && (target.closest('[data-slot=dialog-content]') === el || target.matches('[data-slot=dialog-backdrop]'))
+          }).length,
+          borderWidth: getComputedStyle(el).borderTopWidth,
+          transition: getComputedStyle(el).transitionDuration,
+        }))
+        assert.equal(firstFrame.opacity, '1', `${theme}: palette fully opaque on its first frame`)
+        assert.equal(firstFrame.animations, 0, `${theme}: palette open runs no transitions`)
+        assert.equal(firstFrame.borderWidth, '1px', `${theme}: palette has a hairline edge`)
+        assert.equal(firstFrame.transition, '0s')
+
+        const input = page.getByRole('combobox', { name: 'Search workspace' })
+        await assert.doesNotReject(input.waitFor({ state: 'visible' }))
+        const geometry = await page.evaluate(() => {
+          const field = document.querySelector<HTMLInputElement>('input[aria-label="Search workspace"]')!
+          const chip = field.parentElement!.querySelector<HTMLElement>('span[title]')!
+          const dialog = field.closest<HTMLElement>('[data-slot=dialog-content]')!
+          return {
+            inputWidth: field.getBoundingClientRect().width,
+            chipEllipsis: chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow === 'ellipsis',
+            chipTitle: chip.title,
+            chipInside: chip.getBoundingClientRect().right <= dialog.getBoundingClientRect().right,
+            dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+          }
+        })
+        assert.ok(geometry.inputWidth >= 300, `${theme}: search input keeps ${geometry.inputWidth}px`)
+        assert.ok(geometry.chipEllipsis, `${theme}: long workspace chip ends with an ellipsis`)
+        assert.equal(geometry.chipTitle, LONG_WORKSPACE)
+        assert.ok(geometry.chipInside)
+        assert.ok(geometry.dialogOverflow <= 0)
+        await assertInViewport(popup, DESKTOP, `${theme}: palette`)
+
+        const settingsRow = popup.getByRole('option', { name: /Model settings/ })
+        const hint = await settingsRow.getByText(/^(Healthy|Degraded|Unconfigured)$/).evaluate(el => getComputedStyle(el).fontFamily)
+        assert.doesNotMatch(hint, /mono/i, 'status hint renders proportional')
+        assert.equal(await settingsRow.getAttribute('title'), 'Model settings')
+
+        const before = (await popup.boundingBox())!.height
+        await input.fill('zz-no-such-command-zz')
+        await popup.getByText(/No matches for/).waitFor({ state: 'visible' })
+        const afterHeight = (await popup.boundingBox())!.height
+        assert.equal(Math.round(afterHeight - before), 0, `${theme}: palette height stable at zero matches`)
+        await input.fill('')
+        await shot(page, tag(DESKTOP, theme, 'palette'))
+
+        // Escape closes instantly; the help sheet opens with focus on the sheet itself.
+        await page.keyboard.press('Escape')
+        await popup.waitFor({ state: 'detached', timeout: 2_000 })
+        await page.locator('body').click({ position: { x: 700, y: 650 } })
+        await page.keyboard.press('?')
+        const sheet = page.locator('[data-slot=dialog-content][aria-label="Keyboard shortcuts"]')
+        await sheet.waitFor({ state: 'visible' })
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Keyboard shortcuts', undefined, { timeout: 2_000 }).catch(() => {})
+        const sheetFocus = await sheet.evaluate(el => ({
+          focused: document.activeElement === el,
+          opacity: getComputedStyle(el).opacity,
+          borderWidth: getComputedStyle(el).borderTopWidth,
+        }))
+        assert.ok(sheetFocus.focused, `${theme}: help sheet container takes initial focus`)
+        assert.equal(sheetFocus.opacity, '1')
+        assert.equal(sheetFocus.borderWidth, '1px')
+        await page.keyboard.press('Tab')
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Close shortcuts')
+        await shot(page, tag(DESKTOP, theme, 'help-sheet'))
+        await page.keyboard.press('Escape')
+        await sheet.waitFor({ state: 'detached', timeout: 2_000 })
+        await closePage(context)
+      }),
+      // Phone: the chip yields to the search field.
+      (async () => {
+      const { page, context } = await openPage({ viewport: PHONE })
       await gotoApp(page, '/settings', () => waitForSettingsTable(page))
-      const popup = await pressPaletteShortcut(page)
-      await popup.waitFor({ state: 'visible' })
-      const firstFrame = await popup.evaluate(el => ({
-        opacity: getComputedStyle(el).opacity,
-        animations: document.getAnimations().filter(a => {
-          const target = (a.effect as KeyframeEffect | null)?.target
-          return target instanceof Element && (target.closest('[data-slot=dialog-content]') === el || target.matches('[data-slot=dialog-backdrop]'))
-        }).length,
-        borderWidth: getComputedStyle(el).borderTopWidth,
-        transition: getComputedStyle(el).transitionDuration,
-      }))
-      assert.equal(firstFrame.opacity, '1', `${theme}: palette fully opaque on its first frame`)
-      assert.equal(firstFrame.animations, 0, `${theme}: palette open runs no transitions`)
-      assert.equal(firstFrame.borderWidth, '1px', `${theme}: palette has a hairline edge`)
-      assert.equal(firstFrame.transition, '0s')
-
-      const input = page.getByRole('combobox', { name: 'Search workspace' })
-      await assert.doesNotReject(input.waitFor({ state: 'visible' }))
-      const geometry = await page.evaluate(() => {
-        const field = document.querySelector<HTMLInputElement>('input[aria-label="Search workspace"]')!
-        const chip = field.parentElement!.querySelector<HTMLElement>('span[title]')!
-        const dialog = field.closest<HTMLElement>('[data-slot=dialog-content]')!
-        return {
-          inputWidth: field.getBoundingClientRect().width,
-          chipEllipsis: chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow === 'ellipsis',
-          chipTitle: chip.title,
-          chipInside: chip.getBoundingClientRect().right <= dialog.getBoundingClientRect().right,
-          dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
-        }
+      await pressPaletteShortcut(page)
+      const phoneInput = page.getByRole('combobox', { name: 'Search workspace' })
+      await phoneInput.waitFor({ state: 'visible' })
+      const phone = await phoneInput.evaluate(el => {
+        const chip = el.parentElement!.querySelector<HTMLElement>('span[title]')!
+        const field = el as HTMLInputElement
+        return { chipDisplay: getComputedStyle(chip).display, placeholderFits: field.scrollWidth <= field.clientWidth + 1 }
       })
-      assert.ok(geometry.inputWidth >= 300, `${theme}: search input keeps ${geometry.inputWidth}px`)
-      assert.ok(geometry.chipEllipsis, `${theme}: long workspace chip ends with an ellipsis`)
-      assert.equal(geometry.chipTitle, LONG_WORKSPACE)
-      assert.ok(geometry.chipInside)
-      assert.ok(geometry.dialogOverflow <= 0)
-      await assertInViewport(popup, DESKTOP, `${theme}: palette`)
-
-      const settingsRow = popup.getByRole('option', { name: /Model settings/ })
-      const hint = await settingsRow.getByText(/^(Healthy|Degraded|Unconfigured)$/).evaluate(el => getComputedStyle(el).fontFamily)
-      assert.doesNotMatch(hint, /mono/i, 'status hint renders proportional')
-      assert.equal(await settingsRow.getAttribute('title'), 'Model settings')
-
-      const before = (await popup.boundingBox())!.height
-      await input.fill('zz-no-such-command-zz')
-      await popup.getByText(/No matches for/).waitFor({ state: 'visible' })
-      const afterHeight = (await popup.boundingBox())!.height
-      assert.equal(Math.round(afterHeight - before), 0, `${theme}: palette height stable at zero matches`)
-      await input.fill('')
-      await shot(page, tag(DESKTOP, theme, 'palette'))
-
-      // Escape closes instantly; the help sheet opens with focus on the sheet itself.
-      await page.keyboard.press('Escape')
-      await popup.waitFor({ state: 'detached', timeout: 2_000 })
-      await page.locator('body').click({ position: { x: 700, y: 650 } })
-      await page.keyboard.press('?')
-      const sheet = page.locator('[data-slot=dialog-content][aria-label="Keyboard shortcuts"]')
-      await sheet.waitFor({ state: 'visible' })
-      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Keyboard shortcuts', undefined, { timeout: 2_000 }).catch(() => {})
-      const sheetFocus = await sheet.evaluate(el => ({
-        focused: document.activeElement === el,
-        opacity: getComputedStyle(el).opacity,
-        borderWidth: getComputedStyle(el).borderTopWidth,
-      }))
-      assert.ok(sheetFocus.focused, `${theme}: help sheet container takes initial focus`)
-      assert.equal(sheetFocus.opacity, '1')
-      assert.equal(sheetFocus.borderWidth, '1px')
-      await page.keyboard.press('Tab')
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Close shortcuts')
-      await shot(page, tag(DESKTOP, theme, 'help-sheet'))
-      await page.keyboard.press('Escape')
-      await sheet.waitFor({ state: 'detached', timeout: 2_000 })
+      assert.equal(phone.chipDisplay, 'none', '390px: workspace chip hidden')
+      await shot(page, tag(PHONE, 'light', 'palette'))
       await closePage(context)
-    }
-
-    // Phone: the chip yields to the search field.
-    const { page, context } = await openPage({ viewport: PHONE })
-    await gotoApp(page, '/settings', () => waitForSettingsTable(page))
-    await pressPaletteShortcut(page)
-    const phoneInput = page.getByRole('combobox', { name: 'Search workspace' })
-    await phoneInput.waitFor({ state: 'visible' })
-    const phone = await phoneInput.evaluate(el => {
-      const chip = el.parentElement!.querySelector<HTMLElement>('span[title]')!
-      const field = el as HTMLInputElement
-      return { chipDisplay: getComputedStyle(chip).display, placeholderFits: field.scrollWidth <= field.clientWidth + 1 }
-    })
-    assert.equal(phone.chipDisplay, 'none', '390px: workspace chip hidden')
-    await shot(page, tag(PHONE, 'light', 'palette'))
-    await closePage(context)
+      })(),
+    ])
   })
 
   it('dropdown menu grows from its trigger with an interpolated scale, closes on Escape and restores focus', async t => {
     if (!requireEnv(t)) return
-    for (const theme of THEMES) {
+    await inParallel(THEMES, async theme => {
       const { page, context } = await openPage({ viewport: DESKTOP, theme })
       await gotoApp(page, projectPath, () => page.getByRole('button', { name: 'Project actions' }).waitFor({ state: 'visible', timeout: 15_000 }))
       const trigger = page.getByRole('button', { name: 'Project actions' })
@@ -784,81 +807,79 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
       await menu.waitFor({ state: 'detached', timeout: 2_000 })
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Project actions')
       await closePage(context)
-    }
+    })
   })
 
   it('settings extreme-stress table: no page overflow, Actions on screen, wrapped header, formatted numbers, no orphan separators', async t => {
     if (!requireEnv(t)) return
-    for (const viewport of [DESKTOP, WIDE, PHONE]) {
-      for (const theme of THEMES) {
-        const label = tag(viewport, theme, 'settings')
-        const { page, context } = await openPage({ viewport, theme })
-        await gotoApp(page, '/settings', () => waitForSettingsTable(page))
-        await assertNoOverflow(page, 'html, main, main > header', label)
-        await assertButtonsUnclipped(page, 'main', label)
-        const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-        assert.ok(pageOverflow <= 0, `${label}: document overflow ${pageOverflow}`)
+    await inParallel(combos([DESKTOP, WIDE, PHONE], THEMES), async ({ viewport, theme }) => {
+      const label = tag(viewport, theme, 'settings')
+      const { page, context } = await openPage({ viewport, theme })
+      await gotoApp(page, '/settings', () => waitForSettingsTable(page))
+      await assertNoOverflow(page, 'html, main, main > header', label)
+      await assertButtonsUnclipped(page, 'main', label)
+      const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      assert.ok(pageOverflow <= 0, `${label}: document overflow ${pageOverflow}`)
 
-        const table = page.getByRole('table', { name: 'Configured model profiles' })
-        const tableText = await table.innerText()
-        assert.match(tableText, /1\.05M ctx/, 'formatK(1_048_576) = 1.05M')
-        assert.match(tableText, /1M ctx/, 'formatK(999_999) = 1M')
-        assert.doesNotMatch(tableText, /1000k/)
-        assert.match(tableText, /\$1,234\.56 in/, 'formatRate groups thousands')
-        assert.match(tableText, /\$0\.0035 cached/, 'sub-dime rate keeps 2 significant digits')
-        await page.getByText('1 recovering · 3 of 3 enabled').waitFor({ state: 'attached' })
+      const table = page.getByRole('table', { name: 'Configured model profiles' })
+      const tableText = await table.innerText()
+      assert.match(tableText, /1\.05M ctx/, 'formatK(1_048_576) = 1.05M')
+      assert.match(tableText, /1M ctx/, 'formatK(999_999) = 1M')
+      assert.doesNotMatch(tableText, /1000k/)
+      assert.match(tableText, /\$1,234\.56 in/, 'formatRate groups thousands')
+      assert.match(tableText, /\$0\.0035 cached/, 'sub-dime rate keeps 2 significant digits')
+      await page.getByText('1 recovering · 3 of 3 enabled').waitFor({ state: 'attached' })
 
-        if (viewport.width >= 1280) {
-          const fit = await table.evaluate(el => {
-            const card = el.parentElement!
-            const actions = [...el.querySelectorAll('tbody tr td:last-child')].map(td => td.getBoundingClientRect())
-            const cardRect = card.getBoundingClientRect()
-            return { tableWidth: el.scrollWidth, cardWidth: card.clientWidth, actionsInside: actions.every(r => r.right <= cardRect.right + 0.5) }
-          })
-          assert.ok(fit.tableWidth <= fit.cardWidth, `${label}: table ${fit.tableWidth}px fits card ${fit.cardWidth}px`)
-          assert.ok(fit.actionsInside, `${label}: Actions column fully visible`)
-          await assertInViewport(page.getByRole('button', { name: 'Add model profile' }), viewport, `${label}: header CTA`)
-        }
-
-        const nameCell = table.getByTitle(LONG_PROFILE_NAME)
-        assert.equal(await nameCell.count(), 1, 'long profile name exposes its full text via title')
-        const lines = await nameCell.evaluate(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
-        assert.ok(lines <= 2, `${label}: profile name clamps to 2 lines (${lines})`)
-
-        // Meta-line separators never start a line (each dot travels with its item).
-        const orphans = await page.evaluate(() => {
-          const out: string[] = []
-          for (const wrapper of document.querySelectorAll<HTMLElement>('[data-slot=profile-meta]')) {
-            const row = wrapper.firstElementChild as HTMLElement
-            const rowLeft = row.getBoundingClientRect().left
-            const items = [...row.children].map(el => el.getBoundingClientRect())
-            items.forEach((r, i) => {
-              const startsLine = !items.some((o, j) => j !== i && Math.abs(o.top - r.top) < 2 && o.left < r.left)
-              if (startsLine && Math.abs(r.left - rowLeft) > 1) out.push(`item ${i} starts a line at ${r.left - rowLeft}px`)
-              if (startsLine && r.left >= wrapper.getBoundingClientRect().left) out.push(`item ${i} shows a leading dot`)
-            })
-          }
-          return out
+      if (viewport.width >= 1280) {
+        const fit = await table.evaluate(el => {
+          const card = el.parentElement!
+          const actions = [...el.querySelectorAll('tbody tr td:last-child')].map(td => td.getBoundingClientRect())
+          const cardRect = card.getBoundingClientRect()
+          return { tableWidth: el.scrollWidth, cardWidth: card.clientWidth, actionsInside: actions.every(r => r.right <= cardRect.right + 0.5) }
         })
-        assert.deepEqual(orphans, [], `${label}: orphan meta-line separators`)
-
-        // Header badge truncates instead of clipping the CTA.
-        const badge = page.locator('main > header [data-slot=badge]')
-        const badgeFit = await badge.evaluate(el => {
-          const header = el.closest('header')!.getBoundingClientRect()
-          const r = el.getBoundingClientRect()
-          return { inside: r.right <= header.right + 0.5, title: el.getAttribute('title') }
-        })
-        assert.ok(badgeFit.inside, `${label}: pool badge stays inside the header`)
-        assert.equal(badgeFit.title, '1 recovering · 3 of 3 enabled')
-        if (viewport === PHONE) {
-          await assertInViewport(page.getByRole('button', { name: 'Add model profile' }), viewport, `${label}: compact CTA`)
-        }
-        await shot(page, label)
-        if (viewport === PHONE) await shot(page, label + '-full', page.locator('main'))
-        await closePage(context)
+        assert.ok(fit.tableWidth <= fit.cardWidth, `${label}: table ${fit.tableWidth}px fits card ${fit.cardWidth}px`)
+        assert.ok(fit.actionsInside, `${label}: Actions column fully visible`)
+        await assertInViewport(page.getByRole('button', { name: 'Add model profile' }), viewport, `${label}: header CTA`)
       }
-    }
+
+      const nameCell = table.getByTitle(LONG_PROFILE_NAME)
+      assert.equal(await nameCell.count(), 1, 'long profile name exposes its full text via title')
+      const lines = await nameCell.evaluate(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
+      assert.ok(lines <= 2, `${label}: profile name clamps to 2 lines (${lines})`)
+
+      // Meta-line separators never start a line (each dot travels with its item).
+      const orphans = await page.evaluate(() => {
+        const out: string[] = []
+        for (const wrapper of document.querySelectorAll<HTMLElement>('[data-slot=profile-meta]')) {
+          const row = wrapper.firstElementChild as HTMLElement
+          const rowLeft = row.getBoundingClientRect().left
+          const items = [...row.children].map(el => el.getBoundingClientRect())
+          items.forEach((r, i) => {
+            const startsLine = !items.some((o, j) => j !== i && Math.abs(o.top - r.top) < 2 && o.left < r.left)
+            if (startsLine && Math.abs(r.left - rowLeft) > 1) out.push(`item ${i} starts a line at ${r.left - rowLeft}px`)
+            if (startsLine && r.left >= wrapper.getBoundingClientRect().left) out.push(`item ${i} shows a leading dot`)
+          })
+        }
+        return out
+      })
+      assert.deepEqual(orphans, [], `${label}: orphan meta-line separators`)
+
+      // Header badge truncates instead of clipping the CTA.
+      const badge = page.locator('main > header [data-slot=badge]')
+      const badgeFit = await badge.evaluate(el => {
+        const header = el.closest('header')!.getBoundingClientRect()
+        const r = el.getBoundingClientRect()
+        return { inside: r.right <= header.right + 0.5, title: el.getAttribute('title') }
+      })
+      assert.ok(badgeFit.inside, `${label}: pool badge stays inside the header`)
+      assert.equal(badgeFit.title, '1 recovering · 3 of 3 enabled')
+      if (viewport === PHONE) {
+        await assertInViewport(page.getByRole('button', { name: 'Add model profile' }), viewport, `${label}: compact CTA`)
+      }
+      await shot(page, label)
+      if (viewport === PHONE) await shot(page, label + '-full', page.locator('main'))
+      await closePage(context)
+    })
   })
 
   it('settings: an unsaved workspace draft and its focus survive loader revalidation; pristine fields follow the server', async t => {
@@ -895,90 +916,88 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
 
   it('ModelProfileSheet: long edit title truncates, no horizontal scroll on focus, CTA above the fold, footer feedback, animated disclosures', async t => {
     if (!requireEnv(t)) return
-    for (const viewport of [DESKTOP, PHONE]) {
-      for (const theme of THEMES) {
-        const label = tag(viewport, theme, 'model-profile-sheet')
-        const { page, context } = await openPage({ viewport, theme })
-        await gotoApp(page, '/settings', () => waitForSettingsTable(page))
-        const row = page.getByRole('row').filter({ has: page.getByTitle(LONG_PROFILE_NAME) })
-        await row.getByRole('button', { name: 'Edit', exact: true }).click()
-        const sheet = page.locator('[data-slot=dialog-content]')
+    await inParallel(combos([DESKTOP, PHONE], THEMES), async ({ viewport, theme }) => {
+      const label = tag(viewport, theme, 'model-profile-sheet')
+      const { page, context } = await openPage({ viewport, theme })
+      await gotoApp(page, '/settings', () => waitForSettingsTable(page))
+      const row = page.getByRole('row').filter({ has: page.getByTitle(LONG_PROFILE_NAME) })
+      await row.getByRole('button', { name: 'Edit', exact: true }).click()
+      const sheet = page.locator('[data-slot=dialog-content]')
+      await sheet.waitFor({ state: 'visible' })
+      await settleTransitions(page)
+
+      const title = sheet.locator('[data-slot=dialog-title]')
+      const titleFit = await title.evaluate(el => ({ truncated: el.scrollWidth > el.clientWidth, title: el.getAttribute('title'), overflow: getComputedStyle(el).textOverflow }))
+      assert.ok(titleFit.truncated && titleFit.overflow === 'ellipsis', `${label}: edit title ends with an ellipsis`)
+      assert.equal(titleFit.title, LONG_PROFILE_NAME)
+      await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] form', label)
+
+      const fields = sheet.locator('input:not([type=hidden]):not([type=checkbox]), select')
+      const count = await fields.count()
+      for (let i = 0; i < count; i += 1) {
+        const field = fields.nth(i)
+        if (!(await field.isVisible())) continue
+        await field.focus()
+        const scrollLeft = await sheet.evaluate(el => Math.max(el.scrollLeft, ...[...el.querySelectorAll('*:not(input):not(textarea):not(select)')].map(c => c.scrollLeft)))
+        assert.equal(scrollLeft, 0, `${label}: focusing field ${i} never scrolls the sheet sideways`)
+      }
+      const close = sheet.getByRole('button', { name: 'Close modal' })
+      const [closeBox, sheetBox] = [await close.boundingBox(), await sheet.boundingBox()]
+      assert.ok(closeBox && sheetBox && closeBox.x + closeBox.width <= sheetBox.x + sheetBox.width + 0.5, `${label}: Close fully visible`)
+      await assertNoOverlappingSiblings(page, '[data-slot=dialog-content]', label)
+      await assertButtonsUnclipped(page, '[data-slot=dialog-content]', label)
+      if (viewport === DESKTOP) await assertInViewport(sheet.getByRole('button', { name: 'Update profile' }), viewport, `${label}: primary CTA`)
+
+      // Contrast inside the sheet (light + dark): subtle text and the unchecked-capable checkbox border.
+      const sheetContrast = await sheet.evaluate(el => {
+        const subtle = [...el.querySelectorAll('.text-fg-subtle')].filter(n => window.__qa.hasOwnText(n) && window.__qa.isRendered(n))
+        const checkbox = el.querySelector('[data-slot=checkbox]')!
+        return {
+          subtleMin: Math.min(...subtle.map(n => window.__qa.textContrast(n))),
+          checkboxBorder: window.__qa.contrastOn(checkbox.parentElement!, getComputedStyle(checkbox).getPropertyValue('--fg-3').trim() || '#000'),
+        }
+      })
+      assert.ok(sheetContrast.subtleMin >= 4.5, `${label}: subtle text ${sheetContrast.subtleMin.toFixed(2)}`)
+      assert.ok(sheetContrast.checkboxBorder >= 3, `${label}: checkbox border ${sheetContrast.checkboxBorder.toFixed(2)}`)
+      await shot(page, label)
+
+      if (viewport === DESKTOP && theme === 'light') {
+        // A failed Test renders its alert in the sticky footer, inside the viewport, wrapped.
+        // The stress fixture's $1,234.56 price is above the form's max; use a valid one so the submit is not blocked natively.
+        await sheet.locator('input[name="inputCostPerMtok"]').fill('1.5')
+        await sheet.locator('input[name="endpoint"]').fill('http://127.0.0.1:9/' + 'unreachable-gateway-path-'.repeat(8))
+        await sheet.getByRole('button', { name: 'Test connection' }).click()
+        const alert = sheet.getByRole('alert')
+        await alert.waitFor({ state: 'visible', timeout: 20_000 })
+        await assertInViewport(alert, viewport, `${label}: Save/Test error`)
+        assert.ok(await alert.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'alert wraps long tokens')
+        await shot(page, label + '-footer-error')
+      }
+      await page.keyboard.press('Escape')
+      await sheet.waitFor({ state: 'detached', timeout: 5_000 })
+
+      if (viewport === DESKTOP) {
+        // Add flow: the "Customize" disclosure is a real animated panel, not display-toggled.
+        await page.getByRole('button', { name: 'Add model profile' }).click()
         await sheet.waitFor({ state: 'visible' })
         await settleTransitions(page)
-
-        const title = sheet.locator('[data-slot=dialog-title]')
-        const titleFit = await title.evaluate(el => ({ truncated: el.scrollWidth > el.clientWidth, title: el.getAttribute('title'), overflow: getComputedStyle(el).textOverflow }))
-        assert.ok(titleFit.truncated && titleFit.overflow === 'ellipsis', `${label}: edit title ends with an ellipsis`)
-        assert.equal(titleFit.title, LONG_PROFILE_NAME)
-        await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] form', label)
-
-        const fields = sheet.locator('input:not([type=hidden]):not([type=checkbox]), select')
-        const count = await fields.count()
-        for (let i = 0; i < count; i += 1) {
-          const field = fields.nth(i)
-          if (!(await field.isVisible())) continue
-          await field.focus()
-          const scrollLeft = await sheet.evaluate(el => Math.max(el.scrollLeft, ...[...el.querySelectorAll('*:not(input):not(textarea):not(select)')].map(c => c.scrollLeft)))
-          assert.equal(scrollLeft, 0, `${label}: focusing field ${i} never scrolls the sheet sideways`)
-        }
-        const close = sheet.getByRole('button', { name: 'Close modal' })
-        const [closeBox, sheetBox] = [await close.boundingBox(), await sheet.boundingBox()]
-        assert.ok(closeBox && sheetBox && closeBox.x + closeBox.width <= sheetBox.x + sheetBox.width + 0.5, `${label}: Close fully visible`)
-        await assertNoOverlappingSiblings(page, '[data-slot=dialog-content]', label)
-        await assertButtonsUnclipped(page, '[data-slot=dialog-content]', label)
-        if (viewport === DESKTOP) await assertInViewport(sheet.getByRole('button', { name: 'Update profile' }), viewport, `${label}: primary CTA`)
-
-        // Contrast inside the sheet (light + dark): subtle text and the unchecked-capable checkbox border.
-        const sheetContrast = await sheet.evaluate(el => {
-          const subtle = [...el.querySelectorAll('.text-fg-subtle')].filter(n => window.__qa.hasOwnText(n) && window.__qa.isRendered(n))
-          const checkbox = el.querySelector('[data-slot=checkbox]')!
-          return {
-            subtleMin: Math.min(...subtle.map(n => window.__qa.textContrast(n))),
-            checkboxBorder: window.__qa.contrastOn(checkbox.parentElement!, getComputedStyle(checkbox).getPropertyValue('--fg-3').trim() || '#000'),
-          }
-        })
-        assert.ok(sheetContrast.subtleMin >= 4.5, `${label}: subtle text ${sheetContrast.subtleMin.toFixed(2)}`)
-        assert.ok(sheetContrast.checkboxBorder >= 3, `${label}: checkbox border ${sheetContrast.checkboxBorder.toFixed(2)}`)
-        await shot(page, label)
-
-        if (viewport === DESKTOP && theme === 'light') {
-          // A failed Test renders its alert in the sticky footer, inside the viewport, wrapped.
-          // The stress fixture's $1,234.56 price is above the form's max; use a valid one so the submit is not blocked natively.
-          await sheet.locator('input[name="inputCostPerMtok"]').fill('1.5')
-          await sheet.locator('input[name="endpoint"]').fill('http://127.0.0.1:9/' + 'unreachable-gateway-path-'.repeat(8))
-          await sheet.getByRole('button', { name: 'Test connection' }).click()
-          const alert = sheet.getByRole('alert')
-          await alert.waitFor({ state: 'visible', timeout: 20_000 })
-          await assertInViewport(alert, viewport, `${label}: Save/Test error`)
-          assert.ok(await alert.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'alert wraps long tokens')
-          await shot(page, label + '-footer-error')
-        }
+        const recommended = sheet.locator('[data-slot=badge]', { hasText: 'Recommended' })
+        const recommendedRatio = await recommended.evaluate(el => window.__qa.textContrast(el.querySelector('[data-slot=badge-label]') ?? el))
+        assert.ok(recommendedRatio >= 4.5, `${label}: Recommended badge AA (${recommendedRatio.toFixed(2)})`)
+        await sheet.getByText('Paste one key; Kovo pre-fills endpoint, model, and limits.', { exact: false }).waitFor({ state: 'visible' })
+        await sheet.getByRole('button', { name: /Customize profile name/ }).click()
+        const panel = sheet.locator('[data-slot=disclosure-content]').first()
+        await panel.waitFor({ state: 'visible' })
+        assert.match(await panel.evaluate(el => getComputedStyle(el).transitionProperty), /height/)
+        await settleTransitions(page)
+        await assertNoOverflow(page, '[data-slot=dialog-content]', label + ' add')
+        await assertInViewport(sheet.getByRole('button', { name: 'Save model' }), viewport, `${label}: Save model CTA`)
+        await shot(page, label + '-add-customize')
         await page.keyboard.press('Escape')
         await sheet.waitFor({ state: 'detached', timeout: 5_000 })
-
-        if (viewport === DESKTOP) {
-          // Add flow: the "Customize" disclosure is a real animated panel, not display-toggled.
-          await page.getByRole('button', { name: 'Add model profile' }).click()
-          await sheet.waitFor({ state: 'visible' })
-          await settleTransitions(page)
-          const recommended = sheet.locator('[data-slot=badge]', { hasText: 'Recommended' })
-          const recommendedRatio = await recommended.evaluate(el => window.__qa.textContrast(el.querySelector('[data-slot=badge-label]') ?? el))
-          assert.ok(recommendedRatio >= 4.5, `${label}: Recommended badge AA (${recommendedRatio.toFixed(2)})`)
-          await sheet.getByText('Paste one key; Kovo pre-fills endpoint, model, and limits.', { exact: false }).waitFor({ state: 'visible' })
-          await sheet.getByRole('button', { name: /Customize profile name/ }).click()
-          const panel = sheet.locator('[data-slot=disclosure-content]').first()
-          await panel.waitFor({ state: 'visible' })
-          assert.match(await panel.evaluate(el => getComputedStyle(el).transitionProperty), /height/)
-          await settleTransitions(page)
-          await assertNoOverflow(page, '[data-slot=dialog-content]', label + ' add')
-          await assertInViewport(sheet.getByRole('button', { name: 'Save model' }), viewport, `${label}: Save model CTA`)
-          await shot(page, label + '-add-customize')
-          await page.keyboard.press('Escape')
-          await sheet.waitFor({ state: 'detached', timeout: 5_000 })
-        }
-        await closePage(context)
       }
-    }
+      await closePage(context)
+    })
   })
 
   /** Below 720px the rail is an off-canvas drawer: open it before reaching rail controls. */
@@ -991,93 +1010,91 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
 
   it('Devices modal: real enter/exit transition, stable geometry while loading, AA warning, shared primary CTA, wrapped errors', async t => {
     if (!requireEnv(t)) return
-    for (const viewport of [DESKTOP, PHONE]) {
-      for (const theme of THEMES) {
-        const label = tag(viewport, theme, 'devices')
-        const { page, context } = await openPage({ viewport, theme })
-        await gotoApp(page, '/settings', () => waitForSettingsTable(page))
-        // Hold the status response so the loading frame can be measured.
-        let release: () => void = () => {}
-        const gate = new Promise<void>(r => { release = r })
-        await page.route('**/_kovo/auth/status', async route => { await gate; await route.continue() })
+    await inParallel(combos([DESKTOP, PHONE], THEMES), async ({ viewport, theme }) => {
+      const label = tag(viewport, theme, 'devices')
+      const { page, context } = await openPage({ viewport, theme })
+      await gotoApp(page, '/settings', () => waitForSettingsTable(page))
+      // Hold the status response so the loading frame can be measured.
+      let release: () => void = () => {}
+      const gate = new Promise<void>(r => { release = r })
+      await page.route('**/_kovo/auth/status', async route => { await gate; await route.continue() })
 
-        await openRailIfDrawer(page)
-        await page.getByRole('button', { name: /Local session/ }).click()
-        const popup = page.locator('[data-slot=dialog-content]')
-        const firstFrame = await page.waitForFunction(() => {
-          const el = document.querySelector<HTMLElement>('[data-slot=dialog-content]')
-          return el ? { opacity: Number(getComputedStyle(el).opacity), top: el.offsetTop, height: el.offsetHeight } : null
-        }, undefined, { polling: 'raf' }).then(h => h.jsonValue())
-        assert.ok(firstFrame, 'dialog mounted')
-        assert.ok(firstFrame.opacity < 1, `${label}: first frame fades in (opacity ${firstFrame.opacity})`)
-        await settleTransitions(page)
-        const loading = await popup.evaluate(el => ({ top: (el as HTMLElement).offsetTop, height: (el as HTMLElement).offsetHeight }))
-        release()
-        await popup.getByText('Active', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
-        await popup.getByText('Loopback-only pairing URL').waitFor({ state: 'visible' })
-        await settleTransitions(page)
-        const loaded = await popup.evaluate(el => ({ top: (el as HTMLElement).offsetTop, height: (el as HTMLElement).offsetHeight }))
-        assert.ok(Math.abs(loaded.top - loading.top) <= 1, `${label}: dialog top stable while status loads (${loading.top} → ${loaded.top})`)
-        assert.ok(Math.abs(loaded.height - loading.height) <= 1, `${label}: dialog height reserved (${loading.height} → ${loaded.height})`)
+      await openRailIfDrawer(page)
+      await page.getByRole('button', { name: /Local session/ }).click()
+      const popup = page.locator('[data-slot=dialog-content]')
+      const firstFrame = await page.waitForFunction(() => {
+        const el = document.querySelector<HTMLElement>('[data-slot=dialog-content]')
+        return el ? { opacity: Number(getComputedStyle(el).opacity), top: el.offsetTop, height: el.offsetHeight } : null
+      }, undefined, { polling: 'raf' }).then(h => h.jsonValue())
+      assert.ok(firstFrame, 'dialog mounted')
+      assert.ok(firstFrame.opacity < 1, `${label}: first frame fades in (opacity ${firstFrame.opacity})`)
+      await settleTransitions(page)
+      const loading = await popup.evaluate(el => ({ top: (el as HTMLElement).offsetTop, height: (el as HTMLElement).offsetHeight }))
+      release()
+      await popup.getByText('Active', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
+      await popup.getByText('Loopback-only pairing URL').waitFor({ state: 'visible' })
+      await settleTransitions(page)
+      const loaded = await popup.evaluate(el => ({ top: (el as HTMLElement).offsetTop, height: (el as HTMLElement).offsetHeight }))
+      assert.ok(Math.abs(loaded.top - loading.top) <= 1, `${label}: dialog top stable while status loads (${loading.top} → ${loaded.top})`)
+      assert.ok(Math.abs(loaded.height - loading.height) <= 1, `${label}: dialog height reserved (${loading.height} → ${loaded.height})`)
 
-        await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] *', label)
-        await assertButtonsUnclipped(page, '[data-slot=dialog-content]', label)
-        await assertNoOverlappingSiblings(page, '[data-slot=dialog-content]', label)
-        const tones = await popup.evaluate(el => {
-          const warn = [...el.querySelectorAll('strong')].find(n => /Loopback-only/.test(n.textContent ?? ''))!
-          const cta = [...el.querySelectorAll('button')].find(n => /Generate pairing link/.test(n.textContent ?? ''))!
-          const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
-          const probe = document.createElement('span')
-          probe.style.color = accent
-          el.append(probe)
-          const accentRgb = getComputedStyle(probe).color
-          probe.remove()
-          const subtle = [...el.querySelectorAll('.text-fg-subtle')].filter(n => window.__qa.hasOwnText(n) && window.__qa.isRendered(n))
-          return {
-            warn: window.__qa.textContrast(warn),
-            ctaBg: getComputedStyle(cta).backgroundColor,
-            accentRgb,
-            ctaLabel: window.__qa.textContrast(cta),
-            subtleMin: Math.min(...subtle.map(n => window.__qa.textContrast(n))),
-          }
-        })
-        assert.ok(tones.warn >= 4.5, `${label}: loopback warning title ${tones.warn.toFixed(2)}`)
-        assert.equal(tones.ctaBg, tones.accentRgb, `${label}: pairing CTA uses the shared accent fill`)
-        assert.ok(tones.ctaLabel >= 4.5, `${label}: CTA label contrast ${tones.ctaLabel.toFixed(2)}`)
-        assert.ok(tones.subtleMin >= 4.5, `${label}: subtle text ${tones.subtleMin.toFixed(2)}`)
-        if (viewport === DESKTOP) await assertInViewport(popup.getByRole('button', { name: 'Generate pairing link' }), viewport, `${label}: pairing CTA`)
-        await shot(page, label)
+      await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] *', label)
+      await assertButtonsUnclipped(page, '[data-slot=dialog-content]', label)
+      await assertNoOverlappingSiblings(page, '[data-slot=dialog-content]', label)
+      const tones = await popup.evaluate(el => {
+        const warn = [...el.querySelectorAll('strong')].find(n => /Loopback-only/.test(n.textContent ?? ''))!
+        const cta = [...el.querySelectorAll('button')].find(n => /Generate pairing link/.test(n.textContent ?? ''))!
+        const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
+        const probe = document.createElement('span')
+        probe.style.color = accent
+        el.append(probe)
+        const accentRgb = getComputedStyle(probe).color
+        probe.remove()
+        const subtle = [...el.querySelectorAll('.text-fg-subtle')].filter(n => window.__qa.hasOwnText(n) && window.__qa.isRendered(n))
+        return {
+          warn: window.__qa.textContrast(warn),
+          ctaBg: getComputedStyle(cta).backgroundColor,
+          accentRgb,
+          ctaLabel: window.__qa.textContrast(cta),
+          subtleMin: Math.min(...subtle.map(n => window.__qa.textContrast(n))),
+        }
+      })
+      assert.ok(tones.warn >= 4.5, `${label}: loopback warning title ${tones.warn.toFixed(2)}`)
+      assert.equal(tones.ctaBg, tones.accentRgb, `${label}: pairing CTA uses the shared accent fill`)
+      assert.ok(tones.ctaLabel >= 4.5, `${label}: CTA label contrast ${tones.ctaLabel.toFixed(2)}`)
+      assert.ok(tones.subtleMin >= 4.5, `${label}: subtle text ${tones.subtleMin.toFixed(2)}`)
+      if (viewport === DESKTOP) await assertInViewport(popup.getByRole('button', { name: 'Generate pairing link' }), viewport, `${label}: pairing CTA`)
+      await shot(page, label)
 
-        // Long server error tokens wrap inside the alert.
-        await page.route('**/_kovo/auth/pairing-link', route => route.fulfill({
-          status: 500,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: 'pairing-link-mint-failed:' + 'z'.repeat(420) }),
-        }))
-        await popup.getByRole('button', { name: 'Generate pairing link' }).click()
-        const alert = popup.getByRole('alert')
-        await alert.waitFor({ state: 'visible' })
-        assert.ok(await alert.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${label}: alert wraps long tokens`)
-        await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] *', label + ' error')
-        await shot(page, label + '-error')
+      // Long server error tokens wrap inside the alert.
+      await page.route('**/_kovo/auth/pairing-link', route => route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'pairing-link-mint-failed:' + 'z'.repeat(420) }),
+      }))
+      await popup.getByRole('button', { name: 'Generate pairing link' }).click()
+      const alert = popup.getByRole('alert')
+      await alert.waitFor({ state: 'visible' })
+      assert.ok(await alert.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${label}: alert wraps long tokens`)
+      await assertNoOverflow(page, '[data-slot=dialog-content], [data-slot=dialog-content] *', label + ' error')
+      await shot(page, label + '-error')
 
-        // Close keeps the popup mounted through its ending style, then unmounts and resets.
-        await watchExit(page)
-        await popup.getByRole('button', { name: 'Close', exact: true }).click()
-        await popup.waitFor({ state: 'detached', timeout: 5_000 })
-        const exit = await readExit(page)
-        assert.ok(exit.sawEnding, `${label}: exit transition runs while still mounted`)
-        assert.ok(exit.removedAfter > 60, `${label}: popup stays mounted through the exit (${exit.removedAfter.toFixed(0)}ms)`)
-        await page.unroute('**/_kovo/auth/pairing-link')
-        await openRailIfDrawer(page)
-        await page.getByRole('button', { name: /Local session/ }).click()
-        await popup.getByText('Active', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
-        assert.equal(await popup.getByRole('alert').count(), 0, 'stale error cleared on reopen')
-        await page.keyboard.press('Escape')
-        await popup.waitFor({ state: 'detached', timeout: 5_000 })
-        await closePage(context)
-      }
-    }
+      // Close keeps the popup mounted through its ending style, then unmounts and resets.
+      await watchExit(page)
+      await popup.getByRole('button', { name: 'Close', exact: true }).click()
+      await popup.waitFor({ state: 'detached', timeout: 5_000 })
+      const exit = await readExit(page)
+      assert.ok(exit.sawEnding, `${label}: exit transition runs while still mounted`)
+      assert.ok(exit.removedAfter > 60, `${label}: popup stays mounted through the exit (${exit.removedAfter.toFixed(0)}ms)`)
+      await page.unroute('**/_kovo/auth/pairing-link')
+      await openRailIfDrawer(page)
+      await page.getByRole('button', { name: /Local session/ }).click()
+      await popup.getByText('Active', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
+      assert.equal(await popup.getByRole('alert').count(), 0, 'stale error cleared on reopen')
+      await page.keyboard.press('Escape')
+      await popup.waitFor({ state: 'detached', timeout: 5_000 })
+      await closePage(context)
+    })
   })
 
   it('touch (coarse pointer, 390×844): 16px fields, 44px hit areas on buttons/closes/checkboxes, 40px rail items', async t => {
@@ -1180,7 +1197,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
 
   it('shell: styled in-shell 404 (HTTP 404) and friendly recoverable route errors with collapsed technical details', async t => {
     if (!requireEnv(t)) return
-    for (const theme of THEMES) {
+    await inParallel(THEMES, async theme => {
       const { page, context } = await openPage({ viewport: DESKTOP, theme })
       const res = await page.goto(`${kovo!.origin}/does-not-exist`, { waitUntil: 'domcontentloaded' })
       assert.equal(res?.status(), 404, 'unknown route answers HTTP 404')
@@ -1234,7 +1251,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
       await page.locator('details summary').click()
       await shot(page, tag(DESKTOP, theme, 'route-error'))
       await closePage(context)
-    }
+    })
   })
 
   it('shell: theme switch flips in one frame, rail meta line protects counts, Devices row nudge animates translate', async t => {

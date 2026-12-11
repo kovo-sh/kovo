@@ -62,7 +62,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JOB_PROFILES, leaseTtlMs, loadPoolConfig, probePool, selectNode } from './pool-scheduler.mjs'
 import { leaseLocalGate } from './lib/merge-gate-local-lease.mts'
 import { transactPlacement, withContainerReservations } from './lib/pool-leases.mjs'
-import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, releaseClaims, verifyPremergeReview } from './lib/merge-train-queue.mjs'
+import { applyBatchResults, claimableCount, dequeueReadyBatch, describeRedLock, markLanded, releaseClaims, verifyPremergeReview }
+  from './lib/merge-train-queue.mjs'
 import { runSpeculativeBatches } from './lib/merge-train-speculative.mts'
 import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './lib/gate-tree-cache.mts'
@@ -78,7 +79,7 @@ import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balan
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
 import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
 import { createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync } from './lib/merge-batch-publish.mts'
-import { markLanded } from './lib/merge-train-queue.mjs'
+import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward, runPostLandingHooks }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -774,11 +775,9 @@ export function parseArgs(argv) {
   return o
 }
 
-/**
- * Rolling-train consumer: atomically claim every ready queue ticket, run ONE batch pinned to the claimed SHAs,
- * settle each claim from its verdict, and speculatively gate the next claimable batch on this batch's tip while
- * it gates (scripts/lib/merge-train-speculative.mts). A crash before verdicts returns the claims to the queue.
- */
+/** Rolling-train consumer: claim every ready ticket, run ONE batch pinned to the claimed SHAs, settle each claim from its
+ * verdict, and speculatively gate the next batch on this batch's tip (lib/merge-train-speculative.mts). A crash before
+ * verdicts returns unlanded claims to the queue (lib/merge-train-settle.mts). */
 export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const repo = resolve(o.repo || git(process.cwd(), ['rev-parse', '--show-toplevel']).out)
   const base = o.base || 'main'
@@ -786,11 +785,11 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const gate = deps.gate || makeDefaultGate({ repo, base, remoteGate: o.remoteGate || 'auto', stateDir, dryRun: !!o.dryRun },
     { shardedGate: runShardedRemoteGate })
   const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
-  const queue = { applyBatchResults, claimableCount, dequeueReadyBatch, releaseClaims }
-  // Each pass settles its tickets `landed` the moment their landing is pushed (cycle-end settlement is then a no-op).
-  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, onLanded: ({ branches, sha }) => {
-    for (const b of branches) markLanded(b, po.pins[b], { file: queueOpts.file, landedSha: sha })
-  } })
+  // A pushed landing is final: early settle errors are deferred; release-on-throw settles contained claims landed.
+  const settle = { markLanded, log: (l) => process.stderr.write(`${l}\n`), ...deps.settle }
+  const queue = { applyBatchResults, claimableCount, dequeueReadyBatch, releaseClaims: landedAwareRelease({ ...settle,
+    releaseClaims, isAncestor: (a, b) => isAncestor(repo, a, b), baseRef: base }) }
+  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })
   const io = { runMergeBatch: settleEarly, gate, buildTip, revParse, treeOf, queue, redLockPath: join(stateDir, 'main-red.lock'),
     ...deps.speculative }
   // Adaptive batch ceiling = SOLO_ROUNDS_BUDGET x the solo fan-out slots a red batch splits across (merge-train-batch-size.mts).

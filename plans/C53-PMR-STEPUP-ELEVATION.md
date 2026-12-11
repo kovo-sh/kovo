@@ -47,8 +47,14 @@ invariant 6 instead of `unknown_effect`: `after_readback_not_ok` (pending second
 
 ## Follow-ups (out of this lease)
 
-- Host attestation of the probe-minted session: `credentialFingerprintOf` is per persona. A real run's after readback
-  therefore carries either no principal (anonymous jar) or the persona's pre-existing credential. Either way, invariant
-  6 fails closed. Real-run confirmation needs the host to attest the credential that the probe's response minted,
-  together with the principal that credential resolves to.
+- Host attestation of the probe-minted session (post-merge review `pmr-da5088bd3bea`, P0 R1): `credentialFingerprintOf`
+  is per persona, so a host-shaped login-stage round could never confirm. The enrolled principal's after readback
+  always repeats its enrollment credential. `shapeStepUp` now refuses `effect: 'session_elevation'` with
+  `missing_protocol_state_custody` before any kernel dispatch (`tests/sys-contract-canary.test.ts` Check 20). The
+  kernel arm stays reviewed and pinned, but no host caller can produce its input. Re-enabling it needs a new
+  framework-agnostic host primitive, tracked as a systemic ticket (second fix-forward on this feature). The primitive
+  must attest the credential that the probe's response minted (broker wire-credential digest of the session-jar
+  material only, with no persona-vault contribution), together with the principal that credential resolves to.
+  A full-wire digest is unsound: a persona-sent after readback still carries the vault session, so it looks new
+  whenever the jar adds any cookie.
 - `oracle-spec-registry.ts` step-up hints do not yet name the `enrollmentWitness` / `wrongFactorReadback` roles.
