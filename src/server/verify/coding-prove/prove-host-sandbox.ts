@@ -63,6 +63,8 @@ export function openRoundSandbox(
   notes: Map<string, ProveScriptNote>,
   exchanges: RecordedRoundExchange[],
   io: ExploreRoundIo,
+  /** The proof call's upstream cancellation (`null`: none): it aborts the round's in-flight sends with the round. */
+  cancel: AbortSignal | null,
 ): {
   readonly state: RoundState
   readonly roundAbort: AbortController
@@ -84,7 +86,7 @@ export function openRoundSandbox(
     deferred: [],
     oobMints: [],
     seq: 0,
-    signal: roundAbort.signal,
+    signal: cancel ? AbortSignal.any([roundAbort.signal, cancel]) : roundAbort.signal,
     clock: new ProveRoundClock(),
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),

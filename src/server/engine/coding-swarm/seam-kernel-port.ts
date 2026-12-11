@@ -84,7 +84,7 @@ import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold, V9WsQuiesce } from '../live-egress.ts'
 import { brokerSessionHandle } from '../live-wire-body.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
-import { assertNever } from './seam-contracts.ts'
+import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-contracts.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
 
 /**
@@ -147,6 +147,8 @@ export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
   /** Read-only live view of the bridge's counters (`kernel.*`, `llm.*`, `broker.*`, `coverage.*`) mid-run. */
   liveCounters(): SeamLiveCounters
+  /** Bridge close: refuse new proofs, then await every in-flight proof's settlement (no confirm lands after the report). */
+  drainProofs(): Promise<void>
 }
 
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
@@ -445,7 +447,10 @@ type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly findingId: string }
   | {
       readonly kind: 'refused'
-      readonly reasonCode: 'host_receipt_sink_unbound' | 'host_receipt_target_unrecorded'
+      readonly reasonCode:
+        | 'host_receipt_sink_unbound'
+        | 'host_receipt_target_unrecorded'
+        | 'finding_sink_persist_failed'
       readonly hint: string
     }
 
@@ -468,6 +473,11 @@ export function createSeamKernelPort(
       : { send: rounds.send, evidence: { kind: 'unbound', reason: 'seam_fact_log_absent' } }
   // The port's one bound confirmation kernel (prove-host rounds and single-hop `prove` settle on it).
   const kernel = createProveHostKernel()
+  // The run's upstream cancellation (the engine config's horizon signal): it aborts every running proof round.
+  const runSignal = horizonEngineBounds(resolveRunTimeHorizon(st.seam), st.seam).signal ?? null
+  // In-flight real proofs (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these.
+  const inFlight = new Set<Promise<ProofScriptOutcome>>()
+  let draining = false
   const proveHost = createCodingProveHost({
     runId: st.runId,
     targetOrigin: allowedOrigins[0]!,
@@ -521,31 +531,59 @@ export function createSeamKernelPort(
       })
       return result
     },
+    async drainProofs() {
+      draining = true
+      if (inFlight.size > 0) st.bump('kernel.proof_drain_awaited', inFlight.size)
+      await Promise.allSettled([...inFlight])
+    },
     async runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
       // Static dry run: no round, no verdict event, no coverage tap.
       if (input.dryRun === true) return proveHost.runProofScript(input, { dryRun: true })
-      st.bump('kernel.prove_calls')
-      const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input)
-      const settled =
-        outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
-          ? settleUnroutableOracle(input, outcome)
-          : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-      reportSeamVerdict(st, 'two_round', 'agent_prove', {
-        confirmed: settled.confirmed,
-        oracle: input.oracle,
-        reasonCode: settled.reasonCode ?? null,
-        failedStage: settled.failedStage ?? 'kernel_prove',
-        findingId: settled.receiptId ?? null,
-      })
-      // The host settles directly (bypassing `prove`), so only the final script verdict is counted here.
-      st.bump(
-        settled.confirmed
-          ? 'kernel.confirmed'
-          : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
-      )
-      onOutcome?.(settled, probeExchangeId)
-      return settled
+      if (draining) {
+        st.bump('kernel.proof_refused_after_close')
+        const hint = 'The run bridge is closing; no new proof round may start.'
+        return {
+          confirmed: false,
+          oracle: input.oracle,
+          round: 1,
+          failedStage: 'seam_closed',
+          reasonCode: 'seam_closed',
+          hint,
+        }
+      }
+      const proof = runTrackedProof(input)
+      inFlight.add(proof)
+      try {
+        return await proof
+      } finally {
+        inFlight.delete(proof)
+      }
     },
+  }
+
+  /** One real 2-round proof: host rounds (aborted by the run's cancellation), FindingSink settlement, verdict + coverage taps. */
+  async function runTrackedProof(input: ProofScriptInput): Promise<ProofScriptOutcome> {
+    st.bump('kernel.prove_calls')
+    const { outcome, probeExchangeId } = await proveHost.runProofScriptDecisive(input, runSignal)
+    const settled =
+      outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+        ? settleUnroutableOracle(input, outcome)
+        : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+    reportSeamVerdict(st, 'two_round', 'agent_prove', {
+      confirmed: settled.confirmed,
+      oracle: input.oracle,
+      reasonCode: settled.reasonCode ?? null,
+      failedStage: settled.failedStage ?? 'kernel_prove',
+      findingId: settled.receiptId ?? null,
+    })
+    // The host settles directly (bypassing `prove`), so only the final script verdict is counted here.
+    st.bump(
+      settled.confirmed
+        ? 'kernel.confirmed'
+        : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
+    )
+    onOutcome?.(settled, probeExchangeId)
+    return settled
   }
 
   /**
@@ -594,13 +632,37 @@ export function createSeamKernelPort(
       const hint = `No run FindingSink can persist ${receipt.oracle}.`
       return { kind: 'refused', reasonCode: 'host_receipt_sink_unbound', hint }
     }
-    const ref = persist(receipt)
+    let ref: ReturnType<typeof persist>
+    try {
+      ref = persist(receipt)
+    } catch (err) {
+      return persistFailed(receipt, err)
+    }
     if (ref) return { kind: 'persisted', findingId: ref.findingId }
     return {
       kind: 'refused',
       reasonCode: 'host_receipt_target_unrecorded',
       hint: 'The confirmation cited no exchange recorded in the run fact log.',
     }
+  }
+
+  /** A FindingSink write threw (the sink rolled the confirm back): a durable event + a downgrade, never a confirm. */
+  function persistFailed(receipt: HostConfirmedProofReceipt, err: unknown): HostReceiptPersistence {
+    const error = err instanceof Error ? err.message : String(err)
+    st.bump('finding.persist_failed')
+    const detail = { oracle: receipt.oracle, settlement: receipt.settlement, error }
+    try {
+      st.seam.storage.event(
+        st.runId,
+        'finding.persist_failed',
+        'Confirmed finding not persisted',
+        detail,
+      )
+    } catch {
+      st.bump('finding.persist_failed_event_unwritten') // the store itself is down: the counter still reports it
+    }
+    const hint = `The run FindingSink failed to persist ${receipt.oracle}: ${error}`
+    return { kind: 'refused', reasonCode: 'finding_sink_persist_failed', hint }
   }
 
   /**

@@ -54,6 +54,14 @@ export function isProveTimeoutError(err: unknown): boolean {
   return false
 }
 
+/** The run's upstream cancellation (run abort / horizon signal) ended the round's script phase before it finished. */
+export class ProveRoundCancelledError extends Error {
+  constructor(round: 1 | 2) {
+    super(`Verification script round ${round} cancelled: the run was aborted`)
+    this.name = 'ProveRoundCancelledError'
+  }
+}
+
 type Counter = ((name: string, delta?: number) => void) | undefined
 
 /** Resolves `true` when `p` settles (fulfilled or rejected) within `ms`, else `false`. */
@@ -93,9 +101,12 @@ export async function runRoundScriptWithTimeout(opts: {
   readonly scope: Pick<VmRejectionScope, 'drain'>
   readonly abort: AbortController
   readonly driven: DrivenRealm
+  /** Upstream cancellation ending the script phase like a timeout (`null`: the round has none, e.g. explore). */
+  readonly cancel: AbortSignal | null
   readonly onCounter: Counter
 }): Promise<void> {
   const { realm, clock } = opts.driven
+  let onCancel = noop
   // Armed BEFORE the script starts: a hop the script's synchronous part issues may already queue for a lease.
   const timeout = new Promise<never>((_resolve, reject) => {
     clock.arm(opts.timeoutMs, cause => {
@@ -106,24 +117,30 @@ export async function runRoundScriptWithTimeout(opts: {
         ),
       )
     })
+    onCancel = () => reject(new ProveRoundCancelledError(opts.round))
+    opts.cancel?.addEventListener('abort', onCancel, { once: true })
   })
   // Observed by the race below; a synchronous `start` throw ends the clock before it can ever reject.
   timeout.catch(noop)
   try {
+    if (opts.cancel?.aborted) throw new ProveRoundCancelledError(opts.round)
     const run = settleFromRealm(realm, opts.start()).then(() => opts.scope.drain())
     await Promise.race([run, timeout])
   } catch (err) {
     clock.end()
-    if (isProveTimeoutError(err)) {
+    const cancelled = err instanceof ProveRoundCancelledError
+    if (cancelled || isProveTimeoutError(err)) {
       opts.abort.abort(err)
-      opts.onCounter?.('coding_prove.timeout_aborted_inflight')
+      const kind = cancelled ? 'cancel' : 'timeout'
+      opts.onCounter?.(`coding_prove.${kind}_aborted_inflight`)
       if (!(await settlesWithin(opts.scope.drain(), opts.timeoutMs))) {
-        opts.onCounter?.('coding_prove.timeout_drain_grace_exceeded')
+        opts.onCounter?.(`coding_prove.${kind}_drain_grace_exceeded`)
       }
     }
     throw err
   } finally {
     clock.end()
+    opts.cancel?.removeEventListener('abort', onCancel)
   }
 }
 

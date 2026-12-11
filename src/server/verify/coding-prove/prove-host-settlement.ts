@@ -41,8 +41,8 @@ import {
   taintedCanaryReuseNote,
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
-  victimObjectBindingNote,
 } from './prove-tenant-choreography.ts'
+import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   withTenantPersonaHint,

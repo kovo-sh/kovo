@@ -378,6 +378,8 @@ export function buildCodingSwarmRuntimeFromSeam(
   checkpoint.start()
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
+      // In-flight proofs settle (FindingSink confirm, verdict + coverage taps) BEFORE the final snapshot / report.
+      await runtime.kernel.drainProofs()
       checkpoint.dispose() // the terminal event reports the final counters; no timer outlives the bridge
       // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
       try {

@@ -102,6 +102,7 @@ function harness(reply: (call: WsCall) => BrokerWebsocketResult) {
     new Map(),
     [],
     PROOF_ROUND_IO,
+    null,
   )
   const mint = roundMintApi(core, state, new Set(), undefined)
   return { core, state, mint, wsCalls, httpCalls, counters }

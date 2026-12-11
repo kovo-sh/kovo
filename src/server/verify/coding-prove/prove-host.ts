@@ -18,6 +18,7 @@ import {
   isProveTimeoutError,
   runDeferredCleanups,
   runHostSettlementPhase,
+  ProveRoundCancelledError,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
 import {
@@ -169,6 +170,7 @@ export class CodingProveHost {
     notes: Map<string, ProveScriptNote>,
     exchanges: RecordedRoundExchange[],
     roundOut: ProveRoundOut,
+    cancel: AbortSignal | null,
   ): Promise<RoundExecutionResult> {
     const sandbox = openRoundSandbox(
       this.core,
@@ -179,6 +181,7 @@ export class CodingProveHost {
       notes,
       exchanges,
       PROOF_ROUND_IO,
+      cancel,
     )
     const { state, roundAbort, vmContext, scope } = sandbox
     roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
@@ -186,6 +189,7 @@ export class CodingProveHost {
       const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
         roundAbort,
         timeoutMs,
+        cancel,
       })
       // Halt the script before settling: any straggling continuation now parks, while host settlement
       // (anonymous controls, settlement replays) runs under its own phase signal.
@@ -225,9 +229,13 @@ export class CodingProveHost {
     state: RoundState,
     vmContext: Context,
     scope: VmRejectionScope,
-    opts: { readonly roundAbort: AbortController; readonly timeoutMs: number },
+    opts: {
+      readonly roundAbort: AbortController
+      readonly timeoutMs: number
+      readonly cancel: AbortSignal | null
+    },
   ): Promise<RoundExecutionResult | null> {
-    const { roundAbort, timeoutMs } = opts
+    const { roundAbort, timeoutMs, cancel } = opts
     const filename = `kovo-prove-r${round}.js`
     try {
       const { script } = compileProveScript(input.script, filename, false)
@@ -238,6 +246,7 @@ export class CodingProveHost {
         scope,
         abort: roundAbort,
         driven: { realm: vmContext, clock: state.clock },
+        cancel,
         onCounter: this.core.onCounter,
       })
       const floating = scope.unhandled()
@@ -254,6 +263,18 @@ export class CodingProveHost {
     } catch (err) {
       const pathTemplate = inferPathTemplate(input, state.exchanges)
       const msg = `${err instanceof Error ? err.message : String(err)}${lineSuffixOf(err, filename)}`
+      if (err instanceof ProveRoundCancelledError) {
+        // The run's upstream cancellation aborted mid-round: never a verdict, never a script-quality signal.
+        const code = 'run_aborted'
+        return {
+          confirmed: false,
+          pathTemplate,
+          failedStage: code,
+          reasonCode: code,
+          errorClass: 'script_error',
+          hint: msg,
+        }
+      }
       if (isProveTimeoutError(err)) {
         return {
           confirmed: false,
@@ -400,6 +421,7 @@ export class CodingProveHost {
           notes,
           exchanges,
           io,
+          null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
         )
         session = state.session
         return {
@@ -469,15 +491,18 @@ export class CodingProveHost {
   /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */
   async runProofScriptDecisive(
     rawInput: ProofScriptInput,
+    /** The caller's upstream run cancellation; `null`: the round timeout is the only bound. */
+    cancel: AbortSignal | null = null,
   ): Promise<{ readonly outcome: ProofScriptOutcome; readonly probeExchangeId: string | null }> {
     const decisive: { probe: string | null } = { probe: null }
-    const outcome = await this.settleProofScript(rawInput, decisive)
+    const outcome = await this.settleProofScript(rawInput, decisive, cancel)
     return { outcome, probeExchangeId: decisive.probe }
   }
 
   private async settleProofScript(
     rawInput: ProofScriptInput,
     decisive: { probe: string | null },
+    cancel: AbortSignal | null,
   ): Promise<ProofScriptOutcome> {
     this.core.onCounter?.('coding_prove.calls')
     const preflight = this.preflightProofScript(rawInput, false)
@@ -512,12 +537,30 @@ export class CodingProveHost {
       })
     }
     const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-    const r1 = await this.runIsolatedRound(1, input, usedPlaintexts, timeoutMs, notes1, ex1, out1)
+    const r1 = await this.runIsolatedRound(
+      1,
+      input,
+      usedPlaintexts,
+      timeoutMs,
+      notes1,
+      ex1,
+      out1,
+      cancel,
+    )
     const round1 = roundRecordOf(ex1, out1)
     if (!r1.confirmed) return rejected(r1, notes1, { round: 1, round1 })
 
     const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-    const r2 = await this.runIsolatedRound(2, input, usedPlaintexts, timeoutMs, notes2, ex2, out2)
+    const r2 = await this.runIsolatedRound(
+      2,
+      input,
+      usedPlaintexts,
+      timeoutMs,
+      notes2,
+      ex2,
+      out2,
+      cancel,
+    )
     if (!r2.confirmed) {
       return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
     }

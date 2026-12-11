@@ -62,7 +62,7 @@ export abstract class StoreSessionCore {
     this.directory = config.directory
     // Preserve write ordering: never open a transaction while exchange writes are pending.
     this.dbContext = new DbContext(this.client, {
-      beforeOuterBegin: () => this.flushNow(),
+      beforeOuterBegin: () => this.flushPendingWrites(),
       busyDeadlineMs: config.busyDeadlineMs,
     })
     this.runEvents = new RunEventSink({
@@ -309,6 +309,15 @@ export abstract class StoreSessionCore {
     } finally {
       this._flushing = false
     }
+  }
+
+  /**
+   * Ordering flush before a transaction BEGIN or a direct client read. An empty queue is a no-op: a stale
+   * background-flush error stays parked for the next explicit `flushNow()` (teardown / report authoring) instead of
+   * failing an unrelated transaction or read that never touched the exchange queue.
+   */
+  flushPendingWrites(): void {
+    if (this.pendingExchanges.length > 0) this.flushNow()
   }
 
   /** Queue one fully-redacted exchange row, flushing synchronously at the bounded size boundary. */

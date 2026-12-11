@@ -39,6 +39,7 @@ import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './en
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
+import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
 import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
@@ -541,9 +542,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const { ordered, allOpenFallback } = circuitRouter.orderCandidates(routable, oneShotPlanner ? undefined : { sessionId: sessionKey })
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
-    // a multi-profile pool walks its routed hops once (exhausting them throws the typed failure the engine isolates).
+    // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before
+    // exhausting them throws the typed failure the engine isolates.
     const single = activePool.length === 1
     const plan = [...ordered]
+    const tried = new Set<string>()
     const failureSummaries: string[] = []
     const overflowWindows: number[] = []
     const exhaustion = new PoolExhaustionFailure<CandidateAttemptOutcome>()
@@ -571,6 +574,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         if (i >= plan.length) break
       }
       const candidate = plan[i]!
+      tried.add(candidate.id)
       const attempt: InFlightAttempt = {
         controller: new AbortController(), startedAtMs: Date.now(), preemptible: !oneShotPlanner,
         failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false,
@@ -659,6 +663,14 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       if (single) {
         const waitedMs = await waitSingleProfileRetry(deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1)
         tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
+      } else if (!nextCandidate && (transient || outcome.hard === true)) {
+        // Routed hops exhausted while untried siblings cool: wait for the soonest recovery and re-route to it.
+        const wait = await awaitCoolingSibling({ ...deps, req, circuit: circuitRouter, hardFailed, pool: activePool, tried })
+        if (wait) {
+          tally.bump(LLM_COUNTERS.retryWaitMs, wait.waitedMs)
+          if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
+          plan.push(...wait.next)
+        }
       }
       if (nextCandidate) {
         try {
@@ -673,7 +685,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         } catch { /* ignore */ }
       }
     }
-    const across = `${ordered.length} profile(s)${single ? ` in ${plan.length} attempt(s)` : ''}`
+    const across = `${tried.size} profile(s)${single ? ` in ${plan.length} attempt(s)` : ''}`
     const failure = `v9 turn ${req.turn} (${req.asset.assetId}) failed across ${across}: ${failureSummaries.join(' | ')}`
     // Every candidate rejected the prompt size: a typed `context_overflow` lets the worker's ContextCompactor fold and
     // re-send this turn (one-shot planners keep the generic failure; they carry no foldable history).

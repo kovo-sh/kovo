@@ -131,7 +131,17 @@ export interface ArenaFairnessReport {
   readonly counters: Readonly<Record<string, number>>
 }
 
-/** Placeholder result for a failed/skipped cell: zero findings, measured spend preserved, flagged `cellFailed`. */
+/** Distinct persisted confirmed findings of a cell's run (`persistedCellConfirmations`, the one scoring basis). */
+export type PersistedCellConfirmations = Pick<
+  KovoEngineResult,
+  'confirmedCount' | 'nonAuthzConfirmedCount' | 'confirmedByOracle'
+> & { readonly confirmationBasis: 'persisted_findings' }
+
+/**
+ * Placeholder result for a failed/skipped cell, flagged `cellFailed` with measured spend preserved. A cell whose run
+ * already persisted confirmed findings before it failed (`root_failed`, a thrown engine) keeps them: a crash never
+ * erases a finding to 0 (on a twin cell they still count as TWIN_FP). Zero findings only when nothing was measured.
+ */
 export function failedCellResult(
   step: {
     readonly engineId: string
@@ -141,6 +151,7 @@ export function failedCellResult(
   },
   elapsedSec: number,
   spendUsd = 0,
+  persisted: PersistedCellConfirmations | null = null,
 ): ArenaCellOutcome {
   return {
     engineId: step.engineId,
@@ -156,6 +167,7 @@ export function failedCellResult(
     elapsedSec,
     stopReason: CELL_FAILED_STOP_REASON,
     budgetUsd: step.budgetUsd,
+    ...persisted,
     cellFailed: true,
   }
 }

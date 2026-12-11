@@ -506,6 +506,7 @@ export async function runExploreRound(
       scope: round.scope,
       abort: round.roundAbort,
       driven: { realm: round.vmContext, clock: round.clock },
+      cancel: null,
       onCounter,
     })
     const floating = round.scope.unhandled()
