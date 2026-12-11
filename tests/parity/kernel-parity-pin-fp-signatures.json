@@ -876,6 +876,10 @@
     "v10-tenancy-canary-opus-bypass-r3-delete-empty-list-session-lapse-fp"
   ],
   "tenancy_canary/victim_object_binding_missing": [
+    "c54-tenancy-location-id-client-slug-echo-fp",
+    "c54-tenancy-location-id-prior-sighting-fp",
+    "c54-tenancy-location-id-self-labeled-feed-fp",
+    "c54-tenancy-location-id-static-alias-route-fp",
     "r3-05-tenancy-created-id-bearer-key-fp",
     "r3-05-tenancy-created-id-foreign-parent-id-fp",
     "r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp",
@@ -1189,6 +1193,7 @@
     "w2d-exec-verify-origin-neon-fp"
   ],
   "tenancy_canary/mutation_canary_not_in_bound_object": [
+    "c54-tenancy-location-id-write-feed-foreign-mutation-fp",
     "bh43-tenancy-write-child-create-subtree-canary-fp",
     "bh43-r305-tenancy-write-child-id-collision-fp"
   ],

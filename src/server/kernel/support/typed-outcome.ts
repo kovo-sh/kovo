@@ -315,6 +315,59 @@ export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
     (origin.protocol === 'http:' || origin.protocol === 'https:') && target.origin === origin.origin
   )
 }
+/** A created-object `Location` resolved against the effective request URI (see {@link exchangeNamesCreatedLocation}). */
+export interface CreatedLocation {
+  /** Effective request URI (`origin` + `pathAndQuery`) the `Location` was resolved against. */
+  readonly request: URL
+  /** Resolved `Location` target; always on the request's own http(s) origin. */
+  readonly target: URL
+}
+
+/**
+ * Created-object `Location` of a write: a `201 Created` that folds `ok` (envelope-refined), or a `302` / `303` redirect,
+ * carrying exactly ONE non-empty `Location` header (no commas, whitespace, control characters or backslashes) that is
+ * not a login/SSO sink and resolves (RFC 3986, against the effective request URI — never the bare origin) onto the
+ * exchange's own http(s) origin. Any other status, a missing / duplicated / multi-valued / unparseable `Location`, or
+ * a cross-origin target -> `null`. Names a target only: never proves the object is new, server-minted, or persisted.
+ */
+export function exchangeNamesCreatedLocation(ex: OutcomeExchange): CreatedLocation | null {
+  const o = foldOutcome(ex)
+  if (
+    o.status === 201
+      ? o.kind !== 'ok'
+      : o.kind !== 'redirect' || (o.status !== 302 && o.status !== 303)
+  )
+    return null
+  const named = Object.entries(ex.responseHeaders ?? {}).filter(
+    ([k]) => k.trim().toLowerCase() === 'location',
+  )
+  const raw = named.length === 1 ? named[0]![1] : null
+  const location = typeof raw === 'string' ? raw.trim() : ''
+  // `Location` is a single URI-reference: a comma means a folded / duplicated header list; inner whitespace, control
+  // characters and backslashes are silently dropped / rewritten by the URL parser, so they never name a target.
+  if (!location || /[,\s\\\u0000-\u001f\u007f]/.test(location)) return null
+  // Same auth-sink classifier as a redirect's `Location`, applied to every status (a `201` naming a login page too).
+  if (classifyRedirect(303, { location }, null) === 'auth_sink') return null
+  if (
+    typeof ex.origin !== 'string' ||
+    typeof ex.pathAndQuery !== 'string' ||
+    !ex.pathAndQuery.startsWith('/')
+  )
+    return null
+  let origin: URL, request: URL, target: URL
+  try {
+    origin = new URL(ex.origin.trim())
+    request = new URL(ex.pathAndQuery, origin)
+    target = new URL(location, request)
+  } catch {
+    return null
+  }
+  return (origin.protocol === 'http:' || origin.protocol === 'https:') &&
+    request.origin === origin.origin &&
+    target.origin === origin.origin
+    ? { request, target }
+    : null
+}
 /** Any client-side rejection (the whole `4xx` band, typed or not). */
 export const outcomeIsClientRejection = (o: TypedOutcome): boolean =>
   o.kind === 'unauthenticated' ||

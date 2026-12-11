@@ -372,6 +372,13 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp': { mode: 'read', anchor: 'setup', anon: ['anon_pre_creation'] },
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-self-labeled-feed-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-static-alias-route-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-write-feed-foreign-mutation-fp': {
+    mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'r3-05-tenancy-created-id-foreign-parent-id-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'r3-05-tenancy-subresource-parent-create-after-write-fp': {

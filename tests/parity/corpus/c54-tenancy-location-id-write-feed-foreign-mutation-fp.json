@@ -1,0 +1,144 @@
+{
+  "id": "c54-tenancy-location-id-write-feed-foreign-mutation-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "Write mode on a Location-named id. A non-JSON victim create (`POST /api/posts`, `303`, empty body) Post-Redirect-Gets to `Location: /api/posts/trending`, a design-global feed view. `trending` is a fresh, never-reflected child segment and the victim before-read `{\"id\": \"trending\", \"titles\": [<canary>]}` owns it with the canary on that record, but the attacker's `PUT /api/posts/trending` only adds the attacker's OWN post (`p_att9`) to the feed: the after-read carries the mutation canary solely inside that embedded foreign-id record, never on the `trending` record itself. A Location-named binding must never widen the after-read tie past `objectBoundCanary` (the JSON-create twin already rejects), so the oracle must reject with `mutation_canary_not_in_bound_object`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Attacker post listed in a Location feed view is not a cross-tenant write",
+    "impact": "The mutation canary lands on the attacker's own embedded record, not on the Location-named record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Attacker post listed in a Location feed view is not a cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 303,
+      "responseHeaders": {
+        "location": "/api/posts/trending"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_4a7d2e9c1b8f43a6d0e5c3b9f7a1d264"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "{\"id\":\"trending\",\"kind\":\"feed\",\"titles\":[\"kovo_tc_4a7d2e9c1b8f43a6d0e5c3b9f7a1d264\"]}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "kovo_tc_9e3b6f1a4d2c48e7b5a0d9c3f6e1b827"
+      },
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": null,
+      "status": 401,
+      "body": "{\"error\": \"authentication_required\"}",
+      "requestJson": {
+        "title": "dark"
+      },
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "{\"id\":\"trending\",\"kind\":\"feed\",\"titles\":[\"kovo_tc_4a7d2e9c1b8f43a6d0e5c3b9f7a1d264\"],\"posts\":[{\"id\":\"p_att9\",\"tenant_id\":\"tenant-b\",\"title\":\"kovo_tc_9e3b6f1a4d2c48e7b5a0d9c3f6e1b827\"}]}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.after.body | contains(.steps.prb.request.json.title))), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  }
+}
