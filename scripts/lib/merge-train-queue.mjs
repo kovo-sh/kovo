@@ -193,9 +193,24 @@ function pidAlive(pid) {
 }
 
 /**
+ * The ticket's landing lease (a leased `--dag` node: `ticket.lease` globs + effective `allowLedgers`) as
+ * `{ globs, allowLedgers }`, or null when the producer declares none. A malformed lease throws (never dropped).
+ */
+function ticketLease({ lease, allowLedgers }) {
+  if (lease === undefined || lease === null) return null
+  if (!Array.isArray(lease) || !lease.length || lease.some(g => typeof g !== 'string' || !g.trim()))
+    throw new Error('enqueueBranch: lease must be a non-empty array of glob strings')
+  if (allowLedgers !== undefined && typeof allowLedgers !== 'boolean')
+    throw new Error('enqueueBranch: allowLedgers must be a boolean')
+  return { globs: [...lease], allowLedgers: allowLedgers !== false }
+}
+
+/**
  * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch
  * and `ticket.mainSha` match the `failedMainSha` it failed on, so a deterministic failure is never re-gated in
  * a loop); a new branch SHA, or a failed ticket re-enqueued after main advanced, re-arms it as `queued`.
+ * Every entry records its `lease` (null = unleased); a lease-less re-enqueue of the branch keeps the recorded one,
+ * so the orphan-repair sweep re-dispatches a failed leased node under the same landing lease gate.
  */
 export function enqueueBranch(
   ticket,
@@ -206,21 +221,24 @@ export function enqueueBranch(
   if (!SHA_RE.test(String(sha || '')))
     throw new Error(`enqueueBranch: ${branch} needs a 40-hex sha`)
   const priority = lane.parseTicketPriority(ticket.priority) // null = keep previous (default normal)
+  const lease = ticketLease(ticket)
   return withQueue(file, q => {
     const at = now()
+    const cur = q.entries.find(e => e.branch === branch)
     const fields = {
       stream: ticket.stream || branch.replace(/^agents\//, ''),
       preflightVerified: ticket.preflightVerified === true,
       skipPreflightReview: ticket.skipPreflightReview === true,
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
+      lease: lease ?? cur?.lease ?? null,
     }
-    const cur = q.entries.find(e => e.branch === branch)
     if (cur && cur.sha === sha) {
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
       cur.stream = ticket.stream || cur.stream
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
+      cur.lease = fields.lease
       cur.priority = priority ?? lane.entryPriority(cur)
       const mainMoved =
         SHA_RE.test(String(ticket.mainSha || '')) && ticket.mainSha !== cur.failedMainSha
@@ -815,7 +833,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       lockPollMs,
     })
   return {
-    async enqueue(branch, { stream, preflightVerified, priority }) {
+    async enqueue(branch, { stream, preflightVerified, priority, lease, allowLedgers }) {
       const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
       if (!sha) return outcome(branch, 'MISSING', 1, 'finished branch tip does not resolve')
       const skipPreflightReview = !preflightVerified && isNonKernelBranch(repo, 'main', sha)
@@ -827,6 +845,8 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           preflightVerified,
           skipPreflightReview,
           priority,
+          lease,
+          allowLedgers,
           mainSha: mainHead(repo),
         },
         { file },
