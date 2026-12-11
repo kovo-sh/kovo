@@ -80,7 +80,8 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
   it('a foreign mutation abandoned after the WS anchor landed counts in the all-WS window', () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1') // last live-egress fact: seq M
-    const sibling = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST') // dispatchedAfterSeq = M
+    const sibling = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+    sibling.admitted() // admitted at the quiesce barrier: dispatchedAfterSeq = M, on the wire
     recordWsConversationFact(log, setup, 5) // WS anchor: seq N > M
     recordWsConversationFact(log, probe, 5)
     sibling.settle() // tarpit timeout after the anchor landed: may have committed
@@ -94,7 +95,9 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
   it('clean twin: a foreign mutation abandoned before the WS anchor, or no foreign traffic, stays quiesced', () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1')
-    originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST').settle() // abandoned before the anchor landed
+    const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
+    early.admitted()
+    early.settle() // admitted, then abandoned before the anchor landed
     recordWsConversationFact(log, setup, 5)
     recordWsConversationFact(log, probe, 5)
     const proof = proofOf(proveOriginQuiesceWindow(recorded(log), round, round))

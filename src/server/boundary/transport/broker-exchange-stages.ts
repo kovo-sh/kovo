@@ -130,6 +130,8 @@ export interface ExchangeHopState {
   wireRequestBody: string | Buffer | null
   /** C47 barrier stamp of the hops so far (`null` until the first hop enters the origin quiesce barrier). */
   quiesceStamp: OriginQuiesceStamp | null
+  /** `req.onQuiesceAdmitted` already fired for this exchange (redirect hops re-enter the barrier, never re-fire). */
+  quiesceAdmitted: boolean
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
   evidenceInvalid: 'stale_generation' | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
@@ -453,6 +455,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
+    if (!s.quiesceAdmitted) {
+      s.quiesceAdmitted = true
+      req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
+    }
     const slotRelease = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
       this.acquireSlot(
         s.url.origin,
@@ -739,6 +745,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     return {
       includePersona: false,
       quiesceStamp: null,
+      quiesceAdmitted: false,
       evidenceInvalid: null,
       rawBody: '',
       wireRequestBody: null,

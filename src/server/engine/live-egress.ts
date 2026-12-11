@@ -78,6 +78,7 @@ import {
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
+import { sendEgressDispatch } from './live-egress-dispatch.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
 import {
   originDispatchLedgerOf,
@@ -783,14 +784,10 @@ export const createV9BrokerTransport =
       ),
     )
     const sentAtMs = Date.now()
-    // Dispatch-order mark at send time: an unanswered or late mutation still bounds every origin-quiesce proof window.
-    const ledger = e.factLog ? originDispatchLedgerOf(e.factLog) : null
+    // Dispatch-order mark: `queued` at send, re-stamped when the quiesce barrier admits the hop (parked = off the wire).
     const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
     try {
-      const res = await viaHostBreaker(e, req.origin, () => {
-        slot.dispatch = ledger?.dispatch(req.origin, brokerReq.method) ?? null
-        return e.host.broker.executeHttp(brokerReq, e.grant, e.host.signal)
-      })
+      const res = await viaHostBreaker(e, req.origin, () => sendEgressDispatch(e, brokerReq, slot))
       return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sentAtMs, slot.dispatch)
     } finally {
       slot.dispatch?.settle()
