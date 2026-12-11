@@ -1,4 +1,5 @@
 import {
+  boardReservedHandles,
   parseBoardMentions,
   specialistHandleByProfile,
   specialistProfileByHandle,
@@ -78,7 +79,7 @@ export class ExecBoardManager {
   }
 
   isPeerBoardHandle(handle: string): boolean {
-    return !['all', 'system', 'operator', 'coordinator', 'verifier', 'broker', 'canary'].includes(handle)
+    return !boardReservedHandles.includes(handle)
   }
 
   /** Plain text (or @coordinator / @all) goes to the coordinator thread; @specialist routes to that peer. */
@@ -99,8 +100,7 @@ export class ExecBoardManager {
   private boardMemberMentionable(run: Run, handle: string): boolean {
     const member = this.storage.boardMember(run.id, handle)
     if (member) return member.state !== 'retired'
-    return Boolean(this.boardProfileForHandle(handle)) ||
-      ['coordinator', 'operator', 'verifier', 'broker', 'canary', 'all'].includes(handle)
+    return Boolean(this.boardProfileForHandle(handle)) || boardReservedHandles.includes(handle)
   }
 
   /** Resolve the roster handle for an assignment (mapped at step start, else derived from its step profile). */

@@ -19,7 +19,7 @@ import type { MultipartBodyPart } from './approval-judge.ts'
 import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { JSONRPC_DESTRUCTIVE_METHOD_RE } from '../../approval-pattern.ts'
+import { hasDestructiveActionToken } from '../../core/scope/destructive-action-tokens.ts'
 
 /**
  * Strictly parses a JSON-RPC 2.0 single or batch payload without regex-only body sniffing.
@@ -91,7 +91,7 @@ export function inspectJsonRpcPayloadWith(
     // Fail-closed: a method name never proves a read, so every JSON-RPC call is a mutation;
     // destructive verbs only escalate it further.
     hasMutationMethod = true
-    if (JSONRPC_DESTRUCTIVE_METHOD_RE.test(rpcMethod)) hasDestructiveMethod = true
+    if (hasDestructiveActionToken(rpcMethod)) hasDestructiveMethod = true
   }
 
   return {

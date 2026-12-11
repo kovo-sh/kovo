@@ -26,6 +26,7 @@ import {
   isVerifiedReadOnlyGraphqlQuery,
 } from './core/scope/policy.ts'
 import { parseStrictJson } from './core/scope/policy-strict-json.ts'
+import { hasDestructiveActionToken } from './core/scope/destructive-action-tokens.ts'
 import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
 import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
@@ -232,10 +233,6 @@ export function deriveOperatorPrefixPattern(pathAndQuery: string): string | null
 // Queue UI so enforcement and operator consent copy can never drift apart.
 // ---------------------------------------------------------------------------
 
-/** Sole JSON-RPC destructive-method verb list, shared by lease eligibility and admission classification. */
-export const JSONRPC_DESTRUCTIVE_METHOD_RE =
-  /(?:^|[./:_-])(?:delete|destroy|drop|purge|wipe|truncate|remove|revoke|reset|exec|eval|shell|shutdown|kill|nuke)(?:$|[./:_-]|[A-Z])/i
-
 const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
   'action', 'op', 'operation', 'command', 'cmd', 'method', 'type', 'intent', 'event', 'task', 'mutation',
 ])
@@ -248,22 +245,11 @@ const LEASE_HIGH_RISK_BODY_KEYS = new Set([
   'webhookurl', 'webhook_url',
 ])
 
-const LEASE_DESTRUCTIVE_ACTION_TOKENS = new Set([
-  'delete', 'destroy', 'drop', 'purge', 'wipe', 'truncate', 'terminate', 'deactivate', 'unregister',
-  'unsubscribe', 'remove', 'cancel', 'close', 'reset', 'revoke', 'rotate', 'reissue', 'regenerate',
-  'refund', 'charge', 'payout', 'transfer', 'withdraw', 'wire', 'impersonate', 'escalate',
-  'broadcast', 'exec', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
-])
-
-function splitIdentifierTokens(value: string): string[] {
-  return value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-}
-
 function leaseBodyKeyVisitor(rawKey: string, rawVal: unknown): string | null {
   const keyNorm = rawKey.trim().toLowerCase()
   if (LEASE_HIGH_RISK_BODY_KEYS.has(keyNorm)) return `high-risk body key "${keyNorm}"`
   if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(keyNorm) && typeof rawVal === 'string') {
-    if (splitIdentifierTokens(rawVal).some(t => LEASE_DESTRUCTIVE_ACTION_TOKENS.has(t))) {
+    if (hasDestructiveActionToken(rawVal)) {
       return `destructive action value under "${keyNorm}"`
     }
   }
@@ -460,7 +446,7 @@ function classifyJsonRpcForLease(
     if (!item || typeof item !== 'object' || Array.isArray(item)) return 'malformed'
     const rec = item as Record<string, unknown>
     if (rec.jsonrpc !== '2.0' || typeof rec.method !== 'string' || !rec.method.trim()) return 'malformed'
-    if (JSONRPC_DESTRUCTIVE_METHOD_RE.test(rec.method.trim())) return 'destructive'
+    if (hasDestructiveActionToken(rec.method.trim())) return 'destructive'
   }
   return 'mutation'
 }
