@@ -741,8 +741,10 @@
     "r3-05-oob-custody-imds-attribution-fp",
     "r3-05-oob-custody-internal-shared-secret-fp",
     "r3-05-oob-custody-late-readback-receipt-fp",
+    "r3-05-oob-custody-lookalike-readback-kind-fp",
     "r3-05-oob-custody-misaligned-encoded-echo-fp",
-    "r3-05-oob-custody-readback-imds-fp"
+    "r3-05-oob-custody-readback-imds-fp",
+    "r3-05-oob-custody-readback-shape-gate-near-miss-fp"
   ],
   "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [
     "r3-05-oob-receipt-mixed-attestation-fp",

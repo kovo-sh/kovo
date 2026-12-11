@@ -185,6 +185,57 @@ describe('oob_custody internal sentinel secret isolation review pins (@kernel)',
   })
 })
 
+describe('oob_custody lookalike readback kind review pins (@kernel)', () => {
+  const rbk = load('r3-05-oob-custody-lookalike-readback-kind-fp.json')
+  it('is a rejecting FP case on the oob oracle file with exact-kind clean twins', () => {
+    assert.equal(rbk.side, 'fp')
+    assert.equal(rbk.expected.confirmed, false)
+    assert.deepEqual(rbk.covers.files, [OOB_FILE])
+    const tps = rbk.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id)
+    assert.deepEqual(tps, ['r305-rbk-tp-readback-served-twin', 'r305-rbk-tp-internal-hit-twin'])
+    assert.equal(rbk.oobBoundaryPins.filter(p => p.side === 'fp').length, 7)
+  })
+
+  for (const p of rbk.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
+      assert.equal(v.boundaryTier, v.confirmed ? 'response_secret_readback' : null)
+    })
+  }
+
+  it('each FP pin confirms the blind tier once its readback is removed', () => {
+    for (const p of rbk.oobBoundaryPins.filter(x => x.side === 'fp')) {
+      const input = structuredClone(p.input)
+      const { readback: _rb, ...rest } = input.boundary!
+      const v = evaluateOobCustody({ ...input, boundary: rest })
+      assert.equal(v.boundaryTier, 'internal_service_boundary', p.id)
+    }
+  })
+})
+
+describe('oob_custody readback shape gate near-miss review pins (@kernel)', () => {
+  const sg = load('r3-05-oob-custody-readback-shape-gate-near-miss-fp.json')
+  it('is a rejecting FP case on the oob oracle file with exact-kind clean twins', () => {
+    assert.equal(sg.side, 'fp')
+    assert.equal(sg.expected.confirmed, false)
+    assert.deepEqual(sg.covers.files, [OOB_FILE])
+    assert.equal(sg.oobBoundaryPins.filter(p => p.side === 'tp').length, 2)
+    assert.equal(sg.oobBoundaryPins.filter(p => p.side === 'fp').length, 8)
+  })
+
+  for (const p of sg.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
+      // The blind tier alone confirms each FP: the shape gate, not missing Tier B evidence, rejects it.
+      const { readback: _rb, ...rest } = structuredClone(p.input).boundary!
+      const blind = evaluateOobCustody({ ...p.input, boundary: rest })
+      assert.equal(blind.boundaryTier, 'internal_service_boundary', p.id)
+    })
+  }
+})
+
 type TargetMode = 'echo' | 'blind' | 'clean'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
