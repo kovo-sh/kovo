@@ -110,7 +110,10 @@ node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<can
 
 Fenced here for illustration; emit real cards unfenced, and omit `recommended` whenever
 [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) applies (for example,
-kernel diffs, Harness Design Laws, proposed non-budget caps, or trajectory pivots). On approval,
+R3-05 policy relaxations, Harness Design Laws, proposed non-budget caps, or trajectory pivots).
+Straightforward confirmation-kernel fixes auto-dispatch directly through mandatory R3-05
+`--allow-kernel --kernel-review` (never blind-landed), and approved council/audit kernel DAGs keep
+`recommended` while always keeping independent Opus `--kernel-review` mandatory. On approval,
 `--record-proposal` with `"status":"launched"` (and `"planId":"C<N>"`); on `completed`, include
 `netLocDelta` and `simplificationPass` so `ARCH_DEBT_TRIPWIRE` can measure LOC creep. Once the
 approved council or milestone lands, automatically run its `<20s / $0` falsifiers and follow-on
