@@ -274,7 +274,6 @@
   "tests/declared-document-parity.test.ts": 100,
   "tests/declared-spec-listed-read-budget.test.ts": 200,
   "tests/declared-spec-route-ir.test.ts": 100,
-  "tests/dedupe-module-split.test.ts": 100,
   "tests/dedupe-veto.test.ts": 100,
   "tests/differential-self-id-counterexamples.test.ts": 100,
   "tests/discovery-and-module-split-architecture.test.ts": 300,

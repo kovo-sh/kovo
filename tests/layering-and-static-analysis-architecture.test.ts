@@ -743,12 +743,7 @@ describe('acyclic store graph and leaf module isolation', () => {
 
   test('arch-p1 caller compatibility: dedupe.ts and approval-judge.ts re-export leaf helpers with identical references', () => {
     assert.strictEqual(dedupe.computeFindingFingerprint, findingFingerprint.computeFindingFingerprint)
-    assert.strictEqual(dedupe.isOriginWideCwe, findingFingerprint.isOriginWideCwe)
     assert.strictEqual(dedupe.normalizeEndpointTemplate, findingFingerprint.normalizeEndpointTemplate)
-    assert.strictEqual(dedupe.normalizeOrigin, findingFingerprint.normalizeOrigin)
-    assert.strictEqual(dedupe.normalizeCwe, findingFingerprint.normalizeCwe)
-    assert.strictEqual(dedupe.normalizeMutatedInput, findingFingerprint.normalizeMutatedInput)
-    assert.strictEqual(dedupe.normalizeHandlerRef, findingFingerprint.normalizeHandlerRef)
 
     assert.strictEqual(approvalJudge.matchesApprovedEndpointPattern, approvalPattern.matchesApprovedEndpointPattern)
     assert.strictEqual(approvalJudge.normalizeApprovalPathPattern, approvalPattern.normalizeApprovalPathPattern)

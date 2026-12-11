@@ -66,8 +66,6 @@
     "src/server/core/budgets/run-safety-budgets-witness.ts::RSC_FLIGHT_PROJECTION_BUDGETS",
     "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-    "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
-    "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
     "src/server/core/http/hop-by-hop.ts::HOP_BY_HOP_HEADERS",
@@ -249,18 +247,6 @@
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
       "expires": "2026-12-17"
     },
     {

@@ -6,10 +6,8 @@
  *      loopback hostname aliasing (`localhost` / `127.0.0.1` / `[::1]`) only when scheme AND port match, and
  *      explicitly declared topology aliases (reverse proxy <-> upstream, host+port aliases). Distinct ports or
  *      schemes never collapse unless a declared alias says so.
- *   2. `originsEquivalent`, a thin delegate to the policy: the legacy D2=A rule (and its `isLoopbackOrigin`
- *      helper) that collapsed distinct loopback ports on non-root routes is retired (W2-P2 behavioral cutover).
  *
- *   3. `deriveTranscriptOriginAliases` — declared aliases witnessed by the run's own host transcript (a transparent
+ *   2. `deriveTranscriptOriginAliases` — declared aliases witnessed by the run's own host transcript (a transparent
  *      proxy and its upstream answering one request identically, with zero contradicting pair), fed by a proof's
  *      signed transcript records and/or the run's `broker_exchanges` rows (`originPolicyFromBrokerExchanges`).
  *
@@ -159,15 +157,6 @@ export function createOriginPolicy(declaredAliases: OriginAliasDeclarations = []
 
 /** The D2=B policy with no declared topology aliases. */
 export const DEFAULT_ORIGIN_POLICY: OriginPolicy = createOriginPolicy([])
-
-/** Single authoritative origin-equivalence predicate for dedup: delegates to `policy` (default: D2=B, no aliases). */
-export function originsEquivalent(
-  originA: string | null | undefined,
-  originB: string | null | undefined,
-  policy: OriginPolicy = DEFAULT_ORIGIN_POLICY,
-): boolean {
-  return policy.equivalent(originA, originB)
-}
 
 // ---------------------------------------------------------------------------------------------
 // Transcript-witnessed transparent-proxy aliases (P2 Fix 2a)

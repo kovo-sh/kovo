@@ -16,7 +16,7 @@ import type { OriginPolicy } from './origin-policy.ts'
 import { compareImpactDepth, extractRootViolationEdge, rootViolationEdgesEquivalent, rootViolationQuotientMatches, toBlastRadiusImpact } from './root-violation-edge.ts'
 import type { BlastRadiusImpact, RootViolationEdge } from './root-violation-edge.ts'
 
-export { createOriginPolicy, DEFAULT_ORIGIN_POLICY, originsEquivalent } from './origin-policy.ts'
+export { createOriginPolicy, DEFAULT_ORIGIN_POLICY } from './origin-policy.ts'
 export type { OriginAliasDeclarations, OriginAliasRule, OriginEquivalence, OriginEquivalenceReason, OriginPolicy } from './origin-policy.ts'
 
 export interface DedupSubject {

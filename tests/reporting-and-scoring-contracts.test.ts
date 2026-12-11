@@ -20,14 +20,7 @@ import type { SubmittedFinding } from '../benchmarks/realistic-bench/lib/types.t
 import { buildFalsePositiveEvidence, withFalsePositiveEvidence } from '../scripts/benchmark-realistic.ts'
 import type { Finding } from '../src/domain.ts'
 import { chainFindingDedupKey, deduplicateChainFindings } from '../src/report-summary.ts'
-import {
-  checkStructuralDuplicate,
-  computeFindingFingerprint,
-  evaluateSubmissionDedupe,
-  extractGraphqlRootField,
-  extractSpecDedupeFields,
-} from '../src/server/core/dedup/dedupe.ts'
-import type { DedupeCandidate, ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
+import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import {
   alignClaimClass,
   assessAuthorizationImpact,
@@ -827,28 +820,6 @@ describe('structural dedupe key', () => {
     }
   }
 
-  function gqlSpec(field: string) {
-    return httpChainSpec('/graphql', 'POST', { query: `query { ${field}(id: "1") { id } }` })
-  }
-
-  function candidateFromSpec(spec: unknown): DedupeCandidate {
-    return { origin, title: 'Object-level authorization', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', ...extractSpecDedupeFields(spec) }
-  }
-
-  function existingFromSpec(id: string, spec: unknown): ExistingFindingRef {
-    const fields = extractSpecDedupeFields(spec)
-    return {
-      id,
-      origin,
-      title: 'Object-level authorization',
-      status: 'confirmed',
-      cwe: 'CWE-639',
-      category: 'broken-access-control',
-      severity: 'high',
-      ...fields,
-    }
-  }
-
   describe('structural dedupe key', () => {
     test('fingerprint encodes origin, endpoint, method, parameter and CWE only', () => {
       const fp = computeFindingFingerprint({
@@ -864,80 +835,17 @@ describe('structural dedupe key', () => {
       assert.equal(sameRootCauseOtherPersona.hash, fp.hash)
     })
 
-    test('two BOLA routes on one host stay distinct', async () => {
-      const invoices = httpChainSpec('/api/invoices/1')
-      const orders = httpChainSpec('/api/orders/1')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(orders),
-        existingFindings: [existingFromSpec('f-invoices', invoices)],
-      })
-      assert.equal(decision.isDuplicate, false)
-      assert.equal(decision.action, 'accept')
-    })
-
-    test('GET and DELETE on the same route stay distinct', async () => {
-      const get = httpChainSpec('/api/invoices/1', 'GET')
-      const del = httpChainSpec('/api/invoices/1', 'DELETE')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(del),
-        existingFindings: [existingFromSpec('f-get', get)],
-      })
-      assert.equal(decision.isDuplicate, false)
-    })
-
-    test('two parameters on one route stay distinct', async () => {
-      const byId = httpChainSpec('/api/invoices?id=1')
-      const byOwner = httpChainSpec('/api/invoices?ownerId=2')
-      assert.equal(extractSpecDedupeFields(byId).param, 'id')
-      assert.equal(extractSpecDedupeFields(byOwner).param, 'ownerId')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(byOwner),
-        existingFindings: [existingFromSpec('f-id', byId)],
-      })
-      assert.equal(decision.isDuplicate, false)
-    })
-
-    test('two GraphQL resolvers on POST /graphql stay distinct', async () => {
-      const invoice = gqlSpec('invoice')
-      const order = gqlSpec('order')
-      assert.equal(extractSpecDedupeFields(invoice).graphqlField, 'invoice')
-      assert.equal(extractGraphqlRootField('mutation UpdateOrder($x: ID) { updateOrder(id: $x) { id } }'), 'updateorder')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(order),
-        existingFindings: [existingFromSpec('f-invoice', invoice)],
-      })
-      assert.equal(decision.isDuplicate, false)
-    })
-
-    test('the same endpoint and method is still a structural duplicate', async () => {
-      const a = httpChainSpec('/api/invoices/1')
-      const b = httpChainSpec('/api/invoices/2')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(b),
-        existingFindings: [existingFromSpec('f-a', a)],
-      })
-      assert.equal(decision.isDuplicate, true)
-      assert.equal(decision.action, 'reject_duplicate')
-      assert.equal(decision.duplicateOfId, 'f-a')
-    })
-
-    test('cross-endpoint title similarity never merges non-origin-wide classes', async () => {
-      const invoices = httpChainSpec('/api/invoices/1')
-      const decision = await evaluateSubmissionDedupe({
-        candidate: { ...candidateFromSpec(httpChainSpec('/api/orders/1')), title: 'Object-level authorization' },
-        existingFindings: [existingFromSpec('f-invoices', invoices)],
-      })
-      assert.equal(decision.isDuplicate, false)
-    })
-
-    test('origin-wide CORS findings still collapse on the same host', async () => {
-      const corsA = { kind: 'http_chain', origin, title: 'CORS reflection on /a', cwe: 'CWE-942', category: 'cors-client-side', severity: 'medium' }
-      const corsB = { kind: 'http_chain', origin, title: 'CORS reflection on /b', cwe: 'CWE-942', category: 'cors-client-side', severity: 'low' }
-      const decision = await evaluateSubmissionDedupe({
-        candidate: candidateFromSpec(corsB),
-        existingFindings: [existingFromSpec('f-cors', corsA)],
-      })
-      assert.equal(decision.isDuplicate, true)
+    test('distinct routes, verbs, parameters and GraphQL resolvers fingerprint apart', () => {
+      const bola = { origin, cwe: 'CWE-639', authState: 'persona:persona-b', specKind: 'http_chain' }
+      const hash = (over: Record<string, string>) => computeFindingFingerprint({ ...bola, ...over }).hash
+      const invoices = hash({ endpoint: '/api/invoices/1', method: 'GET' })
+      assert.notEqual(hash({ endpoint: '/api/orders/1', method: 'GET' }), invoices)
+      assert.notEqual(hash({ endpoint: '/api/invoices/1', method: 'DELETE' }), invoices)
+      assert.equal(hash({ endpoint: '/api/invoices/2', method: 'GET' }), invoices)
+      const list = { endpoint: '/api/invoices', method: 'GET' }
+      assert.notEqual(hash({ ...list, param: 'id' }), hash({ ...list, param: 'ownerId' }))
+      const gql = { endpoint: '/graphql', method: 'POST' }
+      assert.notEqual(hash({ ...gql, graphqlField: 'invoice' }), hash({ ...gql, graphqlField: 'order' }))
     })
   })
 
@@ -1037,14 +945,6 @@ describe('structural dedupe key', () => {
       const corsB: Finding = { ...base, id: 'c2', cwe: 'CWE-942', title: 'CORS /b' }
       assert.equal(chainFindingDedupKey(corsA), chainFindingDedupKey(corsB))
       assert.equal(deduplicateChainFindings([corsA, corsB]).length, 1)
-    })
-
-    test('structural duplicate checks stay quiet for distinct verbs and resolvers', () => {
-      const decision = checkStructuralDuplicate(
-        { origin, title: 'BOLA', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/graphql', method: 'POST', graphqlField: 'order' },
-        [{ id: 'x', origin, title: 'BOLA', status: 'confirmed', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/graphql', method: 'POST', graphqlField: 'invoice' }],
-      )
-      assert.equal(decision.isDuplicate, false)
     })
   })
 })

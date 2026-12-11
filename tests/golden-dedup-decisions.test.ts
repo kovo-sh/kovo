@@ -27,7 +27,10 @@ import type {
   CompositeChainOverlapDecision,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import type { RawCompositeReceiptLike } from '../src/server/core/dedup/composite-chain-dedup-signature.ts'
-import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
+import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
+
+const originsEquivalent = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  DEFAULT_ORIGIN_POLICY.equivalent(a, b)
 
 // The raw receipt shape is module-private; derive it from an exported signature.
 type Receipt = RawCompositeReceiptLike
