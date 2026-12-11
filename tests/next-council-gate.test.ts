@@ -34,6 +34,8 @@ const gate = (await import(pathToFileURL(SCRIPT).href)) as {
   countCouncils: Fn
   claudeQuotaWeeklyUsedPct: Fn
   CANONICAL_APPS: string[]
+  TRAJECTORY_AUDIT_SKILL: string
+  resolveTrajectoryAuditSkill: (root: string) => string
 }
 
 const NOW = '2026-12-07T12:00:00.000Z'
@@ -619,7 +621,8 @@ describe('next-council-gate RECOMMEND_TRAJECTORY_AUDIT (diminishing returns)', (
     const r = evaluate({ ...cliff, recallPct: 38, ...flat })
     assert.equal(r.action, 'RECOMMEND_TRAJECTORY_AUDIT')
     assert.equal(r.reason, 'recall_plateau_across_councils')
-    assert.equal(r.skill, '.agents/skills/trajectory-audit/SKILL.md')
+    assert.equal(r.skill, gate.TRAJECTORY_AUDIT_SKILL)
+    assert.ok(existsSync(join(dirname(SCRIPT), '..', r.skill)), `${r.skill} must exist on disk`)
     assert.match(r.instruction, /hold incremental seam councils/)
     assert.equal(r.trajectoryAudit.recommended, true)
     assert.deepEqual(
@@ -685,6 +688,19 @@ describe('next-council-gate RECOMMEND_TRAJECTORY_AUDIT (diminishing returns)', (
       ...zero,
     })
     assert.notEqual(lifted.action, 'RECOMMEND_TRAJECTORY_AUDIT')
+  })
+
+  it('resolves the skill under .agents/room-skills/ first, falling back to .agents/skills/', () => {
+    const root = mkdtempSync(join(tmpdir(), 'next-council-gate-skill-'))
+    tmpRoots.push(root)
+    const legacy = '.agents/skills/trajectory-audit/SKILL.md'
+    const room = '.agents/room-skills/trajectory-audit/SKILL.md'
+    assert.equal(gate.resolveTrajectoryAuditSkill(root), legacy)
+    for (const rel of [legacy, room]) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true })
+      writeFileSync(join(root, rel), '# trajectory-audit\n')
+    }
+    assert.equal(gate.resolveTrajectoryAuditSkill(root), room)
   })
 
   it('a trajectory-audit snooze (or an open audit) suppresses it until expiry', () => {
