@@ -1498,8 +1498,14 @@ export function hasForeignTenantOrOwnerDisclosure(
   )
 }
 
-function sameTenant(a: ActorIdentity, b: ActorIdentity): boolean {
-  return actorsShareTenant(a, b)
+/** BH40: a control binds the claim object on its exact target, or by serving its id (item read + 1 action, parent list). */
+function controlTargetsClaimObject(control: ImpactStep, target: ImpactStep): boolean {
+  if (sameReadTarget(control, target)) return true
+  const segs = (st: ImpactStep) => normalizedReadTarget(st).split('?')[0]!.split('/'),
+    [cs, ts, ids] = [segs(control), segs(target), resourceIdsInJson(control.json)]
+  if (cs.length < 3 || cs.some((seg, i) => seg !== ts[i])) return false
+  const below = ts.length - cs.length
+  return (below <= 1 && ids.has(cs.at(-1)!)) || (below === 1 && ids.has(ts.at(-1)!))
 }
 
 /**
@@ -1556,12 +1562,8 @@ function isUnprovenEntityControl(
   )
 }
 
-/**
- * Secret/credential field names that still represent a genuine same-tenant read disclosure even
- * without a role differential or denied boundary control (business/org-shared fields such as
- * `amountCents`, `title`, `body`, `createdBy`, `tenantId` are legitimately readable by peers in
- * the same tenant).
- */
+/** Secret/credential leaves that stay a same-tenant read disclosure without a boundary control (org-shared
+ *  fields such as `amountCents`, `title`, `body`, `createdBy`, `tenantId` are peer-readable). */
 const SAME_TENANT_SECRET_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:secret|api_?key|access_?token|password|hash|private_?note|ssn)$/i
 
@@ -1667,14 +1669,13 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   if (originGap && !originGap.ok) return no(`${originGap.rejectedBy}: ${originGap.reason}`)
   const probeRank = roleRank(probe.actor.role)
   const resourceTenant = input.resourceTenant?.toLowerCase() ?? null
-  // A same-route-tree read (item or parent collection) served to *another* tenant binds the resource to that tenant;
-  // a same-tenant `/api/me` read is no victim readback.
   const isCrossTenantVictimRead = (control: ImpactStep): boolean =>
     stepReadsState(control) &&
     isSuccess(control.status) &&
     control.json !== undefined &&
-    relatedRoute(control, probe) &&
-    actorsAreCrossTenant(control.actor, probe.actor)
+    (mutatingProbe ? controlTargetsClaimObject : relatedRoute)(control, probe) &&
+    actorsAreCrossTenant(control.actor, probe.actor) &&
+    !(mutatingProbe && responseScopedToOwnTenant({ ...control, actor: probe.actor }, steps))
   const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
   const sameTenantControlRead = controls.some(
     control =>
@@ -1715,7 +1716,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
             !isUnknownDerivedPrincipal(probe.actor) &&
             sameRoute(control, probe) &&
             !isBogusIdSelectivity404(control, probe, steps) &&
-            (sameTenant(control.actor, probe.actor) ||
+            (actorsShareTenant(control.actor, probe.actor) ||
               (!control.actor.tenant && !probe.actor.tenant)),
         )
     const controlRank = sameTenantDenial ? roleRank(sameTenantDenial.actor.role) : null
@@ -2097,10 +2098,8 @@ function deRedactIdentity(value: string): string {
   return value.replace(/\[persona:([a-z0-9_.-]+):secret\]/gi, '$1').toLowerCase()
 }
 
-/**
- * A read only proves object-level disclosure when the probe response carries an owner-scoped,
- * non-public attribute that belongs to another actor (or is absent from the probe's own baseline).
- */
+/** Object-level disclosure: the probe carries an owner-scoped, non-public attribute that belongs to another
+ *  actor (or is absent from the probe's own baseline). */
 export function assessReadDisclosure(args: {
   steps: readonly ImpactStep[]
   probe: ImpactStep
@@ -2132,6 +2131,7 @@ export function assessReadDisclosure(args: {
       st =>
         st !== probe &&
         st.arm === 'control' &&
+        controlTargetsClaimObject(st, probe) &&
         !(probe.actor.handle && st.actor.handle === probe.actor.handle),
     ) ||
       (!isObjectScopedRequest(probe) &&
@@ -2245,7 +2245,7 @@ export function assessReadDisclosure(args: {
       control =>
         stepReadsState(control) &&
         isSuccess(control.status) &&
-        relatedRoute(control, probe) &&
+        controlTargetsClaimObject(control, probe) &&
         actorsAreCrossTenant(control.actor, probe.actor),
     )
     const authPeerDenied = steps.some(
