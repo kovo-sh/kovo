@@ -27,6 +27,11 @@ import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { kernelLaneFilesTouched, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
 import { LEASE_OVERRUN_REASON, classifyLeaseOverrun } from './dispatch-lease-overrun.mts'
 import { leaseBoundAdmission } from './dispatch-agy.mts'
+import {
+  SUPERSEDED_STATUS,
+  p0RepairSuperseded,
+  p0SupersededLine,
+} from './post-merge-p0-superseded.mts'
 
 export const DAG_LEASE_DEFAULT_TARGET = 'main'
 /** Auto-refreshed ledgers a job may rewrite outside its lease (allowed unless `allowLedgers: false`). */
@@ -201,11 +206,33 @@ export function landingOverrun(opts, ledger) {
 }
 
 /**
+ * A `fix-p0-<id>` row whose P0 is already closed (or deferred) in the post-merge review ledger settles as a clean,
+ * non-failing SUPERSEDED exit: it is never enqueued / re-merged and never auto-repaired again. Null otherwise.
+ */
+export function supersededP0Row(row, { say, env }) {
+  const s = row.branch ? p0RepairSuperseded({ branch: row.branch, stream: row.stream }, env) : null
+  if (!s) return null
+  const line = p0SupersededLine(s)
+  say(`[kovo-dispatch] ${line}`)
+  return {
+    ...row,
+    exit: 0,
+    detail: 'superseded',
+    merge: { exit: 0, status: SUPERSEDED_STATUS, line },
+  }
+}
+
+/**
  * THE landing gate (S-P1-01): every path that lands a DAG node's branch on main or `--target-branch` calls its
  * landing primitive ONLY inside `land`. Resolves the refused row when the branch's own commits leave the job's
- * lease (`land` never runs), else `land()`'s result. `gate`: `{ say, touchedFiles?, overrun? }`.
+ * lease (`land` never runs), the SUPERSEDED row of a closed P0's fix-forward (`supersededP0Row`), else `land()`'s
+ * result. `gate`: `{ say, env, touchedFiles?, overrun? }`.
  */
 export async function landWithLeaseGate(row, planJob, plan, gate, land) {
-  const { say, touchedFiles = branchTouchedFiles, overrun = null } = gate
-  return refuseOutOfLeaseLanding(row, planJob, plan, { say, touchedFiles, overrun }) ?? land()
+  const { say, env, touchedFiles = branchTouchedFiles, overrun = null } = gate
+  return (
+    supersededP0Row(row, { say, env }) ??
+    refuseOutOfLeaseLanding(row, planJob, plan, { say, touchedFiles, overrun }) ??
+    land()
+  )
 }

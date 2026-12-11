@@ -837,6 +837,7 @@ export async function runDagDispatch(opts, host) {
     if (rows[0]?.detail === BLOCKED_RED_MAIN && remerge) {
       const gate = {
         say,
+        env,
         touchedFiles: host.leaseTouchedFiles,
         overrun: landingOverrun(opts, host.dagLeaseLedger),
       }

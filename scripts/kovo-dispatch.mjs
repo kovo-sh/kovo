@@ -74,7 +74,7 @@ import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
-import { landWithLeaseGate, landingOverrun, leasePolicy } from './lib/kovo-dispatch-dag-lease.mjs'
+import { landWithLeaseGate, landingOverrun, leasePolicy, supersededP0Row } from './lib/kovo-dispatch-dag-lease.mjs'
 import { createDagLeaseLedger } from './lib/dispatch-lease-overrun.mts'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
@@ -1270,7 +1270,7 @@ async function executePlan(plan, opts, deps) {
     }
     let registry
     // ONE gate for every landing of this plan (settle enqueue + auto-repair remerge); PRE_ENQUEUE_CHECK ok=1 -> overrun.
-    const landingGate = { say, touchedFiles: deps.leaseTouchedFiles, overrun: landingOverrun(opts, deps.dagLeaseLedger) }
+    const landingGate = { say, env, touchedFiles: deps.leaseTouchedFiles, overrun: landingOverrun(opts, deps.dagLeaseLedger) }
     const settle = async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
@@ -1323,7 +1323,9 @@ async function executePlan(plan, opts, deps) {
     }
     // Per-row pipelining: a row's repair starts when ITS merge bounces, under the stream's single repair claim.
     // A branch that already landed on main (another ticket) is settled as landed, never repaired.
-    const repairRow = async (r) => landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
+    // A closed / deferred P0 fix-forward (fix-p0-<id>) settles SUPERSEDED before any repair round.
+    const repairRow = async (r) =>
+      supersededP0Row(r, { say, env }) ?? landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
     const rows = await settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say })
     const order = [...rows].sort((a, b) => (jobs.find((j) => j.name === a.stream)?.endedAt ?? 0) - (jobs.find((j) => j.name === b.stream)?.endedAt ?? 0))
     return { exitCode: finalExitCode(order.map((r) => r.exit)), rows }
@@ -1407,7 +1409,7 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
     const planJob = plan.jobs.find((j) => j.stream === row.stream)
     const onWait = () => say(`[kovo-dispatch] INT_MERGE_WAIT job=${row.stream} lock=${t.lock}`)
     const isDirty = (wt) => worktreeIsDirty(wt, git)
-    const gate = { say, touchedFiles: deps.leaseTouchedFiles }
+    const gate = { say, env, touchedFiles: deps.leaseTouchedFiles }
     const landed = await landWithLeaseGate(row, planJob, plan, gate, async () => {
       const intMerge = await withMergeLock(t.lock, () => {
         const targetWorktree = resolveRepoContext(plan.repoRoot, { env, git }).worktreeByBranch.get(t.ref) ?? null
