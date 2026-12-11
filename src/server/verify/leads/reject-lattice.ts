@@ -68,8 +68,10 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   same_request_repeats: F,
   seed_lacks_canary: F,
   missing_privileged_control: F,
-  invalid_privileged_control: F,
-  privileged_control_not_before_readback: F,
+  // A mis-ordered / malformed SCRIPT-authored privilegedControl is refused identically on every unchanged re-run (the
+  // host cannot reorder it): a malformed-input hard drop whose next move names the required role order (never a retry).
+  invalid_privileged_control: I,
+  privileged_control_not_before_readback: I,
   // C26-W2: a malformed disposable-twin DELETE control is host-resuppliable (re-mint a distinct same-template twin).
   disposable_twin_operation_mismatch: F,
   disposable_twin_entity_collision: F,
