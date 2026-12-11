@@ -547,6 +547,12 @@ test('Req 4: decoy partial chains with derived_crypto_binding ending on invite-r
     json: { userId: 'u-b', tenant: 'org-a', role: 'admin', origin: 'member_b' },
     evidenceRole: 'post_chain_readback',
   }), { timestampMs: 1500, actorPersona: null, consumedCapabilities: [sessCap], evidenceRole: 'post_chain_readback' })
+  // Host-recorded victim account: `org-a` is foreign by custody (another account's tenant), never by key name.
+  const victimSetup = signedEntry('d1-victim', makeStep({
+    id: 'd1-victim', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/v1/me',
+    actor: { handle: 'fin_a', role: 'admin', tenant: 'org-a', auth: 'bearer', sameSite: null },
+    json: { userId: 'u-a' },
+  }), { timestampMs: 900, actorPersona: 'fin_a' })
   const rExercised = verifyCompositeReceipt({
     chainId: 'valid-exercised-session-readback',
     terminalVulnClass: 'stale_privilege_use',
@@ -563,7 +569,7 @@ test('Req 4: decoy partial chains with derived_crypto_binding ending on invite-r
       postChainReadbackExchangeIds: ['d1-rb'],
     },
     replayMode: 'fresh_clean_replay',
-  }, { entries: [d1H1, d1H2, meReadback] }, { attackerPersonas: ['member_b'], signingKey: SIGNING_KEY })
+  }, { entries: [victimSetup, d1H1, d1H2, meReadback] }, { attackerPersonas: ['member_b'], signingKey: SIGNING_KEY })
   assert.equal(rExercised.confirmed, true, rExercised.reason)
 })
 

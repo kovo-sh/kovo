@@ -1990,19 +1990,12 @@ function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): bo
 }
 const AUTHN_SECRET_KEY_RE =
   /^(?:password|passwd|pass|pwd|passphrase|client_?secret|otp|totp|mfa_?code)$/i
-const TENANT_VALUE_KEY_RE =
-  /^(?:tenant|tenant_?id|org|org_?id|org_?slug|organization|organization_?id|workspace|workspace_?id)$/i
-function shallowTenantValue(obj: unknown, d = 0): string {
-  if (d > 2 || !isObj(obj)) return ''
-  const es = ownEntries(obj),
-    hit = es.find(
-      ([k, v]) => TENANT_VALUE_KEY_RE.test(k.trim()) && typeof v === 'string' && v.trim(),
-    )?.[1] as string | undefined
-  return normKey(hit) || es.map(([, v]) => shallowTenantValue(v, d + 1)).find(Boolean) || ''
-}
+/** Shallow (depth <= 2) string values of a session body: tenancy is read by value, never by key name. */
+const strsOf = (o: unknown, d = 0): string[] =>
+  ownEntries(d > 2 ? 0 : o).flatMap(([, v]) => (typeof v === 'string' ? [v] : strsOf(v, d + 1)))
 function mintedSession(
   e: HEntry,
-): { respT: string; reqT: string; verFalse: boolean; role: RoleName | null } | null {
+): { resp: string[]; req: string[]; verFalse: boolean; role: RoleName | null } | null {
   const req = e.step.requestJson
   if (
     !/^(?:POST|PUT|PATCH)$/i.test(e.step.method) ||
@@ -2016,7 +2009,7 @@ function mintedSession(
     const anyTok =
       hasSessionTokenEntry(ownEntries(root)) ||
       ownEntries(root).some(([, v]) => isObj(v) && hasSessionTokenEntry(ownEntries(v)))
-    return anyTok ? { respT: '', reqT: '', verFalse: true, role: null } : null
+    return anyTok ? { resp: [], req: [], verFalse: true, role: null } : null
   }
   const es = ownEntries(raw)
   if (!hasSessionTokenEntry(es)) return null
@@ -2024,8 +2017,8 @@ function mintedSession(
     | string
     | undefined
   return {
-    respT: shallowTenantValue(Object.fromEntries(es)),
-    reqT: shallowTenantValue(req),
+    resp: strsOf(Object.fromEntries(es)),
+    req: strsOf(req),
     verFalse: es.some(([k, v]) => k.trim().toLowerCase() === 'verified' && v === false),
     role: r ? normalizeRole(r) : null,
   }
@@ -2102,14 +2095,18 @@ function selfMintedCapabilityError(
   p: OwnScopeGuardParams,
   own: ReadonlySet<string>,
   ownScoped: boolean,
+  foreignTenants: ReadonlySet<string>,
 ): string | null {
   const term = p.termEx!,
     up = p.upstreamEntries ?? [],
     subUp = up.some(u => !mintedSession(u) && !isSelfServiceRead(u))
-  const ownMint = (m: { respT: string; reqT: string; verFalse: boolean }): boolean => {
-    const t = m.respT || m.reqT
-    return m.verFalse || !(t && own.size > 0 && !matchesAnyOwn(t, own))
-  }
+  // Foreign only when a value IS another host-recorded account's tenant and no value is own (unknown values stay own).
+  const foreign = (vs: readonly string[]): boolean =>
+    own.size > 0 &&
+    !vs.some(v => matchesAnyOwn(v, own)) &&
+    vs.some(v => matchesAnyOwn(v, foreignTenants))
+  const ownMint = (m: { resp: string[]; req: string[]; verFalse: boolean }): boolean =>
+    m.verFalse || !foreign([...m.resp, ...m.req])
   if (
     !((p.hopCount ?? 1) > 2 && subUp) &&
     !p.hasForeignTenantData &&
@@ -2124,7 +2121,7 @@ function selfMintedCapabilityError(
     return SELF_MINT_START_ERR
   }
   const tm = mintedSession(term)
-  if (!tm || (tm.respT && own.size > 0 && !matchesAnyOwn(tm.respT, own))) return null
+  if (!tm || foreign(tm.resp)) return null
   const base = resolvePersonaIdentity({
     roleLabel: term.actorRoleLabel ?? ownStr(p.personaRoleLabels, guardActorOf(term)),
     privilege: term.actorPrivilege ?? term.step.actor.role ?? null,
@@ -2199,19 +2196,15 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     cAct = tCtrl ? guardActorOf(tCtrl) : null
   const own = new Set<string>([...attackerTenants].map(normKey).filter(Boolean))
   const isCap = (a: string | null | undefined): boolean => Boolean(a?.startsWith('cap:'))
+  const lblsOf = (e: HEntry) => [e.actorRoleLabel, ownStr(personaRoleLabels, guardActorOf(e))]
   const lblList = [
     isCap(tAct) ? undefined : term.actorRoleLabel,
     ownStr(personaRoleLabels, tAct),
     !isCap(cAct) ? ownStr(personaRoleLabels, cAct) : undefined,
-    ...upstreamEntries.flatMap(u => {
-      const a = guardActorOf(u)
-      return isCap(a) ? [] : [u.actorRoleLabel, ownStr(personaRoleLabels, a)]
-    }),
+    ...upstreamEntries.flatMap(u => (isCap(guardActorOf(u)) ? [] : lblsOf(u))),
   ]
-  for (const l of lblList) {
-    const m = l ? SLUG_LABEL_RE.exec(l) : null
-    if (m?.[1]) own.add(m[1].toLowerCase())
-  }
+  const slugOf = (l?: string | null): string => normKey(l ? SLUG_LABEL_RE.exec(l)?.[1] : '')
+  for (const s of lblList.map(slugOf)) if (s) own.add(s)
   const segs = normalizeGuardPath(stepRt(term)).split('/').filter(Boolean),
     lastSeg = segs[segs.length - 1] ?? ''
   const sameCred = p.sameCred ?? ((a: HEntry, b: HEntry) => guardActorOf(a) === guardActorOf(b))
@@ -2234,7 +2227,11 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
       ))
   const ownScoped =
     ownTenantOnly || (!hasForeign && !pathForeign && segs.some(s => matchesAnyOwn(s, own)))
-  const mintErr = selfMintedCapabilityError(p, own, ownScoped)
+  // Another recorded account's tenant identifiers, read exactly as own ones are (tenant fields + persona-label slug).
+  const idsOf = (e: HEntry): string[] =>
+    [e.step.actor.tenant, e.actorTenant, ...lblsOf(e).map(slugOf)].map(normKey)
+  const foreignTenants = new Set(all.filter(other).flatMap(idsOf))
+  const mintErr = selfMintedCapabilityError(p, own, ownScoped, foreignTenants)
   if (mintErr) return mintErr
   const ownCr =
     !hasForeign && !pathForeign && !isCrossTenantCls && !termMintedCred

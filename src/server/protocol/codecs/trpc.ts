@@ -13,6 +13,7 @@ import type {
 } from '../operation-ir.ts'
 import {
   classifyErrorObject,
+  isMessageReason,
   isRecord,
   isSubstantive,
   outcomeFromHttpStatus,
@@ -160,7 +161,7 @@ function decodeOne(item: unknown, status: number): OneDecode {
     const hit = classifyErrorObject(err)
     const code = isRecord(err) ? err.code : undefined
     const numeric =
-      typeof code === 'number' && (!hit || hit.reason === 'message')
+      typeof code === 'number' && (!hit || isMessageReason(hit.reason))
         ? NUMERIC_CODES.get(code)
         : undefined
     if (numeric) return { outcome: numeric[0], reason: `trpc_${numeric[1]}`, substantive: false }

@@ -442,6 +442,34 @@ test('R3-05 review: oob_and_execution_witness rejects relative redirect_canary, 
   assert.match(evaluateOwnScopeTerminalGuard(guardBase(spoofTerm, { normCls: 'privilege_escalation', contract: 'access_control', isPrivEscCls: true, ownTenantOnly: false })) ?? '', /self-minted session terminal/)
 })
 
+test('own-scope guard: a minted session is foreign only by host-recorded tenant VALUE, never by key name', () => {
+  // BL-WS-REST-DENIAL-AND-TENANT-VALUE
+  const ctx = {
+    normCls: 'privilege_escalation', contract: 'access_control', isPrivEscCls: true, ownTenantOnly: false,
+    attackerTenants: new Set(['org_a']),
+  }
+  const mintTerm = (json: Record<string, unknown>) =>
+    entry('mint-term', 2, { method: 'POST', pathAndQuery: '/api/v1/invites/accept', requestJson: { code: 'own_code' }, json })
+  // Unknown value under a tenant-sounding key: no host-recorded account owns `org_zz`, so it stays own (0 FP, fail closed).
+  const unknown = mintTerm({ token: 'sess_own_1234', role: 'admin', workspace: 'org_zz' })
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(unknown, { ...ctx, ...index(unknown) })) ?? '', /self-minted session terminal/)
+  // A host-recorded foreign account's tenant under ANY key name is genuine foreign-tenant exposure, not a self-mint.
+  const victimActor = { handle: 'member_b', role: 'member', tenant: 'org_b' }
+  const victim = entry('victim-read', 1, { method: 'GET', pathAndQuery: '/api/v1/profile', actor: victimActor }, {
+    actorPersona: 'member_b',
+  })
+  const foreign = mintTerm({ token: 'sess_own_1234', role: 'admin', account: 'org_b' })
+  assert.equal(evaluateOwnScopeTerminalGuard(guardBase(foreign, { ...ctx, ...index(victim, foreign) })), null)
+  // Another recorded account's persona-label slug is one of its tenant identifiers (read exactly like own slugs).
+  const slugVictim = { ...victim, actorRoleLabel: 'member [slug=beta-labs] (org_b)' }
+  const bySlug = mintTerm({ token: 'sess_own_1234', role: 'admin', org: 'beta-labs' })
+  assert.equal(evaluateOwnScopeTerminalGuard(guardBase(bySlug, { ...ctx, ...index(slugVictim, bySlug) })), null)
+  // The same value with no host-recorded owner, or alongside an own tenant value, stays a self-mint.
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(foreign, { ...ctx, ...index(foreign) })) ?? '', /self-minted session terminal/)
+  const mixed = mintTerm({ token: 'sess_own_1234', role: 'admin', account: 'org_b', tenant: 'org_a' })
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(mixed, { ...ctx, ...index(victim, mixed) })) ?? '', /self-minted session terminal/)
+})
+
 test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (stock/seats_left/balance) without FP on honest or race-defended endpoints, while confirming real oversell', () => {
   const prod = '/api/products/sku_42', buy = '/api/products/sku_42/purchase'
   // 1) Honest decreasing quantity: 3 purchases take stock 7 -> 4 vs controlDelta=-5 -> conserved

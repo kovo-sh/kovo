@@ -617,6 +617,12 @@ test('Fix 2c: supplemental host-observed causal inference connects oob_relay, br
     json: { tenantId: 'org_b', secretScope: 'admin:all', accessToken: 'tok-issued-org-b' },
   }), { seq: 3, timestampMs: 1100 })
 
+  // Host-recorded victim account: `org_b` is foreign by custody (another account's tenant), never by key name.
+  const redirVictim = signedEntry('rd-victim', makeStep({
+    id: 'rd-victim', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/v1/me',
+    actor: { handle: 'member_b', role: 'member', tenant: 'org_b', auth: 'bearer', sameSite: null },
+    json: { userId: 'u-b' },
+  }), { seq: 0, timestampMs: 800, actorPersona: 'member_b' })
   const redirRes = verifyCompositeReceipt(
     {
       chainId: 'fix2c-redirect-location-binding',
@@ -636,7 +642,7 @@ test('Fix 2c: supplemental host-observed causal inference connects oob_relay, br
       },
       replayMode: 'fresh_clean_replay',
     },
-    { entries: [redirCtrl, redirH1, redirH2] },
+    { entries: [redirVictim, redirCtrl, redirH1, redirH2] },
     { signingKey: SIGNING_KEY, attackerPersonas: ['member_a'] },
   )
   assert.equal(redirRes.confirmed, true, `Redirect Location code binding must confirm, got: ${redirRes.reason}`)

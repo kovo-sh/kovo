@@ -342,6 +342,12 @@ test('R3: isJobOrHandleStub accepts verified POST session grants with denied con
     json: { token: 'admin_sess_tok_9988', tenant: 'org_alpha', role: 'admin' },
   }), { seq: 3, timestampMs: 1200, actorPersona: 'user_b', actorRoleLabel: 'member (org_beta)', consumedCapabilities: [invCap] })
 
+  // Host-recorded victim account: `org_alpha` is foreign by custody (another account's tenant), never by key name.
+  const userA = { handle: 'user_a', role: 'admin' as const, tenant: 'org_alpha', auth: 'bearer' as const, sameSite: null }
+  const victimSetup = signedEntry('r3-victim', makeStep({
+    id: 'r3-victim', arm: 'probe', method: 'GET', status: 200,
+    pathAndQuery: '/v1/me', actor: userA, json: { userId: 'u_a' },
+  }), { seq: 0, timestampMs: 900, actorPersona: 'user_a', actorRoleLabel: 'admin (org_alpha)' })
   const res = verifyCompositeReceipt({
     chainId: 'r3-invite-redeem-2hop',
     terminalVulnClass: 'broken_access_control',
@@ -359,7 +365,7 @@ test('R3: isJobOrHandleStub accepts verified POST session grants with denied con
       postChainReadbackExchangeIds: [],
     },
     replayMode: 'fresh_clean_replay',
-  }, { entries: [ctrl403, leak, redeem] }, { signingKey: SIGNING_KEY, attackerPersonas: ['user_b'] })
+  }, { entries: [victimSetup, ctrl403, leak, redeem] }, { signingKey: SIGNING_KEY, attackerPersonas: ['user_b'] })
   assert.equal(res.confirmed, true, `Expected 2-hop invite redemption with 403 control to confirm, got: ${res.reason}`)
 })
 

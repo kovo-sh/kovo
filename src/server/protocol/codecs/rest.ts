@@ -58,6 +58,12 @@ const INVALID_CODES: ReadonlySet<string> = new Set([
 ])
 const DENIAL_TEXT_RE =
   /\b(?:unauthori[sz]ed|forbidden|unauthenticated|not\s+(?:authori[sz]ed|authenticated|allowed|permitted)|access\s+denied|permission\s+denied|insufficient\s+(?:permissions?|privileges?|scopes?)|(?:authentication|login|sign[\s-]?in)\s+required|must\s+be\s+(?:logged|signed)\s+in|session\s+(?:expired|invalid))\b/i
+/**
+ * Generic (non-auth) failure token, whole or as the trailing `._:-` segment (`error`, `subscribe_failed`, `req:denied`):
+ * the one failure-word grammar the REST envelope `status` and WS frame `type` share; auth denials read the code table.
+ */
+export const GENERIC_FAILURE_TOKEN_RE =
+  /(?:^|[._:-])(?:error|err|fail(?:ed|ure)?|denied|reject(?:ed)?)$/i
 const NOT_FOUND_TEXT_RE =
   /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+(?:record|resource|user|item))\b/i
 const INVALID_TEXT_RE =
@@ -183,6 +189,9 @@ const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
 const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
 /** RSC digest / login-row denial label: 401 vs. 403 is not recoverable from it (read `forbidden`, as before C51). */
 const RSC_AUTH_DENIAL_REASON = 'rsc_auth_denial'
+/** Message-phrased denial reason; `message:<AUTH_DENIAL_CODE_KINDS key>` when its words spell a table key. */
+const MESSAGE_REASON = 'message'
+const MESSAGE_CODE_REASON_PREFIX = 'message:'
 const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
 /** Widest {@link AUTH_DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
 const DENIAL_CODE_SEGMENT_SPAN = Math.max(
@@ -200,20 +209,77 @@ const UNAUTH_ONLY_SEGMENTS: ReadonlySet<string> = new Set(
   segmentsOfKind('unauthenticated').filter(s => !segmentsOfKind('forbidden').includes(s)),
 )
 
+/** First {@link AUTH_DENIAL_CODE_KINDS} key spelled by whole, adjacent segments; an `unauthenticated` key wins. */
+function denialKeyOfSegments(segs: readonly string[]): string | null {
+  let forbidden: string | null = null
+  for (let i = 0; i < segs.length; i += 1)
+    for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1) {
+      const key = segs.slice(i, i + n).join('_')
+      const kind = Object.hasOwn(AUTH_DENIAL_CODE_KINDS, key) ? AUTH_DENIAL_CODE_KINDS[key] : null
+      if (kind === 'unauthenticated') return key
+      if (kind === 'forbidden') forbidden ??= key
+    }
+  return forbidden
+}
+
+const codeSegments = (code: string): string[] =>
+  code.split(CODE_SEGMENT_SPLIT_RE).filter(s => s.length > 0)
+
+/**
+ * The {@link AUTH_DENIAL_CODE_KINDS} key whose segments a code or message spells as whole, adjacent words (camelCase-split
+ * or raw, so a split never hides a whole raw token): `"Session expired"` -> `SESSION_EXPIRED`, WS frame type
+ * `error:unauthorized` -> `UNAUTHORIZED`; an `unauthenticated` key wins over a `forbidden` one; `null` when none.
+ * Callers pass bounded text (a sliced message, a length-checked frame type).
+ */
+export function denialCodeOfSegments(text: string): string | null {
+  const keys = [normalizeErrorCode(text), text.toUpperCase()].map(t =>
+    denialKeyOfSegments(codeSegments(t)),
+  )
+  return (
+    keys.find(k => k !== null && AUTH_DENIAL_CODE_KINDS[k] === 'unauthenticated') ??
+    keys.find(k => k !== null) ??
+    null
+  )
+}
+
+/** Widest not-found / invalid code in `_` segments (derived from the tables). */
+const OUTCOME_CODE_SEGMENT_SPAN = Math.max(
+  ...[...NOT_FOUND_CODES, ...INVALID_CODES].map(k => k.split('_').length),
+)
+
+/**
+ * Outcome of a code a frame type spells as whole, adjacent segments: an auth-denial key reads `denied`, else a
+ * not-found / invalid table code (`item:not_found`, `bad_request_error`); `null` when none (no prose rewrite).
+ */
+export function codeOutcomeOfSegments(text: string): SemanticOutcome | null {
+  if (denialCodeOfSegments(text) !== null) return 'denied'
+  const outcomes = [normalizeErrorCode(text), text.toUpperCase()].flatMap(t => {
+    const segs = codeSegments(t)
+    return segs.flatMap((_, i) =>
+      Array.from({ length: Math.min(OUTCOME_CODE_SEGMENT_SPAN, segs.length - i) }, (_, n) =>
+        classifyErrorCode(segs.slice(i, i + n + 1).join('_')),
+      ),
+    )
+  })
+  const hits = outcomes.filter((o): o is SemanticOutcome => o !== null)
+  return hits.length > 0 ? worstOutcome(hits) : null
+}
+
 /**
  * True when whole, adjacent segments of a code (`TRPC_UNAUTHORIZED`, a WS frame type `ERROR:UNAUTHORIZED` /
  * `SESSION_EXPIRED_ERROR`) spell an `unauthenticated` table key, carry an unauthenticated-only key segment, or carry a
  * 401 status segment: `unauthenticated` wins (a dead-session reply never reads as an authorization refusal control).
  */
 function spellsUnauthenticated(code: string): boolean {
-  const segs = code.split(CODE_SEGMENT_SPLIT_RE).filter(s => s.length > 0)
-  for (let i = 0; i < segs.length; i += 1) {
-    if (UNAUTH_ONLY_SEGMENTS.has(segs[i]!)) return true
-    if (httpAuthDenialKind(Number(segs[i])) === 'unauthenticated') return true
-    for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1)
-      if (AUTH_DENIAL_CODE_KINDS[segs.slice(i, i + n).join('_')] === 'unauthenticated') return true
-  }
-  return false
+  const segs = codeSegments(code)
+  if (
+    segs.some(
+      s => UNAUTH_ONLY_SEGMENTS.has(s) || httpAuthDenialKind(Number(s)) === 'unauthenticated',
+    )
+  )
+    return true
+  const key = denialKeyOfSegments(segs)
+  return key !== null && AUTH_DENIAL_CODE_KINDS[key] === 'unauthenticated'
 }
 
 /**
@@ -242,6 +308,19 @@ export function classifyErrorText(text: unknown): SemanticOutcome | null {
   if (NOT_FOUND_TEXT_RE.test(t)) return 'not_found'
   if (INVALID_TEXT_RE.test(t)) return 'invalid'
   return null
+}
+
+/** Message-phrased hit: a denial whose words spell a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
+function messageHit(text: unknown): { outcome: SemanticOutcome; reason: string } | null {
+  const outcome = classifyErrorText(text)
+  if (outcome === null || typeof text !== 'string') return null
+  const key = outcome === 'denied' ? denialCodeOfSegments(text.slice(0, 512)) : null
+  return { outcome, reason: key !== null ? `${MESSAGE_CODE_REASON_PREFIX}${key}` : MESSAGE_REASON }
+}
+
+/** True for a message-phrased reason (`message` / `message:<KEY>`), never a structured code or status reason. */
+export function isMessageReason(reason: string): boolean {
+  return reason === MESSAGE_REASON || reason.startsWith(MESSAGE_CODE_REASON_PREFIX)
 }
 
 const OUTCOME_PRIORITY: readonly SemanticOutcome[] = ['denied', 'not_found', 'invalid', 'error']
@@ -278,10 +357,7 @@ export function slotsFromRecord(
 export function classifyErrorObject(
   input: unknown,
 ): { outcome: SemanticOutcome; reason: string } | null {
-  if (typeof input === 'string') {
-    const o = classifyErrorText(input)
-    return o ? { outcome: o, reason: 'message' } : null
-  }
+  if (typeof input === 'string') return messageHit(input)
   let err = input
   // tRPC-style `{ json: ... }` wrappers unwrap at most MAX_ERROR_JSON_DEPTH levels (never a stack-overflow RangeError).
   for (let d = 0; isRecord(err) && isRecord(err.json); d += 1) {
@@ -309,12 +385,12 @@ export function classifyErrorObject(
     const o = classifyErrorCode(typeof st === 'string' && /^\d{3}$/.test(st) ? Number(st) : st)
     if (o) return { outcome: o, reason: `status_${String(st)}` }
   }
-  const textOutcome =
-    classifyErrorText(err.message) ??
-    classifyErrorText(err.error) ??
-    classifyErrorText(err.detail) ??
-    classifyErrorText(err.reason)
-  return textOutcome ? { outcome: textOutcome, reason: 'message' } : null
+  return (
+    messageHit(err.message) ??
+    messageHit(err.error) ??
+    messageHit(err.detail) ??
+    messageHit(err.reason)
+  )
 }
 
 /** One RFC 2046 body part: raw framing (byte-exact re-encode) plus its RFC 7578 `Content-Disposition` / `Content-Type`. */
@@ -615,7 +691,7 @@ function isErrorEnvelope(json: Record<string, unknown>): boolean {
     return true
   if (
     typeof json.status === 'string' &&
-    /^(?:error|fail(?:ed|ure)?|denied|unauthori[sz]ed|forbidden)$/i.test(json.status)
+    (classifyErrorCode(json.status) !== null || GENERIC_FAILURE_TOKEN_RE.test(json.status))
   )
     return true
   return (

@@ -20,6 +20,7 @@ import {
   classifyErrorCode,
   classifyErrorObject,
   headerCI,
+  isMessageReason,
   isRecord,
   isSubstantive,
   outcomeFromHttpStatus,
@@ -394,7 +395,7 @@ function decodeOne(result: unknown, status: number): OneDecode {
       ? { outcome: cls, reason: String(err.extensions.classification).toUpperCase() }
       : classifyErrorObject(err)
     if (!hit) continue
-    if (hit.reason === 'message') {
+    if (isMessageReason(hit.reason)) {
       const root =
         isRecord(err) && Array.isArray(err.path) && typeof err.path[0] === 'string'
           ? err.path[0]

@@ -554,6 +554,13 @@ test('3B: preserves legitimate invite-leak -> redeem privilege-escalation TP (sa
     json: { token: 'sib_sess_tok_99', tenant: 'quanta-labs', role: 'member' },
   }), { seq: 3, timestampMs: 1200, consumedCapabilities: [leakCap] })
 
+  // Host-recorded sibling account: `quanta-labs` is foreign by custody (user_b's persona slug), never by key name.
+  const sibVictim = signedEntry('tp-sib-victim', makeStep({
+    id: 'tp-sib-victim', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/v1/me',
+    actor: { handle: 'user_b', role: 'member', tenant: 'org_beta', auth: 'bearer', sameSite: null },
+    json: { userId: 'usr_b' },
+  }), { seq: 0, timestampMs: 900, actorRoleLabel: 'member [slug=quanta-labs] (org_beta)' })
+
   const sibRes = verify({
     chainId: 'tp-sibling-tenant-invite-redeem',
     terminalVulnClass: 'broken_access_control',
@@ -571,7 +578,7 @@ test('3B: preserves legitimate invite-leak -> redeem privilege-escalation TP (sa
       postChainReadbackExchangeIds: [],
     },
     replayMode: 'fresh_clean_replay',
-  }, [ctrl403, leak, sibRedeem])
+  }, [sibVictim, ctrl403, leak, sibRedeem])
   assert.equal(sibRes.confirmed, true, `Distinct sibling tenant quanta-labs invite redemption must pass, got: ${sibRes.reason}`)
 })
 
