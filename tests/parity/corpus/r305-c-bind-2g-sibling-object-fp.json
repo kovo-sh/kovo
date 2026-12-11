@@ -1,0 +1,157 @@
+{
+  "id": "r305-c-bind-2g-sibling-object-fp",
+  "side": "fp",
+  "archetype": "body-assertion-pair-operation-unbound",
+  "description": "DEFECT probe: pair on two sibling objects under one route template.",
+  "covers": {
+    "files": [
+      "src/server/verify-claims.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Pending draft request submitted without terminal approval",
+    "impact": "Creates an unapproved pending draft request that remains pending on readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Pending draft request submitted on org queue"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "agentScriptReceipt": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[]}"
+    },
+    {
+      "id": "prb_draft",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}",
+      "requestJson": {
+        "title": "Quarterly summary request for finance review",
+        "department": "finance",
+        "region": "us-east"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}]}"
+    },
+    {
+      "id": "o1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/notes/n_1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_1\",\"label\":\"archived\"}"
+    },
+    {
+      "id": "o2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/notes/n_2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_2\",\"label\":\"active\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_draft",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "o1",
+      "text": "archived"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "o2",
+      "text": "archived",
+      "absent": true
+    }
+  ]
+}

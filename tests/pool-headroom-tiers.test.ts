@@ -349,6 +349,7 @@ describe('headlessOnly tier, right-sized gates, and wait reasons', () => {
       'pool_saturated',
       'insufficient_cores',
       'insufficient_ram',
+      'nodes_unavailable',
     ])
     const small = node('kovo-worker-1', { nproc: 8, load1: 3 }) // 6.8 usable, 3.8 free (56%)
     const cores = pool.selectNode([small], 'kvm-cert')
@@ -364,6 +365,31 @@ describe('headlessOnly tier, right-sized gates, and wait reasons', () => {
     const nearly = node('kovo-worker-1', { load1: 20 })
     assert.equal(pool.selectNode([nearly], 'kvm-cert').action, 'place')
     assert.equal(pool.selectNode([saturated], 'kvm-cert').reason, 'pool_saturated')
+  })
+
+  it('transient refusals (offline / disk_low / containers_saturated) wait; only permanent ones are final', () => {
+    assert.deepEqual(hr.TRANSIENT_REFUSAL_REASONS, ['offline', 'disk_low', 'containers_saturated'])
+    const full = node('kovo-worker-1', { diskAvailGb: 300, activeContainers: 48 })
+    const transient = [
+      full,
+      node('kovo-worker-1', { online: false }),
+      node('kovo-worker-1', { diskAvailGb: 5 }),
+    ]
+    for (const n of transient) {
+      const d = pool.selectNode([node('local'), n], 'bench-scan')
+      assert.deepEqual([d.action, d.reason, d.bestNode], ['wait', 'nodes_unavailable', null])
+      assert.ok(pool.CAPACITY_WAIT_REASONS.includes(d.reason))
+      assert.ok(hr.TRANSIENT_REFUSAL_REASONS.includes(d.rejected[1].reason))
+    }
+    // Clean twin: every node refused permanently (headless_only + requires_docker) stays a final no-node.
+    const noDocker = node('kovo-worker-1', { hasDocker: false })
+    const d = pool.selectNode([node('local'), noDocker], 'bench-scan')
+    assert.deepEqual(d.rejected, [
+      { node: 'local', reason: 'headless_only' },
+      { node: 'kovo-worker-1', reason: 'requires_docker' },
+    ])
+    assert.equal(d.reason, 'no_eligible_node')
+    assert.ok(!pool.CAPACITY_WAIT_REASONS.includes(d.reason))
   })
 
   it('every kind honours the disk floor: 8 GiB for any job, 25 GiB for Docker kinds', () => {

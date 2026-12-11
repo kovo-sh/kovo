@@ -27,7 +27,6 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
 import {
   hasBracketingBaselineDelta,
   isReadbackBoundToTarget,
@@ -37,7 +36,12 @@ import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { normalizeHttpOrigin } from '../oracles/sca-corroborated-cve.ts'
 import type { TenancyCanaryExchange } from '../oracles/tenancy-canary.ts'
 import { targetsExactObject } from '../oracles/tenancy-secondary-fk.ts'
-import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  isVolatileTransportHeader,
+  nonCredHeadersMatch,
+  type HeaderPlane,
+} from './request-credentials.ts'
 
 export type EvidenceBindingDimension =
   | 'object'
@@ -76,8 +80,8 @@ export type EvidenceBindingRequirement =
     }
   | {
       readonly dimension: 'principal' | 'requestPlane'
-      readonly claim: FactExchange | null
-      readonly citation: FactExchange | null
+      readonly claim: HeaderPlane | null
+      readonly citation: HeaderPlane | null
     }
   | {
       /** C-BIND-2B: host-attested actor ids (records that carry no credential headers); blank = unobserved. */
@@ -308,6 +312,51 @@ export const operationRequirement = (
   citation: requestOperation(citation),
 })
 
+/** A host transcript record as the structured-claims evaluator keeps it: request headers, no request body. */
+export interface HeaderedTranscriptRecord {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly request?: Omit<RecordedRequest, 'requestHeaders' | 'requestBody'> & {
+    readonly headers?: Readonly<Record<string, string>>
+    readonly personaHandle?: string | null
+    readonly bodySha256?: string
+  }
+}
+
+/**
+ * A present/absent body differential: the absent arm is an EARLIER, distinct record of the present arm's exact request
+ * (same decoded operation, `pathAndQuery`, request-body digest and non-credential header plane) by the same
+ * host-attested actor. The header plane drops volatile transport headers, so those must also repeat verbatim (a
+ * reflected correlation id is otherwise the whole differential); only the broker-stamped trace id may differ. An
+ * anonymous or missing request is unobserved and never binds.
+ */
+export function recordsBindDifferential(
+  present: HeaderedTranscriptRecord | undefined,
+  absent: HeaderedTranscriptRecord | undefined,
+): boolean {
+  const [a, b] = [present?.request, absent?.request]
+  if (!a || !b || !(absent!.seq < present!.seq) || a.pathAndQuery !== b.pathAndQuery) return false
+  if (!a.bodySha256 || a.bodySha256 !== b.bodySha256) return false
+  const volatile = (r: typeof a): string =>
+    JSON.stringify(
+      Object.entries(r.headers ?? {})
+        .map(([k, v]) => [k.trim().toLowerCase(), v.trim()])
+        .filter(([k]) => isVolatileTransportHeader(k!) && k !== 'x-kovo-trace-id')
+        .sort(([x], [y]) => (x! < y! ? -1 : x! > y! ? 1 : 0)),
+    )
+  if (volatile(a) !== volatile(b)) return false
+  const req = (r: typeof a): RecordedRequest => ({ ...r, requestHeaders: r.headers ?? null })
+  const plane = (r: typeof a): HeaderPlane => ({
+    requestHeaders: r.headers ?? {},
+    attestedAuthHeaders: [],
+  })
+  return bindEvidence([
+    operationRequirement(req(a), req(b)),
+    actorIdRequirement(a.personaHandle, b.personaHandle),
+    { dimension: 'requestPlane', claim: plane(a), citation: plane(b) },
+  ]).bound
+}
+
 /** `principal` requirement over host-attested actor ids: the citation was issued by the claim's actor. */
 export const actorIdRequirement = (
   claimActorId: string | null | undefined,
@@ -345,7 +394,7 @@ const isTemplatePlaceholder = (id: string): boolean =>
   ['{}', '[]', '<>'].some(([open, close]) => id.startsWith(open!) && id.endsWith(close!))
 
 /** Credential fingerprint: sorted principal-credential header pairs; `null` for an anonymous exchange. */
-const principalFingerprint = (ex: FactExchange): string | null => {
+const principalFingerprint = (ex: HeaderPlane): string | null => {
   const entries = credentialHeaderEntries(ex)
   return entries.length > 0 ? JSON.stringify(entries) : null
 }

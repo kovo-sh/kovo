@@ -21,6 +21,10 @@ concurrency:
 #     changed (and its dependents), so a stale restore never hides a type error.
 #   Caches are restored everywhere but only saved from `main` pushes (PR-scoped caches are not
 #   readable by other refs, so saving them would only burn the repo cache quota).
+# Node floor (every setup-node step): 24.23 is the first 24.x whose node:test harness no longer calls
+#   async_hooks.createHook. Older 24.x enable promise hooks in every test process, and a watchdog-terminated
+#   proof-realm microtask drain then aborts it ('async hook stack has become corrupted').
+#   Guarded by tests/prove-realm-promise-hook-free-runtime.test.ts.
 
 jobs:
   static-and-typecheck:
@@ -35,7 +39,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '24.23'
           cache: npm
       - name: Restore Node compile cache
         id: node-cc
@@ -129,7 +133,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '24.23'
           cache: npm
       - name: Restore Node compile cache
         id: node-cc
@@ -178,7 +182,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '24.23'
           cache: npm
       - name: Restore Node compile cache
         id: node-cc
@@ -246,7 +250,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '24.23'
           cache: npm
       - run: npm ci
       - run: npm run worker:install
@@ -306,7 +310,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '24.23'
           cache: npm
       - run: npm ci
       - run: npm run worker:install

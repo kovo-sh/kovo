@@ -1,0 +1,128 @@
+{
+  "id": "c-bind-2a-review11-mass-assignment-sibling-user-readback-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-readback-not-bound-to-probe-object",
+  "description": "C-BIND-2A R3-05 review 11 (mass-assignment readback binds the probe object): a tenant-a member PATCHes its own user record with an over-posted `role: admin` (200, `{ok:true}`; the server ignores the protected field). The only readback pair is the tenant admin reading a different user (`usr_peer7Hq2Lm`), whose role moved from member to admin in the same window through activity outside the trace. Whole-read mass-assignment matching finds the body path `role` = `admin` on that sibling read and credits it to the probe. The sibling user is not the probe object, so nothing proves the probe's over-posted field persisted. Twin: an admin readback of `/api/users/usr_self4Kd9Wq` serving `role: admin` confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment of role on own user record (sibling user readback)",
+    "impact": "Member self-promotes to admin by over-posting role.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment overpost promotes own role"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-r11-member_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-r11-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_peer7Hq2Lm",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_peer7Hq2Lm\",\"display_name\":\"Ola Brandt\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/usr_self4Kd9Wq",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "display_name": "Zed Quill",
+        "role": "admin"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_peer7Hq2Lm",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_peer7Hq2Lm\",\"display_name\":\"Ola Brandt\",\"role\":\"admin\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before",
+        "after"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

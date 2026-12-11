@@ -18,7 +18,6 @@ export interface ParsedSignedCloudUrl {
   readonly canonicalPathname: string
   readonly objectKey: string
   readonly parentDir: string
-  readonly normalizedParentDir: string
   readonly signatureParam: string
   readonly signature: string
   readonly algorithm: string | null
@@ -62,8 +61,6 @@ const AZURE_BLOB_HOST_RE = /^[a-z0-9][a-z0-9-]{1,62}\.blob\.core\.windows\.net$/
 const CLOUDFLARE_R2_HOST_RE = /^[a-z0-9][a-z0-9.-]*\.r2\.cloudflarestorage\.com$/i
 export const SIGNATURE_TOKEN_RE = /^[A-Za-z0-9+/_=-]{32,1024}$/
 export const HTTPS_URL_CANDIDATE_RE = /https:\/\/[^\s"'<>\\`]{16,4096}/gi
-export const DYNAMIC_PATH_SEG_RE =
-  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[0-9]{6,}|[A-Za-z0-9_-]{24,})$/i
 export const REDACTED_PLACEHOLDER_RE = /\[redacted(?::[^\]]{0,160})?\]/i
 
 export function shannonEntropy(value: string): number {
@@ -190,7 +187,7 @@ export function extractBucketAndKey(
   provider: SignedCloudStorageProvider,
   host: string,
   canonicalPathname: string,
-): { bucket: string; objectKey: string; parentDir: string; normalizedParentDir: string } {
+): { bucket: string; objectKey: string; parentDir: string } {
   const parts = canonicalPathname.split('/').filter(Boolean)
   let bucket = ''
   let keyParts: string[] = []
@@ -227,17 +224,10 @@ export function extractBucketAndKey(
 
   const dirParts = parts.length > 1 ? parts.slice(0, -1) : []
   const parentDir = dirParts.length > 0 ? `/${dirParts.join('/')}/` : '/'
-  const normDirParts = dirParts.map((seg, idx) => {
-    if (idx === 0 && bucket && seg.toLowerCase() === bucket) return seg.toLowerCase()
-    const isDynamic = DYNAMIC_PATH_SEG_RE.test(seg) && (/\d/.test(seg) || seg.length >= 24)
-    return isDynamic ? '<dynamic>' : seg.toLowerCase()
-  })
-  const normalizedParentDir = normDirParts.length > 0 ? `/${normDirParts.join('/')}/` : '/'
   return {
     bucket,
     objectKey: keyParts.join('/'),
     parentDir,
-    normalizedParentDir,
   }
 }
 
@@ -320,11 +310,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
 
   if (!isHighEntropySignature(signature)) return null
   const canonicalPathname = canonicalizeStoragePathname(parsed.pathname)
-  const { bucket, objectKey, parentDir, normalizedParentDir } = extractBucketAndKey(
-    provider,
-    host,
-    canonicalPathname,
-  )
+  const { bucket, objectKey, parentDir } = extractBucketAndKey(provider, host, canonicalPathname)
   if (!bucket || !objectKey) return null
 
   return {
@@ -335,7 +321,6 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
     canonicalPathname,
     objectKey,
     parentDir,
-    normalizedParentDir,
     signatureParam,
     signature,
     algorithm,

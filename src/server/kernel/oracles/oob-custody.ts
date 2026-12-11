@@ -11,6 +11,7 @@
  * external-only custody fails closed as `oob_external_blind_webhook_only`.
  */
 import { createHash } from 'node:crypto'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { verifySignedOobCustodyToken, type OobCustodyCode } from './flow-canary.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
 
@@ -304,7 +305,7 @@ export function evaluateOobCustody(input: OobCustodyInput): OobCustodyVerdict {
   }
   const cid = ctrl.exchangeId
   const sameShape =
-    normalizeHttpOrigin(ctrl.origin) === normalizeHttpOrigin(probe.origin) &&
+    bindEvidence([{ dimension: 'origin', claim: probe.origin, citation: ctrl.origin }]).bound &&
     ctrl.method.toUpperCase() === probe.method.toUpperCase() &&
     ctrl.pathTemplate === probe.pathTemplate &&
     ctrl.carrierSlot === probe.carrierSlot

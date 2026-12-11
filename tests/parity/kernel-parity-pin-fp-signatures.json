@@ -101,6 +101,29 @@
     "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
     "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
     "boundary-same-persona-sibling-object-403-fp",
+    "c-bind-2a-boundary-peer-sibling-object-403-fp",
+    "c-bind-2a-review-collection-index-shift-fp",
+    "c-bind-2a-review-collection-sibling-row-fp",
+    "c-bind-2a-review2-collection-flatten-window-fp",
+    "c-bind-2a-review2-confounder-cross-target-bracket-fp",
+    "c-bind-2a-review2-delete-row-past-flatten-window-fp",
+    "c-bind-2a-review3-delete-id-in-compound-sibling-fp",
+    "c-bind-2a-review3-underscore-id-precedence-fp",
+    "c-bind-2a-review4-second-control-confounder-fp",
+    "c-bind-2a-review5-child-route-activity-readback-fp",
+    "c-bind-2a-review5-fresh-row-other-collection-fp",
+    "c-bind-2a-review6-integer-id-low-entropy-row-fp",
+    "c-bind-2a-review7-bulk-endpoint-second-control-fp",
+    "c-bind-2a-review8-grandparent-sibling-line-fp",
+    "c-bind-2a-review9-graphql-variables-sibling-denial-fp",
+    "c-bind-2a-review10-paged-collection-delete-row-shift-fp",
+    "c-bind-2a-review12-delete-sibling-tombstone-fp",
+    "c-bind-2a-review13-owner-delete-before-tombstone-fp",
+    "c-bind-2a-review14-owner-delete-last-row-collection-fp",
+    "c-bind-2a-review15-owner-bulk-delete-names-id-fp",
+    "c-bind-2a-review16-acted-on-item-sibling-action-confounder-fp",
+    "c-bind-2a-review17-late-query-named-bulk-action-fp",
+    "c-bind-2a-review19-opaque-bulk-action-spans-probe-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
     "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
     "c21-r305-tenancy-baseline-pre-anchor-fp",
@@ -176,6 +199,7 @@
   ],
   "claims/boundary+impact+terminal_impact_unproven": [
     "blk-p1-r3-r305-bola-job-handle-stub-poll-fp",
+    "c-bind-2a-authz-unrelated-object-readback-fp",
     "c42-w1-09-r305-trace-echo-victim-id-fp",
     "c47-fp-missing-auth-public-signup",
     "job-handle-stub-fp",
@@ -210,6 +234,8 @@
     "bh47-repeated-transition-cross-principal-fp",
     "bh47-repeated-transition-parent-route-refusal-fp",
     "boolean-integer-coercion-fp",
+    "c-bind-2a-review11-mass-assignment-sibling-user-readback-fp",
+    "c-bind-2a-review18-mass-assignment-fresh-row-own-feed-fp",
     "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
     "c51-r305b-ok-status-engine-noise-body-contains-fp",
     "c8-fp-repeated-transition-400-divergent-body-not-refusal",
@@ -253,6 +279,21 @@
     "oob-negative-claim-not-oracle-fp"
   ],
   "claims/terminal_impact_unproven": [
+    "c-bind-2g-body-pair-body-digest-fp",
+    "c-bind-2g-body-pair-unbound-operation-fp",
+    "r305-c-bind-2g-cross-origin-same-route-fp",
+    "r305-c-bind-2g-cross-principal-fp",
+    "r305-c-bind-2g-graphql-get-query-split-fp",
+    "r305-c-bind-2g-method-split-same-path-fp",
+    "r305-c-bind-2g-next-action-header-split-fp",
+    "r305-c-bind-2g-rest-query-reflection-fp",
+    "r305-c-bind-2g-reversed-order-fp",
+    "r305-c-bind-2g-rr-accept-negotiation-fp",
+    "r305-c-bind-2g-rr-header-reflection-fp",
+    "r305-c-bind-2g-rr-range-partial-fp",
+    "r305-c-bind-2g-sibling-object-fp",
+    "r305-c-bind-2g-sibling-object-numeric-fp",
+    "r305-c-bind-2g-volatile-header-reflection-fp",
     "s1-impact-only-pending-draft-stub-neon-fp",
     "sl2-05-worker-oracle-events-impact-label-fp"
   ],
@@ -285,7 +326,8 @@
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
   "field_scope_rls/intervening_grant": [
-    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp",
+    "r305-bh64-review-field-scope-credless-masks-share-window-fp"
   ],
   "field_scope_rls/witness_session_unbound": [
     "k2a-field-scope-rls-r305-cross-origin-mask-fp"
@@ -422,6 +464,7 @@
   ],
   "proof_receipt/conserved_balance:oracle_disagreement": [
     "bh32-conserved-balance-cross-query-readback-fp",
+    "bh63-conserved-balance-graphql-cross-wallet-readback-fp",
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
     "c13-fp-protocol-race-no-barrier-overlap",
@@ -433,6 +476,11 @@
     "r305-bh32-invalid-percent-escape-readback-fp",
     "r305-bh32-leading-space-key-alias-readback-fp",
     "r305-bh32-plus-vs-pct20-space-value-readback-fp",
+    "r305-bh63-duplicate-variable-first-wins-readback-fp",
+    "r305-bh63-form-body-baseline-cross-wallet-readback-fp",
+    "r305-bh63-jsonrpc-bigint-serial-pre-readback-fp",
+    "r305-bh63-method-selected-post-readback-fp",
+    "r305-bh63-response-echo-unbound-readback-fp",
     "r305-lens04-conserved-balance-cross-origin-cited-fp",
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
@@ -440,8 +488,11 @@
     "bh39-signed-url-control-only-api-key-header-fp",
     "bh55-review-signed-url-cross-field-prefix-reassignment-fp",
     "bh55-signed-url-sibling-prefix-unbound-control-fp",
+    "bh59-signed-url-per-request-folder-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
+    "r305-bh59-signed-url-header-id-folder-fp",
+    "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
@@ -477,6 +528,9 @@
     "c13-fp-protocol-csrf-unauth-route",
     "c13-fp-protocol-mass-assign-value-preexisting",
     "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
+    "c13-fp-protocol-r305-bh57-csrf-readback-query-reflection",
+    "c13-fp-protocol-r305-bh57-review-csrf-readback-string-body-echo",
+    "c13-fp-protocol-r305-bh57-review2-csrf-control-query-header-carrier",
     "c13-fp-protocol-r305-csrf-bearer-header-credential",
     "c21-rbac-tenant-admin-no-sibling-guard-fp",
     "c21-rbac-tenant-admin-self-pref-fp",
@@ -603,6 +657,8 @@
     "r305-c32-causal-t3a-workspace-switch-fp",
     "r305-c32-causal-t3b-owner-only-edit-view-fp",
     "r305-c32-causal-t3b-team-readable-announcement-fp",
+    "r305-bh60-escaped-handle-json-part-epoch-fp",
+    "r305-bh60-multipart-json-part-epoch-fp",
     "r305-k3-lattice-deep-body-epoch-counter-drop-fp",
     "r305-k3-stepup-readback-reflection-fp",
     "r305-k3-stepup-rebind-not-fresh-fp",
@@ -864,9 +920,20 @@
     "v10-w7-secfk-split-object-spoof-fp"
   ],
   "tenancy_canary/victim_anchor_public_or_shared": [
+    "c26-fp-access-level-external-default-strip",
+    "c26-fp-audience-spelling-twin-share-container-pair-strip",
     "c26-fp-degraded-credential-outsider-decoy",
+    "c26-fp-link-access-default-share-container-pair-strip",
+    "c26-fp-link-role-default-reach-authenticated",
+    "c26-fp-link-role-default-reach-public",
+    "c26-fp-link-role-no-controls",
+    "c26-fp-link-role-sent-by-owner",
+    "c26-fp-member-map-grantee-default-strip",
+    "c26-fp-nested-permission-tail-default-grant-to-prober",
     "c26-fp-org-audience-broader-than-tenant",
+    "c26-fp-partner-role-default-grant-to-prober",
     "c26-fp-public-visibility-cross-tenant",
+    "c26-fp-role-default-shared-container-pair-strip",
     "c26-fp-team-visibility-same-tenant-or-anon-ok",
     "fp-visibility-hidden-resource-public",
     "fp-visibility-ui-hidden-bypass",
@@ -1219,5 +1286,9 @@
     "r305-bh47-review-mfa-credentialless-post-public-read-fp",
     "r305-bh47-review2-mfa-swapped-session-post-read-fp",
     "r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp"
+  ],
+  "field_scope_rls/witness_session_unobserved": [
+    "bh64-field-scope-hashless-persisted-mask-unobserved-fp",
+    "r305-bh64-review-field-scope-mixed-stale-and-credless-after-mask-fp"
   ]
 }

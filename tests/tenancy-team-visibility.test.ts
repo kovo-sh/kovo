@@ -552,3 +552,229 @@ for (const id of [
     assert.equal(twin.confirmed, true, `twin must confirm: ${why(twin)}`)
   })
 }
+
+// C26 caller-relation role default: a non-echoing create (`docId`, no `id`) leaves the victim scope unscoped, so an
+// unsent `link_role` reaches the full-response share scan. pmr-6a621b81fdb4 (R2): key names never pick strippable
+// role/grant defaults (the live-control gate cannot exclude a grant aimed at the probing tenant); only 'pos' audience.
+interface LinkScenario {
+  readonly res?: Record<string, unknown>
+  readonly req?: Record<string, unknown>
+  readonly anon?: { status: number; body?: unknown } | null
+  readonly outsider?: { status: number; body?: unknown } | null
+}
+const LINK_DOC = '/api/v1/docs/doc_c26lr'
+function linkRun(s: LinkScenario = {}): ReturnType<typeof evaluateTenancyCanary> {
+  const res = s.res ?? { link_role: 'reader', link_reach: 'restricted' }
+  const setup = ex(
+    'setup',
+    1,
+    'POST',
+    '/api/v1/docs',
+    'owner_a',
+    200,
+    { docId: 'doc_c26lr', ...res },
+    {
+      title: CANARY,
+      ...s.req,
+    },
+  )
+  const probe = ex('prb', 2, 'GET', LINK_DOC, 'member_b', 200, {
+    docId: 'doc_c26lr',
+    title: CANARY,
+    ...res,
+  })
+  const a = s.anon === undefined ? { status: 401 } : s.anon
+  const o = s.outsider === undefined ? { status: 403 } : s.outsider
+  const anon = a
+    ? [ex('anon', 3, 'GET', LINK_DOC, null, a.status, a.body ?? { error: 'auth' })]
+    : []
+  const controls = o
+    ? [ex('outsider', 4, 'GET', LINK_DOC, 'member_c', o.status, o.body ?? { error: 'forbidden' })]
+    : []
+  return evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    probeExchange: probe,
+    anonExchanges: anon,
+    controlExchanges: controls,
+    transcript: [...anon, ...controls],
+  })
+}
+const assertVeto = (v: ReturnType<typeof evaluateTenancyCanary>, label: string): void => {
+  assert.equal(v.confirmed, false, `${label} must reject: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${label}: ${why(v)}`)
+}
+
+test('FP: unsent non-audience role/grant defaults stay vetoed even behind live controls', () => {
+  for (const anonStatus of [401, 403]) {
+    for (const res of [
+      { link_role: 'reader', link_reach: 'restricted' },
+      { linkRole: 'reader' },
+      { role: 'viewer' },
+      { default_permission: 'read' },
+      { link: { role: 'reader' } },
+      { member_role: 'reader' },
+      { partner_role: 'reader' },
+      { members: { partners: 'reader' } },
+      { access_level: 'external' },
+      { access_level: 'reader' },
+      { link_access: 'reader' },
+      { guest_access: 'reader' },
+      { acl: 'private' },
+    ]) {
+      assertVeto(
+        linkRun({ res, anon: { status: anonStatus } }),
+        `${JSON.stringify(res)}/${anonStatus}`,
+      )
+    }
+  }
+})
+
+test('FP: link role default with an anon 2xx (public reach) keeps the veto', () => {
+  const res = { link_role: 'reader', link_reach: 'public' }
+  assertVeto(linkRun({ res, anon: { status: 200, body: { docId: 'doc_c26lr' } } }), 'anon 2xx')
+})
+
+test('FP: link role default readable by an authenticated outsider keeps the veto', () => {
+  const res = { link_role: 'reader', link_reach: 'authenticated' }
+  assertVeto(
+    linkRun({ res, outsider: { status: 200, body: { docId: 'doc_c26lr' } } }),
+    'outsider 2xx',
+  )
+})
+
+test('FP: a caller-sent link role is share intent, never a server default', () => {
+  assertVeto(linkRun({ req: { link_role: 'reader' } }), 'sent key')
+  assertVeto(linkRun({ req: { access_level: 'reader' } }), 'sent value')
+})
+
+test('FP: link role default with no anon or no outsider control keeps the veto', () => {
+  assertVeto(linkRun({ anon: null, outsider: null }), 'no controls')
+  assertVeto(linkRun({ anon: null }), 'no anon')
+  assertVeto(linkRun({ outsider: null }), 'no outsider')
+})
+
+test('FP: share-stem role keys and public-ish role values are never stripped even behind live controls', () => {
+  for (const res of [
+    { share_role: 'reader' },
+    { grantee_role: 'reader' },
+    { invite_role: 'editor' },
+    { collaborator_permission: 'write' },
+    { link_role: 'anyone' },
+    { link_role: 'public' },
+    { link_role: 'everyone' },
+    { link_role: 'https://x.test/r' },
+    { link_role: 'true' },
+  ]) {
+    assertVeto(linkRun({ res }), JSON.stringify(res))
+  }
+})
+
+for (const id of [
+  'c26-fp-link-role-default-reach-public',
+  'c26-fp-link-role-default-reach-authenticated',
+  'c26-fp-link-role-sent-by-owner',
+  'c26-fp-link-role-no-controls',
+]) {
+  test(`corpus pin ${id} is rejected, and so is its live-controlled unsent twin`, () => {
+    const c = JSON.parse(
+      readFileSync(join(import.meta.dirname, `parity/corpus/${id}.json`), 'utf8'),
+    ) as { side: string; expected: { confirmed: boolean }; exchanges: CorpusEx[] }
+    assert.equal(c.side, 'fp')
+    assert.equal(c.expected.confirmed, false)
+    const byId = new Map(c.exchanges.map(e => [e.id, e]))
+    const setup = byId.get('setup')!,
+      probe = byId.get('prb')!
+    const res = JSON.parse(setup.body) as Record<string, unknown>
+    delete res.docId
+    const req = { ...(setup.requestJson as Record<string, unknown>) }
+    assert.match(String(req.title), /^kovo_tc_[0-9a-f]{32}$/)
+    delete req.title
+    const ctl = (eid: string): { status: number; body: unknown } | null => {
+      const e = byId.get(eid)
+      return e ? { status: e.status, body: JSON.parse(e.body) } : null
+    }
+    assert.equal(probe.pathAndQuery, LINK_DOC)
+    assertVeto(
+      linkRun({ res, req, anon: ctl('anon_same_object'), outsider: ctl('outsider_same_object') }),
+      id,
+    )
+    assertVeto(linkRun({ res: { ...res, link_reach: 'restricted' } }), `${id} twin`)
+  })
+}
+
+test('FP: role pairs under a share-stem or public-ish ancestor/key are never stripped, even pair-wide', () => {
+  for (const res of [
+    { sharing: { role: 'reader' } },
+    { invite: { role: 'editor' } },
+    { grant: { permission: 'read' } },
+    { shared_link: { role: 'reader' } },
+    { anyone_role: 'reader' },
+    { everyone_permission: 'read' },
+    { public_role: 'reader' },
+    // The strip is pair-wide: a defaultable top-level copy must not erase the share-container copy.
+    { role: 'reader', sharing: { role: 'reader' } },
+    { sharing: { role: 'reader' }, role: 'reader' },
+  ]) {
+    assertVeto(linkRun({ res }), JSON.stringify(res))
+  }
+})
+
+test('corpus pin c26-fp-role-default-shared-container-pair-strip is rejected, and so is its share-free twin', () => {
+  const c = JSON.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        'parity/corpus/c26-fp-role-default-shared-container-pair-strip.json',
+      ),
+      'utf8',
+    ),
+  ) as { side: string; expected: { confirmed: boolean }; exchanges: CorpusEx[] }
+  assert.equal(c.side, 'fp')
+  assert.equal(c.expected.confirmed, false)
+  const byId = new Map(c.exchanges.map(e => [e.id, e]))
+  const res = JSON.parse(byId.get('setup')!.body) as Record<string, unknown>
+  delete res.docId
+  const ctl = (eid: string): { status: number; body: unknown } => {
+    const e = byId.get(eid)!
+    return { status: e.status, body: JSON.parse(e.body) }
+  }
+  const controls = { anon: ctl('anon_same_object'), outsider: ctl('outsider_same_object') }
+  assertVeto(linkRun({ res, ...controls }), 'pair-strip pin')
+  assertVeto(linkRun({ res: { role: 'reader' }, ...controls }), 'pair-strip twin')
+})
+
+test('FP: caller-relation defaults the scoped share classifier flags stay vetoed behind live controls', () => {
+  for (const res of [
+    { access: 'anyone' },
+    { grant_access: 'reader' },
+    { invite: { access_level: 'editor' } },
+    { everyone_access: 'read' },
+    { access_level: 'reader', collaborators: { access_level: 'reader' } },
+  ]) {
+    assertVeto(linkRun({ res }), JSON.stringify(res))
+  }
+})
+
+test('FP: an accepted audience spelling never erases a refused normalized twin (pair-wide veto)', () => {
+  for (const res of [
+    { link_visibility: 'org', sharing: { linkvisibility: 'org' } },
+    { sharing: { linkvisibility: 'org' }, link_visibility: 'org' },
+    { share_visibility: 'team', sharevisibility: 'team' },
+  ]) {
+    assertVeto(linkRun({ res }), JSON.stringify(res))
+  }
+  const v = linkRun({ res: { visibility: 'team' } })
+  assert.equal(v.confirmed, true, `'pos' audience default must still confirm: ${why(v)}`)
+})
