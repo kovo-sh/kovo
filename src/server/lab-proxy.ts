@@ -361,15 +361,16 @@ export async function waitForHealthCheck(
   origin: string,
   healthPath: string,
   timeoutMs: number,
+  /** When the caller's first health probe of this boot started: sliced discovery probes share one clock origin. */
+  bootStartedAtMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
   const path = healthPath.startsWith('/') ? healthPath : '/' + healthPath
   const url = `${origin}${path}`
-  const started = Date.now()
   const outcome = await awaitOriginRecovery(url, timeoutMs, signal)
   if (outcome.kind === 'recovered') {
     // The run's restart grace and recovery probe reuse this measured boot and the path the target answered on.
-    recordOriginBootFacts(origin, { healthPath: path, observedColdBootMs: Date.now() - started })
+    recordOriginBootFacts(origin, { healthPath: path, observedColdBootMs: Date.now() - bootStartedAtMs })
     return
   }
   signal?.throwIfAborted()

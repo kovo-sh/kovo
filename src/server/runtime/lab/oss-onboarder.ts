@@ -227,11 +227,13 @@ export async function discoverLabHttpEndpoint(input: {
   ports: readonly number[]
   paths: readonly string[]
   retarget: (port: number) => void
-  probe: (path: string, timeoutMs: number) => Promise<void>
+  /** `startedAtMs` is discovery's first-probe time, so a sliced probe can measure the whole cold boot. */
+  probe: (path: string, timeoutMs: number, startedAtMs: number) => Promise<void>
   timeoutMs: number
   signal?: AbortSignal
 }): Promise<LabHttpEndpoint> {
-  const deadline = Date.now() + input.timeoutMs
+  const startedAtMs = Date.now()
+  const deadline = startedAtMs + input.timeoutMs
   let attempts = 0
   let lastError = 'no probe ran'
   while (Date.now() < deadline) {
@@ -244,7 +246,11 @@ export async function discoverLabHttpEndpoint(input: {
         attempts += 1
         const single = input.ports.length === 1 && input.paths.length === 1
         try {
-          await input.probe(healthPath, single ? remaining : Math.min(PROBE_SLICE_MS, remaining))
+          await input.probe(
+            healthPath,
+            single ? remaining : Math.min(PROBE_SLICE_MS, remaining),
+            startedAtMs,
+          )
           return { port, healthPath, attempts }
         } catch (err) {
           if (input.signal?.aborted) throw err

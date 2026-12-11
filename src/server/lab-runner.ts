@@ -285,7 +285,8 @@ async function proveLabRuntime(
     ports: [...new Set([input.portCandidate, ...exposed.ports])],
     paths: input.explicitHealthPath ? [input.explicitHealthPath] : LAB_HEALTH_PATH_CANDIDATES,
     retarget: port => writeLabProxyTarget(input.proxyDir, input.primary.containerName, port),
-    probe: (path, timeoutMs) => waitForHealthCheck(input.origin, path, timeoutMs, params.signal),
+    probe: (path, timeoutMs, startedAtMs) =>
+      waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),
     timeoutMs: input.healthTimeoutMs,
     signal: params.signal,
   })

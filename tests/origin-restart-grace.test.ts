@@ -7,14 +7,18 @@
  *   - a permanently dead origin (refused across the whole grace window) still trips `origin_liveness_lost`, stops the
  *     run, and relabels unconfirmed proves `infra_unavailable`;
  *   - the run's end (`unbind`) cancels an in-flight recovery probe: it never trips afterwards;
- *   - the lab health check is the same probe (non-5xx = up, 5xx / refused until its window ends = timeout).
+ *   - the lab health check is the same probe (non-5xx = up, 5xx / refused until its window ends = timeout);
+ *   - multi-path endpoint discovery (1s probe slices) records the cold boot from its first probe, not the last slice.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-types.ts'
-import { awaitOriginRecovery } from '../src/server/boundary/transport/origin-recovery-probe.ts'
+import {
+  awaitOriginRecovery,
+  originBootFactsOf,
+} from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import {
   bindOriginLiveness,
@@ -25,6 +29,7 @@ import {
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { waitForHealthCheck } from '../src/server/lab-proxy.ts'
 import { resolveOriginRestartGraceMs } from '../src/server/run-safety-budgets.ts'
+import { discoverLabHttpEndpoint } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -193,13 +198,13 @@ describe('the anonymous recovery probe is the lab health check primitive', () =>
     assert.equal(down.kind, 'unrecovered')
     assert.ok(down.kind === 'unrecovered' && down.attempts >= 1)
     await assert.rejects(
-      waitForHealthCheck(o.origin, 'health', 200),
+      waitForHealthCheck(o.origin, 'health', 200, Date.now()),
       /health check timed out after 200ms/,
     )
     await o.up()
     const up = await awaitOriginRecovery(`${o.origin}/`, 1_000)
     assert.deepEqual(up.kind === 'recovered' && up.status, 404)
-    await waitForHealthCheck(o.origin, '/health', 1_000)
+    await waitForHealthCheck(o.origin, '/health', 1_000, Date.now())
     const edge = await restartingOrigin(502)
     t.after(() => edge.close())
     await edge.up()
@@ -234,5 +239,27 @@ describe('the anonymous recovery probe is the lab health check primitive', () =>
     assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '5000' }), 5_000)
     assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '999999' }), 120_000)
     assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '0' }), 30_000)
+  })
+
+  it('sliced multi-path discovery measures the cold boot from its first probe, not the last slice', async t => {
+    const o = await restartingOrigin(200)
+    t.after(() => o.close())
+    const boot = setTimeout(() => void o.up(), 1_500)
+    t.after(() => clearTimeout(boot))
+    const endpoint = await discoverLabHttpEndpoint({
+      ports: [80],
+      paths: ['/health', '/'],
+      retarget: () => {},
+      probe: (path, timeoutMs, startedAtMs) =>
+        waitForHealthCheck(o.origin, path, timeoutMs, startedAtMs),
+      timeoutMs: 4_000,
+    })
+    assert.ok(endpoint.attempts >= 2, 'the boot outlasted the first 1s probe slice')
+    const facts = originBootFactsOf(o.origin)
+    assert.ok(facts !== null)
+    assert.ok(
+      facts.observedColdBootMs >= 1_400,
+      `cold boot ${facts.observedColdBootMs}ms spans every slice`,
+    )
   })
 })
