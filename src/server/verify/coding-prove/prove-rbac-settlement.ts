@@ -36,6 +36,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
   ProveGuardAnchorPort,
   ProveGuardAnchorVerdict,
@@ -538,20 +539,23 @@ export async function settleProveIntraTenantRbac(
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
+    const inverted = rolesInvertedDiagnostic(privControl, probe)
+    if (inverted) deps.onCounter('coding_prove.rbac.roles_inverted')
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
       failedStage: code,
       reasonCode: code,
       hint:
-        code === MISSING_ROLE_PREMISE_CODE
+        (code === MISSING_ROLE_PREMISE_CODE
           ? missingPremiseHint(
               verdict.reason,
               { method: probe.method, template: resolvedPath, status: probe.status },
               denialWitnessCount,
               unresolved,
             ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
-          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`,
+          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
+        (inverted ? ` ${inverted}` : ''),
     }
   }
   return {

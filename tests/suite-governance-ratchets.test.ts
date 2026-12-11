@@ -303,8 +303,8 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // ============================================================================
 
   test('R3-05.3: check-kernel-review passes on non-kernel diffs, enforces concrete reviewer (same-family fresh session allowed) + rejecting FP bypass case, and honors Expedited-kernel-fix override', (t) => {
-    // Confirm 18-file canonical fallback list includes the R3-04 additions.
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 18)
+    // Confirm the 14-file canonical fallback list (DEL-LEGACY W2A-1 pruned 4 deleted runners) includes the R3-04 additions.
+    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 14)
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/terminal-oracle-registry.ts'))
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/verify-prove-handlers.ts'))
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/composite-autodag.ts'))

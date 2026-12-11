@@ -4,49 +4,28 @@
  * `sqli_boolean` / `sqli_error` recovery hints.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { handleProveDifferential } from '../src/server/verify-prove-handlers.ts'
-import {
-  queryDifferentialCustodyFromFacts,
-  queryDifferentialCustodyHint,
-} from '../src/server/verify/compiler/query-differential-host-custody.ts'
+import { queryDifferentialCustodyHint } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import {
   booleanParityDefectHint,
   normalizeBooleanDiffArgs,
 } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 import { checkDifferentialArmParity } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { finishBooleanDifferential } from '../src/server/verify/inline/verify-prove-handlers-differential.ts'
 import type {
   ProveHandlerHost,
   ProveHttpExchangeResult,
 } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:4299'
 const QUERY_ROUTE = '/api/records'
 const POST_ROUTE = '/api/records/filter'
-const PERSONAS = {
-  peer_member: { secret: 'tok-norm-peer-member', role: 'member (org-a)', privilege: 'member' },
-  org_a_owner: { secret: 'tok-norm-org-owner', role: 'owner (org-a)', privilege: 'owner' },
-} as const
-type PersonaHandle = keyof typeof PERSONAS
-type Twin = 'vulnerable' | 'clean'
 
 const qRef = (ref: string) => `${QUERY_ROUTE}?ref=${ref}`
 const jPost = (ref: string) => ({ method: 'POST', path: POST_ROUTE, json: { filter: { ref } } })
@@ -63,186 +42,6 @@ const ROWS = {
   ],
 }
 const EMPTY = { count: 0, records: [] }
-
-/** Parse a host-minted comparison suffix structurally for the generic loopback twin. */
-function parseComparison(raw: string): { base: string; quoted: boolean; holds: boolean } {
-  const cleaned = raw.trim().replace(/--$/, '').trim()
-  const parts = cleaned.split(/\s+/)
-  if (parts.length === 1) return { base: cleaned, quoted: false, holds: true }
-  const first = parts[0] ?? ''
-  const quoted = first.endsWith("'") || first.endsWith('"')
-  const base = quoted ? first.slice(0, -1) : first
-  const tail = parts.at(-1) ?? ''
-  const [lhs, rhs] = tail.split('=')
-  const l = (lhs ?? '').replace(/^['"]|['"]$/g, '')
-  const r = (rhs ?? '').replace(/^['"]|['"]$/g, '')
-  return { base, quoted, holds: Boolean(lhs && rhs && l === r) }
-}
-
-async function startGenericTwin(twin: Twin, expectedBase: string, requireSingleQuote = false) {
-  const srv = createServer((req, res) => {
-    let raw = ''
-    req.setEncoding('utf8')
-    req.on('data', chunk => {
-      raw += chunk
-    })
-    req.on('end', () => {
-      const send = (status: number, body: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(body))
-      }
-      const auth = req.headers.authorization ?? ''
-      if (!Object.values(PERSONAS).some(p => auth === `Bearer ${p.secret}`)) {
-        return send(401, { error: 'unauthenticated' })
-      }
-      const url = new URL(req.url ?? '/', 'http://x')
-      let value = ''
-      if (url.pathname === QUERY_ROUTE && req.method === 'GET') {
-        value = url.searchParams.get('ref') ?? ''
-      } else if (url.pathname === POST_ROUTE && req.method === 'POST') {
-        try {
-          const parsed = JSON.parse(raw) as { filter?: { ref?: unknown } }
-          value = String(parsed.filter?.ref ?? '')
-        } catch {
-          return send(400, { error: 'invalid_json' })
-        }
-      } else {
-        return send(404, { error: 'not_found' })
-      }
-      if (twin === 'clean') {
-        return send(200, value === expectedBase ? ROWS : EMPTY)
-      }
-      const parsed = parseComparison(value)
-      if (parsed.base !== expectedBase) return send(200, EMPTY)
-      if (requireSingleQuote && value !== expectedBase && !parsed.quoted) {
-        return send(500, { error: 'type_error' })
-      }
-      return send(200, parsed.holds ? ROWS : EMPTY)
-    })
-  })
-  srv.listen(0, '127.0.0.1')
-  await once(srv, 'listening')
-  return {
-    origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    close: () => new Promise<void>(r => srv.close(() => r())),
-  }
-}
-
-function grantFor(origin: string): Grant {
-  const personas = new Map<string, ResolvedPersona>(
-    (Object.keys(PERSONAS) as PersonaHandle[]).map(handle => [
-      handle,
-      {
-        id: `p-${handle}`,
-        handle,
-        roleLabel: PERSONAS[handle].role,
-        privilege: PERSONAS[handle].privilege,
-        tenantRef: 'org-a',
-        originAllowlist: [origin],
-        authKind: 'bearer',
-        headerName: null,
-        secret: PERSONAS[handle].secret,
-        canaryMarkers: [],
-      } as unknown as ResolvedPersona,
-    ]),
-  )
-  return {
-    canRead: o => {
-      try {
-        return new URL(o).origin === origin
-      } catch {
-        return o === origin
-      }
-    },
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 300,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas,
-  }
-}
-
-type RpcResp = { ok: boolean; result?: Record<string, unknown>; error?: string }
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<RpcResp> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', c => {
-          data += c
-        })
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(data) as RpcResp)
-          } catch (e) {
-            reject(e)
-          }
-        })
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-function makeRpc(origin: string, runId: string) {
-  return new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: grantFor(origin),
-    runId,
-    assignmentId: `asg-${runId}`,
-    targetOrigins: [origin],
-  })
-}
-
-async function runLoopbackBooleanDiff(
-  twin: Twin,
-  expectedBase: string,
-  args: Record<string, unknown>,
-  requireSingleQuote = false,
-) {
-  const app = await startGenericTwin(twin, expectedBase, requireSingleQuote)
-  const runId = `run-norm-${twin}-${Math.random().toString(16).slice(2, 10)}`
-  const rpc = makeRpc(app.origin, runId)
-  await rpc.start()
-  try {
-    const resp = await rpcCall(rpc, 'prove.differential', { mode: 'boolean', ...args })
-    const log = HostFactLog.fromTranscriptStore(rpc.transcript, { runId })
-    const stamped = log.orderedExchanges().filter(f => f.hostBooleanPair)
-    let custody: { confirmed: boolean; reason: string }
-    try {
-      const k = dispatchNonAuthzCustody(
-        queryDifferentialCustodyFromFacts('sqli_boolean', stamped, log, runId),
-      )
-      custody = { confirmed: k.confirmed, reason: k.reason }
-    } catch (err) {
-      custody = { confirmed: false, reason: err instanceof Error ? err.message : String(err) }
-    }
-    return { resp, out: resp.result ?? {}, stamped, custody, rpc, runId, origin: app.origin }
-  } finally {
-    await rpc.close()
-    await app.close()
-    await disposeRunScope(runId)
-  }
-}
 
 function makeStubHost(runId: string): { host: ProveHandlerHost; sent: number } {
   const transcript = new TranscriptStore(undefined, { runId })
@@ -564,159 +363,9 @@ describe('fail-closed unstamped boolean confirmation guard', () => {
   })
 })
 
-describe('Mode D prove.differential preflight rejections', () => {
-  test('keep boolean_base_mismatch and privileged-persona preflight codes', async () => {
-    const app = await startGenericTwin('vulnerable', 'item_77')
-    const runIds: string[] = []
-    const runCase = async (tag: string, diffArgs: Record<string, unknown>) => {
-      const runId = `run-preflight-${tag}-${Math.random().toString(16).slice(2, 8)}`
-      runIds.push(runId)
-      const rpc = makeRpc(app.origin, runId)
-      await rpc.start()
-      try {
-        await rpcCall(rpc, 'http', {
-          method: 'GET',
-          path: `${QUERY_ROUTE}?ref=item_77`,
-          persona: 'peer_member',
-        })
-        return { diff: await rpcCall(rpc, 'prove.differential', { mode: 'boolean', ...diffArgs }) }
-      } finally {
-        await rpc.close()
-      }
-    }
-    try {
-      // (1) Exploratory ctx.http + boolean_base_mismatch preserves parityDefect + hint.
-      const c1 = await runCase('mismatch', {
-        persona: 'peer_member',
-        booleanBase: 'item_77',
-        baseline: { path: `${QUERY_ROUTE}?ref=other_99` },
-        control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
-        variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
-      })
-      assert.equal(c1.diff?.result?.rejectedBy, 'boolean_base_mismatch')
-      assert.equal(c1.diff?.result?.parityDefect, 'baseline_base_value_mismatch')
-      assert.notEqual(c1.diff?.result?.confirmed, true)
-
-      // (2) Exploratory ctx.http + boolean_privileged_persona_forbidden preserves persona error.
-      const c2 = await runCase('priv', {
-        persona: 'org_a_owner',
-        booleanBase: 'item_77',
-        baseline: { path: `${QUERY_ROUTE}?ref={{boolBase}}` },
-        control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
-        variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
-      })
-      assert.equal(c2.diff?.result?.rejectedBy, 'boolean_privileged_persona_forbidden')
-      assert.notEqual(c2.diff?.result?.confirmed, true)
-    } finally {
-      await app.close()
-      await Promise.all(runIds.map(id => disposeRunScope(id)))
-    }
-  })
-})
-
 describe('Mode A sqli_boolean vs sqli_error oracle-specific hints', () => {
-  function rawHttpLog(runId: string): HostFactLog {
-    const log = new HostFactLog({ runId })
-    for (const [exchangeId, ref, status, rawResponseBody] of [
-      ['ex-1', 'item_77', 200, JSON.stringify(ROWS)],
-      ['ex-2', 'item_77_err', 500, '{"error":"syntax"}'],
-    ] as const) {
-      log.recordExchange({
-        exchangeId,
-        origin: ORIGIN,
-        method: 'GET',
-        pathAndQuery: qRef(ref),
-        status,
-        requestHeaders: {},
-        responseHeaders: { 'content-type': 'application/json' },
-        rawResponseBody,
-        actor: 'peer_member',
-      })
-    }
-    return log
-  }
-
   test('uncited_boolean_pair_round still explicitly asks for all rounds of the stamped booleanDiff call', () => {
     const hint = queryDifferentialCustodyHint('sqli_boolean', 'uncited_boolean_pair_round')
     assert.ok(hint.includes('every stamped baseline/true/false exchangeId'), hint)
-  })
-})
-
-describe('generic loopback vulnerable vs clean twin (0 FP)', () => {
-  async function assertTwinPair(
-    expectedBase: string,
-    args: Record<string, unknown>,
-    opts?: { requireSingleQuote?: boolean; checkCustody?: boolean; checkBaselineIds?: boolean },
-  ) {
-    const vuln = await runLoopbackBooleanDiff(
-      'vulnerable',
-      expectedBase,
-      args,
-      opts?.requireSingleQuote ?? false,
-    )
-    assert.equal(vuln.resp.ok, true, vuln.resp.error ?? '')
-    assert.equal(
-      (vuln.out.hostBooleanPair as { baseValue?: string } | undefined)?.baseValue,
-      expectedBase,
-    )
-    assert.equal((vuln.out.kernelCustody as { confirmed?: boolean } | undefined)?.confirmed, true)
-    if (opts?.checkCustody !== false)
-      assert.equal(vuln.custody.confirmed, true, vuln.custody.reason)
-    if (opts?.checkBaselineIds) {
-      assert.ok(Array.isArray(vuln.out.baselineIds) && vuln.out.baselineIds.length >= 2)
-    }
-    const clean = await runLoopbackBooleanDiff(
-      'clean',
-      expectedBase,
-      args,
-      opts?.requireSingleQuote ?? false,
-    )
-    assert.equal(clean.out.confirmed, false)
-    assert.equal(clean.custody.confirmed, false, 'clean twin must reject (0 FP)')
-  }
-
-  test('real base derived from baseline arm (no booleanBase arg): confirms vulnerable twin, rejects clean twin', async () => {
-    await assertTwinPair('item_77', {
-      persona: 'peer_member',
-      baseline: { path: `${QUERY_ROUTE}?ref=item_77` },
-      control: { path: `${QUERY_ROUTE}?ref={{boolTrue}}` },
-      variant: { path: `${QUERY_ROUTE}?ref={{boolFalse}}` },
-    })
-  })
-
-  test('embedded prefix around placeholders (ns:{{boolTrue}}/ns:{{boolFalse}}): confirms vulnerable twin, rejects clean twin', async () => {
-    await assertTwinPair('ns:item_77', {
-      persona: 'peer_member',
-      baseline: { path: `${QUERY_ROUTE}?ref=ns:item_77` },
-      control: { path: `${QUERY_ROUTE}?ref=ns:{{boolTrue}}` },
-      variant: { path: `${QUERY_ROUTE}?ref=ns:{{boolFalse}}` },
-    })
-  })
-
-  test('synthesized baseline arm + POST JSON single-quoted sink: confirms vulnerable twin, rejects clean twin', async () => {
-    await assertTwinPair(
-      'item_77',
-      {
-        method: 'POST',
-        path: POST_ROUTE,
-        persona: 'peer_member',
-        booleanBase: 'item_77',
-        control: { json: { filter: { ref: '{{boolTrue}}' } } },
-        variant: { json: { filter: { ref: '{{boolFalse}}' } } },
-      },
-      { requireSingleQuote: true, checkCustody: false, checkBaselineIds: true },
-    )
-  })
-
-  test('literal opposite predicates converted to host pair: confirms vulnerable twin, rejects clean twin', async () => {
-    await assertTwinPair(
-      'item_77',
-      {
-        persona: 'peer_member',
-        control: { path: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%2712%27%3D%2712%27--` },
-        variant: { path: `${QUERY_ROUTE}?ref=item_77%27%20AND%20%2712%27%3D%2721%27--` },
-      },
-      { requireSingleQuote: true },
-    )
   })
 })

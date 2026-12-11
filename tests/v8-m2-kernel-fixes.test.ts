@@ -19,7 +19,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
@@ -38,6 +38,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 const ORIGIN = 'https://api.example.test'
 const SIGNING_KEY = 'v8-m2-kernel-fixes-test-signing-key-0123456789abcdef'

@@ -241,6 +241,9 @@ export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
   // coding-prove `disabled_no_llm` floor); Wave 1A deleted the `run-session-pre-swarm.ts` + `autorize-*` cluster, its
   // verify bridges and `script-proof-finding.ts`; Wave 1B (DEL-LEGACY-VERIFY-52K-W1B) deletes the orphaned narrative below.
   'src/server/engine/finding-narrative.ts',
+  // DEL-LEGACY Wave 2A-1 deleted `verify/rpc/**` (VerifyRpcServer), the only product path into the `prove.*`
+  // handler cluster that still imports this registry; Wave 2A-2 deletes that cluster.
+  'src/server/protocol/hypothesis-registry.ts',
 ]
 /** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */
 export const PROOF_KERNEL_CYCLE_PIN: readonly [string, string] = [

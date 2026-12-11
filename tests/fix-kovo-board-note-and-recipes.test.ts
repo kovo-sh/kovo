@@ -3,7 +3,7 @@
  *   - `kovo-board note` (the verb the board renders as `#N note`) posts instead of exiting 2; every worker-postable
  *     rendered line names a verb the CLI accepts, and the usage error lists exactly those verbs.
  *   - Cross-tenant oracle recipes bind `a` / `b` to personas in DISTINCT tenants (never the first two personas,
- *     which may share one tenant); the intra-tenant RBAC recipe binds a same-tenant, distinct-role pair.
+ *     which may share one tenant); the intra-tenant RBAC recipe binds a same-tenant pair by declared role rank.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -57,13 +57,14 @@ interface TestPersona {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
+  readonly rank: number | null
 }
 // Tenant A holds two personas, so the first two personas share one tenant.
 const PERSONAS: readonly TestPersona[] = [
-  { id: 'anonymous', tenant: null, role: null, authenticated: false },
-  { id: 'alice', tenant: 'org-a', role: 'admin', authenticated: true },
-  { id: 'amy', tenant: 'org-a', role: 'member', authenticated: true },
-  { id: 'bob', tenant: 'org-b', role: 'member', authenticated: true },
+  { id: 'anonymous', tenant: null, role: null, authenticated: false, rank: null },
+  { id: 'alice', tenant: 'org-a', role: 'admin', authenticated: true, rank: 3 },
+  { id: 'amy', tenant: 'org-a', role: 'member', authenticated: true, rank: 1 },
+  { id: 'bob', tenant: 'org-b', role: 'member', authenticated: true, rank: 1 },
 ]
 
 /** A recipe's persona preamble: every line through its `if (!a || !b) throw` guard. */
@@ -75,12 +76,15 @@ function preambleOf(exampleScript: string): string {
 }
 
 /** Runs a recipe's persona preamble against `PERSONAS`. */
-function bindPair(exampleScript: string): [TestPersona, TestPersona] {
+function bindPair(
+  exampleScript: string,
+  personas: readonly TestPersona[] = PERSONAS,
+): [TestPersona, TestPersona] {
   const preamble = preambleOf(exampleScript)
   const run = new Function('kovo', `${preamble}\nreturn [a, b]`) as (
     k: unknown,
   ) => [TestPersona, TestPersona]
-  return run({ personas: PERSONAS })
+  return run({ personas })
 }
 
 const routeModes = (name: string) => {
@@ -106,12 +110,15 @@ describe('oracle recipes bind tenant-correct persona pairs', () => {
     assert.throws(() => run({ personas: PERSONAS.slice(0, 3) }), /distinct tenants/)
   })
 
-  it('the intra-tenant RBAC recipe picks a same-tenant pair with distinct roles', () => {
+  it('the intra-tenant RBAC recipe picks a same-tenant pair by declared rank, never array order', () => {
+    const lowerFirst = [PERSONAS[0]!, PERSONAS[2]!, PERSONAS[1]!, PERSONAS[3]!]
     for (const m of routeModes('intra_tenant_rbac')) {
-      const [a, b] = bindPair(m.exampleScript)
-      assert.deepEqual([a.id, b.id], ['alice', 'amy'], m.dialectId)
-      assert.equal(a.tenant, b.tenant)
-      assert.notEqual(a.role, b.role)
+      for (const personas of [PERSONAS, lowerFirst]) {
+        const [a, b] = bindPair(m.exampleScript, personas)
+        assert.deepEqual([a.id, b.id], ['alice', 'amy'], m.dialectId)
+        assert.equal(a.tenant, b.tenant)
+        assert.ok((a.rank ?? -1) > (b.rank ?? -1))
+      }
     }
   })
 })

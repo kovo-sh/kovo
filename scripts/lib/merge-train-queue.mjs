@@ -52,7 +52,11 @@ import { promisify } from 'node:util'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './kovo-state-dir.mts'
 import { waitForTicket } from './merge-train-dag-wait.mts'
-import { KERNEL_MANIFEST_REL, parseKernelManifest } from './kovo-dispatch-kernel-review.mjs'
+import {
+  KERNEL_MANIFEST_REL,
+  isTrainSpecialPath as isKernelPath,
+  parseKernelManifest,
+} from './kovo-dispatch-kernel-review.mjs'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
 import * as size from './merge-train-batch-size.mts'
@@ -487,7 +491,6 @@ function gitOut(repo, args) {
 
 const mainHead = repo =>
   gitOut(repo, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).out
-const isKernelPath = path => path === KERNEL_MANIFEST_REL || path.startsWith('src/server/kernel/')
 function changedPaths(repo, range) {
   const diff = gitOut(repo, ['diff', '--name-only', '--no-renames', '-z', range])
   return diff.ok ? diff.out.split('\0').filter(Boolean) : null

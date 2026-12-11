@@ -16,6 +16,7 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 import {
   encodeRequestBody,
@@ -32,7 +33,7 @@ const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?, followRedirects?'
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url, ... }) | ` +
+  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url (or path), ... }) | ` +
   'kovo.http({ persona, url, ... })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
@@ -207,7 +208,7 @@ function normalizeBody(
   byteBodies: boolean,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
   return asMisuse(() =>
-    encodeRequestBody(raw, headers, {
+    encodeRequestBody(realmBodyCarrierOf(raw, headers), headers, {
       binary: r => binaryCarrierBodyOf(r, byteBodies),
       searchParams: hostSearchParamsOf,
       serializeJson: false,
@@ -217,7 +218,9 @@ function normalizeBody(
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
 function urlStringRequest(url: string, options: Record<string, unknown>): Record<string, unknown> {
-  if ('url' in options) throw misuse('pass the url once: as the 2nd argument, not also in options')
+  if ('url' in options || 'path' in options) {
+    throw misuse('pass the url once: as the 2nd argument, not also as options.url / options.path')
+  }
   const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(url.trim())
   if (!verb) return { ...options, url }
   const method = verb[1]!.toUpperCase()
@@ -227,6 +230,14 @@ function urlStringRequest(url: string, options: Record<string, unknown>): Record
     )
   }
   return { ...options, url: verb[2]!, method }
+}
+
+/** `{ path }` is the request-object alias of `{ url }` (one of the two, never both). */
+function urlFromPathAlias(raw: Record<string, unknown>): Record<string, unknown> {
+  if (!('path' in raw)) return raw
+  if ('url' in raw) throw misuse('pass the url once: "url" or its alias "path", not both')
+  const { path, ...rest } = raw
+  return { ...rest, url: path }
 }
 
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
@@ -269,10 +280,11 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
   let argc = args.length
   while (argc > 1 && args[argc - 1] === undefined) argc--
-  const { persona, raw } = requestShapeOf(args.slice(0, argc))
+  const { persona, raw: shaped } = requestShapeOf(args.slice(0, argc))
   if (typeof persona !== 'string' || persona.trim().length === 0) {
     throw misuse('persona must be a non-empty string')
   }
+  const raw = urlFromPathAlias(shaped)
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
   if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
@@ -674,15 +686,7 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
 
 /** Host side of the realm shims: every value it returns is a primitive or a realm value. */
 function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
-  const guard =
-    <A extends unknown[], R>(fn: (...a: A) => R) =>
-    (...a: A): unknown => {
-      try {
-        return membrane.toRealm(fn(...a))
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    }
+  const guard = realmGuard(membrane)
   const URL_OF_SHIM = new WeakMap<object, URL>()
   const hostUrlOf = (shim: object): URL => {
     const host = URL_OF_SHIM.get(shim)
@@ -746,7 +750,8 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
 /**
  * Proof-script sandbox: a contextified global object (created with {@link PROVE_SANDBOX_CONTEXT_OPTIONS}; a later
  * `createContext` on it returns it unchanged) exposing a membrane-wrapped `kovo` and buffered `console`, realm
- * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, and a poisoned `fetch`
+ * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, realm-built binary globals
+ * (`Buffer` / `Blob` / `File` / `FormData`, `installProveBinaryRealm`), and a poisoned `fetch`
  * (`require` stays undefined). Language intrinsics are the realm's own (never host constructors). No timers, no I/O, no `process`.
  */
 export function buildProveSandboxGlobals(
@@ -768,7 +773,8 @@ export function buildProveSandboxGlobals(
   Object.assign(bridge, realmShimBridge(membrane))
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)
-  for (const [name, value] of Object.entries(tk.globals)) sandbox[name] = value
+  const binary = installProveBinaryRealm(sandbox, membrane)
+  for (const [name, value] of Object.entries({ ...tk.globals, ...binary })) sandbox[name] = value
   return sandbox
 }
 

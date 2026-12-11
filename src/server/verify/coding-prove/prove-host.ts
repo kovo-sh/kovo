@@ -30,6 +30,7 @@ import {
   type RejectedProofRounds,
   type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
+import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
 import {
   compileProveScript,
@@ -483,6 +484,11 @@ export class CodingProveHost {
         result: r,
         notes,
         onCounter: this.core.onCounter,
+        detail: proveRejectionDetailOf({
+          result: r,
+          exchanges,
+          guardAnchors: this.core.guardAnchors,
+        }),
       })
     }
     const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]

@@ -31,10 +31,7 @@ export const CORE_GATE_INVARIANT_TESTS: readonly string[] = Object.freeze([
   'tests/r3-06-quarantine.test.ts',
 ])
 
-export const GATE_TEST_EXACT: ReadonlySet<string> = new Set([
-  ...CORE_GATE_INVARIANT_TESTS,
-  'tests/v8-seam1-golden-e2e.test.ts',
-])
+export const GATE_TEST_EXACT: ReadonlySet<string> = new Set([...CORE_GATE_INVARIANT_TESTS])
 
 export const SCHEMA_AUTHORITY_TESTS: readonly string[] = Object.freeze([
   'tests/arch-b3-cascade.test.ts',

@@ -128,6 +128,14 @@ describe('kovo-dispatch kernel-manifest guard (job-done)', () => {
     )
   })
 
+  test('(a) a diff touching only scripts/kernel-manifest.json is a kernel-lane violation', async t => {
+    const s = setup(t, ['scripts/kernel-manifest.json'])
+    const { result, preGate } = await jobDone(t, s, {})
+    assert.equal(result.exit, 1)
+    assert.equal(result.detail, 'KERNEL_MANIFEST_VIOLATION files=scripts/kernel-manifest.json')
+    assert.deepEqual(preGate, [], 'pre-gate oxfmt never runs')
+  })
+
   test('(b) "allowKernel": true on a held (--hold) job lets the kernel diff through cleanly', async t => {
     const s = setup(t, [KERNEL_FILE])
     const held = { autoMerge: false, deferMerge: false }

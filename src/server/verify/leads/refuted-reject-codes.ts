@@ -186,7 +186,6 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   intervening_mutation: true,
   intervening_role_mutation: true,
   intervening_share_grant: true,
-  intervening_share_or_grant: true,
   intervening_victim_mutation: true,
   invalid_advisory_id: true,
   invalid_base_path: true,

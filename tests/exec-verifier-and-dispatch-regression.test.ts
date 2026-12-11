@@ -23,7 +23,7 @@ import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { CompositeProofReceipt, HostSignedTranscript } from '../src/server/composite-receipt.ts'
+import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import {
   classifyRootViolationQuotientPair,
   extractCompositeChainDedupSignature,
@@ -50,10 +50,7 @@ import { retestCompositeChainPatch } from '../src/server/remediation/patch-workf
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  buildCompositeVerifyOptionsFromGrant,
-  extractHopActors,
-} from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Consolidated from tests/fix-p2-unauth-cwe.test.ts.
@@ -111,47 +108,6 @@ describe('unauthenticated hop actors and CWE mapping', () => {
   const denied = (route: string) => [{ principal: UNAUTHENTICATED_HOP_ACTOR, method: 'GET', route }]
   const subj = (rec: unknown, extra: Partial<RootMintSubject> = {}): RootMintSubject =>
     ({ origin: ORIGIN, compositeReceipt: rec, hopActors: UNAUTH_ACTORS, vulnClass: (rec as { terminalVulnClass: string }).terminalVulnClass, ...extra })
-
-  // ---------------------------------------------------------------------------------------------
-  // Fix 1a — extractHopActors: 'unauthenticated' vs null (unknown)
-  // ---------------------------------------------------------------------------------------------
-
-  function hostEntry(exchangeId: string, over: { handle?: string | null; actorPersona?: string | null; headers?: Record<string, string> | null; op?: string; consumed?: string; tenant?: string } = {}) {
-    return {
-      exchangeId, op: over.op ?? 'http', ...(over.actorPersona !== undefined ? { actorPersona: over.actorPersona } : {}),
-      ...(over.consumed ? { consumedCapabilityId: over.consumed } : {}), ...(over.tenant ? { actorTenant: over.tenant } : {}),
-      step: {
-        id: exchangeId, arm: 'probe', method: 'POST', route: '/v1/workspaces', pathAndQuery: '/v1/workspaces', status: 200,
-        actor: { handle: over.handle ?? null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-        requestHeaders: over.headers === undefined ? { 'content-type': 'application/json' } : over.headers,
-      },
-    }
-  }
-
-  test('1a: extractHopActors emits unauthenticated for observed credentialless hops and null for unknown hops', () => {
-    const rec = receipt('c-actors', [
-      { hopId: 'h1', method: 'POST', path: '/v1/workspaces' }, { hopId: 'h2', method: 'GET', path: '/v1/a' }, { hopId: 'h3', method: 'GET', path: '/v1/b' },
-      { hopId: 'h4', method: 'GET', path: '/v1/c' }, { hopId: 'h5', method: 'GET', path: '/v1/d' }, { hopId: 'h6', method: 'GET', path: '/v1/e' },
-      { hopId: 'h7', method: 'GET', path: '/v1/f' }, { hopId: 'h8', method: 'GET', path: '/v1/g' },
-    ], []) as unknown as CompositeProofReceipt
-    rec.hops[7]!.exchangeIds = []
-    const transcript = { entries: [
-      hostEntry('c-actors-h1'), // credentialless
-      hostEntry('c-actors-h2', { actorPersona: 'alice' }), // real persona
-      hostEntry('c-actors-h3', { actorPersona: 'cap:hop_h1:owner', consumed: 'cap:hop_h1:owner' }), // capability-injected
-      hostEntry('c-actors-h4', { headers: { Authorization: '[redacted]' } }), // ad-hoc credential header, no persona
-      hostEntry('c-actors-h5', { headers: null }), // header map never observed
-      hostEntry('c-actors-h6', { op: 'crypto' }), // host-local op, not a network exchange
-      hostEntry('c-actors-h7', { tenant: 'org_a' }), // host-bound identity
-    ] } as unknown as HostSignedTranscript
-    assert.deepEqual(extractHopActors(rec, transcript), {
-      h1: 'unauthenticated', h2: 'alice', h3: 'cap:hop_h1:owner', h4: null, h5: null, h6: null, h7: null, h8: null,
-    })
-    // A hop whose cited exchanges are missing from the host transcript stays unknown.
-    assert.equal(extractHopActors(rec, { entries: [] } as unknown as HostSignedTranscript).h1, null)
-    // The step actor handle still wins when `actorPersona` is absent.
-    assert.equal(extractHopActors(rec, { entries: [hostEntry('c-actors-h1', { handle: 'bob' })] } as unknown as HostSignedTranscript).h1, 'bob')
-  })
 
   test('1a: shared credentialless predicate and persona helper', () => {
     assert.equal(isCredentiallessExchange([null, '', []], ['content-type', 'accept']), true)

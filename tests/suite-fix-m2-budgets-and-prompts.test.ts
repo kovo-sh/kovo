@@ -10,11 +10,8 @@
  */
 
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -23,7 +20,6 @@ import { fileURLToPath } from 'node:url'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import type { LocalApp } from '../scripts/serve.ts'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { BrowserCaptureManager } from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   CaptureStreamEvent,
@@ -39,36 +35,17 @@ import {
   DerivedCustodyError,
   getRunCustodyBudgetUsage,
   resetRunCustodyBudgets,
-  SEAL_FIELD_NOT_FOUND_ERROR,
-  SEAL_REGEX_RETIRED_ERROR,
 } from '../src/server/boundary/custody/derived.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
   CompositeProofReceipt,
   HostSignedTranscript,
   HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { clearQaAnomalies, listQaAnomalies } from '../src/server/qa-anomalies.ts'
 import type { QaAnomalyRecord } from '../src/server/qa-anomalies.ts'
-import {
-  isLiveRuntimeVerificationRun,
-  STATIC_AST_LIVE_TARGET_REJECT_MESSAGE,
-} from '../src/server/verify/inline/exec-verify.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
+import { isLiveRuntimeVerificationRun } from '../src/server/verify/inline/exec-verify.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -90,54 +67,6 @@ describe('M2 budgets and per-endpoint seal caps', () => {
    */
 
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-
-  interface RpcResp {
-    ok: boolean
-    result?: unknown
-    error?: string
-  }
-
-  function rpcCall(server: VerifyRpcServer, op: string, args: Record<string, unknown> = {}): Promise<RpcResp> {
-    return new Promise((resolvePromise, reject) => {
-      const body = JSON.stringify({ op, args })
-      const req = httpRequest({
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      }, res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', chunk => { data += chunk })
-        res.on('end', () => {
-          try { resolvePromise(JSON.parse(data) as RpcResp) } catch (err) { reject(err) }
-        })
-      })
-      req.on('error', reject)
-      req.end(body)
-    })
-  }
-
-  function makeGrant(origin: string, secrets: Array<{ value: string; placeholder: string }> = []): Grant {
-    return {
-      canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-      audit: () => undefined,
-      allowLocalLab: true,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map(),
-      secrets,
-    }
-  }
-
-  function sha256(val: string): string {
-    return createHash('sha256').update(val, 'utf8').digest('hex')
-  }
 
   test('M2 budgets: default ceilings are 1024 composite / 4096 run seals / 256 per-endpoint seals and remain strictly bounded', (t) => {
     assert.equal(DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN, 1024)
@@ -200,234 +129,6 @@ describe('M2 budgets and per-endpoint seal caps', () => {
       vault.seal({ hopReceiptId: `h${i}`, slot: 'tok', rawValue: `secret_val_${String(i).padStart(6, '0')}` })
     }
     assert.equal(vault.list().length, 600)
-  })
-
-  test('M2 budgets: invalid/malformed RPC calls fail argument validation WITHOUT consuming run/endpoint budgets', async (t) => {
-    const runId = 'run-m2-malformed-no-drain'
-    resetRunCustodyBudgets(runId)
-    t.after(() => resetRunCustodyBudgets(runId))
-
-    const target = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ access_token: 'oidc_tok_live_88990011' }))
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => target.close(() => r())))
-    await once(target, 'listening')
-    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker(), grant: makeGrant(origin), runId, assignmentId: 'a-malformed', targetOrigins: [origin],
-      maxSealsPerRun: 2, maxSealsPerEndpoint: 2, maxCompositeVerifiesPerRun: 2,
-    })
-    await rpc.start()
-    t.after(() => rpc.close())
-
-    const ex = await rpcCall(rpc, 'http.send', { path: '/oidc/token', method: 'POST' })
-    assert.equal(ex.ok, true)
-    const exchangeId = (ex.result as { exchangeId: string }).exchangeId
-
-    // All malformed capability.seal calls must fail validation and consume 0 budget
-    const badSealCalls: Array<Record<string, unknown>> = [
-      {},
-      { exchangeId: 'non-existent-ex', slot: 's', jsonPath: '$.access_token' },
-      { exchangeId, slot: '', jsonPath: '$.access_token' },
-      { exchangeId, slot: 'bad/slot with spaces', jsonPath: '$.access_token' },
-      { exchangeId, slot: 's1', jsonPath: '$.access_token', kind: 42 },
-      { exchangeId, slot: 's1', jsonPath: '$.access_token', ttlMs: -5 },
-      { exchangeId, slot: 's1' }, // missing selector
-      { exchangeId, slot: 's1', regex: '"access_token":"([^"]+)"' }, // retired regex
-      { exchangeId, slot: 's1', jsonPath: '$.access_token', regex: '"access_token":"([^"]+)"' }, // retired regex alongside jsonPath
-    ]
-    for (const args of badSealCalls) {
-      const r = await rpcCall(rpc, 'capability.seal', args)
-      assert.equal(r.ok, false, `expected failure for ${JSON.stringify(args)}`)
-    }
-    // Malformed crypto.hmacSign / crypto.jwtSign calls must consume 0 budget
-    for (const [op, args] of [
-      ['crypto.hmacSign', {}],
-      ['crypto.hmacSign', { secretHandle: 'cap:hop_1:k', literalKey: 'x', payload: 'p' }],
-      ['crypto.hmacSign', { literalKey: 'k', payload: 123 }],
-      ['crypto.hmacSign', { literalKey: 'public-literal-key-123', payload: 'p', alg: 'md5' }],
-      ['crypto.hmacSign', { literalKey: 'public-literal-key-123', payload: 'p', encoding: 'ascii' }],
-      ['crypto.jwtSign', {}],
-      ['crypto.jwtSign', { secretHandle: 'cap:hop_1:k', claims: 'not-obj' }],
-      ['crypto.jwtSign', { secretHandle: 'cap:hop_1:k', claims: { sub: 'u' }, alg: 'none' }],
-      ['crypto.jwtSign', { secretHandle: 'cap:hop_1:k', claims: { sub: 'u' }, alg: 'HS256', header: { alg: 'HS512' } }],
-    ] as const) {
-      const r = await rpcCall(rpc, op, args as unknown as Record<string, unknown>)
-      assert.equal(r.ok, false, `expected ${op} failure`)
-    }
-
-    // Malformed composite.verify calls must consume 0 budget
-    for (const args of [
-      {},
-      { receipt: null },
-      { receipt: 'invalid' },
-      { receipt: { chainId: 'c1', hops: [] } },
-      { receipt: { chainId: 'c1', hops: 'not-array' } },
-    ]) {
-      const r = await rpcCall(rpc, 'composite.verify', args)
-      assert.equal(r.ok, false)
-      assert.match(r.error ?? '', /non-empty hops array/i)
-    }
-
-    assert.deepEqual(getRunCustodyBudgetUsage(runId), { sealTotal: 0, compositeVerifyTotal: 0, sealByEndpoint: {} })
-
-    // Valid seal now succeeds and consumes exactly 1 budget (duplicate immutable slot does not consume extra budget!)
-    const okSeal = await rpcCall(rpc, 'capability.seal', {
-      exchangeId, hopReceiptId: '1', slot: 'oidcAccessToken', jsonPath: '$.access_token', kind: 'bearer_token',
-    })
-    assert.equal(okSeal.ok, true, okSeal.error ?? '')
-    assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 1)
-
-    const dupSeal = await rpcCall(rpc, 'capability.seal', {
-      exchangeId, hopReceiptId: '1', slot: 'oidcAccessToken', jsonPath: '$.access_token',
-    })
-    assert.equal(dupSeal.ok, false)
-    assert.match(dupSeal.error ?? '', /immutable/i)
-    assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 1, 'immutable handle rejection must not consume budget')
-  })
-
-  test('M2 capability.seal: handles $. and bare jsonPath, header, setCookie, locationQuery/queryParam, BOM, and clear non-secret errors', async (t) => {
-    const runId = 'run-m2-seal-selectors'
-    resetRunCustodyBudgets(runId)
-    t.after(() => resetRunCustodyBudgets(runId))
-
-    const OIDC_TOK = 'oidc_access_tok_alpha_99887766'
-    const TPL_ID = 'tpl_prod_44556677'
-    const JOB_ID = 'job_export_11223344'
-    const ITEM_ID = 'item_nested_55667788'
-    const HDR_TOK = 'hdr_secret_x_api_33445566'
-    const CK_ONE = 'ck_first_val_112233=='
-    const CK_TWO = 'ck_second_val_99887766'
-    const LOC_CODE = 'auth_code_redirect_77665544'
-    const LOC_FRAG = 'frag_access_tok_66554433'
-    const HIDDEN_SECRET = 'hidden_vault_secret_00998877'
-
-    const target = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname === '/oidc/token') {
-        res.writeHead(200, {
-          'content-type': 'application/json',
-          'x-api-token': HDR_TOK,
-          'set-cookie': [
-            `first_sid=${CK_ONE}; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/; HttpOnly`,
-            `second_sid=${CK_TWO}; Path=/; SameSite=Lax`,
-          ],
-        })
-        // Include UTF-8 BOM to verify BOM-tolerant JSON parsing
-        res.end('\uFEFF' + JSON.stringify({
-          access_token: OIDC_TOK,
-          template: { id: TPL_ID },
-          jobId: JOB_ID,
-          items: [{ id: ITEM_ID }],
-          hidden: HIDDEN_SECRET,
-        }))
-        return
-      }
-      if (url.pathname === '/oauth/authorize') {
-        res.writeHead(302, {
-          location: `https://client.example.invalid/callback?code=${LOC_CODE}&state=ok#access_token=${LOC_FRAG}&token_type=bearer`,
-        })
-        res.end('')
-        return
-      }
-      if (url.pathname === '/oauth/rel-redirect') {
-        res.writeHead(302, { location: `/next/step?token=${LOC_CODE}` })
-        res.end('')
-        return
-      }
-      res.writeHead(404, { 'content-type': 'text/plain' })
-      res.end('not found')
-    }).listen(0, '127.0.0.1')
-    t.after(() => new Promise<void>(r => target.close(() => r())))
-    await once(target, 'listening')
-    const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker(),
-      grant: makeGrant(origin, [{ value: HIDDEN_SECRET, placeholder: '[redacted:hidden]' }]),
-      runId, assignmentId: 'a-selectors', targetOrigins: [origin],
-      maxSealsPerExchange: 30,
-    })
-    await rpc.start()
-    t.after(() => rpc.close())
-
-    const exJson = await rpcCall(rpc, 'http.send', { path: '/oidc/token', method: 'POST' })
-    assert.equal(exJson.ok, true)
-    const jsonId = (exJson.result as { exchangeId: string }).exchangeId
-
-    const exRedir = await rpcCall(rpc, 'http.send', { path: '/oauth/authorize', method: 'GET', followRedirects: false })
-    assert.equal(exRedir.ok, true)
-    const redirId = (exRedir.result as { exchangeId: string }).exchangeId
-
-    const exRelRedir = await rpcCall(rpc, 'http.send', { path: '/oauth/rel-redirect', method: 'GET', followRedirects: false })
-    assert.equal(exRelRedir.ok, true)
-    const relRedirId = (exRelRedir.result as { exchangeId: string }).exchangeId
-
-    // Cookie attribute name (e.g. Path) must NOT be matched as a cookie name
-    const attrMiss = await rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '1', slot: 'attr_miss', setCookie: 'Path' })
-    assert.equal(attrMiss.ok, false)
-    assert.equal(attrMiss.error, SEAL_FIELD_NOT_FOUND_ERROR)
-
-    // 1) Both $. and bare dot-paths work cleanly
-    const cases: Array<{ exId: string; slot: string; args: Record<string, unknown>; expectedRaw: string; expectedKind: string }> = [
-      { exId: jsonId, slot: 'oidc_dollar', args: { jsonPath: '$.access_token', kind: 'bearer_token' }, expectedRaw: OIDC_TOK, expectedKind: 'bearer_token' },
-      { exId: jsonId, slot: 'oidc_bare', args: { jsonPath: 'access_token', kind: 'bearer_token' }, expectedRaw: OIDC_TOK, expectedKind: 'bearer_token' },
-      { exId: jsonId, slot: 'tpl_dollar', args: { jsonPath: '$.template.id' }, expectedRaw: TPL_ID, expectedKind: 'generic_secret' },
-      { exId: jsonId, slot: 'tpl_bare', args: { jsonPath: 'template.id' }, expectedRaw: TPL_ID, expectedKind: 'generic_secret' },
-      { exId: jsonId, slot: 'job_dollar', args: { jsonPath: '$.jobId' }, expectedRaw: JOB_ID, expectedKind: 'generic_secret' },
-      { exId: jsonId, slot: 'item_dollar', args: { jsonPath: '$.items[0].id' }, expectedRaw: ITEM_ID, expectedKind: 'generic_secret' },
-      { exId: jsonId, slot: 'item_bare', args: { jsonPath: 'items[0].id' }, expectedRaw: ITEM_ID, expectedKind: 'generic_secret' },
-      { exId: jsonId, slot: 'hdr_ci', args: { header: 'X-API-Token' }, expectedRaw: HDR_TOK, expectedKind: 'header_secret' },
-      { exId: jsonId, slot: 'setck_1', args: { setCookie: 'first_sid' }, expectedRaw: CK_ONE, expectedKind: 'cookie' },
-      { exId: jsonId, slot: 'setck_2', args: { setCookie: 'second_sid' }, expectedRaw: CK_TWO, expectedKind: 'cookie' },
-      { exId: jsonId, slot: 'ck_alias', args: { cookie: 'second_sid' }, expectedRaw: CK_TWO, expectedKind: 'cookie' },
-      { exId: redirId, slot: 'loc_code', args: { locationQuery: 'code' }, expectedRaw: LOC_CODE, expectedKind: 'generic_secret' },
-      { exId: redirId, slot: 'loc_frag', args: { locationQuery: 'access_token', kind: 'bearer_token' }, expectedRaw: LOC_FRAG, expectedKind: 'bearer_token' },
-      { exId: relRedirId, slot: 'loc_qparam', args: { queryParam: 'token' }, expectedRaw: LOC_CODE, expectedKind: 'generic_secret' },
-    ]
-    for (const c of cases) {
-      const res = await rpcCall(rpc, 'capability.seal', { exchangeId: c.exId, hopReceiptId: '1', slot: c.slot, ...c.args })
-      assert.equal(res.ok, true, `case ${c.slot} failed: ${res.error ?? ''}`)
-      const out = res.result as { handle: string; meta: { kind: string; defaultCookieName?: string } }
-      assert.equal(out.meta.kind, c.expectedKind, `unexpected kind for ${c.slot}`)
-      assert.equal(rpc.capabilityVault.getMeta(out.handle)?.sha256, sha256(c.expectedRaw), `wrong sealed bytes for ${c.slot}`)
-      assert.equal(JSON.stringify(res).includes(c.expectedRaw), false, `raw value leaked for ${c.slot}`)
-      if (c.slot === 'setck_1') assert.equal(out.meta.defaultCookieName, 'first_sid')
-    }
-
-    // 2) R2-C-3: regex selector strictly rejected with clear non-secret message (byte-identical for true vs false lookahead)
-    const rxTrue = await rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'rx1', regex: '(?="hidden":"hidden_)access_token' })
-    const rxFalse = await rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'rx2', regex: '(?="hidden":"zzz_)access_token' })
-    assert.equal(rxTrue.ok, false)
-    assert.equal(rxFalse.ok, false)
-    assert.equal(rxTrue.error, SEAL_REGEX_RETIRED_ERROR)
-    assert.equal(rxFalse.error, SEAL_REGEX_RETIRED_ERROR)
-
-    // 3) Extraction misses return crystal-clear constant non-secret message and never echo secrets
-    const misses = await Promise.all([
-      rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'm1', jsonPath: '$.nonexistent' }),
-      rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'm2', header: 'x-missing' }),
-      rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'm3', setCookie: 'missing_cookie' }),
-      rpcCall(rpc, 'capability.seal', { exchangeId: redirId, hopReceiptId: '2', slot: 'm4', locationQuery: 'missing_param' }),
-      rpcCall(rpc, 'capability.seal', { exchangeId: jsonId, hopReceiptId: '2', slot: 'm5', value: HIDDEN_SECRET }),
-    ])
-    for (const m of misses) {
-      assert.equal(m.ok, false)
-      assert.equal(m.error, SEAL_FIELD_NOT_FOUND_ERROR)
-      assert.equal((m.error ?? '').includes(HIDDEN_SECRET), false)
-      assert.equal((m.error ?? '').includes(OIDC_TOK), false)
-    }
-  })
-
-  test('M2 invariants: verify-rpc.ts <= 2300 LOC, derived-custody.ts <= 650 LOC, zero direct egressHttp2 bypasses', () => {
-    const rpcSrc = readFileSync(join(REPO_ROOT, 'src/server/verify/rpc/verify-rpc.ts'), 'utf8')
-    const rpcLoc = rpcSrc.trimEnd().split('\n').length
-    assert.ok(rpcLoc <= 2300, `verify-rpc.ts is ${rpcLoc} LOC (must be <= 2300)`)
-    assert.equal(/\begressHttp2\s*\(/.test(rpcSrc), false, 'verify-rpc.ts must not call egressHttp2 directly (C-1)')
-    const custodyLoc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/derived-custody.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8').trimEnd().split('\n').length
-    assert.ok(custodyLoc <= 650, `derived-custody.ts is ${custodyLoc} LOC (must be <= 650)`)
   })
 })
 
@@ -500,28 +201,6 @@ describe('M2 edge binding and upstream setup-hop custody', () => {
       ...extra,
     }
     return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
-  }
-
-  function json(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
-    const body = JSON.stringify(value)
-    res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), ...headers })
-    res.end(body)
-  }
-
-  async function readBody(req: IncomingMessage): Promise<string> {
-    const chunks: Buffer[] = []
-    for await (const chunk of req) chunks.push(Buffer.from(chunk))
-    return Buffer.concat(chunks).toString('utf8')
-  }
-
-  function bindEnv(server: VerifyRpcServer): () => void {
-    const env = withEnv({
-      [VERIFY_RPC_SOCKET_ENV]: server.socketPath,
-      [VERIFY_RPC_TOKEN_ENV]: join(server.hostDir, 'token'),
-      [VERIFY_RPC_CONTEXT_ENV]: join(server.hostDir, 'context.json'),
-      [VERIFY_NONCE_ENV]: server.nonce,
-    })
-    return () => env[Symbol.dispose]()
   }
 
   // ============================================================================
@@ -769,163 +448,6 @@ describe('M2 edge binding and upstream setup-hop custody', () => {
   })
 
   // ============================================================================
-  // 3. Live VerifyRpcServer + VerifyContext SDK + HostFactLog End-to-End
-  // ============================================================================
-
-  async function startLiveFixture(t: test.TestContext): Promise<{ origin: string; server: VerifyRpcServer }> {
-    const SESSION_TOK = 'live-session-tok-member-a-999'
-    const JOB_HANDLE = 'job-m2-live-handle-888'
-    let itemFlag = 'draft'
-
-    const httpServer = createServer(async (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname === '/login' && req.method === 'POST') {
-        return json(res, 200, { token: SESSION_TOK }, { 'set-cookie': `sid=${SESSION_TOK}; Path=/; HttpOnly` })
-      }
-      if (url.pathname === '/api/v1/jobs' && req.method === 'POST') {
-        if (req.headers.authorization !== `Bearer ${SESSION_TOK}`) return json(res, 401, { error: 'unauth' })
-        return json(res, 200, { jobId: JOB_HANDLE })
-      }
-      if (url.pathname === `/api/v1/jobs/${JOB_HANDLE}/export` && req.method === 'GET') {
-        if (req.headers.authorization !== `Bearer ${SESSION_TOK}`) return json(res, 403, { error: 'forbidden' })
-        return json(res, 200, { tenantId: 'org_victim', records: [{ id: 'v-1', balance: 7700 }] })
-      }
-      if (url.pathname === '/api/v1/jobs/denied/export' && req.method === 'GET') {
-        return json(res, 403, { error: 'forbidden' })
-      }
-      if (url.pathname === '/api/v1/items/1' && req.method === 'GET') {
-        return json(res, 200, { id: '1', status: itemFlag })
-      }
-      if (url.pathname === '/api/v1/items/1' && req.method === 'PATCH') {
-        const parsed = JSON.parse((await readBody(req)) || '{}') as { status?: string }
-        if (parsed.status) itemFlag = parsed.status
-        return json(res, 200, { id: '1', status: itemFlag })
-      }
-      return json(res, 404, { error: 'not found' })
-    })
-    const port = await new Promise<number>((resolvePort, reject) => {
-      httpServer.once('error', reject)
-      httpServer.listen(0, '127.0.0.1', () => {
-        const addr = httpServer.address()
-        if (!addr || typeof addr === 'string') reject(new Error('no port'))
-        else resolvePort(addr.port)
-      })
-    })
-    const origin = `http://127.0.0.1:${port}`
-    t.after(() => new Promise<void>(r => { httpServer.closeAllConnections(); httpServer.close(() => r()) }))
-
-    const actor: ResolvedPersona = {
-      id: 'persona-member-a',
-      handle: 'member_a',
-      roleLabel: 'member (org_a)',
-      originAllowlist: [origin],
-      authKind: 'header',
-      headerName: 'X-User',
-      secret: 'member-a-live-secret-01',
-      canaryMarkers: [],
-    }
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      allowLocalLab: true,
-      allowedPorts: [port],
-      maxRpsPerOrigin: 200,
-      personas: new Map([['member_a', actor]]),
-      canRead: candidate => candidate === origin,
-      isStateChangeApproved: () => true,
-      audit: () => {},
-    }
-    const server = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant,
-      runId: `run-fix-m2-${randomUUID().slice(0, 8)}`,
-      assignmentId: 'assign-fix-m2',
-      targetOrigins: [origin],
-    })
-    await server.start()
-    t.after(() => server.close())
-    const restore = bindEnv(server)
-    t.after(restore)
-    return { origin, server }
-  }
-
-  test('Live SDK: ChainBuilder tracks multi-cap URL+bearer, between-hop seal_capability, setup hop_1, and HostFactLog fallback', async t => {
-    const { server } = await startLiveFixture(t)
-    const ctx = new VerifyContext()
-
-    // Login & seal bearer token via `setCookie` alias + `exchange` string alias
-    const loginEx = await ctx.http_send('/login', { as: 'member_a', role: 'setup', method: 'POST' })
-    assert.equal(loginEx.status, 200)
-    const cookieCap = await ctx.seal_capability({ exchange: loginEx.exchangeId, hopId: 'setup', slot: 'sid', setCookie: 'sid' })
-    assert.match(cookieCap.handle, /^cap:/)
-    const sessionCap = await ctx.seal_capability({ exchangeId: loginEx, hopReceiptId: 'setup', slot: 'tok', jsonPath: '$.token', kind: 'bearer_token' })
-    assert.match(sessionCap.handle, /^cap:/)
-
-    // 3a. ChainBuilder: hop_1 uses role:'setup', seal_capability runs BETWEEN hop_1 and hop_2,
-    //     hop_2 sends BOTH bearer sessionCap AND URL-interpolated jobCap -> must auto-wire value_binding and CONFIRM!
-    const chain = ctx.chain('live-m2-multicap', 'cross_tenant_read')
-    const h1 = await chain.hop('hop_1', { claimedDelta: 'Created export job in setup hop.' }, () =>
-      ctx.http_send('/api/v1/jobs', { as: 'member_a', role: 'setup', method: 'POST', capability: { handle: sessionCap.handle, target: 'bearer' } }),
-    )
-    assert.equal(h1.status, 200)
-    // Sealed OUTSIDE chain.hop — ChainBuilder must still link jobCap back to hop_1!
-    const jobCap = await ctx.seal_capability({ exchange: h1, slot: 'job_id', jsonPath: '$.jobId' })
-
-    const ctrl = await ctx.http_send(`/api/v1/jobs/${jobCap.handle}/export`, { as: 'member_a', role: 'control' })
-    assert.equal(ctrl.status, 403)
-    chain.control(ctrl)
-
-    const h2 = await chain.hop('hop_2', { claimedDelta: 'Exported foreign tenant data.' }, () =>
-      ctx.http_send(`/api/v1/jobs/${jobCap.handle}/export`, { as: 'member_a', role: 'probe', capability: { handle: sessionCap.handle, target: 'bearer' } }),
-    )
-    assert.equal(h2.status, 200)
-    chain.readback(h2)
-
-    const built = chain.build({ claimedImpact: 'Cross-tenant export confirmed via setup hop + multi-cap URL binding.' })
-    assert.ok(
-      built.causalEdges?.some(e => e.kind === 'value_binding' && e.fromHopId === 'hop_1' && e.toHopId === 'hop_2' && e.capabilityHandle === jobCap.handle),
-      `Expected auto-wired value_binding for jobCap, got: ${JSON.stringify(built.causalEdges)}`,
-    )
-    const proved = await chain.prove({ claimedImpact: 'Cross-tenant export confirmed via setup hop + multi-cap URL binding.' })
-    assert.equal(proved.confirmed, true, `Expected live chain.prove() to confirm, got: ${JSON.stringify(proved)}`)
-
-    // 3b. Manual prove_composite with `{ exchangeId }` / `{ handle }` refs and `edges` alias normalizes cleanly
-    const manualRes = await ctx.prove_composite({
-      chainId: 'live-m2-manual-aliases',
-      terminalVulnClass: 'cross_tenant_read',
-      hops: [
-        { hopId: 'hop_1', target: { origin: ctx.targetOrigin, method: 'POST', path: '/api/v1/jobs' } as never, exchangeIds: [h1 as never], claimedDelta: 'Created job.', producedCapabilities: [jobCap as never] },
-        { hopId: 'hop_2', target: { origin: ctx.targetOrigin, method: 'GET', path: `/api/v1/jobs/${jobCap.handle}/export` } as never, exchangeIds: [h2 as never], claimedDelta: 'Downloaded foreign export.', consumedCapabilities: [jobCap as never] },
-      ],
-      edges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: jobCap }],
-      terminalImpact: {
-        terminalHopId: 'hop_2',
-        claimedImpact: 'Manual receipt with object refs and edges alias confirmed.',
-        terminalExchangeId: h2 as never,
-        preChainControlExchangeIds: [ctrl as never],
-      },
-    } as never)
-    assert.equal(manualRes.confirmed, true, `Expected manual normalized prove_composite to confirm: ${JSON.stringify(manualRes)}`)
-
-    // 3c. prove_persisted_mutation aliases (`read` + `mutate`) work cleanly
-    const mutRes = await ctx.prove_persisted_mutation({
-      read: '/api/v1/items/1',
-      mutate: { path: '/api/v1/items/1', method: 'PATCH', body: { status: 'published' }, as: 'member_a' },
-      fieldPath: 'status',
-      expectDelta: 'published',
-    })
-    assert.equal(mutRes.delta.changed, true)
-    assert.equal(mutRes.delta.after, 'published')
-
-    // 3d. HostFactLog.fromTranscriptStore (without hostTranscript) preserves consumedCapabilityId & capability artifact handles
-    const storeLog = HostFactLog.fromTranscriptStore(server.transcript)
-    const h2Fact = storeLog.getExchange(h2.exchangeId)
-    assert.ok(h2Fact?.consumedCapabilities?.length, 'HostFactLog.fromTranscriptStore must populate consumedCapabilities from consumedCapabilityId')
-    const sealFact = storeLog.getExchange(jobCap.sealExchangeId)
-    assert.ok(sealFact?.emittedCapabilities?.includes(jobCap.handle), 'HostFactLog.fromTranscriptStore must populate emittedCapabilities on capability records')
-  })
-
-  // ============================================================================
   // 4. Static Ceilings & Anti-Contamination Guards
   // ============================================================================
 
@@ -973,55 +495,6 @@ describe('M2 prompt and skill guidance', () => {
 
 // Consolidated from tests/fix-m2-static-fp.test.ts.
 describe('M2 live static-proof and pending FP demotion', () => {
-  /**
-   * Regression tests for live-target static_ast_proof & unverified pending/inconclusive FPs.
-   *
-   * Root cause on live white-box runs:
-   *  1. Workers called `propose_chain_finding` with `replaySpec.kind = 'static_ast_proof'`.
-   *     `exec-worker-runner.ts` persisted a `pending` finding row first and promoted matching AST
-   *     patterns to `static_verified` (`static_advisory`) — triggering hardened decoy twins whose
-   *     code looks suspicious statically while remaining safe at runtime.
-   *  2. Non-matching / failed / `verifyNow: false` `propose_chain_finding` calls left `pending` or
-   *     `inconclusive` (`open_proof_gap`) rows in SQLite `findings`.
-   *
-   * Product-side fix invariants verified here:
-   *  - On live-target runtime verification runs (`LinuxWorkerBackend` + `capabilityTier > 0` +
-   *    `sourceMode !== 'prepared'`), `static_ast_proof` is rejected by `propose_chain_finding` and
-   *    `update_proposed_finding`, preserved strictly as a
-   *    deduplicated `code_audit_suspect` fact, and never persisted as a `findings` or `replay_specs`
-   *    row; Phase-3 `verifyReplaySpecJob` dismisses any queued `static_ast_proof` row instead of
-   *    promoting it.
-   *  - Live-target `propose_chain_finding` uses verify-before-persist (`deferredCandidate`) so
-   *    inconclusive / failed / `verifyNow: false` specs never leak `pending` or `inconclusive` rows
-   *    into `findings`, while confirmed runtime specs still persist as `runtime_confirmed`.
-   *  - Offline / Tier-0 (`capabilityTier === 0` or `sourceMode === 'prepared'`) and legacy replay-only
-   *    (`!backendSupportsVerifyScript()`) runs preserve `static_ast_proof` -> `static_verified`.
-   */
-
-  function makeHttpChainSpec(origin: string, confirmed: boolean): DeclarativeReplaySpec {
-    return {
-      version: 1,
-      kind: 'http_chain',
-      origin,
-      title: confirmed ? 'Confirmed runtime boundary flaw' : 'Unconfirmed probe attempt',
-      category: 'broken-access-control',
-      cwe: 'CWE-639',
-      severity: 'high',
-      severityRationale: 'Differential runtime check.',
-      impact: 'Cross-actor persisted object mutation.',
-      remediation: 'Enforce authorization.',
-      recheckInstructions: 'Replay before, mutation probe, and readback.',
-      spaCatchallControl: false,
-      steps: [
-        { id: 'c1', role: 'control', description: 'Read baseline state', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: '/api/records/101', persona: 'owner_a', followRedirects: false } },
-        { id: 'p1', role: 'probe', description: 'Cross-actor write probe', request: { origin, method: 'PATCH', pathAndQuery: '/api/records/101', persona: 'member_a', jsonBody: { owner: 'member_a' }, followRedirects: false } },
-        { id: 'c2', role: 'control', description: 'Verify persisted mutation', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: '/api/records/101', persona: 'owner_a', followRedirects: false } },
-      ],
-      assertionsJq: confirmed
-        ? '{ controlPassed: (.steps.c1.status == 200 and .steps.c1.json.owner == "owner_a"), confirmed: (.steps.p1.status == 200 and .steps.c2.status == 200 and .steps.c2.json.owner == "member_a"), observed: "owner mutated to member_a", expected: "owner unchanged" }'
-        : '{ controlPassed: false, confirmed: false, observed: "blocked", expected: "owner mutated" }',
-    } as unknown as DeclarativeReplaySpec
-  }
 
   test('isLiveRuntimeVerificationRun distinguishes live runtime runs from Tier-0, prepared, and replay-only modes', () => {
     assert.equal(isLiveRuntimeVerificationRun({ capabilityTier: 3, sourceMode: 'public' }, true), true)
