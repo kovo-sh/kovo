@@ -465,6 +465,7 @@
     "r305-bh63-form-body-baseline-cross-wallet-readback-fp",
     "r305-bh63-jsonrpc-bigint-serial-pre-readback-fp",
     "r305-bh63-method-selected-post-readback-fp",
+    "r305-bh63-response-echo-unbound-readback-fp",
     "r305-lens04-conserved-balance-cross-origin-cited-fp",
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],

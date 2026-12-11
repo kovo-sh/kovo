@@ -50,7 +50,7 @@ function compare(a: string, b: string): number {
  * key-order aliases). Fails closed: a recorded body whose raw bytes cannot be recovered unambiguously keys to its own
  * `exchangeId` (unique per receipt; never the unchecked `step.id`), so it never matches another readback. With no
  * recorded headers, a `{}` second carrier line is either an empty header block or the first body line, so that carrier
- * never binds (R3-05).
+ * never binds; a carrier holding unrecoverable body bytes never keys as bodyless (R3-05).
  */
 export function exactReadKey(
   entry: {
@@ -79,7 +79,14 @@ export function exactReadKey(
   const ambiguous = headerless && lines[1] === '{}' && lines.length > 2
   const raw = ambiguous ? null : parseBody(carrierText, step.requestHeaders, step.body ?? null)
   const empty = (v: unknown) => v === undefined || v === ''
-  const bodyless = !ambiguous && empty(step.requestJson) && empty(step.requestBody)
+  // R3-05: bodyless only when the carrier holds no body region (request line, optionally the exact header block).
+  const rest = lines.slice(1).join('\n')
+  const headerLines = Object.entries(step.requestHeaders ?? {}).map(([k, v]) => `${k}: ${v}`)
+  const noCarrierBody =
+    lines.length <= 1 ||
+    (!headerless &&
+      (rest === JSON.stringify(step.requestHeaders) || rest === headerLines.join('\n')))
+  const bodyless = !ambiguous && noCarrierBody && empty(step.requestJson) && empty(step.requestBody)
   const body = raw ?? (bodyless ? '' : null)
   if (body === null) return JSON.stringify(['unbound', entry.exchangeId])
   const actor = (step.actor.handle ?? '').trim().toLowerCase()

@@ -259,3 +259,44 @@ test('conserved_balance unbound readbacks never match through a shared step id (
   assert.equal(v.confirmed, false, v.reason)
   assert.match(v.reason, /Baseline and post-burst readbacks must read the exact same resource/)
 })
+
+test('conserved_balance carrier with unrecoverable body bytes never keys as bodyless (R3-05)', () => {
+  // Every readback carrier holds a body region whose raw bytes cannot be recovered (its header block no longer matches
+  // the recorded headers) and no decoded request body was recorded; the post-burst readback selects wallet B.
+  const built = buildRaceConservationReceipt(
+    CLAIM,
+    factLogFromScriptExchanges(exchanges(clean({ post: { wallet: 'B', balance: 99 } }))),
+    ORIGIN,
+    'GraphQL wallet spend burst',
+  )
+  assert.ok(built)
+  const reads = new Set(['ex-base', 'ex-post', 'ex-spre', 'ex-spost'])
+  const strip = (e: ReceiptTranscriptEntry, carrierText: string | undefined) => {
+    const { requestJson: _j, requestBody: _b, ...step } = e.step
+    return { ...e, step, ...(carrierText !== undefined ? { carrierText } : {}) }
+  }
+  const drifted = (built.transcript.entries ?? []).map(e =>
+    reads.has(e.exchangeId) ? strip(e, e.carrierText?.replace(/\n.*\n/, '\nx-drifted: 1\n')) : e,
+  )
+  const v = verifyReceipt(built.receipt, { ...built.transcript, entries: drifted })
+  assert.equal(v.confirmed, false, v.reason)
+  assert.match(v.reason, /Baseline and post-burst readbacks must read the exact same resource/)
+  // A carrier that is only the request line plus the exact recorded header block still keys as bodyless.
+  const step = {
+    method: 'GET',
+    route: '/w',
+    pathAndQuery: '/w',
+    actor: { handle: 'a' },
+    requestHeaders: HEADERS,
+  }
+  const bodyless = (exchangeId: string, carrierText: string) =>
+    exactReadKey({ exchangeId, step, carrierText }, parseBodyFromCarrierText)
+  assert.equal(
+    bodyless('a', `GET /w\n${JSON.stringify(HEADERS)}`),
+    bodyless('b', 'GET /w\ncontent-type: application/json'),
+  )
+  assert.notEqual(
+    bodyless('a', 'GET /w\nx: 1\n{"id":"A"}'),
+    bodyless('b', 'GET /w\nx: 1\n{"id":"B"}'),
+  )
+})
