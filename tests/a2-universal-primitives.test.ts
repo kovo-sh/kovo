@@ -472,6 +472,17 @@ test('own-scope guard: a minted session is foreign only by host-recorded tenant 
   const echoed = entry('mint-term', 2, { method: 'POST', pathAndQuery: '/api/v1/invites/accept', requestJson: { code: 'own_code', note: 'org_b' },
     json: { token: 'sess_own_1234', role: 'admin', note: 'org_b' } })
   assert.match(evaluateOwnScopeTerminalGuard(guardBase(echoed, { ...ctx, ...index(victim, echoed) })) ?? '', /self-minted session terminal/)
+  // R3-05 re-review: a value the attacker STORED via an earlier write (JSON body, or a %-encoded path) and the mint serves back is authored, not custody.
+  const stored = mintTerm({ token: 'sess_own_1234', role: 'admin', nickname: 'org_b' })
+  const plantBody = entry('plant', 1, { method: 'PATCH', pathAndQuery: '/api/v1/me', requestJson: { nickname: 'org_b' } })
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(stored, { ...ctx, ...index(victim, plantBody, stored) })) ?? '',
+    /self-minted session terminal/)
+  const plantPath = entry('plant', 1, { method: 'PUT', pathAndQuery: '/api/v1/me/nickname/%6Frg_B' })
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(stored, { ...ctx, ...index(victim, plantPath, stored) })) ?? '',
+    /self-minted session terminal/)
+  // A safe-method read naming the victim tenant authors nothing: genuine foreign custody stays foreign (TP kept).
+  const readVictim = entry('read', 1, { method: 'GET', pathAndQuery: '/api/v1/orgs/org_b/invites' })
+  assert.equal(evaluateOwnScopeTerminalGuard(guardBase(stored, { ...ctx, ...index(victim, readVictim, stored) })), null)
 })
 
 test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (stock/seats_left/balance) without FP on honest or race-defended endpoints, while confirming real oversell', () => {
