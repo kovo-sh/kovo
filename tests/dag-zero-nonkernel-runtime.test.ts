@@ -3,8 +3,7 @@
  *
  * - The runtime layer (`runtime/agent/agent-prompts.ts`, `runtime/sandbox/worker-backend*.ts`) never imports the
  *   verify layer: the inline `kovo_verify` script normalizer is ONE core primitive
- *   (`core/ports/runtime-execution-ports.ts`, re-exported by `verify-runner.ts`), and the response-evidence
- *   projection reaches the runtime through the same core port, registered by `response-checks.ts`.
+ *   (`core/ports/runtime-execution-ports.ts`, re-exported by `verify-runner.ts`).
  * - `worker-backend.ts` re-exports the owner-PID liveness and RPC-mount helpers from their split modules.
  */
 import assert from 'node:assert/strict'
@@ -15,11 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_LAYER_MAP, loadLayerMap } from '../scripts/check-extension-footprint.ts'
 import { createLayerResolver } from '../scripts/check-layer-boundaries.ts'
 import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
-import {
-  buildResponseEvidence,
-  prepareVerifyScript as corePrepareVerifyScript,
-} from '../src/server/core/ports/runtime-execution-ports.ts'
-import { responseEvidence } from '../src/server/response-checks.ts'
+import { prepareVerifyScript as corePrepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
 import * as workerBackend from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as workerMounts from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import * as workerOwner from '../src/server/runtime/sandbox/worker-backend-owner.ts'
@@ -73,23 +68,9 @@ describe('runtime -> verify inversion', () => {
     assert.deepEqual(toVerify, [])
   })
 
-  test('one core script normalizer and a registered response-evidence projection', () => {
+  test('one core script normalizer', () => {
     assert.equal(runnerPrepareVerifyScript, corePrepareVerifyScript)
     assert.equal(rpcPrepareVerifyScript, corePrepareVerifyScript)
-    const observation = {
-      origin: 'https://example.invalid',
-      finalOrigin: 'https://example.invalid',
-      source: 'test',
-      status: 200,
-      mediaType: 'text/html',
-      transportMaxAge: 0,
-      includeSubDomains: false,
-      contentTypeOptions: 'nosniff',
-    } as Parameters<typeof responseEvidence>[0]
-    assert.deepEqual(
-      buildResponseEvidence(observation, ['hsts', 'nosniff']),
-      responseEvidence(observation, ['hsts', 'nosniff']),
-    )
   })
 })
 

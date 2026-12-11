@@ -56,6 +56,11 @@ async function route(
   res: ServerResponse,
 ): Promise<void> {
   const path = url.pathname.replace(/^\/(vuln|clean)/, '')
+  if (path === '/csrf') {
+    if (!(req.headers.cookie ?? '').includes(`sid=${VICTIM_SID}`))
+      return sendJson(res, 401, { error: 'login_required' })
+    return sendJson(res, 200, { token: CSRF_TOKEN })
+  }
   if (path === '/profile') {
     if (!(req.headers.cookie ?? '').includes(`sid=${VICTIM_SID}`))
       return sendJson(res, 401, { error: 'login_required' })
@@ -394,19 +399,20 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     const s = `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const valid = { displayName: 'ctl-name-1', csrf: kovo.args.token }
+      const token = (await kovo.get('victim', kovo.args.base + '/csrf')).json().token
+      const valid = { displayName: 'ctl-name-1', csrf: token }
       await kovo.post('victim', url, { json: valid, role: 'control' })
       await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', url, { role: 'beforeRead' })
       const headers = { origin: 'https://fixture-d.invalid' }
       await kovo.post('victim', url, { form: { displayName: c }, headers, role: 'probe' })
       await kovo.get('victim', url, { role: 'afterRead' })`
-    const args = { token: CSRF_TOKEN }
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
-    // attested browser-ambient even with a CSRF token in the control's body.
-    assertConfirmed(await prove('csrf_bypass', s, 'vuln', args), 'csrf form vuln')
+    // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
+    // issued to the victim in-script (a settlement-arg token never attests).
+    assertConfirmed(await prove('csrf_bypass', s, 'vuln'), 'csrf form vuln')
     assertRejected(
-      await prove('csrf_bypass', s, 'clean', args),
+      await prove('csrf_bypass', s, 'clean'),
       'csrf form clean',
       /csrf_bypass_probe_rejected/,
     )

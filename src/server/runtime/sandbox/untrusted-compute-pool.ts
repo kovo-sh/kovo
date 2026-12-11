@@ -9,18 +9,13 @@
  *   - Idle workers are `unref()`'d so they never pin process shutdown
  */
 import { cpus } from 'node:os'
-import { isMainThread, workerData } from 'node:worker_threads'
 import { resolveAppAsset } from '../app-paths.ts'
 import {
   resolveHostComputePoolConcurrency,
   type HostComputePoolConcurrency,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ParsedComposeDocument } from '../../compose-parse.ts'
-import {
-  registerComputePoolPort,
-  serveComputeWorkerTasks,
-  type ComputeTaskRoute,
-} from '../../core/ports/runtime-discovery.ts'
+import { registerComputePoolPort, type ComputeTaskRoute } from '../../core/ports/runtime-discovery.ts'
 import {
   DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES,
   MAX_UNTRUSTED_PAYLOAD_BYTES_CAP,
@@ -30,7 +25,6 @@ import {
   type UntrustedTaskOptions,
 } from './untrusted-compute-pool-contract.ts'
 import { UntrustedComputePool } from './untrusted-compute-pool-core.ts'
-import { executeSearchRepoScan, type SearchRepoWorkerRequest } from './untrusted-compute-pool-search-repo.ts'
 
 export type {
   ParseComposeInWorkerOptions,
@@ -55,20 +49,12 @@ export {
   UntrustedComputeWorkerError,
 } from './untrusted-compute-pool-contract.ts'
 export { UntrustedComputePool } from './untrusted-compute-pool-core.ts'
-export type {
-  SearchRepoTruncationReason,
-  SearchRepoWorkerRequest,
-  SearchRepoWorkerResult,
-} from './untrusted-compute-pool-search-repo.ts'
-export { executeSearchRepoScan } from './untrusted-compute-pool-search-repo.ts'
 
 let sharedPool: UntrustedComputePool | undefined
 let sharedProcessPool: UntrustedComputePool | undefined
-let sharedHostComputePool: UntrustedComputePool | undefined
 /** Pools serving another layer's worker entry, keyed by `<lane>:<entry>` (bounded by code constants). */
 const routedPools = new Map<string, UntrustedComputePool>()
 
-const HOST_COMPUTE_WORKER_ROLE = 'kovo-host-compute'
 const DEFAULT_POST_GRAPH_TASK_TIMEOUT_MS = 10_000
 
 /**
@@ -80,11 +66,7 @@ export const HOST_COMPUTE_POOL_CONCURRENCY: HostComputePoolConcurrency = Object.
 )
 let hostComputeClampReported = false
 
-/**
- * Host-compute lane limits shared by repo search, post-ProgramGraph scanners (`R4-H-15`, `R4-H-16`) and any routed
- * `host-compute` worker entry (10s deadline). `search_repo` tasks are floored past their resolved scan deadline
- * (`searchRepoHardTimeoutMs`), so a registered 15s operator deadline returns partial matches, never a timeout.
- */
+/** Host-compute lane limits shared by every routed `host-compute` worker entry (`R4-H-16`, 10s deadline). */
 const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
   isolation: 'thread',
   maxConcurrency: HOST_COMPUTE_POOL_CONCURRENCY.maxConcurrency,
@@ -104,30 +86,17 @@ export function getSharedUntrustedComputePool(): UntrustedComputePool {
   return sharedPool
 }
 
-/**
- * Shared thread pool dedicated to off-host repo search (`R4-H-15`). Runs isolated worker threads
- * backed by this module with hard wall-clock termination on timeout.
- */
-function getSharedHostComputePool(): UntrustedComputePool {
-  if (!sharedHostComputePool || sharedHostComputePool.stats().closed) {
-    const lane = HOST_COMPUTE_POOL_CONCURRENCY
-    if (lane.clamped && !hostComputeClampReported) {
-      hostComputeClampReported = true
-      const clampDetail = JSON.stringify({
-        cores: lane.cores,
-        cap: lane.cap,
-        maxConcurrency: lane.maxConcurrency,
-        source: lane.source,
-      })
-      console.warn(`[untrusted-compute-pool] host_compute_concurrency_clamped ${clampDetail}`)
-    }
-    sharedHostComputePool = new UntrustedComputePool({
-      ...HOST_COMPUTE_POOL_OPTIONS,
-      workerEntry: resolveAppAsset('src/server/runtime/sandbox/untrusted-compute-pool.ts', import.meta.url),
-      workerData: { kovoWorkerRole: HOST_COMPUTE_WORKER_ROLE },
-    })
-  }
-  return sharedHostComputePool
+function reportHostComputeClamp(): void {
+  const lane = HOST_COMPUTE_POOL_CONCURRENCY
+  if (!lane.clamped || hostComputeClampReported) return
+  hostComputeClampReported = true
+  const clampDetail = JSON.stringify({
+    cores: lane.cores,
+    cap: lane.cap,
+    maxConcurrency: lane.maxConcurrency,
+    source: lane.source,
+  })
+  console.warn(`[untrusted-compute-pool] host_compute_concurrency_clamped ${clampDetail}`)
 }
 
 /**
@@ -143,10 +112,9 @@ export function getSharedUntrustedProcessPool(): UntrustedComputePool {
 }
 
 export async function closeSharedUntrustedComputePool(): Promise<void> {
-  const pools = [sharedPool, sharedProcessPool, sharedHostComputePool, ...routedPools.values()]
+  const pools = [sharedPool, sharedProcessPool, ...routedPools.values()]
   sharedPool = undefined
   sharedProcessPool = undefined
-  sharedHostComputePool = undefined
   routedPools.clear()
   await Promise.allSettled(pools.flatMap(pool => (pool ? [pool.close()] : [])))
 }
@@ -156,9 +124,6 @@ export function runUntrustedTask<TResult = unknown>(
   payload: unknown,
   opts?: UntrustedTaskOptions,
 ): Promise<TResult> {
-  if (kind === 'search_repo') {
-    return getSharedHostComputePool().run<TResult>(kind, payload, opts)
-  }
   return getSharedUntrustedComputePool().run<TResult>(kind, payload, opts)
 }
 
@@ -175,14 +140,13 @@ function admitRoutedWorkerEntry(workerEntry: string): string {
 
 function poolForRoute(route: ComputeTaskRoute): UntrustedComputePool {
   if (route.workerEntry === undefined) {
-    if (route.lane === 'process') return getSharedUntrustedProcessPool()
-    if (route.lane === 'host-compute') return getSharedHostComputePool()
-    return getSharedUntrustedComputePool()
+    return route.lane === 'process' ? getSharedUntrustedProcessPool() : getSharedUntrustedComputePool()
   }
   const key = `${route.lane}:${route.workerEntry}`
   const existing = routedPools.get(key)
   if (existing && !existing.stats().closed) return existing
   const workerEntry = admitRoutedWorkerEntry(route.workerEntry)
+  if (route.lane === 'host-compute') reportHostComputeClamp()
   const pool = route.lane === 'host-compute'
     ? new UntrustedComputePool({ ...HOST_COMPUTE_POOL_OPTIONS, workerEntry })
     : new UntrustedComputePool({ isolation: route.lane, workerEntry })
@@ -232,24 +196,4 @@ export function parseComposeInWorker(
       ...(opts.maxBytes !== undefined ? { maxPayloadBytes: opts.maxBytes + 4096 } : {}),
     },
   )
-}
-
-async function executeHostComputeTask(kind: string, payload: unknown): Promise<unknown> {
-  if (kind !== 'search_repo') {
-    throw new Error(`Unsupported host-compute worker task kind: ${String(kind)} (registered: search_repo)`)
-  }
-  const req = (payload ?? {}) as SearchRepoWorkerRequest
-  if (!req || typeof req.realTarget !== 'string' || typeof req.query !== 'string') {
-    throw new Error('search_repo worker task requires realTarget and query strings')
-  }
-  return executeSearchRepoScan(req)
-}
-
-if (
-  !isMainThread
-  && workerData
-  && typeof workerData === 'object'
-  && (workerData as { kovoWorkerRole?: unknown }).kovoWorkerRole === HOST_COMPUTE_WORKER_ROLE
-) {
-  serveComputeWorkerTasks(executeHostComputeTask)
 }

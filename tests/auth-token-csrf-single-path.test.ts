@@ -12,10 +12,16 @@ import {
 import type { PublicAddress } from '../src/server/boundary/transport/broker-types.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
+  ANTI_FORGERY_HEADER_NAMES,
+  isNonCredentialShapingHeader,
+  isSessionCaptureHeader,
+} from '../src/server/core/http/credential-headers.ts'
+import {
   CSRF_RESPONSE_HEADER_NAMES,
   csrfCookieNameRegex,
   extractCsrfFromBody,
 } from '../src/server/core/http/csrf-extract.ts'
+import { CSRF_HEADER_NAMES } from '../src/server/engine/captured-wire-vault.ts'
 
 const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
 const jwt = (payload: unknown): string =>
@@ -80,6 +86,30 @@ describe('core CSRF extractor', () => {
     assert.equal(csrfCookieNameRegex.test('XSRF-TOKEN'), true)
     assert.equal(csrfCookieNameRegex.test('session'), false)
     assert.ok(CSRF_RESPONSE_HEADER_NAMES.includes('x-xsrf-token'))
+  })
+
+  test('an exact canonical hidden CSRF field wins over an earlier stem-matched hidden token', () => {
+    const html =
+      '<input type="hidden" name="invite_token" value="i">' +
+      '<input type="hidden" name="_csrf" value="r">'
+    const token = extractCsrfFromBody('text/html', html, attr)
+    assert.equal(token?.formField?.detectedName, '_csrf')
+    assert.equal(token?.formField?.value, 'r')
+    const stemOnly = '<input type="hidden" name="invite_token" value="i">'
+    assert.equal(
+      extractCsrfFromBody('text/html', stemOnly, attr)?.formField?.detectedName,
+      'invite_token',
+    )
+  })
+
+  test('one anti-forgery header list feeds shaping, session capture, and vault custody', () => {
+    assert.ok(ANTI_FORGERY_HEADER_NAMES.includes('x-csrftoken'))
+    assert.deepEqual([...CSRF_RESPONSE_HEADER_NAMES], [...ANTI_FORGERY_HEADER_NAMES])
+    for (const n of ANTI_FORGERY_HEADER_NAMES) {
+      assert.ok(isNonCredentialShapingHeader(n), `${n} is request shaping, never a credential`)
+      assert.ok(isSessionCaptureHeader(n), `${n} is replayed by browser session capture`)
+      assert.ok(CSRF_HEADER_NAMES.has(n), `${n} value is dropped from the captured-wire vault`)
+    }
   })
 })
 

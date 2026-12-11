@@ -48,6 +48,8 @@ export interface RetestProveScriptDeps {
   readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
   readonly kernel: CodingProveHostOptions['kernel']
   readonly endSession: CodingProveHostOptions['endSession']
+  /** The trial lab's source workspace for host AST witnesses (signed-URL handler); `unavailable` fails them closed. */
+  readonly sourceRepo: CodingProveHostOptions['sourceRepo']
   readonly onCounter?: (name: string, delta?: number) => void
   /** Per-round timeout (host default when absent). */
   readonly timeoutMs?: number
@@ -135,6 +137,8 @@ export async function retestProveScript(
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
     guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
+    // Source-attested witnesses (signed-URL handler) re-attest over the lab's current workspace, as at confirmation.
+    sourceRepo: deps.sourceRepo,
     kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },
     // A Gate-6 retest replays brokered HTTP only: `kovo.browser` / `kovo.ws` fail closed with these reasons.
     browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },

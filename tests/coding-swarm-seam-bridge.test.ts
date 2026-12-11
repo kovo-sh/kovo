@@ -85,7 +85,6 @@ interface HarnessOptions {
   /** The run fact log the seam binds (default: a fresh one); the transport records every hop into it. */
   readonly factLog?: HostFactLog
   readonly frontierStore?: { readonly db: string; readonly runId: string }
-  readonly browser?: object
   /** `false`: the run binds no host-receipt sink (confirmations fail closed `host_receipt_sink_unbound`). */
   readonly bindSink?: boolean
 }
@@ -176,7 +175,6 @@ function harness(opts: HarnessOptions = {}): Harness {
       return res
     },
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
-    ...(opts.browser ? { browser: opts.browser } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
     principals: [
       // Production `live-bootstrap.ts` prepends this synthetic unauthenticated principal to every grid: it must stay
@@ -312,47 +310,8 @@ describe('coding swarm seam bridge: broker port', () => {
       bridge.runtime.personas.map(p => p.id),
       ['anonymous', 'peer', 'victim'],
     )
-    // No ScopedBrowser bound: rendered navigation fails closed (never an HTTP GET passed off as a page visit).
-    await assert.rejects(
-      bridge.runtime.browser.navigate('victim', `${ORIGIN}/`),
-      /no ScopedBrowser bound/,
-    )
     assert.equal(h.sent.length, 2)
     await bridge.close()
-  })
-
-  it('navigates through the bound ScopedBrowser under the broker persona gate', async () => {
-    const visits: string[] = []
-    const visit = async (persona: string, url: string) => {
-      visits.push(`${persona} ${url}`)
-      return {
-        status: 200,
-        finalUrl: url,
-        title: 'Home',
-        domText: '',
-        exchanges: [],
-        console: [],
-        steps: [],
-        c8Attested: false,
-        c8Attestation: null,
-      }
-    }
-    const h = harness({ browser: { visitPage: visit, runSession: visit } })
-    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
-    assert.deepEqual(await bridge.runtime.browser.navigate('victim', `${ORIGIN}/`), {
-      status: 200,
-      title: 'Home',
-    })
-    const page = await bridge.runtime.browser.visitPage!('anon', `${ORIGIN}/a`)
-    assert.equal(page.title, 'Home')
-    await assert.rejects(bridge.runtime.browser.navigate('intruder', `${ORIGIN}/`), {
-      error: 'UNKNOWN_PERSONA',
-    })
-    assert.deepEqual(visits, [`victim ${ORIGIN}/`, `anonymous ${ORIGIN}/a`])
-    assert.equal(h.sent.length, 0, 'a rendered visit never rides the raw broker send')
-    const snap = await bridge.close()
-    assert.equal(snap.counters['browser.visits'], 2)
-    assert.equal(snap.counters['browser.refused.UNKNOWN_PERSONA'], 1)
   })
 
   it('returns a structured BROKER_DENIED refusal when the prod_readonly gate blocks an unapproved mutation', async () => {

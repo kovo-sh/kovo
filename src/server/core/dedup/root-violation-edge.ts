@@ -17,12 +17,10 @@
  *
  * Pure: zero I/O, zero module-level mutable state, no app- or route-specific knowledge.
  */
-import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
 import { isSharedUtilityEndpoint } from './origin-policy.ts'
-import type { VerifyTranscriptLike } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
 export type RootViolationBoundaryClass =
@@ -113,17 +111,6 @@ export function personaForHopActor<F extends string | null>(actor: string | null
   return isUnauthenticatedActor(actor) ? null : (actor ?? fallback)
 }
 
-/**
- * True when an observed exchange carries no credential: every identity marker (persona handle, capability handle,
- * host-bound tenant / role / label, session) is empty AND `headerNames` was observed (non-null) with no
- * credential-bearing header name (the shared fail-closed `isRedactionCandidateHeader` vocabulary; names only).
- * An unobserved header map (`null`) is never treated as credentialless.
- */
-export function isCredentiallessExchange(identityMarkers: readonly unknown[], headerNames: Iterable<string> | null | undefined): boolean {
-  if (!headerNames || identityMarkers.some(m => (Array.isArray(m) ? m.length > 0 : Boolean(text(m))))) return false
-  for (const name of headerNames) if (isRedactionCandidateHeader(String(name))) return false
-  return true
-}
 const snake = (v: unknown): string => (text(v) ?? '').toLowerCase().replace(/[\s-]+/g, '_')
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0)
 
@@ -326,78 +313,8 @@ export function selectPersonaRootMintHop(rawReceipt: unknown, hopActors: HopActo
   return null
 }
 
-const MAX_CALLER_DENIALS = 32
-
-/** Host-bound identity fields a signed transcript request carries beyond `VerifyTranscriptLike` (read structurally). */
-interface TranscriptRequestIdentityLike {
-  readonly personaHandle?: string | null
-  readonly consumedCapabilityId?: string | null
-  readonly derivedFromCapabilityId?: string | null
-  readonly actorRoleLabel?: string | null
-  readonly actorTenant?: string | null
-  readonly actorPrivilege?: string | null
-  readonly headers?: Readonly<Record<string, string>> | null
-}
-
-/** Host principal of a transcript request: its persona handle, else `'unauthenticated'` when observed credentialless. */
-function requestPrincipal(raw: unknown): string | null {
-  const req = (raw && typeof raw === 'object' ? raw : {}) as TranscriptRequestIdentityLike
-  const persona = text(req.personaHandle)?.toLowerCase()
-  if (persona) return persona
-  const headers = req.headers && typeof req.headers === 'object' ? Object.keys(req.headers) : null
-  return isCredentiallessExchange([req.consumedCapabilityId, req.derivedFromCapabilityId, req.actorRoleLabel, req.actorTenant, req.actorPrivilege], headers)
-    ? UNAUTHENTICATED_HOP_ACTOR
-    : null
-}
-
-/**
- * Host-observed clean 401/403 responses per host persona (never `cap:` handles), deduplicated and bounded; a request
- * observed credentialless records principal `'unauthenticated'`.
- */
-function callerDenialsFromTranscript(proof: VerifyTranscriptLike | null | undefined): CallerDenial[] {
-  const out = new Map<string, CallerDenial>()
-  for (const rec of proof?.transcriptRecords ?? []) {
-    const principal = requestPrincipal(rec?.request)
-    const parsed = parseRoute(rec?.request?.pathAndQuery, rec?.request?.method)
-    if (!principal || /^cap:/i.test(principal) || !parsed || (rec?.response?.status !== 401 && rec?.response?.status !== 403)) continue
-    out.set(`${principal} ${parsed.method ?? ''} ${parsed.route}`, Object.freeze({ principal, method: parsed.method, route: parsed.route }))
-  }
-  return [...out.entries()].sort(([a], [b]) => cmp(a, b)).slice(0, MAX_CALLER_DENIALS).map(([, d]) => d)
-}
-
 /** Host-observed principal key (`principal:<tenant>:<role>`) per hop id: the hop's first signed request carrying a host-bound tenant. */
 export type HopPrincipalMap = Readonly<Record<string, string>>
-
-/**
- * `principal:<tenant>:<role>` of every composite hop whose cited exchanges carry a host-bound tenant (`actorTenant`,
- * server-bound for capability-injected credentials); role is `*` when the host bound none. Empty without a receipt.
- */
-function hopPrincipalsFromTranscript(evidence: Record<string, unknown>, proof: VerifyTranscriptLike | null | undefined): Record<string, string> {
-  const receipt = receiptOf({ origin: null, compositeReceipt: evidence.compositeReceipt })
-  const byExchange = new Map<string, TranscriptRequestIdentityLike>()
-  for (const rec of proof?.transcriptRecords ?? []) {
-    if (text(rec?.exchangeId) && rec?.request && typeof rec.request === 'object') byExchange.set(text(rec.exchangeId)!, rec.request as TranscriptRequestIdentityLike)
-  }
-  const out: Record<string, string> = {}
-  for (const hop of receipt && byExchange.size > 0 ? receipt.hops : []) {
-    const id = text(hop?.hopId)
-    const ids = Array.isArray((hop as { exchangeIds?: unknown })?.exchangeIds) ? (hop as { exchangeIds: unknown[] }).exchangeIds : []
-    const req = ids.map(x => byExchange.get(text(x) ?? '')).find(r => text(r?.actorTenant))
-    if (id && req) out[id] = `principal:${snake(req.actorTenant)}:${snake(req.actorPrivilege) || '*'}`
-  }
-  return out
-}
-
-/**
- * `evidence` plus the proof transcript's host-observed root-anchor facts: caller denials (`evidence.callerDenials`,
- * R3-iii) and per-hop host principals (`evidence.hopPrincipals`) when any exist; the same reference otherwise.
- */
-export function withCallerDenials<E extends Record<string, unknown>>(evidence: E, proof: VerifyTranscriptLike | null | undefined): E {
-  const callerDenials = callerDenialsFromTranscript(proof)
-  const hopPrincipals = hopPrincipalsFromTranscript(evidence, proof)
-  if (callerDenials.length === 0 && Object.keys(hopPrincipals).length === 0) return evidence
-  return { ...evidence, ...(callerDenials.length > 0 ? { callerDenials } : {}), ...(Object.keys(hopPrincipals).length > 0 ? { hopPrincipals } : {}) }
-}
 
 /**
  * Host-observed target authority of a root capability mint (`principal:<tenant>:<role>`):

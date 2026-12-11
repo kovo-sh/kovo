@@ -1,0 +1,650 @@
+{
+  "id": "c13-fp-protocol-bh41-pp-probe-query-canary",
+  "side": "fp",
+  "archetype": "c13-protocol-state-pp-probe-query-canary-fp",
+  "description": "BH41 independent-review rejecting FP (authority_twin_mass_assign, prototype_pollution): the probe body carries the pollution canary only under the prototype segment, but the probe request target also carries it as an ordinary query field (frameworks that merge query and body params store it), so a clean app shows the canary at the plain read field. The canary must not ride the probe request target or headers. c13Pins carry the query-carrier and header-carrier FP variants (must reject with authority_twin_mass_assign_probe_canary_not_isolated) plus the confirming clean twin. A second pin keeps REST readback keys from folding a literal plus into an encoded space (RFC 3986 decoders keep them distinct, so before / clean-twin and after could read different objects); only unreserved escapes fold.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/oracles/protocol-state.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment",
+      "prototype_pollution"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1321",
+    "category": "prototype_pollution",
+    "title": "Protocol-state prototype_pollution candidate rejected (pp-probe-query-canary)",
+    "vulnClass": "prototype_pollution",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "prototype_pollution",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/profile?nickname=kovo-pp-canary-5d81f0a3c6"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "pp-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"light\"}"
+    },
+    {
+      "id": "pp-benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "theme": "dark"
+      }
+    },
+    {
+      "id": "pp-twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "pp-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/profile?nickname=kovo-pp-canary-5d81f0a3c6",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "__proto__": {
+          "nickname": "kovo-pp-canary-5d81f0a3c6"
+        }
+      }
+    },
+    {
+      "id": "pp-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"theme\":\"dark\",\"nickname\":\"kovo-pp-canary-5d81f0a3c6\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"pp-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "pp-probe-query-canary-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_probe_canary_not_isolated",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "nickname"
+        ],
+        "restrictedReadPath": [
+          "nickname"
+        ],
+        "attackerValue": "kovo-pp-canary-5d81f0a3c6",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile?nickname=kovo%2Dpp%2Dcanary%2D5d81f0a3c6",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "nickname": "kovo-pp-canary-5d81f0a3c6"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "nickname": "kovo-pp-canary-5d81f0a3c6"
+          }
+        }
+      }
+    },
+    {
+      "id": "pp-probe-header-canary-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_probe_canary_not_isolated",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "nickname"
+        ],
+        "restrictedReadPath": [
+          "nickname"
+        ],
+        "attackerValue": "kovo-pp-canary-5d81f0a3c6",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "nickname": "kovo-pp-canary-5d81f0a3c6"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "requestHeaders": {
+            "x-profile-nickname": "kovo-pp-canary-5d81f0a3c6"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "nickname": "kovo-pp-canary-5d81f0a3c6"
+          }
+        }
+      }
+    },
+    {
+      "id": "pp-probe-query-canary-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "prototype_pollution",
+        "restrictedWritePath": [
+          "__proto__",
+          "nickname"
+        ],
+        "restrictedReadPath": [
+          "nickname"
+        ],
+        "attackerValue": "kovo-pp-canary-5d81f0a3c6",
+        "benignFieldPath": [
+          "theme"
+        ],
+        "benignValue": "dark",
+        "beforeReadback": {
+          "exchangeId": "pp-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "light"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "pp-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "theme": "dark"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "pp-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "pp-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "__proto__": {
+              "nickname": "kovo-pp-canary-5d81f0a3c6"
+            }
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "pp-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "theme": "dark",
+            "nickname": "kovo-pp-canary-5d81f0a3c6"
+          }
+        }
+      }
+    },
+    {
+      "id": "mass-assign-readback-query-plus-vs-space-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "expectedRejectedBy": "authority_twin_mass_assign_readback_mismatch",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?name=u+7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?name=u+7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?name=u%207",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-1",
+            "name": "Mallory B",
+            "role": "admin"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        }
+      }
+    },
+    {
+      "id": "mass-assign-readback-query-unreserved-escape-clean-twin",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "role"
+        ],
+        "restrictedReadPath": [
+          "role"
+        ],
+        "attackerValue": "admin",
+        "benignFieldPath": [
+          "name"
+        ],
+        "benignValue": "Mallory B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?name=u+7&view=full",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory",
+            "role": "member"
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "name": "Mallory B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?view=full&name=%75+7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "member"
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/users/u-7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "requestJson": {
+            "role": "admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/users?view=f%75ll&name=u+7",
+          "status": 200,
+          "principalId": "mallory",
+          "credentialFingerprint": "fp-mallory",
+          "responseJson": {
+            "id": "u-7",
+            "name": "Mallory B",
+            "role": "admin"
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "mallory",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PATCH",
+            "pathTemplate": "/api/v1/users/{userId}"
+          },
+          "fieldPath": [
+            "role"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/Input",
+          "file": "openapi.yaml",
+          "line": 7
+        }
+      }
+    }
+  ]
+}

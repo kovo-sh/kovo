@@ -1,7 +1,7 @@
 /**
  * Observed auth custody facts: secret-free frozen facts, RFC 6749 / SAML 2.0 wire auth-sink grammar (no path
- * vocabulary), login-capture population, `HostFactLog` custody/timing threading, and the non-AuthZ budget pins
- * mirrored by the `anti_abuse_parity` kernel oracle.
+ * vocabulary), login-capture population, `HostFactLog` custody/timing threading, and the `anti_abuse_parity` kernel
+ * oracle's burst-floor and latency-escalation boundaries.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -9,13 +9,7 @@ import { describe, it } from 'node:test'
 import { deriveObservedAuthCustodyFacts } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
-  ANTI_ABUSE_LATENCY_ESCALATION,
-  MIN_DISTINCT_GUESSES,
-  RESPONSE_DIFF_MAX_TOKENS,
-} from '../src/server/core/budgets/run-safety-budgets-nonauthz.ts'
-import {
   AuthCustodyFactsError,
-  PROTOCOL_ERROR_CODES,
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
   matchAuthWireSink,
@@ -27,7 +21,6 @@ import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import { RESPONSE_DIFF_MAX_TOKENS as FACADE_RESPONSE_DIFF_MAX_TOKENS } from '../src/server/run-safety-budgets.ts'
 
 const EMPTY: ObservedAuthCustodyFacts = {
   verifiedLoginTargets: [],
@@ -110,14 +103,16 @@ describe('freezeObservedAuthCustodyFacts', () => {
   })
 })
 
-describe('PROTOCOL_ERROR_CODES', () => {
-  it('is one frozen table of registered wire tokens (no prose)', () => {
-    assert.ok(Object.isFrozen(PROTOCOL_ERROR_CODES))
-    for (const codes of Object.values(PROTOCOL_ERROR_CODES)) {
-      assert.ok(Object.isFrozen(codes) && codes.length > 0)
-      for (const code of codes) {
-        assert.match(code, /^(?:[a-z_]+|urn:oasis:names:tc:SAML:2\.0:status:[A-Za-z]+)$/)
-      }
+describe('authorization-response error codes (RFC 6749 §4.1.2.1 + OIDC §3.1.2.6 only)', () => {
+  it('registers authorization-response errors and rejects token / bearer endpoint codes', () => {
+    assert.deepEqual(matchAuthWireSink(get('https://app.example.test/cb?error=login_required')), {
+      kind: 'oauth2_authorization_response',
+      outcome: 'error',
+      errorCode: 'login_required',
+      carrier: 'query',
+    })
+    for (const code of ['invalid_grant', 'invalid_token']) {
+      assert.equal(matchAuthWireSink(get(`https://app.example.test/cb?error=${code}`)), null)
     }
   })
 })
@@ -342,7 +337,10 @@ describe('HostFactLog auth custody + exchange timing', () => {
   })
 })
 
-describe('non-AuthZ budgets mirrored by the anti_abuse_parity kernel oracle', () => {
+describe('anti_abuse_parity kernel oracle burst-floor and latency-escalation boundaries', () => {
+  /** The kernel oracle's own literals (`kernel/oracles/anti-abuse-parity.ts`); a drift there must fail these pins. */
+  const MIN_DISTINCT_GUESSES = 15
+  const ANTI_ABUSE_LATENCY_ESCALATION = { tailToHeadMedianRatio: 3, minTailMedianMs: 400 } as const
   const ORIGIN = 'https://auth.example.test'
   const guess = (i: number, latencyMs?: number): AntiAbuseExchange => ({
     exchangeId: `g-${i}`,
@@ -407,9 +405,5 @@ describe('non-AuthZ budgets mirrored by the anti_abuse_parity kernel oracle', ()
     const lowHead = floor / (ratio + 1)
     assert.match(burst(thirds(lowHead, floor)).rejectedBy ?? '', /tarpit_backoff_detected/)
     assert.equal(burst(thirds(lowHead, floor - 1)).confirmed, true)
-  })
-
-  it('keeps RESPONSE_DIFF_MAX_TOKENS re-exported unchanged through the facade', () => {
-    assert.equal(FACADE_RESPONSE_DIFF_MAX_TOKENS, RESPONSE_DIFF_MAX_TOKENS)
   })
 })

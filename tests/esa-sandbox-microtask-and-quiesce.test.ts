@@ -101,42 +101,58 @@ describe('proof realm microtask custody', () => {
 })
 
 describe('origin quiesce queue wait', () => {
-  it('pauses the round clock: a 400ms round queued 600ms behind a foreign hold does not time out', async () => {
-    const barrier = new OriginQuiesceBarrierRegistry().forRun('esa-quiesce')
-    const counters: Record<string, number> = {}
-    const hostOf = (worker: string, holdMs: number) =>
-      createCodingProveHost({
-        ...proveHostTestPorts(),
-        runId: 'esa-quiesce',
-        targetOrigin: ORIGIN,
-        personas: PERSONAS,
-        originQuiesce: barrierQuiescePort(barrier, worker),
-        onCounter: (name, delta = 1) => {
-          if (worker === 'worker-b') counters[name] = (counters[name] ?? 0) + delta
-        },
-        send: async () => {
-          await sleep(holdMs)
-          return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
-        },
+  // A mid-script lease (a non-window oracle's first hop) queues on a paused, credited round clock; a quiesce-window
+  // round (tenancy) queues at round open, before its script clock is armed, so it never needs the credit.
+  for (const [oracle, credited] of [
+    ['header_contract', true],
+    ['tenancy_canary', false],
+  ] as const) {
+    it(`pauses the round clock: a 400ms ${oracle} round queued 600ms behind a foreign hold does not time out`, async () => {
+      const barrier = new OriginQuiesceBarrierRegistry().forRun(`esa-quiesce-${oracle}`)
+      const counters: Record<string, number> = {}
+      const hostOf = (worker: string, holdMs: number) =>
+        createCodingProveHost({
+          ...proveHostTestPorts(),
+          runId: 'esa-quiesce',
+          targetOrigin: ORIGIN,
+          personas: PERSONAS,
+          originQuiesce: barrierQuiescePort(barrier, worker),
+          onCounter: (name, delta = 1) => {
+            if (worker === 'worker-b') counters[name] = (counters[name] ?? 0) + delta
+          },
+          send: async () => {
+            await sleep(holdMs)
+            return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+          },
+        })
+      const holder = hostOf('worker-a', 600).runProofScript({
+        oracle,
+        script: `await kovo.get('alice', '/api/items/1')`,
+        timeoutMs: 3_000,
       })
-    const holder = hostOf('worker-a', 600).runProofScript({
-      oracle: 'tenancy_canary',
-      script: `await kovo.get('alice', '/api/items/1')`,
-      timeoutMs: 3_000,
+      await sleep(30)
+      const started = Date.now()
+      const queued = await hostOf('worker-b', 0).runProofScript({
+        oracle,
+        script: `await kovo.get('alice', '/api/items/1')`,
+        timeoutMs: 400,
+      })
+      assert.notEqual(queued.reasonCode, 'sandbox_timeout', JSON.stringify(queued))
+      assert.ok(
+        Date.now() - started >= 400,
+        `round B never queued behind A: ${JSON.stringify(counters)}`,
+      )
+      const credit = counters['coding_prove.quiesce.queue_wait_credited_ms'] ?? 0
+      if (credited) assert.ok(credit >= 400, JSON.stringify(counters))
+      else
+        assert.equal(
+          counters['coding_prove.quiesce.lease_at_round_open'],
+          1,
+          JSON.stringify(counters),
+        )
+      assert.notEqual((await holder).reasonCode, 'sandbox_timeout')
     })
-    await sleep(30)
-    const queued = await hostOf('worker-b', 0).runProofScript({
-      oracle: 'tenancy_canary',
-      script: `await kovo.get('alice', '/api/items/1')`,
-      timeoutMs: 400,
-    })
-    assert.notEqual(queued.reasonCode, 'sandbox_timeout', JSON.stringify(queued))
-    assert.ok(
-      (counters['coding_prove.quiesce.queue_wait_credited_ms'] ?? 0) >= 400,
-      `round B never queued behind A: ${JSON.stringify(counters)}`,
-    )
-    assert.notEqual((await holder).reasonCode, 'sandbox_timeout')
-  })
+  }
 
   it('credit is bounded per phase and only granted to a live phase', () => {
     const clock = new ProveRoundClock()

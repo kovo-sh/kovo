@@ -148,7 +148,6 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         runExploreScript: async () => explore,
       },
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: null,
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {

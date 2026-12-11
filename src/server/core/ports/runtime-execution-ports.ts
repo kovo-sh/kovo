@@ -1,47 +1,12 @@
 /**
  * Runtime-facing execution ports (Council 15 Phase 2B).
  *
- * The runtime layer (sandbox worker backend, agent prompt builders) applies two transforms without importing the
- * verify layer:
- *  - the inline `kovo_verify` script normalizer `prepareVerifyScript` — a pure string primitive that lives HERE as
- *    the single definition; `verify/script/verify-runner.ts` (local attempts) re-exports it and the sandbox
- *    worker backend (`runtime/sandbox/worker-backend.ts`) stages scripts through it;
- *  - the response-policy evidence projection (`response-checks.ts:responseEvidence`), whose rule table lives in
- *    the storage layer, so `response-checks.ts` registers it here at load time. There is no inert default: a
- *    response-analysis prompt built without it registered is a wiring bug and fails closed.
+ * The runtime layer (sandbox worker backend, agent prompt builders) normalizes inline `kovo_verify` scripts without
+ * importing the verify layer: `prepareVerifyScript` is a pure string primitive that lives HERE as the single
+ * definition; `verify/script/verify-runner.ts` (local attempts) re-exports it and the sandbox worker backend
+ * (`runtime/sandbox/worker-backend.ts`) stages scripts through it.
  */
 import ts from 'typescript'
-import type { PreparedObservation, ResponseCheckId } from '../../../domain.ts'
-import { defineLatePort } from './late-port.ts'
-
-/** Structural view of an observation the response-evidence projection reads. */
-export interface ResponseEvidenceObservation extends PreparedObservation {
-  origin: string
-  finalOrigin: string
-  source: string
-}
-
-/** Projects the observed fields for the selected response checks. */
-export type ResponseEvidenceBuilder = (
-  observation: ResponseEvidenceObservation,
-  checks: readonly ResponseCheckId[],
-) => Record<string, unknown>
-
-const responseEvidenceBuilder = defineLatePort<ResponseEvidenceBuilder>(
-  'The response evidence builder',
-  'response-checks.ts',
-)
-
-/** Install the response-evidence projection (called once by `response-checks.ts` at load). */
-export const registerResponseEvidenceBuilder = responseEvidenceBuilder.register
-
-/** Project response-check evidence through the registered builder. */
-export function buildResponseEvidence(
-  observation: ResponseEvidenceObservation,
-  checks: readonly ResponseCheckId[],
-): Record<string, unknown> {
-  return responseEvidenceBuilder.get()(observation, checks)
-}
 
 /** Strip accidental outer markdown code fences (```ts ... ```) from LLM scripts. */
 export function stripCodeFences(rawCode: string): string {

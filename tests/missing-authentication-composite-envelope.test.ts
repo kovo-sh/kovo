@@ -11,7 +11,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { resolveCompositeTerminalContract, isAuthBypassLabel } from '../src/server/oracle-spec.ts'
+import { resolveCompositeTerminalContract } from '../src/server/oracle-spec.ts'
+import { isAuthBypassLabel } from './helpers/agent-script-receipt.ts'
 import { resolveTerminalContract } from '../src/server/v8-oracle-hydrate.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'

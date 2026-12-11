@@ -12,7 +12,6 @@
     "src/server/core/ports/lifecycle.ts:LifecycleTransitionWarning.runId",
     "src/server/core/ports/lifecycle.ts:TransitionValidationOptions.onWarning",
     "src/server/core/ports/lifecycle.ts:TransitionValidationOptions.runId",
-    "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.onTelemetry",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.runId",
     "src/server/core/ports/llm-judge.ts:LlmJudgeStreamOptions.signal",
     "src/server/core/ports/runtime-discovery.ts:UntrustedTaskOptions.signal",

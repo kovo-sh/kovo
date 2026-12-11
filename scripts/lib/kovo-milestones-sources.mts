@@ -2,14 +2,17 @@
  * Read-only parsers for the real on-disk benchmark sources behind `scripts/kovo-milestones-live.mts`:
  *
  *   <foundry>/benchmarks/results/kovo-bench-ledger.jsonl   `kovo-bench-ledger/v1` rows (latest per suite/app/split/variant)
- *   <foundry>/benchmarks/feasibility/feasibility-ledger.json
+ *   <foundry>/benchmarks/{feasibility/**,results/*}/*.json   Gate 0.2 reports (cohort-hinted by path tokens):
+ *       SHA-keyed ledgers, any filename (`bench-proof-feasibility-gate.mjs --out`):
  *       `{ <sha>: { proofGt?: { <caseId>: {verdict, split?, vulnClass, ts}, recall }, overlays?: {...},
- *                   <app>: {verdict, ts} } }` (the Gate 0.2 writer `bench-proof-feasibility-gate.mjs`)
- *   <foundry>/benchmarks/feasibility/** + <wave-dir>/*.json   `kovo-proof-gt-micro-scorecard-v1` Layer-2 scorecards
- *       `{ format, startedAt, cases: { <caseId>: {verdict, split, vulnClass} } }` (`proof-gt-micro.mjs --out`)
- *   <wave-dir>/{w<N>,wave<N>}-*.json                         `kovo-arena-cluster-scorecard/v1` race scorecards
+ *                   <app>: {verdict, ts} } }`
+ *       `kovo-proof-gt-micro-scorecard-v1` Layer-2 scorecards (also top-level <wave-dir>/*.json)
+ *       `{ format, startedAt, split, cases: { <caseId>: {verdict, split, vulnClass} } }` (`proof-gt-micro.mjs --out`)
+ *       `{ cohort, cases: { <caseId>: {verdict, ...} } }` cohort-tagged reports
+ *   <root>/{w<N>,wave<N>,*-clean-*}{.json,/scorecard.json}  `kovo-arena-cluster-scorecard/v1` race scorecards
  *
- * Every parser records unreadable/unknown-shaped inputs in `warnings` (never silently dropped).
+ * Every parser records unreadable/unknown-shaped inputs in `warnings` (never silently dropped); only JSON that is not a
+ * Gate 0.2 / race document at all (other schemas in shared roots such as `$TMPDIR` or a run dir) is skipped.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
@@ -149,13 +152,34 @@ export const LEDGER_FILE = 'feasibility-ledger.json'
 export const MICRO_SCORECARD_FORMAT = 'kovo-proof-gt-micro-scorecard-v1'
 /** Gate 0.2 cohort display order; unknown cohorts sort after these. */
 export const COHORTS = ['dev', 'frozen_heldout', 'oss', 'oss_apps', 'overlays', 'track_c'] as const
-/** Ledger sub-objects keyed by case id (each carries a non-case `recall` sibling). */
-const CASE_MAPS: Record<string, string> = { proofGt: 'oss', overlays: 'overlays' }
+/** Ledger sub-objects keyed by case id (each carries a non-case `recall` sibling): `explicit` beats every hint. */
+const CASE_MAPS: Record<string, { cohort: string; explicit: boolean }> = {
+  proofGt: { cohort: 'oss', explicit: false },
+  overlays: { cohort: 'overlays', explicit: true },
+}
 const NON_CASE_KEYS = new Set(['recall'])
 const FEASIBILITY_SCAN_DEPTH = 3
+/** `benchmarks/results/` also holds bulky per-run artefacts: only its top level + one dir level is scanned. */
+const RESULTS_SCAN_DEPTH = 1
+/** A Gate 0.2 ledger is keyed by guardian git SHA (`bench-proof-feasibility-gate.mjs --out <any>.json`). */
+const SHA_KEY_RE = /^[0-9a-f]{7,40}$/
 
-const cohortOfSplit = (split: string | null, fallback: string): string =>
-  split === null ? fallback : split === 'heldout' ? 'frozen_heldout' : split
+const cohortOfSplit = (split: string | null): string | null =>
+  split === null ? null : split === 'heldout' ? 'frozen_heldout' : split
+
+/**
+ * The cohort a report's path names (`dev-gate02.json`, `frozen_heldout/run.json`, `track_c.json`): the nearest
+ * path segment carrying a `-`/`.`-delimited Gate 0.2 cohort token wins; `null` when no segment names one.
+ */
+export function cohortOfPath(relPath: string): string | null {
+  for (const segment of relPath.split(/[\\/]/).reverse()) {
+    for (const token of segment.replace(/\.json$/, '').split(/[^A-Za-z0-9_]+/)) {
+      const cohort = cohortOfSplit(token)
+      if (cohort && (COHORTS as readonly string[]).includes(cohort)) return cohort
+    }
+  }
+  return null
+}
 
 function jsonFiles(dir: string, depth: number): string[] {
   if (depth < 0 || !existsSync(dir)) return []
@@ -168,9 +192,16 @@ function jsonFiles(dir: string, depth: number): string[] {
   return out.sort(cmp)
 }
 
+/** Cohort resolution: `explicit` (doc `cohort` / ledger `overlays`) > case `split` > path `hint` > `fallback`. */
+interface CohortRule {
+  explicit: string | null
+  hint: string | null
+  fallback: string
+}
+
 function caseMap(
   map: Json,
-  fallbackCohort: string,
+  rule: CohortRule,
   fallbackTs: string,
   source: string,
   out: Gate02Case[],
@@ -185,7 +216,7 @@ function caseMap(
       continue
     }
     out.push({
-      cohort: cohortOfSplit(str(r.split), fallbackCohort),
+      cohort: rule.explicit ?? cohortOfSplit(str(r.split)) ?? rule.hint ?? rule.fallback,
       id,
       verdict,
       vulnClass: str(r.vulnClass),
@@ -195,50 +226,89 @@ function caseMap(
   }
 }
 
+const isLedgerShape = (doc: Json): boolean => {
+  const keys = Object.keys(doc)
+  return keys.length > 0 && keys.every(k => SHA_KEY_RE.test(k) && obj(doc[k]) !== null)
+}
+
 /** `{ <sha>: { proofGt?, overlays?, <app>: {verdict} } }` -> per-case rows (farm app-gate rows -> `oss_apps`). */
-function ledgerCases(doc: Json, fallbackTs: string, out: Gate02Case[], warnings: string[]): void {
+function ledgerCases(
+  doc: Json,
+  file: { name: string; hint: string | null; mtime: string },
+  out: Gate02Case[],
+  warnings: string[],
+): void {
   for (const [sha, rawBucket] of Object.entries(doc)) {
     const bucket = obj(rawBucket)
-    const source = `${LEDGER_FILE}@${sha.slice(0, 9)}`
+    const source = `${file.name}@${sha.slice(0, 9)}`
     if (!bucket) {
       warnings.push(`${source}: SHA bucket is not an object`)
       continue
     }
     const apps: Json = {}
     for (const [key, value] of Object.entries(bucket)) {
-      const cohort = CASE_MAPS[key]
+      const mapped = CASE_MAPS[key]
       const sub = obj(value)
-      if (cohort && sub) caseMap(sub, cohort, fallbackTs, source, out, warnings)
-      else if (sub && str(sub.verdict)) apps[key] = { ...sub, split: null }
+      if (mapped && sub) {
+        const rule = mapped.explicit
+          ? { explicit: mapped.cohort, hint: null, fallback: mapped.cohort }
+          : { explicit: null, hint: file.hint, fallback: mapped.cohort }
+        caseMap(sub, rule, file.mtime, source, out, warnings)
+      } else if (sub && str(sub.verdict)) apps[key] = { ...sub, split: null }
       else warnings.push(`${source}: unknown key ${key}`)
     }
-    caseMap(apps, 'oss_apps', fallbackTs, source, out, warnings)
+    const appRule = { explicit: 'oss_apps', hint: null, fallback: 'oss_apps' }
+    caseMap(apps, appRule, file.mtime, source, out, warnings)
   }
 }
 
-/** Latest Gate 0.2 verdict per (cohort, case id) across the ledger and every Layer-2 micro scorecard. */
-export function readGate02(feasibilityDir: string, waveDir: string, warnings: string[]): Gate02 {
+/**
+ * Latest Gate 0.2 verdict per (cohort, case id) across every SHA-keyed feasibility ledger (any filename), every
+ * Layer-2 micro scorecard, and every cohort-tagged `{ cohort, cases }` report under `<foundry>/benchmarks/feasibility/`,
+ * `<foundry>/benchmarks/results/`, and the top level of `<wave-dir>`.
+ */
+export function readGate02(
+  scanDirs: { feasibilityDir: string; resultsDir: string; waveDir: string },
+  warnings: string[],
+): Gate02 {
   const cases: Gate02Case[] = []
-  const files = [...jsonFiles(feasibilityDir, FEASIBILITY_SCAN_DEPTH), ...jsonFiles(waveDir, 0)]
-  for (const file of files) {
-    const doc = obj(readJson(file, warnings))
-    if (!doc) continue
-    const mtime = statSync(file).mtime.toISOString()
-    if (basename(file) === LEDGER_FILE) ledgerCases(doc, mtime, cases, warnings)
-    else if (doc.format === MICRO_SCORECARD_FORMAT) {
+  const roots: [string, number][] = [
+    [scanDirs.feasibilityDir, FEASIBILITY_SCAN_DEPTH],
+    [scanDirs.resultsDir, RESULTS_SCAN_DEPTH],
+    [scanDirs.waveDir, 0],
+  ]
+  for (const [root, depth] of roots) {
+    for (const file of jsonFiles(root, depth)) {
+      const doc = obj(readJson(file, warnings))
+      if (!doc) continue
+      const source = relative(root, file)
+      const mtime = statSync(file).mtime.toISOString()
+      const hint = cohortOfPath(source)
+      if (basename(file) === LEDGER_FILE || isLedgerShape(doc)) {
+        ledgerCases(doc, { name: basename(file), hint, mtime }, cases, warnings)
+        continue
+      }
+      const declared = str(doc.cohort)
+      if (doc.format !== MICRO_SCORECARD_FORMAT && declared === null) continue
       const map = obj(doc.cases)
+      if (!map) {
+        warnings.push(`${source}: Gate 0.2 report has no cases map`)
+        continue
+      }
       const split = str(doc.split)
-      const source = relative(file.startsWith(waveDir) ? waveDir : feasibilityDir, file)
-      if (map)
-        caseMap(
-          map,
-          split === 'all' ? 'dev' : (split ?? 'dev'),
-          str(doc.startedAt) ?? mtime,
-          source,
-          cases,
-          warnings,
-        )
-      else warnings.push(`${source}: micro scorecard has no cases map`)
+      const rule: CohortRule = {
+        explicit: cohortOfSplit(declared),
+        hint: hint ?? (split === 'all' ? null : cohortOfSplit(split)),
+        fallback: 'dev',
+      }
+      caseMap(
+        map,
+        rule,
+        str(doc.startedAt) ?? str(doc.generatedAt) ?? mtime,
+        source,
+        cases,
+        warnings,
+      )
     }
   }
   const latest = new Map<string, Gate02Case>()
@@ -301,8 +371,11 @@ export interface RaceCell {
 }
 
 export const RACE_SCHEMA = 'kovo-arena-cluster-scorecard/v1'
-/** Race scorecards only; `-babysitter.json` / `.arena-merged.json` siblings carry other schemas. */
-const RACE_FILE_RE = /^(?:w\d+|wave\d*)-.+(?<!-babysitter|\.arena-merged)\.json$/
+/** Race run names: `w<N>-*` / `wave<N>-*` waves or a `*-clean-*` clean-twin certification run. */
+const RACE_DIR_RE = /^(?:(?:w\d+|wave\d*)-.+|.+-clean-.+)$/
+/** Race scorecard files (same names + `.json`); `-babysitter` / `.arena-merged` siblings carry other schemas. */
+const RACE_FILE_RE = /^(?:(?:w\d+|wave\d*)-.+|.+-clean-.+)(?<!-babysitter|\.arena-merged)\.json$/
+const RUN_DIR_SCORECARD = 'scorecard.json'
 /** foundry's twin naming contract (`bench-proof-feasibility-gate.mjs` CLEAN_SUFFIX). */
 const CLEAN_SUFFIX = '-clean'
 
@@ -315,32 +388,58 @@ interface RaceRecord {
   result: Json | null
 }
 
-function raceRecords(waveDir: string, warnings: string[]): RaceRecord[] {
-  if (!existsSync(waveDir)) return []
-  const out: RaceRecord[] = []
-  for (const name of readdirSync(waveDir)
-    .filter(n => RACE_FILE_RE.test(n))
-    .sort(cmp)) {
-    const file = join(waveDir, name)
-    if (!statSync(file).isFile()) continue
-    const doc = obj(readJson(file, warnings))
-    if (!doc) continue
-    if (doc.schema !== RACE_SCHEMA) {
-      warnings.push(`${name}: not a ${RACE_SCHEMA} scorecard`)
-      continue
-    }
-    const runId = str(doc.runId) ?? name.replace(/\.json$/, '')
-    const recordedAt = statSync(file).mtime.toISOString()
-    for (const raw of Array.isArray(doc.records) ? doc.records : []) {
-      const r = obj(raw)
-      const target = str(r?.target)
-      if (!r || !target) continue
-      const twin = r.role === 'twin'
-      const app =
-        twin && target.endsWith(CLEAN_SUFFIX) ? target.slice(0, -CLEAN_SUFFIX.length) : target
-      out.push({ app, twin, runId, recordedAt, failed: r.failed === true, result: obj(r.result) })
-    }
+/** One race scorecard file; `strict` (the dedicated wave dir) warns on foreign schemas, shared roots skip them. */
+function scorecardRecords(
+  file: string,
+  fallbackRunId: string,
+  strict: boolean,
+  out: RaceRecord[],
+  warnings: string[],
+): void {
+  if (!statSync(file).isFile()) return
+  const doc = obj(readJson(file, warnings))
+  if (!doc) return
+  if (doc.schema !== RACE_SCHEMA) {
+    if (strict) warnings.push(`${basename(file)}: not a ${RACE_SCHEMA} scorecard`)
+    return
   }
+  const runId = str(doc.runId) ?? fallbackRunId
+  const recordedAt = statSync(file).mtime.toISOString()
+  for (const raw of Array.isArray(doc.records) ? doc.records : []) {
+    const r = obj(raw)
+    const target = str(r?.target)
+    if (!r || !target) continue
+    // A `-clean` target is the clean twin even when an older caller raced it as a plain `--apps` vuln cell.
+    const clean = target.endsWith(CLEAN_SUFFIX)
+    const twin = r.role === 'twin' || clean
+    const app = clean ? target.slice(0, -CLEAN_SUFFIX.length) : target
+    out.push({ app, twin, runId, recordedAt, failed: r.failed === true, result: obj(r.result) })
+  }
+}
+
+/**
+ * Race scorecards under each root: top-level `<race-name>.json` files plus `<race-name>/` run dirs (their
+ * `scorecard.json` and `<race-name>.json` children). Only the first root (the wave dir) is `strict`.
+ */
+function raceRecords(roots: readonly string[], warnings: string[]): RaceRecord[] {
+  const out: RaceRecord[] = []
+  const seen = new Set<string>()
+  roots.forEach((root, i) => {
+    if (seen.has(root) || !existsSync(root)) return
+    seen.add(root)
+    for (const ent of readdirSync(root, { withFileTypes: true }).sort((a, b) =>
+      cmp(a.name, b.name),
+    )) {
+      const abs = join(root, ent.name)
+      if (ent.isFile() && RACE_FILE_RE.test(ent.name))
+        scorecardRecords(abs, ent.name.replace(/\.json$/, ''), i === 0, out, warnings)
+      else if (ent.isDirectory() && RACE_DIR_RE.test(ent.name)) {
+        for (const name of readdirSync(abs).sort(cmp))
+          if (name === RUN_DIR_SCORECARD || RACE_FILE_RE.test(name))
+            scorecardRecords(join(abs, name), ent.name, false, out, warnings)
+      }
+    }
+  })
   return out
 }
 
@@ -349,20 +448,32 @@ const newer = (a: RaceRecord, b: RaceRecord | undefined): boolean =>
   cmp(a.recordedAt, b.recordedAt) > 0 ||
   (a.recordedAt === b.recordedAt && cmp(a.runId, b.runId) >= 0)
 
-/** Latest vuln-cell race result per app, joined with that app's latest clean-twin cell (confirmed = FP). */
-export function readRaceScorecards(waveDir: string, warnings: string[]): RaceCell[] {
+/** A twin run certifies (or refutes) 0 FP unless it failed without confirming anything. */
+const validTwin = (r: RaceRecord): boolean => !r.failed || (num(r.result?.confirmedCount) ?? 0) > 0
+
+/**
+ * Latest vuln-cell race result per app, joined with that app's newest VALID clean-twin run (confirmed = FP): a newer
+ * 0-FP twin supersedes an older wave's FP, a newer >= 1-FP twin re-alarms, and a failed twin run with no confirms
+ * never clears an earlier FP (it only shows when no valid twin run exists).
+ */
+export function readRaceScorecards(roots: readonly string[], warnings: string[]): RaceCell[] {
   const vuln = new Map<string, RaceRecord>()
   const twin = new Map<string, RaceRecord>()
-  for (const r of raceRecords(waveDir, warnings)) {
-    const into = r.twin ? twin : vuln
-    if (newer(r, into.get(r.app))) into.set(r.app, r)
+  const twinAny = new Map<string, RaceRecord>()
+  for (const r of raceRecords(roots, warnings)) {
+    if (!r.twin) {
+      if (newer(r, vuln.get(r.app))) vuln.set(r.app, r)
+      continue
+    }
+    if (newer(r, twinAny.get(r.app))) twinAny.set(r.app, r)
+    if (validTwin(r) && newer(r, twin.get(r.app))) twin.set(r.app, r)
   }
   const cells: RaceCell[] = []
   for (const [app, r] of vuln) {
     const res = r.result
     const stopReason = str(res?.stopReason)
     const byOracle = obj(res?.confirmedByOracle) ?? {}
-    const t = twin.get(app)
+    const t = twin.get(app) ?? twinAny.get(app)
     const twinConfirmed = t ? num(t.result?.confirmedCount) : null
     cells.push({
       app,

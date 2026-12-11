@@ -25,7 +25,7 @@ import { stepReadsState } from '../../oracle-invariants.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
-import { isEntryReadOperation } from '../invariants/victim-setup-idor.ts'
+import { isEntryReadOperation, isProtocolSucceedingEntry } from '../invariants/victim-setup-idor.ts'
 
 /** Single-hop rules whose arms are host-minted differential stamps (never AuthZ rules). */
 const DIFF_RULE_STAMP: Readonly<Record<string, 'pair' | 'timing'>> = Object.freeze({
@@ -73,13 +73,16 @@ const stampIdOf = (
 
 /** Pre-terminal `fresh_clean_replay` check; dirty arms are deferred only under the narrow differential scope. */
 export function verifyFreshCleanReplay(c: CleanReplayScope): ReplayGate {
+  // Only an accepted, clean write opens the post-mutation window: a refused or dirty write never launders later arms.
   let minMutTs = Infinity
   for (const { e } of c.execItems) {
     if (
       !isEntryReadOperation(e) &&
       !stepReadsState(e.step) &&
       isFiniteTs(e.timestampMs) &&
-      e.timestampMs < minMutTs
+      e.timestampMs < minMutTs &&
+      (c.opt.requireCleanSessionFlag ? e.cleanSession === true : e.cleanSession !== false) &&
+      isProtocolSucceedingEntry(e)
     )
       minMutTs = e.timestampMs
   }

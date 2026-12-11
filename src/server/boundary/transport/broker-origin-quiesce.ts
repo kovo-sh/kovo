@@ -7,6 +7,7 @@
  *
  * Also tallies the run's persona auth custody v2 outcomes (`broker.persona_auth.*` counters) from custody events.
  */
+import { randomUUID } from 'node:crypto'
 import {
   type OriginQuiesceBarrier,
   OriginQuiesceBarrierRegistry,
@@ -16,9 +17,13 @@ import {
 } from './origin-quiesce-barrier.ts'
 import type { OriginQuiesceStamp } from './broker-types.ts'
 
-/** Worker identity of a hop / lease on the barrier: the request's assignment (one worker = one assignment). */
+/**
+ * Worker identity of a hop on the barrier: the request's assignment (one worker = one assignment). A hop with no
+ * assignment gets a unique per-hop owner, so two unassigned callers never coalesce onto one shared worker id (an
+ * unassigned hop can therefore never re-enter another caller's lease: `lease_worker_mismatch`, fail closed).
+ */
 export const quiesceWorkerId = (scope: { readonly assignmentId?: string | undefined }): string =>
-  scope.assignmentId?.trim() || 'default'
+  scope.assignmentId?.trim() || `unassigned:${randomUUID()}`
 
 export interface QuiesceHopInput {
   readonly runKey: string
@@ -44,18 +49,24 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(runKey)
   }
 
-  /** Open an `EXCLUSIVE_PROVE` lease on `origin`, waiting until foreign in-flight mutations drain; returns its token. */
+  /**
+   * Open an `EXCLUSIVE_PROVE` lease on `origin`, waiting until foreign in-flight mutations drain; returns its token.
+   * The owner is the caller's explicit, non-empty assignment id: a blank one is refused (no shared fallback owner).
+   */
   async acquireLease(input: {
     readonly runKey: string
     readonly origin: string
     readonly workerId: string
     readonly signal: AbortSignal | null
   }): Promise<string> {
+    const workerId = input.workerId.trim()
+    if (workerId.length === 0)
+      throw new Error('origin quiesce lease requires a non-empty assignmentId owner')
     const barrier = this.#registry.forRun(input.runKey)
-    const leaseToken = barrier.openLease({ origin: input.origin, workerId: input.workerId })
+    const leaseToken = barrier.openLease({ origin: input.origin, workerId })
     try {
       const hold = await barrier.enterHop({
-        ...{ origin: input.origin, leaseToken, workerId: input.workerId, signal: input.signal },
+        ...{ origin: input.origin, leaseToken, workerId, signal: input.signal },
         ...{ mode: 'EXCLUSIVE_PROVE', mutating: false },
       })
       hold.release()

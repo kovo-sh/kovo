@@ -2,8 +2,8 @@
  * `runCell` port-binding contract (Council #43 W0-05): every engine cell — arena race, experiment smoke, hosted
  * `Execution` — binds its ports through the ONE in-process seam spine:
  *
- *   - `ScopedBrowser`: the shared `bindLiveSeamBrowser` (live-adapters) grant-binds the run's browser, so `rt.browser`
- *     (and the prove host's `kovo.browser`, built from the same `seam.browser`) reaches it — `seam.browser_bound`;
+ *   - `ScopedBrowser`: the shared `bindLiveSeamBrowser` (live-adapters) grant-binds the run's browser, so the prove
+ *     host's `kovo.browser` (built from `seam.browser`) reaches it — `seam.browser_bound`;
  *     a cell without one fails closed (`seam.in_process.browser_unbound`), never an HTTP GET posing as a render.
  *   - repo: `whitebox` mounts a CoW clone under the project's `/repos` root (`rt.repo` reads it) and removes it on
  *     dispose; `blackbox` binds no repo port.
@@ -49,7 +49,6 @@ const PERSONAS: readonly InProcessPersonaConfig[] = [
   },
 ]
 const LAUNCH_REFUSED = 'contract: chromium launch refused'
-const UNBOUND = /has no ScopedBrowser bound/
 
 const INERT_PROFILE = {
   name: 'Cell-Contract-Inert',
@@ -103,7 +102,6 @@ after(async () => {
 
 /** What the engine observed through `rt` (the seam runtime handed to every engine). */
 interface Observed {
-  browserError: string
   repoRead: string | null
   llm: unknown
 }
@@ -115,12 +113,6 @@ function probeEngine(observed: Observed): KovoEngine {
       const swarmRt = rt as MinimalSwarmRuntime
       observed.llm = swarmRt.llm ?? null
       observed.repoRead = swarmRt.repo ? await swarmRt.repo.readSlice('src/app.ts', 1, 1) : null
-      try {
-        await rt.browser.navigate('cell_member', `${origin}/`)
-        observed.browserError = 'navigated'
-      } catch (err) {
-        observed.browserError = err instanceof Error ? err.message : String(err)
-      }
       return {
         engineId: 'cell-contract-engine',
         target: cfg.target,
@@ -160,7 +152,7 @@ async function runContractCell(
     throw new Error(LAUNCH_REFUSED)
   }
   const browser = new ScopedBrowser(broker, { storage, launchBrowser })
-  const observed: Observed = { browserError: '', repoRead: null, llm: undefined }
+  const observed: Observed = { repoRead: null, llm: undefined }
   try {
     const result = await runCell({
       storage,
@@ -204,9 +196,6 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(result.hostCounters['seam.in_process.repo_whitebox'], 1)
     assert.equal(result.hostCounters['seam.in_process.browser_unbound'], undefined)
     assert.match(observed.repoRead ?? '', /cell-repo-marker/)
-    // The visit reached the bound ScopedBrowser (its launcher), never the unbound fail-closed path.
-    assert.doesNotMatch(observed.browserError, UNBOUND)
-    assert.match(observed.browserError, new RegExp(LAUNCH_REFUSED))
     assert.equal(existsSync(join(reposDir, 'cell')), false, 'cell repo mount removed at dispose')
   })
 
@@ -222,7 +211,6 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
     assert.equal(result.hostCounters['seam.in_process.browser_unbound'], 1)
     assert.equal(result.hostCounters['seam.browser_bound'], undefined)
     assert.equal(observed.repoRead, null)
-    assert.match(observed.browserError, UNBOUND)
   })
 
   it('cassette cell: the engine gets the seam provider port through the cassette observer', async () => {

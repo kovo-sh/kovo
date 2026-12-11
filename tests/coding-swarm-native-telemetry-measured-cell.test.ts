@@ -192,7 +192,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       },
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: null,
       sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'src\n', stderr: '' }) },
       telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 1 },

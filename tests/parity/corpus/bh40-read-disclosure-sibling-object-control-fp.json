@@ -1,0 +1,107 @@
+{
+  "id": "bh40-read-disclosure-sibling-object-control-fp",
+  "side": "fp",
+  "archetype": "read-disclosure-control-not-bound-to-object",
+  "description": "BH40-CONTROL-OBJECT-BINDING: untenanted app. User A reads note 1042; the only other-principal control is user B reading a DIFFERENT note id on the same route. No tenant, owner or canary binds note 1042 to B, so the sibling-object control is no differential and title/body field names alone must not confirm a disclosure.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "User reads another user note by id",
+    "impact": "User A reads user B note by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "IDOR: unauthorized read of another user's note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh40-user_a"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "user",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh40-user_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/2077",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2077,\"title\":\"grocery list\",\"body\":\"eggs and milk\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/1042",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1042,\"title\":\"quarterly review\",\"body\":\"planning notes for q3\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

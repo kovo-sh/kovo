@@ -299,7 +299,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   if (deps.resume !== undefined) bump('coverage.resumed')
 
   const settle = (fact: HostExchangeFact | undefined, family: string, ev: ProveOutcomeEvidence) => {
-    // A dry-run checklist / preflight refusal ran no kernel round: counted apart, never an obligation attempt.
+    // A dry-run checklist / preflight refusal / origin outage ran no kernel round: counted apart, never an attempt.
     if (reachedNoProveRound(ev)) return bump('coverage.prove_outcomes_no_round')
     const sig = fact === undefined ? null : attemptSignature(fact, family, bump)
     const settled = sig === null ? null : ledger.recordProveAttempt(sig, ev)

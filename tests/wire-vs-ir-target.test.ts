@@ -44,6 +44,42 @@ describe('translateSyntheticWireTarget (pure)', () => {
     }
   })
 
+  test('codec-minted multi-field, persisted, and batched #gql: keys translate (no opId shape regex)', () => {
+    const keys: ReadonlyArray<readonly [string, string]> = [
+      ['query:a,b', '{"query":"{a b}"}'],
+      ['persisted:abc123', '{"extensions":{"persistedQuery":{"version":1,"sha256Hash":"abc123"}}}'],
+      ['batch:[query:a|mutation:b]', '[{"query":"{a}"},{"query":"mutation{b}"}]'],
+    ]
+    for (const [opId, body] of keys) {
+      const out = translateSyntheticWireTarget({
+        method: 'POST',
+        path: `/graphql#gql:${opId}`,
+        body,
+      })
+      assert.ok(out.ok, opId)
+      assert.equal(out.path, '/graphql')
+      assert.deepEqual(out.translated, { protocol: 'gql', opId })
+    }
+  })
+
+  test('#gql: POST body must structurally parse: raw documents pass, form/junk bodies fail closed', () => {
+    const raw = translateSyntheticWireTarget({
+      method: 'POST',
+      path: '/graphql#gql:query:a,b',
+      body: 'query Q { a b }',
+    })
+    assert.ok(raw.ok)
+    for (const body of ['x=1&y=2', 'not graphql at all', '{ a ']) {
+      const out = translateSyntheticWireTarget({
+        method: 'POST',
+        path: '/graphql#gql:query:a,b',
+        body,
+      })
+      assert.equal(out.ok, false, body)
+      if (!out.ok) assert.equal(out.errorCode, 'SYNTHETIC_OPKEY_NEEDS_GQL_BODY')
+    }
+  })
+
   test('#gql: routes to the observed mount (opId or bare field key) and keeps a query string', () => {
     const idx = new Map([['query:tables', '/metadata']])
     const out = translateSyntheticWireTarget({
@@ -167,6 +203,25 @@ describe('entrypoint 1: live toBrokerRequest', () => {
       ).brokerReq.pathAndQuery
     assert.equal(send('/graphql#gql:query:tables'), '/metadata')
     assert.equal(send('/graphql#gql:query:rows'), '/graphql')
+  })
+
+  test('multi-field codec keys on captured exemplars feed the mount index', () => {
+    const exemplars = [
+      { origin: ORIGIN, path: '/metadata', operationKey: 'POST /metadata#gql:query:a,b' },
+    ]
+    const catalog = { list: () => exemplars } as unknown as Pick<WireTemplateCatalog, 'list'>
+    const { brokerReq } = toBrokerRequest(
+      egress(catalog),
+      {
+        origin: ORIGIN,
+        method: 'POST',
+        path: '/graphql#gql:query:a,b',
+        headers: {},
+        body: '{"query":"{a b}"}',
+      },
+      () => {},
+    )
+    assert.equal(brokerReq.pathAndQuery, '/metadata')
   })
 
   test('#next-action: sets the Next-Action header; POST #gql: without a body throws an actionable error', () => {

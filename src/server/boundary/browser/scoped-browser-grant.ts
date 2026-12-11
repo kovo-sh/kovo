@@ -1,7 +1,7 @@
 /**
  * `ScopedBrowser` grant binder: binds the run `Grant` (narrowed to the approved origins) to a hardware-bounded
- * `BrowserPort` lease pool and projects each rendered visit into the secret-free `KovoScanRuntime['browser']`
- * `visitPage` / `runSession` shapes. Every request still rides the broker-proxied `ScopedBrowser` (scope policy,
+ * `BrowserPort` lease pool and projects each rendered visit into the secret-free `RuntimeBrowserVisitResult`
+ * shape (`visitPage` / `runSession`). Every request still rides the broker-proxied `ScopedBrowser` (scope policy,
  * wire placeholders, C-8 attestor); this module only owns lease lifetime and the credential-free projection.
  */
 import { availableParallelism } from 'node:os'
@@ -9,7 +9,6 @@ import { availableParallelism } from 'node:os'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
-  KovoScanRuntime,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
@@ -53,13 +52,13 @@ export interface ScopedBrowserRuntime {
     persona: string,
     url: string,
     opts?: ScopedBrowserVisitOptions,
-  ): ReturnType<Required<KovoScanRuntime['browser']>['visitPage']>
+  ): Promise<RuntimeBrowserVisitResult>
   runSession(
     persona: string,
     url: string,
     steps: readonly RuntimeBrowserStep[],
     opts?: ScopedBrowserVisitOptions,
-  ): ReturnType<Required<KovoScanRuntime['browser']>['runSession']>
+  ): Promise<RuntimeBrowserVisitResult>
 }
 
 /** Counter emitted once per in-scope browser-loaded script chunk persisted into the run-shared bundle archive. */

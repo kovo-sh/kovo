@@ -17,3 +17,12 @@ const UNAUTHENTICATED_PERSONA_ALIASES: ReadonlySet<string> = new Set([
 export function canonicalPersonaId(persona: string): string {
   return UNAUTHENTICATED_PERSONA_ALIASES.has(persona) ? ANONYMOUS_PERSONA : persona
 }
+
+/**
+ * Normalized membership in the same alias table: trims + lower-cases, `true` for a blank id or an unauthenticated
+ * alias, `false` for every other id (including role-shaped ids such as `guest`, which stay configured personas).
+ */
+export function isUnauthenticatedPersonaId(id: string | null | undefined): boolean {
+  const n = (id ?? '').trim().toLowerCase()
+  return n === '' || UNAUTHENTICATED_PERSONA_ALIASES.has(n)
+}

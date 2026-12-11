@@ -27,11 +27,11 @@ import {
   scanGraphqlInlineLiteralSpans,
 } from './slot-codec-graphql.ts'
 import {
-  buildHeaderSlots, buildJsonRpcBody, buildJsonSubtree, buildMultipartBody, buildTrpcPayloadNode, cloneJsonTree,
+  buildHeaderSlots, buildJsonRpcBody, buildJsonSubtree, buildMultipartBody, buildTrpcPayloadNode,
   decodeComponentSafe, decodeMultipartFraming, decodeTrpcFraming, detectJsonRpcFormat, detectTrpcFormat,
   getJsonAtPath, isImmutableProtocolControlSlot, isMutableHeaderSlot, isPlainObj, MAX_SLOT_BODY_BYTES,
   normalizeHeaderNameSet, normalizeSlotPath, occurrenceSlotPath, parseJsonSafe, patchMultipartFraming, patchQueryEntry,
-  projectBatchToEnvelopeInput, registerGroup, registerLeaf, resolveSlotPath, serializeMultipartEnvelope,
+  registerGroup, registerLeaf, resolveSlotPath, serializeMultipartEnvelope,
   serializeRawKvList, updateContentLengthHeader, writeJsonSlot, type JsonSlotWriteMode,
 } from './slot-codec-framings.ts'
 import { multipartBoundaryOf } from './codecs/rest.ts'
@@ -599,51 +599,6 @@ export function patchWireSlot(tree: SlotTree, rawSlotPath: string, nextValue: Sl
     ? appendFormField(f, slotPath, nextValue)
     : patchFramingAtTarget(f, target, slotPath, nextValue)
   return buildTreeFromFraming(tree.method, tree.pathTemplate, tree.headers, nextFraming)
-}
-
-/** One slot patch of a {@link patchWireSlots} batch. */
-export interface SlotPatch {
-  readonly slotPath: string
-  readonly value: SlotValue
-}
-
-/**
- * Apply many slot patches with ONE final tree rebuild: existing body-JSON leaves are written in place on a
- * single private clone (linear in the batch, never O(N^2) on large arrays); every other patch (headers,
- * query, form, multipart, upserts) takes the per-slot {@link patchWireSlot} path. Same fail-closed contract.
- */
-export function patchWireSlots(tree: SlotTree, patches: readonly SlotPatch[]): SlotTree {
-  let cur = tree
-  let f: FramingInput = tree.framing
-  let draft: unknown
-  for (const p of patches) {
-    const slotPath = resolveSlotPath(cur, normalizeSlotPath(p.slotPath))
-    const target = cur.framing.targets.get(slotPath)
-    if (target?.kind !== 'body_json' || isImmutableProtocolControlSlot(cur, slotPath)) {
-      const settled = draft === undefined ? cur : buildTreeFromFraming(cur.method, cur.pathTemplate, cur.headers, withBodyJson(f, draft))
-      cur = patchWireSlot(settled, slotPath, p.value)
-      f = cur.framing
-      draft = undefined
-      continue
-    }
-    draft = writeJsonSlot(draft ?? cloneJsonTree(f.jsonRoot), target.jsonPath, p.value, { ...bodyJsonWriteMode(f.format), inPlace: true })
-  }
-  return draft === undefined ? cur : buildTreeFromFraming(cur.method, cur.pathTemplate, cur.headers, withBodyJson(f, draft))
-}
-
-/**
- * Project a batched tRPC, GraphQL, or JSON-RPC `SlotTree` onto one atomic operation at `idx`
- * (Invariant I5: adjacent batch items cannot spoof substantive data on differential arms).
- */
-export function projectBatchIndex(tree: SlotTree, idx: number): SlotTree {
-  const projected = projectBatchToEnvelopeInput(tree, idx)
-  if (!projected) return tree
-  return decodeWireEnvelope({
-    ...projected,
-    ...(tree.pathTemplate !== undefined ? { pathTemplate: tree.pathTemplate } : {}),
-    ...(tree.framing.allowHeaderNames ? { allowHeaderNames: tree.framing.allowHeaderNames } : {}),
-    ...(tree.framing.credentialHeaders ? { credentialHeaders: tree.framing.credentialHeaders } : {}),
-  })
 }
 
 /**

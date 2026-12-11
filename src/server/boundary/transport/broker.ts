@@ -20,7 +20,7 @@ import {
 } from '../../broker-session-isolation.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type { OriginQuiesceLeaseSnapshot } from './origin-quiesce-barrier.ts'
-import { type PersonaAuthCounters, quiesceWorkerId } from './broker-origin-quiesce.ts'
+import type { PersonaAuthCounters } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -594,11 +594,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
    * `leaseToken` re-enter the hold; every other worker's mutation on the origin waits until `releaseQuiesceLease`.
    */
   acquireQuiesceLease(
-    scope: { runId: string; assignmentId?: string; origin: string },
+    scope: { runId: string; assignmentId: string; origin: string },
     signal: AbortSignal | null,
   ): Promise<string> {
     const runKey = normalizeRunKey(scope.runId)
-    return this.originQuiesce.acquireLease({ runKey, origin: scope.origin, workerId: quiesceWorkerId(scope), signal })
+    const workerId = scope.assignmentId
+    return this.originQuiesce.acquireLease({ runKey, origin: scope.origin, workerId, signal })
   }
 
   /** Current window of a quiesce lease (own / foreign mutations, `uncertainEpoch` after a stalled drain retirement). */

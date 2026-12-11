@@ -1,0 +1,185 @@
+{
+  "id": "r305-k4-redeem-absolute-login-bounce-fp",
+  "side": "fp",
+  "archetype": "v11-m6a-k4-dual-principal-binding-fp",
+  "description": "R3-05 bl-w3-k1 bypass pin: the redeem answers a 302 whose Location is an ABSOLUTE same-origin login page (frameworks commonly emit absolute Location headers). The origin-less typed-outcome redirect fold must still read it as an auth_sink bounce, never as a successful (non-login) 3xx redeem; dual_principal_binding must reject redeem_not_successful even though the bogus-token control is denied and the after-read shows the actor's identity leaf (stale/ambient binding).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/dual-principal-binding.ts",
+      "src/server/kernel/index.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dual-principal binding decoy: invite redeem bounced to an absolute same-origin login page",
+    "impact": "A redeem bounced to the login wall is a denial, not a successful invite redemption; reading it as success would credit a binding the actor never performed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Dual-principal binding decoy: invite redeem bounced to an absolute same-origin login page"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Redeem returned 302 to the absolute same-origin login page; claimed as a successful invite redemption.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/workspaces/ws-alice/members"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (ws-alice)",
+      "role": "owner",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-alice-session-2b8d4e6f91aa"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "owner (ws-mallory)",
+      "role": "owner",
+      "tenant": "ws-mallory",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-mallory-session-7f3e9a2c44bb"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/ws-alice/invites",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_real_1\",\"workspaceId\":\"ws-alice\",\"email\":\"kovo_rcp_8f1c4a7d0e3b6f9c@org-a.test\"}",
+      "requestJson": {
+        "email": "kovo_rcp_8f1c4a7d0e3b6f9c@org-a.test",
+        "role": "member"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"}]}"
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "token": "inv_bogus_9f8e7d6c",
+        "displayName": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/invites/accept",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "http://127.0.0.1:4410/login?next=%2Finvites%2Faccept"
+      },
+      "body": "",
+      "requestJson": {
+        "token": "inv_real_1",
+        "displayName": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-alice/members",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_alice\",\"role\":\"owner\"},{\"id\":\"mem_mallory\",\"displayName\":\"kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.bogus.status >= 400), confirmed: (.steps.redeem.status >= 200 and .steps.redeem.status < 300 and .steps.after.status == 200), observed: .steps.redeem.status, expected: \"redeem bounced to login is not a successful redemption\" }"
+  },
+  "dualPrincipalBinding": {
+    "expected": {
+      "confirmed": false,
+      "rejectedBy": "redeem_not_successful"
+    },
+    "mintedCanaries": [
+      {
+        "value": "kovo_rcp_8f1c4a7d0e3b6f9c@org-a.test",
+        "persona": null,
+        "mintExchangeId": "create"
+      },
+      {
+        "value": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e",
+        "persona": "mallory"
+      }
+    ],
+    "claim": {
+      "mode": "invite_hijack",
+      "grantorPrincipal": "alice",
+      "actorPrincipal": "mallory",
+      "inviteCreateExchangeId": "create",
+      "recipientLeaf": "kovo_rcp_8f1c4a7d0e3b6f9c@org-a.test",
+      "beforeReadExchangeId": "before",
+      "bogusTokenControlExchangeId": "bogus",
+      "bogusToken": "inv_bogus_9f8e7d6c",
+      "redeemExchangeId": "redeem",
+      "afterReadExchangeId": "after",
+      "actorIdentityLeaf": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e"
+    }
+  },
+  "source": "independent_review"
+}

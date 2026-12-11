@@ -1,7 +1,5 @@
 /**
  * Shared credential classifiers used across layers:
- * - the anon sentinel-only replay predicate counts every `CREDENTIAL_HEADERS` name, so an anonymous hop that also
- *   carries an API key is never treated as a credential-free header-presence arm (clean-twin FP);
  * - repo source tools / policy loader / sandbox mounts share one secret-path classifier, so `.git/config`,
  *   `.kube/config`, `*.kdbx` and `*.ppk` are refused on every read path, not only the staged mount.
  */
@@ -10,57 +8,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { isAnonSentinelOnlyRequest } from '../src/server/core/auth/replay-sentinel-header.ts'
 import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
-import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.ts'
 import { isSensitiveRepoPath } from '../src/server/core/repo-sensitive-filter.ts'
 import { loadJailedSourceLines } from '../src/server/engine/source-tools.ts'
 import { assertConfinedRepoPath } from '../src/server/verify/policy-loader.ts'
-
-const SENTINEL = 'Bearer kovo-invalid-probe'
-
-describe('isAnonSentinelOnlyRequest', () => {
-  test('sentinel alone on an anon hop is the header-presence variant arm', () => {
-    assert.equal(
-      isAnonSentinelOnlyRequest(
-        { Authorization: SENTINEL, 'content-type': 'application/json' },
-        undefined,
-      ),
-      true,
-    )
-    assert.equal(isAnonSentinelOnlyRequest({ authorization: SENTINEL }, 'anon'), true)
-  })
-
-  test('every other credential header alongside the sentinel disqualifies the hop', () => {
-    for (const name of CREDENTIAL_HEADERS) {
-      if (name === 'authorization') continue
-      const headers = {
-        Authorization: SENTINEL,
-        [name.toUpperCase()]: 'real-credential-value-1234',
-      }
-      assert.equal(isAnonSentinelOnlyRequest(headers, undefined), false, name)
-    }
-    assert.equal(
-      isAnonSentinelOnlyRequest(
-        { Authorization: SENTINEL, 'X-Api-Key': 'k_live_1234567890' },
-        'anon',
-      ),
-      false,
-    )
-  })
-
-  test('persona-bound hops, non-sentinel values and credential-free hops are never sentinel-only', () => {
-    assert.equal(isAnonSentinelOnlyRequest({ Authorization: SENTINEL }, 'org_a_owner'), false)
-    assert.equal(
-      isAnonSentinelOnlyRequest({ Authorization: 'Bearer real-token' }, undefined),
-      false,
-    )
-    assert.equal(
-      isAnonSentinelOnlyRequest({ 'content-type': 'application/json' }, undefined),
-      false,
-    )
-  })
-})
 
 describe('one secret-path classifier', () => {
   const secret = [

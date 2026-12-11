@@ -12,7 +12,9 @@ import * as classCompat from '../src/server/core/dedup/composite-chain-dedup-cla
 import * as rootViolation from '../src/server/core/dedup/composite-chain-dedup-root-violation.ts'
 import * as signature from '../src/server/core/dedup/composite-chain-dedup-signature.ts'
 import * as facade from '../src/server/core/dedup/composite-chain-dedup.ts'
+import * as originPolicy from '../src/server/core/dedup/origin-policy.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
+import * as rootViolationEdge from '../src/server/core/dedup/root-violation-edge.ts'
 
 const originsEquivalent = (a: string, b: string): boolean => DEFAULT_ORIGIN_POLICY.equivalent(a, b)
 
@@ -62,7 +64,6 @@ describe('composite-chain-dedup facade surface', () => {
       'matchesSameTerminalCrossClassCompositeRow',
       'mergeChainFindingWithCompositeUpgrade',
       'originPolicyFromBrokerExchanges',
-      'originPolicyFromVerifyTranscript',
       'planRestoredChainRededup',
       'rollupRootViolationBlastRadius',
       'sortChainDuplicateRows',
@@ -104,6 +105,18 @@ describe('retired supersession cascade stays deleted', () => {
       'evidenceOf',
       'isAuthzPrivescClassSupersessionCompatible',
       'withSecondaryConfirmedCompositeReceipt',
+    ]) {
+      for (const mod of surfaces) assert.equal(retired in mod, false, retired)
+    }
+  })
+
+  test('retired verify-transcript dedup adapters stay deleted', () => {
+    const surfaces: Array<Record<string, unknown>> = [facade, originPolicy, rootViolationEdge]
+    for (const retired of [
+      'withCallerDenials',
+      'originPolicyFromVerifyTranscript',
+      'transcriptOriginExchangesOf',
+      'isCredentiallessExchange',
     ]) {
       for (const mod of surfaces) assert.equal(retired in mod, false, retired)
     }

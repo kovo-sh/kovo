@@ -146,6 +146,21 @@ export class ProveRejectTally {
   }
 }
 
+/** The run ledger's brokered explore / floor sends and how many the target answered HTTP 403. */
+export interface ForbiddenShare {
+  readonly forbidden: number
+  readonly sends: number
+}
+
+/**
+ * ` status_403=<n>/<sends> (<pct>%)` once any brokered send was answered 403 (else empty): the raw share a Root reads
+ * to see a persona / surface is mostly denied and pivot to unclaimed leads or another persona (Harness Law #3).
+ */
+export function renderForbiddenShare(s: ForbiddenShare): string {
+  if (!(s.forbidden > 0) || !(s.sends > 0)) return ''
+  return ` status_403=${s.forbidden}/${s.sends} (${Math.round((100 * s.forbidden) / s.sends)}%)`
+}
+
 /** An open frontier obligation's ledger outcome + attempt count (structural subset of `RootFrontierLead`). */
 interface AttemptedLead {
   readonly outcome: string

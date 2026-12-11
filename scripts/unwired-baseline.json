@@ -36,20 +36,9 @@
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
-    "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
-    "src/server/core/budgets/run-safety-budgets-swarm.ts::WITNESS_CAPTURED_READBACK_MAX_CANDIDATES",
-    "src/server/core/budgets/run-safety-budgets-witness.ts::RSC_FLIGHT_PROJECTION_BUDGETS",
-    "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-    "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-    "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-    "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
+    "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
     "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
     "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
@@ -61,26 +50,13 @@
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/host-fact-log.ts::isReservedEvidenceRole",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
-    "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-    "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-    "src/server/kernel/support/structural-diff.ts::assessStructuralEquivalence",
-    "src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest",
-    "src/server/kernel/support/structural-diff.ts::evaluateWorkerStructuralDiff",
-    "src/server/kernel/support/structural-diff.ts::structuralDiff",
     "src/server/kernel/wire-leaves.ts::extractWireLeaves",
     "src/server/oracle-invariants.ts::ROLE_NAMES",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
+    "src/server/oracle-spec.ts::resolveProofChainShape",
     "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
     "src/server/policy-judge.ts::evaluatePolicyJudge",
     "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
-    "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
-    "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
-    "src/server/protocol/request-compiler.ts::ANON_CONTROL_PLACEHOLDER",
-    "src/server/protocol/request-compiler.ts::compileControlEnvelope",
-    "src/server/protocol/request-compiler.ts::compileIdentityEnvelope",
-    "src/server/protocol/request-compiler.ts::compileRestReadback",
-    "src/server/protocol/request-compiler.ts::compileVariant",
-    "src/server/protocol/request-compiler.ts::decodeTemplate",
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/receipt-export.ts::getReceiptSigningPublicKey",
     "src/server/receipt-export.ts::verifyProofReceiptBundle",
@@ -90,7 +66,6 @@
     "src/server/retest-health.ts::classifyAgentScriptOracleFailure",
     "src/server/retest-health.ts::isFixedEligibleFailureReason",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-    "src/server/run-safety-budgets.ts::RunAsyncPollBudgetLedger",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -113,14 +88,6 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify-claims.ts::VERIFY_NONCE_ENV",
-    "src/server/verify-claims.ts::VERIFY_NONCE_HEADER",
-    "src/server/verify-claims.ts::VERIFY_RESULT_ENV",
-    "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
-    "src/server/verify-claims.ts::VERIFY_RPC_HEADER",
-    "src/server/verify-claims.ts::causalFingerprints",
-    "src/server/verify-claims.ts::parseVerifyScriptResult",
-    "src/server/verify-claims.ts::sameSiteFromRecord",
     "src/server/verify-fix-predicate.ts::compileVerifyFixPredicate",
     "src/server/verify/confirmed-finding-copy.ts::restrictedFieldSinkSites",
     "src/server/verify/confirmed-finding-copy.ts::witnessConfirmedCopy",
@@ -136,7 +103,6 @@
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::mintLedgerCustodyCanary",
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::orderByEntityFitness",
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts::responseHasRoleField",
-    "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
     "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
     "src/server/verify/inline/non-authz-dispatch.ts::computeExprCustodyRequest",
     "src/server/verify/inline/non-authz-dispatch.ts::computeExprVulnClassOf",
@@ -164,40 +130,10 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
-      "owner": "bl-r5-stream-4",
-      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
@@ -218,28 +154,10 @@
       "expires": "2026-12-19"
     },
     {
-      "key": "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
@@ -263,48 +181,6 @@
       "key": "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::WITNESS_CAPTURED_READBACK_MAX_CANDIDATES",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-witness.ts::RSC_FLIGHT_PROJECTION_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -350,30 +226,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/support/structural-diff.ts::assessStructuralEquivalence",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::evaluateWorkerStructuralDiff",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::structuralDiff",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/wire-leaves.ts::extractWireLeaves",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
@@ -398,48 +250,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/proof-receipt.ts::isPureJobOrHandleStubChain",
-      "owner": "blk-p1-kill-floor-verdicts",
-      "ticket": "BLK-P1-FLOOR-VERDICTS-CASCADE-ORPHANS",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::ANON_CONTROL_PLACEHOLDER",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileControlEnvelope",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileIdentityEnvelope",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileRestReadback",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::compileVariant",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/protocol/request-compiler.ts::decodeTemplate",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/retest-health.ts::classifyAgentScriptOracleFailure",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
@@ -447,12 +257,6 @@
     },
     {
       "key": "src/server/retest-health.ts::isFixedEligibleFailureReason",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::RunAsyncPollBudgetLedger",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
@@ -489,48 +293,6 @@
     },
     {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::causalFingerprints",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::parseVerifyScriptResult",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::sameSiteFromRecord",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_NONCE_ENV",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_NONCE_HEADER",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_RESULT_ENV",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_RPC_HEADER",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
@@ -624,12 +386,6 @@
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::attestSignedUrlHandler",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
@@ -743,6 +499,18 @@
       "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
+      "owner": "bl-del-k4-trim-composite-host-structural-diff",
+      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/oracle-spec.ts::resolveProofChainShape",
+      "owner": "bl-del-k4-trim-composite-host-structural-diff",
+      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
       "expires": "2027-01-31"
     }
   ]

@@ -4,11 +4,9 @@
  * `rsc_auth_denial`; conflicting headers, cross-origin redirects, in-band error rows, and cut, cyclic, over-deep,
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
+import { matchAuthWireSink } from './auth-custody-facts.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI } from './header-read.ts'
-
-export { readFlightRows } from './flight-framing.ts'
-export { headerCI } from './header-read.ts'
 
 export const NEXT_ACTION_HEADER = 'next-action'
 
@@ -86,8 +84,31 @@ const CRASH_INDICATOR_RE =
   /\b(?:TypeError|SyntaxError|ReferenceError|RangeError|URIError|EvalError|Unexpected\s+token|Cannot\s+read\s+prop|is\s+not\s+a\s+function|ECONNREFUSED|SQLITE|Prisma|Server\s+action\s+not\s+found)\b/i
 const EXPLICIT_AUTH_DENIAL_TEXT_RE =
   /^(?:unauthorized|unauthorised|forbidden|unauthenticated|not[\s_-]+authenticated|not[\s_-]+authorized|not[\s_-]+authorised|auth(?:entication)?[\s_-]+required|login[\s_-]+required|sign[\s_-]?in[\s_-]+required|access[\s_-]+denied|permission[\s_-]+denied|insufficient[\s_-]+permissions?|you\s+(?:must|need\s+to)\s+(?:be\s+)?(?:logged|signed)\s+in(?:\s+to\s+[\w\s-]{1,48})?|please\s+(?:log|sign)\s+in(?:\s+to\s+[\w\s-]{1,48})?|session[\s_-]+(?:expired|invalid|required)|invalid[\s_-]+(?:session|credentials?|auth(?:entication)?))(?:\s*[:.!]\s*(?:please\s+(?:log|sign)\s+in|authentication\s+required|login\s+required|access\s+denied|insufficient\s+permissions?|session\s+expired|not\s+authenticated|not\s+authorized)?)?[.!]?$/i
-const EXPLICIT_AUTH_DENIAL_CODE_RE =
-  /^(?:UNAUTHORIZED|UNAUTHORISED|FORBIDDEN|UNAUTHENTICATED|NOT_AUTHENTICATED|NOT_AUTHORIZED|AUTH_REQUIRED|AUTHENTICATION_REQUIRED|LOGIN_REQUIRED|ACCESS_DENIED|PERMISSION_DENIED|SESSION_EXPIRED|INVALID_SESSION)$/i
+/**
+ * Structured denial codes, each partitioned by {@link AuthDenialKind}: a code naming a dead / absent session is
+ * `unauthenticated` (401), a code naming an authenticated refusal is `forbidden` (403). Exact keys, never prose; the
+ * one table the Flight row classifier and the REST / WS codecs share.
+ */
+export const AUTH_DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = Object.freeze({
+  UNAUTHENTICATED: 'unauthenticated',
+  UNAUTHORIZED: 'unauthenticated',
+  UNAUTHORISED: 'unauthenticated',
+  NOT_AUTHENTICATED: 'unauthenticated',
+  AUTH_REQUIRED: 'unauthenticated',
+  AUTHENTICATION_REQUIRED: 'unauthenticated',
+  LOGIN_REQUIRED: 'unauthenticated',
+  SESSION_EXPIRED: 'unauthenticated',
+  INVALID_SESSION: 'unauthenticated',
+  FORBIDDEN: 'forbidden',
+  ACCESS_DENIED: 'forbidden',
+  PERMISSION_DENIED: 'forbidden',
+  NOT_AUTHORIZED: 'forbidden',
+  INSUFFICIENT_PERMISSIONS: 'forbidden',
+})
+/** Path-segment file extension (`login.php`), stripped before the positional auth-page check. */
+const SEGMENT_FILE_EXT_RE = /\.[a-z0-9]{1,5}$/
+/** Placeholder same origin for resolving origin-less relative `Location` / redirect references (never dereferenced). */
+export const RELATIVE_REF_ORIGIN = 'http://relative-reference.invalid'
 
 function inspectNextActionHeader(
   headers: Readonly<Record<string, string>> | null | undefined,
@@ -161,45 +182,32 @@ function normalizeOriginStrict(rawOrigin: string | null | undefined): string | n
   }
 }
 
-function isAuthRedirectTarget(
-  rawTarget: string | null | undefined,
-  requestOrigin?: string | null,
-): boolean {
-  if (typeof rawTarget !== 'string') return false
-  const stripped = rawTarget.trim().replace(ACTION_REDIRECT_MODE_SUFFIX_RE, '').trim()
-  if (!stripped || CONTROL_CHAR_RE.test(stripped) || stripped.startsWith('//')) return false
-  let pathname = ''
-  if (stripped.startsWith('/')) {
-    pathname = (stripped.split('#', 1)[0] ?? '').split('?', 1)[0] ?? ''
-  } else if (/^https?:\/\//i.test(stripped)) {
-    const expectedOrigin = normalizeOriginStrict(requestOrigin)
-    if (!expectedOrigin) return false
-    try {
-      const parsed = new URL(stripped)
-      if (
-        (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-        parsed.origin.toLowerCase() !== expectedOrigin
-      ) {
-        return false
-      }
-      pathname = parsed.pathname
-    } catch {
-      return false
-    }
-  } else {
-    return false
+/** Exact (case-insensitive) {@link AUTH_DENIAL_CODE_KINDS} key. */
+function isAuthDenialCode(raw: unknown): boolean {
+  return typeof raw === 'string' && Object.hasOwn(AUTH_DENIAL_CODE_KINDS, raw.trim().toUpperCase())
+}
+
+/** OAuth 2.0 authorization request / SAML 2.0 message by protocol grammar alone (any origin, e.g. an external IdP). */
+function isAuthProtocolRedirect(target: string, base: string): boolean {
+  const url = URL.parse(target, base)?.href
+  if (url === undefined) return false
+  const kind = matchAuthWireSink({ method: 'GET', url, body: null })?.kind
+  return kind === 'oauth2_authorization_request' || kind === 'saml2_message'
+}
+
+function authPathSegment(raw: string): string {
+  let s = raw
+  try {
+    s = decodeURIComponent(raw)
+  } catch {
+    s = raw // malformed escape: read the raw segment
   }
-  const segs = pathname
-    .split('/')
-    .filter(Boolean)
-    .map(s => {
-      try {
-        return decodeURIComponent(s).trim().toLowerCase()
-      } catch {
-        return s.trim().toLowerCase()
-      }
-    })
-  if (segs.length === 0) return false
+  return (s.split(';', 1)[0] ?? '').trim().toLowerCase().replace(SEGMENT_FILE_EXT_RE, '')
+}
+
+/** Positional auth-page path: a leading (locale-prefixed) login / auth route, never a deep `/docs/auth/...` page. */
+function isAuthPagePath(pathname: string): boolean {
+  const segs = pathname.split('/').filter(Boolean).map(authPathSegment)
   const rest = segs.length >= 2 && LOCALE_SEG_RE.test(segs[0]!) ? segs.slice(1) : segs
   const s0 = rest[0]
   const s1 = rest[1]
@@ -209,6 +217,35 @@ function isAuthRedirectTarget(
   if (s0 === 'api' && s1 === 'auth') return rest[2] === undefined || AUTH_SUB_SEG_RE.test(rest[2])
   if (AUTH_PREFIX_SEG_RE.test(s0) && s1 !== undefined && AUTH_LOGIN_SEG_RE.test(s1)) return true
   return false
+}
+
+/**
+ * Canonical auth-redirect target (Next `x-action-redirect` / `Location`, REST / WS 3xx `Location`): an OAuth 2.0
+ * authorization request or SAML message by grammar (any origin), else a same-origin positional auth page (path or SPA
+ * `#/login` fragment). Absolute URLs need `requestOrigin`; without it only path-absolute and relative references are
+ * read (resolved from the root). Fail-closed.
+ */
+export function isAuthRedirectTarget(
+  rawTarget: string | null | undefined,
+  requestOrigin?: string | null,
+): boolean {
+  if (typeof rawTarget !== 'string') return false
+  const stripped = rawTarget.trim().replace(ACTION_REDIRECT_MODE_SUFFIX_RE, '').trim()
+  if (!stripped || CONTROL_CHAR_RE.test(stripped)) return false
+  const expectedOrigin = normalizeOriginStrict(requestOrigin)
+  if (isAuthProtocolRedirect(stripped, `${expectedOrigin ?? RELATIVE_REF_ORIGIN}/`)) return true
+  if (stripped.startsWith('//')) return false
+  // One WHATWG resolution for every path-absolute / RFC 9110 relative reference (`login`, `../login`, `/x/%2e%2e/login`,
+  // `#/login`): same-origin by construction, read from the root (the request path is unknown) so dot segments, `\`
+  // and tabs can neither hide a login hop nor forge one (`/login/../home`). Absolute URLs stay on `requestOrigin`.
+  const baseOrigin = expectedOrigin ?? RELATIVE_REF_ORIGIN
+  const parsed = URL.parse(stripped, `${baseOrigin}/`)
+  if (!parsed || parsed.origin.toLowerCase() !== baseOrigin) return false
+  const frag = parsed.hash.slice(1).replace(/^!/, '')
+  return (
+    isAuthPagePath(parsed.pathname) ||
+    (frag.startsWith('/') && isAuthPagePath(frag.split('?', 1)[0] ?? ''))
+  )
 }
 
 function isFlightRootEnvelope(rowId: string, parsed: unknown): boolean {
@@ -286,7 +323,7 @@ function classifyFlightObjectRow(
     [obj.state, obj.result, obj.outcome].some(v => isExplicitAuthDenialText(v))
 
   for (const codeVal of [obj.code, obj.errorCode, obj.error_code]) {
-    if (typeof codeVal === 'string' && EXPLICIT_AUTH_DENIAL_CODE_RE.test(codeVal.trim())) {
+    if (isAuthDenialCode(codeVal)) {
       hasAnyError = true
       hasExplicitAuthSignal = true
     } else if (typeof codeVal === 'string' && GENERIC_ERROR_STATUS_VAL_RE.test(codeVal.trim())) {
@@ -306,8 +343,7 @@ function classifyFlightObjectRow(
       const errSt = parseHttpErrorStatusValue(errObj.status ?? errObj.statusCode)
       if (
         isHttpAuthDeniedStatus(errSt) ||
-        (typeof errObj.code === 'string' &&
-          EXPLICIT_AUTH_DENIAL_CODE_RE.test(errObj.code.trim())) ||
+        isAuthDenialCode(errObj.code) ||
         isExplicitAuthDenialText(errObj.message) ||
         isExplicitAuthDenialText(errObj.error)
       ) {
@@ -346,7 +382,7 @@ function classifyFlightObjectRow(
         return (
           isHttpAuthDeniedStatus(eoSt) ||
           isExplicitAuthDenialText(eo.message) ||
-          (typeof eo.code === 'string' && EXPLICIT_AUTH_DENIAL_CODE_RE.test(eo.code.trim()))
+          isAuthDenialCode(eo.code)
         )
       }
       return false

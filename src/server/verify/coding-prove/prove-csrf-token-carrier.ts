@@ -1,0 +1,162 @@
+/**
+ * Prove-host `csrf_bypass` token-carrier custody (`layer: verify`): labels the cross-origin probe's CSRF token state
+ * ONLY from a single, host-attested token carrier of the accepted control. Fail closed: when the carrier is
+ * unattested or ambiguous the label is the custody gap (`null`) and the untouched kernel cannot confirm. A value is
+ * the token only when the target issued it (earlier JSON string leaf, `Set-Cookie` value, or quoted markup tag
+ * attribute) to the control's own persona, it is not data the target returns for the written resource, it carries no
+ * canary, and the control presents it unchanged in exactly one carrier. Headers, inline scripts, hardcoded values and
+ * LLM-supplied settlement args never attest.
+ */
+import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
+import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+
+export type CsrfTokenState = 'valid' | 'missing' | 'mismatched'
+
+export const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The request body as JSON: the host-parsed JSON, else a decoded `application/x-www-form-urlencoded` body (a field
+ * sent more than once keeps every value, in order), else `undefined`.
+ */
+export function requestJsonOf(ex: RecordedRoundExchange): unknown {
+  if (ex.requestJson !== undefined) return ex.requestJson
+  const body = ex.requestBody
+  return typeof body === 'string' &&
+    requestMediaTypeOf(ex.requestHeaders) === 'application/x-www-form-urlencoded'
+    ? decodeFormBody(body)
+    : undefined
+}
+
+/** Every non-empty string leaf of a JSON value, in document order (duplicates kept). */
+function stringLeaves(v: unknown, out: string[]): string[] {
+  if (typeof v === 'string') {
+    if (v.length > 0) out.push(v)
+  } else if (Array.isArray(v)) for (const x of v) stringLeaves(x, out)
+  else if (isPlainRecord(v)) for (const x of Object.values(v)) stringLeaves(x, out)
+  return out
+}
+
+/** Raw-text element bodies and comments: never markup attributes (an inline-script literal is not attested). */
+const RAW_TEXT_RE = /<(script|style|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi
+const START_TAG_RE = /<[A-Za-z][^\s/>]*(?:\s[^>]*)?>/g
+const QUOTED_ATTRIBUTE_RE = /\s[^\s"'<>/=]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+
+/** Quoted attribute values of start tags only (a hidden input / meta tag the target rendered). */
+function markupAttributeValues(body: string, out: Set<string>): void {
+  for (const tag of body.replace(RAW_TEXT_RE, '').matchAll(START_TAG_RE))
+    for (const m of tag[0].matchAll(QUOTED_ATTRIBUTE_RE)) out.add(m[1] ?? m[2] ?? '')
+}
+
+/**
+ * Values the target issued to `persona` in a response recorded BEFORE `at`: JSON string leaves, `Set-Cookie` cookie
+ * values, quoted markup tag attributes. Strictly persona-scoped: another persona's (or the anonymous jar's)
+ * responses never attest. Generic response headers are not tokens.
+ */
+function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Set<string> {
+  const out = new Set<string>()
+  for (const ex of state.exchanges) {
+    if (ex.seq >= at.seq || ex.actorPersona !== persona) continue
+    for (const v of stringLeaves(ex.responseJson, [])) out.add(v)
+    for (const [k, v] of Object.entries(ex.responseHeaders)) {
+      if (k.toLowerCase() !== 'set-cookie') continue
+      for (const line of v.split(/\n|,(?=\s*[^;,=\s]+=)/)) {
+        const pair = line.split(';')[0] ?? ''
+        const eq = pair.indexOf('=')
+        if (eq > 0) out.add(pair.slice(eq + 1).trim())
+      }
+    }
+    markupAttributeValues(ex.responseBody, out)
+  }
+  out.delete('')
+  return out
+}
+
+const FRAMING_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer', 'content-type'])
+
+interface Carrier {
+  readonly value: string
+  /** The carrier is a string scalar (a nested body object / number is never a token carrier). */
+  readonly scalar: boolean
+}
+
+/**
+ * Non-credential header / query / top-level body carriers of a request: `Origin` / `Referer` (the cross-origin
+ * dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
+ */
+function requestCarriers(ex: RecordedRoundExchange): Map<string, Carrier> {
+  const out = new Map<string, Carrier>()
+  for (const [k, v] of Object.entries(ex.requestHeaders)) {
+    const name = k.toLowerCase()
+    if (AUTH_OR_BYPASS_HEADER_RE.test(name) || FRAMING_HEADERS.has(name)) continue
+    out.set(`h:${name}`, { value: v, scalar: true })
+  }
+  for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, { value: v, scalar: true })
+  const json = requestJsonOf(ex)
+  if (isPlainRecord(json))
+    for (const [k, v] of Object.entries(json))
+      out.set(
+        `b:${k}`,
+        typeof v === 'string'
+          ? { value: v, scalar: true }
+          : { value: JSON.stringify(v), scalar: false },
+      )
+  return out
+}
+
+/** Every value a request presents in its carriers: header / query values plus every (nested) body string leaf. */
+function presentedLeaves(ex: RecordedRoundExchange): string[] {
+  const out: string[] = []
+  for (const [k, c] of requestCarriers(ex)) if (!k.startsWith('b:')) out.push(c.value)
+  return stringLeaves(requestJsonOf(ex), out)
+}
+
+export const CSRF_CARRIER_GAP =
+  "role:'control' must present exactly one host-attested CSRF token carrier: a value the target issued to the " +
+  "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute), presented " +
+  'once, unchanged, outside the canary field and the written resource data; fetch it inside the script ' +
+  '(headers, inline scripts, hardcoded values and settlement args never attest)'
+
+/**
+ * CSRF token state of the cross-origin probe, from the control's single attested token carrier. The probe is
+ * `valid` when it still presents the control's token anywhere in its carriers, or presents a token issued to its
+ * persona before it (a rotated token) in the carrier; `missing` when it drops the carrier; else `mismatched`.
+ * `null` = custody gap: anonymous control, or zero / several candidate carriers after excluding canary-carrying
+ * fields, values the control presents more than once, and data leaves the target returns for the written resource
+ * (`resourceData`: the control's own response and the round's readbacks).
+ */
+export function csrfTokenStateOf(input: {
+  readonly state: RoundState
+  readonly control: RecordedRoundExchange
+  readonly probe: RecordedRoundExchange
+  readonly canary: string
+  readonly resourceData: readonly (RecordedRoundExchange | undefined)[]
+}): CsrfTokenState | null {
+  const { state, control, probe, canary } = input
+  if (canonicalPersonaId(control.actorPersona) === ANONYMOUS_PERSONA) return null
+  const issued = issuedTo(state, control, control.actorPersona)
+  const data = new Set(
+    [control, ...input.resourceData].flatMap(ex => (ex ? stringLeaves(ex.responseJson, []) : [])),
+  )
+  const presented = presentedLeaves(control)
+  const once = (v: string): boolean => presented.filter(x => x === v).length === 1
+  const [want, got] = [requestCarriers(control), requestCarriers(probe)]
+  const carriesCanary = (k: string): boolean =>
+    canary.length > 0 &&
+    [want.get(k)?.value, got.get(k)?.value].some(v => v !== undefined && v.includes(canary))
+  const candidates = [...want].filter(
+    ([k, c]) =>
+      c.scalar && !carriesCanary(k) && issued.has(c.value) && !data.has(c.value) && once(c.value),
+  )
+  if (candidates.length !== 1) return null
+  const [key, { value: token }] = candidates[0]!
+  if (presentedLeaves(probe).includes(token)) return 'valid'
+  const sent = got.get(key)
+  if (sent === undefined) return 'missing'
+  return sent.scalar && issuedTo(state, probe, probe.actorPersona).has(sent.value)
+    ? 'valid'
+    : 'mismatched'
+}

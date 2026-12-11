@@ -26,6 +26,8 @@ import {
   isVolatileStateKey,
 } from './kernel/oracles/effect-typing.ts'
 import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
+import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
+import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 import {
   evaluateUniversalImpactForFamily,
@@ -1390,9 +1392,10 @@ export function authDeniedStatus(c: HRec): number | null {
   const f = factOf(c)
   return f && (isAuthDenied(f) || (isRedirect(s) && f.semanticOutcome === 'denied')) ? 401 : null
 }
-/** R3-05: a typed non-HTTP denial binds the decoded op, not `/graphql`. */
-const opMismatch = (c: HRec, v: HRec): boolean =>
-  !isDenied(c.status) && factOf(c)?.opId !== factOf(v)?.opId
+const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: HRec) =>
+  decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
+const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
+  !protocolOperationsAgree(a, b) || (!isDenied(c.status) && a.opId !== b.opId)
 export function evaluateAccessDifferential(input: AccessDifferentialInput): PrimDec {
   if (!input) return pDeny(P_ACCESS, 'missing_input')
   const lc = input.labels?.control ?? 'control',
@@ -1430,9 +1433,8 @@ export function evaluateAccessDifferential(input: AccessDifferentialInput): Prim
     (input.controlPrincipal ?? 'same_actor') === 'same_actor' &&
     cDen === 401 &&
     (!cAct || !ref || cAct !== ref)
-  ) {
+  )
     return no('unauthenticated_baseline_control')
-  }
   if (input.bindRoute && (routeMismatch(c, v) || opMismatch(c, v)))
     return no('control_and_variant_route_mismatch')
   if (input.requireChronology && !input.isolatedControl && tsOf(v) < tsOf(c))
@@ -1618,7 +1620,6 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
       })
     : pDeny(P_STATE, 'quantity_conserved', 'quantity_conservation', ev)
 }
-
 /* P4: wire_framing_and_cache_differential */
 const WIRE_DIFF_PROPERTIES = [
   'signature_validity',
@@ -1678,9 +1679,8 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
   if (
     input.property !== 'path_normalization' &&
     (routeMismatch(c, v) || (authDeniedStatus(c) !== null && opMismatch(c, v)))
-  ) {
+  )
     return 'control_and_variant_route_mismatch'
-  }
   const ref = normKey(input.principalActorId) || vAct
   if (c.status === 401 && ref && cAct !== ref) return 'unauthenticated_baseline_control'
   if (!input.isolatedControl && tsOf(p ?? v) < tsOf(c))

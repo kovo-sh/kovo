@@ -17,6 +17,8 @@
  *      until the budget is spent, then the run ends cleanly;
  *      Reflex #19: `--dry-run` checklists on every open tier-0 lead (tapped onto the REAL host coverage ledger) are
  *      never attempts: `tier0_unattempted` stays and `finish_scan` stays held with the unexploited-runway facts;
+ *      Reflex #19 (Wave-6): a target restart outlasting the restart grace — every seam prove hop waits out the open
+ *      origin breaker, then its residual `BROKER_CIRCUIT_OPEN` verdict is no attempt, so `finish_scan` stays held;
  *   0. (the class-1 root cause) the provider SSE transport `egressFetchStream` rejects a pre-response connection
  *      reset / refusal in `fetch`'s `TypeError('fetch failed', { cause })` contract, so it types as a provider
  *      `stream_drop` / `server` failure (a bare node error typed `other`: no sibling wait, the Root died `root_failed`);
@@ -35,7 +37,10 @@ import { failedCellPersisted } from '../scripts/lib/arena-race-cell.ts'
 import { buildScoreRows, failedCellResult } from '../scripts/lib/arena-scoring.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/index.ts'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
-import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-types.ts'
+import {
+  BrokerCircuitOpen,
+  type BrokerLoadEvent,
+} from '../src/server/boundary/transport/broker-types.ts'
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
@@ -51,6 +56,12 @@ import { SwarmRunFailedError } from '../src/server/engine/coding-swarm/run-failu
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import {
+  createSeamSend,
+  type SeamBridgeState,
+} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { proveSendFailureOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { classifyProviderFailure } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
@@ -571,6 +582,123 @@ describe('3b. Reflex #19: dry-run preflights never count as tier-0 attempts (Wav
     const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
     assert.equal(ended, 1, 'the run ends once')
     assert.ok(4 + 0.25 * turns >= 10, 'only on the spent budget, never a premature non-budget stop')
+  })
+})
+
+describe('3c. Reflex #19: a target restart (BROKER_CIRCUIT_OPEN) never drains tier0_unattempted (Wave-6 Gate-2)', () => {
+  it('the seam prove hop waits out the open breaker; a residual circuit-open verdict is no attempt, finish held', async t => {
+    const server = await synthServer(t)
+    const runId = chaosRunId('circuit-open')
+    t.after(() => runAllRunDisposers(runId))
+    const cov = tier0CoverageBinding({
+      origin: TARGET,
+      oracle: 'cross_tenant_read',
+      actor: 'alice',
+      n: 3,
+    })
+    // The origin restarts for longer than the registered restart grace: every prove hop waits, then is refused.
+    const grace = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '40' })
+    t.after(() => grace[Symbol.dispose]())
+    let wireAttempts = 0
+    const counters = new Map<string, number>()
+    const seam: SeamBridgeState = {
+      runId,
+      seam: {
+        v9Transport: async () => {
+          wireAttempts += 1
+          throw new BrokerCircuitOpen(TARGET, 'Observed 5 HTTP 502 responses within 30s.')
+        },
+      } as unknown as V9Option7ExecutionSeam,
+      counters,
+      refusals: new Map(),
+      visited: new Set(),
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    }
+    const { proveSend } = createSeamSend(seam, new Set(['alice']), () => {})
+    const finishOutputs: string[] = []
+    let proves = 0
+    let turns = 0
+    const brain: RootBrain = view => {
+      if (view.conversationTurn > 0 && view.priorCalls.at(-1)?.name === 'finish_scan')
+        finishOutputs.push(lastResult(view))
+      if (view.conversationTurn === 0 || proves >= 3) return finishReply('restart')
+      const i = proves++
+      // The multi-line script rides a `"$(cat <<'EOF' ...)"` word: lifted to the builtin's own heredoc.
+      const script = `"$(cat <<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF\n)"`
+      return bashReply(
+        `prove ${i}`,
+        `kovo-run --prove cross_tenant_read --op "GET /api/o${i}" ${script}`,
+      )
+    }
+    const { pool } = synthPool(server, brain, [() => undefined])
+    const { llm } = seamLlm(runId, pool, TARGET)
+    const scripts: string[] = []
+    const h = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      spendUsd: () => Math.min(10, 4 + 0.25 * turns),
+      getCoverageSummary: () => {
+        turns += 1
+        return cov.binding.port.getSummary()
+      },
+      kernel: {
+        runProofScript: async input => {
+          scripts.push(input.script)
+          const i = /\/api\/o(\d+)$/.exec(input.opId ?? '')![1]
+          let out: ProofScriptOutcome
+          try {
+            await proveSend(
+              'alice',
+              { method: 'GET', url: `${TARGET}/api/o${i}` },
+              AbortSignal.timeout(2_000),
+            )
+            out = rejected(input.oracle, 'insufficient')
+          } catch (err) {
+            const failure = proveSendFailureOf(err, 'http')
+            out = {
+              ...rejected(input.oracle, failure.reasonCode),
+              failedStage: 'http_error',
+              errorClass: 'http_error',
+            }
+          }
+          cov.binding.observeProofScript(out, `ex-${i}`)
+          return out
+        },
+      },
+    })
+    await runEngine(h.rt, TARGET, { deadlineMs: Date.now() + 1_260_000 })
+
+    assert.equal(proves, 3)
+    assert.deepEqual(
+      scripts,
+      [0, 1, 2].map(i => `await kovo.http('alice', { url: '/api/o${i}' })\n`),
+    )
+    assert.ok(
+      wireAttempts > 3,
+      `every prove hop re-admitted inside the grace (${wireAttempts} wire attempts)`,
+    )
+    assert.ok((counters.get('broker.circuit_open_wait') ?? 0) >= 3)
+    assert.equal(
+      seam.refusals.get('BROKER_CIRCUIT_OPEN'),
+      3,
+      'past the grace the refusal stays typed',
+    )
+    assert.deepEqual(
+      cov.attempts(),
+      [0, 0, 0],
+      'no circuit-open verdict counted as an obligation attempt',
+    )
+    assert.equal(cov.counters['coverage.prove_outcomes_no_round'], 3)
+    const held = finishOutputs.filter(o => HELD_FINISH.test(o))
+    assert.ok(
+      held.length >= 1,
+      `finish_scan held after the outage: ${finishOutputs.join('\n---\n')}`,
+    )
+    assert.match(held[0]!, / tier0_unattempted=3 \(since the previous finish_scan: proves_since=3 /)
+    assert.match(held[0]!, /tier0_attempted_since=0\)/)
+    const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
+    assert.equal(ended, 1, 'the run ends once')
   })
 })
 

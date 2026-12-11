@@ -44,7 +44,6 @@ import {
 } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
 import {
-  buildAgentScriptReceipt,
   buildProofReceipt,
   receiptRuleFor,
   verifyReceipt,
@@ -52,6 +51,7 @@ import {
   type ReceiptTranscript,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), '../worker/kovo_verify')

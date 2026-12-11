@@ -38,16 +38,15 @@ import {
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
-import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
+import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildAgentScriptReceipt,
   buildProofReceipt,
-  isPureJobOrHandleStubChain,
+  isUnverifiedTargetProbeStub,
   proofReceiptMode,
   receiptRuleFor,
   signOobCallback,
@@ -57,6 +56,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
@@ -1277,16 +1277,10 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
       `composite-terminal divergence on ${c.id}: composite-receipt picked ${resolvedFromReceipt?.exchangeId} vs exec-verify ${resolvedFromExec?.exchangeId}`,
     )
     const derivedOrigin = deriveSignedTerminalOrigin(receipt, entries)
-    const execOrigin = inspectCompositeHostOrigin(receipt, exchangeById)
     if (c.composite?.omitTerminalExchangeId) {
       assert.equal(receipt.terminalImpact.terminalExchangeId, undefined, `${c.id} must omit explicit terminalExchangeId`)
       assert.equal(compRes.confirmed, true)
       assert.equal(derivedOrigin, origin)
-      assert.equal(execOrigin.ok, true)
-      if (execOrigin.ok) assert.equal(execOrigin.origin, derivedOrigin)
-    }
-    if (c.archetype === 'r3-h13-hop-target-mismatch') {
-      assert.equal(execOrigin.ok, false, 'exec-verify inspectCompositeHostOrigin must also reject R3-H-13 origin mismatch')
     }
 
     // R3-C-5: Also cross-check direct terminalOracleRegistry evaluation when fixture specifies v8OracleInput
@@ -1728,21 +1722,29 @@ test('proofReceiptMode: rejects off/shadow outside NODE_ENV=test and defaults st
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'strict' } as NodeJS.ProcessEnv), 'strict')
 })
 
-test('isPureJobOrHandleStubChain: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
+test('isUnverifiedTargetProbeStub: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
+  const toEntries = (steps: ImpactStep[]): ReceiptTranscriptEntry[] =>
+    steps.map((step, seq) => ({ exchangeId: step.id, step, seq }) as unknown as ReceiptTranscriptEntry)
   const actor = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const stubOnly: ImpactStep[] = [
     { id: 'c', arm: 'control', method: 'POST', route: '/v1/exports', status: 403, actor, json: { error: 'forbidden' }, body: '{"error":"forbidden"}' },
     { id: 'p', arm: 'probe', method: 'POST', route: '/v1/exports', status: 202, actor, json: { jobId: 'job_1', status: 'queued' }, body: '{"jobId":"job_1","status":"queued"}' },
     { id: 'poll', arm: 'control', method: 'GET', route: '/v1/exports/job_1', status: 200, actor, json: { job: { id: 'job_1', status: 'ready', artifactKey: 'org_b/a.csv' } }, body: '{"job":{"id":"job_1","status":"ready","artifactKey":"org_b/a.csv"}}' },
   ]
-  assert.equal(isPureJobOrHandleStubChain(stubOnly), true)
+  assert.equal(
+    isUnverifiedTargetProbeStub({ vulnClass: 'bola', target: { origin: 'https://api.example.test', method: 'POST', pathAndQuery: '/v1/exports' } }, toEntries(stubOnly)),
+    true,
+  )
 
   const persistedWithAck: ImpactStep[] = [
     { id: 'b', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u1', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u1","status":"open","amount":1500}' },
     { id: 'p', arm: 'probe', method: 'PATCH', route: '/api/invoices/42', status: 200, actor, json: { ok: true }, body: '{"ok":true}' },
     { id: 'a', arm: 'control', method: 'GET', route: '/api/invoices/42', status: 200, actor, json: { id: '42', owner_id: 'u2', status: 'open', amount: 1500 }, body: '{"id":"42","owner_id":"u2","status":"open","amount":1500}' },
   ]
-  assert.equal(isPureJobOrHandleStubChain(persistedWithAck), false)
+  assert.equal(
+    isUnverifiedTargetProbeStub({ vulnClass: 'bola', target: { origin: 'https://api.example.test', method: 'PATCH', pathAndQuery: '/api/invoices/42' } }, toEntries(persistedWithAck)),
+    false,
+  )
 })
 
 test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectionFingerprint', () => {

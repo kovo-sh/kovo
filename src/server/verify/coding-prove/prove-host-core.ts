@@ -80,6 +80,14 @@ export type ProveGuardAnchorResolution =
  * auto-resolves the probe operation's verified route guard with when neither names one (injected: `verify` never
  * imports the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
  */
+/**
+ * The run's white-box source checkout for host AST witnesses (e.g. the signed-URL mint handler): `mounted` reads under
+ * `repoRoot`; `unavailable` (black-box run, no lab workspace) fails every source-attested settlement closed.
+ */
+export type ProveSourceRepoPort =
+  | { readonly kind: 'mounted'; readonly repoRoot: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export type ProveGuardAnchorPort =
   | {
       readonly kind: 'mounted'
@@ -178,6 +186,8 @@ export interface CodingProveHostOptions {
   readonly oobCustody: ProveOobCustodyPort
   /** Host source guard-anchor verifier (`mounted` over the run's repo) for `--guard-anchor` RBAC premises. */
   readonly guardAnchors: ProveGuardAnchorPort
+  /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
+  readonly sourceRepo: ProveSourceRepoPort
   /** Kernel-Input Snapshot tap for host RBAC kernel evaluations (`unavailable` => none persisted). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
   /** The run's origin quiesce barrier: proof rounds hold an exclusive lease per origin they touch. */
@@ -201,6 +211,7 @@ export interface ProveHostCore {
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
   readonly guardAnchors: ProveGuardAnchorPort
+  readonly sourceRepo: ProveSourceRepoPort
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   readonly evidence: ProveEvidenceBinding
@@ -212,6 +223,8 @@ export interface ProveHostCore {
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
+  /** Round sessions whose window settled `foreign_mutations_in_window` (taken at round end, bounded by live rounds). */
+  readonly quietWindowRaces: Set<string>
   readonly fsSentinels: ProveFsSentinelPort
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
@@ -241,6 +254,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,
+    sourceRepo: opts.sourceRepo,
     kernelSnapshots: opts.kernelSnapshots,
     wire: { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
@@ -251,6 +265,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     onCounter: opts.onCounter,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
+    quietWindowRaces: new Set(),
     fsSentinels: opts.fsSentinels,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,

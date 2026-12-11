@@ -92,6 +92,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0,
@@ -263,7 +264,6 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     telemetry: {
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

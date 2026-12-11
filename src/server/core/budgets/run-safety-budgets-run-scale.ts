@@ -18,10 +18,6 @@ export const RUN_SAFETY_BUDGET_DEFAULTS = {
   originQuarantineMin401Count: 3,
   originQuarantineMinDistinctPaths: 2,
   originQuarantineWindowMs: 300_000,
-  /** R4-H-15 (WS-11): per-call host `search_repo` wall-clock deadline, byte and file-count budgets (host-resolved). */
-  searchRepoDeadlineMs: 2_500,
-  searchRepoMaxBytes: 8 * 1024 * 1024,
-  searchRepoMaxFiles: 4_000,
   /** R4-H-20 (WS-14): OOB callback retention & ingest quotas. */
   oobMaxCallbacksPerToken: 64,
   oobMaxCallbacksPerRun: 2_048,
@@ -49,9 +45,6 @@ export const RUN_SAFETY_BUDGET_HARD_CEILINGS = {
   originQuarantineMin401Count: 32,
   originQuarantineMinDistinctPaths: 16,
   originQuarantineWindowMs: 3_600_000,
-  searchRepoDeadlineMs: 15_000,
-  searchRepoMaxBytes: 32 * 1024 * 1024,
-  searchRepoMaxFiles: 16_000,
   oobMaxCallbacksPerToken: 512,
   oobMaxCallbacksPerRun: 16_384,
   oobMaxProtectedCallbacks: 8_192,
@@ -75,9 +68,6 @@ export const RUN_SAFETY_BUDGET_ENV_KEYS = {
   originQuarantineMin401Count: 'KOVO_ORIGIN_QUARANTINE_MIN_401_COUNT',
   originQuarantineMinDistinctPaths: 'KOVO_ORIGIN_QUARANTINE_MIN_DISTINCT_PATHS',
   originQuarantineWindowMs: 'KOVO_ORIGIN_QUARANTINE_WINDOW_MS',
-  searchRepoDeadlineMs: 'KOVO_SEARCH_REPO_DEADLINE_MS',
-  searchRepoMaxBytes: 'KOVO_SEARCH_REPO_MAX_BYTES',
-  searchRepoMaxFiles: 'KOVO_SEARCH_REPO_MAX_FILES',
   oobMaxCallbacksPerToken: 'KOVO_OOB_MAX_CALLBACKS_PER_TOKEN',
   oobMaxCallbacksPerRun: 'KOVO_OOB_MAX_CALLBACKS_PER_RUN',
   oobMaxProtectedCallbacks: 'KOVO_OOB_MAX_PROTECTED_CALLBACKS',
@@ -101,9 +91,6 @@ export interface RunSafetyBudgets {
   readonly originQuarantineMin401Count: number
   readonly originQuarantineMinDistinctPaths: number
   readonly originQuarantineWindowMs: number
-  readonly searchRepoDeadlineMs: number
-  readonly searchRepoMaxBytes: number
-  readonly searchRepoMaxFiles: number
   readonly oobMaxCallbacksPerToken: number
   readonly oobMaxCallbacksPerRun: number
   readonly oobMaxProtectedCallbacks: number
@@ -127,9 +114,6 @@ export interface RunSafetyBudgetOverrides {
   originQuarantineMin401Count?: number
   originQuarantineMinDistinctPaths?: number
   originQuarantineWindowMs?: number
-  searchRepoDeadlineMs?: number
-  searchRepoMaxBytes?: number
-  searchRepoMaxFiles?: number
   oobMaxCallbacksPerToken?: number
   oobMaxCallbacksPerRun?: number
   oobMaxProtectedCallbacks?: number
@@ -349,27 +333,6 @@ export function resolveRunSafetyBudgets(options: RunSafetyBudgetOptions = {}): R
       RUN_SAFETY_BUDGET_ENV_KEYS.originQuarantineWindowMs,
       RUN_SAFETY_BUDGET_DEFAULTS.originQuarantineWindowMs,
       RUN_SAFETY_BUDGET_HARD_CEILINGS.originQuarantineWindowMs,
-      env,
-    ),
-    searchRepoDeadlineMs: resolveBoundedBudgetCap(
-      overrides.searchRepoDeadlineMs,
-      RUN_SAFETY_BUDGET_ENV_KEYS.searchRepoDeadlineMs,
-      RUN_SAFETY_BUDGET_DEFAULTS.searchRepoDeadlineMs,
-      RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoDeadlineMs,
-      env,
-    ),
-    searchRepoMaxBytes: resolveBoundedBudgetCap(
-      overrides.searchRepoMaxBytes,
-      RUN_SAFETY_BUDGET_ENV_KEYS.searchRepoMaxBytes,
-      RUN_SAFETY_BUDGET_DEFAULTS.searchRepoMaxBytes,
-      RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxBytes,
-      env,
-    ),
-    searchRepoMaxFiles: resolveBoundedBudgetCap(
-      overrides.searchRepoMaxFiles,
-      RUN_SAFETY_BUDGET_ENV_KEYS.searchRepoMaxFiles,
-      RUN_SAFETY_BUDGET_DEFAULTS.searchRepoMaxFiles,
-      RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxFiles,
       env,
     ),
     oobMaxCallbacksPerToken: resolveBoundedBudgetCap(

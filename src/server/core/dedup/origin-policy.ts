@@ -303,35 +303,6 @@ export function canonicalAliasOrigin(origin: string, policy: OriginPolicy = DEFA
   return members.length > 0 ? members[0]! : origin
 }
 
-/** Structural host transcript of a script proof (`AgentScriptProofResult` subset); no runtime import. */
-export interface VerifyTranscriptLike {
-  readonly transcriptRecords?: ReadonlyArray<{
-    readonly exchangeId?: string
-    readonly request?: { readonly origin?: string; readonly method?: string; readonly pathAndQuery?: string; readonly personaHandle?: string | null; readonly consumedCapabilityId?: string | null } | null
-    readonly response?: { readonly status?: number; readonly bodyBytes?: number; readonly bodySha256?: string; readonly mediaType?: string } | null
-  }> | null
-  readonly hostTranscript?: { readonly entries?: ReadonlyArray<{ readonly exchangeId?: string; readonly emittedCapabilities?: readonly string[]; readonly entityId?: string; readonly actorPersona?: string | null }> } | null
-}
-
-/** Reduce signed transcript records (+ host entries' emitted capabilities / entity ids) to alias-witness exchanges. */
-export function transcriptOriginExchangesOf(proof: VerifyTranscriptLike | null | undefined): TranscriptOriginExchange[] {
-  const entries = new Map((proof?.hostTranscript?.entries ?? []).filter(e => e?.exchangeId).map(e => [e.exchangeId!, e]))
-  const out: TranscriptOriginExchange[] = []
-  for (const rec of proof?.transcriptRecords ?? []) {
-    const req = rec?.request, res = rec?.response
-    if (!req?.origin || !req.method || !req.pathAndQuery || !res) continue
-    const entry = rec.exchangeId ? entries.get(rec.exchangeId) : undefined
-    out.push({
-      origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery,
-      credentialIdentity: req.personaHandle ?? req.consumedCapabilityId ?? entry?.actorPersona ?? null,
-      status: typeof res.status === 'number' ? res.status : null, bodyDigest: res.bodySha256 ?? null,
-      bodyBytes: res.bodyBytes ?? null, mediaType: res.mediaType ?? null,
-      mintedIds: [...(entry?.emittedCapabilities ?? []), ...(entry?.entityId ? [entry.entityId] : [])],
-    })
-  }
-  return out
-}
-
 /**
  * Run-level host-witnessed exchange (`broker_exchanges` row subset) for transcript-witnessed aliasing. Every
  * exchange the broker recorded for the run, across all workers / proof scripts, so a proxy and its upstream
@@ -389,17 +360,5 @@ export function brokerOriginExchangesOf(rows: readonly BrokerExchangeOriginLike[
 /** D2=B origin policy extended with the transparent-proxy aliases witnessed by a run's `broker_exchanges`. */
 export function originPolicyFromBrokerExchanges(rows: readonly BrokerExchangeOriginLike[] | null | undefined): OriginPolicy {
   const aliases = deriveTranscriptOriginAliases(brokerOriginExchangesOf(rows))
-  return aliases.length > 0 ? createOriginPolicy(aliases) : DEFAULT_ORIGIN_POLICY
-}
-
-/**
- * D2=B origin policy extended with the transcript-witnessed transparent-proxy aliases of `proof`, unioned with the
- * run-level host-witnessed `brokerRows` (a contradiction in EITHER source blocks the alias run-wide).
- */
-export function originPolicyFromVerifyTranscript(
-  proof: VerifyTranscriptLike | null | undefined,
-  brokerRows?: readonly BrokerExchangeOriginLike[] | null,
-): OriginPolicy {
-  const aliases = deriveTranscriptOriginAliases([...transcriptOriginExchangesOf(proof), ...brokerOriginExchangesOf(brokerRows)])
   return aliases.length > 0 ? createOriginPolicy(aliases) : DEFAULT_ORIGIN_POLICY
 }

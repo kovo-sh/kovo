@@ -57,7 +57,7 @@ export function scanGraphqlInlineLiteralSpans(doc: string, operationName: string
 }
 
 /** True when `text` is a valid executable GraphQL document per the single spec parser; plain search strings never are. */
-function isGraphqlDocument(text: string): boolean {
+export function isGraphqlDocument(text: string): boolean {
   return parseGraphqlExecutableDocument(text, null).ok
 }
 

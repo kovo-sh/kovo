@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
-import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/verify-claims.ts'
+import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { readArchivedIpcRef, readMountedIpcRef } from '../src/server/runtime/sandbox/worker-ipc.ts'
 

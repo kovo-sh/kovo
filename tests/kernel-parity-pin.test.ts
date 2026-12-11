@@ -392,6 +392,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], priorRunGrants: ['sibling_read', 'invite'],
     seq: { entitled: 1, sibling_read: 2, invite: 3, prb: 4, denied: 5 },
   },
+  // BH43: the mutation canary sits only in an embedded child record (own id), never on the victim note itself.
+  'bh43-tenancy-write-child-create-subtree-canary-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
+  },
+  // BH43 R3-05: the embedded child's integer id collides with the note id; array elements stay sub-records.
+  'bh43-r305-tenancy-write-child-id-collision-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+    seq: { before: 1, attacker_list: 2, prb: 3, after: 4, anon_same_object: 5 },
+  },
   'r305-run-wide-sibling-invite-write-grant-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], priorRunGrants: ['invite'],
     seq: { before: 1, invite: 2, prb: 3, after: 4, denied: 5 },
@@ -474,6 +484,8 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     seq: { before: 1, anon_same_object: 2, delete_probe: 3, after: 4 },
   },
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'bh45-fp-tenancy-sibling-ws-conversation-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'c47-fp08-principal_b-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review-bound-cookie-handle-html-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review2-location-header-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
@@ -862,6 +874,12 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
   } satisfies IntraRbacPin])),
   // R3-05 review (C49): unattested legacy token header shared by both personas must still read as one principal.
   'c49-fp-rbac-unattested-token-alias': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['anon'],
+    readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
+    fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
+  },
+  // R3-05 review (bl-w3-k2): distinct rotating anti-forgery header values never split one shared custody principal.
+  'c49-fp-rbac-anti-forgery-header-principal-split': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['anon'],
     readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
     fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },

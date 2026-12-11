@@ -15,7 +15,6 @@
     "src/server/core/http/xml-wire-codec.ts",
     "src/server/core/ids/custody-ids.ts",
     "src/server/core/ports/kernel-host-ports.ts",
-    "src/server/core/text/response-similarity.ts",
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
@@ -143,9 +142,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -166,9 +162,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -204,9 +197,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -232,7 +222,31 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
       ]
     },
     {
@@ -265,9 +279,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -303,9 +314,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -342,9 +350,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -380,9 +385,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -437,16 +439,6 @@
       ]
     },
     {
-      "file": "src/server/core/text/response-similarity.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/support/structural-diff.ts::structuralDiffNormalized"
-      ]
-    },
-    {
       "file": "src/server/core/text/unicode-tokens.ts",
       "reasons": [
         "call_graph_reachable"
@@ -454,8 +446,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
-        "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
-        "src/server/kernel/support/structural-diff.ts::structuralDiffNormalized"
+        "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential"
       ]
     },
     {
@@ -475,9 +466,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -566,9 +554,6 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1149,13 +1134,10 @@
     {
       "file": "src/server/kernel/receipts/composite-host.ts",
       "reasons": [
-        "call_graph_reachable",
         "confirmation_entrypoint"
       ],
       "matchedExports": [
-        "inspectCompositeHostOrigin",
-        "resolveAgentProofPersistenceGate",
-        "resolveCompositeTerminalExchange"
+        "normalizeMethodToken"
       ],
       "reachableFrom": []
     },
@@ -1354,9 +1336,7 @@
         "export_signature"
       ],
       "matchedExports": [
-        "assessStructuralDifferential",
-        "assessStructuralEquivalence",
-        "structuralDiffNormalized"
+        "assessStructuralDifferential"
       ],
       "reachableFrom": []
     },
@@ -1387,9 +1367,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1469,7 +1446,6 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -1620,9 +1596,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1658,9 +1631,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1696,9 +1666,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1734,9 +1701,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1772,9 +1736,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1810,9 +1771,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1848,9 +1806,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1907,9 +1862,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1945,9 +1897,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -1983,9 +1932,6 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-        "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-        "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -2060,7 +2006,6 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",

@@ -34,17 +34,27 @@ export class UntrustedComputeAbortedError extends Error {
  * Pool lane a task runs on:
  * - `thread`: bounded `worker_threads` isolate with the default parser limits;
  * - `process`: disposable `child_process.fork` worker (native parsers);
- * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline).
+ * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline). The runtime serves no
+ *   host-compute task kinds itself, so a host-compute route always names its worker entry.
  */
 export type ComputeTaskLane = 'thread' | 'process' | 'host-compute'
 
-export interface ComputeTaskRoute {
-  readonly lane: ComputeTaskLane
-  /** App-root-relative worker entry serving the task kind; omitted = the runtime entry of the lane. */
-  readonly workerEntry?: string
+interface ComputeTaskRouteBase {
   /** `graph` admits repository-sized payloads up to the pool hard cap; default is the standard budget. */
   readonly payloadBudget?: 'standard' | 'graph'
 }
+
+export type ComputeTaskRoute =
+  | (ComputeTaskRouteBase & {
+      readonly lane: 'thread' | 'process'
+      /** App-root-relative worker entry serving the task kind; omitted = the runtime entry of the lane. */
+      readonly workerEntry?: string
+    })
+  | (ComputeTaskRouteBase & {
+      readonly lane: 'host-compute'
+      /** App-root-relative worker entry serving the task kind (required: no runtime host-compute entry). */
+      readonly workerEntry: string
+    })
 
 export interface ComputePoolPort {
   run<TResult>(

@@ -84,6 +84,11 @@ async function route(
     if (!sub) return sendJson(res, 401, { error: 'invalid_token' })
     return sendJson(res, 200, { user: { id: sub, email: 'member@example.test' }, plan: 'team' })
   }
+  if (path === '/csrf') {
+    if (!cookie.includes(`sid=${VICTIM_SID}`))
+      return sendJson(res, 401, { error: 'login_required' })
+    return sendJson(res, 200, { token: CSRF_TOKEN })
+  }
   if (path === '/profile') {
     if (!cookie.includes(`sid=${VICTIM_SID}`))
       return sendJson(res, 401, { error: 'login_required' })
@@ -268,7 +273,8 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {
     const s = `
       const c = kovo.mint('mutationCanary')
-      const control = { displayName: 'control-name-1', csrf: kovo.args.token }
+      const token = (await kovo.get('victim', kovo.args.base + '/csrf')).json().token
+      const control = { displayName: 'control-name-1', csrf: token }
       await kovo.post('victim', kovo.args.base + '/profile', { json: control, role: 'control' })
       await kovo.post('anonymous', kovo.args.base + '/profile', { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'beforeRead' })
@@ -276,11 +282,11 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.post('victim', kovo.args.base + '/profile', { json: { displayName: c }, headers, role: 'probe' })
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'afterRead' })
     `
-    const args = { token: CSRF_TOKEN }
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
-    // attested browser-ambient even with a CSRF token in the control's body.
-    assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln', args), 'csrf vuln')
-    const clean = await prove('csrf_bypass', undefined, s, 'clean', args)
+    // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
+    // issued to the victim in-script (a settlement-arg token never attests).
+    assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln'), 'csrf vuln')
+    const clean = await prove('csrf_bypass', undefined, s, 'clean')
     assertRejected(clean, 'csrf clean', ['csrf_bypass_probe_rejected'])
   })
 

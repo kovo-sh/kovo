@@ -92,15 +92,57 @@ export function branchChangedFiles(
     .filter(Boolean)
 }
 
+/**
+ * Distinct `Fixes:` trailer values on `branch` commits since `base` (log order, verbatim), parsed with the one
+ * trailer grammar (`git-commit-trailers.mts`). null when git fails or the log is unparseable (fail closed).
+ */
+export function branchFixesTrailers(
+  repoRoot,
+  branch,
+  { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync } = {},
+) {
+  const r = spawnSync(
+    'git',
+    ['-C', repoRoot, 'log', ...COMMIT_BODY_LOG_ARGS, `${base}..${branch}`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    },
+  )
+  if (r.status !== 0) return null
+  const commits = parseCommitTrailerLog(String(r.stdout ?? ''), 'Fixes')
+  if (!commits) return null
+  return [...new Set(commits.flatMap(c => c.values).filter(Boolean))]
+}
+
+/**
+ * Commit-provenance lines: `check-fix-provenance.ts` requires `Fixes: <ID>` (resolving in `plans/*.md`) on any
+ * kernel-touching commit or one whose subject names an audit ID such as `R3-05`.
+ */
+function fixesProvenanceLines(fixesTrailers) {
+  if (fixesTrailers.length > 0)
+    return [
+      "   Carry the branch's existing Fixes trailer(s) VERBATIM on EVERY review commit (fix provenance):",
+      ...fixesTrailers.map(v => `   \`Fixes: ${v}\``),
+    ]
+  return [
+    '   The branch carries NO `Fixes:` trailer: do NOT put audit IDs such as `R3-05` in the commit subject,',
+    '   and keep review commits off kernel files unless you add a `Fixes: <ID>` resolving in `plans/*.md`.',
+  ]
+}
+
 /** The focused R3-05 independent-review brief (no secrets, no raw probe strings). */
 export function buildKernelReviewPrompt({
   stream,
   branch,
   kernelFiles,
+  fixesTrailers,
   base = KERNEL_REVIEW_BASE,
   coverageGap = null,
 }) {
   if (!kernelFiles?.length) throw new Error('buildKernelReviewPrompt: no kernel files touched')
+  if (!Array.isArray(fixesTrailers))
+    throw new Error('buildKernelReviewPrompt: fixesTrailers must be the branch Fixes trailer list')
   const n = kernelFiles.length
   return [
     `# Independent R3-05 kernel review: \`${branch}\` (stream ${stream})`,
@@ -128,9 +170,11 @@ export function buildKernelReviewPrompt({
     '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
+    `   After committing, \`node --experimental-strip-types scripts/check-fix-provenance.ts --base ${base}\` must pass.`,
     `5. Commit on \`${branch}\` (never push / merge / touch main) with BOTH trailers:`,
     `   \`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>\``,
     `   \`Author-model: ${KERNEL_REVIEW_MODEL}\``,
+    ...fixesProvenanceLines(fixesTrailers),
     `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
     '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
     '',
@@ -406,7 +450,15 @@ export function runKernelReviewChain(job, deps) {
   }
   const review = (coverageGap = null) => {
     const { stream, branch } = job
-    const prompt = buildKernelReviewPrompt({ stream, branch, kernelFiles, coverageGap })
+    const fixesTrailers = branchFixesTrailers(repoRoot, branch, { spawnSync })
+    if (!fixesTrailers) return `cannot read Fixes trailers on ${KERNEL_REVIEW_BASE}..${branch}`
+    const prompt = buildKernelReviewPrompt({
+      stream,
+      branch,
+      kernelFiles,
+      fixesTrailers,
+      coverageGap,
+    })
     const pass = coverageGap ? 'coverage-follow-up' : 'full'
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL} pass=${pass}`,

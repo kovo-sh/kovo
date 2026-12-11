@@ -1,9 +1,8 @@
 /**
  * Rung-1 (<5 s, no Docker) parity for the ONE worker mount contract (`mount-manifest.ts`): the `MOUNTS` table, the
  * single `toMountArg` producer (plain bind / DooD host_bind / DooD volume-subpath, fail-closed outside the scratch
- * root), `normalizePermissions` (explicit modes under `umask 077`, throws on a failed chgrp), the umask-proof `/repos`
- * stager, DooD-safe lab sentinel binds, the daemon info classifier, and the `docker-mount-contract-probe.mts`
- * inspect contract used by the prod smoke.
+ * root), `normalizePermissions` (explicit modes under `umask 077`, throws on a failed chgrp), DooD-safe lab sentinel
+ * binds, the daemon info classifier, and the `docker-mount-contract-probe.mts` inspect contract used by the prod smoke.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -23,7 +22,6 @@ import {
   normalizePermissions,
   toMountArg,
 } from '../src/server/runtime/sandbox/mount-manifest.ts'
-import { stageFilteredRepoMount } from '../src/server/runtime/sandbox/repo-mount-stage.ts'
 import { resolveDoodMountArg } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   WORKER_SCRATCH_MOUNT_TARGET,
@@ -182,32 +180,6 @@ describe('allocateMountDir + normalizePermissions', () => {
         )
       } finally {
         rmSync(dir, { recursive: true, force: true })
-      }
-    },
-  )
-})
-
-describe('repo-mount-stage under umask 077', () => {
-  test(
-    'staged dirs/files carry explicit container-readable modes',
-    { skip: uid === 10001 },
-    async () => {
-      const src = tmp('kovo-mm-src-')
-      const parent = tmp('kovo-mm-stage-')
-      const prev = process.umask(0o077)
-      try {
-        mkdirSync(join(src, 'lib'))
-        writeFileSync(join(src, 'lib', 'a.ts'), 'export const a = 1\n')
-        writeFileSync(join(src, 'empty.txt'), '')
-        const stage = await stageFilteredRepoMount(src, join(parent, 'repos'), { env: {} })
-        assert.equal(statSync(stage.mountDir).mode & 0o777, 0o755)
-        assert.equal(statSync(join(stage.mountDir, 'lib')).mode & 0o777, 0o755)
-        assert.equal(statSync(join(stage.mountDir, 'lib', 'a.ts')).mode & 0o777, 0o644)
-        assert.equal(statSync(join(stage.mountDir, 'empty.txt')).mode & 0o777, 0o644)
-      } finally {
-        process.umask(prev)
-        rmSync(src, { recursive: true, force: true })
-        rmSync(parent, { recursive: true, force: true })
       }
     },
   )

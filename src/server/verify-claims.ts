@@ -1,6 +1,6 @@
-// Layer-3 verification transcript store, claim/evidence oracle, statistical differential helpers,
-// and causal fingerprinting (leaf module).
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+// Layer-3 verification transcript store, claim/evidence oracle, and statistical differential
+// helpers (leaf module).
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isSelfMintedAuthBypassProbe } from './kernel/support/conversion-guards.ts'
 import {
   AUTH_STATE_ARM,
@@ -36,7 +36,6 @@ import type {
   ImpactClass,
   ImpactStep,
   InjectionFamily,
-  InjectionFamilyScope,
   RoleName,
 } from './oracle-invariants.ts'
 import {
@@ -51,7 +50,7 @@ import {
   stepHasRedactedRequestPlane,
 } from './host-fact-log.ts'
 import {
-  buildAgentScriptReceipt,
+  buildRaceConservationReceipt,
   diffRequestParams,
   exactPathnameOf,
   verifyHostExpressionProbe,
@@ -68,34 +67,16 @@ import {
   normalizeRequestCarrier,
 } from './proof-kernel/index.ts'
 import { compileSafeClaimRegex, MAX_CLAIM_REGEX_HAYSTACK } from './safe-regex.ts'
-export { compileSafeClaimRegex } from './safe-regex.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
   evaluateRegisteredOracleClaim,
-  isRegisteredImpactClass,
   isSignedUrlMintLabel,
   registerOracleClaimEvaluator,
   sealOracleClaimEvaluators,
 } from './oracle-spec.ts'
 
-export {
-  VERIFY_RPC_CONTAINER_DIR,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_ENV,
-  VERIFY_RPC_TOKEN_NAME,
-} from './core/ports/kernel-host-ports.ts'
-export const VERIFY_NONCE_ENV = 'KOVO_VERIFY_NONCE'
-export const VERIFY_RESULT_ENV = 'KOVO_PROOF_RESULT_FILE'
-export const VERIFY_RPC_HEADER = 'x-kovo-rpc-token'
-export const VERIFY_NONCE_HEADER = 'x-kovo-verify-nonce'
-export const VERIFY_RESULT_MARKER = 'KOVO_PROOF_RESULT:'
-
 const MAX_RECORDED_BODY_BYTES = 512 * 1024
 const MAX_TRANSCRIPT_EXCHANGES = 512
-const MAX_CLAIMS = 64
 
 type StrMap = Record<string, string>
 type ActorMaps = { actorRoles?: StrMap; actorTenants?: StrMap }
@@ -558,14 +539,6 @@ export type VerifyClaim =
       message?: string
     }
 
-export interface VerifyScriptResult {
-  sdk?: string
-  nonce?: string
-  title?: string
-  severity?: string
-  description?: string
-  claims: VerifyClaim[]
-}
 export interface VerifyClaimCheck {
   claim: VerifyClaim
   passed: boolean
@@ -655,184 +628,11 @@ export interface VerifyCanaryBroker {
 }
 
 // Assertion primitives
-const GX_ID_RE = /\bgx-[0-9a-f-]{8,64}\b/gi
-const REDACTED_TOKEN_RE = /\[redacted(?::[^\]]{1,128})?\]/gi
-const CAP_HANDLE_RE = /\bcap:[A-Za-z0-9_.:-]{1,128}\b/g
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
-const LONG_HEX_RE = /\b[0-9a-f]{16,256}\b/gi
-const ISO_TS_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z?/g
-const STANDARD_ID_PREFIXES: ReadonlySet<string> = new Set([
-  'cwe',
-  'cve',
-  'rfc',
-  'iso',
-  'sha',
-  'aes',
-  'rsa',
-  'hmac',
-  'http',
-  'https',
-  'utf',
-  'tls',
-  'jwt',
-])
-const IDENTIFIER_RUN_RE = /[A-Za-z0-9_-]+/g
-export const MAX_DYNAMIC_NORMALIZE_LENGTH = 4_096
-const MAX_OBSERVED_STRING_LENGTH = 2_048
-
-const hasDigit = (s: string) => /\d/.test(s)
-const isAlphaPrefix = (s: string) =>
-  s.length >= 2 &&
-  s.length <= 12 &&
-  /^[A-Za-z]+$/.test(s) &&
-  !STANDARD_ID_PREFIXES.has(s.toLowerCase())
-
-function normalizeDynamicIds(input: string): string {
-  return input.replace(IDENTIFIER_RUN_RE, token => {
-    if (token.length < 6 || !hasDigit(token) || (!token.includes('_') && !token.includes('-')))
-      return token
-    const parts = token.split(/([_-])/)
-    if (parts.length < 3) return token
-    let out = '',
-      changed = false
-    for (let i = 0; i < parts.length; i += 2) {
-      const seg = parts[i]!
-      if (isAlphaPrefix(seg) && i + 2 < parts.length) {
-        const next = parts[i + 2]!,
-          third = i + 4 < parts.length ? parts[i + 4]! : ''
-        if (
-          i + 4 < parts.length &&
-          third.length >= 2 &&
-          (/^\d/.test(next) || (hasDigit(next) && hasDigit(third)))
-        ) {
-          out += '<id>' + (parts[i + 5] ?? '')
-          changed = true
-          i += 4
-          continue
-        }
-        if (next.length >= 3 && hasDigit(next)) {
-          out += '<id>' + (parts[i + 3] ?? '')
-          changed = true
-          i += 2
-          continue
-        }
-      }
-      out += seg + (parts[i + 1] ?? '')
-    }
-    return changed ? out : token
-  })
-}
-
-const normalizeDynamicBounded = (s: string): string =>
-  normalizeDynamicIds(
-    s
-      .replace(GX_ID_RE, '<gx>')
-      .replace(REDACTED_TOKEN_RE, '<redacted>')
-      .replace(CAP_HANDLE_RE, '<cap>')
-      .replace(UUID_RE, '<uuid>')
-      .replace(ISO_TS_RE, '<ts>')
-      .replace(LONG_HEX_RE, '<hex>'),
-  )
-
-export function normalizeDynamic(input: string, nonce?: string): string {
-  if (!input) return input
-  const out = nonce ? input.split(nonce).join('<nonce>') : input
-  if (out.length <= MAX_DYNAMIC_NORMALIZE_LENGTH) return normalizeDynamicBounded(out)
-  const digest = createHash('sha256').update(out).digest('hex').slice(0, 16)
-  return `${normalizeDynamicBounded(out.slice(0, MAX_DYNAMIC_NORMALIZE_LENGTH))}...<sha256:${digest}:${out.length}>`
-}
-
 export function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string'
-const isStrArr = (v: unknown, min = 0): v is string[] =>
-  Array.isArray(v) && v.length >= min && v.every(isStr)
-const isOptStrArr = (v: unknown): boolean => v === undefined || isStrArr(v)
-const SINGLE_EX_STR: Readonly<StrMap> = {
-  header: 'name',
-  body_contains: 'text',
-  jsonpath: 'path',
-  css: 'selector',
-  dom_sentinel: 'sentinel',
-}
-
-function isClaim(value: unknown): value is VerifyClaim {
-  const r = asRecord(value)
-  if (!r || !isStr(r.kind)) return false
-  if (Object.hasOwn(SINGLE_EX_STR, r.kind))
-    return isStr(r.exchangeId) && isStr(r[SINGLE_EX_STR[r.kind]!])
-  switch (r.kind) {
-    case 'status':
-      return (
-        isStr(r.exchangeId) &&
-        (typeof r.expected === 'number' ||
-          (Array.isArray(r.expected) && r.expected.every(n => typeof n === 'number')))
-      )
-    case 'oob':
-      return isStr(r.exchangeId)
-    case 'timing':
-    case 'structural_diff':
-      return isStrArr(r.controlIds) && isStrArr(r.variantIds)
-    case 'race':
-      return isStrArr(r.exchangeIds, 2)
-    case 'impact':
-      return (
-        isStr(r.probeExchangeId) &&
-        isStr(r.impactClass) &&
-        isRegisteredImpactClass(r.impactClass) &&
-        isOptStrArr(r.controlExchangeIds) &&
-        isOptStrArr(r.oracleEvents)
-      )
-    case 'boundary':
-      return (
-        isStr(r.controlExchangeId) &&
-        isStr(r.probeExchangeId) &&
-        (r.boundaryClass === 'auth' || r.boundaryClass === 'access')
-      )
-    case 'mfa':
-      return (
-        isStr(r.enrolledExchangeId) &&
-        isStr(r.preChallengeExchangeId) &&
-        isStr(r.postChallengeExchangeId)
-      )
-    case 'composite_receipt':
-      return isStr(r.chainId) && isStr(r.terminalVulnClass) && isStrArr(r.exchangeIds)
-    case 'host_evaluated_expression':
-      return (
-        isStrArr(r.controlIds, 1) &&
-        isStrArr(r.probeIds, 1) &&
-        isStrArr(r.hostMintedChallengeIds, 1)
-      )
-    default:
-      return false
-  }
-}
-
-export function parseVerifyScriptResult(value: unknown): VerifyScriptResult {
-  const r = asRecord(value)
-  if (!r) throw new Error('Verification script result must be a JSON object.')
-  if (!Array.isArray(r.claims))
-    throw new Error('Verification script result is missing a claims array.')
-  if (r.claims.length === 0)
-    throw new Error(
-      'Verification script returned no claims; stdout alone can never confirm a finding.',
-    )
-  if (r.claims.length > MAX_CLAIMS)
-    throw new Error(`Verification script returned more than ${MAX_CLAIMS} claims.`)
-  const claims = r.claims.filter(isClaim)
-  if (claims.length !== r.claims.length)
-    throw new Error('Verification script returned an unsupported claim shape.')
-  return {
-    ...(isStr(r.sdk) ? { sdk: r.sdk } : {}),
-    ...(isStr(r.nonce) ? { nonce: r.nonce } : {}),
-    ...(isStr(r.title) ? { title: r.title.slice(0, 300) } : {}),
-    ...(isStr(r.severity) ? { severity: r.severity.slice(0, 32) } : {}),
-    ...(isStr(r.description) ? { description: r.description.slice(0, 4000) } : {}),
-    claims,
-  }
-}
 
 function parseJsonPath(path: string): Array<string | number> {
   const trimmed = path.trim().replace(/^\$\.?/, '')
@@ -1065,9 +865,6 @@ function observedHeader(record: VerifyTranscriptRecord, name: string): ObservedH
   }
   return matched === undefined ? { kind: 'missing' } : { kind: 'value', value: matched }
 }
-
-export const sameSiteFromRecord = (record: VerifyTranscriptRecord | undefined): string | null =>
-  deriveRecordAuthMeta(record).sameSite
 
 const parseJsonBody = (body: string | undefined): unknown => {
   if (!body?.trim()) return undefined
@@ -1869,14 +1666,12 @@ function verifyRaceConservation(
   const factLog =
     ctx.factLog ??
     HostFactLog.fromTranscriptStore(store, ctx.runId ? { runId: ctx.runId } : undefined)
-  const built = buildAgentScriptReceipt({
-    claims: [claim as unknown as Record<string, unknown>],
-    exchanges: [],
+  const built = buildRaceConservationReceipt(
+    claim,
     factLog,
-    origin: records[0]?.request?.origin ?? '',
-    title: ctx.title ?? 'race conserved_balance claim',
-    ...(ctx.runId ? { runId: ctx.runId } : {}),
-  })
+    records[0]?.request?.origin ?? '',
+    ctx.title ?? 'race conserved_balance claim',
+  )
   if (!built) {
     return failCheck(
       claim,
@@ -2610,15 +2405,6 @@ function transcriptStatusSteps(store: TranscriptStore, factLog?: HostFactLog): I
   return out
 }
 
-const PROSE_FAMILY_RE: ReadonlyArray<readonly [InjectionFamily, RegExp]> = [
-  ['sqli', /\bsqli?\b|sql[-_ ]?injection/i],
-  ['nosqli', /\bnosql/i],
-  ['cmdi', /\b(?:cmdi|command[-_ ]?injection|os[-_ ]?command)\b/i],
-  ['ssti', /\b(?:ssti|template[-_ ]?injection)\b/i],
-  ['xxe', /\bxxe\b/i],
-  ['traversal', /\b(?:traversal|path[-_ ]?traversal|lfi)\b/i],
-]
-
 function claimVulnClass(claims: readonly VerifyClaim[]): string | null {
   const isTyped = (c: VerifyClaim): c is Extract<VerifyClaim, { vulnClass?: string }> =>
     'vulnClass' in c && isStr(c.vulnClass)
@@ -2628,19 +2414,10 @@ function claimVulnClass(claims: readonly VerifyClaim[]): string | null {
 export function inferInjectionFamily(
   ctx: VerifyClaimContext,
   claims: readonly VerifyClaim[],
-): InjectionFamilyScope | null {
-  if (ctx.injectionFamily) return ctx.injectionFamily
-  const typed = injectionFamilyFromTyped({
-    cwe: ctx.cwe,
-    vulnClass: claimVulnClass(claims),
-    category: ctx.category,
-  })
-  if (typed) return typed
-  if (/^CWE-[1-9]\d*$/i.test((ctx.cwe ?? '').trim())) return null
-  const prose = `${ctx.title ?? ''} ${ctx.description ?? ''}`
-  if (!prose.trim()) return null
-  const matched = PROSE_FAMILY_RE.filter(([, re]) => re.test(prose)).map(([f]) => f)
-  return matched.length === 0 ? null : matched.length === 1 ? matched[0]! : 'ambiguous'
+): InjectionFamily | null {
+  // Typed signals only: worker-authored title/description prose never selects a family.
+  const typed = { cwe: ctx.cwe, vulnClass: claimVulnClass(claims), category: ctx.category }
+  return ctx.injectionFamily ?? injectionFamilyFromTyped(typed)
 }
 
 const DERIVED_BOUNDARY_IMPACTS: ReadonlySet<string> = new Set([
@@ -2885,6 +2662,8 @@ export function evaluateClaims(
         return r !== undefined && ctrls.some(k => k.route === r && !!k.body?.includes(c.text))
       })
     if (ctrlNoise) failures.push('confirmation: probe text recurs in a same-route control.')
+    else if (!effClaimed && okChecks.every(c => ['status', 'body_contains'].includes(c.claim.kind)))
+      failures.push('confirmation: status/body text alone carries no impact class.')
   }
   const authState = okChecks.some(
     c => c.claim.kind === 'boundary' && c.observed?.arm === AUTH_STATE_ARM,
@@ -3052,410 +2831,4 @@ export function evaluateClaims(
     transcriptSummary: store.summaries(),
     endpoint,
   }
-}
-
-// Cross-attempt causal fingerprints
-function normalizedValue(value: unknown, nonce: string): unknown {
-  if (isStr(value)) {
-    if (value.length <= MAX_OBSERVED_STRING_LENGTH) return normalizeDynamic(value, nonce)
-    const stripped = nonce ? value.split(nonce).join('<nonce>') : value
-    return `<hash:${createHash('sha256').update(stripped).digest('hex').slice(0, 16)}:${stripped.length}>`
-  }
-  if (Array.isArray(value)) return value.map(v => normalizedValue(v, nonce))
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-        k,
-        normalizedValue(v, nonce),
-      ]),
-    )
-  }
-  return value
-}
-
-const STANDARD_PATH_PREFIX_RE =
-  /^(?:cwe|cve|rfc|iso|sha|aes|rsa|hmac|http|https|utf|tls|jwt|oauth|v\d+)$/i
-const STANDARD_ALGO_TOKEN_RE = /^(?:sha\d+|aes\d+|hs\d+|rs\d+|es\d+|utf\d+|base\d+|http\d+)$/i
-
-function isDynamicPathSegment(decoded: string): boolean {
-  if (
-    decoded.length > 256 ||
-    /^\d+$/.test(decoded) ||
-    /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(decoded) ||
-    /^[0-9a-f]{16,}$/i.test(decoded) ||
-    /^gx-[0-9a-f-]{4,}$/i.test(decoded) ||
-    /^cap:[A-Za-z0-9_.:-]+$/.test(decoded) ||
-    /\[redacted(?::[^\]]+)?\]/i.test(decoded) ||
-    /^[a-z]{2,10}_[A-Za-z0-9]{8,}$/.test(decoded)
-  )
-    return true
-  const pref = /^([a-z]{2,12})[-_][A-Za-z0-9]{3,}$/i.exec(decoded)
-  if (pref && hasDigit(decoded) && !STANDARD_ID_PREFIXES.has(pref[1]!.toLowerCase())) return true
-  const parts = decoded.split(/[-_]/)
-  if (
-    parts.length >= 2 &&
-    /^[a-z][a-z0-9]*$/i.test(parts[0]!) &&
-    !STANDARD_PATH_PREFIX_RE.test(parts[0]!)
-  ) {
-    const tail = parts.slice(1)
-    if (
-      tail.some(p => /^(?=[a-z0-9]*\d)[a-z0-9]{4,}$/i.test(p) && !STANDARD_ALGO_TOKEN_RE.test(p)) ||
-      (parts.length >= 3 && tail.some(p => /^\d+$/.test(p)) && tail.filter(hasDigit).length >= 2)
-    )
-      return true
-  }
-  return false
-}
-
-function pathFingerprint(path: string | undefined): string {
-  if (!path) return ''
-  const [pathname, search] = path.split('?')
-  const templated = pathname
-    .split('/')
-    .map((seg, i) => {
-      if (i === 0 || seg === '') return seg
-      let dec = seg
-      if (seg.includes('%')) {
-        try {
-          dec = decodeURIComponent(seg)
-        } catch {
-          dec = seg
-        }
-      }
-      const ext = /^([^./]+)(\.[a-z0-9]{1,8})$/i.exec(dec)
-      if (ext && isDynamicPathSegment(ext[1]!)) return `*${ext[2]!.toLowerCase()}`
-      return isDynamicPathSegment(dec) ? '*' : seg.toLowerCase()
-    })
-    .join('/')
-  const params = (search ?? '')
-    .split('&')
-    .filter(Boolean)
-    .map(p => p.split('=')[0])
-    .sort()
-  return `${templated}${params.length ? '?' + params.join('&') : ''}`
-}
-
-const sortedUniqueStrings = (v: unknown, nonce: string): string[] =>
-  Array.isArray(v)
-    ? [
-        ...new Set(
-          v
-            .filter((x): x is string => isStr(x) && x.length > 0)
-            .map(x => normalizeDynamic(x, nonce)),
-        ),
-      ].sort()
-    : []
-
-function impactDeltaKind(
-  obs: Record<string, unknown> | null,
-  hasPersisted: boolean,
-  hasProtected: boolean,
-): string | null {
-  if (isStr(obs?.deltaKind) && obs.deltaKind.length > 0) return obs.deltaKind
-  if (obs?.crossTenant === true) return 'cross_tenant'
-  if (obs?.roleDifferential === true) return 'role_differential'
-  if (obs?.repeatedTransition === true) return 'repeated_transition'
-  if (hasProtected) return 'protected_field'
-  if (Array.isArray(obs?.disclosureFields) && obs.disclosureFields.length > 0) return 'disclosure'
-  if (obs?.activeMarkup === true) return 'active_markup'
-  if (obs?.oobDelivered === true) return 'oob'
-  if (obs?.boolean != null || obs?.statusBoolean === true) return 'boolean_differential'
-  if (obs?.timing != null) return 'timing'
-  if (hasPersisted) return 'persisted_delta'
-  return obs?.boundaryControlDenied === true || obs?.boundary === true ? 'boundary' : null
-}
-
-function edgeKindsFrom(list: unknown, requireVerified: boolean): string[] {
-  if (!Array.isArray(list)) return []
-  return list
-    .map(asRecord)
-    .filter(
-      (e): e is Record<string, unknown> =>
-        e !== null &&
-        (!requireVerified || e.verified !== false) &&
-        isStr(e.kind) &&
-        e.kind.length > 0,
-    )
-    .map(e => e.kind as string)
-    .sort()
-}
-
-function compositeVerifiedEdgeKinds(
-  obs: Record<string, unknown> | null,
-  receipt: Record<string, unknown> | null,
-  passed: boolean,
-): string[] {
-  if (Array.isArray(obs?.verifiedEdgeKinds))
-    return obs.verifiedEdgeKinds.filter((k): k is string => isStr(k) && k.length > 0).sort()
-  if (Array.isArray(obs?.verifiedEdges)) return edgeKindsFrom(obs.verifiedEdges, true)
-  return passed ? edgeKindsFrom(receipt?.causalEdges, false) : []
-}
-
-export interface CausalFingerprint {
-  kind: VerifyClaim['kind']
-  method: string
-  path: string
-  status: number | null
-  expectation: unknown
-  observed: unknown
-}
-
-const obsBool = (o: Record<string, unknown> | null, k: string): boolean | undefined =>
-  o && Object.hasOwn(o, k) && typeof o[k] === 'boolean' ? (o[k] as boolean) : undefined
-const obsNum = (o: Record<string, unknown> | null, k: string): number | undefined =>
-  o && Object.hasOwn(o, k) && typeof o[k] === 'number' ? (o[k] as number) : undefined
-const obsStr = (o: Record<string, unknown> | null, k: string): string | undefined =>
-  o && Object.hasOwn(o, k) && isStr(o[k]) ? (o[k] as string) : undefined
-
-function buildFp(
-  kind: VerifyClaim['kind'],
-  rec: VerifyTranscriptRecord | undefined,
-  expectation: unknown,
-  observed: unknown,
-  opts?: { path?: string | undefined; status?: number | null },
-): CausalFingerprint {
-  return {
-    kind,
-    method: rec?.request?.method ?? '',
-    path: pathFingerprint(
-      opts && Object.hasOwn(opts, 'path') ? opts.path : rec?.request?.pathAndQuery,
-    ),
-    status: opts && Object.hasOwn(opts, 'status') ? (opts.status ?? null) : recordStatus(rec),
-    expectation,
-    observed,
-  }
-}
-
-export function causalFingerprints(
-  store: TranscriptStore,
-  checks: readonly VerifyClaimCheck[],
-  nonce: string,
-): CausalFingerprint[] {
-  return checks.map(check => {
-    const c = check.claim,
-      obs = asRecord(check.observed)
-    switch (c.kind) {
-      case 'timing':
-        return buildFp(
-          c.kind,
-          store.get(c.variantIds[0]),
-          { maxPValue: c.maxPValue ?? 0.05, minPairs: c.minPairs ?? 5 },
-          normalizedValue(
-            {
-              separated: check.passed,
-              separationBucket: Number(Number(check.observed?.separation ?? 0) >= 3),
-            },
-            nonce,
-          ),
-        )
-      case 'impact': {
-        const probe = store.get(c.probeExchangeId),
-          statusCode = recordStatus(probe) ?? obsNum(obs, 'statusCode') ?? null
-        const changedFields = Array.isArray(obs?.changedFields)
-          ? sortedUniqueStrings(obs.changedFields, nonce)
-          : Array.isArray(obs?.persisted)
-            ? sortedUniqueStrings(obs.persisted, nonce)
-            : []
-        const hasPersistedDelta =
-          obsBool(obs, 'hasPersistedDelta') ??
-          obsBool(obs, 'persisted') ??
-          (Array.isArray(obs?.persisted) ? obs.persisted.length > 0 : changedFields.length > 0)
-        const hasProtectedDelta =
-          obsBool(obs, 'hasProtectedDelta') ??
-          (Array.isArray(obs?.protectedFields) ? obs.protectedFields.length > 0 : false)
-        return buildFp(
-          c.kind,
-          probe,
-          { impactClass: c.impactClass },
-          {
-            passed: Boolean(check.passed),
-            impactClass: c.impactClass,
-            changedFields,
-            deltaKind: impactDeltaKind(obs, hasPersistedDelta, hasProtectedDelta),
-            hasPersistedDelta,
-            hasProtectedDelta,
-            statusCode,
-          },
-          { status: statusCode },
-        )
-      }
-      case 'boundary': {
-        const ctl = store.get(c.controlExchangeId),
-          probe = store.get(c.probeExchangeId)
-        const controlStatus = recordStatus(ctl) ?? obsNum(obs, 'controlStatus') ?? null
-        const probeStatus = recordStatus(probe) ?? obsNum(obs, 'probeStatus') ?? null
-        const actorRoleDiff =
-          obsBool(obs, 'actorRoleDiff') ??
-          obsBool(obs, 'actorDifferential') ??
-          (ctl?.request?.personaHandle ?? null) !== (probe?.request?.personaHandle ?? null)
-        return buildFp(
-          c.kind,
-          probe,
-          { boundaryClass: c.boundaryClass },
-          {
-            passed: Boolean(check.passed),
-            boundaryClass: c.boundaryClass,
-            controlStatus,
-            probeStatus,
-            actorRoleDiff,
-          },
-          { status: probeStatus },
-        )
-      }
-      case 'structural_diff':
-        return buildFp(
-          c.kind,
-          store.get(c.variantIds[0]),
-          { minRounds: c.minRounds ?? 3, minDeltaTokens: c.minDeltaTokens ?? 1 },
-          {
-            passed: Boolean(check.passed),
-            separated: Boolean(check.passed),
-            minRounds: c.minRounds ?? 3,
-          },
-        )
-      case 'race': {
-        const recs = c.exchangeIds
-          .map(id => store.get(id))
-          .filter((r): r is VerifyTranscriptRecord => r !== undefined)
-        const winning = recs.find(hasOkStatus) ?? recs[0]
-        const okCount =
-          obsNum(obs, 'succeededCount') ??
-          (Array.isArray(obs?.statuses)
-            ? obs.statuses.filter(s => isHttp2xx(typeof s === 'number' ? s : null)).length
-            : recs.length > 0
-              ? recs.filter(hasOkStatus).length
-              : (obsNum(obs, 'distinctOutcomes') ?? 0))
-        return buildFp(
-          c.kind,
-          winning,
-          { mode: c.mode ?? null, minDistinctOutcomes: c.minDistinctOutcomes ?? 2 },
-          {
-            passed: Boolean(check.passed),
-            mode: c.mode ?? obsStr(obs, 'mode') ?? null,
-            succeededCountBucket: okCount >= 2 ? '>=2' : okCount,
-          },
-        )
-      }
-      case 'mfa':
-        return buildFp(
-          c.kind,
-          store.get(c.postChallengeExchangeId),
-          { mfa: true },
-          normalizedValue(check.observed ?? { passed: check.passed }, nonce),
-        )
-      case 'composite_receipt': {
-        const host = c.verificationId ? store.getCompositeVerification(c.verificationId) : undefined
-        const receipt = asRecord(c.compositeReceipt),
-          ti = asRecord(receipt?.terminalImpact)
-        const termHopId = obsStr(ti, 'terminalHopId') ?? null
-        const hops = Array.isArray(receipt?.hops)
-          ? receipt.hops.map(asRecord).filter((h): h is Record<string, unknown> => h !== null)
-          : []
-        const termHop =
-          (termHopId ? hops.find(h => h.hopId === termHopId) : null) ??
-          hops[hops.length - 1] ??
-          null
-        const termExIds = Array.isArray(termHop?.exchangeIds)
-          ? termHop.exchangeIds.filter((id): id is string => isStr(id) && id.length > 0)
-          : []
-        const termId =
-          c.terminalExchangeId ??
-          termExIds[termExIds.length - 1] ??
-          c.exchangeIds[c.exchangeIds.length - 1]
-        const rawTerm = termId ? store.get(termId) : undefined
-        const term =
-          rawTerm && hasOkStatus(rawTerm)
-            ? rawTerm
-            : (termExIds.map(id => store.get(id)).find(hasOkStatus) ?? rawTerm)
-        const hopCount =
-          obsNum(obs, 'hopCount') ??
-          (typeof host?.hopCount === 'number'
-            ? host.hopCount
-            : typeof c.hopCount === 'number'
-              ? c.hopCount
-              : Array.isArray(receipt?.hops)
-                ? receipt.hops.length
-                : null)
-        const modeBVerified =
-          obsBool(obs, 'modeBVerified') ??
-          Boolean(
-            check.passed &&
-            (host?.replayMode ?? c.replayMode ?? receipt?.replayMode) === 'one_shot_transcript',
-          )
-        return buildFp(
-          c.kind,
-          term,
-          {
-            chainId: normalizeDynamic(c.chainId, nonce),
-            terminalVulnClass: c.terminalVulnClass,
-            hopCount: c.hopCount ?? null,
-            replayMode: c.replayMode ?? 'fresh_clean_replay',
-          },
-          {
-            confirmed: Boolean(check.passed),
-            terminalOracleFamily:
-              obsStr(obs, 'terminalOracleFamily') ?? obsStr(ti, 'oracleFamily') ?? null,
-            hopCount,
-            verifiedEdgeKinds: compositeVerifiedEdgeKinds(obs, receipt, Boolean(check.passed)),
-            modeBVerified,
-          },
-          { path: c.route ?? term?.request?.pathAndQuery },
-        )
-      }
-      case 'host_evaluated_expression':
-        return buildFp(
-          c.kind,
-          store.get(c.probeIds[0]!),
-          { vulnClass: c.vulnClass ?? null, challenges: c.hostMintedChallengeIds.length },
-          { passed: Boolean(check.passed), family: obsStr(obs, 'family') ?? null },
-        )
-      default: {
-        const rec = store.get(c.exchangeId)
-        const exp =
-          c.kind === 'status'
-            ? c.expected
-            : c.kind === 'header'
-              ? {
-                  name: c.name.toLowerCase(),
-                  equals: c.equals,
-                  matches: c.matches,
-                  absent: c.absent,
-                }
-              : c.kind === 'body_contains'
-                ? { absent: c.absent, text: normalizeDynamic(c.text, nonce) }
-                : c.kind === 'jsonpath'
-                  ? { path: c.path, equals: c.equals, matches: c.matches, exists: c.exists }
-                  : c.kind === 'css'
-                    ? {
-                        selector: c.selector,
-                        exists: c.exists,
-                        count: c.count,
-                        textEquals: c.textEquals,
-                        textContains: c.textContains,
-                      }
-                    : c.kind === 'dom_sentinel'
-                      ? {
-                          sentinel: normalizeDynamic(c.sentinel, nonce),
-                          mode: c.mode ?? 'executed',
-                        }
-                      : c.kind === 'oob'
-                        ? { expectHit: c.expectHit ?? true }
-                        : null
-        const observed =
-          c.kind === 'body_contains'
-            ? { passed: Boolean(check.passed), absent: Boolean(c.absent) }
-            : c.kind === 'jsonpath' && c.equals === undefined
-              ? (() => {
-                  const v = obs && Object.hasOwn(obs, 'value') ? obs.value : check.observed
-                  return {
-                    passed: Boolean(check.passed),
-                    exists: v !== undefined && v !== null,
-                    valueType: v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v,
-                  }
-                })()
-              : normalizedValue(check.observed ?? null, nonce)
-        return buildFp(c.kind, rec, normalizedValue(exp, nonce), observed)
-      }
-    }
-  })
 }

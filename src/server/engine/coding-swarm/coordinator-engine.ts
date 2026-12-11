@@ -426,6 +426,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
         unresolvedTransportErrorProves: () => transportErrors.unresolved(),
         repeatedRejectClasses: () => rejectClasses.repeated(),
+        forbiddenShare: () => ({ forbidden: ctx.ledger.sends403, sends: ctx.ledger.sends }),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

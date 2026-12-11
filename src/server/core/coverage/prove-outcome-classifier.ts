@@ -29,12 +29,31 @@ export interface ProveOutcomeEvidence {
 }
 
 /**
+ * Structural codes of a brokered send the run's broker refused because the target ORIGIN was out (breaker open /
+ * timeout quarantine, as the seam refusal or the raw broker error carries them; `ws_` = the same over `kovo.ws`):
+ * a transport outage, never a target answer the kernel could judge.
+ */
+const ORIGIN_OUTAGE_REASON_CODES: ReadonlySet<string> = new Set([
+  'BROKER_CIRCUIT_OPEN',
+  'HOST_QUARANTINED',
+  'ws_BROKER_CIRCUIT_OPEN',
+  'ws_HOST_QUARANTINED',
+])
+
+/**
  * A verdict no kernel round produced — a `dryRun` contract checklist (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
- * `dry_run_contract_gaps`) or a preflight refusal — is never an obligation attempt: settling one would count an
- * `attempts` the kernel never ran and retire the obligation from the unattempted tier-0 frontier.
+ * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage (a transient target restart
+ * the seam's recovery wait did not outlast) — is never an obligation attempt: settling one would count an `attempts`
+ * the kernel never ran and retire the obligation from the unattempted tier-0 frontier.
  */
 export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
-  return evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE
+  if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
+    return true
+  return (
+    evidence.errorClass === 'http_error' &&
+    typeof evidence.reasonCode === 'string' &&
+    ORIGIN_OUTAGE_REASON_CODES.has(evidence.reasonCode)
+  )
 }
 
 type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>

@@ -171,6 +171,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       endSession: NO_SESSION_JARS,
       oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
       guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
@@ -228,6 +229,7 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
       broker: broker as never,
       grant: grant as never,
       artifact,
+      sanitizedRepoDir: null,
     })
     assert.equal(deps.evidence.kind, 'recorded')
     assert.ok(deps.evidence.kind === 'recorded')

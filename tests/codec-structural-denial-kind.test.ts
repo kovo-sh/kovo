@@ -13,12 +13,16 @@ import * as nextFlight from '../src/server/core/http/next-flight.ts'
 import {
   DENIAL_CODES,
   MAX_JSON_PARSE_CHARS,
+  classifyErrorCode,
   decodeRestResponse,
   denialKindOfReason,
   headerCI,
+  isAuthRedirect,
   isOversizedJsonText,
   parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
+import { decodeWsResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
 import { isUnauthenticatedDenialReason } from '../src/server/protocol/operation-ir.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
@@ -31,6 +35,7 @@ const UNAUTH = new Set([
   'AUTHENTICATION_REQUIRED',
   'LOGIN_REQUIRED',
   'SESSION_EXPIRED',
+  'INVALID_SESSION',
 ])
 
 describe('structural denial kind', () => {
@@ -175,7 +180,7 @@ describe('structural denial kind', () => {
 describe('neutral header reads + Flight framing split', () => {
   test('one header-read implementation behind every import path', () => {
     assert.equal(headerCI, headerRead.headerCI)
-    assert.equal(nextFlight.headerCI, headerRead.headerCI)
+    assert.equal('headerCI' in nextFlight, false, 'next-flight.ts re-exports no header reader')
     assert.equal(
       headerRead.headerCI({ ' Content-Type ': ' text/x-component ' }, 'content-type'),
       'text/x-component',
@@ -194,10 +199,16 @@ describe('neutral header reads + Flight framing split', () => {
   })
 
   test('one Flight framer; the body ceiling fails closed at bound + 1', () => {
-    assert.equal(nextFlight.readFlightRows, framing.readFlightRows)
+    assert.equal(
+      'readFlightRows' in nextFlight,
+      false,
+      'flight-framing.ts is the one framer import',
+    )
+    assert.equal('MAX_FLIGHT_BODY_CHARS' in framing, false, 'the body ceiling is module-private')
+    const ceiling = 65_536 // FLIGHT_BODY_DOS_GUARD
     const pad = (n: number) => `0:"${'a'.repeat(n - 5)}"\n`
-    assert.equal(framing.readFlightRows(pad(framing.MAX_FLIGHT_BODY_CHARS)).truncated, false)
-    assert.equal(framing.readFlightRows(pad(framing.MAX_FLIGHT_BODY_CHARS + 1)).truncated, true)
+    assert.equal(framing.readFlightRows(pad(ceiling)).truncated, false)
+    assert.equal(framing.readFlightRows(pad(ceiling + 1)).truncated, true)
     const cyc = framing.resolveFlightRefs(
       '$@1',
       new Map<string, unknown>([['1', { x: '$@1' }]]),
@@ -232,6 +243,148 @@ describe('neutral header reads + Flight framing split', () => {
     assert.equal(diff(base, { ...base, host: 'app.example' }), false)
     assert.equal(diff(base, { ...base, host: 'other.example' }), true)
     assert.equal(diff(base, { ...base, cookie: 's=1' }), true)
+  })
+})
+
+describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST-AUTH-DENIAL)', () => {
+  const ORIGIN = 'https://app.test'
+  const ACTION = { 'Next-Action': 'a'.repeat(40) }
+  const nextRedirect = (target: string) =>
+    nextFlight.classifyNextActionResponse({
+      status: 303,
+      requestHeaders: ACTION,
+      requestOrigin: ORIGIN,
+      headers: { 'x-action-redirect': target },
+      body: '',
+    }) === 'auth_redirect'
+
+  test('REST isAuthRedirect and the Next Server Action classifier agree on every target', () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ['/docs/auth/overview', false],
+      ['/blog/auth-guide', false],
+      ['/products/sso', false],
+      ['/dashboard/login', false],
+      ['/dashboard', false],
+      ['/login', true],
+      ['/en/login', true],
+      ['/oidc/start', true],
+      ['/saml', true],
+      ['/reauth', true],
+      ['/authenticate', true],
+      ['/authentication', true],
+      ['/unauthenticated', true],
+      ['/login;jsessionid=1', true],
+      ['/login.php?next=/x', true],
+      ['/#/login', true],
+      ['/#!/signin?r=1', true],
+      ['https://idp.test/authorize?response_type=code&client_id=c', true],
+    ]
+    for (const [target, want] of cases) {
+      assert.equal(isAuthRedirect(target), want, `rest ${target}`)
+      assert.equal(nextRedirect(target), want, `next ${target}`)
+      assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
+    }
+  })
+
+  test('origin-less REST reads an absolute / protocol-relative hop positionally on its own origin (R3-05 review)', () => {
+    // REST folds a non-auth 3xx to `ok` (PRG / redeem success), so a login `Location` may never escape as non-auth there;
+    // Next folds a non-auth redirect to fail-closed `rsc_error`, so it keeps the stricter same-origin rule.
+    for (const t of [
+      '//idp.test/login',
+      '\\\\idp.test/login',
+      `${ORIGIN}/login?next=/x`,
+      `${ORIGIN}/#!/signin`,
+    ])
+      assert.equal(isAuthRedirect(t), true, t)
+    for (const t of [`${ORIGIN}/docs/auth/overview`, '//idp.test/products/sso', 'mailto:x@y.test'])
+      assert.equal(isAuthRedirect(t), false, t)
+    assert.equal(nextRedirect('//idp.test/login'), false)
+    assert.equal(nextRedirect('\\\\idp.test/login'), false)
+  })
+
+  test('relative / path-absolute Location (RFC 9110) resolves from the root: a login hop never folds to non-auth ok', () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ['login', true],
+      ['./login', true],
+      ['../login?next=/x', true],
+      ['../../en/login', true],
+      ['signin.php', true],
+      ['#/login', true],
+      ['#!/signin?r=1', true],
+      ['authorize?response_type=code&client_id=c', true],
+      // Path-absolute dot segments, `%2e`, and tabs resolve like a client would (R3-05 review): no hidden or forged hop.
+      ['/x/../login', true],
+      ['/workspaces/../login?next=%2Fx', true],
+      ['/./login', true],
+      ['/%2e%2e/login', true],
+      ['/x/%2e%2e/login', true],
+      ['/en/../login', true],
+      ['/log\tin', true],
+      ['/login/../dashboard', false],
+      ['login/../dashboard', false],
+      ['dashboard/login', false],
+      ['./docs/auth/overview', false],
+      ['../products/sso', false],
+      ['?page=2', false],
+      ['dashboard', false],
+    ]
+    for (const [target, want] of cases) {
+      assert.equal(isAuthRedirect(target), want, `rest ${target}`)
+      assert.equal(nextRedirect(target), want, `next ${target}`)
+      assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
+      const res = { status: 302, headers: { Location: target } }
+      assert.equal(decodeRestResponse(res).outcome, want ? 'denied' : 'ok', `rest 3xx ${target}`)
+      for (const [name, d] of [
+        ['jsonrpc-ws', decodeWsResponse(res)],
+        ['socketio', decodeSocketIoResponse(res)],
+      ] as const)
+        assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
+    }
+  })
+
+  test('absolute targets: same-origin path with an origin; cross-origin only by OAuth / SAML grammar', () => {
+    assert.equal(nextFlight.isAuthRedirectTarget(`${ORIGIN}/login`, ORIGIN), true)
+    assert.equal(nextFlight.isAuthRedirectTarget(`${ORIGIN}/login`), false)
+    assert.equal(nextFlight.isAuthRedirectTarget('https://evil.test/login', ORIGIN), false)
+    assert.equal(
+      nextFlight.isAuthRedirectTarget('https://idp.test/o/oauth2/v2/auth', ORIGIN),
+      false,
+    )
+    const idp = 'https://login.idp.test/t/oauth2/v2.0/authorize?client_id=c&response_type=code'
+    assert.equal(nextFlight.isAuthRedirectTarget(idp, ORIGIN), true)
+    assert.equal(nextRedirect(idp), true)
+    // An authorization *response* (code + state back to the app) is not a login redirect.
+    assert.equal(
+      nextFlight.isAuthRedirectTarget('https://idp.test/cb?code=x&state=y', ORIGIN),
+      false,
+    )
+  })
+
+  test('Flight 200 with a structured denial code is rsc_auth_denial; every table key is a denial in Flight and REST', () => {
+    const flight = (code: string) =>
+      nextFlight.classifyNextActionResponse({
+        status: 200,
+        requestHeaders: ACTION,
+        requestOrigin: ORIGIN,
+        headers: { 'content-type': 'text/x-component' },
+        body: `0:{"a":"$@1"}\n1:${JSON.stringify({ code })}\n`,
+      })
+    assert.equal(flight('INSUFFICIENT_PERMISSIONS'), 'rsc_auth_denial')
+    const keys = Object.keys(nextFlight.AUTH_DENIAL_CODE_KINDS)
+    assert.deepEqual([...DENIAL_CODES].sort(), [...keys].sort())
+    for (const code of keys) {
+      assert.equal(flight(code), 'rsc_auth_denial', `flight ${code}`)
+      assert.equal(flight(code.toLowerCase()), 'rsc_auth_denial', `flight ${code} lower`)
+      assert.equal(classifyErrorCode(code), 'denied', `rest code ${code}`)
+      assert.equal(
+        decodeRestResponse({ status: 200, headers: {}, json: { code }, bodyText: '' }).outcome,
+        'denied',
+        `rest envelope ${code}`,
+      )
+    }
+    // Clean twins: an unknown code and a data row stay non-denials.
+    assert.notEqual(flight('INSUFFICIENT_FUNDS'), 'rsc_auth_denial')
+    assert.equal(flight('OK'), 'success')
   })
 })
 

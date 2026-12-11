@@ -174,7 +174,7 @@ async function visit(
   const frameOrigin = frame === 'foreign_frame' ? 'http://127.0.0.2:9' : origin
   const attestedAtMs = frame === 'after_window' ? endedAtMs + 1_000 : endedAtMs
   recordBrowserAttestation(state, {
-    url: `${origin}${path}`,
+    navigatedUrls: [`${origin}${path}`],
     persona,
     roleTag,
     attestationNonce: armed,

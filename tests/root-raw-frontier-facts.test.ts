@@ -74,6 +74,7 @@ function orchestrator(f: Facts) {
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     // Once the Root proves, every listed tier-0 lead carries a settled attempt.
     openFrontier: () => ({
       tier0Open: (f.tier0Open ?? leads(3)).map(l => (landed > 0 ? { ...l, attempts: 1 } : l)),
@@ -302,7 +303,6 @@ async function runEngine(
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

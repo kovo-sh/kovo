@@ -26,11 +26,7 @@ import { conventionalWordlistEnabled } from '../src/server/discovery/detectors/d
 import { assessRetestHealth, isFixedEligibleFailureReason } from '../src/server/retest-health.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import { InvariantError } from '../src/server/storage/store-session.ts'
-import {
-  resolveCompositeTerminalExchange as execResolveCompositeTerminalExchange,
-  inspectCompositeHostOrigin,
-} from '../src/server/verify/inline/exec-verify.ts'
-import type { HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
+import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -344,8 +340,8 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
   /**
    * R2-11 regression tests (`plans/claude_quality_2.md` §11):
    *  1. Canonical `src/server/composite-terminal.ts` resolver parity across `composite-receipt.ts`
-   *     (`deriveSignedTerminalOrigin`) and `exec-verify.ts` (`resolveCompositeTerminalExchange` /
-   *     `inspectCompositeHostOrigin`), including receipts omitting `terminalExchangeId`.
+   *     (`deriveSignedTerminalOrigin`, signed transcript entries) and host-recorded exchange views
+   *     (`HostRecordedExchangeView`), including receipts omitting `terminalExchangeId`.
    *  2. Mandatory `Parity-case:` rule in `scripts/check-contract-change.ts` on confirmation-kernel
    *     diffs (unit tests + real temp git repo CLI tests).
    */
@@ -410,7 +406,7 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
   // 1. Canonical src/server/composite-terminal.ts resolver & cross-module parity
   // ============================================================================
 
-  test('composite-terminal: deterministic precedence and exact parity between composite-receipt.ts and exec-verify.ts', () => {
+  test('composite-terminal: deterministic precedence and exact parity between signed transcript entries and host-recorded views', () => {
     const originA = 'http://127.0.0.1:4510'
     const originB = 'http://127.0.0.1:4511'
 
@@ -455,43 +451,31 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
     // 1) Explicit terminalExchangeId wins over later probe 2xx.
     const explicitRec = makeReceipt(['ex_ctrl', 'ex_prb_200_a', 'ex_prb_200_b'], 'ex_prb_200_a', originA)
     assert.equal(resolveCompositeTerminalExchange(explicitRec, allEntries)?.exchangeId, 'ex_prb_200_a')
-    assert.equal(execResolveCompositeTerminalExchange(explicitRec, viewMap)?.exchangeId, 'ex_prb_200_a')
+    assert.equal(resolveCompositeTerminalExchange(explicitRec, viewMap)?.exchangeId, 'ex_prb_200_a')
     assert.equal(deriveSignedTerminalOrigin(explicitRec, allEntries), originA)
 
     // 2) Omitted terminalExchangeId selects the LAST 2xx probe exchange.
     const omittedRec = makeReceipt(['ex_ctrl', 'ex_prb_200_a', 'ex_prb_200_b', 'ex_prb_500'], undefined, originB)
     assert.equal(resolveCompositeTerminalExchange(omittedRec, allEntries)?.exchangeId, 'ex_prb_200_b')
-    assert.equal(execResolveCompositeTerminalExchange(omittedRec, viewMap)?.exchangeId, 'ex_prb_200_b')
+    assert.equal(resolveCompositeTerminalExchange(omittedRec, viewMap)?.exchangeId, 'ex_prb_200_b')
     assert.equal(deriveSignedTerminalOrigin(omittedRec, allEntries), originB)
-    const inspected = inspectCompositeHostOrigin(omittedRec, viewMap)
-    assert.equal(inspected.ok, true)
-    if (inspected.ok) {
-      assert.equal(inspected.origin, originB)
-      assert.equal(inspected.terminalExchange.exchangeId, 'ex_prb_200_b')
-    }
 
     // 3) No 2xx probe -> selects last probe exchange.
     const non2xxProbeRec = makeReceipt(['ex_ctrl', 'ex_prb_500'], undefined, originA)
     assert.equal(resolveCompositeTerminalExchange(non2xxProbeRec, allEntries)?.exchangeId, 'ex_prb_500')
-    assert.equal(execResolveCompositeTerminalExchange(non2xxProbeRec, viewMap)?.exchangeId, 'ex_prb_500')
+    assert.equal(resolveCompositeTerminalExchange(non2xxProbeRec, viewMap)?.exchangeId, 'ex_prb_500')
 
     // 4) No probe exchange -> selects last exchange with non-empty signed origin (resolving the old divergence!).
     const noProbeRec = makeReceipt(['ex_setup_orig', 'ex_ctrl_noorig'], undefined, originA)
     assert.equal(resolveCompositeTerminalExchange(noProbeRec, allEntries)?.exchangeId, 'ex_setup_orig')
-    assert.equal(execResolveCompositeTerminalExchange(noProbeRec, viewMap)?.exchangeId, 'ex_setup_orig')
+    assert.equal(resolveCompositeTerminalExchange(noProbeRec, viewMap)?.exchangeId, 'ex_setup_orig')
     assert.equal(deriveSignedTerminalOrigin(noProbeRec, allEntries), originA)
-    const inspectedNoProbe = inspectCompositeHostOrigin(noProbeRec, viewMap)
-    assert.equal(inspectedNoProbe.ok, true)
-    if (inspectedNoProbe.ok) {
-      assert.equal(inspectedNoProbe.origin, originA)
-      assert.equal(inspectedNoProbe.terminalExchange.exchangeId, 'ex_setup_orig')
-    }
 
     // 5) No exchange has origin -> returns last exchange deterministically and origin resolves to null.
     const emptyOriginRec = makeReceipt(['ex_ctrl_noorig'], undefined, originA)
     assert.equal(resolveCompositeTerminalExchange(emptyOriginRec, allEntries)?.exchangeId, 'ex_ctrl_noorig')
     assert.equal(deriveSignedTerminalOrigin(emptyOriginRec, allEntries), null)
-    assert.equal(inspectCompositeHostOrigin(emptyOriginRec, viewMap).ok, false)
+    assert.equal(resolveCompositeTerminalExchange(emptyOriginRec, viewMap)?.exchangeId, 'ex_ctrl_noorig')
   })
 
   test('evaluateParityGate / evaluateContractChange enforce corpus touch or valid existing Parity-case: <id> on kernel diffs', () => {

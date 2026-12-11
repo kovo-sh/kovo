@@ -47,7 +47,6 @@ import {
   isReservedEvidenceRole,
   parseBodyFromCarrierText,
   type HostCredentialPlacement,
-  type HostExchangeFact,
   type WireCredentialProvenance,
 } from './host-fact-log.ts'
 import {
@@ -114,10 +113,7 @@ import {
   isJobOrHandleStub,
   normalizeExchangeOrigin,
 } from './v8-oracle-families.ts'
-import {
-  isKernelRecipeAllowedForSpecKind,
-  kernelOriginSchema,
-} from './kernel/support/conversion-guards.ts'
+import { isCrossTenantClass, kernelOriginSchema } from './kernel/support/conversion-guards.ts'
 import {
   deriveBooleanRemediationCode,
   deriveImpactRemediationCode,
@@ -134,12 +130,8 @@ import {
 } from './kernel/oracles/oob-custody.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
-  canonicalVulnClassForImpact,
-  isAuthBypassLabel,
   isConservedBalanceLabel,
-  isOobLabel,
   isSignedUrlMintLabel,
-  resolveImpactClassForLabel,
   resolveReceiptRule,
 } from './oracle-spec.ts'
 import {
@@ -2494,7 +2486,7 @@ export function verifyReceipt(
   // BOLA/IDOR bare collection GET needs foreign
   // data (no own-collection role denial); R3-05:
   // crossTenant ALSO needs write provenance.
-  if (!mutatingProbe && /^(?:bola|idor|cross_tenant|cross_tenant_read)$/i.test(receipt.vulnClass)) {
+  if (!mutatingProbe && isCrossTenantClass(receipt.vulnClass)) {
     const readProbe = steps.find(step => step.arm === 'probe' && is2xxStatus(step.status))
     if (readProbe && !isObjectScopedRequest(readProbe)) {
       const hasForeign =
@@ -4946,8 +4938,7 @@ export function buildProofReceipt(input: z.input<typeof proofReceiptSchema>): Pr
   return proofReceiptSchema.parse(input)
 }
 
-// Agent-script receipts (v7 M5): host transcript + script claims -> floor `ProofReceipt`, re-checked by
-// `verifyReceipt()`; null for a class with no receipt rule (caller keeps the script verdict).
+// Agent-script receipts (v7 M5): host transcript + race claim -> floor `ProofReceipt`, re-checked by `verifyReceipt()`.
 
 /** One host-recorded Layer-3 exchange, reduced to what a receipt needs. */
 export interface ScriptProofExchange {
@@ -5013,849 +5004,110 @@ export interface ScriptProofExchange {
   responseHeaders?: Record<string, string> | null
 }
 
-function recordField(record: Record<string, unknown>, key: string): unknown {
-  return record[key]
-}
-
-function stringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string' && item.length > 0)
-    : []
-}
+const claimString = (claim: Readonly<Record<string, unknown>>, key: string): string =>
+  typeof claim[key] === 'string' ? (claim[key] as string).trim() : ''
 
 /**
- * Derive a receipt from a confirmed script run. `claims` only select class,
- * target, and exchange IDs; bodies, actor roles/tenants, ambient auth, SameSite,
- * and ordering come from the immutable `HostFactLog`.
+ * Race conservation receipt from a typed `race` claim (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT). The claim only
+ * names exchange IDs; bodies, ordering, and roles come from the immutable host `HostFactLog`. Null when a
+ * role is missing, aliased, or absent from the log (fail closed). `verifyReceipt()` re-checks the result.
  */
-/** C-7: host-authoritative boolean arms: every host exchange stamped with a cited pair challenge (no cherry-picked rounds). */
-function hostBooleanPairArms(
+export function buildRaceConservationReceipt(
+  claim: {
+    readonly exchangeIds: readonly string[]
+    readonly burstExchangeIds?: readonly string[]
+    readonly baselineExchangeId?: string
+    readonly postExchangeId?: string
+    readonly serialExchangeIds?: readonly string[]
+    readonly serialPreExchangeId?: string
+    readonly serialPostExchangeId?: string
+    readonly vulnClass?: string
+    readonly balanceField?: string
+    readonly capField?: string
+  },
   factLog: HostFactLog,
-  wControls: readonly string[],
-  wVariants: readonly string[],
-): BooleanPairArms | null {
-  const stamp = (id: string) => factLog.getExchange(id)?.hostBooleanPair
-  const sized = (a: BooleanPairArms) =>
-    a.controls.length >= 2 && a.controls.length === a.variants.length ? a : null
-  if (![...wControls, ...wVariants].some(id => stamp(id)))
-    return sized({ controls: [...wControls], variants: [...wVariants], baselines: [] })
-  const truth = new Map<string, string>() // challengeId -> truth of the control side; any unstamped/inconsistent cited arm fails closed
-  for (const [ids, flip] of [
-    [wControls, false],
-    [wVariants, true],
-  ] as const)
-    for (const id of ids) {
-      const s = stamp(id),
-        t = s?.arm === 'baseline' ? null : flip ? (s?.arm === 'true' ? 'false' : 'true') : s?.arm
-      if (!s || !t || (truth.get(s.challengeId) ?? t) !== t) return null
-      truth.set(s.challengeId, t)
-    }
-  const rounds = factLog
-    .orderedExchanges()
-    .filter(ex => ex.hostBooleanPair && truth.has(ex.hostBooleanPair.challengeId))
-  const pick = (keep: (arm: string, t: string) => boolean) =>
-    rounds
-      .filter(ex => keep(ex.hostBooleanPair!.arm, truth.get(ex.hostBooleanPair!.challengeId)!))
-      .map(ex => ex.exchangeId)
-  return sized({
-    controls: pick((a, t) => a === t),
-    variants: pick((a, t) => a !== t && a !== 'baseline'),
-    baselines: pick(a => a === 'baseline'),
-  })
-}
-type BooleanPairArms = { controls: string[]; variants: string[]; baselines: string[] }
-
-export function buildAgentScriptReceipt(input: {
-  claims: readonly Record<string, unknown>[]
-  exchanges: readonly ScriptProofExchange[]
-  /** Optional pre-populated immutable HostFactLog (takes precedence over `exchanges`). */
-  factLog?: HostFactLog
-  /** Host-recorded OOB callback events (for `kind === 'oob'` claims). */
-  oobEvents?: readonly ReceiptOobEvent[]
-  origin: string
-  title: string
-  runId?: string
-}): {
-  receipt: ProofReceipt
-  transcript: ReceiptTranscript
-  factLog: HostFactLog
-  armOverrides: Map<string, ImpactStep['arm']>
-  evidenceRoleOverrides?: Map<string, string>
-} | null {
-  const factLog =
-    input.factLog ??
-    HostFactLog.fromScriptExchanges(
-      input.exchanges,
-      input.oobEvents,
-      input.runId ? { runId: input.runId } : undefined,
-    )
-  const hasExchange = (id: string): boolean => Boolean(factLog.getExchange(id))
+  origin: string,
+  title: string,
+): { receipt: ProofReceipt; transcript: ReceiptTranscript } | null {
+  const fields: Readonly<Record<string, unknown>> = claim
+  const hostId = (key: string): string | null => {
+    const id = fields[key]
+    return typeof id === 'string' && factLog.getExchange(id) ? id : null
+  }
+  const hostIds = (value: unknown): string[] => [
+    ...new Set(
+      (Array.isArray(value) ? value : []).filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && !!factLog.getExchange(id),
+      ),
+    ),
+  ]
   const sortByHostOrder = (ids: readonly string[]): string[] =>
     factLog.orderedExchanges(ids).map(fact => fact.exchangeId)
-  const buildTranscript = (
-    armOverrides: ReadonlyMap<string, ImpactStep['arm']>,
-    extra?: {
-      evidenceRoleOverrides?: ReadonlyMap<string, string>
-    },
-  ): ReceiptTranscript =>
-    factLog.toReceiptTranscript({
-      armOverrides,
-      ...(extra?.evidenceRoleOverrides
-        ? { evidenceRoleOverrides: extra.evidenceRoleOverrides }
-        : {}),
-    })
-  const cited = (ids: readonly string[]) => ids.filter(hasExchange)
-
-  // P0 #2: First-class `signed_url_mint` host-verified differential receipt branch.
-  for (const claim of input.claims) {
-    const kind = recordField(claim, 'kind')
-    const rawTermClass =
-      typeof recordField(claim, 'terminalVulnClass') === 'string'
-        ? (recordField(claim, 'terminalVulnClass') as string).trim()
-        : typeof recordField(claim, 'vulnClass') === 'string'
-          ? (recordField(claim, 'vulnClass') as string).trim()
-          : ''
-    if (!isSignedUrlMintLabel(rawTermClass)) continue
-    if (kind !== 'composite_receipt' && kind !== 'signed_url_mint' && kind !== 'impact') continue
-    const explicitControl =
-      typeof recordField(claim, 'controlExchangeId') === 'string'
-        ? (recordField(claim, 'controlExchangeId') as string)
-        : cited(stringArray(recordField(claim, 'controlExchangeIds')))[0]
-    const explicitProbe =
-      typeof recordField(claim, 'probeExchangeId') === 'string'
-        ? (recordField(claim, 'probeExchangeId') as string)
-        : typeof recordField(claim, 'terminalExchangeId') === 'string'
-          ? (recordField(claim, 'terminalExchangeId') as string)
-          : undefined
-    const claimIds = cited(stringArray(recordField(claim, 'exchangeIds')))
-    const probeId =
-      (explicitProbe && hasExchange(explicitProbe)
-        ? explicitProbe
-        : claimIds[claimIds.length - 1]) ?? null
-    const controlId =
-      (explicitControl && hasExchange(explicitControl)
-        ? explicitControl
-        : claimIds.find(id => id !== probeId)) ?? null
-    if (!controlId || !probeId || controlId === probeId) continue
-    const probe = factLog.getExchange(probeId)
-    if (!probe) continue
-    const exchangeIds = sortByHostOrder([controlId, probeId])
-    const armOverrides = new Map<string, ImpactStep['arm']>([
-      [controlId, 'control'],
-      [probeId, 'probe'],
-    ])
-    const transcript = buildTranscript(armOverrides)
-    return {
-      receipt: buildProofReceipt({
-        vulnClass: 'signed_url_mint',
-        target: {
-          origin: probe.origin || input.origin,
-          method: probe.method.toUpperCase(),
-          pathAndQuery: probe.pathAndQuery,
-        },
-        exchangeIds,
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta:
-          `${input.title} — host-verified cloud-storage signed-URL minting differential over control (${controlId}) and probe (${probeId}).`.slice(
-            0,
-            1200,
-          ),
-      }),
-      transcript,
-      factLog,
-      armOverrides,
-    }
+  const baselineId = hostId('baselineExchangeId')
+  const postId = hostId('postExchangeId')
+  const burstIds = hostIds(claim.burstExchangeIds ?? claim.exchangeIds)
+  const serialIds = hostIds(claim.serialExchangeIds)
+  const serialPreId = hostId('serialPreExchangeId')
+  const serialPostId = hostId('serialPostExchangeId')
+  if (!baselineId || !postId || burstIds.length < 2 || serialIds.length === 0) return null
+  // C-5: Every role must refer to a disjoint host exchange ID (no role aliasing).
+  const roleIdList = [
+    baselineId,
+    ...burstIds,
+    postId,
+    ...(serialPreId ? [serialPreId] : []),
+    ...serialIds,
+    ...(serialPostId ? [serialPostId] : []),
+  ]
+  if (new Set(roleIdList).size !== roleIdList.length) return null
+  const sortedBurstIds = sortByHostOrder(burstIds)
+  const sortedSerialIds = sortByHostOrder(serialIds)
+  const firstBurst = factLog.getExchange(sortedBurstIds[0]!)
+  if (!firstBurst) return null
+  const armOverrides = new Map<string, ImpactStep['arm']>()
+  const evidenceRoleOverrides = new Map<string, string>()
+  const assign = (id: string, arm: ImpactStep['arm'], role: string) => {
+    armOverrides.set(id, arm)
+    evidenceRoleOverrides.set(id, role)
   }
-
-  for (const claim of input.claims) {
-    if (recordField(claim, 'kind') !== 'impact') continue
-    const impactClass = recordField(claim, 'impactClass')
-    if (typeof impactClass !== 'string') continue
-    const rawVulnClass = recordField(claim, 'vulnClass')
-    const explicitVuln = typeof rawVulnClass === 'string' ? rawVulnClass.trim().toLowerCase() : ''
-    const vulnClass =
-      explicitVuln && isAuthBypassLabel(explicitVuln)
-        ? explicitVuln
-        : impactClass === 'injection' && /^(?:sqli|sql_injection)$/i.test(explicitVuln)
-          ? 'sqli_error'
-          : explicitVuln && resolveImpactClassForLabel(explicitVuln) === impactClass
-            ? explicitVuln
-            : canonicalVulnClassForImpact(impactClass)
-    if (!vulnClass) continue
-    const probeId = recordField(claim, 'probeExchangeId')
-    if (typeof probeId !== 'string') continue
-    const probe = factLog.getExchange(probeId)
-    if (!probe) continue
-    const controlIds = cited(stringArray(recordField(claim, 'controlExchangeIds')))
-    const rawBeforeId = recordField(claim, 'beforeExchangeId')
-    const beforeId =
-      typeof rawBeforeId === 'string' && hasExchange(rawBeforeId) ? rawBeforeId : null
-    const rawAfterId = recordField(claim, 'afterExchangeId')
-    const afterId = typeof rawAfterId === 'string' && hasExchange(rawAfterId) ? rawAfterId : null
-    // Dedupe in host order so pre/post mutation readbacks
-    // stay strictly around the mutating probe in `findPersistence()`.
-    const exchangeIds = sortByHostOrder([
-      ...(beforeId ? [beforeId] : []),
-      ...controlIds,
-      probeId,
-      ...(afterId ? [afterId] : []),
-    ])
-    if (exchangeIds.length === 0) continue
-    const armOverrides = new Map<string, ImpactStep['arm']>()
-    for (const id of controlIds) armOverrides.set(id, 'control')
-    if (beforeId) armOverrides.set(beforeId, 'control')
-    if (afterId) armOverrides.set(afterId, 'control')
-    armOverrides.set(probeId, 'probe')
-    // H-13: never trust script `requestBody`, `ambient`, `sameSite`, or `oracleEvents`;
-    // bodies, ambient auth, SameSite, and oracle events come
-    // from HostFactLog exchanges and headers.
-    const transcript = buildTranscript(armOverrides)
-    const hostOracleEvents: string[] = []
-    if (impactClass === 'csrf' && beforeId && afterId) {
-      const probeEntry = transcript.entries?.find(e => e.exchangeId === probeId)
-      const probeStep = probeEntry?.step
-      if (probeStep && is2xxStatus(probeStep.status) && stepMutatesState(probeStep)) {
-        // H-13: Only emit host-observed csrf_state_change when the request is genuinely
-        // cross-site sendable (pure cookie placement, SameSite=None, simple Content-Type,
-        // no custom auth/CSRF headers or tokens, foreign Origin/Referer).
-        const sendable = isCrossSiteSendableCsrfRequest(
-          probeStep,
-          probe.origin || input.origin,
-          probeEntry,
-        )
-        if (sendable.sendable) {
-          hostOracleEvents.push('csrf_state_change')
-        }
-      }
-    }
-    const proofPatterns = stringArray(recordField(claim, 'proofPatterns'))
-      .filter(p => p.length >= 4 && p.length <= 200)
-      .slice(0, 4)
-    return {
-      receipt: buildProofReceipt({
-        vulnClass,
-        target: {
-          origin: probe.origin || input.origin,
-          method: probe.method.toUpperCase(),
-          pathAndQuery: probe.pathAndQuery,
-        },
-        exchangeIds,
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta:
-          `${input.title} — script claims ${impactClass} impact over ${exchangeIds.length} host-recorded exchange(s).`.slice(
-            0,
-            1200,
-          ),
-        ...(recordField(claim, 'expectControlDenied') === true
-          ? { expectControlDenied: true }
-          : {}),
-        ...(hostOracleEvents.length ? { oracleEvents: hostOracleEvents } : {}),
-        ...(proofPatterns.length ? { proofPatterns } : {}),
-      }),
-      transcript,
-      factLog,
-      armOverrides,
-    }
-  }
-
-  for (const claim of input.claims) {
-    if (recordField(claim, 'kind') !== 'boundary') continue
-    const rawBoundaryClass = recordField(claim, 'boundaryClass')
-    if (typeof rawBoundaryClass !== 'string') continue
-    const boundaryClass = rawBoundaryClass.toLowerCase()
-    if (boundaryClass !== 'access' && boundaryClass !== 'auth') continue
-    const controlId = recordField(claim, 'controlExchangeId')
-    const probeId = recordField(claim, 'probeExchangeId')
-    if (typeof controlId !== 'string' || typeof probeId !== 'string') continue
-    const control = factLog.getExchange(controlId)
-    const probe = factLog.getExchange(probeId)
-    if (!control || !probe) continue
-    const rawVuln =
-      typeof recordField(claim, 'vulnClass') === 'string'
-        ? (recordField(claim, 'vulnClass') as string).trim().toLowerCase()
-        : ''
-    // H-14: A probe carrying a persona, sealed capability, session jar, cookie, or host wire
-    // credential provenance that the control lacked cannot auto-classify as an unauthenticated auth_bypass.
-    const prbWire = probe.wireCredentialProvenance
-    const ctlWire = control.wireCredentialProvenance
-    const probeWireHasHostCred = Boolean(
-      prbWire &&
-      (prbWire.sources.some(
-        s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed',
-      ) ||
-        prbWire.vaultHeaderNames.length > 0 ||
-        prbWire.vaultCookieNames.length > 0 ||
-        prbWire.jarCookieNames.length > 0 ||
-        (prbWire.session && prbWire.session !== (control.sessionId ?? ctlWire?.session ?? null))),
-    )
-    const probeHasHostCredential = Boolean(
-      normalizedAuthHandle(probe.actor) ||
-      probe.consumedCapabilityId ||
-      (probe.consumedCapabilities && probe.consumedCapabilities.length > 0) ||
-      (probe.sessionId && probe.sessionId !== (control.sessionId ?? ctlWire?.session ?? null)) ||
-      (headerValue(probe.requestHeaders, 'cookie') &&
-        headerValue(probe.requestHeaders, 'cookie') !==
-          headerValue(control.requestHeaders, 'cookie')) ||
-      probeWireHasHostCred,
-    )
-    const missingAuth = boundaryClass === 'auth' && isMissingAuthenticationLabel(rawVuln),
-      isAuthBypass =
-        isAuthBypassLabel(rawVuln) ||
-        (boundaryClass === 'auth' &&
-          !rawVuln &&
-          !normalizedAuthHandle(control.actor) &&
-          !probeHasHostCredential)
-    const probeMethod = probe.method.toUpperCase()
-    // Mutating BOLA/BFLA boundary claims require persisted before/after readbacks (`impact` claim);
-    // only non-mutating read boundaries map directly onto `bola`/`bfla`. Auth bypass / forged-token
-    // proofs on protected endpoints may use GET/HEAD/POST when control is 401/403 and probe returns
-    // structured protected data.
-    if (missingAuth || isAuthBypass) {
-      // CWE-306: assessMissingAuthenticationDifferential owns the method rule (explicit reject)
-      if (!missingAuth && !['GET', 'HEAD', 'POST'].includes(probeMethod)) continue
-    } else if (probeMethod !== 'GET' && probeMethod !== 'HEAD') {
-      continue
-    }
-    const vulnClass =
-      rawVuln && (missingAuth || isAuthBypassLabel(rawVuln) || resolveImpactClassForLabel(rawVuln))
-        ? rawVuln
-        : isAuthBypass
-          ? 'auth_bypass'
-          : boundaryClass === 'auth'
-            ? 'bfla'
-            : 'bola'
-    const exchangeIds = sortByHostOrder([controlId, probeId])
-    const armOverrides = new Map<string, ImpactStep['arm']>([
-      [controlId, 'control'],
-      [probeId, 'probe'],
-    ])
-    const transcript = buildTranscript(armOverrides)
-    const expectControlDenied = recordField(claim, 'expectControlDenied') !== false
-    return {
-      receipt: buildProofReceipt({
-        vulnClass,
-        target: {
-          origin: probe.origin || input.origin,
-          method: probe.method.toUpperCase(),
-          pathAndQuery: probe.pathAndQuery,
-        },
-        exchangeIds,
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta:
-          `${input.title} — ${isAuthBypass ? 'authentication' : 'access'} boundary crossed (${control.status ?? 'n/a'} control vs ${probe.status ?? 'n/a'} probe).`.slice(
-            0,
-            1200,
-          ),
-        expectControlDenied,
-      }),
-      transcript,
-      factLog,
-      armOverrides,
-    }
-  }
-
-  // R2-C-6: worker `body_contains` markers stay leads;
-  // only `defaultHostMintedOracle` expression challenges build this receipt,
-  // confirmed only over >=2 distinct challenges (BH2-01).
-  for (const claim of input.claims) {
-    if (recordField(claim, 'kind') !== 'host_evaluated_expression') continue
-    const controlIds = cited(stringArray(recordField(claim, 'controlIds')))
-    const probeIds = cited(stringArray(recordField(claim, 'probeIds')))
-    const challengeIds = stringArray(recordField(claim, 'hostMintedChallengeIds'))
-    if (controlIds.length === 0 || probeIds.length === 0 || challengeIds.length === 0) continue
-    const verifiedChallenges = challengeIds
-      .map(id => defaultHostMintedOracle.getExpressionChallenge(id, factLog.runId))
-      .filter((ch): ch is HostMintedExpressionChallenge => Boolean(ch))
-    if (verifiedChallenges.length === 0) continue
-    const probe = factLog.getExchange(probeIds[0]!)
-    if (!probe) continue
-    const exchangeIds = sortByHostOrder([...controlIds, ...probeIds])
-    const armOverrides = new Map<string, ImpactStep['arm']>()
-    for (const id of controlIds) armOverrides.set(id, 'control')
-    for (const id of probeIds) armOverrides.set(id, 'probe')
-    const baseTranscript = buildTranscript(armOverrides)
-    const vulnClass = derivedExpressionVulnClassForFamily(verifiedChallenges[0]!.family)
-    return {
-      receipt: buildProofReceipt({
-        vulnClass,
-        target: {
-          origin: probe.origin || input.origin,
-          method: probe.method.toUpperCase(),
-          pathAndQuery: probe.pathAndQuery,
-        },
-        exchangeIds,
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta:
-          `${input.title} — host-minted expression evaluation verified across ${verifiedChallenges.length} challenge(s).`.slice(
-            0,
-            1200,
-          ),
-      }),
-      transcript: {
-        ...baseTranscript,
-        hostExpressionChallenges: verifiedChallenges,
+  assign(baselineId, 'setup', 'baseline_read')
+  sortedBurstIds.forEach((id, index) => assign(id, 'probe', `burst_${index + 1}`))
+  assign(postId, 'control', 'post_read')
+  if (serialPreId) assign(serialPreId, 'control', 'serial_pre_read')
+  sortedSerialIds.forEach((id, index) => assign(id, 'control', `serial_control_${index + 1}`))
+  if (serialPostId) assign(serialPostId, 'control', 'serial_post_read')
+  const rawClass = claimString(fields, 'vulnClass')
+  const balanceField = claimString(fields, 'balanceField')
+  const capField = claimString(fields, 'capField')
+  return {
+    receipt: buildProofReceipt({
+      vulnClass: isConservedBalanceLabel(rawClass) ? rawClass : 'race_double_spend',
+      target: {
+        origin: firstBurst.origin || origin,
+        method: firstBurst.method.toUpperCase(),
+        pathAndQuery: firstBurst.pathAndQuery,
       },
-      factLog,
-      armOverrides,
-    }
-  }
-
-  for (const claim of input.claims) {
-    const kind = recordField(claim, 'kind')
-    if (kind === 'structural_diff') {
-      // C-7: worker ids only NAME host pair challenges; the host supplies every recorded baseline/true/false round of each.
-      const arms = hostBooleanPairArms(
-        factLog,
-        cited(stringArray(recordField(claim, 'controlIds'))),
-        cited(stringArray(recordField(claim, 'variantIds'))),
-      )
-      if (!arms) continue
-      const { controls, variants } = arms,
-        armSet = new Set([...controls, ...variants])
-      const explicitBases = cited(stringArray(recordField(claim, 'baselineIds'))).filter(
-        id => !armSet.has(id),
-      )
-      const baselines = [...new Set([...arms.baselines, ...explicitBases])]
-      const armOverrides = new Map<string, ImpactStep['arm']>(),
-        evidenceRoleOverrides = new Map<string, string>()
-      for (const id of baselines) {
-        if (!factLog.getExchange(id)?.hostBooleanPair) {
-          armOverrides.set(id, 'control')
-          evidenceRoleOverrides.set(id, 'benign_baseline')
-        }
-      }
-      for (const id of controls) armOverrides.set(id, 'control')
-      for (const id of variants) armOverrides.set(id, 'probe')
-      const transcript = buildTranscript(
-        armOverrides,
-        evidenceRoleOverrides.size > 0 ? { evidenceRoleOverrides } : undefined,
-      )
-      const controlEntry = transcript.entries!.find(entry => entry.exchangeId === controls[0])
-      const probeEntry = transcript.entries!.find(entry => entry.exchangeId === variants[0])
-      if (!controlEntry || !probeEntry) continue
-      const param = deriveDifferingParam(controlEntry, probeEntry)
-      if (!param) continue
-      const variantExchange = factLog.getExchange(variants[0]!)
-      return {
-        receipt: buildProofReceipt({
-          vulnClass: NOSQL_RE.test(String(recordField(claim, 'vulnClass') ?? '').trim())
-            ? 'nosqli'
-            : 'sqli', // BH2-08
-          target: {
-            origin: variantExchange?.origin || input.origin,
-            ...(probeEntry.step.method ? { method: probeEntry.step.method.toUpperCase() } : {}),
-            ...(probeEntry.step.pathAndQuery ? { pathAndQuery: probeEntry.step.pathAndQuery } : {}),
-            param,
-          },
-          exchangeIds: sortByHostOrder([...baselines, ...controls, ...variants]),
-          oobEventIds: [],
-          browserTraceIds: [],
-          claimedDelta:
-            `${input.title} — paired boolean differential over ${controls.length} recorded round(s).`.slice(
-              0,
-              1200,
-            ),
-        }),
-        transcript,
-        factLog,
-        armOverrides,
-        ...(evidenceRoleOverrides.size > 0 ? { evidenceRoleOverrides } : {}),
-      }
-    }
-    if (kind === 'timing') {
-      const controls = [...new Set(cited(stringArray(recordField(claim, 'controlIds'))))]
-      const variants = [...new Set(cited(stringArray(recordField(claim, 'variantIds'))))]
-      if (controls.length < 5 || variants.length < 5) continue
-      const controlSet = new Set(controls)
-      if (variants.some(id => controlSet.has(id))) continue
-      const probe = factLog.getExchange(variants[0]!)
-      const baseline = factLog.getExchange(controls[0]!)
-      if (!probe || !baseline) continue
-      const armOverrides = new Map<string, ImpactStep['arm']>()
-      for (const id of controls) armOverrides.set(id, 'control')
-      for (const id of variants) armOverrides.set(id, 'probe')
-      const baseTranscript = buildTranscript(armOverrides)
-      const byId = new Map((baseTranscript.entries ?? []).map(entry => [entry.exchangeId, entry]))
-      const controlEntry = byId.get(controls[0]!)
-      const probeEntry = byId.get(variants[0]!)
-      if (!controlEntry || !probeEntry) continue
-      const paramDiff = diffRequestParams(controlEntry, probeEntry)
-      if (paramDiff.differingKeys.length !== 1) continue
-      const param = paramDiff.differingKeys[0]!
-      // H-15: Require host-minted timing challenge and strict timingArmIdentity consistency.
-      const challengeId =
-        typeof recordField(claim, 'hostMintedTimingChallengeId') === 'string'
-          ? (recordField(claim, 'hostMintedTimingChallengeId') as string).trim()
-          : ''
-      const exChallenge = probe.hostTimingChallenge ?? baseline.hostTimingChallenge
-      if (challengeId && exChallenge && exChallenge.challengeId !== challengeId) continue
-      const rawChallenge =
-        exChallenge ??
-        (challengeId
-          ? defaultHostMintedOracle.getTimingChallenge(challengeId, factLog.runId)
-          : undefined)
-      const verifiedChallenge = factLog.runId
-        ? defaultHostMintedOracle.verifyTimingChallenge(rawChallenge, {
-            runId: factLog.runId,
-            origin: probe.origin || input.origin,
-            method: probe.method,
-            route: exactPathnameOf(probe.pathAndQuery),
-            param,
-            ...(rawChallenge === probe.hostTimingChallenge
-              ? { armRole: 'probe', exchangeId: probe.exchangeId }
-              : rawChallenge === baseline.hostTimingChallenge
-                ? { armRole: 'control', exchangeId: baseline.exchangeId }
-                : {}),
-          })
-        : null
-      if (!verifiedChallenge) continue
-      const baseId = timingArmIdentityOf(controlEntry, param)
-      const allConsistent = [...controls, ...variants].every(id => {
-        const entry = byId.get(id)
-        if (!entry) return false
-        const cur = timingArmIdentityOf(entry, param)
-        return (
-          cur.method === baseId.method &&
-          cur.origin === baseId.origin &&
-          cur.path === baseId.path &&
-          cur.queryShape === baseId.queryShape &&
-          cur.bodyShape === baseId.bodyShape &&
-          cur.persona === baseId.persona &&
-          cur.capabilitySet === baseId.capabilitySet &&
-          cur.status === baseId.status
-        )
-      })
-      if (!allConsistent) continue
-      const derivedClass = derivedTimingVulnClassForFamily(verifiedChallenge.family)
-      const stampedEntries = (baseTranscript.entries ?? []).map(entry =>
-        armOverrides.has(entry.exchangeId) &&
-        entry.hostTimingChallenge?.challengeId !== verifiedChallenge.challengeId
-          ? {
-              ...entry,
-              hostTimingChallenge: defaultHostMintedOracle.stampTimingChallengeArm(
-                verifiedChallenge,
-                armOverrides.get(entry.exchangeId) === 'probe' ? 'probe' : 'control',
-                {
-                  origin: entry.origin,
-                  method: entry.step.method,
-                  route: entry.step.route,
-                  param,
-                  exchangeId: entry.exchangeId,
-                },
-              ),
-            }
-          : entry,
-      )
-      return {
-        receipt: buildProofReceipt({
-          vulnClass: derivedClass,
-          target: {
-            origin: probe.origin || input.origin,
-            method: probe.method.toUpperCase(),
-            pathAndQuery: probe.pathAndQuery,
-            param,
-          },
-          exchangeIds: sortByHostOrder([...controls, ...variants]),
-          oobEventIds: [],
-          browserTraceIds: [],
-          claimedDelta:
-            `${input.title} — host-minted ${verifiedChallenge.family} timing separation over ${controls.length}/${variants.length} interleaved arms.`.slice(
-              0,
-              1200,
-            ),
-        }),
-        transcript: { ...baseTranscript, entries: stampedEntries },
-        factLog,
-        armOverrides,
-      }
-    }
-    if (kind === 'conserved_balance' || kind === 'race') {
-      const rawBaseline =
-        recordField(claim, 'baselineExchangeId') ?? recordField(claim, 'beforeExchangeId')
-      const baselineId =
-        typeof rawBaseline === 'string' && hasExchange(rawBaseline) ? rawBaseline : null
-      const rawPost = recordField(claim, 'postExchangeId') ?? recordField(claim, 'afterExchangeId')
-      const postId = typeof rawPost === 'string' && hasExchange(rawPost) ? rawPost : null
-      const burstIds = [
-        ...new Set(
-          cited(
-            stringArray(
-              recordField(claim, 'burstExchangeIds') ?? recordField(claim, 'exchangeIds'),
-            ),
-          ),
-        ),
-      ]
-      const serialIds = [
-        ...new Set(
-          cited(
-            stringArray(
-              recordField(claim, 'serialExchangeIds') ?? recordField(claim, 'controlExchangeIds'),
-            ),
-          ),
-        ),
-      ]
-      const rawSerialPre = recordField(claim, 'serialPreExchangeId')
-      const serialPreId =
-        typeof rawSerialPre === 'string' && hasExchange(rawSerialPre) ? rawSerialPre : null
-      const rawSerialPost = recordField(claim, 'serialPostExchangeId')
-      const serialPostId =
-        typeof rawSerialPost === 'string' && hasExchange(rawSerialPost) ? rawSerialPost : null
-      if (!baselineId || !postId || burstIds.length < 2 || serialIds.length === 0) continue
-      // C-5: Every role must refer to a disjoint host exchange ID (no role aliasing).
-      const roleIdList = [
-        baselineId,
-        ...burstIds,
-        postId,
-        ...(serialPreId ? [serialPreId] : []),
-        ...serialIds,
-        ...(serialPostId ? [serialPostId] : []),
-      ]
-      if (new Set(roleIdList).size !== roleIdList.length) continue
-      const sortedBurstIds = sortByHostOrder(burstIds)
-      const sortedSerialIds = sortByHostOrder(serialIds)
-      const firstBurst = factLog.getExchange(sortedBurstIds[0]!)
-      if (!firstBurst) continue
-      const armOverrides = new Map<string, ImpactStep['arm']>()
-      const evidenceRoleOverrides = new Map<string, string>()
-      armOverrides.set(baselineId, 'setup')
-      evidenceRoleOverrides.set(baselineId, 'baseline_read')
-      sortedBurstIds.forEach((id, index) => {
-        armOverrides.set(id, 'probe')
-        evidenceRoleOverrides.set(id, `burst_${index + 1}`)
-      })
-      armOverrides.set(postId, 'control')
-      evidenceRoleOverrides.set(postId, 'post_read')
-      if (serialPreId) {
-        armOverrides.set(serialPreId, 'control')
-        evidenceRoleOverrides.set(serialPreId, 'serial_pre_read')
-      }
-      sortedSerialIds.forEach((id, index) => {
-        armOverrides.set(id, 'control')
-        evidenceRoleOverrides.set(id, `serial_control_${index + 1}`)
-      })
-      if (serialPostId) {
-        armOverrides.set(serialPostId, 'control')
-        evidenceRoleOverrides.set(serialPostId, 'serial_post_read')
-      }
       // C-5: sort exchangeIds by host transcript order; never trust worker
       // array order, claim `requestBody`, or uncorroborated `unitDebit`.
-      const exchangeIds = sortByHostOrder(roleIdList)
-      const transcript = buildTranscript(armOverrides, {
-        evidenceRoleOverrides,
-      })
-      const rawClass = recordField(claim, 'vulnClass')
-      const vulnClass =
-        typeof rawClass === 'string' && isConservedBalanceLabel(rawClass.trim())
-          ? rawClass.trim()
-          : 'race_double_spend'
-      const balanceField =
-        typeof recordField(claim, 'balanceField') === 'string'
-          ? (recordField(claim, 'balanceField') as string).trim()
-          : ''
-      const capField =
-        typeof recordField(claim, 'capField') === 'string'
-          ? (recordField(claim, 'capField') as string).trim()
-          : ''
-      return {
-        receipt: buildProofReceipt({
-          vulnClass,
-          target: {
-            origin: firstBurst.origin || input.origin,
-            method: firstBurst.method.toUpperCase(),
-            pathAndQuery: firstBurst.pathAndQuery,
-          },
-          exchangeIds,
-          oobEventIds: [],
-          browserTraceIds: [],
-          claimedDelta:
-            `${input.title} — conserved-balance race over ${sortedBurstIds.length} burst + ${sortedSerialIds.length} serial control exchange(s).`.slice(
-              0,
-              1200,
-            ),
-          ...(balanceField || capField
-            ? {
-                conservedBalance: {
-                  ...(balanceField ? { balanceField } : {}),
-                  ...(capField ? { capField } : {}),
-                },
-              }
-            : {}),
-        }),
-        transcript,
-        factLog,
-        armOverrides,
-        evidenceRoleOverrides,
-      }
-    }
-  }
-
-  // H-20: `prove.oob` branch: a host-verified OOB callback becomes a
-  // `ProofReceipt` via `buildOobReceipt` (host OOB events + mint/injection/wait IDs).
-  const allFacts = factLog.orderedExchanges()
-  for (const claim of input.claims) {
-    if (recordField(claim, 'kind') !== 'oob') continue
-    if (recordField(claim, 'expectHit') === false) continue
-    const rawMintId = recordField(claim, 'exchangeId') ?? recordField(claim, 'mintExchangeId')
-    const mintId = typeof rawMintId === 'string' && hasExchange(rawMintId) ? rawMintId : null
-    const mintExchange = mintId ? factLog.getExchange(mintId) : undefined
-    const rawWaitId = recordField(claim, 'waitExchangeId')
-    const explicitWaitId =
-      typeof rawWaitId === 'string' && hasExchange(rawWaitId) ? rawWaitId : null
-    const rawInjectId =
-      recordField(claim, 'injectionExchangeId') ?? recordField(claim, 'carrierExchangeId')
-    const explicitInjectId =
-      typeof rawInjectId === 'string' && hasExchange(rawInjectId) ? rawInjectId : null
-    const rawOobEventId = recordField(claim, 'oobEventId') ?? recordField(claim, 'subscriptionId')
-    const explicitOobEventId =
-      typeof rawOobEventId === 'string' && rawOobEventId.trim() ? rawOobEventId.trim() : null
-
-    const mintToken = mintExchange?.artifact?.token?.trim() || null
-    const hostOobEvents = input.oobEvents?.length ? input.oobEvents : factLog.listOobEvents()
-    let oobEvent: ReceiptOobEvent | null = null
-    if (hostOobEvents.length > 0) {
-      oobEvent =
-        hostOobEvents.find(
-          ev =>
-            ev.delivered &&
-            Boolean(ev.token) &&
-            ((explicitOobEventId && ev.id === explicitOobEventId) ||
-              (mintToken && ev.token?.toLowerCase() === mintToken.toLowerCase()) ||
-              (!explicitOobEventId && !mintToken)),
-        ) ?? null
-    }
-    let derivedWaitId: string | null = explicitWaitId
-    if (!oobEvent) {
-      const waitRecord =
-        (explicitWaitId ? factLog.getExchange(explicitWaitId) : undefined) ??
-        allFacts.find(
-          ex =>
-            ex.op === 'oob' &&
-            ex.artifact?.hit === true &&
-            Boolean(ex.artifact?.token) &&
-            (!mintToken || ex.artifact!.token!.toLowerCase() === mintToken.toLowerCase()),
-        )
-      if (waitRecord?.artifact?.hit === true && waitRecord.artifact.token) {
-        // R2-H-11: Require the host-recorded relay callback timestamp (`artifact.receivedAtMs`);
-        // NEVER synthesize it from the WAIT exchange end time or `Date.now()`.
-        if (
-          typeof waitRecord.artifact.receivedAtMs !== 'number' ||
-          !Number.isFinite(waitRecord.artifact.receivedAtMs) ||
-          waitRecord.artifact.receivedAtMs <= 0
-        ) {
-          continue
-        }
-        derivedWaitId = waitRecord.exchangeId
-        const subMatch = /^\/oob\/pending\/([^/?#]+)/.exec(waitRecord.pathAndQuery ?? '')
-        const derivedId =
-          explicitOobEventId ??
-          waitRecord.artifact.subscriptionId ??
-          subMatch?.[1] ??
-          waitRecord.exchangeId
-        oobEvent = {
-          id: derivedId,
-          ...(waitRecord.artifact.callbackId ? { callbackId: waitRecord.artifact.callbackId } : {}),
-          ...(waitRecord.artifact.canaryId ? { canaryId: waitRecord.artifact.canaryId } : {}),
-          token: waitRecord.artifact.token,
-          targetOrigin: input.origin,
-          delivered: true,
-          stage: 'immediate',
-          receivedAtMs: waitRecord.artifact.receivedAtMs,
-          ...(waitRecord.artifact.hostSignature
-            ? { hostSignature: waitRecord.artifact.hostSignature }
-            : {}),
-          ...(waitRecord.artifact.callbackSignature
-            ? { callbackSignature: waitRecord.artifact.callbackSignature }
-            : {}),
-        }
-      }
-    }
-    if (!oobEvent || !oobEvent.delivered || !oobEvent.token) continue
-
-    const token = oobEvent.token
-    // R2-H-11: Strictly request-side carrier match (NEVER match `rawResponseBody`!).
-    const carriesToken = (ex: HostExchangeFact): boolean => {
-      if (ex.op === 'oob') return false
-      if ((ex.pathAndQuery ?? '').includes(token)) return true
-      if ((ex.rawRequestBody ?? '').includes(token)) return true
-      if (Object.values(ex.requestHeaders).some(v => String(v).includes(token))) return true
-      return false
-    }
-    const allCarriers = allFacts.filter(carriesToken)
-    const explicitCarrier = explicitInjectId ? factLog.getExchange(explicitInjectId) : undefined
-    // Never let worker-chosen `explicitInjectId` pick a non-carrying (echo-only) exchange!
-    const carryingExchanges = explicitCarrier
-      ? carriesToken(explicitCarrier)
-        ? [explicitCarrier]
-        : []
-      : allCarriers
-    const primaryCarrier = carryingExchanges.length === 1 ? carryingExchanges[0]! : null
-    // Cite host-signed mint/wait only beside a signed carrier (an unsigned one fails the 1-node custody envelope).
-    const signedCarrier = Boolean(primaryCarrier?.hostSignature)
-    const citeOob = (id: string | null): boolean =>
-      Boolean(id && (!signedCarrier || factLog.getExchange(id)?.hostSignature))
-    const exchangeIds = sortByHostOrder([
-      ...(citeOob(mintId) ? [mintId!] : []),
-      ...carryingExchanges.map(ex => ex.exchangeId),
-      ...(citeOob(derivedWaitId) ? [derivedWaitId!] : []),
-    ])
-    if (exchangeIds.length === 0) continue
-
-    const armOverrides = new Map<string, ImpactStep['arm']>()
-    for (const ex of carryingExchanges) armOverrides.set(ex.exchangeId, 'probe')
-    if (citeOob(mintId) && !armOverrides.has(mintId!)) armOverrides.set(mintId!, 'setup')
-    if (citeOob(derivedWaitId) && !armOverrides.has(derivedWaitId!))
-      armOverrides.set(derivedWaitId!, 'control')
-    const baseTranscript = buildTranscript(armOverrides)
-    const rawVuln =
-      typeof recordField(claim, 'vulnClass') === 'string'
-        ? (recordField(claim, 'vulnClass') as string).trim().toLowerCase()
-        : ''
-    const msg = `${input.title} ${String(recordField(claim, 'message') ?? '')}`.toLowerCase()
-    const vulnClass =
-      rawVuln && isOobLabel(rawVuln)
-        ? rawVuln
-        : /\bxxe\b|xml external/.test(msg)
-          ? 'xxe'
-          : /\bssrf\b|server-side request/.test(msg)
-            ? 'ssrf'
-            : /webhook/.test(msg)
-              ? 'webhook_forgery'
-              : 'oob'
-    const injectedAtMs = primaryCarrier?.startedAt ?? oobEvent.injectedAtMs
-    const normalizedOobEvent: ReceiptOobEvent = {
-      ...oobEvent,
-      ...(oobEvent.targetOrigin ? {} : { targetOrigin: primaryCarrier?.origin || input.origin }),
-      ...(injectedAtMs !== undefined && oobEvent.injectedAtMs === undefined
-        ? { injectedAtMs }
+      exchangeIds: sortByHostOrder(roleIdList),
+      oobEventIds: [],
+      browserTraceIds: [],
+      claimedDelta:
+        `${title} — conserved-balance race over ${sortedBurstIds.length} burst + ${sortedSerialIds.length} serial control exchange(s).`.slice(
+          0,
+          1200,
+        ),
+      ...(balanceField || capField
+        ? {
+            conservedBalance: {
+              ...(balanceField ? { balanceField } : {}),
+              ...(capField ? { capField } : {}),
+            },
+          }
         : {}),
-    }
-    factLog.recordOobEvent(normalizedOobEvent)
-    return {
-      receipt: buildOobReceipt({
-        vulnClass,
-        origin: primaryCarrier?.origin || input.origin,
-        ...(primaryCarrier?.method ? { method: primaryCarrier.method.toUpperCase() } : {}),
-        ...(primaryCarrier?.pathAndQuery ? { pathAndQuery: primaryCarrier.pathAndQuery } : {}),
-        exchangeIds,
-        oobEventId: normalizedOobEvent.id,
-        claimedDelta:
-          `${input.title} — host-verified out-of-band callback (${normalizedOobEvent.id}) delivered after canary injection.`.slice(
-            0,
-            1200,
-          ),
-        ...(injectedAtMs !== undefined ? { injectedAtMs } : {}),
-      }),
-      transcript: { ...baseTranscript, oobEvents: [normalizedOobEvent] },
-      factLog,
-      armOverrides,
-    }
+    }),
+    transcript: factLog.toReceiptTranscript({ armOverrides, evidenceRoleOverrides }),
   }
-
-  return null
 }
 
 /** Convenience for the async promotion path: one durable event, one carrying exchange. */
@@ -5885,13 +5137,6 @@ export function buildOobReceipt(input: {
     ...(input.injectedAtMs !== undefined ? { injectedAtMs: input.injectedAtMs } : {}),
   })
 }
-
-/**
- * True when every 2xx probe step is a job/handle/ack stub (`isJobOrHandleStub`) and no later
- * non-stub GET/HEAD/OPTIONS readback exposes substantive terminal state.
- */
-const CROSS_TENANT_LABEL_RE =
-  /cross[_-]?tenant|tenant[_-]?(?:isolation|bleed|leak|export)|dual[_-]?tenant|(?:^|[_-])(?:idor|bola)(?:[_-]|$)/i
 
 /**
  * C1: the receipt's TARGET probe (mutating 2xx probe, else the 2xx probe on the target path, else the first
@@ -5988,48 +5233,11 @@ export function isUnverifiedTargetProbeStub(
     later,
     termHyd,
     hydrated,
-    CROSS_TENANT_LABEL_RE.test(receipt.vulnClass),
+    isCrossTenantClass(receipt.vulnClass),
     ownTenantOnly,
     hasBody,
     e => hasBody(e) && isRbStub(e),
   ).postMutRb
-}
-
-export function isPureJobOrHandleStubChain(steps: readonly ImpactStep[]): boolean {
-  const okProbes: Array<{ step: ImpactStep; idx: number }> = []
-  for (let i = 0; i < steps.length; i += 1) {
-    const s = steps[i]!
-    if (s.arm === 'probe' && is2xxStatus(s.status)) okProbes.push({ step: s, idx: i })
-  }
-  if (okProbes.length === 0) return false
-  const allProbesStub = okProbes.every(
-    ({ step }) =>
-      isJobOrHandleStub(
-        step.json,
-        step.body,
-        step.status,
-        step.method,
-        step.route ?? step.pathAndQuery,
-      ) || isCapabilityMintReadback(step, steps),
-  )
-  if (!allProbesStub) return false
-  const firstProbeIdx = okProbes[0]!.idx
-  const hasNonStubReadbackAfter = steps.some(
-    (step, idx) =>
-      idx > firstProbeIdx &&
-      step.arm !== 'cleanup' &&
-      is2xxStatus(step.status) &&
-      /^(?:GET|HEAD|OPTIONS)$/i.test(step.method ?? '') &&
-      !isJobOrHandleStub(
-        step.json,
-        step.body,
-        step.status,
-        step.method,
-        step.route ?? step.pathAndQuery,
-      ) &&
-      !isCapabilityMintReadback(step, steps),
-  )
-  return !hasNonStubReadbackAfter
 }
 
 export type ProofReceiptMode = 'off' | 'shadow' | 'strict'
@@ -6062,95 +5270,6 @@ export function proofReceiptMode(
     }
   }
   return requested
-}
-
-/**
- * H-5: Strict provenance, scope, Tier-0, denylist, and allowlist gate for `recipe` envelopes.
- */
-export function validateReplayRecipeEnvelope(input: {
-  specKind: string
-  specOrigin: string
-  recipeId: string
-  recipeArgs: Record<string, unknown>
-  recipeOrigin: string
-  envelopeTrust?: 'host_persisted' | 'untrusted'
-  tier: number
-  canRead: (origin: string) => boolean
-  hasDestructive: (serialized: string) => boolean
-  hasStoredMatch?: () => boolean
-}): { ok: true } | { ok: false; reason: string } {
-  if (input.envelopeTrust === 'untrusted') {
-    return {
-      ok: false,
-      reason: 'Untrusted model-supplied recipe envelope rejected by verification kernel.',
-    }
-  }
-  if (input.specKind === 'static_ast_proof') {
-    return {
-      ok: false,
-      reason: 'static_ast_proof cannot carry or execute a live floor recipe envelope.',
-    }
-  }
-  if (input.tier === 0) {
-    return { ok: false, reason: 'Live recipe execution is disabled in Tier 0.' }
-  }
-  if (!isKernelRecipeAllowedForSpecKind(input.specKind, input.recipeId)) {
-    return {
-      ok: false,
-      reason: `Recipe "${input.recipeId}" is not allowlisted for spec kind "${input.specKind}".`,
-    }
-  }
-  if (input.hasDestructive(JSON.stringify({ recipeId: input.recipeId, args: input.recipeArgs }))) {
-    return { ok: false, reason: 'Recipe envelope rejected by destructive-payload denylist.' }
-  }
-  const specOriginNorm = normalizeOrigin(input.specOrigin)
-  const origins = new Set<string>()
-  if (input.recipeOrigin) origins.add(input.recipeOrigin)
-  for (const key of ['origin', 'targetOrigin'] as const) {
-    const val = input.recipeArgs[key]
-    if (typeof val === 'string' && val.trim()) origins.add(val.trim())
-  }
-  if (Array.isArray(input.recipeArgs.steps)) {
-    for (const s of input.recipeArgs.steps) {
-      if (s && typeof s === 'object' && typeof (s as { origin?: unknown }).origin === 'string') {
-        const o = (s as { origin: string }).origin.trim()
-        if (o) origins.add(o)
-      }
-    }
-  }
-  for (const origin of origins) {
-    if (!input.canRead(origin))
-      return { ok: false, reason: `Recipe envelope origin ${origin} is not in approved scope.` }
-    if (specOriginNorm && normalizeOrigin(origin) !== specOriginNorm) {
-      return {
-        ok: false,
-        reason: `Recipe envelope origin (${origin}) does not match spec origin (${input.specOrigin}).`,
-      }
-    }
-  }
-  if (input.recipeId === 'boolean_or_timing') {
-    const ctlPath =
-      typeof input.recipeArgs.controlPathAndQuery === 'string'
-        ? input.recipeArgs.controlPathAndQuery
-        : null
-    const prbPath =
-      typeof input.recipeArgs.probePathAndQuery === 'string'
-        ? input.recipeArgs.probePathAndQuery
-        : null
-    if (ctlPath && prbPath && normalizePath(ctlPath) !== normalizePath(prbPath)) {
-      return {
-        ok: false,
-        reason: `boolean_or_timing recipe control route (${normalizePath(ctlPath)}) does not match probe route (${normalizePath(prbPath)}).`,
-      }
-    }
-  }
-  if (input.hasStoredMatch && input.envelopeTrust !== 'host_persisted' && !input.hasStoredMatch()) {
-    return {
-      ok: false,
-      reason: 'Recipe envelope has no matching host-persisted floor record in run storage.',
-    }
-  }
-  return { ok: true }
 }
 
 export function validateReplayAgentScriptEnvelope(input: {

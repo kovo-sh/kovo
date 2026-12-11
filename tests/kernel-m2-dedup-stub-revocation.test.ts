@@ -18,7 +18,7 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { isPureJobOrHandleStubChain, verifyReceipt, type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { isUnverifiedTargetProbeStub, verifyReceipt, type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import {
   evaluateTemporalRevocation,
   isCapabilityMintReadback,
@@ -190,6 +190,10 @@ function proofReceiptMint(readbackJson: unknown) {
   return { receipt, entries }
 }
 
+/** Production `isUnverifiedTargetProbeStub` input: only the receipt-cited exchanges. */
+const citedOf = (m: { receipt: ProofReceipt; entries: ReceiptTranscriptEntry[] }): ReceiptTranscriptEntry[] =>
+  m.entries.filter(x => m.receipt.exchangeIds.includes(x.exchangeId))
+
 test('M2-2g: proof-receipt path — grant mint + listing readback of the same record is rejected with terminal_impact_unproven', () => {
   for (const vulnClass of ['bola', 'bfla', 'broken_access_control']) {
     const { receipt, entries } = proofReceiptMint({ items: [GRANT_RECORD] })
@@ -197,14 +201,14 @@ test('M2-2g: proof-receipt path — grant mint + listing readback of the same re
     assert.equal(res.confirmed, false, `${vulnClass}: ${res.reason}`)
     assert.equal(res.reason.startsWith('terminal_impact_unproven'), true, `${vulnClass}: ${res.reason}`)
   }
-  const steps = proofReceiptMint({ items: [GRANT_RECORD] }).entries.map(x => x.step)
-  assert.equal(isPureJobOrHandleStubChain(steps), true, 'grant mint + own-record readback is a pure stub chain')
+  const mint = proofReceiptMint({ items: [GRANT_RECORD] })
+  assert.equal(isUnverifiedTargetProbeStub(mint.receipt, citedOf(mint)), true, 'grant mint + own-record readback stays an unverified stub')
 })
 
 test('M2-2h: proof-receipt path — a readback disclosing substantive new data is not treated as a stub chain', () => {
   const rich = { items: [{ ...GRANT_RECORD, members: [{ email: 'lead@tenant-b.example', displayName: 'Finance Lead' }] }] }
-  const { entries } = proofReceiptMint(rich)
-  assert.equal(isPureJobOrHandleStubChain(entries.map(x => x.step)), false)
+  const mint = proofReceiptMint(rich)
+  assert.equal(isUnverifiedTargetProbeStub(mint.receipt, citedOf(mint)), false)
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -308,7 +312,7 @@ test('M2-4a: wrapped/paginated grant readback bypass fails closed; victim user/p
   }
   // Proof-receipt path rejects the same wrapped readback
   const prWrapped = proofReceiptMint(wrappedReadback)
-  assert.equal(isPureJobOrHandleStubChain(prWrapped.entries.map(x => x.step)), true)
+  assert.equal(isUnverifiedTargetProbeStub(prWrapped.receipt, citedOf(prWrapped)), true)
   assert.equal(verifyReceipt(prWrapped.receipt, { entries: prWrapped.entries }).confirmed, false)
 
   // Deeply nested mints and bare handle + scopes mints stay caught
@@ -460,12 +464,13 @@ test('M3-1e: proof-receipt path — wrapped automation grant mint + readback is 
       e('create', { arm: 'probe', method: 'POST', status: 201, pathAndQuery: AUTO_PATH, actor: memberA, json: { automation: AUTOMATION } }, 2000),
       e('poll', { arm: 'control', method: 'GET', status: 200, pathAndQuery: AUTO_PATH, actor: ownerB, json: readback }, 3000),
     ]
-    assert.equal(isPureJobOrHandleStubChain(entries.map(x => x.step)), true, 'wrapped grant mint + own readback is a pure stub chain')
     for (const vulnClass of ['bfla', 'broken_access_control', 'privilege_escalation']) {
       const receipt: ProofReceipt = {
         vulnClass, target: { origin: ORIGIN, method: 'POST', pathAndQuery: AUTO_PATH }, exchangeIds: ['pre_rb', 'create', 'poll'],
         oobEventIds: [], browserTraceIds: [], claimedDelta: 'Created an org:admin automation inside tenant-b', resourceTenant: 'tenant-b',
       }
+      const cited = entries.filter(x => receipt.exchangeIds.includes(x.exchangeId))
+      assert.equal(isUnverifiedTargetProbeStub(receipt, cited), true, `${vulnClass}: wrapped grant mint + own readback stays an unverified stub`)
       const res = verifyReceipt(receipt, { entries })
       assert.equal(res.confirmed, false, `${vulnClass}: ${res.reason}`)
       assert.equal(res.reason.startsWith('terminal_impact_unproven'), true, `${vulnClass}: ${res.reason}`)

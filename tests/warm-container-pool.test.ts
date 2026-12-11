@@ -35,7 +35,7 @@ import {
   VERIFY_RPC_CONTEXT_NAME,
   VERIFY_RPC_SOCKET_NAME,
   VERIFY_RPC_TOKEN_NAME,
-} from '../src/server/verify-claims.ts'
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 import { withEnv } from './helpers/with-env.ts'

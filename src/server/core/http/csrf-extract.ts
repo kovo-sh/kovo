@@ -3,6 +3,7 @@
  * carriers, and HTML / JSON body sources. Pure (no I/O); the broker jar owns storage and token decoding.
  */
 import { CSRF_HTML_SCAN_BUDGETS } from '../budgets/run-safety-budgets-transport.ts'
+import { ANTI_FORGERY_HEADER_NAMES } from './credential-headers.ts'
 
 /** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
 export interface CsrfFormFieldToken {
@@ -26,12 +27,7 @@ export interface CsrfBodyToken {
 export const csrfCookieNameRegex = /^(?:xsrf-token|csrf[_-]?token|_csrf|csrf)$/i
 
 /** Response headers carrying a CSRF token (double-submit / XSRF variants), lowercased wire names. */
-export const CSRF_RESPONSE_HEADER_NAMES: readonly string[] = [
-  'x-csrf-token',
-  'x-xsrf-token',
-  'csrf-token',
-  'x-csrftoken',
-]
+export const CSRF_RESPONSE_HEADER_NAMES: readonly string[] = ANTI_FORGERY_HEADER_NAMES
 
 const csrfInputNameRegex =
   /^(?:_csrf|csrf[_-]?token|csrfmiddlewaretoken|__RequestVerificationToken|authenticity_token|_token)$/i
@@ -68,21 +64,34 @@ function firstCsrfMeta(
   return null
 }
 
-/** First hidden `<input>` anti-forgery form field in the scanned HTML window. */
+/**
+ * The hidden `<input>` anti-forgery form field in the scanned HTML window: an exact canonical CSRF field name wins over
+ * any earlier stem-matched hidden input (`*_token`), so an unrelated hidden token never shadows the real field.
+ */
 function firstHiddenCsrfField(
   html: string,
   extractHtmlAttr: (tag: string, attrName: string) => string | null,
 ): CsrfFormFieldToken | null {
+  let stemFallback: CsrfFormFieldToken | null = null
   for (const tag of html.match(CSRF_INPUT_TAG_RE) ?? []) {
     const name = extractHtmlAttr(tag, 'name')
-    const type = extractHtmlAttr(tag, 'type')?.toLowerCase()
     if (!name) continue
-    if (!csrfInputNameRegex.test(name) && !(type === 'hidden' && /csrf|xsrf|token/i.test(name)))
-      continue
+    const canonical = csrfInputNameRegex.test(name)
+    if (!canonical && (stemFallback || !isHiddenCsrfStem(tag, name, extractHtmlAttr))) continue
     const value = extractHtmlAttr(tag, 'value')
-    if (value) return { value, detectedName: name }
+    if (!value) continue
+    if (canonical) return { value, detectedName: name }
+    stemFallback = { value, detectedName: name }
   }
-  return null
+  return stemFallback
+}
+
+function isHiddenCsrfStem(
+  tag: string,
+  name: string,
+  extractHtmlAttr: (tag: string, attrName: string) => string | null,
+): boolean {
+  return extractHtmlAttr(tag, 'type')?.toLowerCase() === 'hidden' && /csrf|xsrf|token/i.test(name)
 }
 
 /**

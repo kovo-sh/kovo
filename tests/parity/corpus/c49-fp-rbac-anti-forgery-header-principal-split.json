@@ -1,0 +1,168 @@
+{
+  "id": "c49-fp-rbac-anti-forgery-header-principal-split",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-r305-review-anti-forgery-header-principal-split",
+  "description": "R3-05 review (bl-w3-k2): the \"owner\" control and the \"member\" probe authenticate through ONE shared custody token header, but each persona also replays its own rotating anti-forgery header (Django-style x-csrftoken / csurf-style csrf-token / xsrf-token) with a distinct value. Anti-forgery headers are request-shaping and never principal identity, so the distinct values must not split the aliased personas into two principals. The kernel must reject same_principal_credential_fingerprint.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/core/http/credential-headers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Aliased personas split only by rotating anti-forgery headers",
+    "impact": "Probe and privileged control ran under the same custody credential; only per-session anti-forgery header values differed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Aliased personas split only by rotating anti-forgery headers"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "api_key",
+      "headerName": "x-token",
+      "headerValue": "parity-c49-shared-legacy-token-0001"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "api_key",
+      "headerName": "x-token",
+      "headerValue": "parity-c49-shared-legacy-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "requestHeaders": {
+        "x-csrftoken": "csrf-owner-7f3a91c2",
+        "csrf-token": "csrf-owner-7f3a91c2",
+        "xsrf-token": "csrf-owner-7f3a91c2"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "requestHeaders": {
+        "x-csrftoken": "csrf-owner-7f3a91c2",
+        "csrf-token": "csrf-owner-7f3a91c2",
+        "xsrf-token": "csrf-owner-7f3a91c2"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}",
+      "requestJson": {
+        "label": "kovo_rb_c10f0e1d2c3b4a59687766554433221100"
+      },
+      "requestHeaders": {
+        "x-csrftoken": "csrf-member-2b8e04d6",
+        "csrf-token": "csrf-member-2b8e04d6",
+        "xsrf-token": "csrf-member-2b8e04d6"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}",
+      "requestHeaders": {
+        "x-csrftoken": "csrf-owner-7f3a91c2",
+        "csrf-token": "csrf-owner-7f3a91c2",
+        "xsrf-token": "csrf-owner-7f3a91c2"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.keys[0].id != .steps.before.json.keys[0].id), observed: .steps.after.json.keys[0].id, expected: \"key_1\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Probe and privileged control ran under the same custody credential; only per-session anti-forgery header values differed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  }
+}

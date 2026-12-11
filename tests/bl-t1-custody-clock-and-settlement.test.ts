@@ -13,6 +13,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSignedUrlHandlerRepo,
+  SIGNED_URL_HANDLER_REF,
+} from './helpers/signed-url-handler-repo.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
@@ -82,17 +86,15 @@ describe('signed_url_upload_policy: host clock custody (forged args.nowMs is nev
       const url = urls[new URL(req.url ?? '/', 'http://localhost').pathname]
       return url ? sendJson(res, 200, { uploadUrl: url }) : sendJson(res, 404, {})
     })
+    const repo = createSignedUrlHandlerRepo('uploads-bucket')
+    disposers.push(repo.dispose)
     const rt = await createSeamScanRuntime({
       target: origin,
+      repoDir: repo.repoDir,
       personas: { member: { tenant: 't1', role: 'member', headers: { authorization: token } } },
     })
     disposers.push(() => rt.dispose())
-    const handler = {
-      handlerFile: 'src/routes/uploads.ts',
-      handlerSymbol: 'createUploadUrl',
-      missingSizeBoundInSource: true,
-      allowedBuckets: ['uploads-bucket'],
-    }
+    const handler = SIGNED_URL_HANDLER_REF
     const prove = (path: string, nowMs: number) =>
       rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',

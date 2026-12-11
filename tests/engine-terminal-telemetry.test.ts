@@ -227,7 +227,6 @@ describe('coordinator host summary survives every exit', () => {
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: null,
       telemetry: {
         recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),

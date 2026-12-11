@@ -17,7 +17,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
  *       with zero wire sends.
  *  4. `resolveRunSafetyBudgets(...)` exposes finite positive workload-scaled values and hard
  *     OOM ceilings for `maxRedactedSecretsPerRun`, WS-10 origin quarantine thresholds,
- *     WS-11 `search_repo` deadline/byte budgets, and WS-14 OOB callback quotas.
+ *     and WS-14 OOB callback quotas.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -381,10 +381,6 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
   assert.ok(defaults.originQuarantineMin401Count >= 3)
   assert.ok(defaults.originQuarantineMinDistinctPaths >= 2)
   assert.ok(defaults.originQuarantineWindowMs >= 60_000)
-
-  // WS-11 (R4-H-15): host search_repo deadline & byte budget
-  assert.ok(defaults.searchRepoDeadlineMs > 0 && defaults.searchRepoDeadlineMs <= RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoDeadlineMs)
-  assert.ok(defaults.searchRepoMaxBytes > 0 && defaults.searchRepoMaxBytes <= RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoMaxBytes)
 
   // WS-14 (R4-H-20): OOB callback quotas
   assert.ok(defaults.oobMaxCallbacksPerToken > 0)

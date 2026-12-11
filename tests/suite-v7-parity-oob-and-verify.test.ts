@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  buildAgentScriptReceipt,
   defaultHostMintedOracle,
   type ImpactStep,
   receiptRuleFor,
@@ -12,6 +11,7 @@ import {
   type ScriptProofExchange,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
 
 describe('v7-cut3b-parity', () => {

@@ -9,18 +9,23 @@
  * Sources (all optional; on-disk shapes are documented in `scripts/lib/kovo-milestones-sources.mts`):
  *   <guardian-repo> / <foundry>  `git rev-parse --short origin/main`
  *   <foundry>/benchmarks/results/kovo-bench-ledger.jsonl    latest `kovo-bench-ledger/v1` row per suite/app/split/variant
- *   <foundry>/benchmarks/feasibility/feasibility-ledger.json Gate 0.2 `proofGt` / `overlays` / app-gate verdicts per SHA
- *   <foundry>/benchmarks/feasibility/**, <wave-dir>/*.json  Layer-2 `kovo-proof-gt-micro-scorecard-v1` scorecards
- *   <wave-dir>/{w<N>,wave<N>}-*.json                         `kovo-arena-cluster-scorecard/v1` OSS race scorecards
+ *   <foundry>/benchmarks/{feasibility/**,results/*}/*.json   Gate 0.2 reports: SHA-keyed `proofGt` / `overlays` /
+ *       app-gate ledgers (any filename), Layer-2 `kovo-proof-gt-micro-scorecard-v1` scorecards, `{ cohort, cases }`
+ *       reports; cohort = `cohort` field > case `split` > cohort token in the path (`dev-*.json`, `track_c/…`)
+ *   <wave-dir>/*.json                                        Layer-2 micro scorecards
+ *   <wave-dir>|<foundry>|<race-root>/{w<N>,wave<N>,*-clean}-*[.json|/scorecard.json]
+ *                                                            `kovo-arena-cluster-scorecard/v1` OSS race scorecards
+ *       (newest valid clean-twin run per app supersedes older waves' twin FP)
  *   <state-dir>/worker-registry.json                        running + recently finished streams
  *   <state-dir>/next-council-ledger.json                    last sweep stamp, clean-twin FP, active councils
  *   <state-dir>/milestones-state.json                       optional overrides:
  *       { "milestones": { "M3": { "title"?, "status"?, "note"? } } }
  *
  *   node scripts/kovo-milestones-live.mts [--out <path>] [--once | --watch [intervalSec]] [--json]
- *     [--guardian-repo <dir>] [--foundry <dir>] [--wave-dir <dir>] [--state-dir <dir>]
+ *     [--guardian-repo <dir>] [--foundry <dir>] [--wave-dir <dir>] [--state-dir <dir>] [--race-root <dir>]...
  * Defaults: --out ~/runs/kovo-milestones.md, --guardian-repo ~/guardian, --foundry ~/foundry, --wave-dir ~/wave3,
- *   --state-dir ${KOVO_STATE_DIR:-~/.config/kovo}, --watch interval 15s.
+ *   --state-dir ${KOVO_STATE_DIR:-~/.config/kovo}, --race-root $TMPDIR (repeatable; the first use replaces the
+ *   default), --watch interval 15s.
  * Exit: 0 ok | 1 bad arguments.
  */
 import { execFileSync } from 'node:child_process'
@@ -32,7 +37,7 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -59,6 +64,8 @@ export interface SourcePaths {
   foundryRoot: string
   waveDir: string
   stateDir: string
+  /** Extra race-scorecard roots scanned after `waveDir` and `foundryRoot` (clean-twin runs land in `$TMPDIR`). */
+  raceRoots: string[]
 }
 
 export interface WorkerEntry {
@@ -138,6 +145,7 @@ export function defaultPaths(): SourcePaths {
     foundryRoot: join(home, 'foundry'),
     waveDir: join(home, 'wave3'),
     stateDir: resolveKovoStateDir(),
+    raceRoots: [tmpdir()],
   }
 }
 
@@ -306,21 +314,33 @@ function unseenOss(
   }
 }
 
-function classCoverage(classes: ClassCoverage[], fpP0: number): Omit<MilestoneRow, 'id' | 'note'> {
+/** Live oracle classes confirmed by OSS vuln cells whose clean twin shows no FP (an FP-tainted app proves nothing). */
+function liveOssClasses(races: RaceCell[]): string[] {
+  return [...new Set(races.filter(r => (r.twinFp ?? 0) === 0).flatMap(r => r.classes))].sort(cmp)
+}
+
+function classCoverage(
+  classes: ClassCoverage[],
+  races: RaceCell[],
+  fpP0: number,
+): Omit<MilestoneRow, 'id' | 'note'> {
   const proven = classes.filter(c => c.provable > 0)
+  const live = liveOssClasses(races)
   return {
     title: 'Stage 3 Full Oracle-Class Coverage',
     track: 'coverage',
     status:
-      classes.length === 0
+      classes.length === 0 && live.length === 0
         ? 'pending'
         : fpP0 > 0
           ? 'alarm'
-          : proven.length === classes.length
+          : classes.length > 0 && proven.length === classes.length
             ? 'done'
             : 'active',
     evidence:
-      `${proven.length}/${classes.length} vuln classes with >= 1 PROVABLE_0FP` +
+      `live OSS ${live.length} oracle classes confirmed across ${races.length} raced apps` +
+      (live.length > 0 ? ` (${live.join(', ')})` : '') +
+      ` · Gate 0.2 ${proven.length}/${classes.length} vuln classes with >= 1 PROVABLE_0FP` +
       (proven.length > 0 ? ` (${proven.map(c => c.vulnClass).join(', ')})` : ''),
   }
 }
@@ -351,7 +371,7 @@ export function deriveMilestones(
     ),
     gate('overlays', LADDER.overlays, `Stage 1 Multi-Vuln Overlays (${LADDER.overlays})`),
     unseenOss(s.bench, cohort('track_c')),
-    classCoverage(s.classes, s.fpAlarm.fpP0),
+    classCoverage(s.classes, s.races, s.fpAlarm.fpP0),
   ].map((r, i) => ({ ...r, id: `M${i}`, note: '' }))
   return rows.map(r => {
     const o = overrides[r.id]
@@ -372,11 +392,14 @@ export function collectSnapshot(paths: SourcePaths): Snapshot {
     warnings,
   )
   const gate02 = readGate02(
-    join(paths.foundryRoot, 'benchmarks', 'feasibility'),
-    paths.waveDir,
+    {
+      feasibilityDir: join(paths.foundryRoot, 'benchmarks', 'feasibility'),
+      resultsDir: join(paths.foundryRoot, 'benchmarks', 'results'),
+      waveDir: paths.waveDir,
+    },
     warnings,
   )
-  const races = readRaceScorecards(paths.waveDir, warnings)
+  const races = readRaceScorecards([paths.waveDir, paths.foundryRoot, ...paths.raceRoots], warnings)
   const workers = readWorkers(join(paths.stateDir, 'worker-registry.json'), warnings)
   const council = readCouncil(join(paths.stateDir, 'next-council-ledger.json'), warnings)
   const fpP0 = gate02.cohorts.reduce((a, c) => a + c.fpP0, 0)
@@ -579,6 +602,7 @@ export function parseCli(argv: readonly string[]): CliOptions {
     if (v === undefined || v.startsWith('--')) throw new Error(`${flag} needs a value`)
     return v
   }
+  let raceRootSet = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--once') opts.watchSec = null
@@ -598,7 +622,11 @@ export function parseCli(argv: readonly string[]): CliOptions {
     else if (a === '--foundry') paths.foundryRoot = resolve(value(i++, a))
     else if (a === '--wave-dir') paths.waveDir = resolve(value(i++, a))
     else if (a === '--state-dir') paths.stateDir = resolve(value(i++, a))
-    else throw new Error(`unknown argument: ${a}`)
+    else if (a === '--race-root') {
+      if (!raceRootSet) paths.raceRoots = []
+      raceRootSet = true
+      paths.raceRoots.push(resolve(value(i++, a)))
+    } else throw new Error(`unknown argument: ${a}`)
   }
   return opts
 }

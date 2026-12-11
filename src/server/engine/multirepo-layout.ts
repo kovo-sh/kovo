@@ -7,7 +7,8 @@
  */
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
+import { resolveWhiteBoxRepoRoot } from '../core/fs/white-box-repo-root.ts'
+import { projectReposDir } from '../remediation/github-connector.ts'
 import type { Store } from '../store.ts'
 
 export interface RepoRoot {
@@ -103,13 +104,6 @@ export function repoForRelPath(layout: RepoLayout | undefined, relPath: string):
 /** Resolve the run's white-box repo root: the single mounted repo directly, else the multi-repo `<owner>/<repo>` parent. */
 export function resolveV9RepoDir(storage: Store, projectId: string): string | null {
   try {
-    const dir = projectReposDir(storage.directory, projectId)
-    const mounted = listMountedRepos(dir)
-    if (mounted.length === 0) return null
-    if (mounted.length === 1) {
-      const rel = mounted[0]!.startsWith('/repos/') ? mounted[0]!.slice('/repos/'.length) : mounted[0]!
-      return join(dir, rel)
-    }
-    return dir
+    return resolveWhiteBoxRepoRoot(projectReposDir(storage.directory, projectId))
   } catch { return null }
 }

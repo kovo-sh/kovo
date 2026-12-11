@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import {
-  buildAgentScriptReceipt,
   buildProofReceipt,
   receiptRuleFor,
   verifyReceipt,
@@ -20,6 +19,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaimContext } from '../src/server/verify-claims.ts'
 
