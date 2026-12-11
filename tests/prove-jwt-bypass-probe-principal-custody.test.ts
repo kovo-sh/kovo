@@ -19,7 +19,6 @@ const VALID_TOKEN = 'issued-token-1f2e3d4c5b6a7980'
 const FORGED_TOKEN = 'forged-token-0a9b8c7d6e5f4321'
 
 let origin = ''
-let server: ReturnType<typeof createServer> | null = null
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>> | null = null
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -43,9 +42,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   return sendJson(res, 401, { error: 'invalid_token' })
 }
 
+const server = createServer(handle)
+
 before(async () => {
-  server = createServer(handle)
-  await new Promise<void>(r => server!.listen(0, '127.0.0.1', r))
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   rt = await createSeamScanRuntime({
     target: origin,
@@ -55,7 +55,8 @@ before(async () => {
 
 after(async () => {
   await rt?.dispose()
-  await new Promise<void>(r => server?.close(() => r()))
+  server.closeAllConnections()
+  await new Promise<void>(r => server.close(() => r()))
 })
 
 const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOutcome> =>

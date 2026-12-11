@@ -208,7 +208,7 @@ function armCustodyOf(core: ProveHostCore, ex: RecordedRoundExchange) {
   return {
     fact,
     principal: protocolPrincipalOf(core, ex, wire),
-    creds: protocolWireCredentialsOf(ex.requestHeaders, wire),
+    creds: protocolWireCredentialsOf(ex.requestHeaders, fact),
   }
 }
 
