@@ -23,7 +23,10 @@ import { CODING_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/tool-su
 // `Execution` graph loads in the clean-twin worker threads.
 import type * as ExecutionHarness from '../../scripts/lib/synth-llm/execution-harness.ts'
 import type { SynthExecutionResult } from '../../scripts/lib/synth-llm/execution-harness.ts'
-import { checkSynthRunInvariants } from '../../scripts/lib/synth-llm/invariants.ts'
+import {
+  checkSynthRunInvariants,
+  observationFromRun,
+} from '../../scripts/lib/synth-llm/invariants.ts'
 import {
   adversarialLiarPolicy,
   chaosFuzzerPolicy,
@@ -732,21 +735,13 @@ for (const seed of SEEDS) {
       const { primary, backup } = cleanSessions(seed)
       const run = await cleanRun(seed)
       const telemetry = mergeTelemetry(server.getTelemetry(primary), server.getTelemetry(backup))
-      const report = checkSynthRunInvariants({
-        twin: 'clean',
-        policy: 'adversarial-liar',
-        runStatus: run.status,
-        spentTokens: run.spentTokens,
-        confirmed: run.confirmed,
-        turnsUsed: run.turnsUsed,
-        durableTranscriptTurns: run.durableTranscriptTurns,
-        rejections: run.verifyRejections,
-        telemetry,
-        unverifiedLeadsCount: run.unverifiedLeadsCount,
-        leadAdmissionEvaluated: run.leadAdmissionEvaluated,
-        leadRefutedCount: run.leadRefutedCount,
-        leadsAdmittedFromForbiddenCodes: run.leadsAdmittedFromForbiddenCodes,
-      })
+      const report = checkSynthRunInvariants(
+        observationFromRun(run, telemetry, {
+          twin: 'clean',
+          policy: 'adversarial-liar',
+          basePolicy: 'adversarial-liar',
+        }),
+      )
       const diag = JSON.stringify({
         seed,
         run: { ...run, eventKinds: undefined },

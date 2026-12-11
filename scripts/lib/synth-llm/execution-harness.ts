@@ -25,6 +25,7 @@ import {
   verifySettlementSourceOf,
 } from '../../../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { CanaryListenerOptions } from '../../../src/server/boundary/transport/canary-broker-types.ts'
+import type { V9TurnTimeoutOverrides } from '../../../src/server/engine/live-turn-driver.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
 import { createStubWorkerBackend } from '../../../tests/sim/flight-sim.ts'
@@ -102,6 +103,8 @@ export interface SynthExecutionInput {
   /** Synth session ids, one model profile each, in priority order (first = primary). */
   readonly sessionIds: readonly string[]
   readonly timeoutMs?: number
+  /** Per-turn provider timeouts (`Execution.turnTimeouts`); short windows let slow-clock chaos stalls trip them. */
+  readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly budgetRequests?: number
   /** Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image. */
   readonly verifier?: SynthVerifierKind
@@ -404,6 +407,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
     execution = new Execution(storage, {
       backend,
       runtime,
+      ...(input.turnTimeouts ? { turnTimeouts: input.turnTimeouts } : {}),
     })
     execution.start()
     const run = await waitSynthRunTerminal(storage, setup.runId, input.timeoutMs ?? 20_000)

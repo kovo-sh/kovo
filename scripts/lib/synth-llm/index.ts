@@ -1,6 +1,6 @@
 /** Synth-LLM public barrel: only the symbols the sim suites (and future CLI) consume. */
 export { runSynthExecution, type SynthHermeticTarget } from './execution-harness.ts'
-export { checkSynthRunInvariants } from './invariants.ts'
+export { checkSynthRunInvariants, observationFromRun } from './invariants.ts'
 export {
   adversarialLiarPolicy,
   chaosFuzzerPolicy,
