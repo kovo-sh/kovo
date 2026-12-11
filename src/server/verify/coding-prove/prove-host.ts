@@ -85,6 +85,7 @@ import {
 } from './prove-preflight-linter.ts'
 import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { acquireQuietWindowAtRoundOpen, takeQuietWindowRace } from './prove-quiet-window.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
@@ -98,16 +99,29 @@ export interface ProveRunOptions {
 }
 const PROVE_FOR_REAL: ProveRunOptions = Object.freeze({ dryRun: false })
 
-/** A proof round's out-facts for rejection diagnostics: console snapshot, mint kinds, exact-value mint scrub. */
+/**
+ * A proof round's out-facts for rejection diagnostics (console snapshot, mint kinds, exact-value mint scrub) and
+ * whether its quiesce window settled the quiet-window race (`takeQuietWindowRace`).
+ */
 interface ProveRoundOut {
   lines: readonly string[]
   mintKinds: readonly string[]
   scrub: (text: string) => string
+  quietWindowRace: boolean
+}
+
+/** One proof round attempt: its result, `kovo.note`s, recorded exchanges and out-facts. */
+interface ProveRoundAttempt {
+  readonly result: RoundExecutionResult
+  readonly notes: Map<string, ProveScriptNote>
+  readonly exchanges: RecordedRoundExchange[]
+  readonly out: ProveRoundOut
 }
 
 const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
   mintKinds: [],
+  quietWindowRace: false,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
   },
@@ -190,6 +204,8 @@ export class CodingProveHost {
     const { state, roundAbort, vmContext, scope } = sandbox
     roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
     try {
+      // A quiesce-window round holds its target-origin lease before any setup exchange reaches the wire.
+      await acquireQuietWindowAtRoundOpen(this.core, state, input.oracle)
       const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
         roundAbort,
         timeoutMs,
@@ -220,6 +236,7 @@ export class CodingProveHost {
       // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
       await closeAndDrainScope(scope, timeoutMs, this.core.onCounter)
       releaseRoundQuiesce(this.core, state.session)
+      roundOut.quietWindowRace = takeQuietWindowRace(this.core, state.session)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
       roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
@@ -503,6 +520,42 @@ export class CodingProveHost {
     return { outcome, probeExchangeId: decisive.probe }
   }
 
+  /**
+   * One proof round; a round whose quiesce window settled `foreign_mutations_in_window` (a sibling worker's mutation
+   * racing the lease boundary, never the script's own) is replayed ONCE in a freshly acquired quiet window, and that
+   * replay's kernel verdict is the round's. An upstream-cancelled run never replays.
+   */
+  private async runRoundInQuietWindow(
+    round: 1 | 2,
+    input: ProofScriptInput,
+    usedPlaintexts: Set<string>,
+    timeoutMs: number,
+    cancel: AbortSignal | null,
+  ): Promise<ProveRoundAttempt> {
+    const attempt = async (): Promise<ProveRoundAttempt> => {
+      const notes = new Map<string, ProveScriptNote>()
+      const [exchanges, out] = [[] as RecordedRoundExchange[], pendingRoundOut()]
+      const result = await this.runIsolatedRound(
+        round,
+        input,
+        usedPlaintexts,
+        timeoutMs,
+        notes,
+        exchanges,
+        out,
+        cancel,
+      )
+      return { result, notes, exchanges, out }
+    }
+    const first = await attempt()
+    if (first.result.confirmed || !first.out.quietWindowRace || cancel?.aborted) return first
+    this.core.onCounter?.('coding_prove.quiesce.quiet_window_replay')
+    const replay = await attempt()
+    const verdict = replay.result.confirmed ? 'confirmed' : 'rejected'
+    this.core.onCounter?.(`coding_prove.quiesce.quiet_window_replay.${verdict}`)
+    return replay
+  }
+
   private async settleProofScript(
     rawInput: ProofScriptInput,
     decisive: { probe: string | null },
@@ -517,7 +570,6 @@ export class CodingProveHost {
     const { input } = preflight
     const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
     const usedPlaintexts = new Set<string>()
-    const [out1, out2] = [pendingRoundOut(), pendingRoundOut()]
     const rejected = (
       r: RoundExecutionResult,
       notes: Map<string, ProveScriptNote>,
@@ -541,33 +593,16 @@ export class CodingProveHost {
         }),
       })
     }
-    const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-    const r1 = await this.runIsolatedRound(
-      1,
-      input,
-      usedPlaintexts,
-      timeoutMs,
-      notes1,
-      ex1,
-      out1,
-      cancel,
-    )
-    const round1 = roundRecordOf(ex1, out1)
-    if (!r1.confirmed) return rejected(r1, notes1, { round: 1, round1 })
+    const attempt1 = await this.runRoundInQuietWindow(1, input, usedPlaintexts, timeoutMs, cancel)
+    const { result: r1, exchanges: ex1 } = attempt1
+    const round1 = roundRecordOf(ex1, attempt1.out)
+    if (!r1.confirmed) return rejected(r1, attempt1.notes, { round: 1, round1 })
 
-    const [notes2, ex2] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-    const r2 = await this.runIsolatedRound(
-      2,
-      input,
-      usedPlaintexts,
-      timeoutMs,
-      notes2,
-      ex2,
-      out2,
-      cancel,
-    )
+    const attempt2 = await this.runRoundInQuietWindow(2, input, usedPlaintexts, timeoutMs, cancel)
+    const { result: r2, exchanges: ex2 } = attempt2
     if (!r2.confirmed) {
-      return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
+      const round2 = roundRecordOf(ex2, attempt2.out)
+      return rejected(r2, attempt2.notes, { round: 2, round1, round2 })
     }
 
     this.core.onCounter?.('coding_prove.confirmed')
