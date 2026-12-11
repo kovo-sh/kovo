@@ -307,6 +307,7 @@
   "proof_receipt/impact:oracle_disagreement": [
     "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
+    "bl-w12-k2-self-authored-expression-pair-unstamped-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
     "c10-fp-tenancy-attacker-list-already-entitled-read",
     "c10-fp-tenancy-attacker-list-victim-id-only-read",
