@@ -1,23 +1,25 @@
 /**
  * kovo-milestones-live — `$0` Pino `<pino-live>` Markdown view of the interleaved milestone ladder (M0 -> M5):
- * north-star OSS recall, Gate 0.2 feasibility, Layer-2 mini-apps, and live workers.
+ * Gate 0.2 feasibility per cohort, OSS arena race scorecards, the kovo-bench ledger, and live workers.
  *
  * Read-only on every source; any missing source renders as `—` / `pending`, and unparseable sources are listed
  * under `## Source Warnings` (never silently dropped). Rendering is a pure function of the sources (no wall clock),
  * so `--out` is rewritten (temp file + rename) ONLY when the content changed and Pino bumps `rev` on real changes.
  *
- * Sources (all optional):
+ * Sources (all optional; on-disk shapes are documented in `scripts/lib/kovo-milestones-sources.mts`):
  *   <guardian-repo> / <foundry>  `git rev-parse --short origin/main`
- *   <foundry>/benchmarks/results/kovo-bench-ledger.jsonl   latest row per (suite, app, split)
- *   <foundry>/benchmarks/feasibility/**.json               latest Gate 0.2 PROVABLE_0FP / FP_P0 counts per cohort
- *   <state-dir>/worker-registry.json                       running + recently finished streams
- *   <state-dir>/next-council-ledger.json                   last sweep stamp, clean-twin FP, active councils
- *   <state-dir>/milestones-state.json                      optional overrides:
- *       { "miniApps": ["app-id"], "milestones": { "M3": { "title"?, "status"?, "note"? } } }
+ *   <foundry>/benchmarks/results/kovo-bench-ledger.jsonl    latest `kovo-bench-ledger/v1` row per suite/app/split/variant
+ *   <foundry>/benchmarks/feasibility/feasibility-ledger.json Gate 0.2 `proofGt` / `overlays` / app-gate verdicts per SHA
+ *   <foundry>/benchmarks/feasibility/**, <wave-dir>/*.json  Layer-2 `kovo-proof-gt-micro-scorecard-v1` scorecards
+ *   <wave-dir>/{w<N>,wave<N>}-*.json                         `kovo-arena-cluster-scorecard/v1` OSS race scorecards
+ *   <state-dir>/worker-registry.json                        running + recently finished streams
+ *   <state-dir>/next-council-ledger.json                    last sweep stamp, clean-twin FP, active councils
+ *   <state-dir>/milestones-state.json                       optional overrides:
+ *       { "milestones": { "M3": { "title"?, "status"?, "note"? } } }
  *
  *   node scripts/kovo-milestones-live.mts [--out <path>] [--once | --watch [intervalSec]] [--json]
- *     [--guardian-repo <dir>] [--foundry <dir>] [--state-dir <dir>]
- * Defaults: --out ~/runs/kovo-milestones.md, --guardian-repo ~/guardian, --foundry ~/foundry,
+ *     [--guardian-repo <dir>] [--foundry <dir>] [--wave-dir <dir>] [--state-dir <dir>]
+ * Defaults: --out ~/runs/kovo-milestones.md, --guardian-repo ~/guardian, --foundry ~/foundry, --wave-dir ~/wave3,
  *   --state-dir ${KOVO_STATE_DIR:-~/.config/kovo}, --watch interval 15s.
  * Exit: 0 ok | 1 bad arguments.
  */
@@ -25,50 +27,38 @@ import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import {
+  type BenchCell,
+  type ClassCoverage,
+  cmp,
+  type FeasibilityCohort,
+  type Json,
+  num,
+  obj,
+  type RaceCell,
+  readBenchLedger,
+  readGate02,
+  readJson,
+  readRaceScorecards,
+  str,
+} from './lib/kovo-milestones-sources.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
-type Json = Record<string, unknown>
 export type MilestoneStatus = 'done' | 'active' | 'pending' | 'alarm'
 
 export interface SourcePaths {
   guardianRepo: string
   foundryRoot: string
+  waveDir: string
   stateDir: string
-}
-
-export interface BenchCell {
-  suite: string
-  app: string
-  split: string
-  recordedAt: string | null
-  status: string | null
-  confirmed: number | null
-  targets: number | null
-  recall: number | null
-  fp: number | null
-  cwe: string[]
-  costUsd: number | null
-  durationMs: number | null
-  miniApp: boolean
-}
-
-export interface FeasibilityCohort {
-  cohort: string
-  provable: number
-  fpP0: number
-  total: number
-  generatedAt: string
-  source: string
 }
 
 export interface WorkerEntry {
@@ -95,11 +85,6 @@ export interface MilestoneOverride {
   note?: string
 }
 
-export interface MilestonesState {
-  miniApps: string[]
-  milestones: Record<string, MilestoneOverride>
-}
-
 export interface MilestoneRow {
   id: string
   title: string
@@ -109,50 +94,50 @@ export interface MilestoneRow {
   note: string
 }
 
+export interface FpAlarm {
+  cleanTwinFp: number | null
+  raceTwinFp: number
+  fpP0: number
+  benchFp: number
+  alarm: boolean
+}
+
 export interface Snapshot {
   guardianSha: string | null
   foundrySha: string | null
   bench: BenchCell[]
   feasibility: FeasibilityCohort[]
+  classes: ClassCoverage[]
+  races: RaceCell[]
   running: WorkerEntry[]
   recentFinished: WorkerEntry[]
   council: CouncilState
   milestones: MilestoneRow[]
-  fpAlarm: { cleanTwinFp: number | null; fpP0: number; benchFp: number; alarm: boolean }
+  fpAlarm: FpAlarm
   warnings: string[]
 }
 
 /** Display-only ceilings for the rendered view (keeps the Pino document well under 32 KB). */
 const RECENT_FINISHED_SHOWN = 8
 const TABLE_ROWS_SHOWN = 60
-const FEASIBILITY_SCAN_DEPTH = 3
 const MILESTONE_STATUSES: readonly MilestoneStatus[] = ['done', 'active', 'pending', 'alarm']
-/** Gate 0.2 cohorts, longest first so `frozen_heldout` / `track_c` win over shorter substrings. */
-const COHORTS = ['frozen_heldout', 'overlays', 'track_c', 'dev', 'oss'] as const
-
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
-const obj = (v: unknown): Json | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : null
-const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+/** The interleaved ladder's fixed targets (pair / app counts the operator committed to). */
+const LADDER = {
+  devPairs: 46,
+  heldoutPairs: 20,
+  canonicalApps: 8,
+  canonicalAppsToPass: 6,
+  overlays: 16,
+  unseenOssApps: 14,
+} as const
 
 export function defaultPaths(): SourcePaths {
   const home = homedir()
   return {
     guardianRepo: join(home, 'guardian'),
     foundryRoot: join(home, 'foundry'),
+    waveDir: join(home, 'wave3'),
     stateDir: resolveKovoStateDir(),
-  }
-}
-
-/** Reads a JSON file: missing -> `null` silently, unparseable -> `null` + a recorded warning. */
-function readJson(path: string, warnings: string[]): unknown {
-  if (!existsSync(path)) return null
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch (err) {
-    warnings.push(`${basename(path)}: unparseable JSON (${(err as Error).message.slice(0, 80)})`)
-    return null
   }
 }
 
@@ -171,145 +156,6 @@ function originMainSha(repo: string, warnings: string[]): string | null {
   }
 }
 
-function cweList(r: Json): string[] {
-  const raw = r.cwe ?? r.cwes
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : []
-  const byCwe = obj(r.confirmedByCwe)
-  const all = [
-    ...list.filter((c): c is string => typeof c === 'string'),
-    ...Object.keys(byCwe ?? {}),
-  ]
-  return [...new Set(all)].sort(cmp)
-}
-
-export function normalizeBenchRow(r: Json, miniApps: ReadonlySet<string>): BenchCell | null {
-  const app = str(r.app) ?? str(r.target)
-  if (!app) return null
-  const decoy = num(r.decoyFalsePositives)
-  const unmatched = num(r.unmatchedFalsePositives)
-  const sumFp = decoy === null && unmatched === null ? null : (decoy ?? 0) + (unmatched ?? 0)
-  const durationSec = num(r.durationSec)
-  return {
-    suite: str(r.suite) ?? '',
-    app,
-    split: str(r.split) ?? str(r.cohort) ?? 'dev',
-    recordedAt: str(r.recordedAt) ?? str(r.ts) ?? str(r.finishedAt),
-    status: str(r.status) ?? str(r.cellState),
-    confirmed: num(r.confirmed),
-    targets: num(r.targets),
-    recall: num(r.recall),
-    fp: num(r.cleanTwinFp) ?? num(r.fp) ?? sumFp,
-    cwe: cweList(r),
-    costUsd: num(r.costUsd),
-    durationMs: num(r.durationMs) ?? (durationSec === null ? null : durationSec * 1000),
-    miniApp: miniApps.has(app) || r.layer === 2 || r.layer === 'L2' || r.kind === 'mini-app',
-  }
-}
-
-/** Latest row per (suite, app, split); later ledger lines win ties on `recordedAt`. */
-export function readBenchLedger(
-  path: string,
-  miniApps: ReadonlySet<string>,
-  warnings: string[],
-): BenchCell[] {
-  if (!existsSync(path)) return []
-  const latest = new Map<string, BenchCell>()
-  let bad = 0
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    if (!line.trim()) continue
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(line)
-    } catch {
-      bad++
-      continue
-    }
-    const row = obj(parsed)
-    const cell = row ? normalizeBenchRow(row, miniApps) : null
-    if (!cell) {
-      bad++
-      continue
-    }
-    const key = `${cell.suite}|${cell.app}|${cell.split}`
-    const prev = latest.get(key)
-    if (!prev || cmp(cell.recordedAt ?? '', prev.recordedAt ?? '') >= 0) latest.set(key, cell)
-  }
-  if (bad > 0) warnings.push(`kovo-bench-ledger.jsonl: ${bad} unparseable row(s) skipped`)
-  return [...latest.values()].sort(
-    (a, b) => cmp(a.app, b.app) || cmp(a.split, b.split) || cmp(a.suite, b.suite),
-  )
-}
-
-function cohortOf(declared: string | null, file: string): string | null {
-  const token = (declared ?? basename(file)).toLowerCase().replaceAll('-', '_')
-  return COHORTS.find(c => token.includes(c)) ?? declared
-}
-
-function countClasses(doc: Json): { provable: number; fpP0: number; total: number } | null {
-  const counts = obj(doc.counts) ?? obj(doc.summary) ?? obj(doc.classCounts)
-  if (counts && (num(counts.PROVABLE_0FP) !== null || num(counts.FP_P0) !== null)) {
-    const total = Object.values(counts).reduce<number>((a, v) => a + (num(v) ?? 0), 0)
-    return { provable: num(counts.PROVABLE_0FP) ?? 0, fpP0: num(counts.FP_P0) ?? 0, total }
-  }
-  const rows = [doc.apps, doc.rows, doc.results].find(Array.isArray)
-  if (!rows) return null
-  let provable = 0
-  let fpP0 = 0
-  for (const item of rows) {
-    const r = obj(item)
-    const cls = r
-      ? (str(r.classification) ?? str(r.class) ?? str(r.verdict) ?? str(r.status))
-      : null
-    if (cls === 'PROVABLE_0FP') provable++
-    else if (cls === 'FP_P0') fpP0++
-  }
-  return { provable, fpP0, total: rows.length }
-}
-
-function feasibilityFiles(dir: string, depth: number): string[] {
-  if (depth < 0 || !existsSync(dir)) return []
-  const out: string[] = []
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const abs = join(dir, ent.name)
-    if (ent.isDirectory()) out.push(...feasibilityFiles(abs, depth - 1))
-    else if (ent.isFile() && ent.name.endsWith('.json')) out.push(abs)
-  }
-  return out.sort(cmp)
-}
-
-/** Latest Gate 0.2 counts per cohort (`generatedAt` / `recordedAt`, falling back to file mtime). */
-export function readFeasibility(dir: string, warnings: string[]): FeasibilityCohort[] {
-  const latest = new Map<string, FeasibilityCohort>()
-  const consider = (doc: Json, declared: string | null, file: string, fallbackAt: string): void => {
-    const cohort = cohortOf(declared, file)
-    const counts = countClasses(doc)
-    if (!cohort || !counts) return
-    const generatedAt = str(doc.generatedAt) ?? str(doc.recordedAt) ?? fallbackAt
-    const prev = latest.get(cohort)
-    if (!prev || cmp(generatedAt, prev.generatedAt) >= 0)
-      latest.set(cohort, { cohort, ...counts, generatedAt, source: relative(dir, file) })
-  }
-  for (const file of feasibilityFiles(dir, FEASIBILITY_SCAN_DEPTH)) {
-    const doc = obj(readJson(file, warnings))
-    if (!doc) continue
-    const fallbackAt = statSync(file).mtime.toISOString()
-    const nested = obj(doc.cohorts)
-    if (nested) {
-      for (const [name, sub] of Object.entries(nested)) {
-        const subDoc = obj(sub)
-        if (subDoc) consider({ generatedAt: doc.generatedAt, ...subDoc }, name, file, fallbackAt)
-      }
-    } else consider(doc, str(doc.cohort) ?? str(doc.split) ?? str(doc.track), file, fallbackAt)
-  }
-  const order = (c: string): number => {
-    const i = (COHORTS as readonly string[]).indexOf(c)
-    return i < 0 ? COHORTS.length : i
-  }
-  return [...latest.values()].sort(
-    (a, b) => order(a.cohort) - order(b.cohort) || cmp(a.cohort, b.cohort),
-  )
-}
-
 export function readWorkers(
   path: string,
   warnings: string[],
@@ -319,13 +165,15 @@ export function readWorkers(
   for (const [id, raw] of Object.entries(workers ?? {})) {
     const w = obj(raw)
     if (!w) continue
+    const status = str(w.status) ?? 'unknown'
     all.push({
       stream: str(w.stream) ?? id,
-      status: str(w.status) ?? 'unknown',
+      status,
       model: str(w.model),
       title: str(w.title),
       startedAt: str(w.startedAt),
-      finishedAt: str(w.finishedAt),
+      // `exited (stale pid)` entries never get `finishedAt`; their last `updatedAt` is when they were seen.
+      finishedAt: str(w.finishedAt) ?? (status === 'running' ? null : str(w.updatedAt)),
       exitCode: num(w.exitCode),
     })
   }
@@ -357,11 +205,11 @@ export function readCouncil(path: string, warnings: string[]): CouncilState {
   }
 }
 
-export function readMilestonesState(path: string, warnings: string[]): MilestonesState {
+export function readMilestoneOverrides(
+  path: string,
+  warnings: string[],
+): Record<string, MilestoneOverride> {
   const doc = obj(readJson(path, warnings))
-  const miniApps = Array.isArray(doc?.miniApps)
-    ? doc.miniApps.filter((a): a is string => typeof a === 'string')
-    : []
   const milestones: Record<string, MilestoneOverride> = {}
   for (const [id, raw] of Object.entries(obj(doc?.milestones) ?? {})) {
     const m = obj(raw)
@@ -375,7 +223,7 @@ export function readMilestonesState(path: string, warnings: string[]): Milestone
       ...(str(m.note) ? { note: str(m.note) ?? '' } : {}),
     }
   }
-  return { miniApps, milestones }
+  return milestones
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -390,102 +238,123 @@ function combine(statuses: MilestoneStatus[]): MilestoneStatus {
   return 'active'
 }
 
-function recallStatus(cells: BenchCell[]): MilestoneStatus {
-  if (cells.length === 0) return 'pending'
-  if (cells.some(c => (c.fp ?? 0) > 0)) return 'alarm'
-  return cells.every(fullRecall) ? 'done' : 'active'
+/** A cohort is done when every case it ran is PROVABLE_0FP and it ran at least `target` cases. */
+function cohortStatus(c: FeasibilityCohort | undefined, target: number): MilestoneStatus {
+  if (!c) return 'pending'
+  if (c.fpP0 > 0) return 'alarm'
+  return c.provable >= target && c.provable === c.total ? 'done' : 'active'
 }
 
-function fullRecall(c: BenchCell): boolean {
-  if (c.recall !== null) return c.recall >= 1
-  return c.targets !== null && c.targets > 0 && (c.confirmed ?? 0) >= c.targets
+function cohortEvidence(
+  c: FeasibilityCohort | undefined,
+  name: string,
+  target: number | null,
+): string {
+  if (!c) return `${name} —`
+  const of = target === null ? `${c.total}` : `${target} (${c.total} run)`
+  return `${name} ${c.provable}/${of} PROVABLE_0FP, ${c.fpP0} FP_P0`
 }
 
-function feasibilityStatus(cohorts: FeasibilityCohort[]): MilestoneStatus {
-  if (cohorts.length === 0) return 'pending'
-  if (cohorts.some(c => c.fpP0 > 0)) return 'alarm'
-  return cohorts.every(c => c.total > 0 && c.provable === c.total) ? 'done' : 'active'
+function canonicalOss(
+  races: RaceCell[],
+  oss: FeasibilityCohort | undefined,
+): Omit<MilestoneRow, 'id' | 'note'> {
+  const twinFp = races.reduce((a, r) => a + (r.twinFp ?? 0), 0)
+  const passing = races.filter(r => r.status === 'ok' && (r.confirmed ?? 0) > 0).length
+  const status: MilestoneStatus =
+    races.length === 0 && !oss
+      ? 'pending'
+      : twinFp > 0 || (oss?.fpP0 ?? 0) > 0
+        ? 'alarm'
+        : passing >= LADDER.canonicalAppsToPass
+          ? 'done'
+          : 'active'
+  return {
+    title: `Canonical OSS (${LADDER.canonicalApps} apps, >= ${LADDER.canonicalAppsToPass}/${LADDER.canonicalApps} @ 0.0% FP)`,
+    track: 'OSS',
+    status,
+    evidence:
+      `${passing}/${LADDER.canonicalApps} apps confirmed · ${races.length} raced · ` +
+      `${races.filter(r => r.status !== 'ok').length} failed · twin FP ${twinFp} · ` +
+      cohortEvidence(oss, 'Gate 0.2 oss', null),
+  }
 }
 
-function recallEvidence(cells: BenchCell[]): string {
-  if (cells.length === 0) return 'no ledger rows'
-  const confirmed = cells.reduce((a, c) => a + (c.confirmed ?? 0), 0)
-  const targets = cells.reduce((a, c) => a + (c.targets ?? 0), 0)
-  return `${cells.filter(fullRecall).length}/${cells.length} apps full recall · ${confirmed}/${targets} confirmed`
+function unseenOss(
+  bench: BenchCell[],
+  trackC: FeasibilityCohort | undefined,
+): Omit<MilestoneRow, 'id' | 'note'> {
+  const heldOut = bench.filter(c => c.split !== 'dev')
+  const apps = [...new Set(heldOut.map(c => c.app))]
+  const fp = heldOut.some(c => (c.fp ?? 0) > 0 || (c.twinFp ?? 0) > 0)
+  const full = apps.filter(a => heldOut.filter(c => c.app === a).every(c => (c.recall ?? 0) >= 1))
+  const benchStatus: MilestoneStatus =
+    heldOut.length === 0
+      ? 'pending'
+      : fp
+        ? 'alarm'
+        : full.length >= LADDER.unseenOssApps && full.length === apps.length
+          ? 'done'
+          : 'active'
+  return {
+    title: `Stage 2 Unseen Held-Out OSS (${LADDER.unseenOssApps}+)`,
+    track: 'OSS',
+    status: trackC ? combine([benchStatus, cohortStatus(trackC, 1)]) : benchStatus,
+    evidence:
+      `${full.length}/${LADDER.unseenOssApps} held-out apps full recall (${apps.length} benched) · ` +
+      cohortEvidence(trackC, 'track_c', null),
+  }
 }
 
-function feasibilityEvidence(cohorts: FeasibilityCohort[], names: readonly string[]): string {
-  return names
-    .map(n => {
-      const c = cohorts.find(x => x.cohort === n)
-      return c ? `${n} ${c.provable}/${c.total} PROVABLE_0FP, ${c.fpP0} FP_P0` : `${n} —`
-    })
-    .join(' · ')
+function classCoverage(classes: ClassCoverage[], fpP0: number): Omit<MilestoneRow, 'id' | 'note'> {
+  const proven = classes.filter(c => c.provable > 0)
+  return {
+    title: 'Stage 3 Full Oracle-Class Coverage',
+    track: 'coverage',
+    status:
+      classes.length === 0
+        ? 'pending'
+        : fpP0 > 0
+          ? 'alarm'
+          : proven.length === classes.length
+            ? 'done'
+            : 'active',
+    evidence:
+      `${proven.length}/${classes.length} vuln classes with >= 1 PROVABLE_0FP` +
+      (proven.length > 0 ? ` (${proven.map(c => c.vulnClass).join(', ')})` : ''),
+  }
 }
 
 export function deriveMilestones(
-  bench: BenchCell[],
-  feasibility: FeasibilityCohort[],
-  fpAlarm: Snapshot['fpAlarm'],
-  state: MilestonesState,
+  s: Pick<Snapshot, 'bench' | 'feasibility' | 'classes' | 'races' | 'fpAlarm'>,
+  overrides: Record<string, MilestoneOverride>,
 ): MilestoneRow[] {
-  const oss = bench.filter(c => !c.miniApp)
-  const mini = bench.filter(c => c.miniApp)
-  const canonical = oss.filter(c => c.split === 'dev')
-  const heldOut = oss.filter(c => c.split !== 'dev')
-  const cohorts = (names: readonly string[]): FeasibilityCohort[] =>
-    feasibility.filter(c => names.includes(c.cohort))
-  const floorStatus: MilestoneStatus = fpAlarm.alarm
-    ? 'alarm'
-    : fpAlarm.cleanTwinFp === 0
-      ? 'done'
-      : 'pending'
-  const rows: MilestoneRow[] = [
-    {
-      id: 'M0',
-      title: '0-FP floor (clean twins + Gate 0.2)',
-      track: 'kernel',
-      status: floorStatus,
-      evidence: `cleanTwinFp ${fpAlarm.cleanTwinFp ?? '—'} · FP_P0 ${fpAlarm.fpP0} · bench FP ${fpAlarm.benchFp}`,
-    },
-    {
-      id: 'M1',
-      title: 'Layer-2 mini-apps graduate',
-      track: 'mini-apps',
-      status: recallStatus(mini),
-      evidence: recallEvidence(mini),
-    },
-    {
-      id: 'M2',
-      title: 'Gate 0.2 dev feasibility',
-      track: 'north star',
-      status: feasibilityStatus(cohorts(['dev'])),
-      evidence: feasibilityEvidence(feasibility, ['dev']),
-    },
-    {
-      id: 'M3',
-      title: 'Canonical OSS recall (dev split)',
-      track: 'north star',
-      status: recallStatus(canonical),
-      evidence: recallEvidence(canonical),
-    },
-    {
-      id: 'M4',
-      title: 'Frozen held-out recall',
-      track: 'north star',
-      status: combine([feasibilityStatus(cohorts(['frozen_heldout'])), recallStatus(heldOut)]),
-      evidence: `${feasibilityEvidence(feasibility, ['frozen_heldout'])} · ${recallEvidence(heldOut)}`,
-    },
-    {
-      id: 'M5',
-      title: 'Real-world OSS + overlays + Track C at 0 FP',
-      track: 'north star',
-      status: feasibilityStatus(cohorts(['oss', 'overlays', 'track_c'])),
-      evidence: feasibilityEvidence(feasibility, ['oss', 'overlays', 'track_c']),
-    },
-  ].map(r => ({ ...r, note: '' }))
+  const cohort = (name: string): FeasibilityCohort | undefined =>
+    s.feasibility.find(c => c.cohort === name)
+  const gate = (
+    name: string,
+    target: number,
+    title: string,
+  ): Omit<MilestoneRow, 'id' | 'note'> => ({
+    title,
+    track: 'Gate 0.2',
+    status: cohortStatus(cohort(name), target),
+    evidence: cohortEvidence(cohort(name), name, target),
+  })
+  const rows = [
+    gate('dev', LADDER.devPairs, `Layer-2 Mini-Apps dev (${LADDER.devPairs} pairs)`),
+    canonicalOss(s.races, cohort('oss')),
+    gate(
+      'frozen_heldout',
+      LADDER.heldoutPairs,
+      `Layer-2 frozen_heldout (${LADDER.heldoutPairs} pairs)`,
+    ),
+    gate('overlays', LADDER.overlays, `Stage 1 Multi-Vuln Overlays (${LADDER.overlays})`),
+    unseenOss(s.bench, cohort('track_c')),
+    classCoverage(s.classes, s.fpAlarm.fpP0),
+  ].map((r, i) => ({ ...r, id: `M${i}`, note: '' }))
   return rows.map(r => {
-    const o = state.milestones[r.id]
+    const o = overrides[r.id]
     if (!o) return r
     return { ...r, title: o.title ?? r.title, status: o.status ?? r.status, note: o.note ?? '' }
   })
@@ -497,34 +366,39 @@ export function deriveMilestones(
 
 export function collectSnapshot(paths: SourcePaths): Snapshot {
   const warnings: string[] = []
-  const state = readMilestonesState(join(paths.stateDir, 'milestones-state.json'), warnings)
-  const results = join(paths.foundryRoot, 'benchmarks', 'results', 'kovo-bench-ledger.jsonl')
-  const bench = readBenchLedger(results, new Set(state.miniApps), warnings)
-  const feasibility = readFeasibility(
-    join(paths.foundryRoot, 'benchmarks', 'feasibility'),
+  const overrides = readMilestoneOverrides(join(paths.stateDir, 'milestones-state.json'), warnings)
+  const bench = readBenchLedger(
+    join(paths.foundryRoot, 'benchmarks', 'results', 'kovo-bench-ledger.jsonl'),
     warnings,
   )
+  const gate02 = readGate02(
+    join(paths.foundryRoot, 'benchmarks', 'feasibility'),
+    paths.waveDir,
+    warnings,
+  )
+  const races = readRaceScorecards(paths.waveDir, warnings)
   const workers = readWorkers(join(paths.stateDir, 'worker-registry.json'), warnings)
   const council = readCouncil(join(paths.stateDir, 'next-council-ledger.json'), warnings)
-  const fpP0 = feasibility.reduce((a, c) => a + c.fpP0, 0)
-  const benchFp = bench.reduce((a, c) => a + (c.fp ?? 0), 0)
+  const fpP0 = gate02.cohorts.reduce((a, c) => a + c.fpP0, 0)
+  const benchFp = bench.reduce((a, c) => a + (c.fp ?? 0) + (c.twinFp ?? 0), 0)
+  const raceTwinFp = races.reduce((a, r) => a + (r.twinFp ?? 0), 0)
   const cleanTwinFp = council.cleanTwinFp
-  const fpAlarm = {
+  const fpAlarm: FpAlarm = {
     cleanTwinFp,
+    raceTwinFp,
     fpP0,
     benchFp,
-    alarm: (cleanTwinFp ?? 0) > 0 || fpP0 > 0 || benchFp > 0,
+    alarm: (cleanTwinFp ?? 0) > 0 || raceTwinFp > 0 || fpP0 > 0 || benchFp > 0,
   }
+  const base = { bench, feasibility: gate02.cohorts, classes: gate02.classes, races, fpAlarm }
   return {
     guardianSha: originMainSha(paths.guardianRepo, warnings),
     foundrySha: originMainSha(paths.foundryRoot, warnings),
-    bench,
-    feasibility,
+    ...base,
     running: workers.running,
     recentFinished: workers.recentFinished.slice(0, RECENT_FINISHED_SHOWN),
     council,
-    milestones: deriveMilestones(bench, feasibility, fpAlarm, state),
-    fpAlarm,
+    milestones: deriveMilestones(base, overrides),
     warnings,
   }
 }
@@ -533,33 +407,61 @@ const cell = (v: string | number | null): string =>
   v === null || v === '' ? '—' : String(v).replaceAll('|', '\\|').replaceAll('\n', ' ')
 const pct = (v: number | null): string => (v === null ? '—' : `${Math.round(v * 1000) / 10}%`)
 const usd = (v: number | null): string => (v === null ? '—' : `$${v.toFixed(2)}`)
-const dur = (ms: number | null): string => {
-  if (ms === null) return '—'
-  const s = Math.round(ms / 1000)
+const dur = (sec: number | null): string => {
+  if (sec === null) return '—'
+  const s = Math.round(sec)
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`
 }
 
-function benchStatus(c: BenchCell): string {
-  if ((c.fp ?? 0) > 0) return 'alarm'
-  return c.status ?? '—'
+function capped<T>(rows: T[], line: (r: T) => string): string[] {
+  const out = rows.slice(0, TABLE_ROWS_SHOWN).map(line)
+  if (rows.length > TABLE_ROWS_SHOWN)
+    out.push('', `_${rows.length - TABLE_ROWS_SHOWN} more row(s) omitted_`)
+  return out
 }
 
-function benchTable(cells: BenchCell[], empty: string): string[] {
-  if (cells.length === 0) return [`_${empty}_`]
-  const out = [
-    '| App | Split | Status | Confirmed | Recall | FP | CWE | Cost | Duration | Recorded |',
-    '| :--- | :--- | :--- | ---: | ---: | ---: | :--- | ---: | ---: | :--- |',
+function raceTable(races: RaceCell[]): string[] {
+  if (races.length === 0) return ['_no race scorecards_']
+  return [
+    '| App | Status | Confirmed | Oracle classes | Twin FP | Cost | Elapsed | Run | Recorded |',
+    '| :--- | :--- | ---: | :--- | ---: | ---: | ---: | :--- | :--- |',
+    ...capped(races, r => {
+      const status =
+        r.status === 'ok' && r.stopReason && r.stopReason !== 'finished'
+          ? `ok (${r.stopReason})`
+          : r.status
+      const twin =
+        r.twinFp === null
+          ? '—'
+          : r.twinRunId && r.twinRunId !== r.runId
+            ? `${r.twinFp} (${r.twinRunId})`
+            : `${r.twinFp}`
+      return (
+        `| \`${cell(r.app)}\` | ${cell(r.twinFp ? 'alarm' : status)} | ${cell(r.confirmed)} | ${cell(r.classes.join(', '))} | ` +
+        `${cell(twin)} | ${usd(r.costUsd)} | ${dur(r.elapsedSec)} | ${cell(r.runId)} | ${cell(r.recordedAt)} |`
+      )
+    }),
   ]
-  for (const c of cells.slice(0, TABLE_ROWS_SHOWN)) {
-    const confirmed = c.confirmed === null ? null : `${c.confirmed}/${c.targets ?? '?'}`
-    out.push(
-      `| \`${cell(c.app)}\` | ${cell(c.split)} | ${cell(benchStatus(c))} | ${cell(confirmed)} | ${pct(c.recall)} | ` +
-        `${cell(c.fp)} | ${cell(c.cwe.join(', '))} | ${usd(c.costUsd)} | ${dur(c.durationMs)} | ${cell(c.recordedAt)} |`,
-    )
-  }
-  if (cells.length > TABLE_ROWS_SHOWN)
-    out.push('', `_${cells.length - TABLE_ROWS_SHOWN} more row(s) omitted_`)
-  return out
+}
+
+function benchTable(cells: BenchCell[]): string[] {
+  if (cells.length === 0) return ['_no bench ledger rows_']
+  return [
+    '| Suite | App | Split | Variant | Status | Recall | FP | Twin FP | Cost | Duration | Recorded |',
+    '| :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |',
+    ...capped(cells, c => {
+      const status =
+        (c.fp ?? 0) + (c.twinFp ?? 0) > 0
+          ? 'alarm'
+          : c.failedRuns > 0
+            ? `${c.failedRuns} failed run(s)`
+            : 'ok'
+      return (
+        `| ${cell(c.suite)} | \`${cell(c.app)}\` | ${cell(c.split)} | ${cell(c.variant)} | ${status} | ${pct(c.recall)} | ` +
+        `${cell(c.fp)} | ${cell(c.twinFp)} | ${usd(c.costUsd)} | ${dur(c.durationSec)} | ${cell(c.recordedAt)} |`
+      )
+    }),
+  ]
 }
 
 function workerLine(w: WorkerEntry): string {
@@ -572,9 +474,13 @@ function workerLine(w: WorkerEntry): string {
 
 export function renderFacts(s: Snapshot): string {
   const done = s.milestones.filter(m => m.status === 'done').length
+  const twin = (s.fpAlarm.cleanTwinFp ?? 0) + s.fpAlarm.raceTwinFp
   const fp = s.fpAlarm.alarm
-    ? `🚨 FP_P0 alarm (twin ${s.fpAlarm.cleanTwinFp ?? 0}, P0 ${s.fpAlarm.fpP0})`
-    : s.fpAlarm.cleanTwinFp !== null || s.feasibility.length > 0 || s.bench.length > 0
+    ? `🚨 FP_P0 alarm (twin ${twin}, P0 ${s.fpAlarm.fpP0})`
+    : s.fpAlarm.cleanTwinFp !== null ||
+        s.feasibility.length > 0 ||
+        s.bench.length > 0 ||
+        s.races.length > 0
       ? '0 FP_P0'
       : 'FP_P0 —'
   const items = [
@@ -602,28 +508,22 @@ export function renderMarkdown(s: Snapshot): string {
   if (s.feasibility.length === 0) lines.push('_no feasibility reports_')
   else {
     lines.push(
-      '| Cohort | Status | PROVABLE_0FP | FP_P0 | Apps | Generated |',
-      '| :--- | :--- | ---: | ---: | ---: | :--- |',
+      '| Cohort | Status | PROVABLE_0FP | FP_P0 | Total | Generated | Source |',
+      '| :--- | :--- | ---: | ---: | ---: | :--- | :--- |',
     )
     for (const c of s.feasibility)
       lines.push(
-        `| ${cell(c.cohort)} | ${feasibilityStatus([c])} | ${c.provable} | ${c.fpP0} | ${c.total} | ${cell(c.generatedAt)} |`,
+        `| ${cell(c.cohort)} | ${cohortStatus(c, 1)} | ${c.provable} | ${c.fpP0} | ${c.total} | ` +
+          `${cell(c.generatedAt)} | ${cell(c.source)} |`,
+      )
+    if (s.classes.length > 0)
+      lines.push(
+        '',
+        `Classes: ${s.classes.map(c => `${cell(c.vulnClass)} ${c.provable}/${c.total}`).join(' · ')}`,
       )
   }
-  lines.push('', '## Real-World OSS Recall', '')
-  lines.push(
-    ...benchTable(
-      s.bench.filter(c => !c.miniApp),
-      'no OSS bench ledger rows',
-    ),
-  )
-  lines.push('', '## Layer-2 Mini-Apps', '')
-  lines.push(
-    ...benchTable(
-      s.bench.filter(c => c.miniApp),
-      'no mini-app ledger rows',
-    ),
-  )
+  lines.push('', '## OSS Race Scorecards', '', ...raceTable(s.races))
+  lines.push('', '## Bench Ledger', '', ...benchTable(s.bench))
   lines.push('', '## Live Active Workers', '')
   if (s.running.length === 0) lines.push('- _no running streams_')
   for (const w of s.running) lines.push(workerLine(w))
@@ -696,6 +596,7 @@ export function parseCli(argv: readonly string[]): CliOptions {
     } else if (a === '--out') opts.out = resolve(value(i++, a))
     else if (a === '--guardian-repo') paths.guardianRepo = resolve(value(i++, a))
     else if (a === '--foundry') paths.foundryRoot = resolve(value(i++, a))
+    else if (a === '--wave-dir') paths.waveDir = resolve(value(i++, a))
     else if (a === '--state-dir') paths.stateDir = resolve(value(i++, a))
     else throw new Error(`unknown argument: ${a}`)
   }
