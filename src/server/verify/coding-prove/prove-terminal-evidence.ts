@@ -4,7 +4,8 @@
  * Forwards ONLY genuine evidence the round recorded in the host fact log to the untouched confirmation
  * kernel, through the kernel's existing contracts:
  * - v8 families: `rawInput` role-field bindings (the script's declared `role` tag naming a kernel role
- *   field, bound to the recorded exchange id) plus `econCtx` (denied pre-chain controls, terminal hops,
+ *   field, bound to the recorded exchange id), the caller's `--mode` when it names a registered `mode_forwarded`
+ *   row (the kernel's exact sub-rule value), plus `econCtx` (denied pre-chain controls, terminal hops,
  *   post-chain readbacks, cited ids, configured persona role labels);
  * - single-hop: `armOverrides` (denied controls -> `control`, declared probes -> `probe`) and
  *   `expectControlDenied` when at least one genuine denied control was recorded.
@@ -74,7 +75,12 @@ const AUX_ARM_OF_TAG: ReadonlyMap<string, ImpactStep['arm']> = new Map([
   ['cleanup', 'cleanup'],
 ])
 /** Pointer fields the host itself owns in `rawInput`; a role tag can never overwrite them. */
-const HOST_OWNED_RAW_KEYS: ReadonlySet<string> = new Set(['hypothesis', 'opId', 'exchangeIds'])
+const HOST_OWNED_RAW_KEYS: ReadonlySet<string> = new Set([
+  'hypothesis',
+  'opId',
+  'exchangeIds',
+  'mode',
+])
 /** Identifier-shaped role-field names only (no prototype keys, no paths). */
 const ROLE_FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*$/
 
@@ -414,10 +420,25 @@ function settled(
   return rejectedSettlement(pathTemplate, reasonCode, hint, failedStage)
 }
 
+/**
+ * The kernel `mode` of a v8 family call: the caller's `--mode` verbatim when it names a registered `mode_forwarded`
+ * row (its `mode` is the kernel's exact sub-rule value), else `null` (the kernel infers the sub-rule from the bound
+ * role fields; `--dry-run` refuses an unregistered explicit mode).
+ */
+function registeredV8KernelMode(family: string, mode: string | undefined): string | null {
+  const row = v8FamilySpecOf(family)?.modes.find(m => m.mode === mode)
+  return row?.kernelSubRule === 'mode_forwarded' ? row.mode : null
+}
+
 /** Settle a terminal-routed oracle strictly through the confirmation kernel. */
 export function settleTerminalOracle(
   deps: TerminalSettlementDeps,
-  input: { readonly oracle: string; readonly hypothesis?: string; readonly opId?: string },
+  input: {
+    readonly oracle: string
+    readonly mode?: string | undefined
+    readonly hypothesis?: string
+    readonly opId?: string
+  },
   exchanges: readonly TerminalEvidenceExchange[],
   pathTemplate: string | undefined,
   /** Host OOB attestation of the round (`prove-oob-custody.ts`): its fact-log OOB event ids join the receipt. */
@@ -478,6 +499,7 @@ export function settleTerminalOracle(
     .listRegisteredV8Families()
     .find(f => f === input.oracle)
   if (v8Family !== undefined) {
+    const kernelMode = registeredV8KernelMode(v8Family, input.mode)
     const res = deps.kernel.evaluateTerminalOracle(
       factLog,
       {
@@ -485,6 +507,7 @@ export function settleTerminalOracle(
         family: v8Family,
         rawInput: {
           ...ev.roleBindings,
+          ...(kernelMode === null ? {} : { mode: kernelMode }),
           hypothesis: claimedDelta,
           opId: input.opId ?? null,
           exchangeIds: [...refs],
