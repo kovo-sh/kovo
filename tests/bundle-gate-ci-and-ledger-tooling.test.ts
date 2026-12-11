@@ -10,11 +10,12 @@
  */
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   appendLedgerRow,
@@ -32,6 +33,7 @@ import {
 } from '../scripts/bench-ledger.ts'
 import type { LedgerRow } from '../scripts/bench-ledger.ts'
 import { buildHermeticTestEnv, prepareHermeticTestDir } from '../scripts/runtime-profile.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/r3-01-ci-sharding.test.ts.
@@ -79,18 +81,20 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
   /**
    * Async twin of `runFastRunner` for independent, read-only runner invocations: running them concurrently
    * keeps this file's wall time bounded on a contended gate host (each run is a full bash + node process).
+   * Each run's process group is torn down after the test even if an assertion fails first.
    */
-  function runFastRunnerAsync(args: string[]): Promise<ReturnType<typeof runFastRunner>> {
+  function runFastRunnerAsync(t: TestContext, args: string[]): Promise<ReturnType<typeof runFastRunner>> {
     return new Promise((resolveRun, rejectRun) => {
-      const child = spawn('bash', [RUN_FAST_TESTS_SH, '--suites-only', '--json', '--jobs', '2', ...args], {
+      const runnerArgs = [RUN_FAST_TESTS_SH, '--suites-only', '--json', '--jobs', '2', ...args]
+      const { child } = spawnDisposable(t, 'bash', runnerArgs, {
         cwd: REPO_ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 60_000,
       })
       let stdout = ''
       let stderr = ''
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
-      child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+      child.stdout!.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+      child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
       child.on('error', rejectRun)
       child.on('close', (code) => {
         let parsed: Record<string, unknown> | null = null
@@ -104,14 +108,14 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     })
   }
 
-  test('R3-01: --shard 1/6..6/6 forms an exact disjoint union and spreads ux-/fix- UI suites evenly', async () => {
+  test('R3-01: --shard 1/6..6/6 forms an exact disjoint union and spreads ux-/fix- UI suites evenly', async (t) => {
     const N = 6
     const checkOnly = ['--check-only', '--quarantine', 'tests/QUARANTINE.json']
     // Full inventory, all N shards, and a repeated shard 1/N run concurrently (all read-only --check-only).
     const [full, repeat, ...shardRuns] = await Promise.all([
-      runFastRunnerAsync(checkOnly),
-      runFastRunnerAsync([...checkOnly, '--shard', `1/${N}`]),
-      ...Array.from({ length: N }, (_, i) => runFastRunnerAsync([...checkOnly, '--shard', `${i + 1}/${N}`])),
+      runFastRunnerAsync(t, checkOnly),
+      runFastRunnerAsync(t, [...checkOnly, '--shard', `1/${N}`]),
+      ...Array.from({ length: N }, (_, i) => runFastRunnerAsync(t, [...checkOnly, '--shard', `${i + 1}/${N}`])),
     ])
     assert.equal(full.status, 0, `full --check-only failed: ${full.stdout} ${full.stderr}`)
     assert.equal(full.parsed?.ok, true)
@@ -229,8 +233,8 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     // Shard 1/2 runs ux-alpha + unit-a; ux-beta's quarantine entry must NOT trigger false stale/missing errors.
     // Shard 2/2 runs ux-beta + unit-b; both shard runs are independent and execute concurrently.
     const [s1, s2] = await Promise.all([
-      runFastRunnerAsync(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2']),
-      runFastRunnerAsync(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2']),
+      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2']),
+      runFastRunnerAsync(t, ['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2']),
     ])
     assert.equal(s1.status, 0, `shard 1/2 should PASS: ${s1.stdout} ${s1.stderr}`)
     assert.equal(s1.parsed?.ok, true)
