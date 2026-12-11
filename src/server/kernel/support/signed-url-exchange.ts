@@ -225,13 +225,14 @@ export function requestPlaneParityGap(
   if (canonicalQueryPairs(control.pathAndQuery) !== canonicalQueryPairs(probe.pathAndQuery))
     return 'query'
   // Both directions (BH39): a control-only header explains the control's own 401 just as a probe-only one explains the
-  // 2xx. Pairs are compared as an un-collapsed multiset, so case-variant duplicate keys cannot hide a value (R3-05).
+  // 2xx. Pairs are compared un-collapsed, so case-variant duplicate keys cannot hide a value (R3-05). The stable sort
+  // keys on the name only: same-name field order is significant on the wire, so swapped duplicate values still differ.
   const identityHeaders = (ex: SignedUrlMintExchange): string =>
     Object.entries(ex.requestHeaders ?? {})
       .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
       .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-'))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(p => JSON.stringify(p))
-      .sort()
       .join(',')
   return identityHeaders(control) === identityHeaders(probe) ? null : 'header'
 }

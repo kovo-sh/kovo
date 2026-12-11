@@ -408,6 +408,7 @@
   "proof_receipt/impact:-": [
     "bh39-signed-url-control-only-api-key-header-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
+    "r305-bh39-signed-url-duplicate-header-order-swap-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
