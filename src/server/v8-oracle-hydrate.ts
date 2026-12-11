@@ -2241,7 +2241,7 @@ function hydrateEconomicOperands(
       actKeySet.has(keyOf(e.step.method, entryRoute(e), actorOfEntry(e)))
     if (actKeys.length === 0 || inWinMut.length === 0 || !inWinMut.every(okSerial)) return
     const serial = inWinMut.map(e => keyOf(e.step.method, entryRoute(e), actorOfEntry(e))),
-      serialOk = inWinMut.filter(e => is2xx(e.step.status)).length // SERIAL_STATUS 2xx = settled; 0 => no ceiling
+      serialOk = inWinMut.filter(e => is2xx(e.step.status)).length // 2xx = settled; 0 settled or 0 effect => no ceiling
     if (
       serial.length !== actKeys.length ||
       actKeys.some(k => serial.filter(x => x === k).length !== actKeys.filter(x => x === k).length)
@@ -2249,7 +2249,7 @@ function hydrateEconomicOperands(
       return
     const qb = evaluateJsonPathNumber(parseRecJson(cb), sel),
       qf = evaluateJsonPathNumber(parseRecJson(cf), sel)
-    if (qb !== undefined && qf !== undefined && serialOk > 0) {
+    if (qb !== undefined && qf !== undefined && serialOk > 0 && qf !== qb) {
       out.controlDelta = qf - qb
       out.controlSuccessCount = serialOk
     }

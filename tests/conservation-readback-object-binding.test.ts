@@ -148,7 +148,8 @@ test('quantity_conservation: an all-denied serial control or unsettled serial co
   // Denied (SERIAL_DENY) or unsettled (202 Accepted) controls admitted nothing measurable: no ceiling.
   for (const status of [202, 403, 409, 412, 429])
     assert.equal(hydrate(status, 9).controlDelta, undefined, String(status))
-  // Clean twin: the same control admitted (2xx) still calibrates, including a zero observed delta.
+  // Clean twin: the same control admitted (2xx) with an observed effect still calibrates.
   assert.equal(hydrate(201, 8).controlDelta, -1)
-  assert.equal(hydrate(201, 9).controlDelta, 0)
+  // R3-05: a settled no-op control (2xx, quantity unmoved) established no per-unit effect (kernel serial_twin_no_unit_effect).
+  assert.equal(hydrate(201, 9).controlDelta, undefined)
 })

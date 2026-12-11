@@ -1289,7 +1289,8 @@
     "r305-bh77-quantity-conservation-async-202-control-unsettled-fp",
     "r305-bh77-quantity-conservation-async-202-control-probe-200-fp",
     "r305-bh77-quantity-conservation-mixed-409-202-control-fp",
-    "r305-bh77-quantity-conservation-partial-206-control-fp"
+    "r305-bh77-quantity-conservation-partial-206-control-fp",
+    "r305-bh77-quantity-conservation-settled-noop-control-fp"
   ],
   "terminal_impact/v8_oracle_parser_cache_differential": [
     "a2-universal-primitive-cache-control-spoof-neon-fp",
