@@ -604,6 +604,7 @@
     "r305-c23-fp-cors-basic-plus-proxy-authorization",
     "r305-c23-fp-cors-private-leaf-echo-and-escaped-public-copy",
     "r305-c23-fp-multipart-disposition-param-smuggling",
+    "r305-c23-fp-redirect-forwarded-host-echo",
     "r305-c23-fp-revocation-cross-origin-effect-decoy",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",

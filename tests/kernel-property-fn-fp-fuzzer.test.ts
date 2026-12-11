@@ -442,15 +442,20 @@ const corsContract = spec<CorsQ>('header_contract:cors', {
   tp_anon_403_control: set(() => ({ 'anon.status': 403, 'anon.body': '{"error":"forbidden"}' })),
 })
 type RedirP = { canary: string; status: number; path: string; loc: string; ctrlLoc: string | null }
-const redirectContract = spec<RedirP & { hdrs: Hdrs }>('header_contract:open_redirect', {
+const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contract:open_redirect', {
   gen: r => {
     const canary = `https://kovo-canary-${hex(r, 6)}.invalid`
     const loc = `${canary}/${alpha(r, 4)}`
     const path = `/go?u=${encodeURIComponent(loc)}`
-    return { canary, status: 302, path, loc, ctrlLoc: '/home', hdrs: {} }
+    return { canary, status: 302, path, loc, ctrlLoc: '/home', hdrs: {}, rq: {} }
   },
   run: p => {
-    const v = { path: p.path, status: p.status, responseHeaders: { location: p.loc, ...p.hdrs } }
+    const v = {
+      path: p.path,
+      status: p.status,
+      requestHeaders: p.rq,
+      responseHeaders: { location: p.loc, ...p.hdrs },
+    }
     const c = { path: '/go?u=home', status: 302, responseHeaders: { location: p.ctrlLoc ?? '/' } }
     const control = p.ctrlLoc === null ? {} : { benignControl: wx('c', 1, { origin: HC_T, ...c }) }
     const variantProbe = wx('hc-rv', 2, { origin: HC_T, ...v })
@@ -460,6 +465,7 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs }>('header_contract:open_red
   fp_relative_location: set(() => ({ loc: '/home' })),
   fp_control_also_reaches_canary: set(p => ({ ctrlLoc: `${p.canary}/y` })),
   fp_variant_not_3xx: set(() => ({ status: 200 })),
+  fp_canary_in_referer: set(p => ({ rq: { referer: p.loc } })),
   tp_variant_extra_query_param: set(() => ({ path: append('&utm_source=qa') })),
   tp_extra_cache_headers: set(() => ({ hdrs: { 'cache-control': 'no-store', 'x-req-id': 'qa' } })),
   tp_temporary_307_variant: set(() => ({ status: 307 })),
