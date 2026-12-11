@@ -349,12 +349,14 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
   const lb = await startHttpLoopback(t)
   try {
     const host = hostFor(lb.origin)
+    // A TDZ read (declared below): an undeclared global would be refused by the static preflight instead.
     const runtime = await host.runExploreScript({
       script: [
         `console.log('before')`,
         `await kovo.http('anonymous', '/api/health')`,
         `missingBinding.call()`,
         `console.log('after')`,
+        `let missingBinding = null`,
       ].join('\n'),
     })
     assert.equal(runtime.ok, false)
@@ -379,7 +381,7 @@ test('errors carry the script line (wrapper offset adjusted) plus output recorde
     // Proof rounds name the failing line in the verdict hint.
     const prove = await host.runProofScript({
       oracle: 'tenancy_canary',
-      script: `console.log('r1')\nnope()`,
+      script: `console.log('r1')\nnope()\nlet nope`,
     })
     assert.equal(prove.reasonCode, 'script_error')
     assert.match(prove.hint ?? '', /at script line 2/)

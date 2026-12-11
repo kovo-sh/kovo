@@ -118,7 +118,7 @@ describe('ORACLE_SPEC_REGISTRY load-time invariants', () => {
 
 describe('kovo-run parse errors and --help precedence', () => {
   it('rejects a flag-shaped value with one targeted line', () => {
-    const err = parseKovoRunArgv(['--prove', '--oracle', 'csrf_bypass'])
+    const err = parseKovoRunArgv(['--prove', '--mode', 'csrf_bypass'])
     assert.equal(typeof err, 'string')
     assert.match(err as string, /--prove takes the oracle name directly/)
     assert.ok(!(err as string).includes('\n'))

@@ -6,13 +6,16 @@
  *     the typed failure settlement, else the error class), never `stop: -` or the `runs.status` column's `complete`;
  *   - `classifyKovoRunCall`: registry `--help` (zero requests) is never a prove attempt; a piped `--prove` result has
  *     the host's trailing `[pipefail]` note stripped before parsing, and an unparseable body is classified by the
- *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed`;
+ *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed`; a
+ *     `--dry-run` (static preflight only) or a CLI usage refusal (the `usageError` document) never `settles`;
  *   - `settlementSourceOf`: a verdict row's `source` tag, else its host settlement `mode` (rows written before the
  *     tag), so floor vs `agent_prove` attribution never collapses to `untagged` when the host recorded it.
  */
 import {
+  isZeroEgressKovoRun,
   KOVO_RUN_EXIT,
   kovoRunHelpOf,
+  parseKovoRunArgv,
 } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { HostReceiptSettlement } from '../../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
@@ -122,6 +125,8 @@ export type KovoRunCallClass =
       readonly confirmed: boolean
       readonly oracle: unknown
       readonly reasonCode: unknown
+      /** The call could reach a host settlement: not a `--dry-run`, not a CLI usage refusal. */
+      readonly settles: boolean
     }
 
 /**
@@ -159,9 +164,15 @@ export function classifyKovoRunCall(
   result: KovoRunResult | null,
 ): KovoRunCallClass {
   if (kovoRunHelpOf(argv) !== null) return { kind: 'help' }
-  if (!argv.includes('--prove')) return { kind: 'explore' }
-  if (result === null)
-    return { kind: 'prove', confirmed: false, oracle: null, reasonCode: 'prove_result_missing' }
+  const args = parseKovoRunArgv(argv)
+  const prove = typeof args === 'string' ? argv.some(isProveFlag) : args.prove !== undefined
+  if (!prove) return { kind: 'explore' }
+  // Static preflight only, or refused by the CLI grammar before any host call: no settlement can follow.
+  const cliSettles = typeof args !== 'string' && !isZeroEgressKovoRun(argv)
+  if (result === null) {
+    const reasonCode = 'prove_result_missing'
+    return { kind: 'prove', confirmed: false, oracle: null, reasonCode, settles: cliSettles }
+  }
   const parsed = parseObject(stripPipefailNote(result.body).trim())
   if (!parsed)
     return {
@@ -169,6 +180,7 @@ export function classifyKovoRunCall(
       confirmed: false,
       oracle: null,
       reasonCode: unparsedProveCode(result.exit, piped),
+      settles: cliSettles,
     }
   const confirmed = parsed.confirmed === true
   return {
@@ -176,8 +188,13 @@ export function classifyKovoRunCall(
     confirmed,
     oracle: parsed.oracle,
     reasonCode: confirmed ? null : (parsed.reasonCode ?? parsed.failedStage ?? 'uncoded'),
+    settles: cliSettles && typeof parsed.usageError !== 'string',
   }
 }
+
+/** `--prove` / its `--oracle` alias (bare or `=value`): a prove command line even when the grammar refuses it. */
+const isProveFlag = (a: string): boolean =>
+  ['--prove', '--oracle'].some(f => a === f || a.startsWith(`${f}=`))
 
 // ---------------------------------------------------------------------------------------------
 // Settlement source

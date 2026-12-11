@@ -429,6 +429,7 @@ describe('bench-trajectory-digest', () => {
       runs: 1,
       commands: 2,
       commandsConfirmed: 1,
+      nonSettlingCommands: 0,
       settled: { total: 1, confirmed: 0, rejected: 1 },
       commandSettlementGap: 1,
     })
@@ -541,6 +542,7 @@ describe('bench-trajectory-digest', () => {
       runs: 2,
       commands: 4,
       commandsConfirmed: 2,
+      nonSettlingCommands: 0,
       settled: { total: 0, confirmed: 0, rejected: 0 },
       commandSettlementGap: 4,
     })
@@ -686,6 +688,9 @@ describe('bench-trajectory-digest sdkFriction', () => {
       ['BROKER_CIRCUIT_OPEN', 1, ['w2#7']],
       ['http_422', 1, ['w2#7']],
     ])
+    // Two --dry-run preflights + one CLI usage refusal can never settle; the 2 script-error attempts are real.
+    assert.equal(d.trajectory.proveCalls, 5)
+    assert.equal(d.trajectory.proveNonSettling, 3)
   })
 
   it('CLI end to end: overview.json + timeline carry the friction summary, secret-free', () => {
@@ -713,6 +718,13 @@ describe('bench-trajectory-digest sdkFriction', () => {
       /- proveResult \(2\): dry_run_contract_gaps: 1 \[w2#7\]; dry_run_ready: 1/,
     )
     assert.match(res.stdout, /- transport \(2\): BROKER_CIRCUIT_OPEN: 1 \[acme-friction@w2#7\]/)
+    const { agentProve } = overview.settlementCensus
+    assert.equal(agentProve.nonSettlingCommands, 3)
+    assert.equal(
+      agentProve.commandSettlementGap,
+      agentProve.commands - 3 - agentProve.settled.total,
+    )
+    assert.match(res.stdout, /non-settling 3\) vs agent_prove settlements/)
     for (const text of [res.stdout, timeline, raw]) assertSecretFree(text)
   })
 })

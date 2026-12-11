@@ -368,10 +368,12 @@ describe('fetch-shaped kovo.http', () => {
     const host = hostWith(sent)
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
+      // A dynamic options object: a literal unknown key is refused by the static preflight before the round.
       script: `
+        const bogusOpts = { bogus: 1 }
         for (const [k, call] of Object.entries({
           conflict: () => kovo.http('alice', '/x', { json: {}, body: 'b' }),
-          unknown: () => kovo.http('alice', '/x', { bogus: 1 }),
+          unknown: () => kovo.http('alice', '/x', bogusOpts),
           fetch: () => fetch('/x'),
         })) {
           try { await call(); kovo.note(k, 'sent') } catch (e) { kovo.note(k, e.name + ':' + e.reasonCode) }

@@ -46,10 +46,6 @@ import {
   ROOT_WORKER_MODES,
   type RootWorkerMode,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import {
-  VERIFY_SETTLEMENT_SOURCES,
-  type VerifySettlementSource,
-} from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './lib/arena-pair-eligibility.mts'
 import {
@@ -71,6 +67,18 @@ import {
   renderSdkFriction,
   type SdkFrictionSummary,
 } from './lib/bench-trajectory-friction.mts'
+import {
+  buildSettlementCensus,
+  type HostSettlements,
+  type MutableTally,
+  SETTLEMENT_SOURCE_KEYS,
+  type SettlementCensus,
+  type SettlementTally,
+  tallies,
+} from './lib/bench-trajectory-settlement.mts'
+
+export type { HostSettlements, SettlementCensus, SettlementTally }
+export { buildSettlementCensus }
 
 export const SCHEMA = 'kovo.bench-trajectory-digest/v1'
 export const SQLITE_NAME = 'kovo.sqlite'
@@ -168,6 +176,8 @@ export interface TrajectoryCounts {
   readonly kovoRunErrors: number
   readonly proveCalls: number
   readonly proveConfirmed: number
+  /** `--dry-run` + CLI usage refusals among `proveCalls` (never a host settlement). */
+  readonly proveNonSettling: number
   readonly builtinRefused: number
   readonly finishScanCalls: number
   readonly boardCommands: {
@@ -175,28 +185,6 @@ export interface TrajectoryCounts {
     readonly errors: number
     readonly bySubcommand: readonly BoardCommandCount[]
   }
-}
-
-/** Host verdict counts over `v9.option7.verify_result` rows. */
-export interface SettlementTally {
-  readonly total: number
-  readonly confirmed: number
-  readonly rejected: number
-}
-export type SettlementSourceKey = VerifySettlementSource | 'untagged'
-const SETTLEMENT_SOURCE_KEYS: readonly SettlementSourceKey[] = [
-  ...VERIFY_SETTLEMENT_SOURCES,
-  'untagged',
-]
-type MutableTally = { -readonly [K in keyof SettlementTally]: number }
-const tallies = (): Record<SettlementSourceKey, MutableTally> =>
-  Object.fromEntries(
-    SETTLEMENT_SOURCE_KEYS.map(k => [k, { total: 0, confirmed: 0, rejected: 0 }]),
-  ) as Record<SettlementSourceKey, MutableTally>
-
-export interface HostSettlements extends SettlementTally {
-  /** Per settlement `source` tag; `untagged` = rows written before the tag (never inferred). */
-  readonly bySource: Readonly<Record<SettlementSourceKey, SettlementTally>>
 }
 
 export interface RunTrajectoryDigest extends OutcomeFields {
@@ -470,6 +458,7 @@ function foldTrajectory(
     kovoRunErrors: 0,
     proveCalls: 0,
     proveConfirmed: 0,
+    proveNonSettling: 0,
     builtinRefused: 0,
     finishScanCalls: 0,
   }
@@ -533,6 +522,7 @@ function foldTrajectory(
           }
           c.proveCalls += 1
           if (v.confirmed) c.proveConfirmed += 1
+          if (!v.settles) c.proveNonSettling += 1
           const argvOracle = parsed.argv[parsed.argv.indexOf('--prove') + 1]
           milestones.push({
             ...base,
@@ -717,55 +707,6 @@ async function readHostAndFunnel(
   }
 }
 
-/**
- * Reconciled settlement denominators. `host` sums every run with readable host settlements per `source`: floor
- * differentials (host-only, no agent command), agent proof scripts and pre-tag `untagged` rows. `agentProve` compares
- * transcript `kovo-run --prove` commands with host `agent_prove` settlements over the reconciled runs only (readable
- * transcript + host settlements + zero untagged rows), so floor rejections never enter the agent's denominator.
- */
-export interface SettlementCensus {
-  readonly host: { readonly runs: number } & Readonly<Record<SettlementSourceKey, SettlementTally>>
-  readonly agentProve: {
-    readonly runs: number
-    readonly commands: number
-    readonly commandsConfirmed: number
-    readonly settled: SettlementTally
-    /** `commands - settled.total`: >0 = commands with no host verdict (dry run, preflight); <0 = untranscribed. */
-    readonly commandSettlementGap: number
-  }
-}
-
-export function buildSettlementCensus(digests: readonly RunTrajectoryDigest[]): SettlementCensus {
-  const host = tallies()
-  const agent = {
-    runs: 0,
-    commands: 0,
-    commandsConfirmed: 0,
-    settled: { total: 0, confirmed: 0, rejected: 0 },
-  }
-  const add = (into: MutableTally, t: SettlementTally): void => {
-    into.total += t.total
-    into.confirmed += t.confirmed
-    into.rejected += t.rejected
-  }
-  let hostRuns = 0
-  for (const d of digests) {
-    const s = d.hostSettlements
-    if (!s) continue
-    hostRuns += 1
-    for (const k of SETTLEMENT_SOURCE_KEYS) add(host[k], s.bySource[k])
-    if (!d.trajectory || d.transcript.status !== 'ok' || s.bySource.untagged.total > 0) continue
-    agent.runs += 1
-    agent.commands += d.trajectory.proveCalls
-    agent.commandsConfirmed += d.trajectory.proveConfirmed
-    add(agent.settled, s.bySource.agent_prove)
-  }
-  return {
-    host: { runs: hostRuns, ...host },
-    agentProve: { ...agent, commandSettlementGap: agent.commands - agent.settled.total },
-  }
-}
-
 export interface TrajectoryOverview {
   readonly schema: typeof SCHEMA
   readonly truncated: boolean
@@ -920,7 +861,8 @@ export function renderOverviewMarkdown(o: TrajectoryOverview): string {
     '',
     `- host settlements (${host.runs} runs): ` +
       SETTLEMENT_SOURCE_KEYS.map(k => `${k} ${tallyLine(host[k])}`).join(', '),
-    `- agent --prove (${a.runs} reconciled runs): commands ${a.commands} (confirmed ${a.commandsConfirmed}) vs ` +
+    `- agent --prove (${a.runs} reconciled runs): commands ${a.commands} (confirmed ${a.commandsConfirmed}, ` +
+      `non-settling ${a.nonSettlingCommands}) vs ` +
       `agent_prove settlements ${tallyLine(a.settled)}, gap ${a.commandSettlementGap}`,
   )
   const { failedRuns, ...friction } = o.sdkFriction
