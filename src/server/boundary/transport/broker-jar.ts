@@ -523,8 +523,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
 
   /**
    * Gap-fill a persona's run-scoped baseline jar from one of ITS round jars that harvested a CSRF token for `origin`
-   * while the baseline holds none (in any worker sub-map): the round's own Set-Cookie rotations for `origin` and every
-   * token it holds for `origin` are adopted together as one session+CSRF pair (the baseline is created when absent), so
+   * while the baseline holds none (in any worker sub-map): the round's own rotations of the persona's Vault session
+   * cookie and the tokens' carrier cookies for `origin`, plus every token it holds for `origin`, are adopted together as one session+CSRF pair (the baseline is created when absent), so
    * later round clones start paired instead of token-less. A baseline token is never overwritten, the baseline key
    * carries the round's persona (no cross-persona flow), and sibling rounds are never written.
    */
@@ -554,8 +554,16 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (!existing) this.insertSessionJar(base)
     const url = new URL(origin)
     const maxCookies = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
+    // Only the pair's own cookies leave the round: rotations of the persona's Vault session cookie (attested at write)
+    // and the carrier cookies of the adopted tokens. Every other round-minted cookie stays round-isolated.
+    const carriers = new Set(
+      tokens.flatMap(([, t]) =>
+        t.sourceKind === 'cookie' && t.detectedName ? [t.detectedName] : [],
+      ),
+    )
     for (const [key, entry] of round.cookies) {
       if (CLONED_COOKIES.has(entry) || !cookieDomainMatches(entry, url)) continue
+      if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.name)) continue
       const label = `jar:${base.session}:${entry.name}`
       if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, entry.value, bindOpts)) continue
       if (!base.cookies.delete(key))
