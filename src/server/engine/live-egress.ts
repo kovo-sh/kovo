@@ -87,6 +87,8 @@ export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly csrfMode?: V9CsrfMode
   readonly followRedirects?: boolean
+  /** Prove-host post-revocation hop: the broker returns an expired-session response without re-auth + retry. */
+  readonly disableAutoReauth?: boolean
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
@@ -313,6 +315,7 @@ export function toBrokerRequest(
       ...(isAuthMutation && !omitCsrf ? { csrfBind: true } : {}),
       ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce

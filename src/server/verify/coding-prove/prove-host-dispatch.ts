@@ -21,6 +21,7 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 import {
   WS_EXCHANGE_METHOD as WS_METHOD,
   wsFrameTexts,
@@ -170,6 +171,8 @@ export async function dispatchExchange(
     : substituteBodyHandles(rawBody, state.mints)
   if (preProbeControlDue(state, rawReq.role, method, resolvedUrl, resolvedHeaders, resolvedBody))
     await sendPreProbeAnonControl(core, state, method, resolvedHref, resolvedHeaders, resolvedBody)
+  const postRevocation = revocationEventRecorded(state)
+  if (postRevocation) core.onCounter?.('coding_prove.temporal_revocation.auto_reauth_disabled')
   let res: RuntimeHttpResponse
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
@@ -186,6 +189,7 @@ export async function dispatchExchange(
           ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
           ...(followRedirects ? { followRedirects } : {}),
+          ...(postRevocation ? { disableAutoReauth: true } : {}),
           session: state.session,
           ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
         },
@@ -250,6 +254,20 @@ export async function dispatchExchange(
   rememberProveWireBody(recorded, resolvedWireBody)
   state.exchanges.push(recorded)
   return recorded
+}
+
+/** Every `temporal_revocation` mode contract (the registry's `revocationEvent` role and its synonyms). */
+const TEMPORAL_REVOCATION_MODES = oracleModeContractsOf('temporal_revocation', undefined)
+
+/**
+ * True once the round recorded its `temporal_revocation` `revocationEvent` exchange: every later hop is a
+ * post-revocation verification arm (`effectAfter`, `postRevokeReplay`, `primaryDeniedCheck`, ...) whose
+ * expired-session response IS the evidence, so the transport must return it as-is instead of transparently re-logging
+ * the persona in and retrying (a re-minted session would mask an enforced revocation). Pre-revocation arms keep normal
+ * broker re-auth, so a stale pre-round session still refreshes before the revocation.
+ */
+function revocationEventRecorded(state: RoundState): boolean {
+  return firstRoleArm(state.exchanges, TEMPORAL_REVOCATION_MODES, 'revocationEvent') !== undefined
 }
 
 /**

@@ -105,6 +105,7 @@ function brokerProveSend(
       ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
       ...(anonymous ? {} : { persona }),
       ...(req.session ? { session: brokerSessionHandle(req.session) } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       runId: scope.runId,
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,

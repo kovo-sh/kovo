@@ -40,6 +40,11 @@ export interface RuntimeHttpRequest {
    */
   readonly followRedirects?: boolean
   /**
+   * Return an expired-session response as-is instead of re-logging the persona in and retrying (broker
+   * `disableAutoReauth`). Set by the prove host on a round's post-revocation hops, whose 401 is the evidence.
+   */
+  readonly disableAutoReauth?: boolean
+  /**
    * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
    * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
    * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
