@@ -131,12 +131,12 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
   return { op, multiOp, truncated: false, querySignature }
 }
 
-/** Canonical opId: persisted queries ALWAYS key on full `sha256Hash` (never client-chosen `operationName`). */
+/** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
 function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
   if (!op) return `gql:persisted:${env.persistedHash ?? 'unknown'}`
   if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
   const fields = [...new Set(op.rootFields)].sort()
-  return `gql:${op.type}:${fields.length > 0 ? fields.join(',') : (op.name ?? env.operationName ?? 'anonymous')}`
+  return `gql:${op.type}:${fields.length > 0 ? fields.join(',') : '__typename'}`
 }
 
 interface ParsedGqlRequest {
