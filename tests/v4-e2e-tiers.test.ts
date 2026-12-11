@@ -58,6 +58,7 @@ import {
   decodeJwtParts,
   dockerAvailable,
   hasTable,
+  listSecondOrderCanaryRows,
   makeHs256Jwt,
   makeLabGrant,
   makePublicGrant,
@@ -77,7 +78,6 @@ import {
   writeLabRepoFixture,
 } from './v4-tier-helpers.ts'
 import type {
-  InlineVerifyFeedback,
   RoleAffinity,
   V4BrokerContract,
   V4LabConfig,
@@ -1116,7 +1116,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.notEqual(m1, m2)
     v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker: m1, injectedOrigin: fx.origin, injectedEndpoint: '/p', injectedParam: 'q' })
     v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker: m2, injectedOrigin: fx.origin, injectedEndpoint: '/p', injectedParam: 'q' })
-    assert.equal(v4.listSecondOrderCanaries(runId, 'planted').length, 2)
+    assert.equal(listSecondOrderCanaryRows(storage, runId, 'planted').length, 2)
   })
 
   test('T1-20b: Store.insertSecondOrderCanary persists planted record in SQLite', async (t) => {
@@ -1133,31 +1133,10 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       runId, assignmentId: aid, marker: 'gn2o_1122aabb',
       injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'persona_a',
     })
-    const rows = v4.listSecondOrderCanaries(runId, 'planted')
+    const rows = listSecondOrderCanaryRows(storage, runId, 'planted')
     assert.equal(rows.length, 1)
     assert.equal(rows[0].id, created.id)
     assert.equal(rows[0].status, 'planted')
-  })
-
-  test('T1-20c: Store.markSecondOrderCanarySurfaced transitions planted -> surfaced -> verified', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const aid = randomUUID()
-    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
-      .run(aid, runId, randomUUID(), Date.now())
-    const v4 = storage as unknown as V4StoreContract
-    const { id } = v4.insertSecondOrderCanary({
-      runId, assignmentId: aid, marker: 'gn2o_cafebabe',
-      injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/comment', injectedParam: 'body', injectedPersona: 'user_a',
-    })
-    v4.markSecondOrderCanarySurfaced(id, {
-      surfacedOrigin: 'http://127.0.0.1:9', surfacedEndpoint: '/admin/export', surfacedPersona: 'admin', status: 'surfaced',
-    })
-    assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 1)
-    v4.markSecondOrderCanarySurfaced(id, {
-      surfacedOrigin: 'http://127.0.0.1:9', surfacedEndpoint: '/admin/export', surfacedPersona: 'admin', status: 'verified',
-    })
-    assert.equal(v4.listSecondOrderCanaries(runId, 'verified').length, 1)
   })
 
   test('T1-20d: second-order matcher ignores immediate reflection on same endpoint + same persona', async (t) => {
@@ -1185,9 +1164,9 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const grant = makeLabGrant(fx.origin, { personas: personaMap })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
-      assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
       await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant, AbortSignal.timeout(5000))
-      assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 1)
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 1)
     })
   })
 
@@ -1213,7 +1192,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       ),
       BrokerDenied,
     )
-    assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 0)
+    assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0)
   })
 
   // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---
@@ -1895,43 +1874,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
   // --- Feature 1: Inline verify_replay_spec & propose_chain_finding ---
 
-  test('T2-01a: Store.incrementReplaySpecAttempt persists attempt_count and last_verification_diff in SQLite', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId, run } = await setupApprovedRun(storage)
-    const aid = randomUUID()
-    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
-      .run(aid, runId, randomUUID(), Date.now())
-    const assignment = storage.db.select().from((await import('../src/server/storage/schema.ts')).assignments).limit(1).get()!
-    const spec = {
-      ...baseReplaySpecFields('http://127.0.0.1:9'),
-      kind: 'http_chain' as const,
-      spaCatchallControl: false,
-      assertionsJq: '{ controlPassed: (.steps.c1.status == 200), confirmed: (.steps.p1.status == 200), observed: "ok", expected: "denied" }',
-      steps: [
-        { id: 'c1', role: 'control' as const, description: 'ctrl', request: { origin: 'http://127.0.0.1:9', method: 'GET' as const, pathAndQuery: '/c', followRedirects: false } },
-        { id: 'p1', role: 'probe' as const, description: 'prb', request: { origin: 'http://127.0.0.1:9', method: 'GET' as const, pathAndQuery: '/p', followRedirects: false } },
-      ],
-    }
-    const row = storage.createReplaySpec(run, assignment, randomUUID(), spec, ['http://127.0.0.1:9'])
-    const v4 = storage as unknown as V4StoreContract
-    const fb: InlineVerifyFeedback = {
-      verdict: 'dismissed',
-      failedStepId: 'p1',
-      controlPassed: true,
-      jqError: 'jq: syntax error',
-      stepStatuses: [{ id: 'c1', role: 'control', status: 200, bodyLen: 12 }],
-      retriesRemaining: 1,
-    }
-    v4.incrementReplaySpecAttempt(row.id, fb)
-    const updated = storage.client.prepare('SELECT attempt_count, verified_inline, last_verification_diff FROM replay_specs WHERE id = ?').get(row.id) as {
-      attempt_count: number
-      verified_inline: number
-      last_verification_diff: string
-    }
-    assert.ok(updated.attempt_count >= 2)
-    assert.match(updated.last_verification_diff, /jq: syntax error/)
-  })
-
   test('T2-01e: propose_chain_finding(verifyNow=true) updates SQLite findings and exposes verification state', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
@@ -2459,18 +2401,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(rows[0].coveragePct ?? rows[0].coverage_pct, 87.5)
   })
 
-  test('T2-10b: Store.recordApiDependency and markApiDependencyTestedBola update tested_bola state', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    const prod = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'POST', pathTemplate: '/api/orders', source: 'spa_crawl' })
-    const cons = v4.upsertEndpoint({ runId, scopeRevision: 1, origin: 'http://127.0.0.1:9', method: 'GET', pathTemplate: '/api/orders/{id}', source: 'spa_crawl' })
-    const dep = v4.recordApiDependency({ runId, producerEndpointId: prod.id, consumerEndpointId: cons.id, resourceKey: 'orderId', personaHandle: 'persona_a' })
-    v4.markApiDependencyTestedBola(dep.id)
-    const deps = v4.listApiDependencies(runId)
-    assert.equal(Boolean(deps[0].testedBola ?? deps[0].tested_bola), true)
-  })
-
   test('T2-10c: POST /orders -> GET /orders/{id} producer-consumer dependency inferred from exchanges', async (t) => {
     const fx = await startHttpFixture(t, (req, _b, res) => {
       res.setHeader('Content-Type', 'application/json')
@@ -2807,20 +2737,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   // --- Feature 15: Opt-In local-lab IAST & Coverage Telemetry ---
 
-  test('T2-15a: Store.insertLabTelemetry and listLabTelemetry persist and retrieve IAST rows', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const v4 = storage as unknown as V4StoreContract
-    const ins = v4.insertLabTelemetry({
-      runId, exchangeId: 'ex-1', traceId: 'tr-1', routesHit: ['/api/orders'],
-      newLinesCovered: 14, sinkEventsCount: 2, hasUnhandledException: true, artifactId: 'art-1',
-    })
-    const rows = v4.listLabTelemetry(runId)
-    assert.equal(rows.length, 1)
-    assert.equal(rows[0].id, ins.id)
-    assert.equal(Boolean(rows[0].hasUnhandledException ?? rows[0].has_unhandled_exception), true)
-  })
-
   test('T2-15d: coverage-driven planner prioritizes endpoints with coverage_pct = 0', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
@@ -3024,7 +2940,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
     )
-    const surfaced = v4.listSecondOrderCanaries(runId, 'surfaced')
+    const surfaced = listSecondOrderCanaryRows(storage, runId, 'surfaced')
     assert.equal(surfaced.length, 1)
   })
 
@@ -3055,27 +2971,8 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       browser.visitPage({ origin: fx.origin, pathAndQuery: '/admin/feed', persona: 'admin_b', runId, assignmentId: aid } as never, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(30_000)),
     )
-    const surfaced = v4.listSecondOrderCanaries(runId, 'surfaced')
+    const surfaced = listSecondOrderCanaryRows(storage, runId, 'surfaced')
     assert.equal(surfaced.length, 1)
-  })
-
-  test('T2-20c: second-order surfacing records surfaced_exchange_id and timestamp in SQLite', async (t) => {
-    const { storage } = makeStore(t)
-    const { runId } = await setupApprovedRun(storage)
-    const aid = randomUUID()
-    storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
-      .run(aid, runId, randomUUID(), Date.now())
-    const v4 = storage as unknown as V4StoreContract
-    const { id } = v4.insertSecondOrderCanary({
-      runId, assignmentId: aid, marker: 'gn2o_12345678',
-      injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/p', injectedParam: 'q', injectedPersona: 'a',
-    })
-    v4.markSecondOrderCanarySurfaced(id, {
-      surfacedOrigin: 'http://127.0.0.1:9', surfacedEndpoint: '/admin', surfacedPersona: 'b', surfacedExchangeId: 'ex-77', status: 'surfaced',
-    })
-    const rows = v4.listSecondOrderCanaries(runId, 'surfaced')
-    assert.equal(rows[0].surfacedExchangeId ?? rows[0].surfaced_exchange_id, 'ex-77')
-    assert.ok(Number(rows[0].surfacedAt ?? rows[0].surfaced_at) > 0)
   })
 
   test('T2-20d: second-order surfacing records high-priority second_order_surface fact for Coordinator', async (t) => {
@@ -3731,7 +3628,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     assert.equal(v4.listApiDependencies(runId).length, 1)
   })
 
-  test('T2-28b: Store CRUD roundtrip for second_order_canaries and lab_telemetry', async (t) => {
+  test('T2-28b: Store CRUD roundtrip for second_order_canaries', async (t) => {
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage)
     const aid = randomUUID()
@@ -3742,11 +3639,9 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       runId, assignmentId: aid, marker: 'gn2o_00112233',
       injectedOrigin: 'http://127.0.0.1:9', injectedEndpoint: '/bio', injectedParam: 'text',
     })
-    assert.equal(v4.listSecondOrderCanaries(runId).length, 1)
-    v4.markSecondOrderCanarySurfaced(c.id, { surfacedOrigin: 'http://127.0.0.1:9', surfacedEndpoint: '/admin', status: 'surfaced' })
-    assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 1)
-    v4.insertLabTelemetry({ runId, exchangeId: 'e1', traceId: 't1', routesHit: ['/bio'], newLinesCovered: 3, sinkEventsCount: 1, hasUnhandledException: false, artifactId: 'a1' })
-    assert.equal(v4.listLabTelemetry(runId).length, 1)
+    const rows = listSecondOrderCanaryRows(storage, runId)
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].id, c.id)
   })
 
   test('T2-28c: Store updateRunPhase0Completed and updateRunDynamicStepBudget persist atomically', async (t) => {
@@ -4086,7 +3981,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     await assertZeroKovoOrphans(runId)
   })
 
-  test('T3-15: Blind 500 SQL error diagnosed via IAST sink telemetry, then confirmed Zero-LLM', async (t) => {
+  test('T3-15: Blind 500 SQL error confirmed Zero-LLM via boolean diff', async (t) => {
     const fx = await startHttpFixture(t, (req, _b, res) => {
       const u = new URL(req.url ?? '/', fx.origin)
       const q = u.searchParams.get('q') ?? ''
@@ -4096,18 +3991,6 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     })
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
-    storage.insertLabTelemetry({
-      runId,
-      exchangeId: 'ex-blind-1',
-      traceId: 'tr-blind-1',
-      routesHit: ['/api/search'],
-      newLinesCovered: 5,
-      sinkEventsCount: 1,
-      hasUnhandledException: true,
-      artifactId: 'ex-blind-1',
-    })
-    const telemetry = (storage as unknown as V4StoreContract).listLabTelemetry(runId)
-    assert.equal(telemetry.length, 1)
     const verified = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
         spec: {
@@ -4529,7 +4412,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           { id: 'p1', role: 'probe', description: 'p', request: { origin: 'http://127.0.0.1:9', method: 'GET', pathAndQuery: '/p', followRedirects: false } },
         ],
       }, ['http://127.0.0.1:9'])
-      v4.incrementReplaySpecAttempt(rs.id, { verdict: 'dismissed', controlPassed: true, stepStatuses: [], retriesRemaining: 1 })
+      s1.client.prepare('UPDATE replay_specs SET attempt_count = attempt_count + 1 WHERE id = ?').run(rs.id)
       s1.client.prepare(`UPDATE runs SET status = 'running' WHERE id = ?`).run(runId)
       s1.close()
     }
@@ -4543,7 +4426,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     const v4b = s2 as unknown as V4StoreContract
     assert.equal(v4b.listEndpoints(savedRunId).length, 2)
     assert.equal(v4b.listApiDependencies(savedRunId).length, 1)
-    assert.equal(v4b.listSecondOrderCanaries(savedRunId).length, 1)
+    assert.equal(listSecondOrderCanaryRows(s2, savedRunId).length, 1)
     const rsRow = s2.client.prepare('SELECT attempt_count FROM replay_specs WHERE run_id = ?').get(savedRunId) as { attempt_count: number }
     assert.ok(rsRow.attempt_count >= 2)
   })
@@ -4869,9 +4752,9 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000)),
         ),
       )
-      assert.equal(v4.listSecondOrderCanaries(runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
+      assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
       await broker.executeHttp(asBrokerRequest({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
-      const surfacedRows = v4.listSecondOrderCanaries(runId, 'surfaced')
+      const surfacedRows = listSecondOrderCanaryRows(storage, runId, 'surfaced')
       assert.equal(surfacedRows.length, 1, 'Expected cross-persona GET /admin/reports to surface canary')
       assert.equal(surfacedRows[0].surfacedPersona ?? surfacedRows[0].surfaced_persona, 'persona_b')
     })

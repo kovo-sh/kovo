@@ -35,13 +35,13 @@ import {
 import type { CompositeReceiptVerification } from '../src/server/composite-receipt.ts'
 import {
   exportRunReceiptBundle,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { findings as findingsTable, replaySpecs, reports, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend, WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 function makeTempDir(prefix: string, t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), `kovo-r4-g6-${prefix}-`))

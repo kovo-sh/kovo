@@ -5,12 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq } from 'drizzle-orm'
-import type {
-  BenchmarkFunnel,
-  FailureTaxonomyBucket,
-  ParamLocation,
-  SecondOrderCanaryStatus,
-} from '../../../domain.ts'
+import type { BenchmarkFunnel, FailureTaxonomyBucket, ParamLocation } from '../../../domain.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import {
   collectionPathFor,
@@ -175,27 +170,6 @@ export abstract class FindingsInventoryRepository extends FindingsRemediationRep
       .all()
   }
 
-  markApiDependencyTestedBola(id: string): ApiDependencyRow {
-    return this.session.transaction(
-      () => {
-        const existing = this.session.db
-          .select()
-          .from(tables.apiDependencies)
-          .where(eq(tables.apiDependencies.id, id))
-          .get()
-        if (!existing) throw new Error('API dependency not found.')
-        this.session.requireRun(existing.runId)
-        return this.session.db
-          .update(tables.apiDependencies)
-          .set({ testedBola: true })
-          .where(eq(tables.apiDependencies.id, id))
-          .returning()
-          .get()!
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
   recordResourceSample(input: {
     runId: string
     ownerPersona: string
@@ -334,121 +308,6 @@ export abstract class FindingsInventoryRepository extends FindingsRemediationRep
       },
       { behavior: 'immediate' },
     )
-  }
-
-  markSecondOrderCanarySurfaced(
-    id: string,
-    details: {
-      surfacedOrigin: string
-      surfacedEndpoint: string
-      surfacedPersona?: string | null
-      surfacedExchangeId?: string | null
-      status?: 'surfaced' | 'verified'
-    },
-  ): SecondOrderCanaryRow {
-    return this.session.transaction(
-      () => {
-        const existing = this.session.db
-          .select()
-          .from(tables.secondOrderCanaries)
-          .where(eq(tables.secondOrderCanaries.id, id))
-          .get()
-        if (!existing) throw new Error('Second-order canary not found.')
-        this.session.requireRun(existing.runId)
-        const updated = this.session.db
-          .update(tables.secondOrderCanaries)
-          .set({
-            surfacedOrigin: details.surfacedOrigin,
-            surfacedEndpoint: redact(details.surfacedEndpoint),
-            surfacedPersona: details.surfacedPersona ?? null,
-            surfacedExchangeId: details.surfacedExchangeId ?? null,
-            status: details.status ?? 'surfaced',
-            surfacedAt: Date.now(),
-          })
-          .where(eq(tables.secondOrderCanaries.id, id))
-          .returning()
-          .get()!
-        this.session.event(
-          updated.runId,
-          'second_order_canary.surfaced',
-          `Second-order canary surfaced on ${updated.surfacedOrigin}${updated.surfacedEndpoint ?? ''}.`,
-          {
-            canaryId: updated.id,
-            marker: updated.marker,
-            injectedOrigin: updated.injectedOrigin,
-            injectedEndpoint: updated.injectedEndpoint,
-            surfacedOrigin: updated.surfacedOrigin,
-            surfacedEndpoint: updated.surfacedEndpoint,
-            surfacedPersona: updated.surfacedPersona,
-            status: updated.status,
-          },
-        )
-        return updated
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
-  listSecondOrderCanaries(runId: string, status?: SecondOrderCanaryStatus): SecondOrderCanaryRow[] {
-    this.assertTenantRun(runId)
-    const where = status
-      ? and(
-          eq(tables.secondOrderCanaries.runId, runId),
-          eq(tables.secondOrderCanaries.status, status),
-        )
-      : eq(tables.secondOrderCanaries.runId, runId)
-    return this.session.db
-      .select()
-      .from(tables.secondOrderCanaries)
-      .where(where)
-      .orderBy(desc(tables.secondOrderCanaries.createdAt))
-      .all()
-  }
-
-  insertLabTelemetry(input: {
-    runId: string
-    exchangeId: string
-    traceId: string
-    routesHit: readonly string[]
-    newLinesCovered: number
-    sinkEventsCount: number
-    hasUnhandledException: boolean
-    artifactId: string
-  }): LabTelemetryRow {
-    const cleanRoutes = [...new Set(input.routesHit.map(r => redact(r)))]
-    const newLinesCovered = Number.isFinite(input.newLinesCovered)
-      ? Math.max(0, Math.round(input.newLinesCovered))
-      : 0
-    const sinkEventsCount = Number.isFinite(input.sinkEventsCount)
-      ? Math.max(0, Math.round(input.sinkEventsCount))
-      : 0
-    return this.session.db
-      .insert(tables.labTelemetry)
-      .values({
-        id: randomUUID(),
-        runId: input.runId,
-        exchangeId: input.exchangeId,
-        traceId: input.traceId,
-        routesHit: cleanRoutes,
-        newLinesCovered,
-        sinkEventsCount,
-        hasUnhandledException: Boolean(input.hasUnhandledException),
-        artifactId: input.artifactId,
-        createdAt: Date.now(),
-      })
-      .onConflictDoUpdate({
-        target: [tables.labTelemetry.runId, tables.labTelemetry.traceId],
-        set: {
-          exchangeId: input.exchangeId,
-          routesHit: cleanRoutes,
-          newLinesCovered,
-          sinkEventsCount,
-          hasUnhandledException: Boolean(input.hasUnhandledException),
-          artifactId: input.artifactId,
-        },
-      })
-      .returning()
-      .get()
   }
 
   listLabTelemetry(runId: string): LabTelemetryRow[] {

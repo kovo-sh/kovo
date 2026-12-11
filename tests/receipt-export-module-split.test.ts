@@ -22,18 +22,17 @@ import * as retestModule from '../src/server/app/export/receipt-export-retest.ts
 import * as signingModule from '../src/server/app/export/receipt-export-signing.ts'
 import { findings as findingsTable, replaySpecs } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const FACADE_RUNTIME_EXPORTS = [
   'buildCommandHint',
   'buildPortableCompositeReceiptRecord',
   'exportRunReceiptBundle',
   'extractStoreCompositeReceipts',
-  'getReceiptSigningPublicKey',
   'isPortableCompositeReceiptRecord',
   'loadOrCreateReceiptSigningKeyPair',
   'loadRetestCompositeArtifacts',
   'orderCompositeHops',
-  'verifyProofReceiptBundle',
 ]
 
 const SECRET = 'receipt-export-split-hmac-secret'
@@ -117,7 +116,7 @@ describe('receipt-export module split', () => {
     )
   })
 
-  test('signed composite bundle round-trips through facade verification', () => {
+  test('signed composite bundle round-trips through independent verification', () => {
     const record = facade.buildPortableCompositeReceiptRecord(
       { receipt: compositeFixture(), compositeVerdict: 'fixed', patchBrokeHopId: 'hop-2' },
       { secrets: [], zdr: false },
@@ -142,7 +141,7 @@ describe('receipt-export module split', () => {
       coverageGaps: {},
     } as unknown as ProofReceiptExportPayload
     const bundle = signHmacBundle(payload)
-    assert.deepEqual(facade.verifyProofReceiptBundle(bundle, { secret: SECRET }), {
+    assert.deepEqual(verifyProofReceiptBundle(bundle, { secret: SECRET }), {
       valid: true,
       verifiedRecords: 0,
       verifiedCompositeRecords: 1,
@@ -152,7 +151,7 @@ describe('receipt-export module split', () => {
       ...payload,
       compositeReceipts: [{ ...record, terminalVulnClass: 'other_class' }],
     })
-    const result = facade.verifyProofReceiptBundle(tampered, { secret: SECRET })
+    const result = verifyProofReceiptBundle(tampered, { secret: SECRET })
     assert.equal(result.valid, false)
     assert.match(result.reason ?? '', /Composite receipt SHA-256 mismatch/)
   })
@@ -344,7 +343,7 @@ describe('receipt-export composite gate', () => {
         new Set(bundle.payload.records.map(r => r.findingId)),
         new Set([sharedA, sharedB, hopEscape]),
       )
-      assert.deepEqual(facade.verifyProofReceiptBundle(bundle, { secret: SECRET }), {
+      assert.deepEqual(verifyProofReceiptBundle(bundle, { secret: SECRET }), {
         valid: true,
         verifiedRecords: 3,
         verifiedCompositeRecords: 2,

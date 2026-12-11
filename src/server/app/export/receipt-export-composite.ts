@@ -2,7 +2,6 @@
  * Portable ProofReceipt export — deterministic DAG hop ordering and redacted, digested
  * `PortableCompositeReceiptRecord` construction for multi-hop composite receipts.
  */
-import { CAUSAL_EDGE_KINDS, REPLAY_MODES } from '../../composite-receipt.ts'
 import type {
   CausalEdgeBinding,
   CompositeProofReceipt,
@@ -23,9 +22,6 @@ import type {
   PortableCompositeReceiptRecord,
   PortableTranscriptSlice,
 } from './receipt-export-types.ts'
-
-export const VALID_EDGE_KINDS = new Set<string>(CAUSAL_EDGE_KINDS)
-export const VALID_REPLAY_MODES = new Set<string>(REPLAY_MODES)
 
 /** Deterministic topological hop ordering for DAG export, Markdown, and SARIF codeFlows. */
 export function orderCompositeHops(receipt: CompositeProofReceipt): HopReceipt[] {

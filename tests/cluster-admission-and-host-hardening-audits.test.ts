@@ -46,9 +46,7 @@ import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
 import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   exportRunReceiptBundle,
-  getReceiptSigningPublicKey,
   loadOrCreateReceiptSigningKeyPair,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import {
@@ -68,6 +66,7 @@ import {
   validateUnifiedDiff,
 } from '../src/server/unified-diff.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { getReceiptSigningPublicKey, verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 // Consolidated from tests/audit-admission-fixes.test.ts.
 describe('admission, broker, and transport audit fixes', () => {

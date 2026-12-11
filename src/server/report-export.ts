@@ -17,7 +17,6 @@ import {
   extractStoreCompositeReceipts,
   isPortableCompositeReceiptRecord,
   loadRetestCompositeArtifacts,
-  verifyProofReceiptBundle,
 } from './receipt-export.ts'
 import type {
   CompositeReceiptExportInput,
@@ -45,7 +44,7 @@ import { appendReportFindingSections, buildReportHeaderLines } from './app/expor
 // Facade: Markdown report rendering lives in `./app/export/report-export-*.ts`; this module keeps the public
 // export surface plus the report-version snapshot and composite-normalization steps.
 
-export { exportRunReceiptBundle, verifyProofReceiptBundle }
+export { exportRunReceiptBundle }
 
 export type CompositeChainMarkdownInput =
   | PortableCompositeReceiptRecord
