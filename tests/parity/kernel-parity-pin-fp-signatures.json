@@ -930,6 +930,7 @@
     "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-bl-tenant-nouns-organisations-single-foreign-slug-fp",
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
     "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",
     "r305-blk-p2-spi-sync-core-null-envelope-fp",
