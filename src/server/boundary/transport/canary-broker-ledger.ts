@@ -188,12 +188,13 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
   }
 
   /**
-   * Mint-time kernel arm role (`live` / `inert`) of a token `runId` minted (custody record), else null (unknown /
-   * foreign-run token, or an `internal` sentinel root, which is never a probe or control arm).
+   * Mint-time custody role of a token `runId` minted (custody record), else null (unknown / foreign-run token).
+   * `live` / `inert` are kernel arm roles; an `internal` sentinel root is a boundary target whose `internal_hit`
+   * receipts feed the kernel's boundary tiers, never a probe or control arm.
    */
-  carrierRoleOf(token: string, runId: string): Exclude<CanaryCarrierRole, 'internal'> | null {
+  carrierRoleOf(token: string, runId: string): CanaryCarrierRole | null {
     const meta = this.minted.get(token.trim().toLowerCase())
-    if (!meta || meta.runId !== runId || meta.carrierRole === 'internal') return null
+    if (!meta || meta.runId !== runId) return null
     return meta.carrierRole
   }
 

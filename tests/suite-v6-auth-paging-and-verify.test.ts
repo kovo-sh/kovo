@@ -1174,7 +1174,7 @@ describe('v6-verifier-harden', () => {
     assert.equal(inert.evidence.activeMarkup, false)
 
     // The planted stored-markup impact, evidenced the supported way: the stored write carries a
-    // host-minted probe nonce, the HTML render places it in an event-handler attribute, and a
+    // host-minted probe nonce, the HTML render places it in a code token of an event handler, and a
     // same-route control render does not contain it (mirrors tests/movea-oracle-invar.test.ts).
     const nonce = 'kovo_nonce_v6harden01'
     const html = { 'content-type': 'text/html; charset=utf-8' }
@@ -1183,8 +1183,15 @@ describe('v6-verifier-harden', () => {
       probeNonces: [nonce],
       steps: [
         { id: 'c', arm: 'control', method: 'GET', route: '/api/reports/9f1/render', pathAndQuery: '/api/reports/9f1/render', status: 200, actor: ownerActor, responseHeaders: html, body: '<section class="report"><h2><b>gnmarker</b></h2></section>' },
-        { id: 'w', arm: 'probe', method: 'PATCH', route: '/api/reports/9f1', pathAndQuery: '/api/reports/9f1', status: 200, actor: ownerActor, requestJson: { name: `<img src=x onerror="report('${nonce}')">` }, json: { ok: true } },
-        { id: 'p', arm: 'probe', method: 'GET', route: '/api/reports/9f1/render', pathAndQuery: '/api/reports/9f1/render', status: 200, actor: ownerActor, responseHeaders: html, body: `<section class="report"><h2><img src=x onerror="report('${nonce}')"></h2></section>` },
+        {
+          id: 'w', arm: 'probe', method: 'PATCH', route: '/api/reports/9f1', pathAndQuery: '/api/reports/9f1', status: 200,
+          actor: ownerActor, requestJson: { name: `<img src=x onerror="report(${nonce})">` }, json: { ok: true },
+        },
+        {
+          id: 'p', arm: 'probe', method: 'GET', route: '/api/reports/9f1/render', pathAndQuery: '/api/reports/9f1/render',
+          status: 200, actor: ownerActor, responseHeaders: html,
+          body: `<section class="report"><h2><img src=x onerror="report(${nonce})"></h2></section>`,
+        },
       ],
     })
     assert.equal(active.satisfied, true, active.reason)

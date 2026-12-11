@@ -114,7 +114,8 @@ export function bindRecordedEvidence(
 /** Carrier shape of a host-minted OOB canary: `live` = a fetchable callback URL, `inert` = the bare (non-fetching) token. */
 /** `json` = a live carrier whose broker readback is served as JSON (`<broker>/r/<token>.json`). */
 /** `imds` = a live carrier riding the run's internal metadata sentinel URL (`<imds>/i/<imdsToken>/<token>/latest/...`). */
-export type ProveOobCarrier = 'live' | 'json' | 'inert' | 'imds'
+/** `internal` = a live carrier riding a fresh any-method internal sentinel URL (`<internal>/s/<sentinel>/<token>`). */
+export type ProveOobCarrier = 'live' | 'json' | 'inert' | 'imds' | 'internal'
 
 /** One run-bound broker canary minted for `kovo.mint('oobCanary')`: `value` is what the script's handle substitutes to. */
 export interface ProveOobMint {

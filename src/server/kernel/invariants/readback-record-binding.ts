@@ -173,13 +173,15 @@ export function probeView<S extends RecordStep & { readonly method: string }>(
 /**
  * A control write's request carries one of `values` (the probe readback's changed values): a scalar anywhere in its JSON
  * body (a full walk, any key, empty strings included: a bulk or JSON-Patch body), or inside its decoded raw (form / text)
- * body or query string.
+ * body or query string. BH73: the host fact log projects a non-JSON body as a raw `requestJson` string, so that string is
+ * raw body text too.
  */
 export function requestCarriesValue(
   control: RecordStep & { readonly requestBody?: string },
   values: readonly string[],
 ): boolean {
-  let raw = `${control.requestBody ?? ''} ${normalizedReadTarget(control).split('?')[1] ?? ''}`
+  const text = typeof control.requestJson === 'string' ? control.requestJson : ''
+  let raw = `${control.requestBody ?? ''} ${text} ${normalizedReadTarget(control).split('?')[1] ?? ''}`
   try {
     raw = decodeURIComponent(raw.replaceAll('+', ' '))
   } catch {

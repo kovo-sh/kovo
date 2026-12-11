@@ -319,6 +319,9 @@
     "w4a3-final-runners-neon-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
+    "r305-bh73-review1-repeated-transition-same-route-overlap-fp",
+    "bh73-readback-form-body-bulk-purge-fp",
+    "bh73-repeated-transition-cited-topup-in-window-fp",
     "bh68-authz-delete-prober-own-404-readback-fp",
     "bh68-business-logic-peer-denial-other-query-object-fp",
     "r305-bh68-review10-business-logic-peer-denial-other-body-fp",
@@ -701,7 +704,24 @@
     "r305-c23-fp-revocation-cross-origin-effect-decoy",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
-    "r305-fp02-calculator-json-escaped-whitespace"
+    "r305-fp02-calculator-json-escaped-whitespace",
+    "c23-fp-redirect-control-object-stored-target",
+    "r305-c23-fp-bh71-review-encoded-store-carrier",
+    "r305-c23-fp-bh71-review2-control-arm-unbound-store",
+    "r305-c23-fp-bh71-review3-jar-self-attested-encoded-cookie",
+    "r305-c23-fp-bh71-review4-idna-nested-dup-slot",
+    "r305-c23-fp-bh71-review5-tab-bom-split-host",
+    "r305-c23-fp-bh71-review6-idna-host-token-boundary",
+    "r305-c23-fp-bh71-review7-percent-escape-split-and-base64-wrapped-host",
+    "r305-c23-fp-bh71-review8-base64-separator-split-cookie",
+    "r305-c23-fp-bh71-review9-location-unicode-trim-and-hex-hint-header",
+    "r305-c23-fp-bh71-review10-control-arm-encoded-state-store",
+    "r305-c23-fp-bh71-review11-variant-only-return-cookie",
+    "r305-c23-fp-bh71-review12-variant-without-canary-undecodable-slot",
+    "r305-c23-fp-bh71-review13-semicolon-selector-in-canary-slot",
+    "r305-c23-fp-bh71-review14-volatile-transport-header-carrier",
+    "r305-c23-fp-bh71-review15-turned-away-copy-identity",
+    "r305-c23-fp-bh71-review16-location-shape-and-arm-seq"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",

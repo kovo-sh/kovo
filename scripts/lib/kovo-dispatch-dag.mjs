@@ -116,7 +116,7 @@ export function parseLease(lease, where, UsageError = Error) {
   return [...new Set(lease.map(g => g.trim()))]
 }
 
-function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
+export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError }) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new UsageError(`${where} must be an object`)
   const jobFields = Object.fromEntries(Object.entries(raw).filter(([k]) => !DAG_KEYS.has(k)))
@@ -292,7 +292,7 @@ export function formatDagPlan(nodes, { autoMerge = false, waveTitle = '' } = {})
  * Eager DAG execution. `runNode(node)` resolves `{ exit, ... }` (exit 0 = success, i.e. merged when
  * auto-merge applies). Resolves `Map<id, { status: ok|failed|skipped-upstream-failed, exit, ... }>`.
  */
-export function runDag(nodes, { runNode, say = () => {}, isAborted = () => false }) {
+export function runDag(nodes, { runNode, say = () => {}, isAborted = () => false, live = null }) {
   const results = new Map()
   const started = new Set()
   let running = 0
@@ -338,7 +338,9 @@ export function runDag(nodes, { runNode, say = () => {}, isAborted = () => false
             pump()
           })
       }
+      live?.sync() // --append inbox (kovo-dispatch-dag-inbox.mts): meta.json mirrors node states
       if (running > 0) return
+      if (live?.settle()) return pump() // final inbox drain closes the last-millisecond append race
       for (const n of nodes) {
         if (!results.has(n.id))
           results.set(n.id, {
@@ -349,6 +351,7 @@ export function runDag(nodes, { runNode, say = () => {}, isAborted = () => false
       }
       resolveAll(results)
     }
+    live?.start({ nodes, started, results, pump, isAborted })
     pump()
   })
 }
@@ -791,6 +794,7 @@ export async function runDagDispatch(opts, host) {
   }
   if (opts.jobs.length && !poolOk()) return 2
   host.onPlan?.(plan)
+  const live = host.openLiveRun?.(plan) ?? null // `--append` inbox; appended nodes join opts.dag (one summary)
   const { repoRoot } = plan
   const say = l => stderr.write(`${l}\n`)
   const abort = { aborted: false, children: new Set() }
@@ -821,6 +825,7 @@ export async function runDagDispatch(opts, host) {
     say,
   }
   const runNode = async node => {
+    nodeSignals.setMaxListeners(Math.max(nodeSignals.getMaxListeners(), opts.dag.length))
     if (node.kind === 'cmd') {
       const timeoutSec = opts.timeoutSec
       return runDagCmd(node, { repoRoot, env, stderr, spawnImpl: cmdSpawn, timeoutSec, abort })
@@ -853,8 +858,9 @@ export async function runDagDispatch(opts, host) {
   }
   let results
   try {
-    results = await runDag(opts.dag, { runNode, say, isAborted: () => abort.aborted })
+    results = await runDag(opts.dag, { runNode, say, isAborted: () => abort.aborted, live })
   } finally {
+    live?.close()
     signalTarget.off?.('SIGTERM', onSigterm)
     signalTarget.off?.('SIGINT', onSigint)
     nodeSignals.removeAllListeners()

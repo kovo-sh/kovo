@@ -11,6 +11,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { tokenPattern } from '../../../boundary/transport/canary-broker-callback.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type {
+  OobAddressClass,
   OobBoundaryEvidence,
   OobBoundaryReceipt,
   OobCarrierArm,
@@ -19,10 +20,16 @@ import type {
 import type { NonAuthzCustodyRequest } from '../../inline/non-authz-dispatch.ts'
 import { scalarLeaves, tryParseJson } from './json-leaves.ts'
 
+/**
+ * Mint-time custody role: `live` / `inert` kernel arms, or an `internal` sentinel root (a boundary target whose
+ * `internal_hit` receipts feed Tier A / Tier B, never a probe or control arm).
+ */
+export type HostOobCarrierRole = OobCarrierArm['carrierRole'] | 'internal'
+
 /** Collector custody over one host-minted carrier token (never worker prose). */
 export interface HostOobCarrierCustody {
   /** Mint-time carrier role from the broker's custody record (an inert twin may ride a non-routable URL). */
-  readonly role: OobCarrierArm['carrierRole']
+  readonly role: HostOobCarrierRole
   /** Earliest host-recorded send of the carrier (it provably existed by then): the kernel token's issued-at. */
   readonly issuedAtMs: number
   /** Host-recorded exchanges that carried the carrier; a live callback is attributable only when exactly one did. */
@@ -30,7 +37,7 @@ export interface HostOobCarrierCustody {
   /** Collector watch over the carrier closed at this time (every receipt up to it is in `hits`). */
   readonly observedUntilMs: number
   readonly hits: readonly { readonly protocol: string; readonly receivedAtMs: number }[]
-  /** Broker boundary receipts on this token (`readback_served` / `imds_hit`), each with its attested digest. */
+  /** Broker boundary receipts on this token (`readback_served` / `internal_hit` / `imds_hit`) with attested digests. */
   readonly receipts?: readonly HostOobBoundaryReceipt[]
 }
 
@@ -52,6 +59,8 @@ export interface HostOobCollectorCustody {
   readonly carriersIn: (value: string) => readonly string[]
   /** Custody over one carrier, or null when the collector never minted it for this run. */
   readonly custodyOf: (token: string) => HostOobCarrierCustody | null
+  /** Host-verified address class of the external callback / internal sentinel bases (blind `internal_hit` premise). */
+  readonly addressClass: () => OobAddressClass
 }
 
 /** Run-scoped view of the host canary broker (`CanaryBroker.checkCanary`). */
@@ -70,16 +79,29 @@ export interface HostOobBrokerView {
     }[]
   }
   /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
-  carrierRoleOf(token: string, runId: string): OobCarrierArm['carrierRole'] | null
+  carrierRoleOf(token: string, runId: string): HostOobCarrierRole | null
+  /** Raw address class of the external callback base and the internal-route base (`CanaryBroker.addressClass`). */
+  addressClass(): OobAddressClass
 }
 
 interface Carrier {
   readonly fact: Readonly<HostExchangeFact>
   readonly token: string
   readonly slot: string
-  readonly role: 'live' | 'inert'
+  readonly role: HostOobCarrierRole
   readonly custody: HostOobCarrierCustody
 }
+
+/** A carrier that can be a kernel arm (an `internal` sentinel root never is). */
+type ArmCarrier = Carrier & { readonly role: OobCarrierArm['carrierRole'] }
+const isArmOf =
+  (role: OobCarrierArm['carrierRole']) =>
+  (c: Carrier): c is ArmCarrier =>
+    c.role === role
+
+/** Broker receipt kinds per kernel boundary tier (the kernel re-checks every kind itself). */
+const READBACK_RECEIPT_KINDS: ReadonlySet<string> = new Set(['readback_served', 'internal_hit'])
+const INTERNAL_TIER_RECEIPT_KINDS: ReadonlySet<string> = new Set(['imds_hit', 'internal_hit'])
 
 const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
 const HMAC_KEY_BYTES = 32
@@ -185,7 +207,7 @@ const singleSend = (c: Carrier): boolean => c.custody.sends === 1
 const attributableReceipts = (c: Carrier): readonly HostOobBoundaryReceipt[] =>
   singleSend(c) ? (c.custody.receipts ?? []) : []
 
-function armOf(c: Carrier, collector: HostOobCollectorCustody): OobCarrierArm {
+function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm {
   const startedAtMs = factStartMs(c.fact)
   const endedAtMs = factEndMs(c.fact)
   const token = kernelToken(collector, c)
@@ -326,15 +348,16 @@ export function oobProbeReadbackOf(
 
 /**
  * Tier A / Tier B boundary evidence for the kernel from broker receipts on the carriers the probe sent: a
- * `readback_served` receipt whose attested secret the probe (or its host-timed 2-step readback) response echoes, and
- * every `imds_hit` receipt on a carried IMDS sentinel token, both from single-send carriers only. Receipts on an
+ * `readback_served` / `internal_hit` receipt whose attested secret the probe (or its host-timed 2-step readback)
+ * response echoes, and every `imds_hit` / `internal_hit` receipt on a carried internal sentinel token, plus the
+ * broker's address class, all from single-send carriers only. Receipts on an
  * arm's own carrier keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind
  * external callback) when none exist.
  */
 function boundaryOf(
   collector: HostOobCollectorCustody,
-  live: Carrier,
-  control: Carrier | undefined,
+  live: ArmCarrier,
+  control: ArmCarrier | undefined,
   readbackBodies?: OobReadbackBodies,
 ): OobBoundaryEvidence | undefined {
   const tokenOf = (c: Carrier): string =>
@@ -362,13 +385,12 @@ function boundaryOf(
   for (const c of carried) {
     if (readback) continue
     for (const r of attributableReceipts(c)) {
-      const secret =
-        r.kind === 'readback_served'
-          ? echoedSecret(
-              combineResponseBodies(probeBody, probeReadback?.responseBody),
-              r.servedSecretSha256,
-            )
-          : null
+      const secret = READBACK_RECEIPT_KINDS.has(r.kind)
+        ? echoedSecret(
+            combineResponseBodies(probeBody, probeReadback?.responseBody),
+            r.servedSecretSha256,
+          )
+        : null
       if (secret) {
         readback = { responseSecret: secret, receipt: receipt(c, r) }
         break
@@ -377,13 +399,14 @@ function boundaryOf(
   }
   const imdsReceipts = carried.flatMap(c =>
     attributableReceipts(c)
-      .filter(r => r.kind === 'imds_hit')
+      .filter(r => INTERNAL_TIER_RECEIPT_KINDS.has(r.kind))
       .map(r => receipt(c, r)),
   )
   if (!readback && imdsReceipts.length === 0) return undefined
   return {
     readback,
     imdsReceipts,
+    addressClass: collector.addressClass(),
     probeRequestText: requestText(live.fact),
     probeResponseBody: probeBody,
     controlRequestText: control ? requestText(control.fact) : '',
@@ -428,8 +451,8 @@ export type OobInertControlEligibility =
 
 function inertEligibility(
   carriers: readonly Carrier[],
-  live: Carrier,
-  control: Carrier | undefined,
+  live: ArmCarrier,
+  control: ArmCarrier | undefined,
 ): OobInertControlEligibility {
   if (control)
     return {
@@ -437,7 +460,7 @@ function inertEligibility(
       exchangeId: control.fact.exchangeId,
       structuralTwin: sameShape(control, live),
     }
-  const others = carriers.filter(c => c.token !== live.token)
+  const others = carriers.filter(c => c.token !== live.token && c.role !== 'internal')
   const secondLive = others.find(c => c.role === 'live')
   if (secondLive) return { kind: 'live_minted', slot: secondLive.slot }
   const sameExchange = others.find(c => c.fact.exchangeId === live.fact.exchangeId)
@@ -466,7 +489,7 @@ export function assembleOobCustodyFromTrace(
 } {
   const carriers = collector ? facts.flatMap(f => carriersOf(f, collector)) : []
   // An IMDS sentinel is a boundary target, not the OOB collector carrier: prefer a live carrier without imds receipts.
-  const lives = carriers.filter(c => c.role === 'live')
+  const lives = carriers.filter(isArmOf('live'))
   const live =
     lives.filter(c => !(c.custody.receipts ?? []).some(r => r.kind === 'imds_hit')).at(-1) ??
     lives.at(-1)
@@ -478,9 +501,9 @@ export function assembleOobCustodyFromTrace(
     }
     return { request, facts, inertControl: { kind: 'no_live_carrier' } }
   }
-  const inert = carriers.filter(
-    c => c.role === 'inert' && c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId,
-  )
+  const inert = carriers
+    .filter(isArmOf('inert'))
+    .filter(c => c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId)
   const control = inert.find(c => sameShape(c, live)) ?? inert[0]
   const boundary = boundaryOf(collector, live, control, readbackBodies)
   const probe = armOf(live, collector)
@@ -541,6 +564,7 @@ export function hostOobCollectorFromBroker(
     runId,
     hmacKey: collectorKey(broker),
     carriersIn: brokerCarriers,
+    addressClass: () => broker.addressClass(),
     custodyOf: token => {
       const role = broker.carrierRoleOf(token, runId)
       const check = broker.checkCanary(token, { runId })

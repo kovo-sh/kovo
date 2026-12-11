@@ -42,6 +42,7 @@ function broker(
       if (runOf[token] !== runId) return null
       return token === CONTROL ? 'inert' : 'live'
     },
+    addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
   }
 }
 

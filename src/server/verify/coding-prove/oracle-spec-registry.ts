@@ -51,7 +51,12 @@ export const SDK_MINT_SPECS = Object.freeze({
     '{ base, true/falseArm }',
   ),
   booleanOperands: sdkMint('record', false, ['format'], '{ a, bEqual, bUnequal }', OPERAND_FMT),
-  oobCanary: sdkMint('handle', true, ['carrier'], "OOB URL; carrier: 'json' | 'imds' | 'inert'."),
+  oobCanary: sdkMint(
+    'handle',
+    true,
+    ['carrier'],
+    "OOB URL; carrier: 'json' | 'imds' | 'internal' | 'inert'.",
+  ),
   fsSentinel: sdkMint('record', true, ['webRoot'], '{ path, dir, nonce } outside the served root.'),
   fsSnapshot: sdkMint('record', true, [], '{ seq, entries } of the fsSentinel drop dir.'),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
@@ -385,7 +390,8 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     note:
       "Required: an independent bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN role:'control' exchange " +
       "on the probe's route + slot. Create -> trigger flows run the SAME create -> id -> trigger (role:'afterRead') " +
-      "sequence per arm, control arm first; never resend the canary. Blind fetch, no echo: carrier: 'imds'.",
+      "sequence per arm, control arm first; never resend the canary. Blind fetch, no echo: carrier: 'imds' " +
+      "(GET metadata path) or 'internal' (any method / path).",
     modes: [
       {
         spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',
@@ -457,8 +463,8 @@ await kovo.get(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
     summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
     note:
       "role:'variant' + role:'control' on one surface: CORS = credentialed read sending kovo.mint('corsCanaryOrigin') " +
-      "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control, " +
-      'the canary carried only in a query or body parameter (never in Referer / Origin, which apps echo back).',
+      "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control sent " +
+      'after the variant, the canary carried only in a query or body parameter (never in Referer / Origin, which apps echo back).',
     modes: [
       {
         spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | control variant',
@@ -469,8 +475,8 @@ await kovo.get(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanary
       {
         spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
         aliases: HEADER_ALIASES,
-        ex: `await kovo.get(a.id, '/fixture-b/go', { query: { next: '/home' }, role: 'control' })
-await kovo.get(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') }, role: 'variant' })`,
+        ex: `await kovo.get(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') }, role: 'variant' })
+await kovo.get(a.id, '/fixture-b/go', { query: { next: '/home' }, role: 'control' })`,
       },
     ],
   },
