@@ -15,6 +15,7 @@ Council `c54-oss-0day-oracles` Wave 4 (`DECISION: C54-OSS-0DAY-ORACLES: b`). Ker
   An entry escapes only when its path is absolute, has a drive prefix, or its cumulative `..` depth drops below 0.
   The module also hosts `assessZipDownloadBinding`, which runs the C-BIND-2D operation binding between the control
   download and the variant download.
+
 - `src/server/kernel/oracles/file-boundary.ts`: the new `archive_entry_traversal` mode. `out_of_root_read`,
   `out_of_root_write` and `archive_slip` behave exactly as before; the only shared-code change is that
   `sentinelWeakness` now takes `(value, publicFields)`. The new mode confirms only when all of these hold:
