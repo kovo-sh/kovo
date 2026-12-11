@@ -76,6 +76,13 @@ describe('host lease path gate: destructive verb forms', () => {
     })
   }
 
+  for (const path of ['/api/OAuth/callback', '/api/APIKeys', '/api/ACLs', '/api/XMLBilling']) {
+    test(`acronym subject ${path} stays high-risk under both tokenizations`, () => {
+      assert.equal(isHighRiskOrExternalMutationPath(path), true)
+      assert.equal(leaseEligible('host_nondestructive', path), false)
+    })
+  }
+
   test('every path verb the gate flags is also a shared destructive-action token', () => {
     for (const path of DESTRUCTIVE_PATHS) {
       assert.equal(hasDestructiveActionToken(path), true, path)

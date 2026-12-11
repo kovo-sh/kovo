@@ -230,6 +230,20 @@ const HIGH_RISK_PATH_SUBJECTS = new Set([
   'import',
 ])
 
+/**
+ * Subject tokens are the UNION of the lower->upper camel split (`OAuth` -> oauth, `APIKeys` -> apikeys, `ACLs` -> acls)
+ * and the ABBR+Pascal split (`XMLBilling` -> billing): the finer split alone would fragment acronym subjects and
+ * fail open, so the gate never covers less than either tokenization.
+ */
+function pathSubjectTokens(seg: string): string[] {
+  const camelOnly = seg
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  return [...camelOnly, ...splitIdentifierTokens(seg)]
+}
+
 function extractRawPathname(pathAndQuery: string): string {
   const trimmed = (pathAndQuery || '').trim()
   if (!trimmed) return '/'
@@ -283,7 +297,7 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
   for (const seg of pathname.split('/')) {
     if (!seg) continue
     if (seg.includes('*') || hasDestructiveActionToken(seg)) return true
-    if (splitIdentifierTokens(seg).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
+    if (pathSubjectTokens(seg).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
   }
   return false
 }
