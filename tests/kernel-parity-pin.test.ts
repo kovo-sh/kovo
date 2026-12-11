@@ -446,6 +446,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r3-05-tenancy-created-id-write-foreign-record-fp': {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
   },
+  'r3-05-tenancy-created-id-delete-foreign-record-fp': {
+    mode: 'delete', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
+  },
   'v10-tenancy-canary-opus-bypass-r3-innermost-object-binding-fp': {
     mode: 'write', anchor: 'before', mintedIn: 'setup', after: 'after', anon: ['anon_same_object'],
   },

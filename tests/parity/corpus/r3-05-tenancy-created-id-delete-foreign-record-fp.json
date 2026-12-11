@@ -1,0 +1,137 @@
+{
+  "id": "r3-05-tenancy-created-id-delete-foreign-record-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-created-id-delete",
+  "description": "Delete mode on a victim-created object addressed by its server-assigned uid (R3-05 W10 write/delete). The victim create `POST /api/folders` is non-echoing and returns only the created uid, and the cross-tenant delete path ends in that uid, but the before-read at that path returns a DIFFERENT record: its own plain `uid` is another value and the created uid appears only as a `<collection>Uid` foreign key. Delete mode has no after-read record check, so the before-read's own `id|uid|uuid` precedence is the only gate: the readback never proves it is the created object, and a later not-found readback must not be attributed to it. The oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Created uid only as a foreign key on another record does not bind a cross-tenant delete",
+    "impact": "The before-read record is not the victim-created object, so the delete is not attributed to it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Created uid only as a foreign key on another record does not bind a cross-tenant delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-created-delete-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-created-delete-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 3, \"uid\": \"f7Qa2c9X\"}",
+      "requestJson": {
+        "title": "kovo_tc_2f9c6a1e8b4d47f3a0c5e9b2d7f1a836"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uid\": \"Zr81kqP0\", \"folderUid\": \"f7Qa2c9X\", \"title\": \"kovo_tc_2f9c6a1e8b4d47f3a0c5e9b2d7f1a836\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"deleted\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/f7Qa2c9X",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"not found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401 and .steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: victim_object_binding_missing (before-read own uid is not the created uid)\" }"
+  }
+}
