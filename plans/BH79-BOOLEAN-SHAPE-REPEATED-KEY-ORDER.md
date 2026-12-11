@@ -21,6 +21,12 @@
 - R3-05 review (claude-opus-5-5, APPROVE) authored `bh79-review-three-value-interleaved-reorder-fp`. That case is a
   three-value repeated key, interleaved and reversed, with a distinct key moved. It confirms with the pre-fix kernel
   through path-parity `verifyReceipt` and rejects after the fix.
+- R3-05 independent review (claude-opus-5-5) found that the unencoded key-only sort introduced a new alias. A repeated value
+  holding an encoded `&`/`=` (`v=1%26w%3D3`) joined to the same text as the split pairs `v=1&w=3`. The old `k=v` sort
+  rejected that, so it was a regression. `sortedParams` now re-encodes each key and value, which makes the shape
+  injective. A form shape still always contains `=`, so it stays disjoint from verbatim non-form bodies. Pin:
+  `bh79-review-encoded-amp-pair-split-fp` confirms on the pre-review BH79 kernel through path-parity `verifyReceipt`,
+  and rejects on main and after the fix.
 - Residual (pre-existing, out of scope): the shape is built from `URLSearchParams`-decoded pairs. Wire-distinct
   tokens therefore alias: lossy `%FF` vs `%FE` (both decode to U+FFFD), `?v` vs `?v=`, and `+` vs `%20`. Each needs
   deliberately odd arms. The systemic follow-up is to compare raw `&`-split tokens and mask only the param token.

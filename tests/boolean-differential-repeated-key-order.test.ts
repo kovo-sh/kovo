@@ -53,6 +53,19 @@ describe('boolean differential request shape: repeated-key order', () => {
     assert.equal(r.code, 'shape')
   })
 
+  it('rejects arms where an encoded separator in a repeated value aliases split pairs (query and form)', () => {
+    for (const mk of [queryArm, formArm]) {
+      const r = verifyBooleanTriangleBinding({
+        baseline: mk(`q=${enc(BASE)}&id=999&id=7%26ix%3Da`),
+        armA: mk(`q=${enc(TRUE_ARM)}&id=999&id=7%26ix%3Da`),
+        armB: mk(`q=${enc(FALSE_ARM)}&id=999&id=7&ix=a`),
+        param: 'q',
+      })
+      assert.equal(r.ok, false)
+      assert.equal(r.code, 'shape')
+    }
+  })
+
   it('clean twin: same repeated-key order with distinct keys reordered still binds (query and form)', () => {
     const q = verifyBooleanTriangleBinding({
       baseline: queryArm(`q=${enc(BASE)}&id=999&sort=a&id=7`),
