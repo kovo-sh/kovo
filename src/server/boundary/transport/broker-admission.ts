@@ -50,6 +50,7 @@ import {
 } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { parseRateLimitHeaders } from './rate-limit-headers.ts'
+import { resolveIsolatedSessionKey } from '../../broker-session-isolation.ts'
 
 const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 
@@ -434,6 +435,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     const isAuthorizedEphemeralBearer = grant
       ? (digest: string) => this.isEphemeralTokenAuthorized(runKey, digest, req, grant)
       : undefined
+    const personaHandle = req.persona ?? req.personaHandle ?? null
+    const isolatedPersonaSession =
+      resolveIsolatedSessionKey(req, {
+        raceBurst: opts.raceBurst === true,
+        ...(personaHandle ? { personaHandle } : {}),
+      }) !== null
     return {
       kind,
       origin: req.origin,
@@ -443,9 +450,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       headers: req.headers,
       body: req.body,
       multipartParts: req.multipartParts,
-      personaHandle: req.persona ?? req.personaHandle ?? null,
+      personaHandle,
       authMutation: req.authMutation,
       ...(req.allowSessionDestructive === true ? { allowSessionDestructive: true } : {}),
+      ...(isolatedPersonaSession ? { isolatedPersonaSession } : {}),
       scopeHook: req.scopeHook ?? null,
       stripPseudoHeaders,
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
