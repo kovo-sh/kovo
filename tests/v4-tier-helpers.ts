@@ -11,7 +11,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaPrivilege } from '../src/domain.ts'
+import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaLoginConfig, PersonaPrivilege } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
@@ -288,6 +288,33 @@ export function tableIndexes(storage: Store, tableName: string): string[] {
   return rows.map(r => r.name)
 }
 
+interface ApprovedRunPersonaBase {
+  handle: string
+  roleLabel: string
+  headerName?: string
+  /** Static credential, or the login password / imported cookie-token for `login` personas. */
+  secret: string
+  canaryMarkers?: string[]
+  /** Persisted on the persona row: tenant-aware witness planning keys victim/attacker tenancy off it. */
+  tenantRef?: string
+  privilege?: PersonaPrivilege
+}
+
+/** Persona seeded by {@link setupApprovedRun}: static credential, or a vault `login` persona with its `loginConfig`. */
+export type ApprovedRunPersona =
+  | (ApprovedRunPersonaBase & {
+      authKind: 'bearer' | 'cookie' | 'header'
+      loginConfig?: never
+      /** Credential headers sent alongside the primary credential (0600 `.headers` sidecar; in-process only). */
+      extraHeaders?: Record<string, string>
+    })
+  | (ApprovedRunPersonaBase & {
+      authKind: 'login'
+      loginConfig: PersonaLoginConfig
+      /** The vault writes no extra-header sidecar for login personas. */
+      extraHeaders?: never
+    })
+
 export async function setupApprovedRun(
   storage: Store,
   opts: {
@@ -297,19 +324,7 @@ export async function setupApprovedRun(
     budgetUsd?: number
     budgetRequests?: number
     maxRpsPerOrigin?: number
-    personas?: Array<{
-      handle: string
-      roleLabel: string
-      authKind: 'bearer' | 'cookie' | 'header'
-      headerName?: string
-      secret: string
-      canaryMarkers?: string[]
-      /** Persisted on the persona row: tenant-aware witness planning keys victim/attacker tenancy off it. */
-      tenantRef?: string
-      privilege?: PersonaPrivilege
-      /** Credential headers sent alongside the primary credential (0600 `.headers` sidecar; in-process only). */
-      extraHeaders?: Record<string, string>
-    }>
+    personas?: ApprovedRunPersona[]
     sandboxWriteAllowlist?: ApprovedEndpointPattern[]
     labConfig?: V4LabConfig
     goal?: string
@@ -341,6 +356,7 @@ export async function setupApprovedRun(
         ...(p.headerName ? { headerName: p.headerName } : {}),
         ...(p.tenantRef ? { tenantRef: p.tenantRef } : {}),
         ...(p.privilege ? { privilege: p.privilege } : {}),
+        ...(p.authKind === 'login' ? { loginConfig: p.loginConfig } : {}),
         secret: p.secret,
         canaryMarkers: p.canaryMarkers ?? [],
       }, p.extraHeaders)
@@ -354,6 +370,7 @@ export async function setupApprovedRun(
         originAllowlist: seeds,
         authKind: p.authKind,
         headerName: p.headerName ?? null,
+        ...(p.authKind === 'login' ? { loginConfig: p.loginConfig } : {}),
         secret: p.secret,
         canaryMarkers: p.canaryMarkers ?? [],
         ...(p.extraHeaders ? { extraHeaders: { ...p.extraHeaders } } : {}),

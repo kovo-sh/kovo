@@ -8,7 +8,11 @@ import { randomUUID } from 'node:crypto'
 import { constants as fsConstants, cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { type PersonaPrivilege, personaPrivileges } from '../../../src/domain.ts'
+import {
+  type PersonaLoginConfig,
+  type PersonaPrivilege,
+  personaPrivileges,
+} from '../../../src/domain.ts'
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import { Execution } from '../../../src/server/execution.ts'
 import { getSharedLabRunner } from '../../../src/server/lab-runner.ts'
@@ -31,18 +35,22 @@ import type { V9TurnTimeoutOverrides } from '../../../src/server/engine/live-tur
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
 import { createStubWorkerBackend } from '../../../tests/sim/flight-sim.ts'
-import { setupApprovedRun, stopExecution } from '../../../tests/v4-tier-helpers.ts'
+import {
+  type ApprovedRunPersona,
+  setupApprovedRun,
+  stopExecution,
+} from '../../../tests/v4-tier-helpers.ts'
 import { inspectDockerWorkerImage, resolveWorkerImageRef } from '../../benchmark-backend.ts'
 import { resolveKovoTmpDir } from '../kovo-tmpdir.mjs'
 import { countLeadEvents, countVerificationLeads, type LeadEventCounts } from './invariants.ts'
 import type { SynthLlmServer } from './server.ts'
 
-export interface SynthTargetPersona {
+interface SynthTargetPersonaBase {
   readonly handle: string
   readonly roleLabel: string
-  readonly authKind: 'bearer' | 'cookie' | 'header'
   /** Credential header name for `header` personas (default `X-Api-Key` in the vault). */
   readonly headerName?: string
+  /** Static credential, or the login password / imported cookie-token for `login` personas. */
   readonly secret: string
   /** Tenant the persona belongs to: tenant-aware witness planning (victim vs attacker tenant) keys off it. */
   readonly tenantRef?: string
@@ -52,6 +60,19 @@ export interface SynthTargetPersona {
   /** Credential headers sent alongside the primary credential (in-process only; 0600 vault sidecar). */
   readonly extraHeaders?: Readonly<Record<string, string>>
 }
+
+export interface SynthStaticTargetPersona extends SynthTargetPersonaBase {
+  readonly authKind: 'bearer' | 'cookie' | 'header'
+  readonly loginConfig?: never
+}
+
+/** Vault-signed-in persona: `loginConfig` lets the auth manager mint isolated prove sessions for it. */
+export interface SynthLoginTargetPersona extends SynthTargetPersonaBase {
+  readonly authKind: 'login'
+  readonly loginConfig: PersonaLoginConfig
+}
+
+export type SynthTargetPersona = SynthStaticTargetPersona | SynthLoginTargetPersona
 
 /** Secret-free projection of a persona row as persisted in the run's `Store` (structured seam evidence). */
 export interface SynthPersonaSnapshot {
@@ -267,25 +288,34 @@ function transcriptTurns(storage: Store, runId: string): { turnsUsed: number; du
 
 const PRIVILEGES: ReadonlySet<string> = new Set(personaPrivileges)
 
-/** Map a target persona onto `setupApprovedRun`'s persona shape, keeping tenancy + extra-header fields intact. */
-export function toApprovedRunPersona(p: SynthTargetPersona) {
+/**
+ * Map a target persona onto `setupApprovedRun`'s persona shape, keeping tenancy + extra-header fields intact; a `login`
+ * persona keeps its `loginConfig` (the vault seeds no extra headers for login sessions, so those fail fast).
+ */
+export function toApprovedRunPersona(p: SynthTargetPersona): ApprovedRunPersona {
   const privilege = p.privilege?.trim().toLowerCase() ?? ''
   if (privilege && !PRIVILEGES.has(privilege))
     throw new Error(
       `persona ${p.handle}: unsupported privilege (want ${personaPrivileges.join('|')})`,
     )
   const extra = p.extraHeaders && Object.keys(p.extraHeaders).length ? p.extraHeaders : null
-  return {
+  const common = {
     handle: p.handle,
     roleLabel: p.roleLabel,
-    authKind: p.authKind,
     ...(p.headerName ? { headerName: p.headerName } : {}),
     secret: p.secret,
     ...(p.canaryMarkers?.length ? { canaryMarkers: [...p.canaryMarkers] } : {}),
     ...(p.tenantRef?.trim() ? { tenantRef: p.tenantRef.trim() } : {}),
     ...(privilege ? { privilege: privilege as PersonaPrivilege } : {}),
-    ...(extra ? { extraHeaders: { ...extra } } : {}),
   }
+  if (p.authKind === 'login') {
+    if (extra)
+      throw new Error(
+        `persona ${p.handle}: login personas cannot carry extra headers (the vault seeds none for login sessions)`,
+      )
+    return { ...common, authKind: 'login', loginConfig: p.loginConfig }
+  }
+  return { ...common, authKind: p.authKind, ...(extra ? { extraHeaders: { ...extra } } : {}) }
 }
 
 /**

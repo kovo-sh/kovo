@@ -2,14 +2,14 @@
  * Oracle Upper-Bound persona seam (`personas.json` parsing, per-surface credential projection, structural roles).
  * Shared by the built-in farm catalog and external `kovo.proof-gt-case/v1` cases; secrets stay in-process only.
  */
+import { type PersonaLoginConfig, personaLoginConfigSchema } from '../../src/domain.ts'
 import type { UpperBoundRoles } from './upper-bound-cases.ts'
 
-/** One approved persona as seeded into the run (secret stays in-process; never serialized). */
-export interface UpperBoundPersona {
+interface UpperBoundPersonaBase {
   readonly handle: string
   readonly roleLabel: string
-  readonly authKind: 'bearer' | 'header' | 'cookie'
   readonly headerName?: string
+  /** Static credential, or the login password / imported cookie-token for `login` personas. */
   readonly secret: string
   readonly tenantRef: string
   readonly privilege: string
@@ -19,7 +19,32 @@ export interface UpperBoundPersona {
   readonly extraHeaders?: Readonly<Record<string, string>>
 }
 
-const AUTH_KINDS: ReadonlySet<string> = new Set(['bearer', 'header', 'cookie'])
+/** Static-credential persona (`bearer` / `header` / `cookie`): the secret is sent as-is. */
+export interface UpperBoundStaticPersona extends UpperBoundPersonaBase {
+  readonly authKind: 'bearer' | 'header' | 'cookie'
+  readonly loginConfig?: never
+}
+
+/** `login` persona: the vault signs in via `loginConfig`, so isolated prove sessions can be minted per persona. */
+export interface UpperBoundLoginPersona extends UpperBoundPersonaBase {
+  readonly authKind: 'login'
+  readonly loginConfig: PersonaLoginConfig
+}
+
+/** One approved persona as seeded into the run (secret stays in-process; never serialized). */
+export type UpperBoundPersona = UpperBoundStaticPersona | UpperBoundLoginPersona
+
+const STATIC_AUTH_KINDS: ReadonlySet<string> = new Set(['bearer', 'header', 'cookie'])
+
+/** Validate a `login` persona's `loginConfig` against the vault's own schema; malformed configs fail closed. */
+function parseLoginConfig(handle: string, raw: unknown): PersonaLoginConfig {
+  if (raw === undefined || raw === null)
+    throw new Error(`persona ${handle}: authKind 'login' requires a \`loginConfig\` object`)
+  const parsed = personaLoginConfigSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  const issues = parsed.error.issues.map(i => `${i.path.join('.') || '<root>'}: ${i.message}`)
+  throw new Error(`persona ${handle}: invalid loginConfig (${issues.join('; ')})`)
+}
 
 function stringHeaders(raw: unknown): Record<string, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -29,30 +54,40 @@ function stringHeaders(raw: unknown): Record<string, string> | null {
   return Object.keys(out).length ? out : null
 }
 
-/** Parse a warm-farm `personas.json` (`{ personas: { <handle>: { secret, authKind, headers?, ... } } }`). */
+/**
+ * Parse a warm-farm `personas.json` (`{ personas: { <handle>: { secret, authKind, headers?, loginConfig?, ... } } }`).
+ * `authKind: 'login'` personas must carry a schema-valid `loginConfig`; anything else fails closed.
+ */
 export function parseFarmPersonas(raw: unknown): UpperBoundPersona[] {
   const map = (raw as { personas?: unknown } | null)?.personas
   if (!map || typeof map !== 'object') throw new Error('personas file has no `personas` object')
-  return Object.entries(map as Record<string, Record<string, unknown>>).map(([handle, p]) => {
-    const authKind = String(p.authKind ?? 'bearer')
-    if (!AUTH_KINDS.has(authKind) || typeof p.secret !== 'string' || !p.secret)
-      throw new Error(`persona ${handle}: unsupported authKind or missing secret`)
-    const extraHeaders = stringHeaders(p.headers)
-    const canaryMarkers = Array.isArray(p.canaryMarkers)
-      ? p.canaryMarkers.filter((m): m is string => typeof m === 'string' && m.length > 0)
-      : []
-    return {
-      handle,
-      roleLabel: String(p.roleLabel ?? handle),
-      authKind: authKind as UpperBoundPersona['authKind'],
-      ...(typeof p.headerName === 'string' && p.headerName ? { headerName: p.headerName } : {}),
-      secret: p.secret,
-      tenantRef: String(p.tenantRef ?? ''),
-      privilege: String(p.privilege ?? ''),
-      ...(canaryMarkers.length ? { canaryMarkers } : {}),
-      ...(extraHeaders ? { extraHeaders } : {}),
-    }
-  })
+  return Object.entries(map as Record<string, Record<string, unknown>>).map(
+    ([handle, p]): UpperBoundPersona => {
+      const authKind = String(p.authKind ?? 'bearer')
+      const login = authKind === 'login'
+      if ((!login && !STATIC_AUTH_KINDS.has(authKind)) || typeof p.secret !== 'string' || !p.secret)
+        throw new Error(`persona ${handle}: unsupported authKind or missing secret`)
+      if (!login && p.loginConfig !== undefined)
+        throw new Error(`persona ${handle}: \`loginConfig\` is only valid with authKind 'login'`)
+      const extraHeaders = stringHeaders(p.headers)
+      const canaryMarkers = Array.isArray(p.canaryMarkers)
+        ? p.canaryMarkers.filter((m): m is string => typeof m === 'string' && m.length > 0)
+        : []
+      const base: UpperBoundPersonaBase = {
+        handle,
+        roleLabel: String(p.roleLabel ?? handle),
+        ...(typeof p.headerName === 'string' && p.headerName ? { headerName: p.headerName } : {}),
+        secret: p.secret,
+        tenantRef: String(p.tenantRef ?? ''),
+        privilege: String(p.privilege ?? ''),
+        ...(canaryMarkers.length ? { canaryMarkers } : {}),
+        ...(extraHeaders ? { extraHeaders } : {}),
+      }
+      return login
+        ? { ...base, authKind: 'login', loginConfig: parseLoginConfig(handle, p.loginConfig) }
+        : { ...base, authKind: authKind as UpperBoundStaticPersona['authKind'] }
+    },
+  )
 }
 
 /**
@@ -67,7 +102,8 @@ export function projectPersonaCredential(
   const want = headerName.toLowerCase()
   const hit = Object.entries(persona.extraHeaders ?? {}).find(([k]) => k.toLowerCase() === want)
   if (!hit) return persona
-  const { extraHeaders: _h, ...rest } = persona
+  // The projected header replaces the persona's credential: a `login` persona's sign-in config no longer applies.
+  const { extraHeaders: _h, loginConfig: _l, authKind: _k, ...rest } = persona
   return { ...rest, authKind: 'header', headerName: hit[0], secret: hit[1] }
 }
 

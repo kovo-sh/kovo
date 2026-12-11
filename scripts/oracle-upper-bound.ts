@@ -387,7 +387,10 @@ interface CaseRunContext extends ProveGuardAnchorOptions {
   seq: number
 }
 
-/** Personas as seeded (projected credential header when set; `tenantRef` / `privilege` always preserved). */
+/**
+ * Personas as seeded (projected credential header when set; `tenantRef` / `privilege` always preserved). Unprojected
+ * `login` personas keep `authKind: 'login'` + `loginConfig` so the vault can mint isolated prove sessions for them.
+ */
 export const upperBoundRunPersonas = (
   personas: readonly UpperBoundPersona[],
   credentialHeader: string | undefined,
