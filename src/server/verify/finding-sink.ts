@@ -7,7 +7,8 @@
  *   1. short-circuits idempotent kinds (deterministic matrix / corroborated ids) as `created: false`;
  *   2. binds the canonical endpoint attribution (endpoint-inventory row, redacted template, `method`, deterministic
  *      `fingerprintHash`, clean repo-relative `codeLocations`) — never a concrete minted id, never `endpoint: "/"`;
- *   3. writes the receipt artifact + inline-verified replay spec, then calls `Store.upsertChainFinding` exactly once;
+ *   3. writes the receipt artifact + inline-verified replay spec, then calls `Store.upsertChainFinding` exactly once,
+ *      all (with the step-5 supersede) inside ONE store transaction: a failed write never orphans an artifact / spec;
  *   4. reports the route to the run coverage ledger and bumps ONE truthful `confirmedPersisted` counter only when a
  *      NEW confirmed row was created (repeat confirms and canonical-dedupe merges never re-count);
  *   5. supersedes every open C19 `verification_leads` row on the same `(run, origin, operationKey)`.
@@ -142,6 +143,7 @@ type FindingSinkStorage = Pick<
   | 'listEndpoints'
   | 'upsertEndpoint'
   | 'supersedeVerificationLeadByOperation'
+  | 'transaction'
 >
 
 /** Run observers every confirm reports to; all required (no silent skip when a seam forgets one). */
@@ -420,6 +422,33 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     ) {
       return { findingId, created: false }
     }
+    const calibrated = calibrateFindingCvss(outcome, observers.trace)
+    // Artifact, replay spec, finding row and lead supersede commit as ONE IMMEDIATE transaction (the store retries a
+    // BUSY BEGIN / COMMIT within its deadline): a failed write rolls back every sibling, never an orphan artifact / spec.
+    // Observers fire only after COMMIT, so a rolled-back confirm never reports coverage or a confirmed operation.
+    const { finding, persistedId, opId } = storage.transaction(() =>
+      persistConfirmed(outcome, findingId, calibrated),
+    )
+    observers.coverage.report({
+      origin: outcome.origin,
+      category: finding.category ?? outcome.vulnClass,
+      status: 'reported',
+      summary: finding.title,
+      linkedFindingId: persistedId,
+      route: `${outcome.method.toUpperCase()} ${outcome.path.split('?')[0]}`,
+      exchangeIds: [...(finding.exchangeIds ?? [])],
+    })
+    observers.onConfirmedOperation(outcome.origin, outcome.method, outcome.path, opId || undefined)
+    const ref = { findingId: persistedId, created: persistedId === findingId }
+    count(ref)
+    return ref
+  }
+  /** The confirm's durable writes (run inside one store transaction by `confirm`). */
+  const persistConfirmed = (
+    outcome: ConfirmedOutcome,
+    findingId: string,
+    calibrated: ConfirmedFindingCopy,
+  ): { finding: Finding & FindingAttribution; persistedId: string; opId: string } => {
     const { attribution, operationKey, opId } = resolveFindingAttribution(deps, outcome)
     const artifact = storage.addArtifact(
       run,
@@ -453,7 +482,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       proof,
     })
     const finding: Finding & FindingAttribution = {
-      ...calibrateFindingCvss(outcome, observers.trace),
+      ...calibrated,
       id: findingId,
       origin: outcome.origin,
       ...attribution,
@@ -470,21 +499,9 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     // Canonical attribution dedupes same (origin, template, method, cwe) terminals into one row: keep the PERSISTED id.
     const stored = storage.upsertChainFinding(run, assetId, finding, specRow.id, origins)
     const persistedId = stored?.id ?? findingId
-    observers.coverage.report({
-      origin: outcome.origin,
-      category: finding.category ?? outcome.vulnClass,
-      status: 'reported',
-      summary: finding.title,
-      linkedFindingId: persistedId,
-      route: `${outcome.method.toUpperCase()} ${outcome.path.split('?')[0]}`,
-      exchangeIds: [...(finding.exchangeIds ?? [])],
-    })
     // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
     storage.supersedeVerificationLeadByOperation(run.id, outcome.origin, operationKey, persistedId)
-    observers.onConfirmedOperation(outcome.origin, outcome.method, outcome.path, opId || undefined)
-    const ref = { findingId: persistedId, created: persistedId === findingId }
-    count(ref)
-    return ref
+    return { finding, persistedId, opId }
   }
   return {
     confirm,

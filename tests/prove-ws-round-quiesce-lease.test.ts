@@ -102,6 +102,7 @@ function harness(round: 0 | 1) {
     new Map(),
     [],
     PROOF_ROUND_IO,
+    null,
   )
   return { broker, core, state, wire, quiesces, httpLeases }
 }

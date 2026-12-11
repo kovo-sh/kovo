@@ -148,7 +148,7 @@ const validDeadline = (v: number | undefined): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0
 
 /** The live seam's stall-credited horizon when bound (it supersedes the plain pair), else the declared pair. */
-function resolveRunTimeHorizon(
+export function resolveRunTimeHorizon(
   seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'horizon'>,
 ): RunTimeHorizon {
   if (seam.horizon !== undefined) return seam.horizon

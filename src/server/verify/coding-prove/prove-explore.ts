@@ -502,6 +502,7 @@ export async function runExploreRound(
         }),
       scope: round.scope,
       abort: round.roundAbort,
+      cancel: null,
       onCounter,
     })
     const floating = round.scope.unhandled()

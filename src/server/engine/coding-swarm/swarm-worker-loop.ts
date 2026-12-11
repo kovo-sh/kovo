@@ -349,8 +349,17 @@ export class SwarmWorkerPool {
     const o = this.o
     const { workerId, area, mode } = w.spec
     let workspace: SwarmWorkspace | undefined
+    // A clean deadline / budget stop raced this launch: never open a workspace or start a child after the abort.
+    const abortedAtLaunch = (): boolean => {
+      if (!o.signal.aborted) return false
+      w.status = 'aborted'
+      o.counter('worker.aborted_at_launch')
+      return true
+    }
     try {
+      if (abortedAtLaunch()) return
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, o.signal) : undefined
+      if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
       const deadlineMs = o.deadlineMs() // its progress line at launch (the engine's stop gate enforces the live one)
       const result = await runMinimalCodingWorker({
@@ -378,9 +387,15 @@ export class SwarmWorkerPool {
       w.confirmed = result.confirmed.length
       w.summary = w.activity.exitSummary()
     } catch (err) {
+      w.summary = errorSummary(err)
+      if (o.signal.aborted) {
+        // A throw after the run's abort (e.g. an aborted workspace open) is the stop itself, never a run failure.
+        w.status = 'aborted'
+        o.counter('worker.throw_after_abort')
+        return
+      }
       o.counter('worker.failed')
       const outage = isolatableOutageStatus(err)
-      w.summary = errorSummary(err)
       if (outage !== null) {
         // Retire this worker alone; the Root is woken and siblings keep confirming.
         w.status = 'failed_isolated'
@@ -391,7 +406,13 @@ export class SwarmWorkerPool {
         o.failRun(err)
       }
     } finally {
-      await workspace?.release()
+      try {
+        await workspace?.release()
+      } catch (err) {
+        // A failed release never strands the child's lease / report: counted, then the child settles as usual.
+        o.counter('worker.workspace_release_failed')
+        w.summary ||= errorSummary(err)
+      }
       if (!this.disposed) this.settle(w)
     }
   }
