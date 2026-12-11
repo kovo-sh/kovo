@@ -41,6 +41,7 @@ const lead = (i: number, handlerRef: string | null = null): RootFrontierLead => 
   pathTemplate: `/api/r${i}`,
   oracleFamily: 'idor',
   handlerRef,
+  attempts: 0,
 })
 const leads = (n: number, handlerRef: string | null = null) =>
   Array.from({ length: n }, (_, i) => lead(i, handlerRef))
@@ -71,7 +72,10 @@ function orchestrator(f: Facts) {
     },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
-    openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
+    // Once the Root proves, every listed tier-0 lead carries a settled attempt.
+    openFrontier: () => ({
+      tier0Open: (f.tier0Open ?? leads(3)).map(l => (landed > 0 ? { ...l, attempts: 1 } : l)),
+    }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
@@ -97,7 +101,7 @@ function orchestrator(f: Facts) {
         arguments: JSON.stringify({ disposition: 'inconclusive', summary: 's' }),
       },
     })
-  /** One kernel prove lands (work between two `finish_scan` calls). */
+  /** The Root proves the listed tier-0 leads (work between two `finish_scan` calls). */
   const prove = (): void => void (landed += 1)
   return { root, counters, finish, prove }
 }
@@ -136,8 +140,9 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
     assert.equal(lines[1], `[host facts] tier0_open: ${tier0} (+2 more)`)
     assert.equal(
       lines[2],
-      '[host facts] tier0_open=12: the next finish_scan call is accepted once a prove, a spawn_worker or a ' +
-        'worker report lands after this reflection; with none, it is held once with these facts, then accepted.',
+      '[host facts] tier0_unattempted=12: finish_scan is applied once every tier-0 obligation was attempted, ' +
+        'the runway left cannot fund one more prove at the realized usd_per_prove / sec_per_prove, or ' +
+        'the runway spent since the last tier-0 attempt reaches tier0_unattempted_cost.',
     )
     assert.doesNotMatch(lines.join('\n'), EXIT_NUDGE)
     assert.deepEqual(
@@ -232,7 +237,11 @@ interface Seen {
   readonly snapshot: readonly string[]
 }
 
-async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => CoverageSummary) {
+async function runEngine(
+  confirmOracles: ReadonlySet<string>,
+  summary: () => CoverageSummary,
+  o: { deadlineMs?: number; onProve?: () => void } = {},
+) {
   const seen: Seen[] = []
   const llm: SwarmLlmPort = {
     model: 'mock',
@@ -245,9 +254,11 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
       seen.push({ turn, req, snapshot: req.messages.map(m => JSON.stringify(m)) })
       if (turn === 0) return reply([prove('cross_tenant_read')])
       if (turn === 1) return reply([prove('compute_expr')])
-      // A no-work finish_scan hold (tier-0 still open) is answered with one more prove.
+      // A finish_scan hold (unattempted tier-0 obligations) is answered with one more prove.
       const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
-      const held = lastTurn.some(m => (m.content ?? '').includes('no dispatch or prove work'))
+      const held = lastTurn.some(m =>
+        (m.content ?? '').includes('finish_scan not applied: tier0_unattempted='),
+      )
       return reply([held ? prove('compute_expr') : finishCall])
     },
   }
@@ -268,8 +279,9 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
         reasonCode: 'insufficient',
       }),
       listOracles: () => [],
-      runProofScript: async (input: ProofScriptInput) =>
-        confirmOracles.has(input.oracle)
+      runProofScript: async (input: ProofScriptInput) => {
+        o.onProve?.()
+        return confirmOracles.has(input.oracle)
           ? {
               confirmed: true,
               oracle: input.oracle,
@@ -277,7 +289,8 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
               receiptId: `r${++receipts}`,
               receipt: {},
             }
-          : { confirmed: false, oracle: input.oracle, round: 2, reasonCode: 'insufficient' },
+          : { confirmed: false, oracle: input.oracle, round: 2, reasonCode: 'insufficient' }
+      },
       runExploreScript: async () => assert.fail('no explore expected'),
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
@@ -297,6 +310,7 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
     target: `${ORIGIN}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 1 },
+    ...(o.deadlineMs === undefined ? {} : { deadlineMs: o.deadlineMs }),
   }
   const result = await codingSwarmEngine.run(rt, cfg)
   return { seen, counters, result }
@@ -360,7 +374,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
   })
 
   it('(b)+(d) inlines the ledger tier-0 frontier in the reflection; sink leads stay a host-summary fact', async () => {
-    const pending = [
+    let pending = [
       ...Array.from({ length: 11 }, (_, i) =>
         obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
       ),
@@ -372,11 +386,18 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
         frontier: { pending, blocked: [] },
         sourceModules: { total: 2, inspected: 2, uninspected: [], gatesCompletion: false },
       }) as unknown as CoverageSummary
-    const { seen, counters } = await runEngine(new Set(), summary)
+    // Once the held Root proves, the host ledger settles its attempts on the tier-0 obligations.
+    let proves = 0
+    const onProve = () => {
+      proves += 1
+      if (proves === 3) pending = pending.map(p => (p.tier === 0 ? { ...p, attempts: 1 } : p))
+    }
+    const deadlineMs = Date.now() + 600_000
+    const { seen, counters } = await runEngine(new Set(), summary, { deadlineMs, onProve })
     assert.equal(
       seen.length,
       6,
-      'one reflection, one no-work hold, one prove, then the accepted finish',
+      'one reflection, one unattempted-tier-0 hold, one prove, then the accepted finish',
     )
     const reflected = appended(seen, 3)
     const tier0 = Array.from({ length: 10 }, (_, i) => `GET /api/o${i} oracle=idor`).join('; ')
@@ -391,11 +412,12 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const held = appended(seen, 4)
     assert.match(
       held,
-      /\[host facts\] finish_scan not applied: no dispatch or prove work since the previous reflection \(proves_since=0 /,
+      /\[host facts\] finish_scan not applied: tier0_unattempted=11 \(since the previous finish_scan: proves_since=0 /,
     )
-    assert.ok(held.includes(`[host facts] tier0_open: ${tier0} (+1 more)\n`), held)
-    assert.equal(counters.get('coding_swarm.root.finish.refused_no_work'), 1)
-    assert.equal(counters.get('coding_swarm.root.reflection.tier0_open_truncated'), 2)
+    assert.ok(held.includes(`[host facts] tier0_unattempted: ${tier0} (+1 more)\n`), held)
+    assert.equal(counters.get('coding_swarm.root.finish.refused_tier0_unattempted'), 1)
+    assert.equal(counters.get('coding_swarm.root.reflection.tier0_open_truncated'), 1)
+    assert.equal(counters.get('coding_swarm.root.reflection.tier0_unattempted_truncated'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertKvPrefix(seen)
   })

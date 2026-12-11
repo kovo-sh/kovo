@@ -2,7 +2,7 @@
  * C49 Move 6B Rung-1 gate (< 5s): universal 1-shot reflection + explicit remaining runway.
  *
  *   (a) the FIRST `finish_scan` gets ONE non-blocking raw-fact reflection whenever budget and time remain, EVEN WHEN
- *       `confirmed >= 1` (no class / share threshold); the second `finish_scan` is accepted once work landed after it
+ *       `confirmed >= 1` (no class / share threshold); the second `finish_scan` is accepted once the tier-0 lead was attempted after it
  *       (or at once on an unbounded runway);
  *   (b) no reflection once the budget or the window is exhausted (the first call is accepted at once);
  *   (c) the `[host progress]` footer facts report `left=$<usd> (<pct>%) / <sec>s` (unbounded / no-deadline forms);
@@ -40,7 +40,13 @@ function orchestrator(f: Facts) {
     unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
       tier0Open: [
-        { method: 'GET', pathTemplate: '/api/a', oracleFamily: 'idor', handlerRef: null },
+        {
+          method: 'GET',
+          pathTemplate: '/api/a',
+          oracleFamily: 'idor',
+          handlerRef: null,
+          attempts: landed > 0 ? 1 : 0,
+        },
       ],
     }),
     sourceModulesProgress: () => ({ inspected: 4, total: 4 }),
@@ -69,7 +75,7 @@ function orchestrator(f: Facts) {
         arguments: JSON.stringify({ disposition: 'verified', summary: 'done' }),
       },
     })
-  /** One kernel prove lands (work between two `finish_scan` calls). */
+  /** The Root proves the listed tier-0 lead (work between two `finish_scan` calls). */
   const prove = (): void => void (landed += 1)
   return { root, counters, finish, prove }
 }

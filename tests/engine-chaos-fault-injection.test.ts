@@ -11,9 +11,10 @@
  *      re-opens make the origin suspect, a prove settled in the blip reads `infra_unavailable`, the host recovery probe
  *      clears it and the scan finishes without `origin_liveness_lost`; a permanently dead target still fast-fails with
  *      `origin_liveness_lost` (a `SwarmRunFailedError`) inside the restart grace;
- *   3. a premature `finish_scan` storm at 30% of the budget with 40 open tier-0 obligations -> the zero-work repeat is
- *      held with the concrete raw host facts of the open leads, and the Root proves the listed leads before its finish
- *      is accepted (the run never ends on the storm);
+ *   3. the Wave-4 premature stop at 60% of the budget left with 20 open tier-0 obligations: reflection -> a trivial
+ *      read-only op -> repeated `finish_scan` calls are all held with the concrete raw host facts of the unattempted
+ *      leads until the Root proves every one (the run never ends on the storm); a Root that never proves is held
+ *      until the budget is spent, then the run ends cleanly;
  *   0. (the class-1 root cause) the provider SSE transport `egressFetchStream` rejects a pre-response connection
  *      reset / refusal in `fetch`'s `TypeError('fetch failed', { cause })` contract, so it types as a provider
  *      `stream_drop` / `server` failure (a bare node error typed `other`: no sibling wait, the Root died `root_failed`);
@@ -348,112 +349,148 @@ describe('2. transient target container restart vs permanent target death', () =
   })
 })
 
-describe('3. premature finish_scan storm with open tier-0 obligations', () => {
-  it('at 30% budget the zero-work repeat is held with raw open-lead facts; the Root proves them before finishing', async t => {
+/** 20 open, never-attempted tier-0 obligations; a prove of one settles it off the frontier (the host ledger). */
+function tier0Frontier(n: number) {
+  const pending = Array.from({ length: n }, (_, i) => ({
+    key: `ob-${i}`,
+    tier: 0,
+    outcome: 'open',
+    attempts: 0,
+    kind: 'blackbox_frontier',
+    handlerRef: `src/routes/o${i}.ts`,
+    parentKey: null,
+    origin: TARGET,
+    method: 'GET',
+    pathTemplate: `/api/o${i}`,
+    actorRole: 'member',
+    oracleFamily: 'idor',
+    paramOrBodyShapeHash: 'h',
+    lastReasonCode: null,
+    receiptId: null,
+  }))
+  const summary = (): CoverageSummary =>
+    ({
+      frontier: { pending: [...pending], blocked: [] },
+      sourceModules: { total: 9, inspected: 2, uninspected: [], gatesCompletion: false },
+    }) as unknown as CoverageSummary
+  const proved: string[] = []
+  const runProofScript = async (input: ProofScriptInput) => {
+    proved.push(input.opId ?? '')
+    const at = pending.findIndex(p => `${p.method} ${p.pathTemplate}` === input.opId)
+    if (at >= 0) pending.splice(at, 1) // the host ledger settles the attempted obligation
+    return rejected(input.oracle, 'insufficient')
+  }
+  return { pending, summary, proved, runProofScript }
+}
+
+const HELD_FINISH = /^\[host facts\] finish_scan not applied: tier0_unattempted=/m
+
+describe('3. premature finish_scan storm with open tier-0 obligations (Wave-4 reflection bypass)', () => {
+  it('60% budget left, 20 tier-0 open: reflection -> trivial op -> finish_scan repeats stay held until proved', async t => {
     const server = await synthServer(t)
     const runId = chaosRunId('finish-storm')
     t.after(() => runAllRunDisposers(runId))
-    const pending = Array.from({ length: 40 }, (_, i) => ({
-      key: `ob-${i}`,
-      tier: 0,
-      outcome: 'open',
-      attempts: 0,
-      kind: 'blackbox_frontier',
-      handlerRef: `src/routes/o${i}.ts`,
-      parentKey: null,
-      origin: TARGET,
-      method: 'GET',
-      pathTemplate: `/api/o${i}`,
-      actorRole: 'member',
-      oracleFamily: 'idor',
-      paramOrBodyShapeHash: 'h',
-      lastReasonCode: null,
-      receiptId: null,
-    }))
-    const summary = (): CoverageSummary =>
-      ({
-        frontier: { pending: [...pending], blocked: [] },
-        sourceModules: { total: 9, inspected: 2, uninspected: [], gatesCompletion: false },
-      }) as unknown as CoverageSummary
+    const frontier = tier0Frontier(20)
     const finishOutputs: string[] = []
-    let queue: string[] | null = null
+    const queue: string[] = []
+    let holds = 0
     const brain: RootBrain = view => {
       const last = lastResult(view)
       if (view.conversationTurn > 0 && view.priorCalls.at(-1)?.name === 'finish_scan')
         finishOutputs.push(last)
-      const facts = /^\[host facts\] tier0_open: (.+?)(?: \(\+\d+ more\))?$/m.exec(last)
-      if (
-        queue === null &&
-        /finish_scan not applied: no dispatch or prove work/.test(last) &&
-        facts
-      ) {
-        // React to the raw host facts: prove the first three open leads exactly as listed.
-        queue = facts[1]!
-          .split('; ')
-          .slice(0, 3)
-          .map(lead => lead.split(' oracle=')[0]!)
+      // The Wave-4 pattern: finish (reflection), a trivial read-only op, then repeated finish_scan calls.
+      if (view.conversationTurn === 1) return bashReply('trivial', 'ls /kovo-scratch')
+      if (HELD_FINISH.test(last) && ++holds >= 2 && queue.length === 0) {
+        // Past the zero-work repeat, react to the raw host facts: prove every listed unattempted lead.
+        const listed = /^\[host facts\] tier0_unattempted: (.+?)(?: \(\+\d+ more\))?$/m.exec(last)
+        queue.push(...listed![1]!.split('; ').map(lead => lead.split(' oracle=')[0]!))
       }
-      const next = queue?.shift()
+      const next = queue.shift()
       return next ? proveReply(`prove ${next}`, next) : finishReply('storm')
     }
     const { pool } = synthPool(server, brain, [() => undefined])
     const { llm } = seamLlm(runId, pool, TARGET)
-    const proved: string[] = []
     const h = chaosRuntime({
       runId,
       target: TARGET,
       llm,
-      spendUsd: () => 3,
-      getCoverageSummary: summary,
-      kernel: {
-        runProofScript: async (input: ProofScriptInput) => {
-          proved.push(input.opId ?? '')
-          const at = pending.findIndex(p => `${p.method} ${p.pathTemplate}` === input.opId)
-          if (at >= 0) pending.splice(at, 1) // the host ledger settles the attempted obligation
-          return rejected(input.oracle, 'insufficient')
-        },
-      },
+      spendUsd: () => 4,
+      getCoverageSummary: frontier.summary,
+      kernel: { runProofScript: frontier.runProofScript },
     })
     await runEngine(h.rt, TARGET, { deadlineMs: Date.now() + 1_260_000 })
 
     assert.equal(
       finishOutputs.length,
-      2,
-      'the Root read a reflection and one hold (the accepted finish ends the run)',
+      4,
+      'a reflection and three holds (the accepted finish ends the run)',
     )
     assert.match(
       finishOutputs[0]!,
-      /\[host facts\] tier0_open=40: the next finish_scan call is accepted once a prove/,
+      /\n\[host facts\] tier0_unattempted=20: finish_scan is applied once/,
     )
-    const held = finishOutputs[1]!
+    for (const held of finishOutputs.slice(1, 3)) {
+      assert.match(held, HELD_FINISH)
+      assert.match(held, / tier0_unattempted=20 \(since the previous finish_scan: proves_since=0 /)
+      assert.match(
+        held,
+        / spend=\$4\.00\/\$10\.00 .* left=\$6\.00 \(60%\) /,
+        'raw runway: 60% left',
+      )
+      assert.match(held, / usd_per_prove=unmeasured sec_per_prove=unmeasured\n/)
+      assert.match(
+        held,
+        /\n\[host facts\] tier0_unattempted: GET \/api\/o0 oracle=idor handler=src\/routes\/o0\.ts; .* \(\+10 more\)\n/,
+      )
+    }
     assert.match(
-      held,
-      /^\[host facts\] finish_scan not applied: no dispatch or prove work since the previous reflection/m,
+      finishOutputs[3]!,
+      /tier0_unattempted=10 \(since .*proves_since=10 .*tier0_attempted_since=10\)/,
     )
-    assert.match(held, / spend=\$3\.00\/\$10\.00 /, 'raw runway facts: 30% of the budget spent')
-    assert.match(held, / tier0_open=40 /)
-    assert.match(
-      held,
-      /\[host facts\] tier0_open: GET \/api\/o0 oracle=idor handler=src\/routes\/o0\.ts; /,
-    )
-    assert.deepEqual(
-      proved,
-      ['GET /api/o0', 'GET /api/o1', 'GET /api/o2'],
-      'the listed leads were proved',
-    )
-    assert.equal(pending.length, 37)
-    assert.equal(h.c('root.finish.refused_no_work'), 1, 'the storm was held exactly once')
+    const all = Array.from({ length: 20 }, (_, i) => `GET /api/o${i}`)
+    assert.deepEqual(frontier.proved, all, 'every listed tier-0 lead was proved')
+    assert.equal(frontier.pending.length, 0)
+    assert.equal(h.c('root.finish.refused_tier0_unattempted'), 3)
     assert.equal(h.c('stop.finished'), 1)
     assert.equal(h.c('root.disposition.inconclusive'), 1)
-    // The storm (reflection + held repeat), the proves of the listed leads, then the accepted finish.
+    const proves = (from: number) => all.slice(from, from + 10).map(op => `prove ${op}`)
     assert.deepEqual(server.getLabels('p1'), [
       'storm',
+      'trivial',
       'storm',
-      'prove GET /api/o0',
-      'prove GET /api/o1',
-      'prove GET /api/o2',
+      'storm',
+      ...proves(0),
+      'storm',
+      ...proves(10),
       'storm',
     ])
+  })
+
+  it('a Root that never proves is held until the budget is spent, then ends cleanly (no hang, no loop)', async t => {
+    const server = await synthServer(t)
+    const runId = chaosRunId('finish-storm-exhaust')
+    t.after(() => runAllRunDisposers(runId))
+    const frontier = tier0Frontier(20)
+    let calls = 0
+    const { pool } = synthPool(server, () => finishReply('storm'), [() => undefined])
+    const { llm } = seamLlm(runId, pool, TARGET)
+    const h = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      spendUsd: () => Math.min(10, 4 + 0.5 * calls),
+      execBash: async () => 'src\n',
+      getCoverageSummary: () => {
+        calls += 1 // every Root turn reads the frontier: the stub's spend advances per turn
+        return frontier.summary()
+      },
+      kernel: { runProofScript: frontier.runProofScript },
+    })
+    await runEngine(h.rt, TARGET, { deadlineMs: Date.now() + 1_260_000 })
+    assert.ok((h.c('root.finish.refused_tier0_unattempted') ?? 0) >= 1, 'the storm was held')
+    assert.equal(frontier.pending.length, 20)
+    const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
+    assert.equal(ended, 1, 'the run ends on the spent budget (accepted finish or the budget stop)')
   })
 })
 
