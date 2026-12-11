@@ -3,20 +3,29 @@
  * Bug-hunt factory `$0` diff-gate (`.agents/skills/bug-hunt-factory/SKILL.md` Step 1). Decides,
  * with zero LLM calls, whether the recurring defensive QA audit runs the full multi-lens sweep
  * (`RUN_FULL`), only the `$0` soak (`SOAK_ONLY`), or yields to a red main (`YIELD_RED_MAIN`).
+ * `RUN_FULL` emits the wide fan-out plan (BUG-HUNT-UPGRADE a):
+ *   - `lenses`: every rotating lens, all on `opus` (no 2-of-6 model rotation);
+ *   - `hotspotLenses`: the top P0/P1-density directory buckets from the ledger;
+ *   - `deltaShards`: `lastAuditedSha..HEAD` production changes grouped into directory shards, each with a
+ *     git `pathspec` the room renders as one `git diff` per shard;
+ *   - `siblingSweeps`: every P0/P1 fixed since the previous audit run (first-hit sibling sweep).
+ * `rotationCursor` / `--advance-rotation` are kept for ledger + CLI backward compatibility only; they no
+ * longer select lenses.
  * State: atomic JSON ledger `~/.config/kovo/bug-hunt-ledger.json` (`--ledger` override).
  * Usage: [--json] [--ledger p] [--repo p] [--min-commits 3] [--min-loc 250] [--red-lock p]
  *   | --mark-audited <sha> [--advance-rotation 2] [--summary <json>] | --record-finding <json>
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / git failure.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { CLOSED_STATUSES, OPEN_STATUSES, fail, isObj } from './lib/fingerprint-ledger.mjs'
+import { git, intFlag, isP0OrP1, isReachable, jsonObject } from './lib/fingerprint-ledger.mjs'
 import {
   detectClassFlushAlerts,
+  fixedSiblingSweeps,
   loadLedger as loadSharedLedger,
   recordFinding,
   saveLedger,
@@ -26,7 +35,8 @@ export const LENSES = Object.freeze([
   ...['storage-ui-mcp', 'kernel-replay-narrative', 'c16-protocol-floor'],
   ...['real-cve-circularity', 'lifecycle-concurrency', 'accel-vel-infra'],
 ])
-export const LENS_MODELS = Object.freeze(['opus', 'fable'])
+/** Every lens runs on regular `opus`. */
+const LENS_MODEL = 'opus'
 /** Production paths only: test dirs and `*.test.*` files never count toward the diff gate. */
 export const PRODUCTION_PATHSPEC = Object.freeze([
   ...['src', 'scripts', 'packages', 'worker', ':(exclude)tests'],
@@ -39,43 +49,147 @@ const CONFIG_DIR = join(homedir(), '.config', 'kovo')
 // Same state dirs as merge-stream.sh / sync-priorities.mjs, so the gate sees the real red lock.
 const STATE_DIR = process.env.KOVO_STATE_DIR || CONFIG_DIR
 const GATE_DIR = process.env.KOVO_GATE_STATE_DIR || CONFIG_DIR
-
-/** Runs git; returns stdout, or `null` on failure when `soft` (else throws exit-2 error). */
-function git(repo, args, soft = false) {
-  try {
-    const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 }
-    return execFileSync('git', ['-C', repo, ...args], opts)
-  } catch (err) {
-    if (soft) return null
-    const why = String(err.stderr || err.message)
-      .split('\n')
-      .find(Boolean)
-    throw fail(`git ${args[0]} failed in ${repo}: ${why}`, 2)
-  }
-}
+// Planning tunables (how wide the audit fans out), not runtime/OOM ceilings: they size LLM review
+// lanes and never truncate data the gate reads.
+/** Hotspot lenses emitted per RUN_FULL, and the P0/P1 count a bucket needs to qualify. */
+const HOTSPOT_LENS_COUNT = 2
+const HOTSPOT_MIN_P1S = 5
+/** Delta shards: each closed shard carries >= this many changed LOC; at most this many shards. */
+const DELTA_SHARD_MIN_LOC = 400
+const DELTA_SHARD_COUNT = 4
 
 /** Bug-hunt ledger view: the shared loader with the rotation cursor wrapped to `LENSES.length`. */
 export const loadLedger = path => loadSharedLedger(path, { rotationModulo: LENSES.length })
 
-export function selectLenses(cursor) {
-  return LENS_MODELS.map((model, i) => ({ lens: LENSES[(cursor + i) % LENSES.length], model }))
-}
+/** Every lens on `opus`, every cycle. */
+export const selectLenses = () => LENSES.map(lens => ({ lens, model: LENS_MODEL }))
 
-function isReachable(repo, sha) {
-  if (!sha || !/^[0-9a-f]{4,64}$/i.test(sha)) return false
-  if (git(repo, ['cat-file', '-e', `${sha}^{commit}`], true) === null) return false
-  return git(repo, ['merge-base', '--is-ancestor', sha, 'HEAD'], true) !== null
+/**
+ * Per-file changed LOC (added + deleted) for production paths in `range`. `-z` keeps paths unquoted;
+ * renames report the destination path; binary files count 0.
+ */
+function changedFileLoc(repo, range) {
+  const out = git(repo, ['diff', '--numstat', '-z', range, '--', ...PRODUCTION_PATHSPEC])
+  const tokens = out.split('\0')
+  const files = []
+  for (let i = 0; i < tokens.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(tokens[i])
+    if (!m) continue
+    let file = m[3]
+    if (file === '') {
+      file = tokens[i + 2] ?? ''
+      i += 2
+    }
+    const loc = [m[1], m[2]].reduce((n, v) => n + (v === '-' ? 0 : Number(v)), 0)
+    if (file) files.push({ file, loc })
+  }
+  return files
 }
 
 export function computeDelta(repo, baseSha) {
   const range = `${baseSha}..HEAD`
   const revs = git(repo, ['rev-list', '--no-merges', range, '--', ...PRODUCTION_PATHSPEC])
-  const numstat = git(repo, ['diff', '--numstat', range, '--', ...PRODUCTION_PATHSPEC])
-  let loc = 0
-  for (const line of numstat.split('\n')) {
-    for (const n of line.split('\t').slice(0, 2)) if (/^\d+$/.test(n)) loc += Number(n)
-  }
+  const loc = changedFileLoc(repo, range).reduce((n, f) => n + f.loc, 0)
   return { range, nonTestCommits: revs.split('\n').filter(Boolean).length, nonTestChangedLoc: loc }
+}
+
+/**
+ * Directory bucket for a repo-relative path: `src/server/<dir>` under `src/server/`, otherwise the
+ * first two directory segments (`scripts/lib`, `worker/src`, `packages/cli`), so loose `scripts/*.mjs`
+ * land in `scripts`. `spec` is the git pathspec covering exactly that bucket's files: a deepest bucket
+ * covers its subtree; a shallower one (`scripts`, `src/server`) only its direct children.
+ */
+function bucketOf(path) {
+  const dirs = path.split('/').slice(0, -1)
+  const depth = dirs[0] === 'src' && dirs[1] === 'server' ? 3 : 2
+  const bucket = dirs.slice(0, depth).join('/') || '.'
+  const spec = dirs.length >= depth ? bucket : `:(glob)${bucket === '.' ? '' : `${bucket}/`}*`
+  return { bucket, spec }
+}
+
+const TEST_EXCLUDES = PRODUCTION_PATHSPEC.filter(p => p.startsWith(':(exclude'))
+
+/** Highest P0/P1-density buckets in the ledger (all statuses): top `count` with `>= minP1s`. */
+function selectHotspotLenses(
+  ledger,
+  { count = HOTSPOT_LENS_COUNT, minP1s = HOTSPOT_MIN_P1S } = {},
+) {
+  const byBucket = new Map()
+  for (const f of Object.values(ledger.findings)) {
+    if (!isObj(f) || typeof f.file !== 'string' || !f.file.trim() || !isP0OrP1(f.severity)) continue
+    const { bucket, spec } = bucketOf(f.file.trim())
+    const entry = byBucket.get(bucket) ?? { bucket, spec, p1Count: 0 }
+    entry.p1Count++
+    byBucket.set(bucket, entry)
+  }
+  return [...byBucket.values()]
+    .filter(b => b.p1Count >= minP1s)
+    .sort((a, b) => b.p1Count - a.p1Count || a.bucket.localeCompare(b.bucket))
+    .slice(0, count)
+    .map(b => ({
+      lens: `hot-${b.bucket.replace(/[^A-Za-z0-9]+/g, '-')}`,
+      paths: [b.spec],
+      p1Count: b.p1Count,
+    }))
+}
+
+/**
+ * Group per-file LOC into directory-bucket shards. Buckets go largest-first into the open shard, which
+ * closes at `target = max(minLoc, ceil(total / maxShards))` LOC; the leftover becomes one remainder shard
+ * (may be under `minLoc`). `maxShards` closed shards would already hold >= total LOC, so the remainder
+ * only exists below that count and the plan never exceeds `maxShards`.
+ */
+export function planDeltaShards(
+  fileLocs,
+  { minLoc = DELTA_SHARD_MIN_LOC, maxShards = DELTA_SHARD_COUNT } = {},
+) {
+  const buckets = new Map()
+  for (const { file, loc } of fileLocs) {
+    const { bucket, spec } = bucketOf(file)
+    const b = buckets.get(bucket) ?? { bucket, spec, files: [], loc: 0 }
+    b.files.push(file)
+    b.loc += loc
+    buckets.set(bucket, b)
+  }
+  const total = [...buckets.values()].reduce((n, b) => n + b.loc, 0)
+  const target = Math.max(minLoc, Math.ceil(total / maxShards))
+  const ordered = [...buckets.values()].sort(
+    (a, b) => b.loc - a.loc || a.bucket.localeCompare(b.bucket),
+  )
+  const shards = []
+  let open = null
+  for (const b of ordered) {
+    open ??= { buckets: [], loc: 0 }
+    open.buckets.push(b)
+    open.loc += b.loc
+    if (open.loc >= target) {
+      shards.push(open)
+      open = null
+    }
+  }
+  if (open) shards.push(open)
+  return shards.map((s, i) => ({
+    shard: `delta-${i + 1}`,
+    pathspec: [...s.buckets.map(b => b.spec).sort(), ...TEST_EXCLUDES],
+    files: s.buckets.flatMap(b => b.files).sort(),
+    loc: s.loc,
+  }))
+}
+
+/**
+ * Sibling-sweep window start (epoch ms) for the previous audit: the earlier of `lastAuditedSha`'s
+ * committer time and the latest run's `at` (when it audited that sha). The run's `at` is stamped at
+ * `--mark-audited` close (Step 4.3), *after* that run's gate output (Step 1) froze its sweep list, so a
+ * P0/P1 fixed between the two would fall out of both windows. The audited head was already committed
+ * when that gate saw it as HEAD, so its committer time lower-bounds the gate time: nothing fixed after
+ * the previous gate is dropped (fixes in `(commit, gate]` may be swept twice). Callers pass a reachable sha.
+ */
+function previousAuditMs(repo, ledger) {
+  const sha = ledger.lastAuditedSha
+  const committedMs = Number(git(repo, ['show', '-s', '--format=%ct', sha]).trim()) * 1000
+  const last = ledger.runs.at(-1)
+  const at = isObj(last) && last.sha === sha ? Date.parse(last.at) : Number.NaN
+  return Number.isFinite(at) ? Math.min(at, committedMs) : committedMs
 }
 
 const unquote = p => p.replace(/^.* -> /, '').replace(/^"|"$/g, '')
@@ -139,11 +253,24 @@ export function evaluateGate({ repo, ledgerPath, redLockPath, minCommits, minLoc
     ...delta,
     thresholds: { minCommits, minLoc },
     rotationCursor: ledger.rotationCursor,
-    lenses: selectLenses(ledger.rotationCursor),
+    lenses: selectLenses(),
+    ...(full ? fanOutPlan(repo, ledger, delta.range) : {}),
     ...activeLeases(repo),
     ...fingerprintsByStatus(ledger),
     classFlushAlerts,
     ledger: ledgerPath,
+  }
+}
+
+/** RUN_FULL-only fan-out: hotspot lenses, delta shards (none on an initial run), sibling sweeps. */
+function fanOutPlan(repo, ledger, range) {
+  // `range` is null exactly on an initial run (no reachable prior audit): every fixed P0/P1 is a sweep.
+  const sinceMs = range ? previousAuditMs(repo, ledger) : null
+  return {
+    hotspotLenses: selectHotspotLenses(ledger),
+    deltaShards: range ? planDeltaShards(changedFileLoc(repo, range)) : [],
+    siblingSweepsSince: sinceMs === null ? null : new Date(sinceMs).toISOString(),
+    siblingSweeps: fixedSiblingSweeps(ledger, { sinceMs }),
   }
 }
 
@@ -152,31 +279,14 @@ export function markAudited({ repo, ledgerPath, sha, advance = 2, summary = null
   if (!resolved) throw fail(`--mark-audited: cannot resolve commit ${sha}`)
   const ledger = loadLedger(ledgerPath)
   const run = { sha: resolved, previousSha: ledger.lastAuditedSha, at: new Date().toISOString() }
-  run.lenses = selectLenses(ledger.rotationCursor).map(l => l.lens)
+  run.lenses = [...LENSES]
   if (summary) run.summary = summary
   ledger.runs = [...ledger.runs, run].slice(-MAX_RUNS)
   ledger.lastAuditedSha = resolved
   const rotationCursor = (ledger.rotationCursor = (ledger.rotationCursor + advance) % LENSES.length)
   saveLedger(ledgerPath, ledger)
-  const nextLenses = selectLenses(rotationCursor)
+  const nextLenses = selectLenses()
   return { action: 'MARKED_AUDITED', lastAuditedSha: resolved, rotationCursor, nextLenses }
-}
-
-function jsonObject(raw, flag) {
-  let v
-  try {
-    v = JSON.parse(raw)
-  } catch (err) {
-    throw fail(`${flag}: invalid JSON (${err.message})`)
-  }
-  if (!isObj(v)) throw fail(`${flag}: expected a JSON object`)
-  return v
-}
-
-function intFlag(raw, flag, min) {
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < min) throw fail(`${flag} must be an integer >= ${min}`)
-  return n
 }
 
 const OPTIONS = {
