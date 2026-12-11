@@ -24,8 +24,9 @@ node scripts/kovo-dispatch.mjs --stream <slug> --model neon|neon-xhigh|carbon --
 - **Supported `--model` values:** `neon` (`gemini-4-neon`, effort `high`), `neon-xhigh` (`gemini-4-neon`, effort `xhigh`), `carbon` (`gemini-4-carbon`, effort `high`), exact IDs `gemini-4-neon` / `gemini-4-carbon` (`high`), or any `gemini-<ver>-<name>` ID (passthrough at effort `high`).
 - **Local-pinned `agy -p` execution:** runs local-pinned `agy -p` (`--mode plan` for `research`; `--mode auto --dangerously-skip-permissions` for `ops`/`implement`), mirroring `scripts/lib/dispatch-codex.mjs` — always local regardless of `--pool`, including automatic splitting of mixed `--dag --pool remote` plans into a sibling local batch for Codex/AgY jobs while Claude jobs stay remote (no Claude quota lane; Claude-only `--effort` is rejected).
 - **Mode rules & implement guardrail:**
-  - `--mode research` and `--mode ops` are open without extra flags.
-  - `--mode implement` requires `--allow-gemini-implement` (or `"allowGeminiImplement": true` in DAG JSON) OR a valid exit-42 `.kovo-handoff.json` proof in the stream worktree (`geminiImplementRefusal`) — keeping routine coding Opus-first ([`gemini-workers.md`](gemini-workers.md)).
+  - `--mode research` requires `--allow-gemini-research` (or `"allowGeminiResearch": true` in DAG JSON); otherwise rejected with `GEMINI_RESEARCH_OPT_IN_REQUIRED`.
+  - `--mode ops` requires `--allow-gemini-ops` (or `"allowGeminiOps": true` in DAG JSON); otherwise rejected with `GEMINI_OPS_OPT_IN_REQUIRED`.
+  - `--mode implement` is rejected (`GEMINI_LADDER_SKIP_REFUSED`) unless **either** (a) a Neon agent-docs-only DAG lease + `--allow-gemini-implement` (or `"allowGeminiImplement": true` in DAG JSON), **or** (b) an exit-42 `.kovo-handoff.json` **with recorded failed Codex Tiers 2–3 (`sol-fast` and `sol-6`) in `codexAttempts`** (preventing the "Tier-2 Gemini" skip) — keeping routine coding Opus-first ([`gemini-workers.md`](gemini-workers.md)).
   - `--mode review` is rejected (`AGY_REVIEW_FORBIDDEN`): R3-05 kernel review stays strictly on a fresh Claude Opus session (`claude-opus-5-5`, `--model opus`).
 
 ## Rush / fast-lane (operator in a rush or pushing for speed)

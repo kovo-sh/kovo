@@ -184,7 +184,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 - **Active `/swarm`:** spawn both in the same turn as Step 2a:
   - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
   - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
-- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths.
+- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths (or `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` / `"allowGeminiResearch": true` in DAG JSON so council seats never trip `GEMINI_RESEARCH_OPT_IN_REQUIRED`).
 - **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer violates [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
