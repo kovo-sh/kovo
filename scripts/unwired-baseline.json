@@ -33,6 +33,7 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
+    "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
@@ -823,6 +824,12 @@
       "key": "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
       "owner": "blfa-w0a-kill-trace-compiler-entry",
       "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
+      "owner": "del-legacy-w2a1",
+      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     }
   ]
