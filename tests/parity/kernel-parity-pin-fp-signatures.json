@@ -694,6 +694,7 @@
     "c53-tenancy-anon-after-issue-echo-fp",
     "c53-tenancy-anon-public-pre-run-join-link-fp",
     "c53-tenancy-anon-public-pre-run-share-query-fp",
+    "c53-tenancy-static-issuer-probe-fp",
     "r305-grant-scope-opaque-org-invite-fp",
     "r305-grant-scope-prober-account-invite-fp",
     "r305-grant-scope-public-share-fp",

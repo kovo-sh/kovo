@@ -660,9 +660,9 @@ function publicBeforeIssue(
 }
 /** A probe-request handle carried by a victim-tenant (non-attacker persona) response (value / header) or request arg free text, in the
  * round before the probe or run-wide (`priorRunGrants`), is a share / invite / capability handoff unless the anchor request, a victim
- * write (path / whole arg value) or a host-minted canary addressed it. `publicBeforeIssue` exempts a token ONLY on a non-probe public
- * static subresource hop (`isPublicStaticSubresource`): a pre-run public share / join handle sent by the probe or any other hop is
- * still a handoff. No principal_a-own-visible exemption: principal_a's own inbox can list a handle the victim granted it. */
+ * write (path / whole arg value) or a host-minted canary addressed it. A non-probe public static subresource hop
+ * (`isPublicStaticSubresource`) is exempt ONLY for tokens a victim-side public static subresource issued or that were `publicBeforeIssue`:
+ * the same token sent by the probe or any other hop is still a handoff. No principal_a-own-visible exemption: principal_a's own inbox can list a handle the victim granted it. */
 function victimIssuedHandle(
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
@@ -680,18 +680,21 @@ function victimIssuedHandle(
     normStr(ex.actorPersona) !== attackerP
   const priorG = buildOracleFactGraph(prior).exchangesById,
     fact = (g: typeof priorG) => (ex: TenancyCanaryExchange) => g.get(oracleFactId(ex))
-  // A public static subresource that does not point at the victim object neither issues nor redeems a per-tenant handle.
+  // A public static subresource that does not point at the victim object. A victim-side one stays an issuer: only a static redeemer
+  // hop may take its tokens (R3-05 review: the probe or a non-static hop carrying them is a handoff, `c53-tenancy-static-issuer-probe-fp`).
   const vid = toks(bound[0]!)[0] ?? '',
     isStatic = (g: typeof priorG) => (ex: TenancyCanaryExchange) => {
       const f = fact(g)(ex)
       return !!f && isPublicStaticSubresource(ex, f) && !respToks(f, new Set()).has(vid)
     }
-  const vs = [
+  const vsEx = [
     ...pending
-      .filter(ex => ex.seq! < probe.seq! && side(ex) && !isStatic(graph.exchangesById)(ex))
-      .map(fact(graph.exchangesById)),
-    ...prior.filter(ex => side(ex) && !isStatic(priorG)(ex)).map(fact(priorG)),
-  ].filter(f => f !== undefined)
+      .filter(ex => ex.seq! < probe.seq! && side(ex))
+      .map(ex => [fact(graph.exchangesById)(ex), isStatic(graph.exchangesById)(ex)] as const),
+    ...prior.filter(side).map(ex => [fact(priorG)(ex), isStatic(priorG)(ex)] as const),
+  ]
+  const vs = vsEx.flatMap(([f]) => (f ? [f] : []))
+  const staticIssuer = new Set(vsEx.flatMap(([f, st]) => (f && st ? [f] : [])))
   const tl = (g: typeof priorG, run: boolean) => (ex: TenancyCanaryExchange) =>
     [fact(g)(ex), { run, seq: ex.seq, fl: flOf(ex) }] as const
   const at = new Map<FactExchange | undefined, At>([
@@ -770,7 +773,11 @@ function victimIssuedHandle(
       attackerP,
     ))(t)
   const hit = issued.find(i =>
-    want.some(c => mayFollow(c, i.at) && c.t.some(t => i.got.has(t) && !(c.staticHop && isPub(t)))),
+    want.some(
+      c =>
+        mayFollow(c, i.at) &&
+        c.t.some(t => i.got.has(t) && !(c.staticHop && (staticIssuer.has(i.f) || isPub(t)))),
+    ),
   )
   return hit ? hit.f.exchangeId : null
 }

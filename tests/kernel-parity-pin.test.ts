@@ -484,6 +484,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon'],
     factLogSeq: { anon_page: 1, setup: 2, owner_read: 3, prb: 4, anon: 5 },
   },
+  'c53-tenancy-static-issuer-probe-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { setup: 1, owner_read: 2, prb: 3, anon: 4 },
+  },
   'c53-k1-pmr-r305-run-wide-issuer-round-hop-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
     seq: { setup: 1, hop: 2, prb: 3, anon: 4, owner_read: 9 },

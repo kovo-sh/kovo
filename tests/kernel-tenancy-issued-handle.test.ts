@@ -520,7 +520,7 @@ describe('tenancy canary: formatted victim_seed never admitted (no host producer
 // fact-log order), never sent by any request at or before that response, is public — but ONLY when a non-probe RFC 9110 / 9111
 // public static subresource hop (shared-cacheable GET / HEAD script / style / font / media, no cookie, no redirect) carries
 // it. The probe itself and every other hop (HTML / 302 / Set-Cookie join links, uncached JSONP, POST redeems) still reject.
-// Victim-side public static subresources are never issuers. Host-minted canaries never count as handles.
+// Victim-side public static subresources issue only to static redeemer hops. Host-minted canaries never count as handles.
 describe('tenancy canary: pre-issuance anonymous public token + host-minted skip (GRAFANA-TENANCY-ANON-HASH)', () => {
   const HASH_CASE: CorpusCase = JSON.parse(
     readFileSync(
@@ -707,7 +707,7 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
     assertRejects(shape([svc]), 'tenantless named persona is an issuer, never anonymous')
   })
 
-  it('victim-side public static subresources are never issuers; cache-private / victim-pointing ones still are', () => {
+  it('victim-side public static subresources issue only to static redeemer hops; the probe and other hops reject', () => {
     const T = 'cfgR7m2Kx9Qw4'
     const cfg = (o: Over = {}) =>
       ex('owner_asset', 2, 'owner_b', {
@@ -717,7 +717,27 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
         ...o,
       })
     const s = (o?: Over): Shape => ({ probePath: `${DOC_PATH}?v=${T}`, transcript: [cfg(o)] })
-    assertConfirms(s(), 'shared-cacheable victim static asset')
+    // R3-05 review pin (`c53-tenancy-static-issuer-probe-fp`): the probe carrying a victim static asset token is a handoff.
+    assertRejects(s(), 'probe carries a shared-cacheable victim static asset token')
+    const chunk = (o: Over = {}) =>
+      ex('asset_get', 3, 'member_a', {
+        path: `/public/build/chunk.${T}.js`,
+        responseHeaders: CACHED,
+        responseBody: 'export const v = 1',
+        ...o,
+      })
+    assertConfirms(
+      { transcript: [cfg(), chunk()] },
+      'static hop fetches a chunk the victim static asset named',
+    )
+    assertRejects(
+      { transcript: [cfg(), chunk({ responseHeaders: { 'content-type': 'application/json' } })] },
+      'non-static hop sends the victim static asset token',
+    )
+    assertRejects(
+      { transcript: [cfg({ responseHeaders: { 'content-type': 'text/html' } }), chunk()] },
+      'static hop sends a token a non-static victim page issued (not public before issue)',
+    )
     assertRejects(
       s({ responseHeaders: { ...CACHED, 'cache-control': 'private, max-age=600' } }),
       'cache-private victim script',

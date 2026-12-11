@@ -59,9 +59,12 @@ exemption to the one hop shape whose server-declared semantics rule out a per-te
    - `Vary` names only RFC 9110 §12.5 proactive-negotiation headers (`Accept`, `Accept-Charset`, `Accept-Encoding`,
      `Accept-Language`) or CORS `Origin`. It is an allowlist, so `*`, `Cookie`, `Authorization` and any custom
      credential header fail closed.
-3. **Issuers**: victim-side hops that are public static subresources (same predicate + victim-object check) are dropped
-   from the issuer set. If the server declares a response identical for every requester, that response is not a
-   per-tenant handoff.
+3. **Issuers**: victim-side hops that are public static subresources (same predicate + victim-object check) stay
+   issuers. Their tokens are exempt ONLY on a non-probe public static subresource redeemer hop (static -> static, e.g. a
+   chunk hash named by a victim bundle). R3-05 review (`c53-tenancy-static-issuer-probe-fp`): the first redesign dropped
+   them from the issuer set outright, so a probe (or a non-static hop) carrying a token seen only in a victim's
+   shared-cacheable script confirmed; a `Cache-Control: public` declaration cannot prove the server did not render a
+   per-tenant handle into that response.
 4. **Host-minted skip**: high-entropy `hostMintLedger` canaries (`isHighEntropyTenancyCanary`) join the `bound` skip
    set. This is unchanged from the first cut, which both reviewers judged independently safe.
 
@@ -82,7 +85,7 @@ host attestation `side()` already relies on.
 - Corpus (FP, rejecting): `c53-tenancy-anon-after-issue-echo-fp`. The anonymous page renders the hash only after the
   victim read issued it, so the result is `intervening_share_or_grant`.
 - Corpus (FP, rejecting, R3-05 review pins): `c53-tenancy-anon-public-pre-run-join-link-fp`,
-  `c53-tenancy-anon-public-pre-run-share-query-fp`.
+  `c53-tenancy-anon-public-pre-run-share-query-fp`, `c53-tenancy-static-issuer-probe-fp`.
 - Unit: `tests/kernel-tenancy-issued-handle.test.ts` (`GRAFANA-TENANCY-ANON-HASH` describe). Covers the clean-twin
   confirm on a shared-cacheable static `GET` / `HEAD` / `font/*` hop, the probe-carried pre-run public token (header /
   query), the non-static hop shapes (uncached JSONP, `private` / `no-cache` / `no-store` / `must-revalidate` / zero or
