@@ -17,11 +17,7 @@ import {
   sha256Hex,
 } from './kernel/invariants/crypto-forgery.ts'
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
-import {
-  OWNER_TENANT_KEYS,
-  TENANT_SCOPE_KEY_RE,
-  tenantRouteOwnerSegRe,
-} from './kernel/support/tenant-nouns.ts'
+import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
 import {
   ROLE_RANK,
   isReadMethod,
@@ -461,6 +457,10 @@ const STRUCT_EID_SEG_RE =
 const BARE_HANDLE_RE =
   /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,}|(?:id|rec|doc|inv|usr|user|item|obj|job|exp|tok)[_-][a-z0-9]{4,})$/i
 const ENTITY_ID_KEY_RE = /^(?:id|[a-z][a-z0-9]*_id|[a-z][a-z0-9]*Id)$/
+export const TENANT_SCOPE_KEY_RE =
+  /tenant|org|organi[sz]ation|workspace|account|merchant|compan(?:y|ies)|team|customer|realm|owner|group|partner|client|domain/i
+export const tenantRouteOwnerSegRe = (): RegExp =>
+  /(?:^|\/)(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const TENANT_COLL_RE =
   /(?:^|\/)(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?|teams?|compan(?:y|ies))(?:\/(?:create|new|register|provision))?\/?$/i
 const STORAGE_PATH_OWNER_RE =

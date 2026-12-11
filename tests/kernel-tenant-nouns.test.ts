@@ -1,7 +1,9 @@
 /**
- * BL-TENANT-NOUNS-EXACT-MERGE: the tenant-scope noun vocabulary lives only in `kernel/support/tenant-nouns.ts`.
- * Pins the exact pattern/flag/key parity with the copies it replaced, the per-call freshness of the global
- * route-owner matcher, and that none of the four former holders re-declares a private copy.
+ * BL-TENANT-NOUNS-EXACT-MERGE: each piece of tenant-scope noun vocabulary has exactly one home:
+ * the path-noun regex in `kernel/invariants/state-witness.ts`, the scope-key regex and the route-owner
+ * matcher in `v8-oracle-hydrate.ts`, and the owner-tenant key list in `kernel/support/tenant-nouns.ts`.
+ * The test pins exact pattern/flag/key parity with the copies that were merged, per-call freshness of the
+ * global route-owner matcher, and that no other former holder re-declares a private copy.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -9,12 +11,9 @@ import { dirname, resolve } from 'node:path'
 import test, { describe } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import {
-  OWNER_TENANT_KEYS,
-  TENANT_SCOPE_KEY_RE,
-  TENANT_SCOPE_PATH_NOUN_RE,
-  tenantRouteOwnerSegRe,
-} from '../src/server/kernel/support/tenant-nouns.ts'
+import { TENANT_SCOPE_PATH_NOUN_RE } from '../src/server/kernel/invariants/state-witness.ts'
+import { OWNER_TENANT_KEYS, isOwnerTenantKey } from '../src/server/kernel/support/tenant-nouns.ts'
+import { TENANT_SCOPE_KEY_RE, tenantRouteOwnerSegRe } from '../src/server/v8-oracle-hydrate.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -57,14 +56,15 @@ const ROUTE_OWNER_SOURCE = String.raw`(?:^|\/)(?:tenants?|orgs?|organi[sz]ations
 const OWNER_SNAKE_KEYS =
   'owner_tenant_id owner_org_id destination_tenant dest_tenant_id tenant_id tenant org_id'
 
-const FORMER_HOLDERS = [
-  'src/server/composite-terminal.ts',
-  'src/server/v8-oracle-hydrate.ts',
-  'src/server/kernel/support/conversion-guards.ts',
-  'src/server/kernel/invariants/state-witness.ts',
-] as const
+/** Former holder -> canonical regex sources it owns (declared exactly once) and its tenant-nouns.ts imports. */
+const HOLDERS: ReadonlyArray<readonly [string, readonly string[], number]> = [
+  ['src/server/composite-terminal.ts', [], 1],
+  ['src/server/v8-oracle-hydrate.ts', [SCOPE_KEY_ALTS, ROUTE_OWNER_SOURCE], 1],
+  ['src/server/kernel/support/conversion-guards.ts', [], 0],
+  ['src/server/kernel/invariants/state-witness.ts', [PATH_NOUN_SOURCE], 0],
+]
 
-describe('kernel tenant-noun vocabulary (single home)', () => {
+describe('kernel tenant-noun vocabulary (one home each)', () => {
   test('patterns and flags are byte-identical to the merged copies', () => {
     assert.equal(TENANT_SCOPE_PATH_NOUN_RE.source, PATH_NOUN_SOURCE)
     assert.equal(TENANT_SCOPE_PATH_NOUN_RE.flags, '')
@@ -81,6 +81,9 @@ describe('kernel tenant-noun vocabulary (single home)', () => {
     )
     assert.deepEqual([...OWNER_TENANT_KEYS], expanded)
     assert.ok(Object.isFrozen(OWNER_TENANT_KEYS))
+    for (const k of OWNER_TENANT_KEYS) assert.ok(isOwnerTenantKey(k.toUpperCase()), k)
+    assert.ok(isOwnerTenantKey('ownerTenantId'))
+    assert.ok(!isOwnerTenantKey('owner_tenant'))
   })
 
   test('the global route-owner matcher is fresh per call (no shared lastIndex)', () => {
@@ -107,19 +110,22 @@ describe('kernel tenant-noun vocabulary (single home)', () => {
     }
   })
 
-  test('the shared module stays zero-import', () => {
-    assert.deepEqual(moduleShape('src/server/kernel/support/tenant-nouns.ts').importSpecifiers, [])
+  test('the shared key module stays zero-import and regex-free', () => {
+    const shape = moduleShape('src/server/kernel/support/tenant-nouns.ts')
+    assert.deepEqual(shape.importSpecifiers, [])
+    assert.deepEqual(shape.regexSources, [])
   })
 
-  const canonical = new Set([PATH_NOUN_SOURCE, SCOPE_KEY_ALTS, ROUTE_OWNER_SOURCE])
-  for (const rel of FORMER_HOLDERS) {
-    test(`${rel} imports the vocabulary instead of re-declaring it`, () => {
+  const canonical = [PATH_NOUN_SOURCE, SCOPE_KEY_ALTS, ROUTE_OWNER_SOURCE]
+  for (const [rel, owned, keyImportCount] of HOLDERS) {
+    test(`${rel} declares only the tenant-noun regexes it owns, each once`, () => {
       const shape = moduleShape(rel)
-      assert.equal(shape.importSpecifiers.filter(s => s.endsWith('/tenant-nouns.ts')).length, 1)
-      const copies = shape.regexSources.filter(
-        src => canonical.has(src) || canonical.has(unwrapGroup(src)),
-      )
-      assert.deepEqual(copies, [], `${rel} re-declares a tenant-noun regex`)
+      const keyImports = shape.importSpecifiers.filter(s => s.endsWith('/tenant-nouns.ts'))
+      assert.equal(keyImports.length, keyImportCount)
+      const copies = shape.regexSources
+        .map(src => (canonical.includes(src) ? src : unwrapGroup(src)))
+        .filter(src => canonical.includes(src))
+      assert.deepEqual(copies, [...owned], `${rel} re-declares a tenant-noun regex`)
       const keyLists = shape.stringLiterals.filter(
         v => v.includes('owner_tenant_id') || v.includes('ownertenantid'),
       )

@@ -5,7 +5,10 @@ import {
   isHttpDeniedOrNotFound,
 } from './kernel/fact-graph/predicates.ts'
 import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
-import { isZeroDeltaPostMutationReadback } from './kernel/invariants/state-witness.ts'
+import {
+  isZeroDeltaPostMutationReadback,
+  TENANT_SCOPE_PATH_NOUN_RE,
+} from './kernel/invariants/state-witness.ts'
 import {
   decodeEntryRequest,
   protocolOperationsAgree,
@@ -17,12 +20,7 @@ import {
   resolveRoleMutationAnchor,
   withDeniedControlRetryHint,
 } from './kernel/support/conversion-guards.ts'
-import {
-  OWNER_TENANT_KEYS,
-  TENANT_SCOPE_KEY_RE,
-  TENANT_SCOPE_PATH_NOUN_RE,
-  tenantRouteOwnerSegRe,
-} from './kernel/support/tenant-nouns.ts'
+import { isOwnerTenantKey } from './kernel/support/tenant-nouns.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'
 import {
   parseRoleMemberships,
@@ -51,6 +49,8 @@ import {
   extractHostTargetMarkers,
   isPrivilegedActorOrRole,
   resolveEntryIdentity,
+  TENANT_SCOPE_KEY_RE,
+  tenantRouteOwnerSegRe,
   type CapOriginIndex,
   type EconomicAutoHydrateContext,
   type HydratableEntry,
@@ -218,8 +218,7 @@ function findOwnerTenantField(val: unknown, d = 0): string {
   }
   const obj = val as Record<string, unknown>
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string' && v.trim() && OWNER_TENANT_KEYS.includes(k.toLowerCase()))
-      return v.trim().toLowerCase()
+    if (typeof v === 'string' && v.trim() && isOwnerTenantKey(k)) return v.trim().toLowerCase()
   }
   for (const v of Object.values(obj)) {
     if (v && typeof v === 'object') {

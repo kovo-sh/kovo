@@ -23,9 +23,11 @@
 import { z } from 'zod'
 import { originsAgree } from '../../v8-oracle-families.ts'
 import { canonicalNonAuthQuery } from '../../v8-oracle-hydrate.ts'
-import { isDistinctCrossRouteExportReadback } from '../invariants/state-witness.ts'
+import {
+  isDistinctCrossRouteExportReadback,
+  TENANT_SCOPE_PATH_NOUN_RE,
+} from '../invariants/state-witness.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import { TENANT_SCOPE_PATH_NOUN_RE } from './tenant-nouns.ts'
 
 /** Readback-independence witness (`kernel/invariants/state-witness.ts`, V9-C1); re-exported for API compatibility. */
 export { isDistinctCrossRouteExportReadback }
