@@ -27,7 +27,8 @@
  *
  * Every LLM turn is metered per role (`createSwarmRoleMeter`: the Root's conversation family vs sub-workers), reported
  * on the engine result and as `coding_swarm.role.*` counters; the run's ONE terminal disposition is the
- * `coding_swarm.root.disposition.<d>` counter. Failures fail the run closed as ONE `SwarmRunFailedError` whose typed
+ * `coding_swarm.root.disposition.<d>` counter. A soft Root provider outage is slept through within the run horizon
+ * (`root-provider-outage.ts`, `coding_swarm.root.provider_outage.*`). Failures fail the run closed as ONE `SwarmRunFailedError` whose typed
  * settlement (`run-failure-settlement.ts`) marks a provider outage before any verdict (the run settles `failed`).
  */
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -57,6 +58,7 @@ import type { CoverageSummary, LedgerObligation } from '../../core/coverage/cove
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
+import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import {
   ProveTransportErrorLedger,
   RootOrchestrator,
@@ -150,9 +152,14 @@ export class RunStopGate {
     return false
   }
 
+  /** The run's USD budget remains (a pure read; `open()` trips `usd_budget` when it does not). */
+  withinBudget(): boolean {
+    return this.rt.telemetry.spendUsd() < this.cfg.budgetUsd
+  }
+
   open(): boolean {
     if (this.signal.aborted) return false
-    if (this.rt.telemetry.spendUsd() >= this.cfg.budgetUsd) return this.stop('usd_budget')
+    if (!this.withinBudget()) return this.stop('usd_budget')
     const deadline = this.cfg.deadlineMs
     return deadline !== undefined && this.now() >= deadline ? this.stop('deadline') : true
   }
@@ -417,7 +424,14 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     try {
       const root = await runMinimalCodingWorker({
         rt: observeWorkerRuntime(art, activity, counter),
-        llm,
+        // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
+        llm: absorbRootProviderOutages(llm, {
+          signal: gate.signal,
+          deadlineMs,
+          withinBudget: () => gate.withinBudget(),
+          now: ctx.now,
+          counter,
+        }),
         board: ctx.board,
         ledger: ctx.ledger,
         workerId: ROOT_ID,
@@ -438,7 +452,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
       })
       counter(`root.stop.${root.stopReason}`)
     } catch (err) {
-      // A Root throw fails the run closed; sub-workers end at their next boundary and are drained below.
+      // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed; sub-workers are drained below.
       ctx.failures.push(err)
       gate.stop('root_failed')
     }
