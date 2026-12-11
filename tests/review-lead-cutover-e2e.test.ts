@@ -343,7 +343,9 @@ async function runScan(input: ScanInput): Promise<ScanResult> {
       confirmed: storage.queryFindings(runId).filter(f => f.status === 'confirmed').length,
       leads,
       liveLeads: stored.length,
-      leadsJson: JSON.parse(formatUnverifiedLeadsJson(runId, [], stored)),
+      leadsJson: JSON.parse(
+        formatUnverifiedLeadsJson(runId, [], stored, { secrets: [], zdr: false }),
+      ),
       sarifFailing: (sarif.runs[0]?.results ?? []).filter(
         r => r.level === 'error' || r.kind === 'fail',
       ).length,

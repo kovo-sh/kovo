@@ -8,7 +8,8 @@
  * Leads are never confirmed findings and never feed confirmed counts, exit codes, or receipts.
  */
 import type { FindingsViewInputRow, ProjectedFindingItem } from '../../../findings-view.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { redactExportJson } from '../../core/redact/redact-export.ts'
+import type { RedactionPolicy } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
@@ -180,24 +181,30 @@ export function buildUnverifiedLeadsDocument(
   }
 }
 
+/**
+ * `leads.json` CI export: the document is redacted structurally under the same fail-closed export policy as the
+ * Markdown appendix and SARIF (secrets + ZDR PII on every leaf) BEFORE serialization. Titles, path templates and
+ * missing facts carry worker / target text, so this file never ships raw.
+ */
 export function formatUnverifiedLeadsJson(
   runId: string,
   items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  stored: readonly StoredVerificationLead[] = [],
+  stored: readonly StoredVerificationLead[],
+  policy: RedactionPolicy,
 ): string {
-  return JSON.stringify(buildUnverifiedLeadsDocument(runId, items, stored), null, 2) + '\n'
+  const doc = redactExportJson(buildUnverifiedLeadsDocument(runId, items, stored), policy, null)
+  return JSON.stringify(doc, null, 2) + '\n'
 }
 
-/** Markdown appendix lines; empty when there are no leads. */
+/** Markdown appendix lines (redacted under the report's export policy); empty when there are no leads. */
 export function buildUnverifiedLeadsAppendix(
   items: readonly ProjectedFindingItem<LeadSourceRow>[],
-  secrets: readonly NamedSecret[],
-  zdr = false,
-  stored: readonly StoredVerificationLead[] = [],
+  stored: readonly StoredVerificationLead[],
+  policy: RedactionPolicy,
 ): string[] {
   const leads = allLeadRecords(items, stored)
   if (!leads.length) return []
-  const cell = (v: string | null) => (v ? inline(v, secrets) : '—')
+  const cell = (v: string | null) => (v ? inline(v, policy) : '—')
   const lines = [
     UNVERIFIED_LEADS_HEADING,
     '',
@@ -208,7 +215,7 @@ export function buildUnverifiedLeadsAppendix(
   ]
   for (const lead of leads) {
     const exchanges = lead.exchangeIds.length
-      ? lead.exchangeIds.map(id => codeSpan(id, secrets, zdr)).join(', ')
+      ? lead.exchangeIds.map(id => codeSpan(id, policy)).join(', ')
       : '—'
     lines.push(
       `| ${cell(lead.title)} (unverified) | ${cell(lead.method)} | ${cell(lead.pathTemplate)} | ${cell(lead.oracle)} | ` +

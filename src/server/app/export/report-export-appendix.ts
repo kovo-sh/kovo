@@ -15,6 +15,7 @@ import {
 import { formatCoverageGapMarkdown } from '../../discovery/audit/coverage-gaps.ts'
 import type { CoverageGapReport } from '../../discovery/audit/coverage-gaps.ts'
 import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
+import type { NamedSecret } from '../../redact.ts'
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { evidenceLabels, inline, linkTo } from './report-export-markdown.ts'
@@ -37,7 +38,7 @@ const PATCH_EXPORT_BLOCKED_LINE =
 export function restoreVerifiedPatchDiffs(
   redactedContent: string,
   verifiedDiffs: ReadonlyMap<string, string>,
-  secrets: ReportExportContext['secrets'],
+  secrets: readonly NamedSecret[],
   zdr: boolean,
 ): string {
   let content = redactedContent
@@ -77,7 +78,7 @@ export function appendRemediationSections(
 ): ReadonlyMap<string, string> {
   const verifiedDiffs = new Map<string, string>()
   const tokenNonce = randomUUID().slice(0, 8)
-  const { secrets, body, approved } = ctx
+  const { policy, body, approved } = ctx
   const {
     findings,
     confirmedFindings,
@@ -96,7 +97,7 @@ export function appendRemediationSections(
     for (const [index, finding] of orderedRemediation.entries()) {
       const tier = findingVerificationTier(finding)
       lines.push(
-        `${index + 1}. **${inline(finding.title, secrets)}**${tier ? ` [${verificationTierLabels[tier]}]` : ''} — ${inline(finding.remediation, secrets)} Recheck: ${inline(finding.recheck ?? 'repeat the verified replay check after the change.', secrets)}`,
+        `${index + 1}. **${inline(finding.title, policy)}**${tier ? ` [${verificationTierLabels[tier]}]` : ''} — ${inline(finding.remediation, policy)} Recheck: ${inline(finding.recheck ?? 'repeat the verified replay check after the change.', policy)}`,
       )
     }
     lines.push('')
@@ -108,19 +109,19 @@ export function appendRemediationSections(
       const finding = findings.find(f => f.id === patch.findingId)
       const title = finding ? finding.title : patch.findingId
       lines.push(
-        `### ${inline(title, secrets)} · ${inline(patch.repo, secrets)}`,
+        `### ${inline(title, policy)} · ${inline(patch.repo, policy)}`,
         '',
-        `- **Patch status** ${inline(patchStatusLabels[patch.status], secrets)} · **Caller compatibility** ${inline(callerCompatibilityLabels[patch.callerCompatibility], secrets)} · **Dynamic retest** ${inline(dynamicRetestLabels[patch.dynamicRetestVerdict], secrets)}`,
+        `- **Patch status** ${inline(patchStatusLabels[patch.status], policy)} · **Caller compatibility** ${inline(callerCompatibilityLabels[patch.callerCompatibility], policy)} · **Dynamic retest** ${inline(dynamicRetestLabels[patch.dynamicRetestVerdict], policy)}`,
         ...(patch.codeLocations.length
           ? [
               `- **Locations** ${patch.codeLocations.map(l => `\`${l.file}:${l.startLine}-${l.endLine}\``).join(', ')}`,
             ]
           : []),
-        ...(patch.reviewNotes ? [`- **Review notes** ${inline(patch.reviewNotes, secrets)}`] : []),
+        ...(patch.reviewNotes ? [`- **Review notes** ${inline(patch.reviewNotes, policy)}`] : []),
         '',
       )
       // Diffs are code: never shipped altered (patch-code-redaction.ts); a blocked diff is replaced by a note.
-      const exportDiff = exportablePatchDiff(patch, secrets)
+      const exportDiff = exportablePatchDiff(patch, policy.secrets)
       if (exportDiff === null) {
         lines.push(PATCH_EXPORT_BLOCKED_LINE, '')
       } else if (patch.status === 'approved' && patch.diff.trim()) {
@@ -147,7 +148,7 @@ export function appendRemediationSections(
       const catLabel =
         owaspCategoryTitles[gap.category as keyof typeof owaspCategoryTitles] ?? gap.category
       lines.push(
-        `| ${inline(gap.origin, secrets)} | ${inline(catLabel, secrets)} | ${inline(gap.proofGapReason, secrets)} | ${inline(gap.summary, secrets)} |`,
+        `| ${inline(gap.origin, policy)} | ${inline(catLabel, policy)} | ${inline(gap.proofGapReason, policy)} | ${inline(gap.summary, policy)} |`,
       )
     }
     lines.push('')
@@ -167,7 +168,7 @@ export function appendRemediationSections(
           ? `Gap: ${entry.proofGapReason}`
           : '—'
       lines.push(
-        `| ${inline(entry.origin, secrets)} | ${inline(owaspCategoryTitles[entry.category] ?? entry.category, secrets)} | ${inline(owaspStatusLabels[entry.status] ?? entry.status, secrets)} | ${inline(detail, secrets)} | ${inline(entry.summary, secrets)} |`,
+        `| ${inline(entry.origin, policy)} | ${inline(owaspCategoryTitles[entry.category] ?? entry.category, policy)} | ${inline(owaspStatusLabels[entry.status] ?? entry.status, policy)} | ${inline(detail, policy)} | ${inline(entry.summary, policy)} |`,
       )
     }
     lines.push('')
@@ -188,7 +189,7 @@ export function appendCoverageAndEvidenceSections(
 ): ReadonlyMap<string, string> {
   const hashedBlocks = new Map<string, string>()
   const tokenNonce = randomUUID().slice(0, 8)
-  const { run, secrets, body, approved, runRetests } = ctx
+  const { run, policy, body, approved, runRetests } = ctx
   const { findings } = view
   const { attachments, evidenceLinks } = evidence
   const { operationalGaps } = inputs
@@ -198,20 +199,18 @@ export function appendCoverageAndEvidenceSections(
       (item): item is string => Boolean(item),
     )
     const links = evidenceLinks(row.origin, ids)
-    lines.push(`### ${inline(row.origin, secrets)}`, '', `- ${inline(row.status, secrets)}`)
+    lines.push(`### ${inline(row.origin, policy)}`, '', `- ${inline(row.status, policy)}`)
     if (row.accessEvidence?.recordedAt)
-      lines.push(
-        '- **Access decisions recorded** ' + inline(row.accessEvidence.recordedAt, secrets),
-      )
+      lines.push('- **Access decisions recorded** ' + inline(row.accessEvidence.recordedAt, policy))
     if (links) lines.push('- **Evidence** ' + links)
     for (const check of row.checks ?? []) {
       lines.push(
-        `- **${inline(check.title, secrets)}** · ${checkLabels[check.status]}`,
+        `- **${inline(check.title, policy)}** · ${checkLabels[check.status]}`,
         ...(check.status === 'untested'
           ? []
-          : [`  - **Observed** ${inline(check.observed ?? 'Unavailable', secrets)}`]),
-        `  - **Expected** ${inline(check.expected, secrets)}`,
-        `  - ${inline(check.reason, secrets)}`,
+          : [`  - **Observed** ${inline(check.observed ?? 'Unavailable', policy)}`]),
+        `  - **Expected** ${inline(check.expected, policy)}`,
+        `  - ${inline(check.reason, policy)}`,
       )
     }
     lines.push('')
@@ -224,14 +223,14 @@ export function appendCoverageAndEvidenceSections(
       if (!f) continue
       const rtLinks = evidenceLinks(f.origin, rt.evidenceIds, rt.exchangeIds)
       lines.push(
-        `- **${inline(f.title, secrets)}** (${inline(f.origin, secrets)}) · **${inline(retestVerdictLabels[rt.verdict], secrets)}** · ${new Date(rt.createdAt).toISOString()} — ${inline(rt.summary, secrets)}${rtLinks ? ' · ' + rtLinks : ''}`,
+        `- **${inline(f.title, policy)}** (${inline(f.origin, policy)}) · **${inline(retestVerdictLabels[rt.verdict], policy)}** · ${new Date(rt.createdAt).toISOString()} — ${inline(rt.summary, policy)}${rtLinks ? ' · ' + rtLinks : ''}`,
       )
     }
     lines.push('')
   }
 
   if (body.gaps.length)
-    lines.push('## Coverage gaps', '', ...body.gaps.map(gap => '- ' + inline(gap, secrets)), '')
+    lines.push('## Coverage gaps', '', ...body.gaps.map(gap => '- ' + inline(gap, policy)), '')
 
   if (operationalGaps.totalGaps > 0) {
     lines.push(formatCoverageGapMarkdown(operationalGaps))
@@ -263,7 +262,7 @@ export function appendCoverageAndEvidenceSections(
         : entry.kind && evidenceLabels[entry.kind]) ??
       'Evidence'
     lines.push(
-      `${label} · ${inline(entry.origin, secrets)}`,
+      `${label} · ${inline(entry.origin, policy)}`,
       '',
       ...(entry.sources?.length ? ['**Inputs** ' + entry.sources.map(linkTo).join(' · '), ''] : []),
     )
