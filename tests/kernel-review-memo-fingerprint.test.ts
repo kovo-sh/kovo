@@ -228,6 +228,20 @@ describe('kernel review memo fingerprint', () => {
     assert.equal(res.reviewers.length, 1, 'fresh reviewer spawned')
   })
 
+  test('Reviewed-by followed by a separate Co-Authored-By paragraph is still memoized', t => {
+    const s = setup(t)
+    s.git('reset', '-q', '--hard', 'HEAD~1')
+    const coAuthor = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+    s.git('commit', '-q', '--allow-empty', '-m', `review: pin fp case\n\n${TRAILER}\n\n${coAuthor}`)
+    const res = run(s)
+    assert.equal(res.r.ok, true)
+    assert.match(res.log, /KERNEL_REVIEW_MEMO_RECORDED job=feat/)
+    assert.equal(
+      JSON.parse(readFileSync(s.memo, 'utf8').trim()).reviewerId,
+      'claude-opus-5-5 fp-memo-case',
+    )
+  })
+
   test('a pass without a Reviewed-by trailer is never memoized', t => {
     const s = setup(t)
     s.git('reset', '-q', '--hard', 'HEAD~1')

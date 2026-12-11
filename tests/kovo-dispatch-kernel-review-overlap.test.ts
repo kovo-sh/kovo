@@ -595,6 +595,40 @@ describe('kovo-dispatch R3-05: the review chain attests only its own reviewer co
     assert.equal(c.r.head, own)
   })
 
+  const CO_AUTHOR = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+  const MOVED = /KERNEL_REVIEW_FAILED job=feat branch moved during the review: commit\(s\) without/
+
+  test('Author-model followed by a separate Co-Authored-By paragraph still attests -> pass', t => {
+    let own = ''
+    const c = chain(t, s => {
+      own = s.commit(`review: pin fp case\n\n${TRAILERS}\n\n${CO_AUTHOR}`)
+    })
+    assert.equal(c.r.ok, true, c.log)
+    assert.equal(c.r.head, own)
+  })
+
+  for (const [name, msg] of [
+    [
+      'no Author-model (only a Co-Authored-By paragraph)',
+      `review: x\n\nReviewed-by: claude-opus-5-5 fp\n\n${CO_AUTHOR}`,
+    ],
+    ['a different Author-model', `review: x\n\nAuthor-model: claude-sonnet-5-5\n\n${CO_AUTHOR}`],
+    [
+      'a conflicting second Author-model',
+      `review: x\n\n${TRAILERS}\n\nAuthor-model: gpt-x\n${CO_AUTHOR}`,
+    ],
+    ['Author-model only in body prose', 'review: x\n\nWe set Author-model: claude-opus-5-5 later.'],
+    ['Author-model only as the subject', 'Author-model: claude-opus-5-5'],
+  ] as const) {
+    test(`a reviewer-session commit with ${name} fails the chain closed`, t => {
+      const c = chain(t, s => {
+        s.commit(msg)
+      })
+      assert.deepEqual([c.r.ok, c.r.detail], [false, 'kernel-review-failed'], c.log)
+      assert.match(c.log, MOVED)
+    })
+  }
+
   test('a foreign commit landing during the reviewer session fails the chain closed', t => {
     const c = chain(t, s => {
       s.commit('foreign: lands mid-review')

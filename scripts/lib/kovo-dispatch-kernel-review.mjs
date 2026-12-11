@@ -29,6 +29,7 @@
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
 import { trainKernelReview } from './merge-train-kernel-review.mts'
@@ -338,18 +339,18 @@ function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
   const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
   if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
     return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
-  const log = git([
-    'log',
-    '--format=%H %(trailers:key=Author-model,valueonly,separator=%x2C)',
-    `${from}..${to}`,
-  ])
-  if (log.status !== 0) return `cannot list ${from.slice(0, 12)}..${to.slice(0, 12)}`
-  const foreign = String(log.stdout ?? '')
-    .split('\n')
-    .filter(Boolean)
-    .filter(l => l.slice(l.indexOf(' ') + 1).trim() !== KERNEL_REVIEW_MODEL)
+  const range = `${from.slice(0, 12)}..${to.slice(0, 12)}`
+  const log = git(['log', ...COMMIT_BODY_LOG_ARGS, `${from}..${to}`])
+  if (log.status !== 0) return `cannot list ${range}`
+  const commits = parseCommitTrailerLog(String(log.stdout ?? ''), 'Author-model')
+  if (!commits?.length) return `cannot parse commit log ${range}`
+  // Every trailer paragraph counts (a trailing Co-Authored-By paragraph never hides Author-model); a commit
+  // attests only with >= 1 Author-model trailer and every one naming the reviewer model.
+  const foreign = commits.filter(
+    c => c.values.length === 0 || c.values.some(v => v !== KERNEL_REVIEW_MODEL),
+  )
   return foreign.length
-    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(l => l.slice(0, 12)).join(',')}`
+    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(c => c.sha.slice(0, 12)).join(',')}`
     : null
 }
 
