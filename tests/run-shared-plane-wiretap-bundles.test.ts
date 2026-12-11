@@ -169,14 +169,23 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
       void counters.set(name, (counters.get(name) ?? 0) + delta)
     const open = (io: ExploreRoundIo) => {
       const verbs = kovoHttpVerbs(http, io.bundleArchive ?? null)
-      const browser = roundBrowserApi({ kind: 'bound', forRound: () => port }, op => op(), io, {
-        origin: APP,
-        origins: [APP],
-        personas: ['alice'],
-        emitCounter: onCounter,
-        custody: testBrowserCustody(),
-        quiesceOf: async () => ({ kind: 'hop_lease' }),
-      })
+      const browser = roundBrowserApi(
+        {
+          kind: 'bound',
+          forRound: () => port,
+          crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        },
+        op => op(),
+        io,
+        {
+          origin: APP,
+          origins: [APP],
+          personas: ['alice'],
+          emitCounter: onCounter,
+          custody: testBrowserCustody(),
+          quiesceOf: async () => ({ kind: 'hop_lease' }),
+        },
+      )
       const vmContext = createContext({
         kovo: { fetchPageBundles: verbs.fetchPageBundles, browser },
       })

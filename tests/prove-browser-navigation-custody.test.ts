@@ -165,7 +165,11 @@ function host() {
         body: await res.text(),
       }
     },
-    browserPort: { kind: 'bound', forRound: () => runtime },
+    browserPort: {
+      kind: 'bound',
+      forRound: () => runtime,
+      crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+    },
   })
 }
 
