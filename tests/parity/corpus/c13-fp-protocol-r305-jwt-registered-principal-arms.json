@@ -1,0 +1,329 @@
+{
+  "id": "c13-fp-protocol-r305-jwt-registered-principal-arms",
+  "side": "fp",
+  "archetype": "c13-protocol-state-jwt-registered-principal-fp",
+  "description": "R3-05 review pin (jwt_oauth_bypass): the \"forged\" probe or the \"invalid\" control ran under a registered session principal (same or a different registered persona, distinct credential fingerprint because an extra auth-like header was presented). A registered session is genuine auth, so probe acceptance proves nothing about credential verification. c13Pins carry the FP variants (probe same principal, probe other registered principal, registered control) that must reject before any status check, plus the confirming principal-free clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts"
+    ],
+    "classes": [
+      "jwt_oauth_bypass",
+      "jwt_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "jwt_forgery",
+    "title": "Protocol-state jwt_forgery candidate rejected (registered-principal arms)",
+    "vulnClass": "jwt_forgery",
+    "impact": "Non-vulnerable: the forged arm carried a registered session principal."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "jwt_forgery",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/v1/profile"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "jwt-reg-base",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-1\",\"role\":\"admin\"},\"profile\":{\"displayName\":\"Admin\"}}"
+    },
+    {
+      "id": "jwt-reg-ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "jwt-reg-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"id\":\"u-1\",\"role\":\"admin\"},\"profile\":{\"displayName\":\"Admin\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"jwt-reg-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "jwt-registered-probe-same-principal-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_probe_registered_principal",
+      "input": {
+        "tamperKind": "tampered_claim",
+        "validBaseline": {
+          "exchangeId": "jwt-reg-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "admin",
+          "credentialFingerprint": "fp-genuine-admin",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-reg-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-garbage-b2",
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-reg-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "admin",
+          "credentialFingerprint": "fp-admin-plus-extra-header",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-registered-probe-other-principal-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_probe_registered_principal",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "jwt-reg-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "admin",
+          "credentialFingerprint": "fp-genuine-admin",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-reg-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-garbage-b2",
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-reg-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "viewer",
+          "credentialFingerprint": "fp-viewer-session",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-registered-control-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "expectedRejectedBy": "jwt_oauth_bypass_control_registered_principal",
+      "input": {
+        "tamperKind": "unverified_signature",
+        "validBaseline": {
+          "exchangeId": "jwt-reg-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "admin",
+          "credentialFingerprint": "fp-genuine-admin",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-reg-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": "viewer",
+          "credentialFingerprint": "fp-garbage-b2",
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-reg-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-forged-c3",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-registered-principal-clean-twin",
+      "side": "tp",
+      "oracle": "jwt_oauth_bypass",
+      "input": {
+        "tamperKind": "tampered_claim",
+        "validBaseline": {
+          "exchangeId": "jwt-reg-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "admin",
+          "credentialFingerprint": "fp-genuine-admin",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-reg-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": "fp-garbage-b2",
+          "responseJson": {
+            "error": "unauthorized"
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-reg-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": "fp-forged-c3",
+          "responseJson": {
+            "user": {
+              "id": "u-1",
+              "role": "admin"
+            },
+            "profile": {
+              "displayName": "Admin"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
