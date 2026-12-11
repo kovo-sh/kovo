@@ -533,7 +533,13 @@
     "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-k4-redeem-relative-login-bounce-fp",
     "r305-k4-redeem-dot-segment-login-bounce-fp",
-    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp"
+    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp",
+    "bh48-authz-own-delete-unrelated-tenant-readback-fp",
+    "bh48-disclosure-own-principal-bogus-child-denial-fp",
+    "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
+    "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
+    "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
+    "r305-bh48-authz-own-delete-post-delete-peer-404-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
@@ -1089,5 +1095,8 @@
     "bh53-review-short-leaf-parent-hint-fp",
     "bh53-review-query-mention-sibling-readback-fp",
     "bh53-r2-case-folded-sibling-id-readback-fp"
+  ],
+  "proof_receipt/webhook:oracle_disagreement": [
+    "bh48-webhook-control-only-query-param-fp"
   ]
 }

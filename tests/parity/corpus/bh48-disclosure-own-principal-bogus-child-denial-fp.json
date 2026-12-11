@@ -1,0 +1,99 @@
+{
+  "id": "bh48-disclosure-own-principal-bogus-child-denial-fp",
+  "side": "fp",
+  "archetype": "bh48-anon-control-guard-principal-binding",
+  "description": "BH48-RECEIPT-PROVENANCE-BINDING: member A reads their own API-key collection (200, credential-shaped value) with an anonymous same-route 401 cited. The only authenticated denied control is A's own 404 on a bogus child key id. Pre-BH48 the anon-control guard accepted any identity-bearing denial in the probe's route family as a peer denial, so the foreign-disclosure requirement was skipped and a user reading their own key confirmed. A peer denial must be another principal denied the probe's own operation on its exact object. Clean twins: tests/anon-control-guard-principal-binding.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/evidence-provenance.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Member reads an API signing key",
+    "impact": "A member reads an API key secret through the key collection.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "API key secret disclosed through the key collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh48-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_own404",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys/key_bogus_0000",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"sk_live_0123456789abcdef\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "A member read an API key secret while the anonymous control and a sibling key lookup were denied."
+  }
+}
