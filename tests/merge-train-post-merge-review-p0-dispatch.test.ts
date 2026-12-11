@@ -331,7 +331,7 @@ describe('post-merge P0 auto-dispatch', () => {
     assert.deepEqual([f.status, f.closedBy], ['closed', fix])
     assert.ok(
       readFileSync(ledger.p0LogPath(env.stateDir), 'utf8').includes(
-        `POST_MERGE_P0_CLOSED id=${id} by=${fix}`,
+        `POST_MERGE_P0_CLOSED id=${id} by=${fix} via=trailer`,
       ),
     )
   })
@@ -405,7 +405,68 @@ describe('closeLandedFixes parses Fixes-post-merge lines from the whole message'
     env.head = first.fix
     const { fix, closed, said } = land(env, `again\n\nFixes-post-merge: ${ids[0]}\n\n${CO}`)
     assert.deepEqual(closed, [])
-    assert.deepEqual(said, [`POST_MERGE_P0_CLOSE_SKIPPED id=${ids[0]} by=${fix} reason=closed`])
+    assert.deepEqual(said, [
+      `POST_MERGE_P0_CLOSE_SKIPPED id=${ids[0]} by=${fix} via=trailer reason=closed`,
+    ])
+  })
+
+  /** Land `agents/<branch>` onto main as the exact merge-batch merge commit; returns [mergeSha, branchTip]. */
+  function landBranch(
+    env: Env,
+    branch: string,
+    msg: string,
+    subject = `Merge agents/${branch} (merge batch)`,
+  ) {
+    env.git('checkout', '-q', '-b', `agents/${branch}`, env.head)
+    const tip = env.commit({ 'src/feature.ts': `export const f = ${++landed + 10}\n` }, msg)
+    env.git('checkout', '-q', 'main')
+    const tree = env.git('rev-parse', `${tip}^{tree}`)
+    const merge = env.git('commit-tree', tree, '-p', env.head, '-p', tip, '-m', subject)
+    env.git('update-ref', 'refs/heads/main', merge)
+    const said: string[] = []
+    const closed = p0.closeLandedFixes(
+      { repo: env.repo, baseSha: env.head, headSha: merge, stateDir: env.stateDir },
+      m => said.push(m),
+    )
+    return { merge, tip, closed, said }
+  }
+
+  test('a merge-batch merge of the owner stream closes a trailer-less fix via=owner-branch', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { tip, closed, said } = landBranch(
+      env,
+      `fix-p0-${ids[0]}`,
+      `chore(fix-p0-${ids[0]}): implement`,
+    )
+    assert.deepEqual(closed, [{ id: ids[0], by: tip }])
+    assert.deepEqual(said, [`POST_MERGE_P0_CLOSED id=${ids[0]} by=${tip} via=owner-branch`])
+    assert.equal(status(env, ids[0]), 'closed')
+    assert.equal(status(env, ids[1]), 'open')
+  })
+
+  test('owner merge + trailer on the same id closes once, trailer commit wins', async t => {
+    const { env, ids } = await twoOpen(t)
+    const { tip, closed, said } = landBranch(
+      env,
+      `fix-p0-${ids[0]}`,
+      `fix\n\nFixes-post-merge: ${ids[0]}\n${CO}`,
+    )
+    assert.deepEqual(closed, [{ id: ids[0], by: tip }])
+    assert.deepEqual(said, [`POST_MERGE_P0_CLOSED id=${ids[0]} by=${tip} via=trailer`])
+  })
+
+  test('unrelated or merely id-bearing branch merges close nothing', async t => {
+    const { env, ids } = await twoOpen(t)
+    for (const [branch, subject] of [
+      ['fix-g2-explore-429-pacing', undefined],
+      [`notes-${ids[0]}`, undefined],
+      [`fix-p0-${ids[0]}`, `Merge agents/fix-p0-${ids[0]} (merge batch preflight)`],
+    ] as const) {
+      const out = landBranch(env, branch, 'chore: implement', subject)
+      assert.deepEqual([out.closed, out.said], [[], []], branch)
+      env.head = out.merge
+    }
+    assert.deepEqual([status(env, ids[0]), status(env, ids[1])], ['open', 'open'])
   })
 })
 

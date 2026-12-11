@@ -19,8 +19,8 @@
  *              `<state>/merge-logs/post-merge-p0.log`.
  *
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
- * named by a `Fixes-post-merge: <id>` trailer in the landed range through the ledger close path (`--by` = the
- * trailer commit). `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
+ * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
+ * `agents/fix-p0-<id>` landed via a merge-batch merge (`--by` = the owner branch tip), through the ledger close path. `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
@@ -398,7 +398,21 @@ function parseFixesPostMergeIds(message: string): string[] {
   return [...ids]
 }
 
-/** Close every open finding named by a `Fixes-post-merge: <id>` line in the landed `base..head` range. */
+/**
+ * Owner-branch binding: the exact subject scripts/merge-batch.mjs writes when it lands the dispatcher's
+ * `fix-p0-<id>` stream (`Merge agents/fix-p0-pmr-<12 hex> (merge batch)`). Whole-subject anchored, so a branch name
+ * that merely contains a pmr id elsewhere never binds.
+ */
+const OWNER_MERGE_SUBJECT_RE = /^Merge agents\/fix-p0-(pmr-[0-9a-f]{12}) \(merge batch\)$/
+
+type CloseVia = 'trailer' | 'owner-branch'
+
+/**
+ * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line (`by` = that
+ * commit) or by the merge-batch merge of its owner stream `agents/fix-p0-<id>` (`by` = the merge's second parent,
+ * the owner branch tip) — fallback/human commits on the owner branch need not carry the trailer. An id bound both
+ * ways closes once; the trailer commit wins.
+ */
 export function closeLandedFixes(
   {
     repo,
@@ -408,31 +422,41 @@ export function closeLandedFixes(
   }: { repo: string; baseSha: string; headSha: string; stateDir: string },
   say: (m: string) => void,
 ): Array<{ id: string; by: string }> {
-  const r = spawnSync('git', ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`], {
+  const r = spawnSync('git', ['log', '--format=%H%x1f%P%x1f%B%x1e', `${baseSha}..${headSha}`], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 << 20,
   })
   if (r.status !== 0)
     throw new Error(`git log ${baseSha}..${headSha} failed: ${oneLine(r.stderr || '')}`)
+  const bindings = new Map<string, { by: string; via: CloseVia }>()
+  const ownerBindings: Array<[string, string]> = []
+  for (const entry of r.stdout.split('\x1e')) {
+    const [sha, parents, body] = entry.trim().split('\x1f')
+    if (!sha || !body) continue
+    for (const id of parseFixesPostMergeIds(body))
+      if (!bindings.has(id)) bindings.set(id, { by: sha, via: 'trailer' })
+    const parentShas = (parents ?? '').trim().split(/\s+/).filter(Boolean)
+    const owner = OWNER_MERGE_SUBJECT_RE.exec(body.split('\n', 1)[0]!.trim())
+    if (owner && parentShas.length === 2) ownerBindings.push([owner[1]!, parentShas[1]!])
+  }
+  for (const [id, tip] of ownerBindings)
+    if (!bindings.has(id)) bindings.set(id, { by: tip, via: 'owner-branch' })
   const ledger = ledgerPath(stateDir)
   const closed: Array<{ id: string; by: string }> = []
-  for (const entry of r.stdout.split('\x1e')) {
-    const [sha, body] = entry.trim().split('\x1f')
-    if (!sha || !body) continue
-    for (const id of parseFixesPostMergeIds(body)) {
-      const f = foldLedger(readLedger(ledger).records).findings.find(x => x.id === id)
-      if (!f || f.status !== 'open') {
-        say(`POST_MERGE_P0_CLOSE_SKIPPED id=${id} by=${sha} reason=${f ? f.status : 'unknown id'}`)
-        continue
-      }
-      closeFinding(ledger, id, sha)
-      rmSync(p0ClaimPaths(stateDir, id).pidFile, { force: true })
-      const line = `POST_MERGE_P0_CLOSED id=${id} by=${sha}`
-      appendP0Log(stateDir, line)
-      say(line)
-      closed.push({ id, by: sha })
+  for (const [id, { by, via }] of bindings) {
+    const f = foldLedger(readLedger(ledger).records).findings.find(x => x.id === id)
+    if (!f || f.status !== 'open') {
+      const reason = f ? f.status : 'unknown id'
+      say(`POST_MERGE_P0_CLOSE_SKIPPED id=${id} by=${by} via=${via} reason=${reason}`)
+      continue
     }
+    closeFinding(ledger, id, by)
+    rmSync(p0ClaimPaths(stateDir, id).pidFile, { force: true })
+    const line = `POST_MERGE_P0_CLOSED id=${id} by=${by} via=${via}`
+    appendP0Log(stateDir, line)
+    say(line)
+    closed.push({ id, by })
   }
   return closed
 }
