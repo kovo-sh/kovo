@@ -132,6 +132,15 @@ Pins:
       still reject; a control Location written as a backslash path or a TAB-split host still counts as reaching the
       canary. Case `r305-c23-fp-bh71-review14-volatile-transport-header-carrier` (the `Reviewed-by` case). A hex value
       in a variant-only volatile header still confirms, which is the out-of-scope residual below.
+  15. APPROVE (independent R3-05 review after the settlement latest-variant fix). No new false-positive bypass; no
+      kernel change. Settlement now picks the latest exchange under the variant's tag, so earlier same-tag exchanges reach
+      the kernel only through the turned-away copy rule. Near-misses pinned: an earlier 503 Retry-After copy with
+      identical recorded headers but another persona or credential binding, one that set a cookie, used another
+      method, carried a blank Retry-After, was handled (2xx) or refused (404) despite a Retry-After, or is unwitnessed:
+      each rejects. Clean twins after a same-persona 429 copy or two 503 copies confirm. Informational: the arms
+      themselves are not bound by principal / credential binding (recorded headers omit broker-injected credentials);
+      guards (2) and (4) carry soundness there. Case `r305-c23-fp-bh71-review15-turned-away-copy-identity` (the
+      `Reviewed-by` case).
 - Performance at the 1 MiB body / header cap: at most about 0.75 s per call for bodies and cookies (base64 of nested
   `%25` chains, distinct code points, form and JSON bodies, 1 MiB of repeated cookie names). About 2 s for 1 MiB of
   distinct request header names, where main takes 1.4 to 2.5 s; most of it is shared seal validation in `wire-leaves.ts`. Larger scans stop at the `REDIRECT_SCAN_CHARS` budget (16 MiB read across every
