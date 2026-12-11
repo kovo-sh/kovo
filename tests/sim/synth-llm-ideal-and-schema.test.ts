@@ -15,17 +15,11 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { CASSETTES_DIR } from './cassette-replay-harness.ts'
 import { startRecordsTwin } from './synth-records-twin.ts'
-import {
-  checkSynthRunInvariants,
-  createSynthLlmServer,
-  idealOraclePolicy,
-  observationFromRun,
-  replayCassettePolicy,
-  runSynthExecution,
-  schemaExplorerPolicy,
-  scriptedPolicy,
-  type SynthLlmServer,
-} from '../../scripts/lib/synth-llm/index.ts'
+import { runSynthExecution } from '../../scripts/lib/synth-llm/execution-harness.ts'
+import { checkSynthRunInvariants, observationFromRun } from '../../scripts/lib/synth-llm/invariants.ts'
+import { idealOraclePolicy, schemaExplorerPolicy } from '../../scripts/lib/synth-llm/policies.ts'
+import { replayCassettePolicy, scriptedPolicy } from '../../scripts/lib/synth-llm/replay-policies.ts'
+import { createSynthLlmServer, type SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
 import { COORDINATOR_SWARM_TOOLS } from '../../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 
