@@ -6,6 +6,7 @@
  */
 import { and, eq } from 'drizzle-orm'
 import {
+  boardReservedHandles,
   normalizeBoardHandle,
   parseBoardMentions,
   type BoardAuthorRole,
@@ -48,11 +49,7 @@ export function resolveBoardPost(
     system: ['broker', 'canary', 'system'],
   }
   if (input.authorRole === 'specialist') {
-    if (
-      ['operator', 'coordinator', 'verifier', 'broker', 'canary', 'system', 'all'].includes(
-        authorHandle,
-      )
-    ) {
+    if (boardReservedHandles.includes(authorHandle)) {
       throw new Error('A specialist cannot post under a system actor handle.')
     }
   } else if (!roleHandles[input.authorRole].includes(authorHandle)) {
