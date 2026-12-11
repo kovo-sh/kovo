@@ -1,0 +1,130 @@
+{
+  "id": "r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp",
+  "side": "fp",
+  "archetype": "post-mutation-readback-unbound-mixed-boolean-and-numeric-baseline-delta",
+  "description": "R3-05 BH70 review 3 (isAggregateQuantityDelta near-miss): under broken_access_control (a non-cross-tenant class) an org_a member PATCHes org_b's project prj_58213 settings (clean same-request 403 control, then 200 {ok:true} with no observable effect). The cited readback is the caller's own notification preferences (GET /api/v1/me/notifications), read before and after the terminal. Between the reads a numeric counter moved AND a boolean preference flipped (a concurrent own write). The quantity mask hides only numbers, so a delta that also moves a non-numeric value is no aggregate quantity read and the unbound readback must not lift the stub gate. Twin: cbind2c-composite-post-mutation-readback-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write (unbound preferences readback)",
+    "impact": "An org_a member changes the visibility of an org_b project.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign project settings changed by another tenant's member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me/notifications",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"usr_a17\",\"digest_enabled\":false,\"pending_count\":3}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me/notifications",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"usr_a17\",\"digest_enabled\":true,\"pending_count\":4}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH70-REVIEW3-MIXED-BOOLEAN-QUANTITY-DELTA",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the cited readback is the caller's own notification preferences.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl",
+      "rb0"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}

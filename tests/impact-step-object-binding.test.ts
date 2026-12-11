@@ -586,10 +586,18 @@ describe('post-mutation readback must be bound to the terminal object', () => {
       pathAndQuery: '/api/v1/activity',
       body: '{"events":[]}',
     })
+    // BH70: an unrelated route's baseline delta (a feed that moved) binds no terminal; the terminal family's delta does.
+    assert.equal(select(activity(), term, [baseline]), null, 'unrelated-route baseline delta')
+    const anc = '/api/v1/orgs/org_b/projects'
+    const ancRb = entry('rb', 200, { method: 'GET', pathAndQuery: anc, body: '{"n":"b"}' })
+    const ancPre = entry('pre', 50, { method: 'GET', pathAndQuery: anc, body: '{"n":"a"}' })
+    assert.equal(select(ancRb, term, [ancPre]), null, 'ancestor-route baseline delta')
+    const bal = (id: string, ts: number, n: number) =>
+      entry(id, ts, { method: 'GET', pathAndQuery: '/api/v1/balance', body: `{"cents":${n}}` })
     assert.equal(
-      select(activity(), term, [baseline]),
+      select(bal('rb', 200, 9), term, [bal('pre', 50, 7)], false),
       'rb',
-      'same-route pre-terminal baseline delta',
+      'aggregate quantity delta',
     )
     // R3-05: a token the ack returned (sealed, then presented on an unrelated public feed) is no relation on its own.
     const t = { ...term, emittedCapabilities: ['cap:csrf'] }

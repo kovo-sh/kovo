@@ -14,6 +14,7 @@
  * plus `--no-llm` and registry / alias registration (the arena registry in-process, the real `recall-canary.mjs`).
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -31,7 +32,6 @@ import {
   type CoordinatorEngineResult,
 } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { RootWorkerMode } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   COORDINATOR_BOARD_ID,
   isolatableOutageStatus,
@@ -241,7 +241,7 @@ function pool(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
   const base = runtime(llm)
   const { counters } = base
   const rt: MinimalSwarmRuntime = { ...base.rt, ...patch }
-  const board = new SwarmBoard(() => {})
+  const { board } = factBoundBoard()
   const controller = new AbortController()
   const failures: unknown[] = []
   const p = new SwarmWorkerPool({

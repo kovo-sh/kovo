@@ -292,16 +292,23 @@
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:-": [
-    "arch-w4a3-final-runners-demotion-fp",
     "bh39-signed-url-control-only-api-key-header-fp",
     "bh55-review-signed-url-cross-field-prefix-reassignment-fp",
     "bh55-signed-url-sibling-prefix-unbound-control-fp",
     "bh59-signed-url-per-request-folder-fp",
+    "bh67-signed-url-repeated-json-key-control-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
+    "r305-bh67-signed-url-control-repeats-escaped-key-in-array-fp",
+    "r305-bh67-review2-signed-url-batch-solidus-escaped-key-fp",
+    "r305-bh67-review2-signed-url-probe-repeats-key-after-nested-scope-fp",
+    "r305-bh67-review3-signed-url-probe-repeat-after-structural-chars-in-string-fp",
+    "r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp",
+    "r305-bh67-review4-signed-url-probe-repeats-escaped-key-across-whitespace-colon-fp",
     "r305-bh59-signed-url-header-id-folder-fp",
     "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp",
+    "arch-w4a3-final-runners-demotion-fp",
     "w4a3-final-runners-neon-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
@@ -333,16 +340,12 @@
     "c13-fp-oob-xss-r305-stored-viewer-aliases-writer",
     "c13-fp-oob-xss-raw-reflection-no-binding",
     "c13-fp-oob-xss-stored-no-separation",
-    "c13-fp-protocol-bh51-control-operation-unbound",
     "c13-fp-protocol-csrf-unauth-route",
     "c13-fp-protocol-mass-assign-value-preexisting",
-    "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
     "c13-fp-protocol-r305-bh57-csrf-readback-query-reflection",
     "c13-fp-protocol-r305-bh57-review-csrf-readback-string-body-echo",
     "c13-fp-protocol-r305-bh57-review2-csrf-control-query-header-carrier",
     "c13-fp-protocol-r305-csrf-bearer-header-credential",
-    "c21-rbac-tenant-admin-no-sibling-guard-fp",
-    "c21-rbac-tenant-admin-self-pref-fp",
     "c53-k2-r305-admin-worded-delete-fp",
     "cwe306-fp-shared-same-tenant-read",
     "flow-canary-bypass-pins",
@@ -376,10 +379,6 @@
     "r305-c32-fp-t2a-read-over-post",
     "r305-c32-fp-t2b-member-patch-vs-delete-403",
     "r305-c32-fp-t2c-object-ownership-403-vs-own-post",
-    "r305-c32-fp-t2d-422-validation-sibling-denial",
-    "r305-c32-review-c49-401-in-session-stepup-fp",
-    "r305-c32-review-c49-401-redirect-reauth-fp",
-    "r305-c32-review-c49-401-unattested-custom-carrier-fp",
     "r305-c32-review-c50-anchored-own-id-read-self-mutation-fp",
     "r305-c32-review-c50-idless-custody-anchor-self-patch-fp",
     "r305-c32-review-c50-session-record-anchor-self-mutation-fp",
@@ -423,7 +422,6 @@
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
     "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
     "cbind2c-disclosure-required-role-control-object-fp",
-    "c13-fp-protocol-cbind2-control-operation-unobserved",
     "r305-c32-review-bh66-operator-filter-self-read-self-patch-fp",
     "r305-auth-sm-attacker-held-credential-field-fp",
     "r305-auth-sm-reserialized-transition-identical-arms-fp",
@@ -570,7 +568,16 @@
     "r305-rar-review-throttled-bogus-control-fp",
     "r305-rar-rotation-not-declared-fp",
     "s1-impact-only-pending-draft-stub-neon-fp",
-    "sl2-05-worker-oracle-events-impact-label-fp"
+    "sl2-05-worker-oracle-events-impact-label-fp",
+    "c13-fp-protocol-bh51-control-operation-unbound",
+    "c13-fp-protocol-cbind2-control-operation-unobserved",
+    "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
+    "c21-rbac-tenant-admin-no-sibling-guard-fp",
+    "c21-rbac-tenant-admin-self-pref-fp",
+    "r305-c32-fp-t2d-422-validation-sibling-denial",
+    "r305-c32-review-c49-401-in-session-stepup-fp",
+    "r305-c32-review-c49-401-redirect-reauth-fp",
+    "r305-c32-review-c49-401-unattested-custom-carrier-fp"
   ],
   "proof_receipt/none:receipt_unbuildable": [
     "bh6-c23-fp-anon-control-500-inconclusive",
@@ -608,6 +615,7 @@
     "c13-fp-protocol-bh41-pp-probe-body-not-isolated",
     "c13-fp-protocol-bh41-pp-probe-query-canary",
     "c13-fp-protocol-pp-server-defaulted",
+    "c23-fp-binary-custody-unflagged-or-forged-after-brand",
     "c23-fp-conservation-burst-conserved-clean-twin",
     "c23-fp-conservation-heterogeneous-reorder-equal-counts",
     "c23-fp-conservation-intervening-mutation",
@@ -1067,7 +1075,15 @@
     "r305-cbind2c-composite-readback-scope-id-child-object-fp",
     "r305-cbind2c-composite-readback-other-scope-same-child-id-fp",
     "r305-cbind2c-composite-readback-other-slug-scope-same-child-id-fp",
-    "r305-cbind2c-composite-readback-stale-denial-fp"
+    "r305-cbind2c-composite-readback-stale-denial-fp",
+    "bh70-composite-readback-cross-tenant-quantity-delta-fp",
+    "bh70-composite-readback-nonce-page-baseline-delta-fp",
+    "bh70-composite-readback-unrelated-feed-baseline-delta-fp",
+    "r305-bh70-composite-readback-shared-graphql-announcements-delta-fp",
+    "r305-bh70-composite-readback-ancestor-route-nonce-page-delta-fp",
+    "r305-bh70-composite-readback-ancestor-orgs-collection-xt-delta-fp",
+    "r305-bh70-review2-composite-readback-same-family-sibling-written-value-delta-fp",
+    "r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"
@@ -1199,5 +1215,9 @@
   ],
   "proof_receipt/impact:remediation_mutation_idempotent": [
     "w1c-retry-governor-neon-fp"
+  ],
+  "tenancy_canary/cross_tenant_read_sanitized_subset": [
+    "v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp",
+    "v10-tenancy-canary-sanitized-subset-read-fp"
   ]
 }

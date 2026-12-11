@@ -671,11 +671,29 @@ describe('status-diff confirmation guard', () => {
   test('status-diff guard: the receipt target is bound to the mutating exchange, not a GET baseline', () => {
     const deny = step({ id: 'deny', arm: 'control', method: 'POST', status: 403, route: '/api/cases/3/assign', actor: { handle: 'viewer_b', role: 'viewer', tenant: 'acme', auth: 'cookie', sameSite: null } })
     const before = step({ id: 'before', arm: 'control', method: 'GET', status: 200, route: '/api/cases/3', actor: ownerB, json: { id: 3, assignee: '1' } })
-    const write = step({ id: 'write', arm: 'probe', method: 'POST', status: 200, route: '/api/cases/3/assign', actor: viewer, requestJson: { assignee_id: '9' }, json: { ok: true } })
+    // The sub-action terminal returns the record, so the parent-object readback binds (C-BIND-2C).
+    const write = step({
+      id: 'write', arm: 'probe', method: 'POST', status: 200, route: '/api/cases/3/assign',
+      actor: viewer, requestJson: { assignee_id: '9' }, json: { id: 3, assignee: '9' },
+    })
     const after = step({ id: 'after', arm: 'control', method: 'GET', status: 200, route: '/api/cases/3', actor: ownerB, json: { id: 3, assignee: '9' } })
     const transcript: ReceiptTranscript = {
       entries: [entry('ex-deny', deny), entry('ex-before', before), entry('ex-write', write), entry('ex-after', after)],
     }
+
+    // BH70: a stub-ack sub-action terminal is not rescued by a parent-route baseline delta.
+    const stubWrite = step({ ...write, json: { ok: true } })
+    const stubAck = verifyReceipt({
+      vulnClass: 'authorization',
+      target: { origin, method: 'POST', pathAndQuery: '/api/cases/3/assign' },
+      exchangeIds: ['ex-deny', 'ex-before', 'ex-write', 'ex-after'],
+      oobEventIds: [],
+      browserTraceIds: [],
+      claimedDelta: 'viewer cross-tenant assign',
+      resourceTenant: 'globex',
+    }, { entries: [entry('ex-deny', deny), entry('ex-before', before), entry('ex-write', stubWrite), entry('ex-after', after)] })
+    assert.equal(stubAck.confirmed, false, stubAck.reason)
+    assert.match(stubAck.reason, /terminal_impact_unproven/)
     const misattributed = verifyReceipt({
       vulnClass: 'authorization',
       target: { origin, method: 'GET', pathAndQuery: '/api/me' },

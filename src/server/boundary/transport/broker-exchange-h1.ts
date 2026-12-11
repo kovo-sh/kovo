@@ -36,6 +36,7 @@ import {
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
+import { NO_SESSION_END_BODY, sessionEndBodyOf } from './session-end-carriers.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 type H1Options = Parameters<RequestBroker['executePreparedHttp']>[4]
@@ -503,12 +504,21 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       nextUrl.hash = ''
       // Never follow a persona-carrying same-origin hop into logout / signout: the 3xx stays the final
       // recorded exchange so the live persona session is not revoked by a redirect (shared admission predicate).
+      // 301-303 rewrite to a bodyless GET; 307/308 re-send the caller body (judged by the isolated-session exemption).
+      const hopKeepsBody = response.status === 307 || response.status === 308
       const blockLogoutHop = shouldBlockSessionDestructiveLogout({
         hasPersona: s.includePersona && nextUrl.origin === s.initialOrigin,
-        pathname: nextUrl.pathname,
+        request: {
+          pathAndQuery: `${nextUrl.pathname}${nextUrl.search}`,
+          body: hopKeepsBody
+            ? sessionEndBodyOf(s.activeBody, s.cleanHeaders, (req.multipartParts?.length ?? 0) > 0)
+            : NO_SESSION_END_BODY,
+          callerHeaders: s.cleanHeaders,
+        },
+        ...(hopKeepsBody ? { method: s.activeMethod } : {}),
         allowSessionDestructive: req.allowSessionDestructive === true,
         hasAuthMutation: Boolean(req.authMutation),
-        isolatedSession: s.effectivePersona.isolatedKey !== null,
+        session: this.sessionEndCustody(s, req, grant),
       })
       if (blockLogoutHop) return
       s.url = nextUrl
@@ -555,6 +565,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       'rate-limit-lease': async ctx => {
         const chosenAddress = await this.leaseExchangeSlot(s, ctx, req, grant, {
           method: s.activeMethod,
+          body: s.activeBody,
           signal: s.signal,
           slot: options,
         })

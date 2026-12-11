@@ -257,6 +257,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
       'rate-limit-lease': async ctx => {
         const chosenAddress = await this.leaseExchangeSlot(s, ctx, req, grant, {
           method: req.method,
+          body: s.prepared.preparedBody,
           signal: boundSignal(ctx),
           slot: { bypassConcurrency: false },
         })

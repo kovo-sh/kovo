@@ -1,5 +1,5 @@
 import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
-import { SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
+import { matchesLoginUrl, SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
 import type {
   AuthLivenessSignature,
   LivenessProbeFn,
@@ -29,9 +29,12 @@ export function mainFrameNavigationResponse(
   }
 }
 
-function navigationUrl(raw: string | undefined): URL | undefined {
-  return raw && URL.canParse(raw) ? new URL(raw) : undefined
+function navigationUrl(raw: string | null | undefined, base?: string): URL | undefined {
+  return raw && URL.canParse(raw, base) ? new URL(raw, base) : undefined
 }
+
+const sameRoute = (a: URL, b: URL): boolean =>
+  a.origin === b.origin && a.pathname === b.pathname && a.search === b.search
 
 interface NavigationRequest {
   method?(): string
@@ -48,6 +51,11 @@ export async function assertBrowserSessionLive(params: {
   verifyPath: string
   isRevoked?: (() => boolean) | undefined
   isNavigationCurrent?: () => boolean
+  /**
+   * Main-frame document tracking attests the page still shows the document `navResponse` delivered (no newer
+   * document response). Only then may a same-document history update keep that document's status.
+   */
+  isSameDocument?: () => boolean
   signature: Partial<AuthLivenessSignature> & { requestOrigin: string }
 }): Promise<void> {
   const { page } = params
@@ -66,20 +74,44 @@ export async function assertBrowserSessionLive(params: {
     ...params.signature,
     verifyPath: params.verifyPath,
   }
+  const responseUrl = navigationUrl(response.url?.())
+  if (responseUrl) responseUrl.hash = ''
+  // The navigation response is the settled page's evidence when the page is still on that response URL (fragment
+  // ignored) with no navigation since, or when an attested same document only had its query/fragment rewritten by
+  // a history update (an SDK `replaceState` stripping handshake params) on the same origin + pathname. A new
+  // document, a route change, or an untracked page never inherits the status.
+  const responseBindsDocument = (pageUrl: string): boolean => {
+    const documentUrl = navigationUrl(pageUrl)
+    if (!documentUrl || !responseUrl) return false
+    documentUrl.hash = ''
+    const exactUrl =
+      documentUrl.href === responseUrl.href && params.isNavigationCurrent?.() !== false
+    const historyUpdate =
+      params.isSameDocument?.() === true &&
+      documentUrl.origin === responseUrl.origin &&
+      documentUrl.pathname === responseUrl.pathname
+    return exactUrl || historyUpdate
+  }
+  // A bound document's route evidence is its own response URL when that URL IS the verify route: a client-side
+  // query/fragment rewrite of the same document (hydration adding `?tab=…` / `#section`) never moves the verify
+  // route's HTTP evidence off it. A rewrite onto the configured login URL still reports the page URL (login landing).
+  const verifyRoute = navigationUrl(params.verifyPath, params.signature.requestOrigin)
+  const loginUrl = navigationUrl(signature.loginUrl, params.signature.requestOrigin) ?? null
+  const routeEvidenceUrl = (pageUrl: string): string => {
+    const current = navigationUrl(pageUrl)
+    const wireOnVerifyRoute = responseUrl && verifyRoute && sameRoute(responseUrl, verifyRoute)
+    return current && wireOnVerifyRoute && !matchesLoginUrl(current, loginUrl)
+      ? responseUrl.href
+      : pageUrl
+  }
   const settled: { probe: LivenessProbeResult | null } = { probe: null }
   const probeFn: LivenessProbeFn = async () => {
     const startingUrl = page.url()
-    const documentUrl = navigationUrl(startingUrl)
-    if (documentUrl) documentUrl.hash = ''
-    const responseUrl = navigationUrl(response.url?.())
-    if (responseUrl) responseUrl.hash = ''
-    const belongsToDocument =
-      Boolean(documentUrl && responseUrl?.href === documentUrl.href) &&
-      params.isNavigationCurrent?.() !== false
+    const belongsToDocument = responseBindsDocument(startingUrl)
     const body = belongsToDocument ? await response.text?.().catch(() => undefined) : undefined
     const finalUrl = page.url()
     const navigationStable =
-      belongsToDocument && finalUrl === startingUrl && params.isNavigationCurrent?.() !== false
+      belongsToDocument && finalUrl === startingUrl && responseBindsDocument(finalUrl)
     settled.probe = {
       request:
         navigationStable && request && responseUrl
@@ -90,7 +122,7 @@ export async function assertBrowserSessionLive(params: {
             }
           : undefined,
       status: navigationStable ? response.status?.() : undefined,
-      finalUrl,
+      finalUrl: navigationStable ? routeEvidenceUrl(finalUrl) : finalUrl,
       headers: navigationStable ? response.headers?.() : undefined,
       body: navigationStable ? body : undefined,
       bodyIncomplete: body === undefined || !navigationStable,

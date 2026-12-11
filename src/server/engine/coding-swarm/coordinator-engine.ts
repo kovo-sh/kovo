@@ -57,6 +57,7 @@ import type {
 import type { CoverageSummary, LedgerObligation } from '../../core/coverage/coverage-summary.ts'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import type { NamedSecret } from '../../redact.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-runway.ts'
@@ -75,8 +76,9 @@ import {
   observedSurfaceLines,
   planePath,
   publishRepoTree,
+  SharedFactMirror,
 } from './shared-plane-surface.ts'
-import { SwarmBoard } from './swarm-board.ts'
+import { buildBoardVaultScrubber, SwarmBoard } from './swarm-board.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
@@ -220,6 +222,8 @@ interface AgenticContext {
   readonly coverageFacts: CoverageFacts | null
   /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
   readonly settlement: { wireIndexFrames: number }
+  /** The board's durable `shared-facts.jsonl` mirror, bound to the run plane once the Root's scratch exists. */
+  readonly factMirror: SharedFactMirror
 }
 
 /** What the Root's brief needs beyond the run context. */
@@ -451,6 +455,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     await mkdir(scratchDir, { recursive: true })
     const scratch = new WorkerScratch(scratchDir, workspace)
     wireIndexFile = sharedWireIndexFile(scratch.shared)
+    ctx.factMirror.bindPlane(scratch.shared)
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     const activity = new WorkerActivity()
     const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
@@ -587,6 +592,20 @@ function terminalFacts(
   }
 }
 
+/**
+ * Bind the board's REQUIRED fact plane: the exact-value vault scrubber (in memory) + the redacting durable mirror. The
+ * engine runtime is handed no Kovo vault / persona / operator values (the seam keeps custody and exact-scrubs injected
+ * persona secrets out of every response first), so both bind over the values it exposes — counted as
+ * `board.vault_scrubber_exact_values` — and the disk mirror additionally applies full `redact()`.
+ */
+function bindBoardFactPlane(board: SwarmBoard, counter: Counter): SharedFactMirror {
+  const runtimeVaultValues: readonly NamedSecret[] = []
+  const mirror = new SharedFactMirror(runtimeVaultValues)
+  const scrubber = buildBoardVaultScrubber(runtimeVaultValues)
+  board.bindFactPlane({ scrubber, count: counter, mirror: fact => mirror.append(fact) })
+  return mirror
+}
+
 function reconcile(board: SwarmBoard, ledger: SwarmRunLedger): Error[] {
   const onBoard = board.confirmedCount
   const inLedger = Object.values(ledger.confirmedByOracle).reduce((a, n) => a + n, 0)
@@ -608,6 +627,7 @@ async function runCodingSwarmCoordinator(
   const counter: Counter = (name, delta = 1) =>
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
+  const factMirror = bindBoardFactPlane(board, counter)
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
@@ -654,7 +674,7 @@ async function runCodingSwarmCoordinator(
     else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      const live = { liveness: liveness.monitor }
+      const live = { liveness: liveness.monitor, factMirror }
       agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     failures.push(...reconcile(board, ledger))
@@ -694,6 +714,7 @@ async function runCodingSwarmCoordinator(
     } finally {
       liveness.unbind()
       authNotes.unbind()
+      factMirror.dispose()
       board.dispose()
     }
   }

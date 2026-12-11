@@ -11,6 +11,7 @@ import { reportCanaryStageFailure } from './canary-broker-second-order.ts'
 import type {
   CanaryHit,
   CanaryImdsTarget,
+  CanaryInternalSentinel,
   CanaryStore,
   MintedCanary,
   MintedSecondOrderCanary,
@@ -19,9 +20,10 @@ import type {
 
 /**
  * Mint-time role of a canary carrier: `live` = a routable broker callback (every `mintCanary` / readback / IMDS
- * token), `inert` = the non-fetching control twin `issueInertToken` hands out as a non-routable `.invalid` URL.
+ * token), `inert` = the non-fetching control twin `issueInertToken` hands out as a non-routable `.invalid` URL,
+ * `internal` = an internal sentinel root served only by the dedicated internal listener (never a kernel arm).
  */
-export type CanaryCarrierRole = 'live' | 'inert'
+export type CanaryCarrierRole = 'live' | 'inert' | 'internal'
 
 interface MintedMeta {
   id: string
@@ -148,10 +150,51 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
     return { token, url: `https://${token}.invalid/` }
   }
 
-  /** Mint-time carrier role of a token `runId` minted (custody record), else null (unknown / foreign-run token). */
-  carrierRoleOf(token: string, runId: string): CanaryCarrierRole | null {
+  /**
+   * Internal sentinel (`carrier: 'internal'`) on the dedicated internal listener: ANY method on
+   * `<sentinelBaseUrl>/<carrier>[/*]` with a same-run carrier token returns a fresh 128-bit hex `responseSecret`
+   * and records an `internal_hit` receipt (sha256(responseSecret)); wrong-run / unknown tokens 404 with no receipt.
+   * Carries the host-verified address class. Returns `null` without an isolated private/internal base.
+   */
+  issueInternalSentinel(
+    runId: string,
+    label: string,
+    origin?: string,
+  ): CanaryInternalSentinel | null {
+    const validRunId = assertValidRunId(runId, 'CanaryBroker.issueInternalSentinel')
+    const baseUrl = this.imdsBaseUrl()
+    if (!baseUrl) return null
+    const minted = this.mintCanary(validRunId, label, origin)
+    const meta = this.minted.get(minted.token)
+    if (!meta)
+      throw new Error('CanaryBroker.issueInternalSentinel: minted token missing from the registry')
+    meta.carrierRole = 'internal'
+    const responseSecret = randomBytes(16).toString('hex')
+    this.responsePlans.set(minted.token, {
+      mode: 'internal_sentinel',
+      runId: validRunId,
+      secret: responseSecret,
+    })
+    const sentinelBaseUrl = `${baseUrl}/s/${minted.token}`
+    return {
+      ...minted,
+      ...this.addressClass(),
+      httpUrl: sentinelBaseUrl,
+      url: sentinelBaseUrl,
+      responseSecret,
+      responseBodyMode: 'secret_readback',
+      sentinelBaseUrl,
+    }
+  }
+
+  /**
+   * Mint-time kernel arm role (`live` / `inert`) of a token `runId` minted (custody record), else null (unknown /
+   * foreign-run token, or an `internal` sentinel root, which is never a probe or control arm).
+   */
+  carrierRoleOf(token: string, runId: string): Exclude<CanaryCarrierRole, 'internal'> | null {
     const meta = this.minted.get(token.trim().toLowerCase())
-    return meta && meta.runId === runId ? meta.carrierRole : null
+    if (!meta || meta.runId !== runId || meta.carrierRole === 'internal') return null
+    return meta.carrierRole
   }
 
   protected mintedRunId(token: string): string | null {
