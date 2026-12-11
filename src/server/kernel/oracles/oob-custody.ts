@@ -13,7 +13,7 @@
  * non-private, internal base private; a co-hosted private external base is the by-design webhook shape). Blind
  * external-only custody fails closed as `oob_external_blind_webhook_only`.
  */
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { verifySignedOobCustodyToken, type OobCustodyCode } from './flow-canary.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
@@ -463,7 +463,7 @@ function planeEchoes(plane: string, secret: string): boolean {
   }
   return false
 }
-const sha256Hex = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+const sha256Hex = (s: string): string => hash('sha256', s, 'hex')
 
 /** Run-bound HTTP(S) broker receipt of one of `kinds`, attested by a sha256 digest, not the inert control's token. */
 function receiptOk(
@@ -558,11 +558,20 @@ const addressClassDisjoint = (a: OobAddressClass | null | undefined): boolean =>
   a!.externalIsPrivate === false &&
   a!.internalIsPrivate === true
 
+/** A raw hex window of `plane` hashing to an internal sentinel's served secret: the control / requester held it. */
+function holdsSecret(plane: string, digests: ReadonlySet<string>): boolean {
+  for (const run of plane.toLowerCase().match(HEX_RUN_RE) ?? [])
+    for (let k = 0; k + 32 <= run.length; k++)
+      if (digests.has(sha256Hex(run.slice(k, k + 32)))) return true
+  return false
+}
+
 /**
  * Tier B: every internal sentinel receipt (run-shared IMDS sentinel: stray hits void attribution) lies in
  * [probe sent, probe ended + grace] (1ms host clock: a same-millisecond loopback hit lands at `startedAtMs`), on a
  * token distinct from the probe and control carriers (dual-token), and none in the control watch. Any blind
- * `internal_hit` further needs host-attested address-class disjointness, else a co-hosted webhook could mint it.
+ * `internal_hit` further needs host-attested address-class disjointness, else a co-hosted webhook could mint it, and
+ * its served secret absent from every request / control plane (a shared cached fetch is not probe-attributable).
  */
 function internalTier(
   b: OobBoundaryEvidence,
@@ -587,6 +596,16 @@ function internalTier(
     internal ||= isInternal
   }
   if (!internal) return { code: 'ok', tier: 'internal_imds_boundary' }
+  const digests = new Set(
+    rs.filter(r => r.receiptKind === 'internal_hit').map(r => r.servedSecretSha256),
+  )
+  const iso = [
+    b.probeRequestText,
+    b.controlRequestText,
+    b.controlResponseBody,
+    b.probeReadback?.requestText ?? '',
+  ]
+  if (iso.some(x => holdsSecret(x, digests))) return { code: 'oob_readback_echo_not_isolated' }
   return addressClassDisjoint(b.addressClass)
     ? { code: 'ok', tier: 'internal_service_boundary' }
     : { code: 'oob_internal_address_class_unattested' }
@@ -608,6 +627,12 @@ function boundaryTier(input: OobCustodyInput, ctrl: OobCarrierArm): TierResult {
     return { code: 'oob_malformed_input' }
   const a = readbackTier(b, input, ctrl)
   if (a?.code === 'ok') return a
+  // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.
+  if (
+    a?.code === 'oob_readback_echo_not_isolated' &&
+    b.readback?.receipt.receiptKind === 'internal_hit'
+  )
+    return a
   const i = internalTier(b, input, ctrl)
   if (i?.code === 'ok') return i
   return a ?? i ?? blind

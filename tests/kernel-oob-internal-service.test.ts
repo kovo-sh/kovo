@@ -131,3 +131,31 @@ describe('oob_custody internal tier edge guards (@kernel)', () => {
     assert.equal(oobReceiptBoundaryCode(bogus, 'ex_1'), 'oob_external_blind_webhook_only')
   })
 })
+
+describe('oob_custody internal sentinel secret isolation review pins (@kernel)', () => {
+  const iso = load('r3-05-oob-custody-internal-shared-secret-fp.json')
+  it('is a rejecting FP case on the oob oracle file with clean blind twins', () => {
+    assert.equal(iso.side, 'fp')
+    assert.equal(iso.expected.confirmed, false)
+    assert.deepEqual(iso.covers.files, [OOB_FILE])
+    const tps = iso.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id)
+    assert.deepEqual(tps, [
+      'r305-int-iso-tp-blind-disjoint-twin',
+      'r305-int-iso-tp-probe-response-only-echo',
+    ])
+    assert.ok(iso.oobBoundaryPins.filter(p => p.side === 'fp').length >= 5)
+  })
+
+  for (const p of iso.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
+      assert.equal(v.boundaryTier, v.confirmed ? 'internal_service_boundary' : null)
+    })
+  }
+
+  it('a legacy readback_served echo veto still falls through to an independent imds_hit tier', () => {
+    const twin = pinIn(legacy, 'k4-tier-b-imds-twin')
+    assert.equal(evaluateOobCustody(twin).boundaryTier, 'internal_imds_boundary')
+  })
+})
