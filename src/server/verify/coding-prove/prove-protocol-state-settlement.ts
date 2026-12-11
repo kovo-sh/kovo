@@ -43,6 +43,7 @@ import {
   FORGED_ARM_CUSTODY_GAP,
   isCredentialFreeForgedArm,
   protocolWireCredentialsOf,
+  roundJarMayAttach,
 } from './prove-protocol-wire-credentials.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -323,10 +324,11 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
     case 'jwt_oauth_bypass': {
       const [baseline, control, probe] = [first('baseline'), first('control'), first('probe')]
       // The forged arms must be provably credential-free apart from the token the script presented.
+      const anonRound = state.exchanges.filter(ex => armCustodyOf(core, ex).principal === null)
       const forgedUnproven = [control, probe].some(ex => {
         if (!ex) return false
         const { principal, creds } = armCustodyOf(core, ex)
-        return !isCredentialFreeForgedArm(principal, creds)
+        return !isCredentialFreeForgedArm(principal, creds, roundJarMayAttach(anonRound, ex))
       })
       if (forgedUnproven)
         return { reasonCode: 'missing_protocol_state_custody', gap: FORGED_ARM_CUSTODY_GAP }

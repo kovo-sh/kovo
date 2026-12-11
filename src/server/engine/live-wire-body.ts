@@ -13,7 +13,6 @@ import {
   createSecretNeedleBuilder,
 } from '../boundary/custody/vault-secret-needles.ts'
 import type { BrokerHttpRequest, BrokerMultipartPart, Grant } from '../boundary/transport/broker.ts'
-import type { WireCredentialProvenance } from '../core/ports/kernel-host-ports.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   attachRawCapture,
@@ -143,21 +142,4 @@ export function projectExactScrubbedWireView(res: EngineHttpResponse): EngineHtt
     Object.entries(raw.headers).map(([k, v]) => [k, redactExactValues(v, secrets)]),
   )
   return attachRawCapture({ ...res, headers, bodyText: redactExactValues(raw.body, secrets) }, raw)
-}
-
-/**
- * The broker wire record a live fact-log hop carries. A persona hop records its authenticated wire credentials; an
- * anonymous / capability hop records it exactly when the BROKER put a credential on the wire (a session-jar cookie a
- * prior response set, or a caller token it vouched as an observed in-run credential). An anonymous hop with no record
- * is therefore attested credential-free apart from what the caller presented (its bare round jar label alone never
- * makes a credential-free probe look identified).
- */
-export function recordedWireProvenance(
-  usePersona: boolean,
-  wire: WireCredentialProvenance | undefined,
-): { wireCredentialProvenance?: WireCredentialProvenance } {
-  const brokerAttached = (w: WireCredentialProvenance): boolean =>
-    w.sources.some(s => s === 'session_jar' || s === 'ephemeral_observed')
-  if (!wire || !(usePersona ? wire.authenticated : brokerAttached(wire))) return {}
-  return { wireCredentialProvenance: wire }
 }

@@ -73,7 +73,6 @@ import {
   currentWireSecrets,
   projectExactScrubbedWireView,
   recordedRequestBody,
-  recordedWireProvenance,
   requestBodyTextView,
 } from './live-wire-body.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
@@ -645,8 +644,10 @@ function recordV9Exchange(
     actor: actorPersona,
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,
-    // Broker-attested wire credentials (names only): kernels prove auth-dependence / credential-free arms from them.
-    ...recordedWireProvenance(usePersona, res.wireCredentialProvenance),
+    // Broker-attested wire credentials of a persona hop (names only): kernels prove auth-dependence from them.
+    ...(usePersona && res.wireCredentialProvenance?.authenticated
+      ? { wireCredentialProvenance: res.wireCredentialProvenance }
+      : {}),
     sessionRole: req.arm ?? 'probe',
     durationMs: res.durationMs,
     startedAt: clock.startedAt,

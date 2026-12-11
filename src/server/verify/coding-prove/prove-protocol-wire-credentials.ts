@@ -3,12 +3,13 @@
  * by who put it on the wire. `presented` = the principal-credential headers the SCRIPT set (canonical
  * `exchangeAuthHeaderPredicate` over the broker-attested auth header names, never a header wordlist); `attached` =
  * the broker's own attached-credential record (`WireCredentialProvenance`: persona-vault headers / cookies and
- * session-jar cookies, names only), `null` when the host recorded no fact for the exchange. A recorded hop without a
- * wire record is attested credential-free: every recording transport records the broker's wire record whenever the
- * broker attached a credential (live seam: `recordedWireProvenance`; broker replays: always).
+ * session-jar cookies, names only), `null` when the host recorded no fact for the exchange. The live seam records the
+ * wire record of persona hops only, so an anonymous arm's session-jar exposure is proven from the round itself
+ * (`roundJarMayAttach`): the round jar only ever holds cookies a prior response of the same isolated round set.
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ProtocolWireCredentials {
   /** Sorted `name:value` principal-credential headers the script presented. */
@@ -41,19 +42,41 @@ export function protocolWireCredentialsOf(
 }
 
 /**
+ * Whether the broker's round jar may have attached a cookie to `arm`: an earlier principal-less exchange of the same
+ * isolated round (each round sends on its own fresh jar session; persona hops keep their own jar) received a
+ * `Set-Cookie` response. The caller passes the round's principal-less exchanges. Over-approximates the jar
+ * (fail-closed): it never reads which cookie the server set, only that the anonymous round jar is no longer empty.
+ */
+export function roundJarMayAttach(
+  round: readonly Pick<RecordedProveExchange, 'seq' | 'responseHeaders'>[],
+  arm: Pick<RecordedProveExchange, 'seq'>,
+): boolean {
+  return round.some(
+    ex =>
+      ex.seq < arm.seq &&
+      Object.entries(ex.responseHeaders).some(
+        ([k, v]) => k.trim().toLowerCase() === 'set-cookie' && v.trim().length > 0,
+      ),
+  )
+}
+
+/**
  * A forged `jwt_oauth_bypass` arm (tampered probe / invalid control) is credential-free apart from what the script
  * presented: no registered principal, the host recorded the hop, the broker attached no persona or session
- * credential, and no presented credential is a broker-observed real token. Anything else fails closed: the server
- * may have authenticated the attached credential and ignored the forged one.
+ * credential, the round jar was still empty when it was sent, and no presented credential is a broker-observed real
+ * token. Anything else fails closed: the server may have authenticated the attached credential and ignored the
+ * forged one.
  */
 export function isCredentialFreeForgedArm(
   principal: string | null,
   creds: ProtocolWireCredentials,
+  jarMayAttach: boolean,
 ): boolean {
   return (
     principal === null &&
     creds.attached !== null &&
     creds.attached.length === 0 &&
+    !jarMayAttach &&
     !creds.observedValid
   )
 }
@@ -61,5 +84,5 @@ export function isCredentialFreeForgedArm(
 export const FORGED_ARM_CUSTODY_GAP =
   "role:'probe' and role:'control' must be sent as 'anonymous' carrying only the script-presented token: the host " +
   'refuses a forged arm sent as an authenticated persona, one the broker attached a persona or session-jar ' +
-  'credential to (cookies a prior anonymous response set in this round), or one the host never recorded; send ' +
-  'any session-setting request after the forged arms'
+  'credential to, one sent after any response of the round set a cookie (the round jar may carry it), or one the ' +
+  'host never recorded; send the forged arms before any other request that may set a cookie'
