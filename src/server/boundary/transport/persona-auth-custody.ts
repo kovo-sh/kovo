@@ -51,6 +51,7 @@ import {
   type SessionConcurrencyMode,
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
+import { sameLivenessRequest } from './persona-liveness-request.ts'
 
 export {
   classifySessionConcurrency,
@@ -327,7 +328,7 @@ export class PersonaAuthCustody {
       this.noteOkGet(x, host)
       this.selfPrincipals.observe(x, response, host)
     }
-    if (ok && this.degraded.has(pk) && this.liveness.get(pk)?.template === x.template)
+    if (ok && this.degraded.has(pk) && sameLivenessRequest(this.liveness.get(pk), x))
       this.healed(x, 'liveness_success', null, host)
     if (!x.mutating) {
       const suspect = this.suspects.get(pk)
@@ -373,7 +374,8 @@ export class PersonaAuthCustody {
         : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false)
     const isGet = x.method.toUpperCase() === 'GET'
-    if (isGet && ownVerdict === 'dead' && this.okGets.has(`${pk}\0${x.template}`))
+    const knownOk = this.okGets.get(`${pk}\0${x.template}`)
+    if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
       this.promoteLiveness(x, host)
     const liveness = this.liveness.get(pk)
     if (!liveness)
@@ -381,7 +383,7 @@ export class PersonaAuthCustody {
         ? this.pacedRemint(x, personaHeaders, reauth, host)
         : NOT_RECOVERED
     let verdict: LivenessProbeOutcome
-    if (liveness.template === x.template && isGet) verdict = ownVerdict
+    if (isGet && sameLivenessRequest(liveness, x)) verdict = ownVerdict
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
